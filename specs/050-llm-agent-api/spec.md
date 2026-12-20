@@ -109,6 +109,15 @@ unanswered.
 - Q: How does the server know an agent is still working on a file? → A: While it has an edit session on the file or a
   live event stream on its project, or made a request about the file in the last 10 minutes. A live stream (including
   the MCP one) is closed after 2 hours at most, and the agent reconnects (FR-054, FR-067, FR-078).
+- Q: What happens to suggestions once decided? → A: Accepted, rejected, withdrawn and replaced suggestions are deleted;
+  only the audit record remains, and the person who accepted or rejected is responsible for the result. The server
+  applies an accept to the live document whether or not anyone has the file open; the accept notice offers Undo, which
+  takes back the changes whose text is untouched. An agent may propose a change that was rejected before (FR-041 to
+  FR-045, FR-096).
+- Q: How does an agent avoid applying a write twice after a lost answer? → A: There are no request keys; it re-reads the
+  file, whose version shows whether the change landed (FR-055).
+- Q: How fast does revocation reach streams on other API servers? → A: Within 30 seconds; at once on the server that
+  handled the change (FR-010a).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -190,30 +199,29 @@ The writer asks their assistant to fix the spelling across a book. The assistant
 suggestions across six files. Each appears in the comment rail and inline in the editor (deleted text struck through,
 new text highlighted) with a tick and a cross. The writer rejects two with a reason, then accepts the rest with one
 "Accept all". One suggestion's sentence had meanwhile been rewritten by a co-author; it is not applied, is marked
-outdated, and the assistant is told. The writer can undo the whole "Accept all" with one undo.
+outdated, and the assistant is told. Right after "Accept all", the writer can take it back with the Undo button on
+the accept notice.
 
 **Why this priority**: This is the safe way for agents to change shared content: nothing lands until a human decides,
 and it reuses the review comments people already know. It is the default write path.
 
 **Independent Test**: Have an agent create a proposal with suggestions in two files; accept one, reject one, accept all
 the rest from the rail and from the project review list; edit one suggestion's text first and confirm it is skipped and
-reported; undo the bulk accept.
+reported; take the bulk accept back with the notice's Undo button.
 
 **Acceptance Scenarios**:
 
 1. **Given** a proposal with open suggestions, **When** an editor clicks the tick on one, **Then** only that change is
-   applied, as one undoable step, and the suggestion is resolved as accepted.
+   applied, the suggestion leaves every list, and the audit records the editor as the author of the change.
 2. **Given** twelve open suggestions shown in the rail, **When** the editor clicks "Accept all", **Then** exactly those
    twelve are considered; a thirteenth that arrived after the rail rendered stays open and the result says so.
 3. **Given** a suggestion whose target text a human changed, **When** it is accepted (alone or in bulk), **Then** it is
    not applied, it becomes outdated with the current text shown beside it, the other suggestions in the same click are
    applied, and the agent is notified.
-4. **Given** a bulk accept, **When** the editor presses undo once, **Then** every change of that click is taken back and
-   nothing else, and the suggestions reopen.
+4. **Given** a bulk accept, **When** the editor clicks Undo on the accept notice, **Then** every change of that click
+   whose text is still untouched is taken back, and nothing else; the suggestions do not come back.
 5. **Given** an agent, **When** it tries to accept or reject any suggestion, **Then** it cannot.
-6. **Given** a suggestion the user rejected, **When** the same agent proposes the identical change again, **Then** it is
-   refused.
-7. **Given** a viewer, **When** they look at suggestions, **Then** they see them but cannot accept them.
+6. **Given** a viewer, **When** they look at suggestions, **Then** they see them but cannot accept them.
 8. **Given** a human editor, **When** they create a suggestion instead of editing, **Then** it behaves like an agent's.
 
 ---
@@ -222,14 +230,15 @@ reported; undo the bulk accept.
 
 On a project whose owner allows it, the writer gives their assistant write access. The assistant rewrites a section
 while two co-authors type elsewhere in the same file. Its edit lands; their text survives. When a co-author changes
-the very paragraph the assistant targeted, the assistant's edit is refused with the new text so it can redo it. A
-network timeout makes the assistant retry, and the change still appears once.
+the very paragraph the assistant targeted, the assistant's edit is refused with the new text so it can redo it. After a
+network timeout, the assistant re-reads the file before retrying, and the file's version shows whether its change
+landed.
 
 **Why this priority**: Direct edits unlock agents for bulk mechanical work, but only once concurrency safety is proven.
 
 **Independent Test**: Run an agent edit concurrently with scripted human typing in the same file: elsewhere (applies,
-human text intact), in the target span (refused with current text), and retried with the same request key (applied
-once).
+human text intact), in the target span (refused with current text), and after a lost answer (the re-read shows the
+change landed once).
 
 **Acceptance Scenarios**:
 
@@ -238,8 +247,8 @@ once).
 2. **Given** an agent edit whose expected text no longer matches, **When** it is submitted, **Then** nothing of the
    batch is applied and the answer lists each conflicting change with the current text there.
 3. **Given** an edit request without a base version, **When** it is submitted, **Then** it is refused as unsafe.
-4. **Given** the same request sent twice with the same request key, **Then** the change appears once and the second
-   answer equals the first; **given** the same key with a different body, **Then** it is refused.
+4. **Given** an edit whose answer was lost, **When** the agent re-reads the file, **Then** the version and text show
+   whether the edit landed, so it does not apply it twice.
 5. **Given** an edit that would remove more than the deletion threshold, **When** it is submitted, **Then** it is not
    applied and waits as a pending action for the user's approval.
 6. **Given** a role downgrade that happens while an edit is in flight, **When** the edit reaches the document, **Then**
@@ -508,7 +517,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-010a**: A live event stream counts as one long request, so it MUST be closed at once, with an "access revoked"
   event, when its grant is revoked, paused or expires, when the user is removed from the project or the agent is
   disconnected from it, when the account is deleted or its password changed or reset, when the project is set to
-  disabled, and when the instance setting is turned off or the client suspended.
+  disabled, and when the instance setting is turned off or the client suspended. A stream held by another API server
+  than the one that handled the change MUST close within 30 seconds.
 - **FR-011**: Agents (clients) MUST be approved by an instance administrator before users can grant them access;
   self-registration of clients MUST be an instance setting, off by default.
 - **FR-012**: Long-lived personal tokens MUST NOT be offered.
@@ -581,6 +591,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-099**: Agents with `files:create` MUST be able to upload a new binary file to a path inside the grant. The upload
   MUST go through the same validation as people's uploads (media type checked against the content, the instance's
   upload size limit, the same treatment of active formats such as SVG); no separate or relaxed upload path may exist.
+  An SVG MUST be stored only as rebuilt from a safe subset of SVG, and every SVG MUST be served so that it cannot run
+  code, for people's uploads as much as for agents'.
 - **FR-100**: Replacing an existing binary file MUST name the version being replaced (refused when it changed or was
   not stated) and, because the old content is lost, MUST follow the project's delete-and-move choice: refused when
   never, a pending action when with approval (showing the old and new file, with a preview for images), applied at
@@ -622,18 +634,21 @@ the task, and that every comment it reads carries its author and is marked untru
   system MUST act on exactly those, leave any other open, and report what it skipped.
 - **FR-041**: On accept, each suggestion MUST be checked against the current text: those that still match are applied
   together; those that do not MUST NOT be applied, become outdated with the current text shown, and notify the agent.
-  A suggestion MUST never be partly applied.
-- **FR-042**: Each accept click MUST be one step of the editor's own undo, per document, covering every change of that
-  click and nothing else; undoing it MUST reopen the suggestions. This is the in-editor undo while the document is
-  open; nothing is stored to undo it later.
+  A suggestion MUST never be partly applied. The server MUST apply an accept to the live document whether or not
+  anyone has the file open.
+- **FR-042**: After an accept click, the accept notice MUST offer Undo while it is shown; Undo takes back every change
+  of that click whose text is still untouched, and nothing else. The suggestions do not come back. Nothing is stored
+  to undo it later.
 - **FR-042a**: An editor MUST be able to decline, in one click, every open suggestion and pending action of one agent
   (from the project review list filtered to that agent, or from that agent's entry on the account page for the
   projects where the user is an editor); the list declined is the one shown (FR-040).
 - **FR-043**: Accepting MUST require the clicking user to be an editor or owner and MUST be recorded as that user's
-  action, with the proposal and the originating agent in the audit record.
+  action, with the proposal and the originating agent in the audit record. The accepted text counts as that user's
+  edit: it carries no agent change marker.
 - **FR-044**: Agents MUST NOT be able to accept or reject any suggestion.
-- **FR-045**: Rejecting MAY carry a reason, which MUST reach the agent; the same change re-proposed by the same grant
-  after rejection MUST be refused.
+- **FR-045**: Rejecting MAY carry a reason, which MUST reach the agent. An accepted, rejected, withdrawn or replaced
+  suggestion MUST be deleted from every list; only its audit record remains. An agent MAY propose a change that was
+  rejected before.
 - **FR-046**: An agent MUST be able to replace an outdated suggestion with a corrected one, and to withdraw its open
   suggestions.
 - **FR-047**: Humans MUST be able to create suggestions too.
@@ -659,7 +674,7 @@ the task, and that every comment it reads carries its author and is marked untru
   audit record that answers it, and shown as "asked by <member>" wherever the result is reviewed or approved.
 - **FR-095**: A mention or assignment written by an agent MUST never send a request event to any agent.
 - **FR-096**: An agent's replies, suggestions and proposals MUST be able to name the thread they answer; they then
-  appear in that thread, and accepting every suggestion that answers a task MUST close the task.
+  appear in that thread, and an accept that leaves no open suggestion answering a task MUST close the task.
 - **FR-097**: What an agent does in answer to a request MUST stay within its effective permission (FR-013): a request
   never widens it, and in a suggest-only project the answer can only be replies and suggestions.
 
@@ -677,8 +692,8 @@ the task, and that every comment it reads carries its author and is marked untru
   (an edit session on it, a live event stream on its project, or a request about it in the last 10 minutes); they are dropped after that and lost on
   restart. An edit based on a version older than the kept changes MUST be refused with the current version, so the
   agent re-reads.
-- **FR-055**: A request carrying a request key MUST have its effect at most once for 24 hours; the same key with a
-  different body MUST be refused.
+- **FR-055**: Agent writes carry no request key. An agent whose answer was lost MUST re-read the file before retrying;
+  its version shows whether the change landed.
 - **FR-056**: A batch removing more than 20% of a document or more than 2,000 characters (instance-configurable) MUST
   become a pending action.
 - **FR-057**: Agent edits MUST respect every lock and rule that applies to the user's own edits (for example, a project
@@ -695,7 +710,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-059a**: When a project allows deletes and moves without approval, an agent's delete or move MUST apply at once,
   be audited, appear in the agent's activity and the project's change markers, and notify members who have the file
   open. It cannot be undone in AsciiDoCollab; the file's last committed version is in git. The instance's approval-required setting still turns these into pending actions, and a file a git operation
-  holds is refused like any other write.
+  holds is refused like any other write. A move's destination, like the path of a new file or upload, MUST be inside
+  the grant's paths.
 - **FR-060**: Pending actions MUST expire after 24 hours; on approval, all permission and policy checks MUST run again
   before the action executes; pushes MUST also require the user to re-authenticate and MUST never rewrite remote
   history.
@@ -815,12 +831,12 @@ the task, and that every comment it reads carries its author and is marked untru
   registration (RFC 7591) only when the instance enables it.
 - **FR-076**: The agent interface MUST be described by an OpenAPI 3.1 document; errors MUST use Problem Details
   (RFC 9457); versions and conditional requests MUST use HTTP validators (RFC 9110: `ETag`, `If-Match`,
-  `If-None-Match`, 304, 412, 428); retries MUST use the `Idempotency-Key` header; limits MUST be announced with the
+  `If-None-Match`, 304, 412, 428); limits MUST be announced with the
   `RateLimit` / `RateLimit-Policy` headers and `Retry-After`; live events MUST use Server-Sent Events; pagination MUST
   use `Link` headers (RFC 8288).
 - **FR-077**: An MCP server MUST expose the agent interface as tools and file resources, authorize per the MCP
   authorization specification, exchange its credential for an agent-interface credential (RFC 8693) so the user, grant
-  and agent stay visible, mark tools read-only, destructive or idempotent, carry binary files (FR-102), and grant
+  and agent stay visible, mark tools read-only or destructive, carry binary files (FR-102), and grant
   nothing the agent interface does not.
 
 ### Key Entities
@@ -835,7 +851,8 @@ the task, and that every comment it reads carries its author and is marked untru
   its edit session and requests, shown in the UI.
 - **Instance agent setting**: off, approval-required, on; client self-registration on/off; default limits.
 - **Suggestion** (a review item kind): one proposed change with anchor, expected text, new text, rationale, outcome
-  (open, accepted, rejected, outdated, superseded, withdrawn), author user and originating grant.
+  (open or outdated; accepted, rejected, withdrawn and replaced suggestions are deleted and live on only in the
+  audit), author user and originating grant.
 - **Proposal**: a titled group of suggestions from one agent request.
 - **Binary file** (existing asset): downloaded, uploaded and replaced by agents under the same validation as people's
   uploads; a replacement follows the delete-and-move choice.
@@ -844,7 +861,7 @@ the task, and that every comment it reads carries its author and is marked untru
 - **Pending action**: a destructive request awaiting approval (kind, exact effects, requesting agent and, when it
   answers another member's request, that member, expiry, state).
 - **Edit session**: an agent's working context (files, last-seen versions, claimed regions, expiry).
-- **Agent change**: an applied agent edit or accepted batch, attributed to its agent and user; not stored for revert.
+- **Agent change**: an applied agent edit, attributed to its agent and user; not stored for revert.
 - **Audit record** (existing): extended with the originating grant.
 
 ## Success Criteria *(mandatory)*
@@ -857,7 +874,8 @@ the task, and that every comment it reads carries its author and is marked untru
   subsequent requests reflect it, including requests already in flight that had not yet written.
 - **SC-003**: A user connects an agent with read access to one project in under 2 minutes, without typing a password
   into the agent.
-- **SC-004**: An editor accepts or rejects a 50-suggestion proposal in a single click, and undoes it in a single undo.
+- **SC-004**: An editor accepts or rejects a 50-suggestion proposal in a single click, and takes it back with one Undo
+  click.
 - **SC-005**: An agent learns of a concurrent change to its file in the response to its next request, 100% of the time.
 - **SC-006**: A copied agent credential is refused 100% of the time when used without the agent's key, and expires
   within 10 minutes even with it.

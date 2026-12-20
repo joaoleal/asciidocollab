@@ -7,6 +7,10 @@ rateLimitMax` / `rateLimitWindow`, env `ASCIIDOCOLLAB_AGENT_OAUTH_<ENDPOINT>_RAT
 `429` with `Retry-After` when exceeded (SEC-007). Errors follow RFC 6749 §5.2 (`{ error, error_description }`). Every
 endpoint refuses while `agents.mode = off` with `access_denied` / `temporarily_unavailable` as fits the endpoint.
 
+The public base URL is the existing `ASCIIDOCOLLAB_API_FRONTEND_URL` setting. It gives the `issuer`, the RFC 9728
+`resource`, and the expected DPoP `htu` (base URL plus request path); request headers are never used for any of them
+(research D2).
+
 ## Discovery
 
 | Route | Body | Notes |
@@ -50,7 +54,7 @@ Rate limit: `decision`.
 | `authorization_code` | `code`, `redirect_uri`, `code_verifier`, `client_id` (+ secret for confidential) | access + refresh, both bound to the proof's `jkt` |
 | `urn:ietf:params:oauth:grant-type:device_code` | `device_code`, `client_id` | `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, or tokens |
 | `refresh_token` | `refresh_token` | new access + new refresh (same family); a spent refresh token revokes the grant and answers `invalid_grant` |
-| `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` (an `MCP`-audience access token), `subject_token_type=…:access_token`, `resource=…/agent/v1` | an `AGENT_API` access token for the same grant and key; never broader (used by `apps/mcp`, research D16) |
+| `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` (an `MCP`-audience access token), `subject_token_type=…:access_token`, `resource=…/agent/v1` | only for `apps/mcp`, authenticated as a registered confidential actor over the internal mTLS connection; anyone else gets `unauthorized_client`. Issues an `AGENT_API` access token for the same grant, never broader, bound to the MCP server's DPoP key, with `act` naming `apps/mcp`, lifetime ≤ 5 minutes, no refresh token, revoked with the subject token; audit records carry `via: mcp` (research D16) |
 
 Success: `{ access_token, token_type: "DPoP", expires_in: 600, refresh_token, scope, authorization_details }`.
 `DPoP` nonce: a missing or stale nonce answers `400 use_dpop_nonce` with a `DPoP-Nonce` header.
@@ -60,7 +64,7 @@ Success: `{ access_token, token_type: "DPoP", expires_in: 600, refresh_token, sc
 | Route | Notes |
 |---|---|
 | `POST /oauth/revoke` (RFC 7009) | `token`, `token_type_hint`; revoking a refresh token revokes the grant; always `200`. Rate limit: `revoke`. |
-| `POST /oauth/introspect` (RFC 7662) | confidential clients and `apps/mcp` only; `{ active, scope, client_id, sub, exp, cnf: { jkt }, aud, authorization_details }`. Rate limit: `introspect`. |
+| `POST /oauth/introspect` (RFC 7662) | confidential clients and `apps/mcp` only; `{ active, scope, client_id, sub, exp, cnf: { jkt }, aud, authorization_details }` only for a token issued to the calling client (for `apps/mcp`: an `MCP`-audience token), otherwise `{ active: false }`. Rate limit: `introspect`, per client; every call audited. |
 
 ## Dynamic registration (RFC 7591)
 

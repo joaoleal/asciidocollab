@@ -8,7 +8,8 @@
   `/.well-known/oauth-protected-resource/mcp`, whose metadata points to the API's authorization server. Tokens carry
   audience `MCP` and are DPoP-bound (FR-007).
 - On session start the server exchanges the MCP token for an `AGENT_API` token (RFC 8693) and calls `/agent/v1` with
-  its own DPoP key. It has no database access and imports no domain use case: everything goes through the agent API,
+  its own DPoP key. Only `apps/mcp` may exchange (internal mTLS); the exchanged token lives at most 5 minutes, has no
+  refresh token, is held only in memory for the session, and dies with the MCP token ([oauth.md](./oauth.md)). It has no database access and imports no domain use case: everything goes through the agent API,
   so outcomes and audit records are identical (US7 scenario 2).
 - Each tool result starts with the `changes` notice when the agent API returned one (US7 scenario 3).
 - Errors: the agent API's Problem Details become tool errors with `isError: true`, keeping `refusal.reason`.
@@ -25,18 +26,18 @@
 | `changes_since` | `GET …/changes` | readOnly |
 | `who_is_here` | `GET …/presence` | readOnly |
 | `list_review_items` | `GET …/review-items` | readOnly |
-| `reply` | `POST …/replies` | idempotent (key derived from the call id) |
-| `propose_changes` | `POST …/proposals` | idempotent |
-| `withdraw_suggestions` | `POST …/suggestions/withdraw` | idempotent |
-| `edit_file` | `POST …/edits` | idempotent |
-| `create_file` | `POST …/files` | idempotent |
-| `upload_file` | `POST …/uploads` | idempotent; `{ path, mimeType, base64 }`, decoded size ≤ instance limit (FR-102) |
+| `reply` | `POST …/replies` | — |
+| `propose_changes` | `POST …/proposals` | — |
+| `withdraw_suggestions` | `POST …/suggestions/withdraw` | — |
+| `edit_file` | `POST …/edits` | — |
+| `create_file` | `POST …/files` | — |
+| `upload_file` | `POST …/uploads` | `{ path, mimeType, base64 }`, decoded size ≤ instance limit (FR-102) |
 | `replace_binary` | `PUT …/content` | destructive |
 | `delete_file` | `DELETE …/files/{f}` | destructive |
 | `move_file` | `POST …/move` | destructive |
-| `open_edit_session` / `close_edit_session` | edit-sessions | idempotent |
+| `open_edit_session` / `close_edit_session` | edit-sessions | — |
 | `git_status` / `git_log` / `git_diff` | git reads | readOnly |
-| `git_commit` | `POST …/git/commits` | idempotent |
+| `git_commit` | `POST …/git/commits` | — |
 | `request_push` | `POST …/git/push-requests` | destructive |
 | `pending_action_status` | `GET …/pending-actions/{id}` | readOnly |
 

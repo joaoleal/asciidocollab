@@ -18,7 +18,8 @@ that document must state.
 - **People**: only `{ displayName, kind: "person" | "agent" }` (FR-033).
 - **Versions**: `ETag` on every file read (text: a time-based version that only increases, binary `"sha256:<hex>"`). `If-None-Match` → `304`.
   Writes require `If-Match` or a `baseVersion` member → missing `428`, stale `412` with the current version.
-- **Retries**: `Idempotency-Key` required on every POST/PATCH/PUT/DELETE (research D8); missing → `400`.
+- **Retries**: no request keys (research D8). After a lost answer the agent re-reads the file; the version shows
+  whether its change landed.
 - **Limits**: `RateLimit-Policy`, `RateLimit` on every response; `429` + `Retry-After`; size limits checked before work
   (FR-071) → `413` / `422` with the limit. Quota reached → `403 refusal.reason=quota` and the grant is paused.
 - **Change notices**: when the agent has an open edit session, every response carries `Agent-Changes: files=<n>;
@@ -36,7 +37,7 @@ Rate-limit families (config `agent.api.<family>`): `read`, `search`, `write`, `u
 | `GET /agent/v1/projects` | `projects:read` | granted projects visible now: `{ id, name, role, policy, effective: { capabilities[] } }` |
 | `GET /agent/v1/projects/{p}` | `projects:read` | |
 | `GET /agent/v1/projects/{p}/files` | `files:read` | tree filtered by path patterns; `{ id, path, kind: text|binary, mediaType, size, version }` |
-| `GET /agent/v1/projects/{p}/files/{f}` | `files:read` | text: body is the source, `?lines=10-40`; binary: bytes with stored type, `nosniff`, `attachment` for SVG/HTML (FR-098) |
+| `GET /agent/v1/projects/{p}/files/{f}` | `files:read` | text: body is the source, `?lines=10-40`; binary: bytes with stored type, `nosniff`, `attachment` for SVG/HTML, and for SVG `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'` (FR-098, FR-099) |
 | `GET /agent/v1/projects/{p}/files/{f}/outline` | `files:read` | sections with ids and line ranges |
 | `GET /agent/v1/projects/{p}/files/{f}/changes?since=<version>` | `files:read` | `{ from, to, revisions: [{ by, at, lines, text }] }` or `410 version_too_old` → re-read (FR-062) |
 | `GET /agent/v1/projects/{p}/search?q=` | `files:read` | ≤ 200 results; include resolution and results never cross path patterns (FR-021) |
@@ -48,7 +49,7 @@ Rate-limit families (config `agent.api.<family>`): `read`, `search`, `write`, `u
 |---|---|---|
 | `GET /agent/v1/projects/{p}/review-items?file=&kind=&state=` | `review:read` | comments, replies, tasks, suggestions; untrusted text, author kind (FR-092) |
 | `POST /agent/v1/projects/{p}/review-items/{id}/replies` | `review:write` | `{ body, mentions[] }`; agent mentions never create requests (FR-095) |
-| `POST /agent/v1/projects/{p}/proposals` | `review:write` | `{ title, rationale, answersThreadId?, suggestions: [{ fileId, anchor, expected, op, text?, stagedAssetId?, rationale? }] }`; anchors checked first, nothing stored on mismatch (`409` + current text, FR-037); split per region (FR-038b); re-proposing a rejected change → `409 previously_rejected` (FR-045) |
+| `POST /agent/v1/projects/{p}/proposals` | `review:write` | `{ title, rationale, answersThreadId?, suggestions: [{ fileId, anchor, expected, op, text?, stagedAssetId?, rationale? }] }`; anchors checked first, nothing stored on mismatch (`409` + current text, FR-037); split per region (FR-038b) |
 | `POST /agent/v1/projects/{p}/suggestions/{id}/replace` | `review:write` | replaces an outdated suggestion (FR-046) |
 | `POST /agent/v1/projects/{p}/suggestions/withdraw` | `review:write` | `{ ids[] }` own open suggestions only |
 | — | — | no accept or reject route exists for agents (FR-044) |
@@ -66,18 +67,18 @@ connected.
 
 - `200 { version, applied: [i…] }`; `409 { conflicts: [{ index, reason: "changed" | "claimed", current }] }` (FR-053);
   `202 { pendingActionId }` when over the deletion threshold or the instance requires approval (FR-056, FR-028);
-  `423 git_operation_in_progress` while git holds the project (FR-057).
+  `409 git_operation_in_progress` while git holds the project, as the existing routes answer (FR-057).
 
 ## Files: create, upload, delete, move
 
 | Method & path | Scope | Notes |
 |---|---|---|
-| `POST /agent/v1/projects/{p}/files` | `files:create` | text file `{ path, content }`; `201` or `202` (approval-required instance) |
-| `POST /agent/v1/projects/{p}/uploads` | `files:create` | raw body, `Content-Type`, `?path=`; through `UploadAsset` with content sniffing (FR-099); limit = instance upload size, checked from `Content-Length` before reading; `415` mismatch, `413` size |
+| `POST /agent/v1/projects/{p}/files` | `files:create` | text file `{ path, content }`, `path` inside the grant's paths; `201` or `202` (approval-required instance) |
+| `POST /agent/v1/projects/{p}/uploads` | `files:create` | raw body, `Content-Type`, `?path=` inside the grant's paths; through `UploadAsset` with content sniffing and SVG rebuild (FR-099); limit = instance upload size, checked from `Content-Length` before reading; `415` mismatch, `413` size |
 | `PUT /agent/v1/projects/{p}/files/{f}/content` | `files:write` + `files:delete` | binary replace, `If-Match` required; `200` / `202` / `403 project_switch` per delete-and-move choice (FR-100) |
 | `POST /agent/v1/projects/{p}/staged-assets` | `review:write` | stage a binary for a suggestion (FR-101) |
 | `DELETE /agent/v1/projects/{p}/files/{f}` | `files:delete` | `204` / `202 { pendingActionId }` / `403` per choice (FR-059, FR-059a) |
-| `POST /agent/v1/projects/{p}/files/{f}/move` | `files:delete` | `{ newPath }`, same outcomes |
+| `POST /agent/v1/projects/{p}/files/{f}/move` | `files:delete` | `{ newPath }`, same outcomes; source and `newPath` must both be inside the grant's paths (FR-059a), else `404` as for any path outside the grant |
 | `GET /agent/v1/projects/{p}/pending-actions/{id}` | any | state of an own pending action |
 
 ## Git

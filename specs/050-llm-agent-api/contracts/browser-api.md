@@ -29,14 +29,13 @@ Each write route has a configurable rate limit under `agent.browser.<route>` unl
 | Route | Notes |
 |---|---|
 | `POST /projects/:projectId/suggestions` | a human suggestion (FR-047) |
-| `POST /projects/:projectId/suggestions/accept` | `{ items: [{ id, updatedAt }], applyOn: "client" | "server" }` → client: `{ reservation, accepted: [...], skipped: [...] }`; server: applied via collab, `{ accepted, outdated, skipped }` (research D9) |
-| `POST /projects/:projectId/suggestions/commit` | `{ reservation, applied: [id], outdated: [{ id, current }] }` |
-| `POST /projects/:projectId/suggestions/reopen` | `{ ids }` after an editor undo |
-| `POST /projects/:projectId/suggestions/reject` | `{ items, reason? }` |
+| `POST /projects/:projectId/suggestions/accept` | `{ items: [{ id, updatedAt }] }` → collab applies them to the live document whether or not it is open (research D9); `{ accepted: [{ id, range, replaced }], outdated: [{ id, current }], skipped: [...] }`. Accepted suggestions are deleted; `range`/`replaced` stay in the browser for Undo only |
+| `POST /projects/:projectId/suggestions/undo-accept` | `{ changes: [{ yjsStateId, range, expected, replacement }] }` from the accept notice; a change whose text was touched since is left alone and reported. Editor or owner only; audited |
+| `POST /projects/:projectId/suggestions/reject` | `{ items, reason? }`; rejected suggestions are deleted, the reason reaches the agent |
 | `GET /projects/:projectId/review-queue?agent=&file=&cursor=` | suggestions and pending actions together (FR-082) |
 | `POST /projects/:projectId/pending-actions/:id/approve` | re-authorizes at run time; push also requires recent re-authentication (`401 reauth_required`) |
 | `POST /projects/:projectId/pending-actions/:id/reject` | |
-| `POST /auth/reauthenticate` | `{ password }` → stamps `reauthAt` on the session; rate-limited like sign-in |
+| `POST /auth/reauthenticate` | `{ password }` → stamps `reauthAt` on the session; rate-limited like sign-in, and failures count toward the sign-in lockout (`AuthAttemptTelemetry`); on lockout the session is ended |
 
 The existing review routes gain: `mentions: [{ userId } | { grantId }]` on create and reply; `assigneeGrantId` on task
 assignment; `GET /projects/:projectId/mention-candidates?q=` (members and connected agents, FR-093).

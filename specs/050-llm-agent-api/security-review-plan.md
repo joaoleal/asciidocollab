@@ -105,7 +105,7 @@ SEC-014.
     in memory for the MCP session, and is revoked when the subject token is.
   - Audit records carry `via: mcp`.
   - Correct `contracts/oauth.md` to match.
-- **Status**: New.
+- **Status**: Decided: fix as proposed (restricted exchange). Applied to research D16, `contracts/oauth.md`, `contracts/mcp.md`.
 
 #### PSEC-002 — "Streams close at once" holds only on the replica that processed the revocation (Medium)
 
@@ -117,7 +117,7 @@ SEC-014.
   - (a) Publish revocations through Postgres `LISTEN/NOTIFY`, which needs no new service.
   - (b) Record "single API replica" as a deployment constraint for this feature.
   - (c) Accept the 30 s window explicitly and amend FR-010a's wording.
-- **Status**: New. It is related to SEC-003, which was accepted for narrowing but not for revocation.
+- **Status**: Decided: accept the 30 s window on other replicas; FR-010a reworded. Accepted risk, revisit if the API runs more than one replica in production.
 
 #### PSEC-003 — Introspection is not scoped to the caller's own tokens (Medium)
 
@@ -130,7 +130,7 @@ SEC-014.
     audience).
   - Rate-limit by client.
   - Audit every introspection.
-- **Status**: New.
+- **Status**: Decided: fix as proposed. Applied to `contracts/oauth.md`.
 
 #### PSEC-004 — DPoP `htu` check behind the Caddy edge is unspecified (Medium)
 
@@ -145,7 +145,7 @@ SEC-014.
     `agent.publicBaseUrl`) plus the route path, ignoring the query string and fragment (RFC 9449 §4.3).
   - Never compute it from request headers.
   - The same base URL feeds `issuer` and the RFC 9728 `resource`.
-- **Status**: New.
+- **Status**: Decided: fix, using the existing `ASCIIDOCOLLAB_API_FRONTEND_URL` (no new setting). Applied to research D2, `contracts/oauth.md`.
 
 #### PSEC-005 — The SVG upload check is a denylist (Medium)
 
@@ -162,7 +162,7 @@ SEC-014.
     `#fragment`.
   - Also serve the inline image route with `Content-Security-Policy: sandbox; default-src 'none'; style-src
     'unsafe-inline'` and `nosniff`, so a missed vector is inert.
-- **Status**: New. Affects the existing upload path too.
+- **Status**: Decided: allowlist rebuild on upload, sandbox CSP and `nosniff` when served, preview through `<img>`, one-off rebuild of existing SVGs. Applied to FR-099, research D15, plan, `contracts/agent-api.md`.
 
 #### PSEC-006 — A move's destination is not required to be inside the grant's paths (Medium)
 
@@ -175,7 +175,7 @@ SEC-014.
     patterns.
   - The destination is checked with the same resolver as reads.
   - State this in the contracts and in `AgentAuthorizer`.
-- **Status**: New.
+- **Status**: Decided: fix as proposed. Applied to FR-059a, research D5, `contracts/agent-api.md`.
 
 ### Unsafe assumptions
 
@@ -193,7 +193,7 @@ SEC-014.
 - **Fix**: On `commit`, collab confirms through the revision journal (`changes-since` from the reservation version)
   that a revision by this user contains the suggestion's replacement at the anchor. Only a confirmed apply records
   "accepted" and creates the agent change marker. Otherwise it is recorded as "accepted by <user>, not verified".
-- **Status**: New.
+- **Status**: Resolved by redesign: collab applies every accept to the live document, so the server never trusts a browser's report; the accepting person is the author (no agent change marker) and decided suggestions are deleted. Applied to FR-041 to FR-045, research D9, D12, data model, contracts.
 
 ### Missing controls
 
@@ -206,7 +206,7 @@ SEC-014.
 - **Fix**:
   - Reuse the sign-in failure telemetry (`AuthAttemptTelemetry`) and its lockout.
   - On lockout, end the session.
-- **Status**: New.
+- **Status**: Decided: fix as proposed. Applied to `contracts/browser-api.md`.
 
 #### PSEC-009 — Idempotency records keep response bodies after the grant ends (Low)
 
@@ -217,7 +217,7 @@ SEC-014.
 - **Fix**:
   - Delete the grant's records when it is revoked.
   - Store conflict responses without the `current` text; a replay re-reads it.
-- **Status**: New.
+- **Status**: Resolved by removal: request keys and saved replies are dropped (FR-055, research D8); a lost answer is resolved by re-reading.
 
 ### Informational
 
@@ -226,7 +226,7 @@ SEC-014.
 - **Location**: `research.md` D5.
 - **Assessment**: Bounded by one internal call (5 s timeout). Acceptable when documented as residual risk, next to the
   accepted SEC-001 to SEC-006.
-- **Status**: Recorded.
+- **Status**: Decided: recorded as accepted residual risk (research D5).
 
 ## Confirmed secure patterns
 

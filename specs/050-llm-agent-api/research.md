@@ -60,6 +60,11 @@ reader can check them.
   grant (FR-005). Every agent request carries `Authorization: DPoP <token>` and a `DPoP` proof JWT; the server checks
   the proof's signature against its embedded JWK, `htm`, `htu`, `iat` (±60 s), `ath`, a server-issued nonce, the `jti`
   replay cache, and that the key's thumbprint equals the token's `jkt`.
+- **Expected `htu`**: the existing public URL setting `ASCIIDOCOLLAB_API_FRONTEND_URL` (`config.server.frontendUrl`,
+  `https://${ADC_DOMAIN}` in production) plus the request path, without query or fragment (RFC 9449 §4.3). The edge
+  forwards `/api*`, `/auth*` and the new agent, OAuth and well-known paths unchanged, so the path the API sees is the
+  public path. Request headers (`Host`, `X-Forwarded-*`) are never used. The same setting gives the `issuer` and the
+  RFC 9728 `resource`; no new setting.
 - **Library**: `jose` (MIT, zero dependencies, maintained) for JWS verification and JWK thumbprints, only in
   `packages/infrastructure` behind a `DpopProofVerifier` port. Allowed algorithms: `ES256`, `EdDSA`; `none` and
   symmetric algorithms are refused.
@@ -98,12 +103,15 @@ reader can check them.
   project agent policy, and the instance setting each time. Every agent use case calls it at the start and **again
   immediately before handing a write to collab or to storage**. `not_in_grant` and a missing resource map to the same
   404 (FR-020). Each refusal is audited with `recordAuthorizationDenial` (`reason` = the refusal code).
+  Every path an operation touches is checked: a move's source **and** destination, and the path of a create or upload,
+  must match the grant's patterns, through the same resolver as reads (FR-059a).
 - **Capabilities, not scopes, inside the domain**: scopes map to capabilities (`read`, `review.write`, `edit`,
   `create`, `delete_move`, `git.read`, `git.commit`, `git.push_request`), each with the minimum role of FR-015.
   The policy switches and the instance setting turn a capability off or into "needs approval".
 - **Residual window**: between the second check and the Yjs transaction there is one internal HTTP call (bounded by
   its 5 s timeout). A downgrade that commits inside that window lands after the write. Recorded as a known limit; SC-002
-  is tested with the downgrade committed before the second check.
+  is tested with the downgrade committed before the second check. Accepted as residual risk in the plan's security
+  review.
 - **Alternatives considered**: Checking inside collab (collab would need the membership, grant and policy tables and
   the instance setting: a second authorization engine). Row locks on `ProjectMember` (raw SQL outside Prisma's model,
   Architecture constitution forbids without a recorded exemption, and it would block owners' membership changes behind
@@ -146,49 +154,61 @@ reader can check them.
   compare the live text there with `expected`, then apply all (atomic) or the clean ones (partial) right to left.
   When `baseVersion` is too old (D6), nothing is applied: the answer is `412` with the current version.
   Answer the new version, per-edit outcome and, for conflicts, the current text. The carry-over uses the existing
-  first-party `carry-over.ts` edit algebra (Constitution IV: extend an in-repo asset).
+  first-party `carry-over.ts` edit algebra (Constitution IV: extend an in-repo asset), moved from `apps/collab` to
+  `packages/domain` (it is pure and dependency-free) so collab and the API import it from there instead of one app
+  importing another. The rule "the expected text is still at this anchor" lives there once, used by direct edits and
+  by accepts; the browser never decides it.
 - **Deletion threshold** (FR-056) and quotas are checked in the API before dispatch, using the resolved sizes the
   collab `dry-run` flag returns; a dry run applies nothing.
 - **Alternatives considered**: Reusing `apply-structured-replacement` (it skips mismatches silently and is keyed by
   match ordinal over the whole document: no base version, no atomicity, no conflict report). Reusing
   `apply-full-content` (a whole-file replace, banned by FR-050).
 
-## D8. Idempotency: Postgres records keyed by grant + method + route + key
+## D8. No request keys: a lost answer is resolved by re-reading
 
-- **Decision**: `IdempotencyRecord(grantId, method, route, key, bodyHash, status, responseBody, createdAt)`, unique on the
-  first four (SEC-008). The first request inserts an `in_progress` row; a concurrent duplicate gets 409
-  `idempotency_in_progress`; a later duplicate with the same body hash replays the stored response; a different body
-  gets 422 `idempotency_key_reused`. Rows expire after 24 hours (FR-055). Required on every non-GET agent route except
-  token and revocation.
+- **Decision**: Agent writes carry no `Idempotency-Key` and the server keeps no record of past requests (FR-055). An
+  agent whose answer was lost re-reads the file: the version (D6) and the text show whether its change landed. A
+  repeated anchored edit whose text was already replaced is refused as a conflict; a repeated insert or create can
+  land twice, which the agent avoids by re-reading first.
+- **Rationale**: Saved replies would hold document text after a grant ends; time-based versions already tell the agent
+  what it needs.
+- **Alternatives considered**: Postgres records keyed by grant + method + route + key, keeping the reply or only the
+  outcome (declined by the user).
 
-## D9. Suggestions: a third review item kind, accepted in the editor that shows it
+## D9. Suggestions: a third review item kind, accepted by collab on the live document
 
 - **Decision (storage)**: `ReviewItemKind` gains `SUGGESTION`. A suggestion is a root `ReviewComment` row whose
   anchor is the existing anchor (relative position pair + quote); the quote's `exact` is the text it replaces
   (FR-035). New nullable columns hold the suggestion payload (`suggestionOp`, `suggestionText`, `suggestionAssetId`,
   `outcome`, `proposalId`, `grantId`, `answersThreadId`, `requestedById`). A `Proposal` table groups them. The entity
   invariants extend the existing ones (a suggestion has an anchor unless it creates a file; no status/assignee).
-- **Decision (accept)**: Accepting applies the change **in the accepting user's own editor** when the document is open
-  there, so the accept is one step of that user's `Y.UndoManager` (FR-042):
-  1. `POST …/suggestions/accept` with the exact ids and versions shown (FR-040) **reserves** them (state `accepting`,
-     30 s lease, permission checked, audit pending).
-  2. The client resolves each anchor, checks the live text equals `exact`, and applies the matching ones in **one**
-     local Yjs transaction with the editor's tracked origin.
-  3. `POST …/suggestions/commit` reports which applied and which were outdated; the server marks them accepted or
-     outdated, writes the audit, notifies the agent. An expired lease returns the suggestions to open.
-  Undoing the step calls `…/suggestions/reopen` for the ids of that step (the client keeps the id list on the undo
-  stack item's meta).
-  When the document is **not** open in the accepting client (bulk accept from the project review list across files),
-  the server applies through collab's `apply-anchored-edits` with the suggestion's anchor and expected text; there is
-  no editor undo in that case, which the spec allows (undo is per open document).
-- **Rationale**: A change applied by the server arrives in the browser as a remote update, which `Y.UndoManager` does
-  not track; only a local transaction can be undone with one keystroke. The reservation makes a bulk accept act on
-  exactly the listed suggestions and stops two people accepting the same one.
+- **Decision (accept)**: Collab applies every accept to the live document, loading it if no one has it open, by the
+  same path as agent edits; the browser only sends the ids. There is one rule whether or not anyone has the file open:
+  1. `POST …/suggestions/accept` with the exact ids shown (FR-040). The API checks the user is an editor or owner and
+     claims the suggestions with a conditional update (`OPEN` → `ACCEPTING`); ids already claimed or gone are reported
+     as skipped, so two people cannot accept the same one.
+  2. The API calls collab `apply-suggestions` once per document with each suggestion's relative-position anchor and
+     expected text. Collab resolves the anchors, checks the text (D7), and applies the matching ones in one
+     transaction attributed to the accepting user.
+  3. Applied suggestions are deleted, mismatches become `OUTDATED` with the current text, and a failed call returns
+     the claimed ones to `OPEN`. The audit records the user as the actor, with the proposal and the originating agent;
+     the agent is notified. The accepted text is the user's edit: no agent change marker (D12).
+  The answer carries, per applied change, its new range (relative positions) and the replaced text. The browser keeps
+  them only in the accept notice; **Undo** sends them back to `…/suggestions/undo-accept`, which collab applies as
+  edits whose expected text is the accepted text, so a change someone has since touched is left alone and reported.
+  Nothing is stored on the server for Undo, and the suggestions do not come back (FR-042).
+  Rejecting, withdrawing and replacing delete the suggestion and write the audit record (FR-045). An agent may
+  propose a change that was rejected before.
+- **Rationale**: Applying in collab means a change never depends on a person's browser, the server never trusts a
+  client's report of what it applied, and the same anchor check serves direct edits and accepts. Undo cannot use the
+  editor's own undo, because a server-applied change reaches the editor as a remote update.
 - **Large suggestions** (FR-038a): rendering only; the stored change stays one replacement. Region splitting
   (FR-038b) happens at proposal creation: the API diffs `exact` against the new text with the line-level pass of
   `carry-over.ts` and stores one suggestion per separated hunk.
 - **Alternatives considered**: A separate `Suggestion` table (duplicates anchoring, threads, rail, tray and project
-  list; the spec requires reuse, FR-034). Server-side apply with a custom undo (no history is kept by design, FR-058).
+  list; the spec requires reuse, FR-034). Applying in the accepting user's editor as a local Yjs transaction, with a
+  server-side fallback when the file is not open (two paths with different rules, and the server would trust the
+  browser's report of what it applied).
 
 ## D10. Pending actions: a table, listed with suggestions
 
@@ -222,10 +242,11 @@ reader can check them.
 
 ## D12. Change markers on agent text: anchored records, 30 days
 
-- **Decision**: Each applied agent edit (direct, or an accepted suggestion) stores an `AgentChangeMarker(documentId,
+- **Decision**: Each applied direct agent edit stores an `AgentChangeMarker(documentId,
   anchorRelPos, grantId, agentName, userId, appliedAt)`, using the review anchor packing. The editor shows a marker on
   the range while it still resolves; hover names agent, user and time (FR-080). Rows older than 30 days are swept.
-  They are attribution, not history: no old text is stored (FR-058).
+  They are attribution, not history: no old text is stored (FR-058). An accepted suggestion gets no marker: the
+  accepting user is its author (FR-043).
 
 ## D13. Notifications and mentions
 
@@ -245,21 +266,34 @@ reader can check them.
   `registry.close(selector, reason)`, which writes `event: access-revoked` and ends the response. Streams are capped
   per grant (default 4) and announce `retry:`.
 - **Multiple API replicas**: the bus is in-process today (an existing limitation); revocation is additionally caught by
-  re-checking the grant state every 30 s on each stream.
+  re-checking the grant state every 30 s on each stream, so a stream on another replica closes within 30 s (FR-010a,
+  accepted in the plan's security review).
 
 ## D15. Binary files: one upload path, now checked against content
 
 - **Decision**: Agent uploads call `UploadAssetUseCase` unchanged in authority (a new `AgentUploadAsset` use case only
   adds the agent authorizer and quota, then delegates). Because FR-099 requires the media type to be checked against the
   content and today's use case trusts the declared type, the use case gains a `MediaTypeSniffer` port (infrastructure
-  adapter: magic-byte signatures for every allowlisted type; SVG must parse as XML with an `<svg>` root and contain no
-  `<script>`, event-handler attributes, or external references, else it is refused). This also hardens people's
-  uploads, which go through the same use case (Principle IX: one path).
+  adapter: magic-byte signatures for every allowlisted type). This also hardens people's uploads, which go through the
+  same use case (Principle IX: one path).
+- **SVG** (FR-099), four layers, for people's and agents' uploads alike:
+  1. **Rebuild on upload**: an `SvgSanitizer` port; the infrastructure adapter parses with a strict XML parser (no
+     DTD, no entities, limits on size, depth and node count) and writes a new document from an allowlist of drawing
+     elements and presentation attributes. Dropped: `script`, `foreignObject`, event-handler attributes, animation
+     elements that change links or attributes, and every link or CSS `url()` except a same-file `#id`; `style`
+     elements and attributes keep only allowlisted properties. Only the rebuilt file is stored; a file that does not
+     parse is refused.
+  2. **Served inert**: every SVG response (the existing `/projects/:id/images/*` route, which serves inline, and the
+     agent download) carries `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'` and
+     `X-Content-Type-Options: nosniff`, so opening it directly runs nothing even if the rebuild missed something.
+  3. **Preview through `<img>`**: the preview shows SVG images through `<img>`, where browsers never run scripts.
+  4. **Existing files**: SVGs stored before this feature are rebuilt once at startup.
 - **Downloads**: the agent route sets `Content-Type` from the stored type, `X-Content-Type-Options: nosniff`,
   `Content-Disposition: attachment` for SVG and HTML, and `Cache-Control: no-store`. Text documents come back as
   `text/plain; charset=utf-8` (or `text/asciidoc`) with the version `ETag`.
-- **Binary versions**: assets have no version today. `Asset` gains `sha256`, computed on upload; the binary `ETag` is
-  `"sha256:<hex>"`. Replacing a binary requires `If-Match` with it (FR-100).
+- **Binary versions**: assets have no version today. `Asset` gains `sha256`, computed on upload; for files uploaded
+  before this feature it is computed and saved the first time the file is read (kept by decision over a startup
+  backfill). The binary `ETag` is `"sha256:<hex>"`. Replacing a binary requires `If-Match` with it (FR-100).
 - **Library**: `file-type` (MIT) for magic bytes is considered; a hand-written table of the 11 allowlisted signatures
   is smaller and has no ESM-only friction in the domain-facing adapter. Decision: hand-written table in
   `packages/infrastructure`, tested against fixture files; revisit if the allowlist grows.
@@ -270,9 +304,13 @@ reader can check them.
   Streamable HTTP transport, mounted at `/mcp` by the edge. It is a protected resource (RFC 9728 metadata pointing at
   the API's authorization server). On each session it exchanges the MCP access token for an `/agent/v1` token through
   RFC 8693 token exchange at `/oauth/token` (same grant, same user, audience narrowed), and calls the agent API over
-  HTTP with its own DPoP key. Tools map one-to-one to agent routes and carry `readOnlyHint`, `destructiveHint`,
-  `idempotentHint`; binary files are resources (`blob`, base64, with `mimeType`) and an `upload_file` tool within the
+  HTTP with its own DPoP key. Tools map one-to-one to agent routes and carry `readOnlyHint` and `destructiveHint`;
+  binary files are resources (`blob`, base64, with `mimeType`) and an `upload_file` tool within the
   same limit.
+- **Token exchange limits**: only `apps/mcp` may exchange, as a registered confidential actor authenticated over the
+  internal network (mTLS, as for collab and git-worker); the issued token names it in `act` (RFC 8693). The exchanged
+  token is bound to the MCP server's DPoP key, lives at most 5 minutes, has no refresh token, is held only in memory
+  for the MCP session, and is revoked with the subject token. Audit records carry `via: mcp`.
 - **Rationale**: As a plain client of the agent API it cannot grant more than the API (FR-077) by construction, and its
   audit records are the API's. A separate process keeps the SDK's dependencies out of the API.
 - **Alternatives considered**: MCP inside `apps/api` (shares the process but needs its own principal model; easy to

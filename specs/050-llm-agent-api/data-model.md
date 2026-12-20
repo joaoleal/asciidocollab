@@ -9,6 +9,10 @@ others named below) gets an in-memory fake in `packages/domain/tests/ports/<area
 
 Secrets: every token, code and refresh value is stored as `sha256` only. No table stores a usable credential.
 
+Closed value sets that also cross the wire (suggestion operations and outcomes, agent activity, pending action kinds
+and states, scopes, policy modes, notification kinds) are defined once in `packages/primitives`; the domain and
+`packages/shared` both import them, so there is no mirrored copy to keep in step.
+
 ---
 
 ## Delegation
@@ -127,27 +131,28 @@ members with agents (FR-028a). Clone copies the row (FR-026). A missing row read
 | suggestionAssetId | UUID? | staged binary (see StagedAsset) |
 | suggestionTargetPath | string? | for `CREATE_FILE` / `ADD_BINARY` |
 | baseAssetSha256 | string? | for `REPLACE_BINARY` |
-| outcome | enum? `OPEN`, `ACCEPTING`, `ACCEPTED`, `REJECTED`, `OUTDATED`, `SUPERSEDED`, `WITHDRAWN` | |
-| acceptLeaseUntil | DateTime? | the 30 s reservation (research D9) |
+| outcome | enum? `OPEN`, `ACCEPTING`, `OUTDATED` | `ACCEPTING` only while collab applies an accept (research D9) |
 | rejectReason | text? | ≤ 1000 chars, reaches the agent |
 | proposalId | UUID? | |
 | grantId | UUID? | originating grant; null for a human suggestion |
 | answersThreadId | UUID? | the comment or task the suggestion answers (FR-096) |
 | requestedById | UUID? | the member who asked (FR-094) |
-| changeFingerprint | string? | sha256 of (anchor quote, op, text); used for "same change after rejection" (FR-045) |
 
 Entity invariants (extended): a suggestion is a root item; it has no status, assignee or due date; `REPLACE`, `INSERT`
 and `DELETE` have a located anchor whose quote `exact` is the replaced text (`INSERT` has an empty exact and a
 zero-width anchor); `CREATE_FILE` and `ADD_BINARY` have no anchor and a target path; outcome transitions:
 
 ```text
-OPEN ─accept→ ACCEPTING ─commit(applied)→ ACCEPTED ─reopen(undo)→ OPEN
-  │               └─commit(mismatch)→ OUTDATED ─replace→ SUPERSEDED (new suggestion OPEN)
-  │               └─lease expired→ OPEN
-  ├─reject→ REJECTED
-  ├─withdraw (agent)→ WITHDRAWN
+OPEN ─accept→ ACCEPTING ─applied→ deleted
+  │               ├─mismatch→ OUTDATED ─replace→ deleted (new suggestion OPEN)
+  │               └─collab call failed→ OPEN
+  ├─reject→ deleted
+  ├─withdraw (agent)→ deleted
   └─30 days untouched / file deleted→ OUTDATED
 ```
+
+A decided suggestion is deleted; its audit record (actor, proposal, originating grant, outcome) is all that remains
+(FR-045). Undo after an accept restores text, not the suggestion (FR-042).
 
 ### Proposal
 
@@ -196,7 +201,7 @@ when its suggestion or action closes or after 24 h.
 
 ### Asset (existing)
 
-Gains `sha256 String?`, filled on upload and back-filled lazily on first agent read (research D15).
+Gains `sha256 String?`, filled on upload and, for older files, computed and saved on first read (research D15).
 
 ---
 
@@ -219,11 +224,6 @@ carried-over ranges overlap.
 ### AgentUsageDay
 
 `(grantId, day, edits, suggestions, uploads, bytesRead)`, unique `(grantId, day)`; day in UTC.
-
-### IdempotencyRecord
-
-`(grantId, method, route, key, bodyHash, state IN_PROGRESS|DONE, status, responseHeaders Json, responseBody Bytes,
-createdAt)` unique on `(grantId, method, route, key)`; swept after 24 h (research D8).
 
 ### Notification
 

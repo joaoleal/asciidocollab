@@ -21,7 +21,7 @@ or `{ tooOld: true, version }`.
 ## `POST /internal/collab/apply-anchored-edits`
 
 ```json
-{ "projectId": "…", "yjsStateId": "…", "baseVersion": "k3v9.412", "mode": "atomic", "dryRun": false,
+{ "projectId": "…", "yjsStateId": "…", "baseVersion": 1797800000412, "mode": "atomic", "dryRun": false,
   "attribution": { "userId": "…", "grantId": "…", "agentName": "…" },
   "edits": [{ "anchor": { "lines": [12, 18] }, "expected": "…", "replacement": "…" }] }
 ```
@@ -32,6 +32,21 @@ Inside one `connection.transact`: resolve anchors at `baseVersion`, carry them o
 `baseVersion` too old → `{ tooOld: true, version }`, nothing applied. `dryRun` applies nothing (used for the deletion threshold). The
 applied revision is journaled with the attribution, and the applied ranges are returned as relative position pairs
 for change markers (research D12).
+
+## `POST /internal/collab/apply-suggestions`
+
+```json
+{ "projectId": "…", "yjsStateId": "…", "attribution": { "userId": "…" },
+  "items": [{ "id": "…", "anchor": { "relPos": ["<base64>", "<base64>"] }, "expected": "…", "replacement": "…" }] }
+```
+
+Applies accepted suggestions to the live document, loading it when no one has it open (research D9). Each anchor is a
+relative-position pair resolved in the live document; the expected-text check is the shared rule from
+`packages/domain` (D7). Matching items are applied in one transaction attributed to the accepting user; a suggestion is
+never partly applied. Response: `{ version, outcomes: [{ id, status: "applied" | "changed", current?, range?,
+replaced? }] }`, where `range` (relative positions) and `replaced` (the old text) let the accept notice offer Undo.
+Undo calls `apply-suggestions` again with `range` as anchor, the accepted text as `expected` and `replaced` as
+`replacement`.
 
 ## `POST /internal/collab/agent-presence`
 
