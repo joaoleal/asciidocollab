@@ -17,7 +17,7 @@
   docTitleToken,
   heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
   setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
-  setextUnderlineToken,
+  setextUnderlineToken, quoteMarkToken,
   attrEntryToken,
   commentBlockDelim, commentLineToken,
   admonitionLineToken,
@@ -91,6 +91,7 @@ block {
   AdmonitionParagraph |
   VerbatimParagraph |
   CommentParagraph |
+  QuoteParagraph |
   blankLine |
   Paragraph
 }
@@ -292,6 +293,11 @@ blankLine   { nl | blankLineToken }
 // block constructs at a block boundary). The external tokenizer emits paragraphLineToken for
 // those lines, so the markers never start a new block mid-paragraph.
 Paragraph             { inlineContent lineEnd ParagraphContinuation* }
+// A Markdown quote: `> ` lines up to a blank line, lazy lines (no `> `) included, read as one paragraph
+// of the quote. The marks are markup; the text is a paragraph's.
+QuoteParagraph        { QuoteMark inlineContent? lineEnd QuoteContinuation* }
+QuoteContinuation[@name=ParagraphContinuation] { paragraphLineToken QuoteMark? continuationText }
+QuoteMark             { quoteMarkToken }
 ParagraphContinuation { paragraphLineToken continuationText }
 // The text of an absorbed line. `paragraphLineToken` / `continuationLineToken` are ZERO-WIDTH markers
 // the external tokenizer emits at the start of a line it has decided belongs to the open block; the

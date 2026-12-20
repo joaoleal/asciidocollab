@@ -72,7 +72,7 @@ const TOKEN_NAMES = [
   'authorLineToken', 'revisionLineToken',
   'boldMarkToken', 'italicMarkToken', 'monoMarkToken', 'endOfInputToken',
   'setextDocTitleToken', 'setextHeading1Token', 'setextHeading2Token', 'setextHeading3Token', 'setextHeading4Token',
-  'setextUnderlineToken', 'descTermSeparator', 'bareUrlToken',
+  'setextUnderlineToken', 'descTermSeparator', 'bareUrlToken', 'quoteMarkToken',
 ];
 
 const TERMS: Record<string, number> = Object.fromEntries(
@@ -467,8 +467,8 @@ describe('createBlockTokenLogic block detection', () => {
     expect(runLogic('-x\n').token).toBeNull();
   });
 
-  test('three dashes `---` (not 1/2/>=4) is not a token', () => {
-    expect(runLogic('---\n').token).toBeNull();
+  test('three dashes `---` (not 1/2/>=4) are a Markdown thematic break, as Asciidoctor reads them', () => {
+    expect(runLogic('---\n').token).toBe('thematicBreakToken');
   });
 
   // ── '*' sidebar / checklist / unordered ───────────────────────────────────────
@@ -509,8 +509,8 @@ describe('createBlockTokenLogic block detection', () => {
     expect(runLogic('____\n').token).toBe('quoteDelim');
   });
 
-  test('three underscores `___` is not a token', () => {
-    expect(runLogic('___\n').token).toBeNull();
+  test('three underscores `___` are a Markdown thematic break, as Asciidoctor reads them', () => {
+    expect(runLogic('___\n').token).toBe('thematicBreakToken');
   });
 
   // ── '+' passthrough delimiter ──────────────────────────────────────────────────

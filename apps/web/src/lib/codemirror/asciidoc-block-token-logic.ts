@@ -15,6 +15,9 @@ import {
   descTermSeparatorLength,
   bareUrlLength,
   setextTitleLevel,
+  isFencedCodeLine,
+  isMarkdownBreakLine,
+  markdownTitleMarkerLength,
   advanceBy,
   consumeAttributeEntry,
   isAuthorLine,
@@ -490,7 +493,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     docTitleToken: documentTitleToken,
     heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
     setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
-    setextUnderlineToken,
+    setextUnderlineToken, quoteMarkToken,
     attrEntryToken: attributeEntryToken,
     commentBlockDelim, commentLineToken, blockMacroToken, descListToken, descTermSeparator, bareUrlToken,
     listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim,
@@ -613,6 +616,34 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (openFences(stack.context).length === 0 && !stack.canShift(continuationLineToken)) {
       const level = setextTitleLevel(input);
       if (level !== null && acceptBlockToken(input, stack, setextTitleTokens[level])) return true;
+    }
+
+    // A Markdown thematic break (`---`, `* * *`), before the list marker it resembles.
+    if (isMarkdownBreakLine(input) && stack.canShift(thematicBreakToken)) {
+      consumeToEOL(input);
+      input.acceptToken(thematicBreakToken);
+      return true;
+    }
+    // Markdown fenced code, a listing.
+    if (isFencedCodeLine(input) && stack.canShift(listingDelim)) {
+      return acceptVerbatimFence(input, stack, listingDelim);
+    }
+    // A Markdown `#` title, which Asciidoctor reads as the `=` title of the same level.
+    const hashes = markdownTitleMarkerLength(input);
+    if (hashes > 0 && openFences(stack.context).length === 0) {
+      let count = 0;
+      while (input.peek(count) === HASH) count++;
+      if (stack.canShift(titleTokens[count - 1])) {
+        input.advance(hashes);
+        input.acceptToken(titleTokens[count - 1]);
+        return true;
+      }
+    }
+    // A Markdown quote line `> `.
+    if (input.peek(0) === 62 && input.peek(1) === SPACE && stack.canShift(quoteMarkToken)) {
+      input.advance(2);
+      input.acceptToken(quoteMarkToken);
+      return true;
     }
 
     // Asciidoctor allows list markers to be indented. Skip leading whitespace only when a real
@@ -1088,7 +1119,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // A line that belongs to the open block, or that starts a description-list term (`` `code`:: ``),
     // is read by the line-start branches first.
     const startsOwnLine = startsOwnLineAt(input, stack);
-    if (emphasis !== undefined && !startsOwnLine) {
+    // A fence, a thematic break or a `#` title opening a line is read as that, not as marks.
+    const opensBlock = isLineStart(input) &&
+      (startsDelimitedBlock(input) || isMarkdownBreakLine(input) || markdownTitleMarkerLength(input) > 0);
+    if (emphasis !== undefined && !startsOwnLine && !opensBlock) {
       const token = emphasis;
       if (stack.canShift(token)) {
         const span = scanInlineMark(input, input.next, input.peek(-1), cellStop, scanMemo(input));

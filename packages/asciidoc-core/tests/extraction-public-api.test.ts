@@ -95,6 +95,11 @@ describe('verbatimRanges', () => {
     expect(verbatimRanges(content)).toEqual([{ from: 0, to: content.length }]);
   });
 
+  test('Markdown fenced code is verbatim up to a bare ``` line', () => {
+    const content = '====\n```js\nconst teh = 1;\n```ruby\n```\n====\n';
+    expect(verbatimRanges(content)).toEqual([{ from: 5, to: content.indexOf('\n====', 5) }]);
+  });
+
   test('the underline of a two-line section title is no fence', () => {
     expect(verbatimRanges('Intro.\n\nSee below\n---------\nThe code runs.\n')).toEqual([]);
     expect(verbatimRanges('Title\n++++++\nText.\n')).toEqual([]);

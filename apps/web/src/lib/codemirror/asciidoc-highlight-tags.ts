@@ -54,6 +54,8 @@ export const asciidocHighlightTags = styleTags({
   ExampleBlock:       t.content,
   SidebarBlock:       t.content,
   QuoteBlock:         t.content,
+  QuoteParagraph:     t.content,
+  QuoteMark:          ad.markup,
   OpenBlock:          t.content,
   TableBlock:         t.content,
   CsvTableBlock:      t.content,

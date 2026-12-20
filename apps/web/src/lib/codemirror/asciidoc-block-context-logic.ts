@@ -513,7 +513,9 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
       // A verbatim fence opens its block, or closes the open one (a zero-width closer reads no line).
       if (verbatimFences.has(term)) {
         // Without the input (a tracker driven by term alone) the fence is unknown: any fence closes.
-        const fence = state.verbatim === null ? (stream === null ? '' : readLine(stream).text.trimEnd()) : null;
+        // A Markdown code fence closes on a bare ``` whatever language opened it.
+        const line = stream === null ? '' : readLine(stream).text.trimEnd();
+        const fence = state.verbatim === null ? (line.startsWith('```') ? '```' : line) : null;
         return contextOf(frames.length === 0 ? BODY : state.header, frames, null, fence);
       }
       const canonical = opensBlock.get(term);

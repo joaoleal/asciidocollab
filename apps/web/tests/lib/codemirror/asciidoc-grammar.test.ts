@@ -1727,6 +1727,59 @@ example block
     });
   });
 
+  // The Markdown forms Asciidoctor reads by default: fenced code, `#` titles, thematic breaks and
+  // `>` quotes.
+  describe('Markdown-compatible syntax', () => {
+    test('a ``` fence is a listing up to a bare ``` line, and ends a paragraph above it', () => {
+      const source = 'Intro.\n```js\nconst teh = 1;\n\n* not a list\n```ruby\n== not a heading\n```\n\nAfter.\n';
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'ListingBlock')).toEqual([{ from: 7, to: source.indexOf('\n\nAfter') + 1 }]);
+      expect(hasNode(tree, 'UnorderedListItem')).toBe(false);
+      expect(hasNode(tree, 'Heading1')).toBe(false);
+      expect(collectNodes(tree, 'Paragraph')).toHaveLength(2);
+    });
+
+    test('four backticks open no fence', () => {
+      expect(hasNode(parseDocument('````\ncode\n````\n'), 'ListingBlock')).toBe(false);
+    });
+
+    test.each([
+      ['# Part', 'DocumentTitle'], ['## Section', 'Heading1'], ['### Sub', 'Heading2'],
+      ['#### Sub', 'Heading3'], ['##### Sub', 'Heading4'], ['###### Deep', 'Heading5'],
+    ])('%j is a %s', (line, node) => {
+      const tree = parseDocument(`Intro.\n\n${line}\n\nText.\n`);
+      expect(hasNode(tree, node)).toBe(true);
+    });
+
+    test.each([['####### Too deep'], ['#NoSpace'], ['Para\n## absorbed']])('%j is no title', (line) => {
+      const tree = parseDocument(`Intro.\n\n${line}\n`);
+      expect(['DocumentTitle', 'Heading1', 'Heading5'].some((node) => hasNode(tree, node))).toBe(false);
+    });
+
+    test.each([['---'], ['***'], ['___'], ['- - -'], ['* * *'], ['*  *  *'], ['---  ']])('%j is a thematic break', (line) => {
+      const tree = parseDocument(`Intro.\n\n${line}\n\nText.\n`);
+      expect(hasNode(tree, 'ThematicBreak')).toBe(true);
+      expect(hasNode(tree, 'UnorderedListItem')).toBe(false);
+    });
+
+    test.each([['* *  *'], ['Para\n***'], ['Para\n- - -']])('%j is no thematic break', (line) => {
+      expect(hasNode(parseDocument(`Intro.\n\n${line}\n`), 'ThematicBreak')).toBe(false);
+    });
+
+    test('a > quote runs to the blank line, lazy lines included, its marks apart from its text', () => {
+      const source = 'Intro.\n\n> quote *teh*\n> more\nlazy\n\nAfter.\n';
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'QuoteParagraph')).toEqual([{ from: 8, to: source.indexOf('\n\nAfter') + 1 }]);
+      expect(collectNodes(tree, 'QuoteMark')).toHaveLength(2);
+      expect(namesInside(tree, 'QuoteParagraph')).toContain('Bold');
+    });
+
+    test('a > line inside a paragraph, or with no space, is text', () => {
+      expect(hasNode(parseDocument('Para\n> q\n'), 'QuoteParagraph')).toBe(false);
+      expect(hasNode(parseDocument('Intro.\n\n>quote\n'), 'QuoteParagraph')).toBe(false);
+    });
+  });
+
   // A two-line (setext) section title: a line holding a word char, not starting with `.`, under-
   // lined by one repeated `=`, `-`, `~`, `^` or `+` within one char of its length. Asciidoctor reads
   // it before any block, so the underline is never a listing or open-block fence.

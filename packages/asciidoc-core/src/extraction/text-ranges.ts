@@ -7,6 +7,9 @@
 import { VERBATIM_FENCE_RE, BOUNDARY_CONSTRUCT_RE } from './grammar';
 import { setextTitleLevel } from './headings';
 
+/** A Markdown code fence line: three backticks and an optional language. */
+const FENCED_CODE_RE = /^```[^`]*$/;
+
 /** A half-open character span `[from, to)` within a document. */
 export interface TextSpan {
   /** Start offset, inclusive. */
@@ -55,7 +58,9 @@ export function verbatimRanges(content: string): TextSpan[] {
       atBlockStart = true;
       continue;
     }
-    const fence = VERBATIM_FENCE_RE.exec(line);
+    // Markdown fenced code opens on ``` with a language or none, and closes on a bare ```.
+    const fenced = FENCED_CODE_RE.test(line);
+    const fence: readonly string[] | null = VERBATIM_FENCE_RE.exec(line) ?? (fenced && (open === null || line.trimEnd() === '```') ? ['```', '```'] : null);
     if (open !== null) {
       // A verbatim block ends only on a fence whose delimiter token equals the one that opened it.
       if (fence && fence[1] === open.delimiter) {

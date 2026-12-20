@@ -853,6 +853,18 @@ describe('extractProseSegments — markup inside a description-list term', () =>
   });
 });
 
+describe('extractProseSegments — Markdown-compatible syntax', () => {
+  test('fenced code is no prose, and a # title or a > quote loses its marks', () => {
+    expect(segmentTexts('```\nconst teh = 1;\n```\n\n## The setup\n\n> Quoted words\n> go on.\n')).toEqual([
+      'The setup', 'Quoted words\ngo on.',
+    ]);
+  });
+
+  test('the closing marks of a title are markup, when they repeat its opening ones', () => {
+    expect(segmentTexts('== Setup ==\n\n## Install ##\n\n=== Keep #\n')).toEqual(['Setup', 'Install', 'Keep #']);
+  });
+});
+
 describe('extractProseSegments — a two-line section title', () => {
   test('is a unit of its own without its underline, and the text under it is prose', () => {
     expect(segmentTexts('Intro.\n\nSee belo\n---------\nThe code runs.\n')).toEqual(['Intro.', 'See belo', 'The code runs.']);

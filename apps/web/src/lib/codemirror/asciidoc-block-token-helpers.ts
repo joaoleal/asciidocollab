@@ -232,6 +232,7 @@ export function isLineStart(input: PeekInputWithPos): boolean {
  */
 export function startsDelimitedBlock(input: PeekInput, base = 0): boolean {
   const ch = input.peek(base);
+  if (ch === BACKTICK) return isFencedCodeLine(input, base);
   // Fenced delimiters: a run of one repeated char alone on the line.
   if (ch === EQUALS || ch === STAR || ch === UNDERSCORE || ch === PLUS ||
       ch === SLASH || ch === DOT || ch === DASH) {
@@ -246,6 +247,57 @@ export function startsDelimitedBlock(input: PeekInput, base = 0): boolean {
     return input.peek(base + 1) === EQUALS && input.peek(base + 2) === EQUALS && input.peek(base + 3) === EQUALS;
   }
   return false;
+}
+
+/**
+ * Whether the line at `base` opens or closes Markdown fenced code: three backticks, then an optional
+ * language with no backtick in it, such as `js`. Four backticks are no fence.
+ *
+ * @param input - The look-ahead view over the input.
+ * @param base - The offset of the line's first char.
+ * @returns `true` when the line is a code fence.
+ */
+export function isFencedCodeLine(input: PeekInput, base = 0): boolean {
+  if (input.peek(base) !== BACKTICK || input.peek(base + 1) !== BACKTICK || input.peek(base + 2) !== BACKTICK) return false;
+  for (let offset = base + 3; offset < base + 500; offset++) {
+    const code = input.peek(offset);
+    if (code === NEWLINE || code === -1) return true;
+    if (code === BACKTICK) return false;
+  }
+  return false;
+}
+
+/**
+ * Whether the line at the cursor is a Markdown thematic break: three of `-`, `*` or `_`, the same
+ * spaces (maybe none) between each (`---`, `* * *`), and nothing else.
+ *
+ * @param input - The look-ahead view, at the start of the line.
+ * @returns `true` when the line is a thematic break.
+ */
+export function isMarkdownBreakLine(input: PeekInput): boolean {
+  const mark = input.peek(0);
+  if (mark !== DASH && mark !== STAR && mark !== UNDERSCORE) return false;
+  let gap = 0;
+  while (input.peek(1 + gap) === SPACE) gap++;
+  if (input.peek(1 + gap) !== mark) return false;
+  for (let index = 0; index < gap; index++) if (input.peek(2 + gap + index) !== SPACE) return false;
+  return input.peek(2 + 2 * gap) === mark && endsLine(input, 3 + 2 * gap);
+}
+
+/**
+ * The length of a Markdown section marker at the cursor (`## ` up to the title text), or `0`: one to six
+ * `#`, then spaces or tabs, then text.
+ *
+ * @param input - The look-ahead view, at the start of the line.
+ * @returns The marker's length with its whitespace, or `0` when the line is no `#` title.
+ */
+export function markdownTitleMarkerLength(input: PeekInput): number {
+  let count = 0;
+  while (input.peek(count) === HASH) count++;
+  if (count === 0 || count > 6 || (input.peek(count) !== SPACE && input.peek(count) !== TAB)) return 0;
+  let length = count;
+  while (input.peek(length) === SPACE || input.peek(length) === TAB) length++;
+  return input.peek(length) === NEWLINE || input.peek(length) === -1 ? 0 : length;
 }
 
 /**

@@ -86,6 +86,9 @@ const INLINE_FORMAT_NODES = new Set(Object.keys(INLINE_FORMAT_MARKS));
 /** Section headings: the text is prose, the leading `=` marker is markup. */
 const HEADING_NODES = new Set(['Heading1', 'Heading2', 'Heading3', 'Heading4', 'Heading5']);
 
+/** The `> ` of a Markdown quote line. */
+const QUOTE_MARK_NODE = 'QuoteMark';
+
 /** The underline of a two-line section title. */
 const SETEXT_UNDERLINE_NODE = 'SetextUnderline';
 
@@ -318,9 +321,23 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       while (textFrom < node.to && (text[textFrom] === '=' || text[textFrom] === '#')) textFrom++;
       while (textFrom < node.to && (text[textFrom] === ' ' || text[textFrom] === '\t')) textFrom++;
       for (let index = node.from; index < textFrom; index++) cls[index] = DROP;
+      // Closing marks that repeat the opening ones (`== Setup ==`) are markup too.
+      const marker = text.slice(node.from, textFrom).trimEnd();
+      const newline = text.indexOf('\n', textFrom);
+      const lineEnd = newline === -1 ? text.length : newline;
+      const title = text.slice(textFrom, lineEnd).trimEnd();
+      if (marker !== '' && title.endsWith(marker) && /[ \t]/.test(title.at(-marker.length - 1) ?? '') &&
+          title.slice(0, -marker.length).trim() !== '') {
+        for (let index = textFrom + title.length - marker.length; index < lineEnd; index++) cls[index] = DROP;
+      }
       startSegment(node.from, false);
       startSegment(node.to, false);
       return;
+    }
+    if (node.name === QUOTE_MARK_NODE) {
+      // A Markdown quote's `> ` is markup.
+      for (let index = node.from; index < node.to; index++) cls[index] = DROP;
+      return false;
     }
     if (node.name === SETEXT_UNDERLINE_NODE) {
       // A two-line title's underline is markup.
