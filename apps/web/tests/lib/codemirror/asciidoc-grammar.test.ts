@@ -886,6 +886,16 @@ describe('AsciiDoc Lezer Grammar', () => {
       expect(hasNode(tree, 'Heading1')).toBe(true);
     });
 
+    test.each([
+      ['an id starting with a non-ASCII letter', '[[Übersicht]]\n== Übersicht\n'],
+      ['reference text holding brackets', '[[intro,The [first] part]]\n== Intro\n'],
+    ])('a block anchor with %s', (_label, source) => {
+      const tree = parseDocument(source);
+      expect(hasNode(tree, 'BlockAnchor')).toBe(true);
+      expect(hasNode(tree, 'Heading1')).toBe(true);
+      expect(hasNode(tree, 'Paragraph')).toBe(false);
+    });
+
     test('an anchor followed by text on the same line is an inline anchor in a paragraph', () => {
       const tree = parseDocument('[[here]]Some text.\n');
       expect(hasNode(tree, 'BlockAnchor')).toBe(false);

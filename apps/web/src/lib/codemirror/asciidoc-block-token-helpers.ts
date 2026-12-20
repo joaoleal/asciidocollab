@@ -100,9 +100,10 @@ export function isBlockAttributeLine(input: PeekInput): boolean {
 
 /**
  * Reports whether the current line is a block anchor `[[id]]` or `[[id, reftext]]` and nothing else,
- * mirroring Asciidoctor's `BlockAnchorRx`: the id starts with a letter, `_` or `:` and continues with
- * word chars, `-`, `:` and `.`. A bibliography anchor (`[[[ref]]]`) is excluded, and so is an anchor
- * with text after it on the line, which is an inline anchor opening a paragraph.
+ * mirroring Asciidoctor's `BlockAnchorRx`: the id starts with a letter of any script, `_` or `:` and
+ * continues with letters, digits, `_`, `-`, `:` and `.`; reference text after a comma runs to the `]]`
+ * that ends the line and may hold brackets. A bibliography anchor (`[[[ref]]]`) is excluded, and so is an
+ * anchor with text after it on the line, which is an inline anchor opening a paragraph.
  *
  * @param input - The look-ahead view over the input, at the line's opening `[`.
  * @returns `true` when the whole line is a block anchor.
@@ -110,23 +111,26 @@ export function isBlockAttributeLine(input: PeekInput): boolean {
 export function isBlockAnchorLine(input: PeekInput): boolean {
   if (input.peek(1) !== LBRACK) return false;
   const first = input.peek(2);
-  const isIdStart = (code: number): boolean =>
-    (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === UNDERSCORE || code === COLON;
-  if (!isIdStart(first)) return false;
+  if (!isLetter(first) && first !== UNDERSCORE && first !== COLON) return false;
   let offset = 3;
-  while (offset < 2000 && (isAlphaNumberOrDash(input.peek(offset)) || input.peek(offset) === COLON ||
-      input.peek(offset) === DOT)) offset++;
+  while (offset < 2000 && (isLetter(input.peek(offset)) || isAlphaNumberOrDash(input.peek(offset)) ||
+      input.peek(offset) === COLON || input.peek(offset) === DOT)) offset++;
+  let end = offset; // just past the id, or past the reference text: where `]]` must stand
   if (input.peek(offset) === COMMA) {
-    // Reference text runs to the closing `]]`; it may not itself contain a `]`.
-    offset++;
-    while (offset < 2000 && input.peek(offset) !== RBRACK && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1) {
-      offset++;
+    // Reference text runs to the last `]]` on the line.
+    for (offset++; offset < 2000 && input.peek(offset) !== NEWLINE && input.peek(offset) !== -1; offset++) {
+      if (input.peek(offset) === RBRACK && input.peek(offset + 1) === RBRACK) end = offset;
     }
   }
-  if (input.peek(offset) !== RBRACK || input.peek(offset + 1) !== RBRACK) return false;
-  offset += 2;
-  while (input.peek(offset) === SPACE || input.peek(offset) === TAB) offset++;
-  return input.peek(offset) === NEWLINE || input.peek(offset) === -1;
+  if (input.peek(end) !== RBRACK || input.peek(end + 1) !== RBRACK) return false;
+  end += 2;
+  while (input.peek(end) === SPACE || input.peek(end) === TAB) end++;
+  return input.peek(end) === NEWLINE || input.peek(end) === -1;
+}
+
+/** True for a letter of any script (a UTF-16 code unit outside the surrogate range). */
+function isLetter(code: number): boolean {
+  return code >= 0 && /\p{L}/u.test(String.fromCodePoint(code));
 }
 
 /**
