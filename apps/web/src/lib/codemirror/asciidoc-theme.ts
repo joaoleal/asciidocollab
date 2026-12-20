@@ -271,7 +271,8 @@ export const asciidocHighlightStyle = HighlightStyle.define([
 
   // ── Links / macros / cross-references ────────────────────────────────────
   { tag: [t.link, t.url], color: c("--syntax-link"), textDecoration: "underline" },
-  { tag: ad.xrefLabel, color: c("--foreground") },
+  // The label is the text Asciidoctor renders as the link, so it reads as one, like a URL macro's label.
+  { tag: ad.xrefLabel, color: c("--syntax-link"), textDecoration: "underline" },
 
   // ── Document attributes & block metadata ─────────────────────────────────
   { tag: [t.meta, t.attributeName, t.docComment, t.macroName], color: c("--syntax-attr") },

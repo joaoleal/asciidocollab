@@ -203,6 +203,11 @@ describe('constrained / unconstrained inline boundary rules', () => {
 
 // A cross-reference `<<id,label>>` distinguishes its target ID from its
 // display label, and a table block-attribute line's `cols="…"` specifier is tokenized distinctly.
+/** The theme rule that styles `tag`. */
+function styleOf(tag: unknown) {
+  return asciidocHighlightStyle.specs.find((spec) => (Array.isArray(spec.tag) ? spec.tag : [spec.tag]).includes(tag));
+}
+
 describe('xref target/label and table cols highlighting', () => {
   test('an xref target id `<<id,label>>` is highlighted', () => {
     // `See <<intro,Introduction>>` — `intro` begins at offset 6.
@@ -216,6 +221,16 @@ describe('xref target/label and table cols highlighting', () => {
     expect(targetClass).not.toBe('');
     expect(labelClass).not.toBe('');
     expect(targetClass).not.toBe(labelClass);
+  });
+
+  test('an xref label reads as the link it renders, like the label of a URL macro', () => {
+    // Asciidoctor renders the label as the link text, so a plain-text label left the `<<id,` and `>>`
+    // around it looking like a broken link.
+    const link = styleOf(t.link);
+    const label = styleOf(ad.xrefLabel);
+    expect(link).toBeDefined();
+    expect(label?.color).toBe(link?.color);
+    expect(label?.textDecoration).toBe(link?.textDecoration);
   });
 
   test('a bare `<<id>>` (no label) still highlights the target', () => {
