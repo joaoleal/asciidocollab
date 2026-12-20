@@ -36,7 +36,7 @@ const SET_PREFIX_LENGTH = 5;
 // the cursor line is worth the full scan.
 const SECTION_HEADING_LINE_RE = /^={2,6}\s+\S/;
 // An explicit id set on the line before a heading (`[#id]` / `[[id]]`) overrides the derived id.
-const EXPLICIT_ID_LINE_RE = /^\[(?:#|\[)[A-Za-z][\w:.-]*/;
+const EXPLICIT_ID_LINE_RE = /^\[(?:#|\[)[\p{L}_:][\p{L}\p{N}_:.-]*/u;
 
 // Recognising a heading definition needs the WHOLE document's symbols (the block-boundary rule plus
 // the `idprefix`/`idseparator`/`sectids` in scope), but `definitionAtCursor` is called repeatedly on

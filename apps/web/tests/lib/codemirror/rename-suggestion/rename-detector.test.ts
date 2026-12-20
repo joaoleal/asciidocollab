@@ -96,6 +96,13 @@ describe('definitionAtCursor', () => {
     expect(definitionAtCursor(stateWithCaret('[#custom]\n== Install |Guide\n'))).toBeNull();
   });
 
+  test.each([
+    ['id starting with an underscore', '[[_intro]]\n== Install |Guide\n'],
+    ['id starting with a non-ASCII letter', '[#été]\n== Install |Guide\n'],
+  ])('ignores a heading with an explicit %s', (_label, source) => {
+    expect(definitionAtCursor(stateWithCaret(source))).toBeNull();
+  });
+
   test('ignores the level-0 document title', () => {
     expect(definitionAtCursor(stateWithCaret('= Document |Title\n'))).toBeNull();
   });
