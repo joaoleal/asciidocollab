@@ -151,7 +151,7 @@ describeAgentGrantRepositoryContract(async () => {
         {
           id: AgentGrantId.create(randomUUID()),
           userId: USERS[input.user],
-          agentClientId: CLIENT,
+          agentClientId: input.client === 'other' ? POLICY_CLIENTS.a : CLIENT,
           scopes: ['files:read', 'review:write'],
           pathPatterns: ['docs/**'],
           allowRequestsFromEditors: true,
@@ -180,6 +180,13 @@ describeAgentGrantRepositoryContract(async () => {
       const changed = { use: () => stale.recordUse(at), pause: () => stale.pause('USER', at), revoke: () => stale.revoke('USER', at) };
       await repository.save(changed[change]());
     },
+    async saveStaleAfterProjectRemoval(id, user, project, at) {
+      const stale = await load(id);
+      await repository.markProjectRemoved(USERS[user], PROJECTS[project], 'MEMBER_REMOVED', at);
+      await repository.save(stale.pause('USER', at));
+    },
+    recordUse: (id, at) => repository.recordUse(AgentGrantId.create(id), at),
+    listForClient: async (key) => ids(await repository.listForClient(key === 'other' ? POLICY_CLIENTS.a : CLIENT)),
     find: async (id) => grantSnapshot(await repository.findById(AgentGrantId.create(id))),
     listForUser: async (user) => idsInOrder(await repository.listForUser(USERS[user])),
     findActiveForProject: async (project) => ids(await repository.findActiveForProject(PROJECTS[project])),

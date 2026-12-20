@@ -100,6 +100,7 @@ function client(id: AgentClientId, clientId: string, createdAt: Date): AgentClie
  * @param times.createdAt - When consent was given.
  * @param times.expiresAt - When it expires.
  * @param times.lastUsedAt - When it was last used.
+ * @param agentClientId - The client it is for.
  * @returns The grant.
  */
 function grant(
@@ -107,12 +108,13 @@ function grant(
   user: UserId,
   projects: readonly ProjectId[],
   times: { createdAt: Date; expiresAt: Date; lastUsedAt: Date },
+  agentClientId: AgentClientId = CLIENT,
 ): AgentGrant {
   return AgentGrant.create(
     {
       id,
       userId: user,
-      agentClientId: CLIENT,
+      agentClientId,
       scopes: ['files:read', 'review:write'],
       pathPatterns: ['docs/**'],
       allowRequestsFromEditors: true,
@@ -255,6 +257,7 @@ describe('Prisma agent repositories', () => {
   describeAgentGrantRepositoryContract(async () => {
     await reset();
     await prisma.agentGrant.deleteMany();
+    await new PrismaAgentClientRepository(prisma).save(client(POLICY_CLIENTS.a, 'policy-agent-a', SEEDED));
     const repository = new PrismaAgentGrantRepository(prisma);
     const load = async (id: string): Promise<AgentGrant> => {
       const stored = await repository.findById(AgentGrantId.create(id));
@@ -268,6 +271,7 @@ describe('Prisma agent repositories', () => {
           USERS[input.user],
           input.projects.map((project) => PROJECTS[project]),
           input,
+          input.client === 'other' ? POLICY_CLIENTS.a : CLIENT,
         );
         await repository.save(issued);
         return issued.id.value;
@@ -282,8 +286,15 @@ describe('Prisma agent repositories', () => {
         const stale = await load(id);
         await repository.revokeAllForUser(USERS[user], 'PASSWORD_CHANGED', at);
         const changed = { use: () => stale.recordUse(at), pause: () => stale.pause('USER', at), revoke: () => stale.revoke('USER', at) };
-      await repository.save(changed[change]());
+        await repository.save(changed[change]());
       },
+      async saveStaleAfterProjectRemoval(id, user, project, at) {
+        const stale = await load(id);
+        await repository.markProjectRemoved(USERS[user], PROJECTS[project], 'MEMBER_REMOVED', at);
+        await repository.save(stale.pause('USER', at));
+      },
+      recordUse: (id, at) => repository.recordUse(AgentGrantId.create(id), at),
+      listForClient: async (key) => sortedIds(await repository.listForClient(key === 'other' ? POLICY_CLIENTS.a : CLIENT)),
       find: async (id) => grantSnapshot(await repository.findById(AgentGrantId.create(id))),
       listForUser: async (user) => idsInOrder(await repository.listForUser(USERS[user])),
       findActiveForProject: async (project) => sortedIds(await repository.findActiveForProject(PROJECTS[project])),

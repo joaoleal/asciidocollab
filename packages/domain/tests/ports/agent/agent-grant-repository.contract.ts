@@ -7,6 +7,9 @@
 /** One of the two users a driver prepares. */
 export type GrantContractUser = 'alice' | 'bob';
 
+/** One of the two clients a driver prepares; `main` unless a test names `other`. */
+export type GrantContractClient = 'main' | 'other';
+
 /** One of the three projects a driver prepares. */
 export type GrantContractProject = 'first' | 'second' | 'third';
 
@@ -37,6 +40,8 @@ export interface GrantIssueInput {
   readonly expiresAt: Date;
   /** When the grant was last used. */
   readonly lastUsedAt: Date;
+  /** The client the grant is for; `main` when absent. */
+  readonly client?: GrantContractClient;
 }
 
 /** Drives one adapter instance on behalf of the contract. */
@@ -69,6 +74,33 @@ export interface AgentGrantContractDriver {
    * @returns Resolves once the stale copy was saved.
    */
   saveStaleAfterRevocation(id: string, user: GrantContractUser, change: 'use' | 'pause' | 'revoke', at: Date): Promise<void>;
+  /**
+   * Loads the grant, then calls `markProjectRemoved` for its user and the project (reason
+   * `MEMBER_REMOVED`), then saves the copy loaded before the removal, paused (reason USER): a change
+   * racing a member's removal.
+   *
+   * @param id - The grant id.
+   * @param user - The grant's user.
+   * @param project - The project the user is removed from.
+   * @param at - When.
+   * @returns Resolves once the stale copy was saved.
+   */
+  saveStaleAfterProjectRemoval(id: string, user: GrantContractUser, project: GrantContractProject, at: Date): Promise<void>;
+  /**
+   * Calls `recordUse`.
+   *
+   * @param id - The grant id.
+   * @param at - When the agent used it.
+   * @returns Resolves once recorded.
+   */
+  recordUse(id: string, at: Date): Promise<void>;
+  /**
+   * Calls `listForClient`.
+   *
+   * @param client - The client.
+   * @returns The returned grant ids, sorted.
+   */
+  listForClient(client: GrantContractClient): Promise<string[]>;
   /**
    * Calls `findById`.
    *
@@ -145,11 +177,12 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
     const issue = (
       user: GrantContractUser,
       projects: readonly GrantContractProject[],
-      options: { expiresAt?: Date; lastUsedAt?: Date; createdAt?: Date } = {},
+      options: { expiresAt?: Date; lastUsedAt?: Date; createdAt?: Date; client?: GrantContractClient } = {},
     ): Promise<string> =>
       driver.issue({
         user,
         projects,
+        ...(options.client === undefined ? {} : { client: options.client }),
         createdAt: options.createdAt ?? T0,
         expiresAt: options.expiresAt ?? at(30 * DAY),
         lastUsedAt: options.lastUsedAt ?? T0,
@@ -198,6 +231,40 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
       const id = await issue('alice', ['first']);
       await driver.saveStaleAfterRevocation(id, 'alice', change, at(2 * 60_000));
       expect(await driver.find(id)).toMatchObject({ state: 'REVOKED', revokedReason: 'PASSWORD_CHANGED', pauseReason: null });
+    });
+
+    it('never restores a project removed while a stale copy of the grant was held', async () => {
+      const id = await issue('alice', ['first', 'second']);
+      await driver.saveStaleAfterProjectRemoval(id, 'alice', 'first', at(2 * 60_000));
+      expect(await driver.find(id)).toMatchObject({
+        projects: [
+          { project: 'first', removedReason: 'MEMBER_REMOVED' },
+          { project: 'second', removedReason: null },
+        ],
+      });
+    });
+
+    it('records a use without touching the state, and never on a revoked grant or backwards', async () => {
+      const paused = await issue('alice', ['first']);
+      await driver.change(paused, 'pause', at(1000));
+      await driver.recordUse(paused, at(5 * 60_000));
+      await driver.recordUse(paused, at(2 * 60_000));
+      expect(await driver.find(paused)).toMatchObject({ state: 'PAUSED', lastUsedAt: at(5 * 60_000) });
+      const revoked = await issue('bob', ['first']);
+      await driver.revokeAllForUser('bob', at(1000));
+      await driver.recordUse(revoked, at(5 * 60_000));
+      expect(await driver.find(revoked)).toMatchObject({ state: 'REVOKED', lastUsedAt: T0 });
+    });
+
+    it('lists the grants of a client that are not revoked', async () => {
+      const live = await issue('alice', ['first']);
+      const paused = await issue('alice', ['second']);
+      await driver.change(paused, 'pause', at(1000));
+      await issue('bob', ['first']);
+      await driver.revokeAllForUser('bob', at(1000));
+      const other = await issue('alice', ['first'], { client: 'other' });
+      expect(await driver.listForClient('main')).toEqual(sorted([live, paused]));
+      expect(await driver.listForClient('other')).toEqual([other]);
     });
 
     it('keeps the first revocation reason when a grant is revoked again', async () => {

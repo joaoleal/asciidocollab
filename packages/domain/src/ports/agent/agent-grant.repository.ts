@@ -1,5 +1,6 @@
 import type { AgentGrantProjectRemovedReason, AgentGrantRevokedReason } from '@asciidocollab/primitives';
 import { AgentGrant } from '../../entities/agent/agent-grant';
+import { AgentClientId } from '../../value-objects/ids/agent-client-id';
 import { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { UserId } from '../../value-objects/ids/user-id';
@@ -40,6 +41,26 @@ export interface AgentGrantRepository {
    * @throws {Error} Only on a storage failure.
    */
   listForUser(userId: UserId): Promise<AgentGrant[]>;
+
+  /**
+   * Lists the grants of one client that are not revoked, for the client's removal and its grant count.
+   *
+   * @param agentClientId - The client whose grants are listed.
+   * @returns The active and paused grants of the client.
+   * @throws {Error} Only on a storage failure.
+   */
+  listForClient(agentClientId: AgentClientId): Promise<AgentGrant[]>;
+
+  /**
+   * Records that the agent used a grant, changing nothing but `lastUsedAt`, so a request racing a
+   * pause, a narrowing or a removal cannot undo it. A revoked grant and an earlier time change nothing.
+   *
+   * @param id - The grant.
+   * @param at - When the agent used it.
+   * @returns Resolves once recorded.
+   * @throws {Error} Only on a storage failure.
+   */
+  recordUse(id: AgentGrantId, at: Date): Promise<void>;
 
   /**
    * Lists the `ACTIVE` grants that still cover a project, for the project's agent list, notices and

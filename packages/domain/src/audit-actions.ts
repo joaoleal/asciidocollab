@@ -95,6 +95,7 @@ export const AUDIT_AGENT_TOKEN_ISSUED = 'agent.token_issued';
 export const AUDIT_AGENT_TOKEN_REFRESHED = 'agent.token_refreshed';
 export const AUDIT_AGENT_TOKEN_REUSE_DETECTED = 'agent.token_reuse_detected';
 export const AUDIT_AGENT_TOKEN_REVOKED = 'agent.token_revoked';
+export const AUDIT_AGENT_TOKEN_INTROSPECTED = 'agent.token_introspected';
 export const AUDIT_AGENT_REFUSED = 'agent.refused';
 export const AUDIT_AGENT_READ = 'agent.read';
 export const AUDIT_AGENT_PROPOSED = 'agent.proposed';

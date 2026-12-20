@@ -120,6 +120,14 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
       }
       for (const [index, row] of grant.projects.entries()) {
         const rowData = { removedAt: row.removedAt, removedReason: row.removedReason };
+        // A removal is permanent: a copy loaded before it was stored must not clear it.
+        if (row.removedAt === null) {
+          await tx.agentGrantProject.createMany({
+            data: [{ grantId: grant.id.value, projectId: row.projectId.value, createdAt: new Date(createdAt.getTime() + index) }],
+            skipDuplicates: true,
+          });
+          continue;
+        }
         await tx.agentGrantProject.upsert({
           where: { grantId_projectId: { grantId: grant.id.value, projectId: row.projectId.value } },
           // Rows keep the grant's order through their creation time: one millisecond apart.
@@ -157,6 +165,33 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
     });
     return rows.map((row) => toDomain(row));
+  }
+
+  /**
+   * @param agentClientId - The client.
+   * @returns Its active and paused grants.
+   * @throws {Error} Only on a storage failure.
+   */
+  async listForClient(agentClientId: AgentClientId): Promise<AgentGrant[]> {
+    const rows = await this.prisma.agentGrant.findMany({
+      where: { agentClientId: agentClientId.value, state: { not: 'REVOKED' } },
+      include: WITH_PROJECTS,
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => toDomain(row));
+  }
+
+  /**
+   * @param id - The grant.
+   * @param at - When the agent used it.
+   * @returns Resolves once recorded; a revoked grant or an earlier time changes nothing.
+   * @throws {Error} Only on a storage failure.
+   */
+  async recordUse(id: AgentGrantId, at: Date): Promise<void> {
+    await this.prisma.agentGrant.updateMany({
+      where: { id: id.value, state: { not: 'REVOKED' }, lastUsedAt: { lt: at } },
+      data: { lastUsedAt: at },
+    });
   }
 
   /**

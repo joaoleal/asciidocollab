@@ -1,5 +1,7 @@
 import type { AgentGrantProjectRemovedReason, AgentGrantRevokedReason } from '@asciidocollab/primitives';
 import { AgentGrant } from '../../../src/entities/agent/agent-grant';
+import { Timestamps } from '../../../src/value-objects/common/timestamps';
+import { AgentClientId } from '../../../src/value-objects/ids/agent-client-id';
 import { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { UserId } from '../../../src/value-objects/ids/user-id';
@@ -10,8 +12,41 @@ export class InMemoryAgentGrantRepository implements AgentGrantRepository {
   private readonly storage = new Map<string, AgentGrant>();
 
   async save(grant: AgentGrant): Promise<void> {
-    if (this.storage.get(grant.id.value)?.state === 'REVOKED') return;
-    this.storage.set(grant.id.value, grant);
+    const stored = this.storage.get(grant.id.value);
+    if (stored?.state === 'REVOKED') return;
+    // A project row once removed stays removed, whatever copy is saved.
+    let kept = grant;
+    for (const row of stored?.projects ?? []) {
+      if (row.removedReason !== null && kept.coversProject(row.projectId)) {
+        kept = kept.removeProject(row.projectId, row.removedReason, row.removedAt ?? grant.updatedAt);
+      }
+    }
+    this.storage.set(grant.id.value, kept);
+  }
+
+  async listForClient(agentClientId: AgentClientId): Promise<AgentGrant[]> {
+    return [...this.storage.values()].filter((grant) => grant.agentClientId.equals(agentClientId) && grant.state !== 'REVOKED');
+  }
+
+  async recordUse(id: AgentGrantId, at: Date): Promise<void> {
+    const stored = this.storage.get(id.value);
+    if (stored === undefined || stored.state === 'REVOKED' || stored.lastUsedAt.getTime() >= at.getTime()) return;
+    const data = {
+      id: stored.id,
+      userId: stored.userId,
+      agentClientId: stored.agentClientId,
+      scopes: stored.scopes,
+      pathPatterns: stored.pathPatterns.map((pattern) => pattern.value),
+      allowRequestsFromEditors: stored.allowRequestsFromEditors,
+      expiresAt: stored.expiresAt,
+      lastUsedAt: at,
+      state: stored.state,
+      pauseReason: stored.pauseReason,
+      revokedReason: stored.revokedReason,
+      quotas: stored.quotas,
+      projects: stored.projects,
+    };
+    this.storage.set(id.value, AgentGrant.create(data, new Timestamps(stored.createdAt, stored.updatedAt)));
   }
 
   async findById(id: AgentGrantId): Promise<AgentGrant | null> {

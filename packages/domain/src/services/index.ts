@@ -46,3 +46,17 @@ export {
   type DpopProofInput,
   type DpopProofCheckDependencies,
 } from './dpop-proof-check';
+export {
+  AGENT_CREDENTIAL_BYTES,
+  USER_CODE_ALPHABET,
+  USER_CODE_LENGTH,
+  newCredential,
+  hashCredential,
+  constantTimeEquals,
+  secretMatches,
+  isPkceVerifier,
+  isSha256Base64url,
+  pkceMatches,
+  newUserCode,
+  normaliseUserCode,
+} from './agent-credentials';
