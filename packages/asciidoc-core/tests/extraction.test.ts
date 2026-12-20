@@ -1253,6 +1253,8 @@ describe('extractReferences over verbatim and empty targets', () => {
     ['a triple-plus passthrough containing a plus', 'Write +++a+{date}+++ here.\n'],
     ['a double-plus passthrough containing a plus', 'Write ++a+{date}++ here.\n'],
     ['a constrained passthrough spanning two lines', 'Write +{date}\nand {time}+ here.\n'],
+    // Asciidoctor renders this sentence with both `++` removed and the text between them literal.
+    ['a double-plus pair glued to words', 'Needs a C++ compiler and {cpp} for C++ builds.\n'],
   ])('a brace group in %s is not an attribute reference', (_label, content) => {
     expect(extractReferences('f1', content).filter((reference) => reference.kind === 'attributeRef')).toEqual([]);
   });
