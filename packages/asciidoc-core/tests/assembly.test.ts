@@ -323,6 +323,25 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toContain('[placeholder ch1.adoc]');
   });
 
+  it('adds no blank line for a hidden include that defines no attributes, so the header goes on', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\nAna Rita\ninclude::legal.adoc[]\n:toc:\n\nBody.',
+      'legal.adoc': '// licence\nSome prose.',
+    }), hide);
+    expect(result.content).toBe('= Guide\nAna Rita\n:toc:\n\nBody.');
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('ignores the lines of an inactive conditional region when it follows the header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\nifdef::backend-pdf[]\nPDF Author\n\nendif::[]\nAna Rita\ninclude::attrs.adoc[]\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
   it('places a placeholder for an include that opens a document without a header', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'Some prose.\ninclude::ch1.adoc[]',

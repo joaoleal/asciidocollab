@@ -221,7 +221,7 @@ class HeaderWalk {
    * Moves past `lines[index]` and reports whether that line belongs to the header.
    *
    * @param lines - Every line of the root file.
-   * @param index - The line being read; called once per line, in order.
+   * @param index - The line being read; called once per line of an active region, in order.
    * @returns `true` when the line is part of the document header.
    */
   advance(lines: readonly string[], index: number): boolean {
@@ -563,11 +563,14 @@ export function assembleIncludes(
           lines.push(`:leveloffset: ${absolute(childOffset)}`);
           if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });
         }
-        // Attribute entries from the child are attributed to the include directive's line.
-        if (emit && sources !== null) {
-          for (let index = 0; index < childAttributes.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
+        // Attribute entries from the child are attributed to the include directive's line. A child that
+        // defines none adds no line at all: an empty one would be a blank line, which ends a header.
+        if (childAttributes !== '') {
+          if (emit && sources !== null) {
+            for (let index = 0; index < childAttributes.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
+          }
+          lines.push(childAttributes);
         }
-        lines.push(childAttributes);
         if (hasLevelOffsetOption) {
           lines.push(`:leveloffset: ${absolute(offset)}`);
           if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });
@@ -600,7 +603,8 @@ export function assembleIncludes(
     const lines = content.split('\n');
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
       const line = lines[lineIndex];
-      inHeader = header !== null && header.advance(lines, lineIndex);
+      // Asciidoctor never sees the lines of an inactive conditional region, so they do not move the walk.
+      if (header !== null && conditionals.isActive()) inHeader = header.advance(lines, lineIndex);
       // A region opener (`ifeval::[expr]`, or empty-bracket `ifdef`/`ifndef`) or closer (`endif::[]`)
       // moves the shared region stack; in emit:true mode the directive line is emitted verbatim so
       // the renderer sees the conditional. In emit:false (hidden-subtree attribute scan) the directive
