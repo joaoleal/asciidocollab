@@ -380,6 +380,21 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toBe(':toc:\n\n[placeholder missing.adoc]\n[placeholder attrs.adoc]\nBody');
   });
 
+  it('releases a held placeholder above the block attribute line of the block after it', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::missing.adoc[]\n[source,ruby]\n----\nputs 1\n----',
+    }), hide);
+    expect(result.content).toBe('[placeholder missing.adoc]\n[source,ruby]\n----\nputs 1\n----');
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('releases a held placeholder above the anchor and title of the block after it', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\n\ninclude::missing.adoc[]\n\n[[top]]\n// note\n.Caption\nParagraph.',
+    }), hide);
+    expect(result.content).toBe(':toc:\n\n\n[placeholder missing.adoc]\n[[top]]\n// note\n.Caption\nParagraph.');
+  });
+
   it('puts the attribute entries of a hidden include before its placeholder, so they stay in the header', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::attrs.adoc[]\n\nText',

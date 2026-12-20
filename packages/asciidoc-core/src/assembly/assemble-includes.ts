@@ -465,6 +465,20 @@ export function assembleIncludes(
       out.push(block);
       if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
     };
+    // Lets the held placeholders out above the run of anchor, block attribute and comment lines that
+    // ends the output, since those belong to the block that comes next, not to a placeholder.
+    const releasePending = (): void => {
+      let at = out.length;
+      while (at > 0 && (BLOCK_ATTRIBUTE_LINE_RE.test(out[at - 1]) || COMMENT_LINE_RE.test(out[at - 1]) || out[at - 1].trim() === '')) at--;
+      while (at < out.length && out[at].trim() === '') at++;
+      const tail = out.splice(at);
+      const tailLines = tail.reduce((count, entry) => count + entry.split('\n').length, 0);
+      const sourceTail = sources === null ? [] : sources.splice(sources.length - tailLines);
+      for (const held of pending) emitPlaceholder(held.block, held.directiveLine);
+      pending.length = 0;
+      out.push(...tail);
+      if (sources !== null) sources.push(...sourceTail);
+    };
 
     // The hide-mode placeholder for one include, attributed to its directive line; nothing where it
     // would break the document header, and held back above the title.
@@ -620,8 +634,8 @@ export function assembleIncludes(
         const wasAboveTitle = header.isAboveTitle();
         header.advance(lines, lineIndex);
         if (wasAboveTitle && !header.isAboveTitle()) {
-          if (!header.isInHeader()) for (const held of pending) emitPlaceholder(held.block, held.directiveLine);
-          pending.length = 0;
+          if (header.isInHeader()) pending.length = 0;
+          else releasePending();
         }
       }
       // A region opener (`ifeval::[expr]`, or empty-bracket `ifdef`/`ifndef`) or closer (`endif::[]`)
@@ -740,7 +754,7 @@ export function assembleIncludes(
       out.push(...expandIncludeLine(match[1].trim(), match[2], lineIndex + 1));
     }
     // No title came, so no header: the held placeholders follow everything else.
-    for (const held of pending) emitPlaceholder(held.block, held.directiveLine);
+    releasePending();
     return out.join('\n');
   };
 
