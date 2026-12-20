@@ -196,3 +196,32 @@ describe('a lint over spacing the checker collapsed', () => {
     expect(diagnostic.grammarSuggestions).toEqual([{ text: 'The', kind: 'replace' }]);
   });
 });
+
+/** The lint the engine reports for `marks` found at `at` in `text`, with its segment. */
+function replacementLint(rule: string, text: string, marks: string, at = text.indexOf(marks)) {
+  return { lint: lint({ rule, span: { start: at, end: at + marks.length } }), segment: segmentAt(text, 0) };
+}
+
+describe('isReportableLint — AsciiDoc typographic replacements', () => {
+  test.each([
+    ['a spaced double hyphen', 'This is it -- really.'],
+    ['a double hyphen between words', 'The read--write path.'],
+    ['a double hyphen ending the line', 'And so --'],
+  ])('%s renders an em dash, so the dash lint is dropped', (_label, text) => {
+    const { lint: dashes, segment } = replacementLint('Dashes', text, '--');
+    expect(isReportableLint(dashes, segment)).toBe(false);
+  });
+
+  test.each([
+    ['a triple hyphen, which stays as written', 'A dash---here.', '---'],
+    ['a command-line option', 'Run it with --sort lag.', '--'],
+  ])('%s keeps the dash lint', (_label, text, marks) => {
+    const { lint: dashes, segment } = replacementLint('Dashes', text, marks);
+    expect(isReportableLint(dashes, segment)).toBe(true);
+  });
+
+  test('three dots render an ellipsis, so the ellipsis lint is dropped', () => {
+    const { lint: ellipsis, segment } = replacementLint('UseEllipsisCharacter', 'And then... done.', '...');
+    expect(isReportableLint(ellipsis, segment)).toBe(false);
+  });
+});

@@ -89,6 +89,12 @@ export function lintToDiagnostic(lint: EngineLint, segment: ProseSegment): Gramm
   };
 }
 
+/** The engine's rule that wants a dash character for hyphens. */
+const DASHES_RULE = 'Dashes';
+
+/** The engine's rule that wants the ellipsis character for three dots. */
+const ELLIPSIS_RULE = 'UseEllipsisCharacter';
+
 /** The engine's rule that wants every sentence to start with a capital letter. */
 const SENTENCE_CAPITALIZATION_RULE = 'SentenceCapitalization';
 
@@ -99,7 +105,8 @@ const SENTENCE_CAPITALIZATION_RULE = 'SentenceCapitalization';
  * (`* administering Linux servers;`), so the capitalisation lint on its OPENING word is the checker
  * misreading the fragment as a sentence; a capitalisation lint later in the fragment still stands. A
  * lint whose span holds nothing but placeholder nouns (`Code Code` for two adjacent code spans) is about
- * the stand-ins, not the author's words, unless its fix only inserts text after them.
+ * the stand-ins, not the author's words, unless its fix only inserts text after them. A lint asking
+ * for a dash or an ellipsis character where Asciidoctor already renders one (`--`, `...`) is moot.
  *
  * @param lint - The lint the engine reported.
  * @param segment - The segment it was found in.
@@ -107,12 +114,37 @@ const SENTENCE_CAPITALIZATION_RULE = 'SentenceCapitalization';
  */
 export function isReportableLint(lint: Pick<EngineLint, 'rule' | 'span' | 'suggestions'>, segment: ProseSegment): boolean {
   if (segment.fragment === true && lint.rule === SENTENCE_CAPITALIZATION_RULE && lint.span.start === 0) return false;
+  if (rendersAsReplacement(lint, segment.text)) return false;
   if (!onlyPlaceholders(lint.span, segment)) return true;
   // About placeholders alone: only a fix inserting after an inline construct is still the author's to take.
   const insertsOnly = lint.suggestions.length > 0 && lint.suggestions.every((suggestion) => suggestion.kind === 'insert-after');
   return insertsOnly && !touchedPlaceholders(lint.span, segment).some((placeholder) => placeholder.block === true);
 }
 
+
+/** Whether a char is a word char, as Asciidoctor's `\p{Word}` reads it. */
+function isWordChar(char: string | undefined): boolean {
+  return char !== undefined && /[\p{L}\p{N}_]/u.test(char);
+}
+
+/** Whether a char is a space or a line edge (absent). */
+function isSpaceOrEdge(char: string | undefined): boolean {
+  return char === undefined || /\s/.test(char);
+}
+
+/**
+ * Whether a dash or ellipsis lint is about markup Asciidoctor replaces with that very character: `...`
+ * always renders an ellipsis, and `--` an em dash between spaces (or a line edge) or between two word
+ * characters. A `---` or an option's `--sort` stays as written, so those lints stand.
+ */
+function rendersAsReplacement(lint: Pick<EngineLint, 'rule' | 'span'>, text: string): boolean {
+  const marks = text.slice(lint.span.start, lint.span.end);
+  if (lint.rule === ELLIPSIS_RULE) return marks === '...';
+  if (lint.rule !== DASHES_RULE || marks !== '--') return false;
+  const before = text[lint.span.start - 1];
+  const after = text[lint.span.end];
+  return (isSpaceOrEdge(before) && isSpaceOrEdge(after)) || (isWordChar(before) && isWordChar(after));
+}
 
 /** True when every non-space character of `span` belongs to a placeholder noun. */
 function onlyPlaceholders(span: EngineLint['span'], segment: ProseSegment): boolean {
