@@ -434,6 +434,32 @@ describe('extractSymbols (anchor forms + auto-id parity)', () => {
     }
   });
 
+  test('a bibliography anchor defines its id, with or without reference text', () => {
+    const content = '[bibliography]\n== References\n\n* [[[okafor2021,1]]] C. Okafor.\n* [[[haldane2019]]] R. Haldane.\n';
+    const anchors = extractSymbols('f', content).filter((symbol) => symbol.kind === 'anchor');
+    expect(anchors.map((symbol) => symbol.name)).toEqual(['okafor2021', 'haldane2019']);
+    expect(content.slice(anchors[0].range.from, anchors[0].range.to)).toBe('[[[okafor2021,1]]]');
+  });
+
+  test('an anchor with reference text defines its id', () => {
+    const named = extractSymbols('f', 'Text [[install,Installing]] more.\n').map((s) => `${s.kind}:${s.name}`);
+    expect(named).toContain('anchor:install');
+  });
+
+  test('an anchor with reference text above a heading names the section', () => {
+    const named = extractSymbols('f', '[[install,Installing]]\n== Install it\n').map((s) => `${s.kind}:${s.name}`);
+    expect(named).toContain('section:install');
+    expect(named).not.toContain('section:_install_it');
+  });
+
+  test('a cross-reference to a bibliography entry in another file resolves', () => {
+    const guide = '[bibliography]\n== References\n\n* [[[okafor2021,1]]] C. Okafor.\n';
+    const chapter = 'As <<okafor2021>> shows.\n';
+    const symbols = [...extractSymbols('guide', guide), ...extractSymbols('chapter', chapter)];
+    const [xref] = extractReferences('chapter', chapter);
+    expect(resolveReference(xref, symbols)).not.toBe('unresolved');
+  });
+
   test('an inline `{set:}` on a prose line is still a first-class attribute symbol', () => {
     const named = extractSymbols('f', 'body {set:flag:on}\n').map((s) => `${s.kind}:${s.name}`);
     expect(named).toContain('attribute:flag');
@@ -1197,6 +1223,33 @@ describe('extractReferences over verbatim and empty targets', () => {
   test('an include directive inside a listing block is a code sample, not a reference', () => {
     const references = extractReferences('f1', '----\ninclude::part.adoc[]\n----\n');
     expect(references).toEqual([]);
+  });
+
+  // Asciidoctor applies no attribute substitution to an inline formula or a passthrough, so a brace
+  // group there is formula or literal text, never a reference to an attribute.
+  test.each([
+    ['an inline stem formula', 'The mean stem:[\\bar{t}] grows.\n'],
+    ['an inline latexmath formula', 'The mean latexmath:[\\bar{t}] grows.\n'],
+    ['an inline asciimath formula', 'The mean asciimath:[bar{t}] grows.\n'],
+    ['a literal monospace passthrough', 'Write `+{date}+` in the template.\n'],
+    ['a constrained passthrough', 'Write +{date}+ in the template.\n'],
+    ['an unconstrained passthrough', 'Write ++{date}++ in the template.\n'],
+    ['a triple-plus passthrough', 'Write +++{date}+++ in the template.\n'],
+    ['a pass macro', 'Write pass:[{date}] in the template.\n'],
+    ['an escaped reference', 'Write \\{date} in the template.\n'],
+  ])('a brace group in %s is not an attribute reference', (_label, content) => {
+    expect(extractReferences('f1', content).filter((reference) => reference.kind === 'attributeRef')).toEqual([]);
+  });
+
+  test('a reference beside a passthrough or formula is still a reference', () => {
+    const content = 'The {product} mean stem:[\\bar{t}] and `+{date}+` for {daemon}.\n';
+    const targets = extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target);
+    expect(targets).toEqual(['product', 'daemon']);
+  });
+
+  test('a pass macro with substitutions still substitutes attributes', () => {
+    const targets = extractReferences('f1', 'Write pass:a[{date}] here.\n').map((r) => r.target);
+    expect(targets).toEqual(['date']);
   });
 
   test('an xref whose target is only whitespace yields no reference', () => {

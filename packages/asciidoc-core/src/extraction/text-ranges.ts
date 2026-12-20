@@ -4,7 +4,7 @@
  * inside a verbatim range so code samples documenting AsciiDoc do not produce false references,
  * anchors, or attribute definitions. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
-import { VERBATIM_FENCE_RE } from './grammar';
+import { LITERAL_INLINE_RE, VERBATIM_FENCE_RE } from './grammar';
 
 /** A half-open character span `[from, to)` within a document. */
 export interface TextSpan {
@@ -59,4 +59,16 @@ export function verbatimRanges(content: string): TextSpan[] {
   }
   if (open !== null) ranges.push({ from: open.from, to: content.length });
   return ranges;
+}
+
+/**
+ * Inline spans whose content Asciidoctor substitutes nothing in: inline formulas, the bare `pass:[]`
+ * macro and plus passthroughs (see `LITERAL_INLINE_RE`). A `{name}` there is formula or literal text,
+ * so treating it as an attribute reference reported `{t}` in `stem:[\bar{t}]` as undefined.
+ *
+ * @param content - The document text.
+ * @returns The literal spans, ascending and non-overlapping.
+ */
+export function literalInlineRanges(content: string): TextSpan[] {
+  return [...content.matchAll(LITERAL_INLINE_RE)].map(rangeOf);
 }

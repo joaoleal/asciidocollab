@@ -25,6 +25,25 @@ describe('computeDiagnostics', () => {
     expect(computeDiagnostics(index, 'a', content).some((d) => d.code === 'unknown-xref')).toBe(false);
   });
 
+  test('an xref in a chapter resolves to a bibliography entry in the main file', () => {
+    const chapter = 'As <<okafor2021>> and <<haldane2019>> show.\n';
+    const files = {
+      guide: {
+        path: 'guide.adoc',
+        content: '= Guide\n\ninclude::chapters/one.adoc[]\n\n[bibliography]\n== References\n\n* [[[okafor2021,1]]] C. Okafor.\n* [[[haldane2019,2]]] R. Haldane.\n',
+      },
+      one: { path: 'chapters/one.adoc', content: chapter },
+    };
+    const index = indexFor(files, 'guide');
+    expect(computeDiagnostics(index, 'one', chapter).filter((d) => d.code === 'unknown-xref')).toEqual([]);
+  });
+
+  test('a brace group in an inline formula or a passthrough is not an undefined attribute', () => {
+    const content = 'The mean stem:[\\bar{t}] is kept, and `+{date}+` is written as is.\n';
+    const index = indexFor({ a: { path: 'a.adoc', content } }, 'a');
+    expect(computeDiagnostics(index, 'a', content).filter((d) => d.code === 'undefined-attribute')).toEqual([]);
+  });
+
   test('flags an undefined attribute but allows built-ins', () => {
     const content = 'Value {nope} and {toc}.\n:defined: x\nUse {defined}.\n';
     const index = indexFor({ a: { path: 'a.adoc', content } }, 'a');
