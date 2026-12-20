@@ -293,8 +293,9 @@ reader can check them.
   2. **Served inert**: every SVG response (the existing `/projects/:id/images/*` route, which serves inline, and the
      agent download) carries `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'` and
      `X-Content-Type-Options: nosniff`, so opening it directly runs nothing.
-  3. **Preview through `<img>`**: the preview shows SVG images through `<img>`, where browsers never run scripts (to
-     verify against the current preview renderer when tasks are written).
+  3. **No rendering by the system**: no SVG is ever rendered, rasterized or converted by the server or by any background
+     job. The person's browser displays it as today, through the preview's `<img>` element (Asciidoctor's `image::`
+     output), where browsers never run scripts; the plan adds nothing there.
   4. **SVGs that arrive another way** (git pull, import, clone, and files stored before this feature) are kept byte for
      byte; layers 2 and 3 make them inert.
 - **Downloads**: the agent route sets `Content-Type` from the stored type, `X-Content-Type-Options: nosniff`,

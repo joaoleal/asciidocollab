@@ -162,7 +162,7 @@ SEC-014.
     `#fragment`.
   - Also serve the inline image route with `Content-Security-Policy: sandbox; default-src 'none'; style-src
     'unsafe-inline'` and `nosniff`, so a missed vector is inert.
-- **Status**: Decided: an uploaded SVG is checked against an allowlist and refused if it fails, never modified; every SVG, including ones from git, is served with CSP `sandbox` and `nosniff`; the preview shows SVGs through `<img>` (FR-099, research D15).
+- **Status**: Decided: an uploaded SVG is checked against an allowlist and refused if it fails, never modified; every SVG, including ones from git, is served with CSP `sandbox` and `nosniff`; nothing renders SVGs on the server or in the background; the browser displays them as today, through `<img>` (FR-099, research D15).
 
 #### PSEC-006 — A move's destination is not required to be inside the grant's paths (Medium)
 
