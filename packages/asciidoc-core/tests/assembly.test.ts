@@ -361,6 +361,40 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toContain('[placeholder ch1.adoc]');
   });
 
+  // An untitled document's header is its leading run of attribute entries, blank lines included. A
+  // placeholder block in it would end the header, so the header-only entries after it would not apply.
+  it('keeps an include out of the placeholders when attribute entries follow it in an untitled header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\n\ninclude::notes.adoc[]\n\n:doctype: book\n\nText',
+      'notes.adoc': 'Some prose.',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder notes.adoc]');
+  });
+
+  it('puts the attribute entries of a hidden include before its placeholder, so they stay in the header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::attrs.adoc[]\n\nText',
+      'attrs.adoc': ':doctype: book',
+    }), hide);
+    expect(result.content).toBe(':doctype: book\n[placeholder attrs.adoc]\n\nText');
+  });
+
+  it('places a placeholder after a title that a block style turns into a section', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '[abstract]\n= Title\nAna Rita\ninclude::part.adoc[]\n\nBody',
+      'part.adoc': 'Part.',
+    }), hide);
+    expect(result.content).toContain('[placeholder part.adoc]');
+  });
+
+  it('places a placeholder after a title that a block title turns into a section', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '.Caption\n= Title\nAna Rita\ninclude::part.adoc[]\n\nBody',
+      'part.adoc': 'Part.',
+    }), hide);
+    expect(result.content).toContain('[placeholder part.adoc]');
+  });
+
   it('places a placeholder for an include that opens a document without a header', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'Some prose.\ninclude::ch1.adoc[]',

@@ -192,15 +192,28 @@ function isSkippableAboveTitle(line: string): boolean {
   return line.trim() === '' || isHeaderMetadataLine(line) || isPreprocessorLine(line) || BLOCK_ATTRIBUTE_LINE_RE.test(line);
 }
 
+/**
+ * True for a block attribute line that names a block style (`[abstract]`, `[source,ruby]`), as opposed
+ * to an anchor, an id or a role (`[[top]]`, `[#top]`, `[.lead]`). Asciidoctor reads a title under a
+ * style as a level-0 section, not as the document title, and parses no header.
+ */
+function namesBlockStyle(line: string): boolean {
+  if (!BLOCK_ATTRIBUTE_LINE_RE.test(line) || line.startsWith('[[')) return false;
+  const first = line.slice(1, line.lastIndexOf(']')).split(',')[0].trim();
+  return /^[A-Za-z]/.test(first) && !first.includes('=');
+}
+
 // The phase after a header line that is neither blank, a comment nor an attribute entry: the author line,
 // then the revision line, then the body.
 const HEADER_LINE_AFTER = { author: 'revision', revision: 'after', after: 'body' } as const;
 
 /**
- * Follows Asciidoctor's document-header parse over the root file, one line at a time.
+ * Follows Asciidoctor's document-header parse over the root file, one line at a time, and decides where
+ * a hide-mode placeholder block would break the header.
  *
  * Above the title, blank, comment, attribute-entry and block-attribute lines and comment blocks are
- * skipped. After it, attribute entries, comments and comment blocks are consumed between an author line
+ * skipped; a block style or a block title over the title makes it a section, so there is no header.
+ * After the title, attribute entries, comments and comment blocks are consumed between an author line
  * and a revision line (each simply the next line that is not blank: Asciidoctor's revision pattern
  * accepts almost any text), and the header ends at a blank line or at the first other line after them.
  * A hidden include contributes only attribute entries, so an include or conditional line never moves
@@ -208,72 +221,86 @@ const HEADER_LINE_AFTER = { author: 'revision', revision: 'after', after: 'body'
  */
 class HeaderWalk {
   private phase: 'pre' | 'author' | 'revision' | 'after' | 'body' = 'pre';
+  /** True once a block style line has been read above the title. */
+  private styled = false;
   /**
-   * True while an untitled document still sits in the run of entries it opened with. Asciidoctor reads
-   * that run as the header, and a placeholder block inside it would end the header early, so the
-   * header-only attributes below it (`:toc:`, `:doctype:`) would no longer apply.
+   * True while an untitled document still sits in the run of entries it opened with, no blank line
+   * since: an include there is part of the header, as one under a title is.
    */
   private entryRun = false;
   /** The fence of the comment block the walk is inside, or `null`. */
   private commentFence: string | null = null;
 
   /**
-   * Moves past `lines[index]` and reports whether that line belongs to the header.
+   * Moves past `lines[index]`.
    *
    * @param lines - Every line of the root file.
    * @param index - The line being read; called once per line of an active region, in order.
-   * @returns `true` when the line is part of the document header.
    */
-  advance(lines: readonly string[], index: number): boolean {
+  advance(lines: readonly string[], index: number): void {
     const line = lines[index];
-    if (this.phase === 'body') return false;
+    if (this.phase === 'body') return;
     if (this.commentFence !== null) {
       if (line === this.commentFence) this.commentFence = null;
-      return true;
+      return;
     }
     if (COMMENT_FENCE_RE.test(line)) {
       this.commentFence = line;
-      return true;
+      return;
     }
-    if (isPreprocessorLine(line)) {
-      return this.phase !== 'pre' || this.entryRun || this.titleFollows(lines, index);
-    }
+    if (isPreprocessorLine(line)) return;
     const blank = line.trim() === '';
     if (this.phase === 'pre') {
-      if (DOCUMENT_TITLE_RE.test(line)) this.phase = 'author';
-      else if (ATTR_ENTRY_RE.test(line)) this.entryRun = true;
-      else if (blank) this.entryRun = false;
-      else if (!COMMENT_LINE_RE.test(line) && !BLOCK_ATTRIBUTE_LINE_RE.test(line)) this.phase = 'body';
+      this.entryRun = ATTR_ENTRY_RE.test(line) || (this.entryRun && !blank);
+      if (DOCUMENT_TITLE_RE.test(line)) this.phase = this.styled ? 'body' : 'author';
+      else if (namesBlockStyle(line)) this.styled = true;
+      else if (!blank && !isHeaderMetadataLine(line) && !BLOCK_ATTRIBUTE_LINE_RE.test(line)) this.phase = 'body';
     } else if (blank) {
       this.phase = 'body';
     } else if (!isHeaderMetadataLine(line)) {
       this.phase = HEADER_LINE_AFTER[this.phase];
     }
-    return this.phase !== 'body';
   }
 
-  /** The line where the last forward scan stopped, and whether it was the title; one scan serves its run. */
-  private scanEnd = -1;
-  private scanFoundTitle = false;
+  /**
+   * Whether a placeholder block may stand for the include on `lines[index]`. Inside the header it may
+   * not, and that includes the run of entries an untitled document opens with. Above the title it may not either when header material follows it (the title or another
+   * attribute entry), because the block would end the header there. A placeholder that is allowed
+   * above the title starts the body.
+   *
+   * @param lines - Every line of the root file.
+   * @param index - The include's line.
+   * @returns `true` when the placeholder may be emitted.
+   */
+  allowsPlaceholder(lines: readonly string[], index: number): boolean {
+    if (this.phase === 'body') return true;
+    if (this.phase !== 'pre' || this.commentFence !== null || this.entryRun) return false;
+    if (this.headerFollows(lines, index)) return false;
+    this.phase = 'body';
+    return true;
+  }
 
-  /** True when, past the skippable lines and comment blocks below `index`, the next line is the document title. */
-  private titleFollows(lines: readonly string[], index: number): boolean {
-    if (index < this.scanEnd) return this.scanFoundTitle;
+  /**
+   * True when, past the skippable lines and comment blocks below `index`, the header goes on: an
+   * attribute entry comes up, or a document title that no block style turns into a section.
+   */
+  private headerFollows(lines: readonly string[], index: number): boolean {
+    let styled = this.styled;
     let next = index + 1;
     while (next < lines.length) {
       const line = lines[next];
       if (COMMENT_FENCE_RE.test(line)) {
         const close = lines.indexOf(line, next + 1);
         next = close === -1 ? lines.length : close + 1;
-      } else if (isSkippableAboveTitle(line)) {
-        next += 1;
-      } else {
-        break;
+        continue;
       }
+      if (ATTR_ENTRY_RE.test(line)) return true;
+      if (DOCUMENT_TITLE_RE.test(line)) return !styled;
+      if (!isSkippableAboveTitle(line)) return false;
+      styled ||= namesBlockStyle(line);
+      next += 1;
     }
-    this.scanEnd = next;
-    this.scanFoundTitle = next < lines.length && DOCUMENT_TITLE_RE.test(lines[next]);
-    return this.scanFoundTitle;
+    return false;
   }
 }
 
@@ -455,11 +482,12 @@ export function assembleIncludes(
     // wrong partner and turns each later placeholder into escaped text. A hidden include in the header
     // therefore contributes only its attribute entries. Only the root can have a header.
     const header = depth === 0 && overrideContent === undefined ? new HeaderWalk() : null;
-    let inHeader = false;
+    const lines = content.split('\n');
 
-    // The hide-mode placeholder for one include, attributed to its directive line; nothing in the header.
+    // The hide-mode placeholder for one include, attributed to its directive line; nothing where it
+    // would break the document header.
     const placeholder = (target: string, directiveLine: number): string[] => {
-      if (inHeader) return [];
+      if (header !== null && !header.allowsPlaceholder(lines, directiveLine - 1)) return [];
       const block = buildPlaceholder(target);
       if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
       return [block];
@@ -556,9 +584,6 @@ export function assembleIncludes(
         // the parent attributes all resulting lines to the include directive.
         const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, false, null);
         const lines: string[] = [];
-        if (hideMode && emit) {
-          lines.push(...placeholder(resolved.path, directiveLine));
-        }
         if (childOffset !== offset) {
           lines.push(`:leveloffset: ${absolute(childOffset)}`);
           if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });
@@ -575,6 +600,10 @@ export function assembleIncludes(
           lines.push(`:leveloffset: ${absolute(offset)}`);
           if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });
         }
+        // The placeholder goes after the child's entries: above the document title they belong to the
+        // header, which a block before them would end. Every line here maps to the directive, so the
+        // order leaves the source map unchanged.
+        if (hideMode && emit) lines.push(...placeholder(resolved.path, directiveLine));
         return lines;
       }
 
@@ -600,11 +629,10 @@ export function assembleIncludes(
       return lines;
     };
 
-    const lines = content.split('\n');
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
       const line = lines[lineIndex];
       // Asciidoctor never sees the lines of an inactive conditional region, so they do not move the walk.
-      if (header !== null && conditionals.isActive()) inHeader = header.advance(lines, lineIndex);
+      if (header !== null && conditionals.isActive()) header.advance(lines, lineIndex);
       // A region opener (`ifeval::[expr]`, or empty-bracket `ifdef`/`ifndef`) or closer (`endif::[]`)
       // moves the shared region stack; in emit:true mode the directive line is emitted verbatim so
       // the renderer sees the conditional. In emit:false (hidden-subtree attribute scan) the directive
