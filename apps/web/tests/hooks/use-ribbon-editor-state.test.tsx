@@ -1,10 +1,16 @@
 import { act, renderHook } from '@testing-library/react';
 import { EditorSelection, EditorState, StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { ensureSyntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree, syntaxTreeAvailable } from '@codemirror/language';
 import { ribbonEditorState, useRibbonEditorState } from '@/hooks/use-ribbon-editor-state';
 import { tableContextField } from '@/lib/codemirror/asciidoc-table-context';
 import { asciidocTestLanguage } from '../lib/codemirror/helpers/asciidoc-test-language';
+
+// Passes through to the real function, so a test can see whether the document was parsed on demand.
+jest.mock('@codemirror/language', () => {
+  const actual: typeof import('@codemirror/language') = jest.requireActual('@codemirror/language');
+  return { ...actual, ensureSyntaxTree: jest.fn(actual.ensureSyntaxTree) };
+});
 
 const TABLE = 'Intro *bold*\n\n|===\n| a | b\n\n| c | d\n|===\n';
 const views: EditorView[] = [];
@@ -38,6 +44,15 @@ describe('ribbonEditorState', () => {
     const view = editor(TABLE, 0);
     moveTo(view, TABLE.indexOf('| b') + 2);
     expect(ribbonEditorState(view.state).tableContext).toMatchObject({ cursorColumnIndex: 1, isInHeader: true });
+  });
+
+  test('never parses for the cursor itself: before the parse reaches it, it reports no heading', () => {
+    const doc = `${'Some *text* here.\n\n'.repeat(40_000)}== End`;
+    const state = EditorState.create({ doc, selection: EditorSelection.cursor(doc.length), extensions: [asciidocTestLanguage] });
+    expect(syntaxTreeAvailable(state, doc.length)).toBe(false);
+    jest.mocked(ensureSyntaxTree).mockClear();
+    expect(ribbonEditorState(state).headingLevel).toBe(0);
+    expect(ensureSyntaxTree).not.toHaveBeenCalled();
   });
 
   test('reports no table when the table field is not installed', () => {

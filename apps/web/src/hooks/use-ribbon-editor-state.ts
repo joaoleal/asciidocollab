@@ -2,7 +2,7 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { EditorView } from '@codemirror/view';
 import { StateEffect, type EditorState } from '@codemirror/state';
-import { syntaxTree } from '@codemirror/language';
+import { syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
 import { tableContextField, type TableContext } from '@/lib/codemirror/asciidoc-table-context';
 import { headingLevelAt } from '@/lib/codemirror/asciidoc-heading-toggle';
 import { activeInlineFormats, type InlineFormat } from '@/lib/codemirror/asciidoc-inline-format';
@@ -22,12 +22,17 @@ const EMPTY: RibbonEditorState = { tableContext: null, headingLevel: 0, activeFo
 /**
  * The ribbon's view of one editor state, computed from a single parse of the cursor line.
  *
+ * It runs on every transaction, so it never parses the document itself: until the background parse reaches the
+ * cursor line it reports no heading and no style, and the update that brings the tree reads them again.
+ *
  * @param state - Editor state read.
  * @returns The table context (`null` when the table field is not installed), heading level and active styles.
  */
 export function ribbonEditorState(state: EditorState): RibbonEditorState {
+  const tableContext = state.field(tableContextField, false) ?? null;
+  if (!syntaxTreeAvailable(state, state.doc.lineAt(state.selection.main.head).to)) return { ...EMPTY, tableContext };
   return {
-    tableContext: state.field(tableContextField, false) ?? null,
+    tableContext,
     headingLevel: headingLevelAt(state),
     activeFormats: [...activeInlineFormats(state)].toSorted(),
   };

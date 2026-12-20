@@ -323,6 +323,10 @@ End-of-feature code review (`/code-review`, after the full gate passed):
 - Third pass, fixed with tests: a viewer's settings row no longer offers the row choice (their row is always one line,
   and choosing would have saved a layout for projects they edit); the ribbon's heading level, pressed styles and table
   context also follow a syntax tree that finishes parsing after its time budget, not only cursor and text changes.
+- Fourth pass, fixed with tests: the ribbon's cursor readout no longer parses the document on the main thread (before
+  the background parse reaches the cursor it shows no heading or style, and the late tree updates it), so typing in a
+  long document does not lag; the measuring row measures again when a control widens without a render, as when the web
+  font arrives after the first measurement.
 
 Polish results:
 

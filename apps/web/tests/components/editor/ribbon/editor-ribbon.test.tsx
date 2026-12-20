@@ -423,6 +423,39 @@ describe('EditorRibbon in a narrow editor', () => {
     expect(screen.getByRole('menuitem', { name: /^Link/ })).toBeInTheDocument();
   });
 
+  test('measures again when a control widens without a render, as when the web font arrives', () => {
+    const callbacks: Array<() => void> = [];
+    const original = globalThis.ResizeObserver;
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      writable: true,
+      value: class {
+        constructor(callback: () => void) {
+          callbacks.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    });
+    try {
+      let bare = 32;
+      jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function measured(this: HTMLElement) {
+        const width = this.dataset.mode === 'named' ? 120 : bare;
+        return { width, height: 32, x: 0, y: 0, top: 0, left: 0, right: width, bottom: 32, toJSON: () => ({}) };
+      });
+      mockWidth.value = 32 * 12 + 2 * 8 + 9 * 3 + 20;
+      render(<EditorRibbon {...settings({ view: editor('‸'), toolbarRows: 1 })} />);
+      expect(within(tools()).queryByRole('button', { name: 'More tools' })).not.toBeInTheDocument();
+      bare = 40;
+      act(() => {
+        for (const callback of callbacks) callback();
+      });
+      expect(within(tools()).getByRole('button', { name: 'More tools' })).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(globalThis, 'ResizeObserver', { writable: true, value: original });
+    }
+  });
+
   test('drops names before moving any tool', () => {
     // One line, all twelve Write tools bare: 12 icons, 8 gaps inside groups, 3 separators, the row's padding.
     mockWidth.value = 32 * 12 + 2 * 8 + 9 * 3 + 20;

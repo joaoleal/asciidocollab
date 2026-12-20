@@ -152,16 +152,29 @@ type Widths = ReadonlyMap<string, { named: number; bare: number }>;
  */
 function MeasuringRow({ items, onMeasure }: { items: readonly RowItem[]; onMeasure: (widths: Widths) => void }) {
   const reference = useRef<HTMLDivElement | null>(null);
+  const measureLatest = useRef<() => void>(() => {});
   useLayoutEffect(() => {
     const element = reference.current;
     if (element === null) return;
-    const widths = new Map<string, { named: number; bare: number }>();
-    for (const item of items) {
-      const width = (mode: string) =>
-        element.querySelector<HTMLElement>(`[data-measure="${item.id}"][data-mode="${mode}"]`)?.getBoundingClientRect().width ?? 0;
-      widths.set(item.id, { named: width('named'), bare: width('bare') });
-    }
-    onMeasure(widths);
+    const measure = () => {
+      const widths = new Map<string, { named: number; bare: number }>();
+      for (const item of items) {
+        const width = (mode: string) =>
+          element.querySelector<HTMLElement>(`[data-measure="${item.id}"][data-mode="${mode}"]`)?.getBoundingClientRect().width ?? 0;
+        widths.set(item.id, { named: width('named'), bare: width('bare') });
+      }
+      onMeasure(widths);
+    };
+    measureLatest.current = measure;
+    measure();
+  });
+  // A control can widen with no render at all, when the web font arrives after the first measurement.
+  useLayoutEffect(() => {
+    const element = reference.current;
+    if (element === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => measureLatest.current());
+    for (const child of element.children) observer.observe(child);
+    return () => observer.disconnect();
   });
   return (
     <div className="pointer-events-none absolute left-0 top-0 h-0 w-0 overflow-hidden" aria-hidden="true">
