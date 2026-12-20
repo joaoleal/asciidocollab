@@ -11,6 +11,36 @@ import { DELIMITER_LINE_RE, BOUNDARY_CONSTRUCT_RE } from './grammar';
 export const DEFAULT_ID_PREFIX = '_';
 export const DEFAULT_ID_SEPARATOR = '_';
 
+/** The underline chars of a two-line section title, by level (`=` is the document title). */
+const SETEXT_UNDERLINES = '=-~^+';
+
+/**
+ * A title line Asciidoctor reads as something else first: a comment, an attribute entry, a block
+ * attribute line or anchor, a preprocessor directive.
+ */
+const NOT_SETEXT_TITLE_RE = new RegExp(String.raw`^(?:\/\/|:!?[\p{L}\p{N}_][\p{L}\p{N}_-]*!?:(?:[ \t]|$)|` +
+  String.raw`\[(?:|[\p{L}\p{N}_.#%{,"'].*|\[[\p{L}_:][\p{L}\p{N}_:.-]*(?:,.*)?\])\]$|(?:ifn?def|ifeval|endif|include)::)`, 'u');
+
+/**
+ * The level of a two-line (setext) section title, by Asciidoctor's rule: a title line that holds a
+ * word char and does not start with `.`, over a line of one repeated `=`, `-`, `~`, `^` or `+`
+ * (levels 0 to 4) whose length is within one of the title's. Trailing whitespace is ignored, as
+ * Asciidoctor strips it from every line. Position (a block boundary outside delimited blocks) is the
+ * caller's to check.
+ *
+ * @param titleLine - The first line, without its newline.
+ * @param underlineLine - The second line, without its newline.
+ * @returns The level, or `null` when the two lines are no section title.
+ */
+export function setextTitleLevel(titleLine: string, underlineLine: string): number | null {
+  const title = titleLine.trimEnd();
+  const underline = underlineLine.trimEnd();
+  if (title.startsWith('.') || !/[\p{L}\p{N}_]/u.test(title) || NOT_SETEXT_TITLE_RE.test(title)) return null;
+  const level = underline === '' ? -1 : SETEXT_UNDERLINES.indexOf(underline[0]);
+  if (level < 0 || underline !== underline[0].repeat(underline.length)) return null;
+  return Math.abs(title.length - underline.length) < 2 ? level : null;
+}
+
 /**
  * Offsets (line starts) of the `={1,6} text` lines that are genuine section titles — those at a
  * block boundary rather than absorbed into a paragraph. Filters the raw heading matches in

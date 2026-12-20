@@ -32,6 +32,8 @@ export const HEADER_AFTER_TITLE = 1;
 export const HEADER_AFTER_AUTHOR = 2;
 /** Past the header (or never in one): no byline may be recognised. Absorbing. */
 export const BODY = 3;
+/** Inside a two-line document title, whose zero-width opening token leaves its text at the line start. */
+export const HEADER_IN_SETEXT_TITLE = 4;
 
 /**
  * A table open at a position: its fence, cell separator and column styles, and where its next cell
@@ -101,23 +103,24 @@ export interface BlockContext {
   readonly pending: PendingAttributes | null;
   /** The fence line of the open verbatim block (`------`), which only the same line closes; `null` outside one. */
   readonly verbatim: string | null;
-  /** The context's hash; the four plain header states hash to their own number. */
+  /** The context's hash; the five plain header states hash to their own number. */
   readonly hash: number;
 }
 
-const HEADER_CONTEXTS: readonly BlockContext[] = [0, 1, 2, 3].map((header) => ({ header, frames: [], pending: null, verbatim: null, hash: header }));
+const HEADER_CONTEXTS: readonly BlockContext[] = [0, 1, 2, 3, 4].map((header) => ({ header, frames: [], pending: null, verbatim: null, hash: header }));
 
 /**
  * The context of a document-header state with no block open and nothing pending.
  *
- * @param header - One of {@link HEADER_START}, {@link HEADER_AFTER_TITLE}, {@link HEADER_AFTER_AUTHOR}, {@link BODY}.
+ * @param header - One of {@link HEADER_START}, {@link HEADER_AFTER_TITLE}, {@link HEADER_AFTER_AUTHOR}, {@link BODY},
+ *   {@link HEADER_IN_SETEXT_TITLE}.
  * @returns The shared context for that state.
  */
 export function headerContext(header: number): BlockContext {
   return HEADER_CONTEXTS[header] ?? HEADER_CONTEXTS[BODY];
 }
 
-/** A context from its parts, hashed once (FNV-1a over its serialised form, kept clear of `0`–`3`). */
+/** A context from its parts, hashed once (FNV-1a over its serialised form, kept clear of `0`–`4`). */
 function contextOf(header: number, frames: readonly Frame[], pending: PendingAttributes | null,
   verbatim: string | null): BlockContext {
   if (frames.length === 0 && pending === null && verbatim === null) return headerContext(header);
@@ -128,7 +131,7 @@ function contextOf(header: number, frames: readonly Frame[], pending: PendingAtt
     hash = Math.imul(hash, 0x01_00_01_93);
   }
   hash >>>= 0;
-  return { header, frames, pending, verbatim, hash: hash < 4 ? hash + 4 : hash };
+  return { header, frames, pending, verbatim, hash: hash < 5 ? hash + 5 : hash };
 }
 
 /**
@@ -155,7 +158,8 @@ export function openVerbatimFence(context: BlockContext): string | null {
  * The document-header state at a context, whatever blocks are open or attributes pending.
  *
  * @param context - The parse context.
- * @returns One of {@link HEADER_START}, {@link HEADER_AFTER_TITLE}, {@link HEADER_AFTER_AUTHOR}, {@link BODY}.
+ * @returns One of {@link HEADER_START}, {@link HEADER_AFTER_TITLE}, {@link HEADER_AFTER_AUTHOR}, {@link BODY},
+ *   {@link HEADER_IN_SETEXT_TITLE}.
  */
 export function headerState(context: BlockContext): number {
   return context.header;
@@ -420,7 +424,7 @@ function readFence(input: InputStream, canonical: string): string {
  */
 export function createBlockContextLogic(T: Record<string, number>): ContextTracker<BlockContext> {
   const {
-    docTitleToken, attrEntryToken, commentLineToken, blankLineToken, blockAttrToken, blockAnchorToken, stemAttrToken,
+    docTitleToken, setextDocTitleToken, setextUnderlineToken, attrEntryToken, commentLineToken, blankLineToken, blockAttrToken, blockAnchorToken, stemAttrToken,
     authorLineToken, revisionLineToken, blockTitleToken, blockColsToken,
     exampleDelim, sidebarDelim, quoteDelim, openDelim, tableDelim,
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
@@ -443,6 +447,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     switch (context) {
       case HEADER_START: {
         if (term === docTitleToken) return HEADER_AFTER_TITLE;
+        if (term === setextDocTitleToken) return HEADER_IN_SETEXT_TITLE;
         // A blank line before the title is not content, so the header is still ahead —
         // `parse_document_header` opens with `reader.skip_blank_lines`. Both spellings of "blank"
         // arrive as `blankLineToken`: the tokenizer claims a truly empty line for it while the
@@ -471,6 +476,10 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
         // rather than opening another; the entries that may follow it are already ordinary entries.
         if (term === revisionLineToken) return BODY;
         return isHeaderMetadata ? HEADER_AFTER_AUTHOR : BODY;
+      }
+      case HEADER_IN_SETEXT_TITLE: {
+        // The title's text, then its underline, its second line.
+        return term === setextUnderlineToken ? HEADER_AFTER_TITLE : HEADER_IN_SETEXT_TITLE;
       }
       default: {
         return BODY;

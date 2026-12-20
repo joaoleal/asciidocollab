@@ -14,6 +14,7 @@ import {
   consumeToEOL,
   descTermSeparatorLength,
   bareUrlLength,
+  setextTitleLevel,
   advanceBy,
   consumeAttributeEntry,
   isAuthorLine,
@@ -422,7 +423,7 @@ function startsStyledBody(input: InputStream, verbatim: boolean, sectionsAllowed
   if (first === SLASH && input.peek(1) === SLASH) return false;
   if (first === DOT && input.peek(1) !== SPACE && input.peek(1) !== DOT && input.peek(1) !== NEWLINE) return false;
   if (first === COLON) return false;
-  if (sectionsAllowed && startsSectionTitle(input)) return false;
+  if (sectionsAllowed && (startsSectionTitle(input) || setextTitleLevel(input) !== null)) return false;
   if (!verbatim && startsList(input)) return false;
   return isOpenFenceLine(input, 0) || !startsDelimitedBlock(input);
 }
@@ -488,6 +489,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   const {
     docTitleToken: documentTitleToken,
     heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
+    setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
+    setextUnderlineToken,
     attrEntryToken: attributeEntryToken,
     commentBlockDelim, commentLineToken, blockMacroToken, descListToken, descTermSeparator, bareUrlToken,
     listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim,
@@ -523,6 +526,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   ]);
   // By the count of `=`: one is the document title, six the deepest section; seven or more is text.
   const titleTokens = [documentTitleToken, heading1Token, heading2Token, heading3Token, heading4Token, heading5Token];
+  const setextTitleTokens = [setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token];
   /**
    * Open a description-list entry when the line at the cursor holds a term: the token is the term's
    * indent, so the term itself is read as inline text up to its separator.
@@ -602,6 +606,13 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       input.advance(isOpenFenceLine(input, 0) ? openBlockLength(input, 0) : paragraphLength(input, 0));
       input.acceptToken(styled);
       return true;
+    }
+
+    // A two-line section title, which Asciidoctor looks for before any block: its underline is never a
+    // fence. Only where a section may stand, and not on a line a list item's text absorbs.
+    if (openFences(stack.context).length === 0 && !stack.canShift(continuationLineToken)) {
+      const level = setextTitleLevel(input);
+      if (level !== null && acceptBlockToken(input, stack, setextTitleTokens[level])) return true;
     }
 
     // Asciidoctor allows list markers to be indented. Skip leading whitespace only when a real
@@ -1114,6 +1125,13 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         input.peek(-1) === SPACE || input.peek(-1) === TAB);
     if (!isLineStart(input) && !startsAsciidocCell) return;
     if (input.next === -1) return;
+
+    // The underline of a two-line section title, read with its title line.
+    if (stack.canShift(setextUnderlineToken)) {
+      consumeToEOL(input);
+      input.acceptToken(setextUnderlineToken);
+      return;
+    }
 
     // A WHITESPACE-ONLY line (spaces/tabs then a newline or EOF) is a BLANK line in AsciiDoc — it
     // ends the current paragraph/list and separates blocks, exactly like a truly empty line. Detected

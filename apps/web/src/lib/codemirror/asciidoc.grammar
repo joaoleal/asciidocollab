@@ -16,6 +16,8 @@
 @external tokens blockTokenizer from "./asciidoc-block-tokens" {
   docTitleToken,
   heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
+  setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
+  setextUnderlineToken,
   attrEntryToken,
   commentBlockDelim, commentLineToken,
   admonitionLineToken,
@@ -96,11 +98,14 @@ block {
 // ── Single-line block constructs ──────────────────────────────────────────────
 // A title token is its `=` marker and the space after it; the title is inline text, as Asciidoctor
 // substitutes it (`== Configuring `app.conf``, `= The {product} Guide`).
-DocumentTitle     { docTitleToken titleText }
-Heading1          { heading1Token titleText }
-Heading2          { heading2Token titleText }
-Heading3          { heading3Token titleText }
-Heading4          { heading4Token titleText }
+// A two-line (setext) title opens with a zero-width token, its text on the first line and its
+// underline (`=====`, `-----`, `~~~~~`, `^^^^^`, `+++++`) on the second.
+DocumentTitle     { docTitleToken titleText | setextDocTitleToken titleText SetextUnderline }
+Heading1          { heading1Token titleText | setextHeading1Token titleText SetextUnderline }
+Heading2          { heading2Token titleText | setextHeading2Token titleText SetextUnderline }
+Heading3          { heading3Token titleText | setextHeading3Token titleText SetextUnderline }
+Heading4          { heading4Token titleText | setextHeading4Token titleText SetextUnderline }
+SetextUnderline   { setextUnderlineToken }
 Heading5          { heading5Token titleText }
 titleText         { inlineContent lineEnd }
 AttributeEntry    { attrEntryToken }

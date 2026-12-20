@@ -86,6 +86,9 @@ const INLINE_FORMAT_NODES = new Set(Object.keys(INLINE_FORMAT_MARKS));
 /** Section headings: the text is prose, the leading `=` marker is markup. */
 const HEADING_NODES = new Set(['Heading1', 'Heading2', 'Heading3', 'Heading4', 'Heading5']);
 
+/** The underline of a two-line section title. */
+const SETEXT_UNDERLINE_NODE = 'SetextUnderline';
+
 /** A `+` line joining the next block to a list item. */
 const LIST_CONTINUATION_NODE = 'ListContinuation';
 
@@ -318,6 +321,11 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       startSegment(node.from, false);
       startSegment(node.to, false);
       return;
+    }
+    if (node.name === SETEXT_UNDERLINE_NODE) {
+      // A two-line title's underline is markup.
+      for (let index = node.from; index < node.to; index++) cls[index] = BOUNDARY;
+      return false;
     }
     if (node.name === BLOCK_TITLE_NODE) {
       // A title is a heading, not the first words of the block under it.

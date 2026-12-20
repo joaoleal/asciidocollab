@@ -7,6 +7,7 @@
  * Nothing here depends on the generated `asciidoc-parser` or on any term-id map, so it stays
  * trivially shared between the production tokenizer and the grammar test harness.
  */
+import { setextTitleLevel as coreSetextTitleLevel } from '@asciidocollab/asciidoc-core';
 
 export const NEWLINE = 10, SPACE = 32, TAB = 9, EQUALS = 61, DASH = 45, STAR = 42, UNDERSCORE = 95;
 export const PLUS = 43, SLASH = 47, COLON = 58, PIPE = 124, DOT = 46, LBRACK = 91, RBRACK = 93, SEMICOLON = 59, COMMA = 44;
@@ -299,6 +300,27 @@ export function findDescriptionTerm(input: PeekInput): { termLength: number; sep
     }
   }
   return null;
+}
+
+/** The longest title line read when judging a two-line section title. */
+const MAX_SETEXT_TITLE = 4096;
+
+/**
+ * The level of the two-line (setext) section title starting at the cursor, by the rule the extraction
+ * engine applies ({@link coreSetextTitleLevel}): a title line, then an underline of one repeated `=`,
+ * `-`, `~`, `^` or `+` (levels 0 to 4) within one char of its length.
+ *
+ * Position is NOT checked here: a section title stands only at a block boundary outside every
+ * delimited block, which the caller enforces.
+ *
+ * @param input - The look-ahead view, at the start of the title line.
+ * @returns The level, or `null` when no two-line title starts here.
+ */
+export function setextTitleLevel(input: PeekInput): number | null {
+  const title = peekLine(input, MAX_SETEXT_TITLE);
+  if (title === null || input.peek(title.length) !== NEWLINE) return null;
+  const underline = peekLine({ peek: (offset: number): number => input.peek(title.length + 1 + offset) }, title.length + 64);
+  return underline === null ? null : coreSetextTitleLevel(title, underline);
 }
 
 /** The schemes Asciidoctor links bare. */
@@ -644,6 +666,8 @@ function lineWraps(input: PeekInput): boolean {
   while (input.peek(back - 1) !== NEWLINE && input.peek(back - 1) !== -1) back--;
   const first = input.peek(back);
   if (first === EQUALS || first === COLON || first === LBRACK) return false;
+  // A two-line section title is one line: its underline follows.
+  if (setextTitleLevel({ peek: (offset: number): number => input.peek(back + offset) }) !== null) return false;
   return !(first === DOT && input.peek(back + 1) !== SPACE && input.peek(back + 1) !== DOT);
 }
 

@@ -396,16 +396,16 @@ describe('AsciiDoc Lezer Grammar', () => {
   // paragraph DOES absorb — these fenced delimiters always start their block.
   describe('delimited block terminates a preceding paragraph (no blank line)', () => {
     const cases: Array<[string, string]> = [
-      ['ExampleBlock', 'prose\n====\nbody\n====\n'],
-      ['ListingBlock', 'prose\n----\nbody\n----\n'],
-      ['LiteralBlock', 'prose\n....\nbody\n....\n'],
-      ['QuoteBlock', 'prose\n____\nbody\n____\n'],
-      ['PassthroughBlock', 'prose\n++++\nbody\n++++\n'],
-      ['OpenBlock', 'prose\n--\nbody\n--\n'],
-      ['CommentBlock', 'prose\n////\nhidden\n////\n'],
-      ['TableBlock', 'prose\n|===\n| a | b\n|===\n'],
-      ['CsvTableBlock', 'prose\n,===\na,b\n,===\n'],
-      ['DsvTableBlock', 'prose\n:===\na:b\n:===\n'],
+      ['ExampleBlock', 'some prose\n====\nbody\n====\n'],
+      ['ListingBlock', 'some prose\n----\nbody\n----\n'],
+      ['LiteralBlock', 'some prose\n....\nbody\n....\n'],
+      ['QuoteBlock', 'some prose\n____\nbody\n____\n'],
+      ['PassthroughBlock', 'some prose\n++++\nbody\n++++\n'],
+      ['OpenBlock', 'some prose\n--\nbody\n--\n'],
+      ['CommentBlock', 'some prose\n////\nhidden\n////\n'],
+      ['TableBlock', 'some prose\n|===\n| a | b\n|===\n'],
+      ['CsvTableBlock', 'some prose\n,===\na,b\n,===\n'],
+      ['DsvTableBlock', 'some prose\n:===\na:b\n:===\n'],
     ];
     for (const [node, source] of cases) {
       test(`${node} opens when glued under prose`, () => {
@@ -1724,6 +1724,52 @@ example block
     test('an indented line inside a paragraph or list item continues it', () => {
       expect(hasNode(parseDocument('Para\n  indented\n'), 'VerbatimParagraph')).toBe(false);
       expect(hasNode(parseDocument('* item\n  more text\n'), 'VerbatimParagraph')).toBe(false);
+    });
+  });
+
+  // A two-line (setext) section title: a line holding a word char, not starting with `.`, under-
+  // lined by one repeated `=`, `-`, `~`, `^` or `+` within one char of its length. Asciidoctor reads
+  // it before any block, so the underline is never a listing or open-block fence.
+  describe('A two-line section title', () => {
+    test.each([
+      ['Title\n-----\n\nafter text\n', 'Heading1'],
+      ['Intro.\n\nTitle\n~~~~~\n\nafter\n', 'Heading2'],
+      ['Intro.\n\nTitle\n^^^^\n\nafter\n', 'Heading3'],
+      ['Intro.\n\nTitle\n++++++\n\nafter\n', 'Heading4'],
+      ['Intro.\n\nHi\n--\n\nafter\n', 'Heading1'],
+      ['Intro.\n\n* item\n------\n\nafter\n', 'Heading1'],
+      ['Intro.\n\nSee below:\n----------\ncode\n', 'Heading1'],
+      ['Title\n=====\n\nBody.\n', 'DocumentTitle'],
+    ])('%j is a %s and the text after it is prose', (source, node) => {
+      const tree = parseDocument(source);
+      expect(hasNode(tree, node)).toBe(true);
+      expect(hasNode(tree, 'ListingBlock')).toBe(false);
+      expect(hasNode(tree, 'OpenBlock')).toBe(false);
+      expect(hasNode(tree, 'PassthroughBlock')).toBe(false);
+      expect(hasNode(tree, '⚠')).toBe(false);
+    });
+
+    test('the title text takes inline markup and the underline is its own node', () => {
+      const tree = parseDocument('Configuring *now*\n-----------------\n\nText.\n');
+      expect(namesInside(tree, 'Heading1')).toEqual(expect.arrayContaining(['Bold', 'SetextUnderline']));
+      expect(collectNodes(tree, 'Heading1')).toEqual([{ from: 0, to: 36 }]);
+    });
+
+    test.each([
+      ['Title\n-------\ncode\n-------\n', 'length differs by two'],
+      ['.Title\n------\ncode\n------\n', 'a block title'],
+      ['// c\n----\ncode\n----\n', 'a comment line'],
+      [':a: b\n------\ncode\n------\n', 'an attribute entry'],
+      ['Para\nTitle\n-----\ncode\n-----\n', 'inside a paragraph'],
+      ['====\nTitle\n-----\ncode\n-----\n====\n', 'inside a delimited block'],
+    ])('%j is no title (%s)', (source) => {
+      expect(hasNode(parseDocument(source), 'SetextUnderline')).toBe(false);
+    });
+
+    test('a two-line document title is followed by the author line', () => {
+      const tree = parseDocument('Title\n=====\nJane Doe\n\nBody.\n');
+      expect(hasNode(tree, 'DocumentTitle')).toBe(true);
+      expect(hasNode(tree, 'AuthorLine')).toBe(true);
     });
   });
 

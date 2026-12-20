@@ -71,6 +71,8 @@ const TOKEN_NAMES = [
   'continuationLineToken', 'paragraphLineToken',
   'authorLineToken', 'revisionLineToken',
   'boldMarkToken', 'italicMarkToken', 'monoMarkToken', 'endOfInputToken',
+  'setextDocTitleToken', 'setextHeading1Token', 'setextHeading2Token', 'setextHeading3Token', 'setextHeading4Token',
+  'setextUnderlineToken', 'descTermSeparator', 'bareUrlToken',
 ];
 
 const TERMS: Record<string, number> = Object.fromEntries(
@@ -100,6 +102,7 @@ interface MockResult {
  * every line as continuation text before any block branch is reached. `endOfInputToken` ends only a
  * continuation line, so it is not shiftable at a boundary either. Pass an explicit `canShift` to
  * model a restricted position (mid-paragraph, inside a list item, or inside a delimited block body).
+ * A two-line title's underline and a term's separator are never shiftable here.
  *
  * `context` is the second gate, and the one that decides the byline: `Stack.context` carries the
  * document-header state (see `asciidoc-block-context-logic.ts`), and the author/revision branches
@@ -112,11 +115,15 @@ function runLogic(
 ): MockResult {
   const startPos = options.startPos ?? 0;
   const context = options.context ?? headerContext(BODY);
-  const canShift =
+  // A two-line title's underline and a term's separator shift only inside that title or term, which
+  // no position modelled here is.
+  const insideOnly = new Set([TERMS['setextUnderlineToken'], TERMS['descTermSeparator']]);
+  const allowed =
     options.canShift ??
-    ((term) =>
+    ((term: number) =>
       term !== TERMS['paragraphLineToken'] && term !== TERMS['continuationLineToken'] &&
       term !== TERMS['endOfInputToken']);
+  const canShift = (term: number): boolean => !insideOnly.has(term) && allowed(term);
   const codes = [...documentContent].map((char) => char.codePointAt(0) ?? 0);
   let pos = startPos;
   let accepted: number | null = null;

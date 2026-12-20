@@ -13,7 +13,7 @@
  * are exported directly from the package root (the conditional-regions authority).
  */
 
-export { realHeadingOffsets, headingToId } from './headings';
+export { realHeadingOffsets, headingToId, setextTitleLevel } from './headings';
 export { LEVELOFFSET_ENTRY_RE, VERBATIM_FENCE_RE } from './grammar';
 // The anchor pattern and its id accessor, so the editor's cursor detection recognises exactly the
 // anchors extraction does (a second copy had drifted: it knew no `[[[id,label]]]` or `[[id,reftext]]`).

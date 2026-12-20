@@ -4,7 +4,8 @@
  * inside a verbatim range so code samples documenting AsciiDoc do not produce false references,
  * anchors, or attribute definitions. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
-import { VERBATIM_FENCE_RE } from './grammar';
+import { VERBATIM_FENCE_RE, BOUNDARY_CONSTRUCT_RE } from './grammar';
+import { setextTitleLevel } from './headings';
 
 /** A half-open character span `[from, to)` within a document. */
 export interface TextSpan {
@@ -36,22 +37,37 @@ export function verbatimRanges(content: string): TextSpan[] {
   const ranges: TextSpan[] = [];
   let cursor = 0;
   let open: { delimiter: string; from: number } | null = null;
+  // The line before, when it stood where a block may start (so it may be a two-line title's text).
+  let blockStartLine: string | null = null;
+  let atBlockStart = true;
   for (const line of content.split('\n')) {
     const start = cursor;
     const lineEnd = cursor + line.length;
     cursor += line.length + 1; // account for the consumed newline
+    const titleLine = blockStartLine;
+    const blank = line.trim() === '';
+    blockStartLine = open === null && atBlockStart && !blank ? line : null;
+    atBlockStart = blank || (open === null && atBlockStart && BOUNDARY_CONSTRUCT_RE.test(line.trim()));
     // Match the RAW line (not trimmed): fences and `//` comments are only recognized at column 0.
+    // The underline of a two-line section title is no fence.
+    if (titleLine !== null && setextTitleLevel(titleLine, line) !== null) {
+      blockStartLine = null;
+      atBlockStart = true;
+      continue;
+    }
     const fence = VERBATIM_FENCE_RE.exec(line);
     if (open !== null) {
       // A verbatim block ends only on a fence whose delimiter token equals the one that opened it.
       if (fence && fence[1] === open.delimiter) {
         ranges.push({ from: open.from, to: lineEnd });
         open = null;
+        atBlockStart = true;
       }
       continue;
     }
     if (fence) {
       open = { delimiter: fence[1], from: start };
+      atBlockStart = false;
       continue;
     }
     // `//` line comment at column 0 (a 4+ `////` fence was already handled as a block delimiter).

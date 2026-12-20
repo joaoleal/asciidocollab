@@ -12,6 +12,7 @@ import {
   definitionSymbols,
   tracePersistedLevelOffset,
   verbatimRanges,
+  setextTitleLevel,
 } from '../src/index';
 
 // Direct coverage for the public helpers the domain/editor callers use but the higher-level extraction
@@ -92,6 +93,20 @@ describe('verbatimRanges', () => {
   test('an unterminated block extends to the end of the document', () => {
     const content = '----\ncode sample\n';
     expect(verbatimRanges(content)).toEqual([{ from: 0, to: content.length }]);
+  });
+
+  test('the underline of a two-line section title is no fence', () => {
+    expect(verbatimRanges('Intro.\n\nSee below\n---------\nThe code runs.\n')).toEqual([]);
+    expect(verbatimRanges('Title\n++++++\nText.\n')).toEqual([]);
+    const after = '----\ncode\n----\nTitle\n-----\nText.\n';
+    expect(verbatimRanges(after)).toEqual([{ from: 0, to: 14 }]);
+  });
+
+  test('a fence under a paragraph line, or not matching its length, is a fence', () => {
+    const glued = 'Para\nTitle\n-----\ncode\n-----\n';
+    expect(verbatimRanges(glued)).toEqual([{ from: 11, to: glued.length - 1 }]);
+    const longer = 'Title\n-------\ncode\n-------\n';
+    expect(verbatimRanges(longer)).toEqual([{ from: 6, to: longer.length - 1 }]);
   });
 });
 
@@ -298,5 +313,22 @@ describe('resolveRenderedAttributeScopesAt', () => {
       inherited: new Map([['IMAGESDIR', 'a']]),
     });
     expect([...scope]).toEqual([['imagesdir', 'a']]);
+  });
+});
+
+describe('setextTitleLevel', () => {
+  test.each([
+    ['Title', '=====', 0], ['Title', '-----', 1], ['Title', '~~~~', 2], ['Title', '^^^^^^', 3], ['Title', '+++++', 4],
+    ['Hi', '--', 1], ['A', '-', 1], ['(Title)', '-------', 1], ['* item', '------', 1], ['Title ', '-----', 1],
+  ])('%j over %j is level %i', (title, underline, level) => {
+    expect(setextTitleLevel(title, underline)).toBe(level);
+  });
+
+  test.each([
+    ['Title', '-------'], ['Title', '---'], ['.Title', '------'], ['// c', '----'], [':a: b', '------'],
+    ['[x]', '---'], ['[[id]]', '------'], ['ifdef::x[]', '----------'], ['include::a[]', '------------'],
+    ['----', '----'], ['Title', '-=-=-'], ['Title', '#####'], ['', '--'],
+  ])('%j over %j is no title', (title, underline) => {
+    expect(setextTitleLevel(title, underline)).toBeNull();
   });
 });

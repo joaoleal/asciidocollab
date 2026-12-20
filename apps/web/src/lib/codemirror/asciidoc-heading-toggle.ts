@@ -13,7 +13,28 @@ const MARKER_COUNT: Readonly<Record<string, number>> = {
 };
 
 /**
- * The number of `=` markers of the heading on the main cursor's line, or 0 when that line is not a heading.
+ * The underline of the two-line title starting at `lineFrom`, newline included, if one does.
+ *
+ * @param state - Editor state asked.
+ * @param lineFrom - The start of the title line.
+ * @returns The underline's range, or `null` when the line opens no two-line title.
+ */
+function setextUnderlineOf(state: EditorState, lineFrom: number): { from: number; to: number } | null {
+  const tree = ensureSyntaxTree(state, Math.min(state.doc.length, state.doc.lineAt(lineFrom).to + 1)) ?? syntaxTree(state);
+  for (let node = tree.resolveInner(lineFrom, 1); node.parent !== null; node = node.parent) {
+    if (MARKER_COUNT[node.name] === undefined) continue;
+    const underline = node.from === lineFrom ? node.getChild('SetextUnderline') : null;
+    if (underline === null) return null;
+    // The underline's own newline goes with it; at the end of the document, the newline before it does.
+    const atEnd = state.doc.sliceString(underline.to - 1, underline.to) !== '\n';
+    return { from: atEnd ? underline.from - 1 : underline.from, to: underline.to };
+  }
+  return null;
+}
+
+/**
+ * The number of `=` markers of the heading on the main cursor's line (for a two-line title, the count its
+ * underline stands for), or 0 when that line is not a heading.
  *
  * The syntax tree decides what is a heading, so a heading-like line inside a listing block, or a marker with no
  * title, counts as 0. The count is the raw one written in the line, not the level after `leveloffset`.
@@ -43,6 +64,21 @@ export function headingLevelAt(state: EditorState): number {
 export function setHeadingLevel(state: EditorState, level: number): TransactionSpec {
   const line = state.doc.lineAt(state.selection.main.head);
   const marker = '='.repeat(level);
+  const underline = setextUnderlineOf(state, line.from);
+  if (underline !== null) {
+    // A two-line title: its underline goes, and another level is written as markers.
+    const same = headingLevelAt(state) === level;
+    const changes = state.changes([
+      ...(same ? [] : [{ from: line.from, insert: `${marker} ` }]),
+      { from: underline.from, to: underline.to },
+    ]);
+    const { anchor, head } = state.selection.main;
+    return {
+      changes,
+      selection: { anchor: changes.mapPos(anchor, 1), head: changes.mapPos(head, 1) },
+      userEvent: same ? 'delete' : 'input',
+    };
+  }
   // The markers written on the line decide, not the grammar: markers with no title yet, or on a line a paragraph
   // absorbs, are no heading to it, but choosing a level must still replace or remove them rather than add more. A space
   // must follow: `====` alone is an example block delimiter. Verbatim text is never a heading.

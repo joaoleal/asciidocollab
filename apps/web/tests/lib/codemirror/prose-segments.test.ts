@@ -853,6 +853,12 @@ describe('extractProseSegments — markup inside a description-list term', () =>
   });
 });
 
+describe('extractProseSegments — a two-line section title', () => {
+  test('is a unit of its own without its underline, and the text under it is prose', () => {
+    expect(segmentTexts('Intro.\n\nSee belo\n---------\nThe code runs.\n')).toEqual(['Intro.', 'See belo', 'The code runs.']);
+  });
+});
+
 describe('extractProseSegments — callout lists', () => {
   test('each callout item is a fragment of its own, without its marker', () => {
     expect(segmentTexts('<1> loads the library\n<.> prints a number\n')).toEqual(['loads the library', 'prints a number']);

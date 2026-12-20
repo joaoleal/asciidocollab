@@ -72,6 +72,21 @@ describe('setHeadingLevel', () => {
   });
 });
 
+describe('setHeadingLevel on a two-line title', () => {
+  test('reads its level from the underline', () => {
+    expect(headingLevelAt(asciidocState('Intro.\n\nTi‸tle\n-----\n\nText.'))).toBe(2);
+    expect(headingLevelAt(asciidocState('Intro.\n\nTi‸tle\n~~~~~\n\nText.'))).toBe(3);
+  });
+
+  test('another level writes the markers and drops the underline', () => {
+    expect(choose('Intro.\n\nTi‸tle\n-----\n\nText.', 3)).toBe('Intro.\n\n=== Title\n\nText.');
+  });
+
+  test('the same level drops the underline, leaving the text', () => {
+    expect(choose('Intro.\n\nTi‸tle\n-----\n\nText.', 2)).toBe('Intro.\n\nTitle\n\nText.');
+  });
+});
+
 describe('setHeadingLevel and the cursor', () => {
   it('puts the cursor after the marker it inserts on a blank line, so typing writes the title', () => {
     const state = asciidocState('= Doc\n\n‸');
