@@ -222,8 +222,9 @@ class HeaderWalk {
   /** True once a block style line has been read above the title. */
   private styled = false;
   /**
-   * True while an untitled document still sits in the run of entries it opened with, no blank line
-   * since: an include there is part of the header, as one under a title is.
+   * True while an untitled document still sits in a run of attribute entries, with nothing but
+   * entries and comment lines since: an include there is part of the header, as one under a title is.
+   * A blank line or a block attribute line ends the run.
    */
   private entryRun = false;
   /** The fence of the comment block the walk is inside, or `null`. */
@@ -250,7 +251,7 @@ class HeaderWalk {
     if (isPreprocessorLine(line)) return;
     const blank = line.trim() === '';
     if (this.phase === 'pre') {
-      this.entryRun = ATTR_ENTRY_RE.test(line) || (this.entryRun && !blank);
+      this.entryRun = ATTR_ENTRY_RE.test(line) || (this.entryRun && COMMENT_LINE_RE.test(line));
       if (DOCUMENT_TITLE_RE.test(line)) this.phase = this.styled ? 'body' : 'author';
       else if (namesBlockStyle(line)) this.styled = true;
       else if (!blank && !isHeaderMetadataLine(line) && !BLOCK_ATTRIBUTE_LINE_RE.test(line)) this.phase = 'body';
@@ -465,7 +466,7 @@ export function assembleIncludes(
 
     // Placeholders held back above the title until it is known whether a header follows: the title
     // drops them (they would sit in the header), the first body line lets them out just before it.
-    const pending: { block: string; directiveLine: number }[] = [];
+    const pending: { block: string; directiveLine: number; at: number }[] = [];
     const emitPlaceholder = (block: string, directiveLine: number): void => {
       out.push(block);
       if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
@@ -473,8 +474,10 @@ export function assembleIncludes(
     // Lets the held placeholders out above the run of anchor, block attribute and comment lines that
     // ends the output, since those belong to the block that comes next, not to a placeholder.
     const releasePending = (): void => {
+      // Never above where the first held include stood: the lines before it are not the next block's.
+      const floor = pending[0]?.at ?? out.length;
       let at = out.length;
-      while (at > 0 && (BLOCK_ATTRIBUTE_LINE_RE.test(out[at - 1]) || COMMENT_LINE_RE.test(out[at - 1]) || out[at - 1].trim() === '')) at--;
+      while (at > floor && (BLOCK_ATTRIBUTE_LINE_RE.test(out[at - 1]) || COMMENT_LINE_RE.test(out[at - 1]) || out[at - 1].trim() === '')) at--;
       while (at < out.length && out[at].trim() === '') at++;
       const tail = out.splice(at);
       const tailLines = tail.reduce((count, entry) => count + entry.split('\n').length, 0);
@@ -491,7 +494,7 @@ export function assembleIncludes(
       if (header?.isInHeader()) return [];
       const block = buildPlaceholder(target);
       if (header?.isAboveTitle()) {
-        pending.push({ block, directiveLine });
+        pending.push({ block, directiveLine, at: out.length });
         return [];
       }
       if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });

@@ -416,6 +416,15 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toContain('[placeholder missing.adoc]');
   });
 
+  it('ends an untitled entry run at a block attribute line, so an include under it keeps its placeholder', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\n[.lead]\ninclude::intro.adoc[]\n\nBody',
+      'intro.adoc': 'Intro text.',
+    }), hide);
+    expect(result.content).toBe(':toc:\n[.lead]\n\n[placeholder intro.adoc]\nBody');
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
   it('releases a held placeholder above the block attribute line of the block after it', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::missing.adoc[]\n[source,ruby]\n----\nputs 1\n----',
