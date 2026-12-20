@@ -106,6 +106,9 @@ unanswered.
   numbers that only go up, so they are higher after a restart. Changes are kept in memory only, while the file is open
   or an agent is using it. An edit based on a version older than the kept changes is refused with the current
   version, and the agent re-reads (FR-030, FR-054).
+- Q: How does the server know an agent is still working on a file? → A: While it has an edit session on the file or a
+  live event stream on its project, or made a request about the file in the last 10 minutes. A live stream (including
+  the MCP one) is closed after 2 hours at most, and the agent reconnects (FR-054, FR-067, FR-078).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -671,7 +674,7 @@ the task, and that every comment it reads carries its author and is marked untru
   text. An agent MAY ask for the non-conflicting changes to be applied and the others reported.
 - **FR-054**: Edits made against an older version MUST be carried over the changes made since, as long as their
   anchors are untouched. A file's changes MUST be kept, in memory only, while the file is open or an agent is using it
-  (an edit session on it, or a request about it in the last 10 minutes); they are dropped after that and lost on
+  (an edit session on it, a live event stream on its project, or a request about it in the last 10 minutes); they are dropped after that and lost on
   restart. An edit based on a version older than the kept changes MUST be refused with the current version, so the
   agent re-reads.
 - **FR-055**: A request carrying a request key MUST have its effect at most once for 24 hours; the same key with a
@@ -713,7 +716,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-066**: People in the editor MUST see an agent at work as "<agent> for <user>", with its claimed region
   highlighted; agents MUST be able to list who is in a file and where.
 - **FR-067**: Agents MUST be able to subscribe to live events for a granted project: file changed, review item and
-  proposal changes, pending action changes, requests addressed to the agent (FR-094), access revoked.
+  proposal changes, pending action changes, requests addressed to the agent (FR-094), access revoked. A live event stream MUST be closed after 2 hours at most;
+  the agent reconnects to keep receiving events.
 - **FR-068**: Files MUST be addressed by a stable identifier so that renames do not break an agent's work; a deleted
   file MUST be reported as gone.
 

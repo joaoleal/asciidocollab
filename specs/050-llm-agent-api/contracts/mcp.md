@@ -2,7 +2,8 @@
 
 **Feature**: `050-llm-agent-api` | [research D16](../research.md)
 
-- Transport: MCP Streamable HTTP at `/mcp` (edge route to `apps/mcp`).
+- Transport: MCP Streamable HTTP at `/mcp` (edge route to `apps/mcp`). Its SSE streams, and the agent event stream
+  behind subscriptions, close after 2 hours at most (FR-067); the client reconnects.
 - Authorization: MCP authorization specification. Unauthenticated → `401` with `WWW-Authenticate` naming
   `/.well-known/oauth-protected-resource/mcp`, whose metadata points to the API's authorization server. Tokens carry
   audience `MCP` and are DPoP-bound (FR-007).

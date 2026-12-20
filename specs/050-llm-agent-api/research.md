@@ -116,7 +116,7 @@ reader can check them.
   (`user` or `agent` with grant and user), and the time. Updates are coalesced: a revision closes on any read through
   the internal API, on an agent edit, or 1 s after its first change. The journal lives **in collab memory**, keyed by
   `yjsStateId`. A document's journal is kept while its room is loaded or an agent is using the file (a live edit
-  session on it, or an agent request about it in the last 10 minutes, which the API reports to collab with
+  session on it, a live event stream on its project, or an agent request about it in the last 10 minutes, which the API reports to collab with
   `agent-presence`); after that it is dropped, and it is lost on restart. The version is a time-based number that only
   increases: a revision takes `max(previous + 1, now in ms)`, and a document whose journal starts empty (room loaded,
   or collab restarted) takes the current time, so every version is higher than any issued before. A version older than the journal's

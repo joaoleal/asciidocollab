@@ -95,5 +95,5 @@ connected.
 | `POST /agent/v1/projects/{p}/edit-sessions` | `files:read` | `{ files[], regions?: [{ fileId, lines | section }], activity }` → `201 { id, expiresAt }` or `409 claimed { holder, until }` (FR-065) |
 | `PATCH /agent/v1/projects/{p}/edit-sessions/{id}` | | change regions / activity |
 | `DELETE /agent/v1/projects/{p}/edit-sessions/{id}` | | releases claims |
-| `GET /agent/v1/projects/{p}/events` | `projects:read` | SSE: `file-changed`, `review-changed`, `proposal-changed`, `pending-action-changed`, `request` (FR-094), `access-revoked` (then close, FR-010a); per-grant stream cap |
+| `GET /agent/v1/projects/{p}/events` | `projects:read` | SSE: `file-changed`, `review-changed`, `proposal-changed`, `pending-action-changed`, `request` (FR-094), `access-revoked` (then close, FR-010a); closed after 2 hours at most (FR-067), the client reconnects; per-grant stream cap |
 | `GET /agent/v1/me` | — | grant: scopes, projects, expiry, quotas and today's usage |
