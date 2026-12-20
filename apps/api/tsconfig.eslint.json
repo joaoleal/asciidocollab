@@ -6,5 +6,5 @@
     "rootDir": ".",
     "types": ["jest", "node"]
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "tools"]
 }

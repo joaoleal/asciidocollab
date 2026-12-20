@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.eslint.json",
     "dev": "node dist/index.js",
     "start": "node dist/index.js",
-    "test": "NODE_OPTIONS=--experimental-vm-modules jest"
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
+    "agent:demo": "node tools/agent-demo.tool.ts"
   },
   "dependencies": {
     "@asciidocollab/db": "workspace:*",
