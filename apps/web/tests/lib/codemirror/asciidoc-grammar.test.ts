@@ -819,6 +819,18 @@ describe('AsciiDoc Lezer Grammar', () => {
       // Body row starts at offset 14; the TableBlock node must cover that position.
       expect(nodeAt(tree, 'TableBlock', 15)).toBe(true);
     });
+
+    // A cell's text starts right after its `|` separator, so Asciidoctor reads a mark there as the
+    // start of a constrained span exactly as at the start of a line.
+    test.each([
+      ['Monospace', '|`journal.retention_days` |c\n', 1],
+      ['Monospace', '| a |`segment.size` and more\n', 5],
+      ['Bold', '|*strong* |c\n', 1],
+      ['Italic', '| a |_emphasis_\n', 5],
+    ])('a %s span opening a cell right after its separator is recognised', (node, row, at) => {
+      const tree = parseDocument(`|===\n${row}|===\n`);
+      expect(nodeAt(tree, node, '|===\n'.length + at)).toBe(true);
+    });
   });
 
   // ── Admonitions ──────────────────────────────────────────────────────────────

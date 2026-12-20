@@ -365,6 +365,13 @@ describe('extractProseSegments', () => {
       expect(joined).not.toContain('|===');
       expect(joined).not.toContain('|');
     });
+
+    test('a code span opening a cell is skipped like any other code span', () => {
+      const joined = segmentTexts('|===\n|`journal.retention_days` |How long segments are kept.\n|===\n').join(' | ');
+      expect(joined).not.toContain('`');
+      expect(joined).not.toContain('retention_days');
+      expect(joined).toContain('How long segments are kept.');
+    });
   });
 
   describe('block markup never reaches the checker', () => {

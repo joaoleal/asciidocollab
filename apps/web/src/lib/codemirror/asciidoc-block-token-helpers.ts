@@ -367,7 +367,7 @@ export function isSpaceOrEdge(code: number): boolean {
 /**
  * Reports whether the char `before` an opening constrained inline mark satisfies AsciiDoc's
  * "constrained" pre-boundary rule: the mark must sit at the start of a line, after whitespace, or
- * after one of a small set of non-word punctuation characters (`,;:"'`-([` and friends). It must
+ * after one of a small set of non-word punctuation characters (`,;:"'`-([|` and friends). It must
  * NOT directly follow a word character (a letter, digit, or `_`), so an in-word mark like the `*`
  * in `a*b*c` is rejected. Erring toward NO false highlights, only this conservative pre-set opens a
  * constrained mark.
@@ -384,7 +384,10 @@ export function isConstrainedOpenBoundary(before: number): boolean {
   return (
     before === COMMA || before === SEMICOLON || before === COLON || before === 34 /* " */ ||
     before === APOSTROPHE || before === DASH || before === 40 /* ( */ || before === LBRACK ||
-    before === 123 /* { */ || before === LANGLE || before === 96 /* ` handled above */
+    before === 123 /* { */ || before === LANGLE || before === 96 /* ` handled above */ ||
+    // A table cell's text begins right after its `|` separator, so a mark there opens a span exactly
+    // as one at the start of a line does (`|`journal.retention_days` |c`).
+    before === PIPE
   );
 }
 
