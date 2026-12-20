@@ -1,25 +1,63 @@
 /* ─── Dracula (dark) ─────────────────────────────────────────────────────── */
 /*
- * Palette: bg #282a36  fg #f8f8f2  selection #44475a
+ * Palette (https://draculatheme.com/spec): bg #282a36  fg #f8f8f2  current line/selection #44475a
  *   comment #6272a4  cyan #8be9fd  green #50fa7b  orange #ffb86c
  *   pink #ff79c6     purple #bd93f9  red #ff5555  yellow #f1fa8c
+ * Markup follows the spec: headings purple, bold orange, italic yellow, inline code green, links cyan.
  */
 
-.asciidoc-editor[data-theme="dracula"] {
-  --ad-heading:     #bd93f9;   /* purple  — main structural headings */
-  --ad-heading-dim: #ff79c6;   /* pink    — sub-headings h4-h6 */
-  --ad-mono-bg:     rgba(68, 71, 90, 0.55);
-  --ad-comment:     #6272a4;   /* muted blue-grey */
-  --ad-keyword:     #ff79c6;   /* pink    — admonitions, block delimiters */
-  --ad-macro:       #50fa7b;   /* green   — block/inline macros (image::, include::, …) */
-  --ad-link:        #8be9fd;   /* cyan */
-  --ad-string:      #f1fa8c;   /* yellow  — attribute values, strings */
-  --ad-meta:        #ffb86c;   /* orange  — document attributes */
-  --ad-number:      #bd93f9;   /* purple */
-  --ad-label:       #ff79c6;   /* pink */
-  --ad-attr:        #ffb86c;   /* orange */
-  --ad-type:        #8be9fd;   /* cyan */
-  --ad-special:     #ffb86c;   /* orange */
+/* The editor reads its colours from the app design tokens (`hsl(var(--…))` in asciidoc-theme.ts and the
+ * panel/widget themes), so a theme sets those tokens on its editor. Every token the editor reads must
+ * be here: one left out falls through to the app light/dark value, drawn on this theme background. */
+.asciidoc-editor[data-theme="dracula"] .cm-editor {
+  color-scheme: dark;
+  --background: 231 15% 18%;            /* #282a36 */
+  --foreground: 60 30% 96%;             /* #f8f8f2 */
+  --popover: 235 14% 15%;               /* #21222c */
+  --popover-foreground: 60 30% 96%;     /* #f8f8f2 */
+  --primary: 265 89% 78%;               /* #bd93f9 */
+  --primary-foreground: 231 15% 18%;    /* #282a36 */
+  --secondary: 232 14% 31%;             /* #44475a */
+  --secondary-foreground: 60 30% 96%;   /* #f8f8f2 */
+  --muted: 230 15% 24%;                 /* #343746 */
+  --muted-foreground: 229 35% 75%;      /* #a9b1d6 */
+  --accent: 232 14% 31%;                /* #44475a */
+  --accent-foreground: 60 30% 96%;      /* #f8f8f2 */
+  --border: 232 14% 31%;                /* #44475a */
+  --ring: 265 89% 78%;                  /* #bd93f9 */
+  --destructive: 0 100% 67%;            /* #ff5555 */
+  --warning: 31 100% 71%;               /* #ffb86c */
+  --info: 191 97% 77%;                  /* #8be9fd */
+  --syntax-heading: 265 89% 78%;        /* #bd93f9 */
+  --syntax-h1: 265 89% 78%;             /* #bd93f9 */
+  --syntax-h2: 265 89% 78%;             /* #bd93f9 */
+  --syntax-h3: 326 100% 74%;            /* #ff79c6 */
+  --syntax-attr: 31 100% 71%;           /* #ffb86c */
+  --syntax-link: 191 97% 77%;           /* #8be9fd */
+  --syntax-string: 65 92% 76%;          /* #f1fa8c */
+  --syntax-keyword: 326 100% 74%;       /* #ff79c6 */
+  --syntax-comment: 225 27% 51%;        /* #6272a4 */
+  --syntax-punct: 229 35% 75%;          /* #a9b1d6 */
+  --markup: 225 27% 51%;                /* #6272a4 */
+  --syntax-code-fg: 135 94% 65%;        /* #50fa7b */
+  --syntax-code-bg: 230 15% 24%;        /* #343746 */
+  --attrref: 31 100% 71%;               /* #ffb86c */
+  --syntax-callout: 265 89% 78%;        /* #bd93f9 */
+  --syntax-strong: 31 100% 71%;         /* #ffb86c */
+  --syntax-emphasis: 65 92% 76%;        /* #f1fa8c */
+  --syntax-grammar-spelling: 0 100% 67%; /* #ff5555 */
+  --syntax-grammar-grammar: 191 97% 77%; /* #8be9fd */
+  --syntax-grammar-style: 31 100% 71%;  /* #ffb86c */
+  --admon-note-fg: 191 97% 77%;         /* #8be9fd */
+  --admon-note-bg: 208 21% 27%;         /* #364552 */
+  --admon-tip-fg: 135 94% 65%;          /* #50fa7b */
+  --admon-tip-bg: 163 21% 23%;          /* #2e4740 */
+  --admon-warning-fg: 65 92% 76%;       /* #f1fa8c */
+  --admon-warning-bg: 96 4% 27%;        /* #444742 */
+  --admon-important-fg: 0 100% 77%;     /* #ff8a8a */
+  --admon-important-bg: 316 12% 25%;    /* #463742 */
+  --admon-caution-fg: 31 100% 71%;      /* #ffb86c */
+  --admon-caution-bg: 0 6% 26%;         /* #463e3e */
 }
 
 .asciidoc-editor[data-theme="dracula"] .cm-editor {

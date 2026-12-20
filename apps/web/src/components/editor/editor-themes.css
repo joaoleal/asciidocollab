@@ -1,17 +1,18 @@
 /* AsciiDoc Editor theme system
  *
- * Token colours are expressed as CSS custom properties (--ad-*) on the
- * .asciidoc-editor element so that asciidoc-highlight.ts can reference them
- * without knowing which theme is active.  Swapping data-theme re-colours
- * all tokens instantly without reloading any CodeMirror extensions.
+ * The editor's highlight style and widget themes read the app design tokens
+ * (`--foreground`, `--syntax-*`, `--markup`, `--admon-*`, …). The Default theme
+ * uses them as the app defines them, so it follows light and dark mode. Every
+ * other theme redefines all of them on its own `.cm-editor`, so its colours
+ * hold whichever mode the app is in. Swapping data-theme re-colours all tokens
+ * instantly without reloading any CodeMirror extensions.
  *
  * Editor chrome (background, gutters, selection, cursor) is handled with
  * direct .cm-* selectors scoped under each theme block.
  *
- * Each theme lives in its own file under themes/.
+ * Each non-default theme lives in its own file under themes/.
  */
 
-@import './themes/theme-default.css';
 @import './themes/theme-high-contrast.css';
 @import './themes/theme-dracula.css';
 @import './themes/theme-tomorrow.css';

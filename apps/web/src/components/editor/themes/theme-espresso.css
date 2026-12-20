@@ -3,24 +3,62 @@
  * Palette:
  *   bg #2b2b2b   fg #ced4cf   comment #7c7c7c   keyword #fc6a5d
  *   string #61ce3c  number #d6c864  type #5dd8ff  label #fec601
- *   attr #d6c864   heading #5dd8ff   dim #c5af75
+ *   attr #d6c864   heading #5dd8ff   dim #c5af75   macro #ff9d68
+ * Comments are lifted to #8c8c8c so they stay readable (4.2:1) without competing with prose.
  */
 
-.asciidoc-editor[data-theme="espresso"] {
-  --ad-heading:     #5dd8ff;   /* sky blue    — primary headings */
-  --ad-heading-dim: #c5af75;   /* warm tan    — h4-h6 */
-  --ad-mono-bg:     rgba(255, 255, 255, 0.08);
-  --ad-comment:     #7c7c7c;   /* medium grey */
-  --ad-keyword:     #fc6a5d;   /* coral red   — admonitions, markers */
-  --ad-macro:       #ff9d68;   /* light salmon — block/inline macros (image::, include::, …) */
-  --ad-link:        #61ce3c;   /* lime green */
-  --ad-string:      #61ce3c;   /* lime green  — attribute values */
-  --ad-meta:        #d6c864;   /* warm yellow — document attributes */
-  --ad-number:      #d6c864;   /* warm yellow */
-  --ad-label:       #fec601;   /* bright yellow */
-  --ad-attr:        #d6c864;   /* warm yellow */
-  --ad-type:        #5dd8ff;   /* sky blue */
-  --ad-special:     #d6c864;   /* warm yellow */
+/* The editor reads its colours from the app design tokens (`hsl(var(--…))` in asciidoc-theme.ts and the
+ * panel/widget themes), so a theme sets those tokens on its editor. Every token the editor reads must
+ * be here: one left out falls through to the app light/dark value, drawn on this theme background. */
+.asciidoc-editor[data-theme="espresso"] .cm-editor {
+  color-scheme: dark;
+  --background: 0 0% 17%;               /* #2b2b2b */
+  --foreground: 130 7% 82%;             /* #ced4cf */
+  --popover: 0 0% 15%;                  /* #252525 */
+  --popover-foreground: 130 7% 82%;     /* #ced4cf */
+  --primary: 194 100% 68%;              /* #5dd8ff */
+  --primary-foreground: 0 0% 12%;       /* #1e1e1e */
+  --secondary: 0 0% 23%;                /* #3a3a3a */
+  --secondary-foreground: 130 7% 82%;   /* #ced4cf */
+  --muted: 0 0% 20%;                    /* #333333 */
+  --muted-foreground: 130 3% 65%;       /* #a3a9a4 */
+  --accent: 0 0% 23%;                   /* #3a3a3a */
+  --accent-foreground: 130 7% 82%;      /* #ced4cf */
+  --border: 0 0% 23%;                   /* #3a3a3a */
+  --ring: 194 100% 68%;                 /* #5dd8ff */
+  --destructive: 5 96% 68%;             /* #fc6a5d */
+  --warning: 47 99% 50%;                /* #fec601 */
+  --info: 194 100% 68%;                 /* #5dd8ff */
+  --syntax-heading: 194 100% 68%;       /* #5dd8ff */
+  --syntax-h1: 194 100% 68%;            /* #5dd8ff */
+  --syntax-h2: 194 100% 68%;            /* #5dd8ff */
+  --syntax-h3: 44 41% 62%;              /* #c5af75 */
+  --syntax-attr: 53 58% 62%;            /* #d6c864 */
+  --syntax-link: 194 100% 68%;          /* #5dd8ff */
+  --syntax-string: 105 60% 52%;         /* #61ce3c */
+  --syntax-keyword: 5 96% 68%;          /* #fc6a5d */
+  --syntax-comment: 0 0% 55%;           /* #8c8c8c */
+  --syntax-punct: 130 3% 65%;           /* #a3a9a4 */
+  --markup: 0 0% 46%;                   /* #767676 */
+  --syntax-code-fg: 21 100% 70%;        /* #ff9d68 */
+  --syntax-code-bg: 0 0% 22%;           /* #383838 */
+  --attrref: 53 58% 62%;                /* #d6c864 */
+  --syntax-callout: 47 99% 50%;         /* #fec601 */
+  --syntax-strong: 130 7% 82%;          /* #ced4cf */
+  --syntax-emphasis: 130 7% 82%;        /* #ced4cf */
+  --syntax-grammar-spelling: 5 96% 68%; /* #fc6a5d */
+  --syntax-grammar-grammar: 194 100% 68%; /* #5dd8ff */
+  --syntax-grammar-style: 47 99% 50%;   /* #fec601 */
+  --admon-note-fg: 194 100% 68%;        /* #5dd8ff */
+  --admon-note-bg: 194 20% 25%;         /* #33474d */
+  --admon-tip-fg: 105 60% 52%;          /* #61ce3c */
+  --admon-tip-bg: 104 20% 23%;          /* #34452e */
+  --admon-warning-fg: 47 99% 50%;       /* #fec601 */
+  --admon-warning-bg: 47 36% 22%;       /* #4d4424 */
+  --admon-important-fg: 5 100% 74%;     /* #ff8378 */
+  --admon-important-bg: 5 17% 26%;      /* #4d3937 */
+  --admon-caution-fg: 21 100% 70%;      /* #ff9d68 */
+  --admon-caution-bg: 20 18% 25%;       /* #4d3d35 */
 }
 
 .asciidoc-editor[data-theme="espresso"] .cm-editor {
