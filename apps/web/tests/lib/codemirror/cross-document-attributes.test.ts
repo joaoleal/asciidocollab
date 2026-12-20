@@ -42,6 +42,12 @@ describe('computeKnownAttributeMarks', () => {
     expect(computeKnownAttributeMarks(source, new Set(['t']))).toEqual([]);
   });
 
+  test('marks a {name} reference inside a listing, which may substitute attributes', () => {
+    const source = '[source,sh,subs="attributes+"]\n----\nnpm i pkg@{version}\n----\n';
+    const marks = computeKnownAttributeMarks(source, new Set(['version']));
+    expect(marks.map((mark) => source.slice(mark.from, mark.to))).toEqual(['{version}']);
+  });
+
   test('does not mark a {name} reference that is absent from the resolved scope (unknown)', () => {
     const source = 'See {mystery} here.\n';
     expect(computeKnownAttributeMarks(source, new Set(['productname']))).toHaveLength(0);

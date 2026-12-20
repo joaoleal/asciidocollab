@@ -1,6 +1,6 @@
 import { ViewPlugin, Decoration, EditorView, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { RangeSetBuilder, StateEffect, type Extension } from '@codemirror/state';
-import { extractReferences } from '@asciidocollab/asciidoc-core';
+import { attributeEntryLineRanges, literalInlineRanges, verbatimRanges } from '@asciidocollab/asciidoc-core';
 
 /**
  * Cross-document attribute highlighting.
@@ -47,7 +47,7 @@ export interface KnownAttributeMark {
 
 /**
  * Compute the ranges of every `{name}` reference whose attribute name is KNOWN ANYWHERE in the
- * include tree and that the extraction engine counts as a reference. Attribute-definition lines
+ * include tree and that does not render literally. Attribute-definition lines
  * (`:name:` / `:name!:`) are skipped so an entry is never mistaken for a reference. Names are matched
  * case-insensitively (Asciidoctor semantics).
  *
@@ -61,20 +61,22 @@ export function computeKnownAttributeMarks(
   knownNames: ReadonlySet<string> = NO_KNOWN_NAMES,
 ): KnownAttributeMark[] {
   if (knownNames.size === 0) return [];
-  // The extraction engine decides what is a reference, so a brace group in a formula, a passthrough or
-  // an escaped `\{name}` is never marked: it renders literally.
-  const references = new Set(
-    extractReferences('', documentText)
-      .filter((reference) => reference.kind === 'attributeRef')
-      .map((reference) => reference.range.from),
-  );
+  // A brace group in a formula or a passthrough, or an escaped `\{name}`, renders literally, so it is
+  // never marked; the extraction engine's literal spans decide which those are. A listing is left to
+  // its own subs, which may include attributes, so a reference there is still marked.
+  const literal = literalInlineRanges(documentText, [...verbatimRanges(documentText), ...attributeEntryLineRanges(documentText)]);
+  let next = 0; // references come in document order, as the spans do, so one pointer serves them all
+  const isLiteral = (offset: number): boolean => {
+    while (next < literal.length && literal[next].to <= offset) next++;
+    return next < literal.length && literal[next].from <= offset;
+  };
   const marks: KnownAttributeMark[] = [];
   let cursor = 0;
   for (const line of documentText.split('\n')) {
     if (!ATTR_DEF_RE.test(line)) {
       for (const match of line.matchAll(ATTR_REF_RE)) {
         const from = cursor + (match.index ?? 0);
-        if (!knownNames.has(match[1].toLowerCase()) || !references.has(from)) continue;
+        if (!knownNames.has(match[1].toLowerCase()) || documentText[from - 1] === '\\' || isLiteral(from)) continue;
         marks.push({ from, to: from + match[0].length });
       }
     }
