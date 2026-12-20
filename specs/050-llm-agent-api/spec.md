@@ -102,6 +102,10 @@ unanswered.
   binary files such as images, and replace existing ones. Uploads go through the same validation as people's uploads;
   replacing a binary destroys the old one, so it follows the project's delete-and-move choice (FR-098–FR-102).
 
+- Q: How long are a file's recent changes kept for carrying agent edits over? → A: In memory only, for a configurable
+  window (default 24 hours), lost on restart. Past it, an edit applies where its expected text occurs exactly once,
+  else it is a conflict; nothing tracks which versions agents still hold (FR-054).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Connect an agent that can read, and only what I allow (Priority: P1)
@@ -664,7 +668,10 @@ the task, and that every comment it reads carries its author and is marked untru
   live document at the moment of applying; on mismatch, the answer MUST list each conflicting change and the current
   text. An agent MAY ask for the non-conflicting changes to be applied and the others reported.
 - **FR-054**: Edits made against an older version MUST be carried over the changes made since, as long as their
-  anchors are untouched; at least the last 60 minutes of each file's changes MUST be kept for this and for FR-062.
+  anchors are untouched. Each file's recent changes MUST be kept for this and for FR-062 for an instance-configurable
+  window (default 24 hours); they MAY be lost when the service restarts. An edit whose version is older than what is
+  kept MUST still be applied when its expected text occurs exactly once in the current text (within its section, when
+  anchored to one), and MUST otherwise be refused as a conflict with the current text.
 - **FR-055**: A request carrying a request key MUST have its effect at most once for 24 hours; the same key with a
   different body MUST be refused.
 - **FR-056**: A batch removing more than 20% of a document or more than 2,000 characters (instance-configurable) MUST
@@ -877,8 +884,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **Constitution amendment.** The security constitution names session-based authentication as the authentication
   standard; adding delegated agent credentials is an amendment, proposed with the plan.
 - **Roles** are the existing viewer, editor and owner; "editor" in this spec means editor or owner unless stated.
-- **Revision history** for rebasing and change reports: where it is kept is a planning decision, bounded by FR-054
-  (at least the last 60 minutes per file).
+- **Revision history** for rebasing and change reports is kept in memory for a configurable window (default 24
+  hours) and is not durable; past it, edits fall back to matching their expected text (FR-054).
 - **Client approval**: instance administrators pre-approve agent clients; self-registration is an instance setting,
   off by default (FR-011).
 - **Review module** (comments, tasks, anchoring, rail, detached tray, project review list) is reused, not duplicated.
@@ -886,7 +893,7 @@ the task, and that every comment it reads carries its author and is marked untru
   mention picker for people and agents to comments and replies, and lets a task's assignee be a connected agent
   (FR-093, FR-093a).
 - **No change history in AsciiDoCollab**: it keeps no history for reverting, and files have no trash; git is the
-  history. FR-054's short window serves only carrying edits over and change reports, not reverting.
+  history. FR-054's window serves only carrying edits over and change reports, not reverting.
 - **Agent edits land through the collaboration service**, as other server-side edits already do, so open editors see
   them live.
 - **Pending actions** are approved by the user whose agent asked, or by a project owner.

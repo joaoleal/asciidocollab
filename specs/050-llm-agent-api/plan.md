@@ -26,7 +26,7 @@ agents by mention or task assignment. An MCP server exposes the same surface.
 - **Permission** (D5): a domain `AgentAuthorizer` intersects the grant, the live `ProjectMember` role, the
   `ProjectAgentPolicy` and the instance setting. It runs at the start of each use case and again right before the
   write.
-- **Versions and concurrency** (D6–D7): collab keeps an in-memory **revision journal** per document (60 min, versions
+- **Versions and concurrency** (D6–D7): collab keeps an in-memory **revision journal** per document (24 h by default, size-capped, versions
   `"<epoch>.<seq>"` with authors). A new `apply-anchored-edits` endpoint carries anchors over the journal, checks the
   expected text and applies a batch in one Yjs transaction, all or nothing. It extends the first-party
   `carry-over.ts`.
@@ -317,7 +317,7 @@ Each phase ships on its own and updates the Guided Tour chapter for what it deli
 |---|---|---|
 | New app `apps/mcp` | The MCP SDK and its session model stay out of the API. MCP as an HTTP client of `/agent/v1` cannot grant more (FR-077). | MCP inside `apps/api` makes it easy to call use cases directly and bypass the agent scope. |
 | Hand-written OAuth 2.1 server subset | Grants must bind to projects, paths and live roles; only hashes may be stored; and code, device, refresh, exchange, DPoP, revocation and introspection are needed. | `oidc-provider` is OpenID-Connect-centric, with its own storage and JWT model. An external IdP is a second stateful service for self-hosters and still needs AsciiDoCollab's project data. |
-| In-memory revision journal in collab | Versions and change reports need every Yjs change with its author; per-keystroke Postgres writes are heavy. | A Postgres journal is durable but costly. Yjs snapshots with `gc: false` grow without bound. A content hash cannot rebase or report authors. A restart degrades to "re-read", which the spec allows. |
+| In-memory revision journal in collab | Versions and change reports need every Yjs change with its author; per-keystroke Postgres writes are heavy. | A Postgres journal is durable but costly. Yjs snapshots with `gc: false` grow without bound. A content hash cannot rebase or report authors. After a restart or past the window, edits are located by their expected text, so they never land wrong. |
 | Second permission check before the write, not a lock | FR-014 requires a check when the write lands. | Row locks need raw SQL and block owners. A check inside collab duplicates the authorizer. The residual window (one internal call) is recorded (research D5). |
 
 ## Phase 0 — Outline & Research

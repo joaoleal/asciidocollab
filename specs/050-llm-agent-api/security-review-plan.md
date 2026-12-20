@@ -236,8 +236,8 @@ SEC-014.
 - The agent scope refuses cookies and `Origin`; browser routes read only the session (D4).
 - One domain `AgentAuthorizer`, with refusals audited through the existing `recordAuthorizationDenial`, and identical
   404s outside the grant (D5).
-- No whole-file write; edits are anchored, expected-text and atomic, carried over a journal that degrades to "re-read"
-  rather than to a wrong edit (D6–D7).
+- No whole-file write; edits are anchored, expected-text and atomic, carried over a journal that falls back to an
+  exact, unique expected-text match rather than to a wrong edit (D6–D7).
 - Idempotency keyed by grant + method + route + key, with a body hash (D8, SEC-008).
 - A single upload path, now with content sniffing for everyone (D15).
 - MCP as a pure HTTP client of the agent API (D16), subject to PSEC-001.

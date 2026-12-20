@@ -245,6 +245,6 @@ measures slow; the existing `(timestamp, userId, action)` index is the first try
 
 | State | Owner | Notes |
 |---|---|---|
-| Revision journal | collab memory | per `yjsStateId`, 60 min / 5,000 revisions; version `"<epoch>.<seq>"` (research D6) |
+| Revision journal | collab memory | per `yjsStateId`, 24 h (configurable), size-capped per document and per instance; lost on restart; version `"<epoch>.<seq>"` (research D6) |
 | Agent awareness entries | collab memory | one synthetic awareness client per live edit session (research D11) |
 | Agent stream registry | API memory | open SSE responses indexed by grant, user, project, client (research D14) |

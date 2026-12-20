@@ -29,7 +29,9 @@ or `{ tooOld: true, version }`.
 Inside one `connection.transact`: resolve anchors at `baseVersion`, carry them over later revisions, compare
 `expected`, apply right to left (research D7). Response:
 `{ version, outcomes: [{ index, status: "applied" | "changed", current?, range? }], removedChars, documentChars }`.
-`baseVersion` too old → `{ tooOld: true, version }`. `dryRun` applies nothing (used for the deletion threshold). The
+`baseVersion` too old → each edit is located by its `expected` text (once in the current text, or once in its
+section) and the response carries `rebased: "by-expected-text"`; an edit found zero or several times is a `changed`
+outcome with the current text. `dryRun` applies nothing (used for the deletion threshold). The
 applied revision is journaled with the attribution, and the applied ranges are returned as relative position pairs
 for change markers (research D12).
 
