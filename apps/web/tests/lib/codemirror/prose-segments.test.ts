@@ -131,21 +131,22 @@ describe('extractProseSegments', () => {
       .toContain('teh value is wrong');
   });
 
-  test('a declined byline under a title reached across leading lines still shields its entries', () => {
-    // The positional safety net has to survive the same leading lines the tokenizer does, or the two
-    // disagree: here the byline is declined (too many words), so a paragraph absorbs the entry and no
-    // AttributeEntry node is emitted for it.
-    const text = '// Copyright 2026\n= T\nSome long prose that is not an author line.\n:a: Zzqxbrand\n\nBody.\n';
-    const joined = segmentTexts(text).join(' | ');
-    expect(joined).not.toContain('Zzqxbrand');
-    expect(joined).toContain('Some long prose that is not an author line.');
+  test('the line under a title reached across leading lines is the byline, and the entries stay shielded', () => {
+    // The header walk has to survive the same leading lines the tokenizer does, or the two disagree.
+    // Asciidoctor reads any line under the title as the author line and never renders it as text.
+    const text = '// Copyright 2026\n= T\nSome long prose that Asciidoctor reads as the author.\n:a: Zzqxbrand\n\nBody.\n';
+    expect(segmentTexts(text)).toEqual(['Body.']);
   });
 
-  test('a genuine first paragraph under the title IS checked', () => {
-    // Nothing here is a byline: eight words fails the author-line predicate, so the tokenizer declines
-    // it and the line stays an ordinary Paragraph. Blanking the two lines under a title by position
-    // dropped this sentence from checking altogether.
+  test('a sentence directly under the title is the byline, not a checked paragraph', () => {
+    // Asciidoctor takes it as the author line (split into names) and renders none of it.
     const text = '= T\nThis introductory sentence has a typoo in it.\n\nBody.\n';
+    expect(segmentTexts(text)).toEqual(['Body.']);
+  });
+
+  test('a sentence under the title after a blank line IS checked', () => {
+    // The blank line ends the header, so the sentence is the first paragraph.
+    const text = '= T\n\nThis introductory sentence has a typoo in it.\n';
     expect(segmentTexts(text).join(' | ')).toContain('typoo');
   });
 
@@ -341,14 +342,10 @@ describe('extractProseSegments', () => {
       expect(segmentTexts(text)).toContain('Body.');
     });
 
-    test('a declined byline of ordinary words still shields the entries it absorbs', () => {
-      // Five words fails the author-line predicate, so the tokenizer leaves this a Paragraph that
-      // absorbs the entries below it. The line itself stays prose; the entries do not.
+    test('a five-word line under the title is the byline, and the entries under it stay shielded', () => {
+      // Asciidoctor reads any line under the title as the author line, whatever its word count.
       const text = '= T\nJane Q Public Doe Smith\n:toclevels: 3\n:product-name: Zzqxbrand\n\nBody.\n';
-      const joined = segmentTexts(text).join(' | ');
-      expect(joined).toContain('Jane Q Public Doe Smith');
-      expect(joined).not.toContain('toclevels');
-      expect(joined).not.toContain('Zzqxbrand');
+      expect(segmentTexts(text)).toEqual(['Body.']);
     });
   });
 

@@ -1871,20 +1871,19 @@ example block
       expect(collectNodes(tree, 'Paragraph').length).toBe(1);
     });
 
-    test('a revision-shaped line directly under the title (no author line) is the AUTHOR slot', () => {
+    test('a revision-shaped line directly under the title (no author line) is the AUTHOR line', () => {
       // Asciidoctor reads the line under the title as the author line; a revision line only ever
-      // follows an author line. `v1.0` is not author-shaped either (the `.` cannot start a word after
-      // a space run), so it must NOT become a RevisionLine — it stays ordinary paragraph text.
+      // follows an author line (Asciidoctor: author "v1.0, 2026-07-18", no revision).
       const tree = parseDocument('= Title\nv1.0, 2026-07-18\n:toc: left\n');
       expect(hasNode(tree, 'RevisionLine')).toBe(false);
-      expect(hasNode(tree, 'AuthorLine')).toBe(false);
-      expect(hasNode(tree, 'Paragraph')).toBe(true);
+      expect(collectNodes(tree, 'AuthorLine')).toHaveLength(1);
+      expect(collectNodes(tree, 'AttributeEntry')).toHaveLength(1);
     });
 
-    test('a prose sentence under the title is not an author line (too many words)', () => {
+    test('a prose sentence under the title is the author line, which Asciidoctor never renders as text', () => {
       const tree = parseDocument('= Title\nThis document explains how the editor works.\n\nMore.\n');
-      expect(hasNode(tree, 'AuthorLine')).toBe(false);
-      expect(collectNodes(tree, 'Paragraph').length).toBe(2);
+      expect(collectNodes(tree, 'AuthorLine')).toHaveLength(1);
+      expect(collectNodes(tree, 'Paragraph')).toHaveLength(1);
     });
 
     test('an attribute entry directly under the title is an AttributeEntry, not an author line', () => {
@@ -1893,17 +1892,13 @@ example block
       expect(collectNodes(tree, 'AttributeEntry').length).toBe(1);
     });
 
-    test('a quote-block fence directly under the title opens the block, not an author line', () => {
-      // `____` satisfies Asciidoctor's author-NAME pattern (`_` is a word char); consuming it as a
-      // byline would leave the quote block unclosed and swallow the rest of the document.
+    test('a quote-block fence directly under the title is the author line, as Asciidoctor reads it', () => {
+      // Asciidoctor takes `____` as the author; the closing `____` then opens a quote block that runs to
+      // the end of the file (`unterminated quote block`), with `After.` inside it.
       const text = '= Title\n____\nquoted\n____\n\nAfter.\n';
       const tree = parseDocument(text);
-      expect(hasNode(tree, 'AuthorLine')).toBe(false);
-      expect(collectNodes(tree, 'QuoteBlock').length).toBe(1);
-      // The quote's own text is a paragraph inside it; the one after it stands outside.
-      expect(collectNodes(tree, 'Paragraph').map((node) => text.slice(node.from, node.to).trim())).toEqual(['quoted', 'After.']);
-      expect(nodeAt(tree, 'QuoteBlock', text.indexOf('quoted'))).toBe(true);
-      expect(nodeAt(tree, 'QuoteBlock', text.indexOf('After.'))).toBe(false);
+      expect(collectNodes(tree, 'AuthorLine')).toEqual([{ from: 8, to: 13 }]);
+      expect(nodeAt(tree, 'QuoteBlock', text.indexOf('After.'))).toBe(true);
     });
 
     // ── Asciidoctor's header walk, which no grammar sequence could express ─────

@@ -468,11 +468,12 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   const titleTokens = [documentTitleToken, heading1Token, heading2Token, heading3Token, heading4Token, heading5Token];
   /**
    * Whether the line at the cursor is read by the line-start branches before any inline token: it
-   * belongs to the open block, or starts a description-list term (`` `code`:: ``).
+   * belongs to the open block, starts a description-list term (`` `code`:: ``), or is the author line.
    */
   function startsOwnLineAt(input: InputStream, stack: Stack): boolean {
     return isLineStart(input) && (stack.canShift(paragraphLineToken) || stack.canShift(continuationLineToken) ||
-      (stack.canShift(descListToken) && findDescriptionTerm(input) !== null));
+      (stack.canShift(descListToken) && findDescriptionTerm(input) !== null) ||
+      (headerState(stack.context) === HEADER_AFTER_TITLE && stack.canShift(authorLineToken)));
   }
 
   // The styles that make a paragraph or an open block verbatim, and the one that makes it a comment.
@@ -1082,13 +1083,13 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // every following non-blank line — swallowed the revision line AND the whole run of `:name: value`
     // attribute entries below it as ParagraphContinuation, so a header with a byline showed no
     // highlighting at all from line 2 down (a header without one highlighted fine).
-    // A delimited-block delimiter or a preprocessor directive is NEVER read as a byline, even though
-    // `____` technically satisfies Asciidoctor's author-name pattern (`_` is a word char). Mirrors the
-    // same exclusion the paragraph-absorption branch below makes, and for the same reason: consuming
-    // an opening fence as metadata would leave its block unclosed and swallow the rest of the document.
+    // The author line is whatever line comes under the title, as Asciidoctor reads it, even a fence
+    // (`____` is then the author, and the next `____` opens the quote block). A preprocessor directive
+    // is resolved before the header is read, so it is never the author line. A revision line must
+    // match its pattern, and a fence or a directive never does.
     const startsBlockFence = (): boolean => startsDelimitedBlock(input) || startsConditionalDirective(input);
     if (headerState(stack.context) === HEADER_AFTER_TITLE && stack.canShift(authorLineToken) &&
-        !startsBlockFence() && isAuthorLine(input)) {
+        !startsConditionalDirective(input) && isAuthorLine(input)) {
       consumeToEOL(input);
       acceptBlockToken(input, stack, authorLineToken);
       return;

@@ -852,30 +852,26 @@ describe('createBlockTokenLogic block detection', () => {
     test('the whole line (newline included) is consumed', () =>
       expect(runLogic('Jane Doe\nnext\n', underTitle).acceptedAt).toBe(9));
 
-    test('four name words is prose, not an author line', () =>
-      expectAuthor('This document explains things\n', null));
-    test('a sentence with punctuation is prose', () =>
-      expectAuthor('This explains, briefly.\n', null));
-    test('an angle-bracket segment without an `@` is not an email', () =>
-      expectAuthor('Jane Doe <not-an-email>\n', null));
-    test('an email containing a space is not an email', () =>
-      expectAuthor('Jane Doe <a b@x.io>\n', null));
-    test('a leading space disqualifies the line', () => expectAuthor(' Jane Doe\n', null));
-    // Not a byline ⇒ the line falls through to the branch that really owns it. In the header those
-    // two ARE an attribute entry and a comment line, which is exactly what Asciidoctor consumes
-    // between the title and the byline.
+    // Asciidoctor reads the line under the title as the author line whatever it says (a sentence, a
+    // list item, a fence): `parse_header_metadata` takes it unconditionally and splits it into names.
+    test.each([
+      ['a sentence', 'This document explains things, briefly.\n'],
+      ['an angle-bracket segment without an `@`', 'Jane Doe <not-an-email>\n'],
+      ['an empty `;` segment', 'Jane;;Doe\n'],
+      ['a leading space', ' Jane Doe\n'],
+      ['a long line', `${'w'.repeat(600)}\n`],
+      ['a description-list term', 'CPU:: the processor\n'],
+      ['a list item', '* item\n'],
+    ])('%s is the author line, as in Asciidoctor', (_label, line) => expectAuthor(line, 'authorLineToken'));
+    test('a quote fence under the title is the author line too, as Asciidoctor reads it', () =>
+      expect(runLogic('____\n', { ...underTitle, canShift: () => true }).token).toBe('authorLineToken'));
+    // Asciidoctor consumes attribute entries and comment lines between the title and the byline.
     test('an attribute entry is an entry, not an author line', () =>
       expectAuthor(':toc: left\n', 'attrEntryToken'));
     test('a comment line is a comment, not an author line', () =>
       expectAuthor('// a note\n', 'commentLineToken'));
-    // Nor is it a description-list term: a `;;` separator needs a space or the line end after it.
-    test('an empty `;` segment disqualifies the line', () => expectAuthor('Jane;;Doe\n', null));
     test('a blank line is not an author line', () => expectAuthor('\n', null));
-    test('an over-long line is not an author line', () =>
-      expectAuthor(`${'w'.repeat(600)}\n`, null));
 
-    test('a quote fence under the title opens the block, not an author line', () =>
-      expect(runLogic('____\n', { ...underTitle, canShift: () => true }).token).toBe('quoteDelim'));
     test('a conditional directive under the title is not an author line', () =>
       expect(runLogic('endif::[]\n', { ...underTitle, canShift: () => true }).token).toBe('conditionalToken'));
 
@@ -903,8 +899,9 @@ describe('createBlockTokenLogic block detection', () => {
     // The gates are independent: neither token is emitted outside its own header position.
     test('an author-shaped line is not emitted at the revision position', () =>
       expectRevision('Jane Doe <j@x.io>\n', null));
-    test('a revision-shaped line is not emitted at the author position', () =>
-      expectAuthor('v1.0, 2026-07-18\n', null));
+    // Asciidoctor reads it as the author (`v1.0, 2026-07-18`); a revision line only follows an author line.
+    test('a revision-shaped line at the author position is the author line', () =>
+      expectAuthor('v1.0, 2026-07-18\n', 'authorLineToken'));
     test('neither is emitted at a generic block boundary', () =>
       expect(runLogic('Jane Doe\n').token).toBeNull());
   });

@@ -357,16 +357,6 @@ function peekLine(input: PeekInput, maxLength: number): string | null {
   return null;
 }
 
-// One author of an implicit author line, mirroring Asciidoctor's `AuthorInfoLineRx`: one to three
-// name words (a word char then word chars / `-` / `'` / `.`), optionally followed by ` <email>`.
-// Deliberately STRICT — a fourth word, a leading space, or an `<…>` without an `@` all fail, so
-// ordinary prose sitting under a title stays a paragraph rather than highlighting as metadata.
-const AUTHOR_NAME_PATTERN = String.raw`[\p{L}\p{N}_][\p{L}\p{N}_'.-]*`;
-const AUTHOR_SEGMENT_RE = new RegExp(
-  String.raw`^${AUTHOR_NAME_PATTERN}(?: +${AUTHOR_NAME_PATTERN})?(?: +${AUTHOR_NAME_PATTERN})?(?: +<[^<>@\s]+@[^<>@\s]+>)?$`,
-  'u',
-);
-
 // A revision line: a version (`v1.0`, `1.0`, or a bare date like `2026-07-18` — an optional `v`
 // then a DIGIT then version chars), optionally followed by `, <date>` and/or `: <remark>`.
 // Requiring the version to start with a digit is what keeps ordinary prose out (`Version 2`,
@@ -391,26 +381,29 @@ export function isRevisionLineText(line: string): boolean {
   return REVISION_LINE_RE.test(line);
 }
 
+/** An attribute entry line (`:name: value`, `:name!:`, `:!name:`), which the header consumes before the byline. */
+const ATTRIBUTE_ENTRY_LINE_RE = /^:!?[\p{L}\p{N}_][\p{L}\p{N}_-]*!?:(?:[ \t]|$)/u;
+
+/** The longest line read when judging an author line; an author line has no length limit of its own. */
+const MAX_AUTHOR_LINE_SCAN = 100_000;
+
 /**
- * Reports whether the current line qualifies as an AsciiDoc implicit AUTHOR line — one or more
- * `;`-separated authors, each a 1–3 word name with an optional `<email>`.
+ * Reports whether the current line is the document's implicit AUTHOR line, by Asciidoctor's rule: the
+ * line under the title is the author line whatever it says (a sentence, `* item`, a fence), unless it
+ * is blank, an attribute entry or a comment line, which the header consumes first. Asciidoctor splits
+ * it into names and never renders it as text.
  *
  * Position is NOT checked here: an author line is only special immediately under the document title,
- * and that context is enforced by the caller (via `Stack.canShift`, which the grammar makes true only
- * in that one position). This predicate answers the separate question of whether the TEXT qualifies.
+ * and that context is enforced by the caller. A preprocessor directive is the caller's to exclude.
  *
  * @param input - The look-ahead view over the input (cursor on the first char of the line).
- * @returns `true` when the line's text is a well-formed author line.
+ * @returns `true` when the line is the author line.
  */
 export function isAuthorLine(input: PeekInput): boolean {
-  const line = peekLine(input, MAX_BYLINE_LENGTH);
-  if (line === null) return false;
-  // Leading whitespace is never an author line (Asciidoctor anchors the pattern at column 0); an
-  // indented line under a title is literal/paragraph text.
-  if (line.startsWith(' ') || line.startsWith('\t')) return false;
-  const trimmed = line.trimEnd();
-  if (trimmed === '') return false;
-  return trimmed.split(';').every((segment) => AUTHOR_SEGMENT_RE.test(segment.trim()));
+  const line = peekLine(input, MAX_AUTHOR_LINE_SCAN);
+  if (line === null || line.trim() === '') return false;
+  if (line.startsWith('//')) return false;
+  return !ATTRIBUTE_ENTRY_LINE_RE.test(line);
 }
 
 /**
