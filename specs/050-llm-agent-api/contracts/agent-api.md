@@ -1,0 +1,99 @@
+# Contract: Agent Interface `/agent/v1` (apps/api)
+
+**Feature**: `050-llm-agent-api` | The normative description is an OpenAPI 3.1 document generated from the route
+schemas and served at `GET /agent/v1/openapi.json` (FR-076). This file lists the routes and the cross-cutting rules
+that document must state.
+
+## Cross-cutting rules
+
+- **Auth**: `Authorization: DPoP <token>` + `DPoP` proof on every request; audience `AGENT_API`. A `sessionId` cookie or
+  an `Origin` header → `401` / `403` (research D4). `WWW-Authenticate: DPoP` with `error`, and `DPoP-Nonce` when a
+  fresh nonce is needed.
+- **Permission**: `AgentAuthorizer` at the start of the use case and again before any write lands (research D5).
+  Outside the grant or missing → `404` identical bodies (FR-020).
+- **Errors**: `application/problem+json` (RFC 9457) with `type`, `title`, `status`, `detail` and, when relevant,
+  `refusal: { reason: "role" | "scope" | "project_policy" | "project_switch" | "client_not_allowed" | "instance_setting" | "grant_state" | "claimed" | "quota" | "limit", detail }` (FR-016) or `conflicts: [...]`.
+- **Untrusted data**: every response carrying document or comment text sets `Agent-Content-Trust: untrusted` and wraps
+  text in `{ "untrusted": true, "text": "…" }` objects in JSON bodies (FR-032, FR-092).
+- **People**: only `{ displayName, kind: "person" | "agent" }` (FR-033).
+- **Versions**: `ETag` on every file read (text `"<epoch>.<seq>"`, binary `"sha256:<hex>"`). `If-None-Match` → `304`.
+  Writes require `If-Match` or a `baseVersion` member → missing `428`, stale `412` with the current version.
+- **Retries**: `Idempotency-Key` required on every POST/PATCH/PUT/DELETE (research D8); missing → `400`.
+- **Limits**: `RateLimit-Policy`, `RateLimit` on every response; `429` + `Retry-After`; size limits checked before work
+  (FR-071) → `413` / `422` with the limit. Quota reached → `403 refusal.reason=quota` and the grant is paused.
+- **Change notices**: when the agent has an open edit session, every response carries `Agent-Changes: files=<n>;
+  overlapping=<n>` and JSON bodies carry `changes: [{ fileId, path, by, lines: [from,to], overlapsClaim }]`
+  (FR-063).
+- **Paging**: `Link` (RFC 8288) `rel="next"` with an opaque cursor; `limit` ≤ 200.
+- **Audit**: every success and every refusal (research D5, FR-072).
+
+Rate-limit families (config `agent.api.<family>`): `read`, `search`, `write`, `upload`, `events`.
+
+## Projects and files
+
+| Method & path | Scope | Notes |
+|---|---|---|
+| `GET /agent/v1/projects` | `projects:read` | granted projects visible now: `{ id, name, role, policy, effective: { capabilities[] } }` |
+| `GET /agent/v1/projects/{p}` | `projects:read` | |
+| `GET /agent/v1/projects/{p}/files` | `files:read` | tree filtered by path patterns; `{ id, path, kind: text|binary, mediaType, size, version }` |
+| `GET /agent/v1/projects/{p}/files/{f}` | `files:read` | text: body is the source, `?lines=10-40`; binary: bytes with stored type, `nosniff`, `attachment` for SVG/HTML (FR-098) |
+| `GET /agent/v1/projects/{p}/files/{f}/outline` | `files:read` | sections with ids and line ranges |
+| `GET /agent/v1/projects/{p}/files/{f}/changes?since=<version>` | `files:read` | `{ from, to, revisions: [{ by, at, lines, text }] }` or `410 version_too_old` → re-read (FR-062) |
+| `GET /agent/v1/projects/{p}/search?q=` | `files:read` | ≤ 200 results; include resolution and results never cross path patterns (FR-021) |
+| `GET /agent/v1/projects/{p}/files/{f}/presence` | `files:read` | who is in the file and where (display names) |
+
+## Review
+
+| Method & path | Scope | Notes |
+|---|---|---|
+| `GET /agent/v1/projects/{p}/review-items?file=&kind=&state=` | `review:read` | comments, replies, tasks, suggestions; untrusted text, author kind (FR-092) |
+| `POST /agent/v1/projects/{p}/review-items/{id}/replies` | `review:write` | `{ body, mentions[] }`; agent mentions never create requests (FR-095) |
+| `POST /agent/v1/projects/{p}/proposals` | `review:write` | `{ title, rationale, answersThreadId?, suggestions: [{ fileId, anchor, expected, op, text?, stagedAssetId?, rationale? }] }`; anchors checked first, nothing stored on mismatch (`409` + current text, FR-037); split per region (FR-038b); re-proposing a rejected change → `409 previously_rejected` (FR-045) |
+| `POST /agent/v1/projects/{p}/suggestions/{id}/replace` | `review:write` | replaces an outdated suggestion (FR-046) |
+| `POST /agent/v1/projects/{p}/suggestions/withdraw` | `review:write` | `{ ids[] }` own open suggestions only |
+| — | — | no accept or reject route exists for agents (FR-044) |
+
+## Direct edits
+
+`POST /agent/v1/projects/{p}/files/{f}/edits` — `files:write`, policy `ALLOWED` with direct edits on, git repository
+connected.
+
+```json
+{ "baseVersion": "k3v9.412", "mode": "atomic",
+  "edits": [{ "anchor": { "lines": [12, 18] } | { "section": "_installation" } | { "occurrence": { "text": "…", "n": 2 } },
+              "expected": "…", "replacement": "…" }] }
+```
+
+- `200 { version, applied: [i…] }`; `409 { conflicts: [{ index, reason: "changed" | "claimed", current }] }` (FR-053);
+  `202 { pendingActionId }` when over the deletion threshold or the instance requires approval (FR-056, FR-028);
+  `423 git_operation_in_progress` while git holds the project (FR-057).
+
+## Files: create, upload, delete, move
+
+| Method & path | Scope | Notes |
+|---|---|---|
+| `POST /agent/v1/projects/{p}/files` | `files:create` | text file `{ path, content }`; `201` or `202` (approval-required instance) |
+| `POST /agent/v1/projects/{p}/uploads` | `files:create` | raw body, `Content-Type`, `?path=`; through `UploadAsset` with content sniffing (FR-099); limit = instance upload size, checked from `Content-Length` before reading; `415` mismatch, `413` size |
+| `PUT /agent/v1/projects/{p}/files/{f}/content` | `files:write` + `files:delete` | binary replace, `If-Match` required; `200` / `202` / `403 project_switch` per delete-and-move choice (FR-100) |
+| `POST /agent/v1/projects/{p}/staged-assets` | `review:write` | stage a binary for a suggestion (FR-101) |
+| `DELETE /agent/v1/projects/{p}/files/{f}` | `files:delete` | `204` / `202 { pendingActionId }` / `403` per choice (FR-059, FR-059a) |
+| `POST /agent/v1/projects/{p}/files/{f}/move` | `files:delete` | `{ newPath }`, same outcomes |
+| `GET /agent/v1/projects/{p}/pending-actions/{id}` | any | state of an own pending action |
+
+## Git
+
+| Method & path | Scope | Notes |
+|---|---|---|
+| `GET /agent/v1/projects/{p}/git/status`, `/git/log`, `/git/diff` | `git:read` | |
+| `POST /agent/v1/projects/{p}/git/commits` | `git:commit` | `{ message, files[] }`; existing commit use case; switch "git commits" must be on |
+| `POST /agent/v1/projects/{p}/git/push-requests` | `git:commit` | always `202 { pendingActionId }`; approval needs re-authentication; never force (FR-060) |
+
+## Sessions and events
+
+| Method & path | Scope | Notes |
+|---|---|---|
+| `POST /agent/v1/projects/{p}/edit-sessions` | `files:read` | `{ files[], regions?: [{ fileId, lines | section }], activity }` → `201 { id, expiresAt }` or `409 claimed { holder, until }` (FR-065) |
+| `PATCH /agent/v1/projects/{p}/edit-sessions/{id}` | | change regions / activity |
+| `DELETE /agent/v1/projects/{p}/edit-sessions/{id}` | | releases claims |
+| `GET /agent/v1/projects/{p}/events` | `projects:read` | SSE: `file-changed`, `review-changed`, `proposal-changed`, `pending-action-changed`, `request` (FR-094), `access-revoked` (then close, FR-010a); per-grant stream cap |
+| `GET /agent/v1/me` | — | grant: scopes, projects, expiry, quotas and today's usage |

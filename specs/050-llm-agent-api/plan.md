@@ -1,0 +1,352 @@
+# Implementation Plan: Safe API for LLM Agents
+
+**Branch**: `050-llm-agent-api` | **Date**: 2026-12-20 | **Spec**: [spec.md](./spec.md)
+
+**Input**: Feature specification from `/specs/050-llm-agent-api/spec.md`; security constraints from
+[security-constraints.md](./security-constraints.md).
+
+## Summary
+
+Let external LLM agents (chat assistants, IDE agents, CI bots, MCP clients) read and change AsciiDoCollab projects on
+behalf of one user, never beyond that user's **current** rights and never losing anyone's work. A user delegates
+through OAuth consent (browser or device code) to an administrator-approved client. Project owners opt each project
+in (disabled by default; suggest-only or allowed with per-kind switches). Agents read with versioned responses,
+propose changes as a new **suggestion** kind of review item that people accept or reject in one click (bulk
+included), and, where the owner allows it and git backs the project, edit directly with anchored, expected-text,
+all-or-nothing batches that never overwrite concurrent typing. People see every agent: header list, editor presence
+and claimed regions, file-tree marks, review counts, change markers, a notification centre. Comments can address
+agents by mention or task assignment. An MCP server exposes the same surface.
+
+**Technical approach** (from [research.md](./research.md)):
+
+- **Credentials** (D1–D4): `apps/api` becomes an OAuth 2.1 authorization server and the `/agent/v1` resource server.
+  Tokens are opaque, sha256-hashed and DPoP-bound (`jose` verifies proofs). Access tokens live 10 minutes; refresh
+  tokens rotate, and reuse revokes the grant. The agent scope refuses cookies and `Origin`; browser routes refuse
+  agent tokens.
+- **Permission** (D5): a domain `AgentAuthorizer` intersects the grant, the live `ProjectMember` role, the
+  `ProjectAgentPolicy` and the instance setting. It runs at the start of each use case and again right before the
+  write.
+- **Versions and concurrency** (D6–D7): collab keeps an in-memory **revision journal** per document (60 min, versions
+  `"<epoch>.<seq>"` with authors). A new `apply-anchored-edits` endpoint carries anchors over the journal, checks the
+  expected text and applies a batch in one Yjs transaction, all or nothing. It extends the first-party
+  `carry-over.ts`.
+- **Suggestions** (D9): `ReviewItemKind.SUGGESTION` on the existing review table and anchoring. Accept is reserved by
+  the server, applied as one local Yjs transaction in the accepting editor (one undo step), then committed. Documents
+  not open in that editor are applied server-side through collab.
+- **Approvals, sessions, presence** (D10–D12): `PendingAction` rows hold approvals. `AgentEditSession` and
+  `AgentRegionClaim` rows track claims. Collab publishes synthetic awareness entries, so agents appear in the existing
+  presence UI. `AgentChangeMarker` rows record attribution; no history is kept (git is the history).
+- **People-facing features** (D13–D15): mentions, agent requests and a notification centre; an SSE stream per grant
+  that revocation closes; binary upload through `UploadAsset`, which gains content sniffing for everyone.
+- **MCP** (D16): a thin new app `apps/mcp` (official MCP SDK, Streamable HTTP). It token-exchanges (RFC 8693) and calls
+  `/agent/v1`, so it cannot grant more than the agent interface.
+
+See [data-model.md](./data-model.md), [contracts/](./contracts/), [quickstart.md](./quickstart.md).
+
+## Technical Context
+
+**Language/Version**: TypeScript 6 (strict), Node ≥ 24, ESM where the app already is. pnpm workspaces.
+
+**Primary Dependencies**:
+- Existing: Fastify (API), Next.js 16 / React 19 (web), Hocuspocus 4 + Yjs (collab), Prisma 7.9 (Postgres),
+  `@fastify/rate-limit`, convict.
+- New: `jose`, used only in `packages/infrastructure` behind a `DpopProofVerifier` port.
+- New: `@modelcontextprotocol/sdk`, used only in `apps/mcp`.
+- No OAuth server library (research D1). No new store or broker.
+
+**Storage**: PostgreSQL (Prisma) for the new models in [data-model.md](./data-model.md). Staged agent binaries go under
+`<storageRoot>/<projectId>/.agent-staging/`. The revision journal and the synthetic awareness entries live in collab
+memory.
+
+**Testing**: Jest + Testing Library; in-memory fakes for every new port; Testcontainers for Prisma adapters and the
+collab journal; `app.inject()` for every new route (happy path, 403, 404, plus 401 for agent auth); Playwright e2e for
+consent, suggestions, presence and policy. SC-001 is a collab integration property test.
+
+**Target Platform**: Linux containers behind the Caddy edge; modern browsers.
+
+**Project Type**: Web modular monolith with Clean Architecture, plus one new delivery app (`apps/mcp`).
+
+**Performance Goals** (research D22):
+- Agent read of a 1 MiB file: p95 < 300 ms.
+- Anchored batch of 100 changes: p95 < 500 ms.
+- Agent presence on every surface: under 5 s (SC-012).
+- Large suggestion diffs render without blocking typing (Principle XIII): word diff computed lazily per visible block.
+
+**Constraints**:
+- Never overwrite concurrent typing (FR-050–FR-054).
+- Live permission on every request and before every write (FR-013, FR-014).
+- Agent traffic in its own rate buckets (FR-069).
+- Content leaves only with owner opt-in plus the member's grant (Principle X).
+- Credentials hashed and never logged.
+
+**Scale/Scope**:
+- 10 user stories, about 100 functional requirements.
+- Six delivery phases (below), each independently shippable, matching the spec's phasing assumption.
+
+## Constitution Check
+
+*GATE: must pass before Phase 0 and re-checked after Phase 1 design.*
+
+**Governance constitution (v2.6.0)**
+
+- **II TDD (NON-NEGOTIABLE)**: PASS. Every use case, adapter, route and component is built through `/tdd`, one
+  deliverable per task.
+- **III Seam testing / fakes**: PASS. New ports live in `ports/agent/`, `ports/notification/` and `ports/review/`, plus
+  the collab and sniffer ports; each gets an in-memory `Map`-backed fake.
+- **IV Reuse before rebuild**: PASS.
+  - `jose` for JWS/JWK; the official MCP SDK.
+  - Carry-over is an extension of the first-party `apps/collab/src/carry-over.ts`.
+  - A hand-written OAuth server subset is chosen over `oidc-provider`, with the incompatibility recorded (research
+    D1); see Complexity Tracking.
+- **V Design tokens**: PASS. One new token, `--agent` (violet), with light and dark values meeting WCAG AA text and
+  3:1 non-text contrast (FR-088a). All new UI comes from `components/ui`.
+- **VI Style isolation**: N/A. No document stylesheet change.
+- **VII Per-user prefs vs project config**: PASS.
+  - The agent policy is project-scoped configuration: owner-gated, stored on the project, and it never rewrites
+    source.
+  - "Allow requests from editors" is per grant, so it belongs to the user.
+- **VIII Editor pipeline integrity**: PASS.
+  - Suggestion decorations are a new CodeMirror extension beside the review decorations.
+  - Accept is an ordinary local Yjs transaction.
+  - Agent edits arrive through collab like any remote edit.
+  - The sanitizer and scroll-sync seams are untouched, with a regression test on the accept path.
+- **IX Untrusted input (NON-NEGOTIABLE)**: PASS.
+  - Everything from agents is untrusted: bodies are schema-validated, sizes are capped before work, and paths are
+    confined to the project and the grant's patterns.
+  - Include resolution and search never cross the grant (FR-021).
+  - Agent text renders as plain text (React escaping, no `dangerouslySetInnerHTML`; FR-088b).
+  - Invisible and bidi characters are made visible in diffs.
+  - Binaries go through the single upload path, now with content sniffing and SVG refusal of active content
+    (research D15).
+  - Document and comment text is returned to agents marked untrusted. Its residual risk (SEC-014) is accepted.
+- **X No source egress without consent (NON-NEGOTIABLE)**: PASS, at feature scope; Principle X text unchanged.
+  - Sending content to an agent's provider is egress, but not rendering. The explicit consent is two-sided: a project
+    owner opts the project in (default disabled, FR-025), and the member's grant names the client, the projects and
+    the paths (FR-002, FR-085). The consent page warns that content leaves for the provider.
+  - No server rendering is offered to agents.
+  - The instance setting defaults to off (research D20).
+- **XI, XII, XIV, XV**: N/A. No PDF engine or fidelity change; the Guided Tour chapter must render and export without
+  warnings (FR-091).
+- **XIII Non-blocking responsiveness**: PASS. Diff and highlight work for large suggestions is lazy and bounded.
+  Presence updates are coalesced.
+
+**Architecture constitution (v2.6.0)**
+
+- **Layers**: PASS.
+  - Grants, authorization, suggestions, pending actions, sessions and notifications are domain entities and use
+    cases.
+  - Prisma adapters and the DPoP verifier live in `packages/infrastructure`.
+  - `apps/api`, `apps/collab`, `apps/web` and `apps/mcp` are delivery apps.
+  - `apps/mcp` imports no domain or infrastructure package; it is an HTTP client of `/agent/v1`.
+  - `packages/shared` gains browser-safe DTOs only.
+- **Business logic placement**: PASS. Route handlers only parse, call a use case and map the result. Effective
+  permission lives in the domain `AgentAuthorizer`.
+- **Data access**: PASS. Prisma only. The replay cache and idempotency races use unique constraints (Prisma `P2002`),
+  never raw SQL.
+- **Contracts**: PASS. DTOs live in `packages/shared/src/agent/`. Agent routes get Fastify JSON schemas, and the
+  OpenAPI 3.1 document is generated from them.
+- **Migration policy**: the constitution says to ask before generating migrations. The project owner has given a
+  standing pre-version-1 instruction to run `prisma migrate dev` and fold the SQL into `0_init` without asking. Tasks
+  follow that instruction and state it.
+- **P0 list**: PASS by design. No `any` or `as`, tests under `tests/`, no package importing an app.
+- **Architecture model**: `apps/mcp` and its deployment and CI job are added to `docs/architecture` in the same change
+  (AGENTS.md rule).
+
+**Security constitution (v1.3.0)**
+
+- **RBAC in the domain**: PASS. `AgentAuthorizer` runs in use cases, and so does accept and approve authorization.
+- **Authentication standard**: AMENDMENT REQUIRED (SEC-013).
+  - The constitution names session-based auth. Delegated agent credentials are added beside it; sessions stay the
+    only browser authentication.
+  - Draft amendment (1.3.0 → 1.4.0), to ratify before any token is issued:
+
+    > **Delegated agent credentials.** External agents authenticate only with OAuth 2.1 credentials a user granted in
+    > a signed-in browser session: authorization code with PKCE (S256) or the device authorization grant; no implicit,
+    > password or long-lived personal tokens. Access tokens are opaque, sender-constrained with DPoP, live at most 10
+    > minutes and are stored only as hashes; refresh tokens rotate on every use and reuse revokes the grant. Agent
+    > credentials are accepted only on the agent interface and its MCP adapter, never on browser routes, and browser
+    > session cookies are refused on the agent interface. An agent's effective permission is recomputed on every
+    > request and before every write from the grant, the user's current project role, the project agent policy and
+    > the instance setting; global administrator rights never apply. Password change or reset and account deletion
+    > revoke every grant.
+
+- **Secrets**: PASS.
+  - Tokens, codes and client secrets are stored as sha256 only and never logged.
+  - The pino `redact` arrays gain `authorization`, `dpop`, `refresh_token`, `access_token`, `code`, `code_verifier`,
+    `device_code`, `user_code`, `subject_token` and `client_secret`.
+  - DPoP nonces are HMAC'd with a new `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`.
+- **Input validation and typed errors**: PASS. Problem Details carry no internals.
+- **Rate limiting**: PASS (SEC-007). Every OAuth endpoint and agent route family has a configurable pair in
+  `schema-agent.ts`. Unlimited routes state their reason in [contracts/browser-api.md](./contracts/browser-api.md).
+- **Request size limits**: PASS. Per-route `bodyLimit`; uploads are checked from `Content-Length` before reading.
+- **Data isolation**: PASS. Every query is project-scoped, and grant paths are filtered in the use case.
+- **Audit**: PASS. Every agent action and refusal is audited with grant, client and requester (FR-072). Authentication
+  events (token issue, refresh, reuse, revoke) are audited too.
+- **Incident triggers**: applied to agents.
+  - Refresh-token reuse, and a DPoP key mismatch on a valid token, revoke the grant. This is the agent analogue of
+    session termination.
+  - Out-of-grant requests are audited and logged at `warn`.
+
+**Recorded trade-offs** (SEC-013, SEC-014):
+
+- **No revert, git is the history.** AsciiDoCollab keeps no change history.
+  - Mitigation: every choice that applies changes without review (direct edits, deletes and moves without approval)
+    needs a connected git repository and falls back when it is disconnected.
+  - Everything else goes through review or approval.
+- **Untrusted marking does not stop prompt injection.** The structural controls are the defence: live permission
+  cap, review, threshold, quotas, and no agent-triggered requests.
+
+**Gate result**: PASS, with one constitution amendment to ratify (security 1.4.0) and the migration instruction noted.
+No NON-NEGOTIABLE principle is waived.
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/050-llm-agent-api/
+├── spec.md                      # feature specification
+├── security-review-spec.md      # specification-stage security review
+├── security-constraints.md      # constraints the plan and tasks must satisfy
+├── plan.md                      # this file
+├── research.md                  # Phase 0 decisions D1–D22
+├── data-model.md                # entities, Prisma changes, transitions
+├── contracts/
+│   ├── oauth.md                 # authorization server
+│   ├── agent-api.md             # /agent/v1 (OpenAPI 3.1 generated from route schemas)
+│   ├── mcp.md                   # apps/mcp tools and resources
+│   ├── internal-collab.md       # new collab internal endpoints
+│   └── browser-api.md           # policy, account, suggestions, notifications, admin
+├── quickstart.md                # end-to-end validation scenarios
+├── checklists/requirements.md
+└── tasks.md                     # Phase 2 (/speckit-tasks; not created here)
+```
+
+### Source Code (repository root)
+
+```text
+packages/
+├── db/prisma/schema.prisma          # + Agent*, ProjectAgentPolicy, Proposal, PendingAction, StagedAsset,
+│                                    #   ReviewMention, AgentRequest, Notification, IdempotencyRecord, DpopProofReplay;
+│                                    #   ReviewItemKind.SUGGESTION + suggestion columns; Asset.sha256
+├── shared/src/agent/                # NEW wire DTOs: grants, policy, suggestions, pending actions, events, problems
+├── shared/src/notifications/        # NEW
+├── domain/src/
+│   ├── entities/agent-*.ts          # AgentClient, AgentGrant, ProjectAgentPolicy, PendingAction, AgentEditSession…
+│   ├── entities/review-comment.ts   # extend: suggestion kind, outcome transitions, agent assignee
+│   ├── value-objects/agent/         # Scope, Capability, PathPattern, ContentVersion, AgentRefusal
+│   ├── services/agent-authorizer.ts # effective-permission intersection
+│   ├── ports/agent/                 # grant, client, token, code, device, policy, session, claim, usage,
+│   │                                #   idempotency, pending-action, staged-asset, change-marker repos;
+│   │                                #   DpopProofVerifier; AgentStreamCloser
+│   ├── ports/storage/               # + VersionedContentReader, AnchoredEditApplier, AgentPresencePublisher
+│   ├── ports/content/media-type-sniffer.ts
+│   ├── ports/notification/          # NotificationRepository
+│   ├── use-cases/agent/             # consent, device, token, refresh, revoke, narrow, pause, read, search,
+│   │                                #   propose, edit, create, upload, delete/move, git, sessions, decline-all
+│   ├── use-cases/review/            # + accept/commit/reopen/reject suggestions, mentions, agent requests
+│   ├── use-cases/notifications/
+│   └── use-cases/auth/{change-password,reset-password,remove-user}.ts  # + revoke grants, close streams
+├── domain/tests/ports/agent/        # in-memory fakes (mirrors ports/agent/)
+└── infrastructure/src/
+    ├── persistence/agent/           # Prisma adapters
+    ├── services/dpop-proof-verifier.ts        # jose
+    ├── services/media-type-sniffer.ts         # magic bytes + SVG active-content check
+    └── services/http-collaborative-content-editor.ts  # + read-versioned, changes-since, apply-anchored-edits,
+                                                       #   agent-presence
+apps/
+├── api/
+│   ├── data/demo-project/chapters/07-ai-agents.adoc  # NEW chapter; + index.adoc include, chapter edits
+│   ├── tools/agent-demo.tool.ts     # test agent for the quickstart (a tool, not a test)
+│   └── src/
+│       ├── bootstrap/demo-project/manifest.ts  # + chapter entry (fixed UUID v4s)
+│       ├── config/schema-agent.ts   # NEW fragment: limits, quotas, lifetimes, nonce secret
+│       ├── plugins/agent-auth.ts    # requireAgentToken (DPoP, cookie/Origin refusal, principal)
+│       ├── plugins/agent-problem-details.ts
+│       ├── plugins/agent-stream-registry.ts
+│       ├── routes/oauth/            # authorize, decision, device, token, revoke, introspect, register, well-known
+│       ├── routes/agent/v1/         # contracts/agent-api.md, + openapi.json
+│       ├── routes/projects/         # + agent-policy, agents, suggestions, pending-actions, review-queue
+│       ├── routes/me/               # + agents, notifications
+│       └── routes/admin/agents.ts
+├── collab/src/
+│   ├── revision-journal.ts          # NEW per-document journal (research D6)
+│   ├── apply-anchored-edits.ts      # NEW (extends carry-over.ts)
+│   ├── agent-presence.ts            # NEW synthetic awareness entries
+│   └── internal-edit-server.ts      # + four endpoints
+├── mcp/                             # NEW delivery app: MCP SDK server, token exchange, agent API client
+└── web/src/
+    ├── app/(dashboard)/dashboard/account/       # sectioned page + Connected agents section
+    ├── app/oauth/consent/, app/device/          # consent and device-code pages
+    ├── app/(dashboard)/dashboard/admin/agents/  # instance AI agents section
+    ├── components/settings/sections.ts          # + 'agents' (ownerOnly)
+    ├── components/agents/                       # header list, badges, policy chip, consent picker, connected list
+    ├── components/review/                       # + suggestion card, block diff, side-by-side, bulk bar, mention picker
+    ├── components/notifications/                # notification centre
+    ├── lib/codemirror/                          # + suggestion-decorations, agent-change-markers, agent-claims
+    ├── hooks/use-suggestion-accept.ts           # reserve → local transaction → commit; undo → reopen
+    └── (styles)                                 # --agent token, light and dark
+docker/                              # + mcp service in compose files, Caddy route /mcp, nonce secret
+docs/architecture/                   # + mcp container, deployment node, CI job
+```
+
+**Structure Decision**:
+- The modular monolith stays as is. Everything with rules lives in `packages/domain`; the API, collab and web are
+  delivery.
+- One new delivery app, `apps/mcp`, isolates the MCP SDK. It keeps MCP structurally unable to bypass the agent
+  interface.
+- Collab gains the revision journal and anchored edits because it is the only process that sees every Yjs change with
+  its author.
+
+## Delivery phases
+
+Each phase ships on its own and updates the Guided Tour chapter for what it delivers (spec assumption on phasing).
+
+| Phase | Delivers | Stories |
+|---|---|---|
+| 1. Foundation | Grants, clients, OAuth (code + device), DPoP, agent scope, `AgentAuthorizer`, policy and instance setting with UI, revocation hooks, stream registry, audit, rate limits and quotas, revision journal in collab, read routes with versions and change reports, account Connected agents section, admin section, consent pages, notification centre, `--agent` token, header agent list, security constitution amendment | US1, US2, US9 (read activity), US8 (visibility) |
+| 2. Suggestions | Suggestion kind, proposals, region split, accept/commit/reopen, bulk and decline-all, large-suggestion rendering, invisible-character marks, review queue, mentions and agent requests | US3, US10, US8 (decline-all) |
+| 3. Direct edits and awareness | Anchored edits on the journal, idempotency, threshold → pending action, edit sessions, claims, synthetic presence, change markers | US4, US5, US9 (editing) |
+| 4. Files, binaries and git | Create, upload with sniffing, binary replace, delete/move with the three-way choice and git gating, pending-action approvals, git read/commit/push request with re-authentication | US6, binary requirements |
+| 5. MCP | `apps/mcp`, token exchange, tools, resources, discovery | US7 |
+| 6. Tour and polish | Guided Tour chapter and updated chapters, e2e across stories, performance tool | FR-089–FR-091 |
+
+## Complexity Tracking
+
+| Deviation | Why needed | Simpler alternative rejected because |
+|---|---|---|
+| New app `apps/mcp` | The MCP SDK and its session model stay out of the API. MCP as an HTTP client of `/agent/v1` cannot grant more (FR-077). | MCP inside `apps/api` makes it easy to call use cases directly and bypass the agent scope. |
+| Hand-written OAuth 2.1 server subset | Grants must bind to projects, paths and live roles; only hashes may be stored; and code, device, refresh, exchange, DPoP, revocation and introspection are needed. | `oidc-provider` is OpenID-Connect-centric, with its own storage and JWT model. An external IdP is a second stateful service for self-hosters and still needs AsciiDoCollab's project data. |
+| In-memory revision journal in collab | Versions and change reports need every Yjs change with its author; per-keystroke Postgres writes are heavy. | A Postgres journal is durable but costly. Yjs snapshots with `gc: false` grow without bound. A content hash cannot rebase or report authors. A restart degrades to "re-read", which the spec allows. |
+| Second permission check before the write, not a lock | FR-014 requires a check when the write lands. | Row locks need raw SQL and block owners. A check inside collab duplicates the authorizer. The residual window (one internal call) is recorded (research D5). |
+
+## Phase 0 — Outline & Research
+
+**Output**: [research.md](./research.md), decisions D1–D22. No `NEEDS CLARIFICATION` remains. The spec's open item on
+where revision history lives is resolved in D6; the deferred latency targets are set in D22.
+
+## Phase 1 — Design & Contracts
+
+**Outputs**: [data-model.md](./data-model.md); [contracts/oauth.md](./contracts/oauth.md),
+[contracts/agent-api.md](./contracts/agent-api.md), [contracts/mcp.md](./contracts/mcp.md),
+[contracts/internal-collab.md](./contracts/internal-collab.md), [contracts/browser-api.md](./contracts/browser-api.md);
+[quickstart.md](./quickstart.md); and the agent-context update (root `AGENTS.md` active plan → this plan).
+
+**Post-design Constitution re-check**: PASS.
+- The domain stays pure, with ports and fakes throughout.
+- Authorization runs in use cases.
+- Rendering stays client-side, and egress needs two-sided consent.
+- One reference-constitution amendment (security 1.4.0) is drafted above.
+- The security constraints are all reflected:
+  - SEC-007: `schema-agent.ts`.
+  - SEC-008: research D8.
+  - SEC-011: oauth.md.
+  - SEC-012: consent navigates by script, CSP unchanged.
+  - SEC-013: this section.
+  - SEC-014: recorded.
+  - Binary-file constraints: research D15.
+
+## Next
+
+- Run `/speckit-tasks` to generate the dependency-ordered `tasks.md`, grouped by the delivery phases above.
+- Ratify the security constitution amendment (1.4.0) before Phase 1's token issuance tasks.

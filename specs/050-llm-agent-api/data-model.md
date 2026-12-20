@@ -1,0 +1,250 @@
+# Data Model: Safe API for LLM Agents
+
+**Feature**: `050-llm-agent-api` | [plan.md](./plan.md) | [research.md](./research.md)
+
+Prisma models are proposed for `packages/db/prisma/schema.prisma`; until version 1 ships the generated SQL is folded
+into `0_init`. Domain entities and value objects follow the code conventions (`static create()`, `private
+constructor`, `ValidationError`, `Timestamps`). Every new repository port in `packages/domain/src/ports/agent/` (and the
+others named below) gets an in-memory fake in `packages/domain/tests/ports/<area>/`.
+
+Secrets: every token, code and refresh value is stored as `sha256` only. No table stores a usable credential.
+
+---
+
+## Delegation
+
+### AgentClient
+
+An agent application the instance allows.
+
+| Field | Type | Rules |
+|---|---|---|
+| id | UUID | |
+| clientId | string | public identifier, unique, `[A-Za-z0-9._-]{8,64}` |
+| name | string | 1–60 chars, rendered as plain text (FR-088b) |
+| ownerUserId | UUID? | the administrator or self-registering user |
+| redirectUris | string[] | exact-match list (SEC-011); `https` or loopback `http://127.0.0.1:*` / `[::1]` per RFC 8252 |
+| grantTypes | enum[] | `authorization_code`, `device_code`, `refresh_token`, `token_exchange` |
+| secretHash | string? | confidential clients only; PKCE is required anyway |
+| state | enum | `PENDING` → `APPROVED` ⇄ `SUSPENDED`; `REMOVED` is terminal |
+| createdVia | enum | `ADMIN`, `DYNAMIC_REGISTRATION` |
+
+Transitions: only an instance administrator moves state (browser session). Suspending closes the client's streams
+(FR-010a) and refuses its tokens; removing revokes every grant of the client.
+
+### AgentGrant
+
+One user's delegation to one client.
+
+| Field | Type | Rules |
+|---|---|---|
+| id | UUID | |
+| userId | UUID | cascade delete with the user |
+| clientId | UUID | |
+| scopes | enum[] | `projects:read files:read review:read review:write files:write files:create files:delete git:read git:commit` |
+| pathPatterns | string[] | optional globs, project-relative, validated (no `..`, no absolute) |
+| allowRequestsFromEditors | bool | default `false` (FR-094) |
+| expiresAt | DateTime | ≤ `createdAt` + instance maximum (default 90 d) (FR-002a) |
+| lastUsedAt | DateTime | bumped at most once a minute |
+| state | enum | `ACTIVE` ⇄ `PAUSED`; `REVOKED` terminal |
+| pauseReason | enum? | `USER`, `QUOTA` |
+| revokedReason | enum? | `USER`, `REVOKE_ALL`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `ACCOUNT_DELETED`, `REFRESH_REUSE`, `IDLE`, `EXPIRED`, `CLIENT_REMOVED` |
+| quotas | Json | `{ editsPerDay, openSuggestionsPerProject, suggestionsPerProposal }` |
+
+**AgentGrantProject** `(grantId, projectId, removedAt?, removedReason?)`: at least one live row per grant (FR-002).
+Removal reasons: `MEMBER_REMOVED` (permanent: re-adding the user does not restore it, FR-019), `OWNER_DISCONNECTED`,
+`USER_NARROWED`. Rows are kept for the audit trail.
+
+Invariants (`@invariant` on the entity): never zero live projects while active; `expiresAt` within the instance
+maximum; scopes non-empty; narrowing is the only change allowed without consent (widening starts a new consent).
+
+### AgentAuthorizationCode / AgentDeviceAuthorization
+
+| Model | Fields | Rules |
+|---|---|---|
+| AgentAuthorizationCode | codeHash, clientId, userId, requested (scopes, projects, paths, expiry), redirectUri, codeChallenge (S256), dpopJkt?, resource, expiresAt (60 s), usedAt? | single use; a second use revokes the grant it produced |
+| AgentDeviceAuthorization | deviceCodeHash, userCodeHash, clientId, requested, state (`PENDING`, `APPROVED`, `DENIED`, `EXPIRED`), approvedGrantId?, expiresAt (10 min), lastPolledAt, interval | user code 8 chars from an unambiguous alphabet; poll faster than `interval` → `slow_down` |
+
+**DeviceCodeAttempt** `(sessionId | ipHash, window, count, lockedUntil)`: attempt limit per session and per address
+(FR-004), counted in Postgres.
+
+### AgentToken
+
+| Field | Type | Rules |
+|---|---|---|
+| tokenHash | string | unique |
+| grantId | UUID | |
+| kind | enum | `ACCESS`, `REFRESH` |
+| audience | enum | `AGENT_API`, `MCP` (FR-007) |
+| jkt | string | DPoP key thumbprint |
+| familyId | UUID | refresh rotation family |
+| expiresAt | DateTime | access 10 min; refresh ≤ grant `expiresAt` |
+| usedAt | DateTime? | refresh: set on rotation; use of a row with `usedAt` → revoke grant (FR-005) |
+
+### DpopProofReplay
+
+`(jti, jkt, expiresAt)` unique on `(jti, jkt)`; swept after expiry (research D3).
+
+---
+
+## Policy
+
+### ProjectAgentPolicy (one per project)
+
+| Field | Type | Default |
+|---|---|---|
+| projectId | UUID (PK) | |
+| mode | enum `DISABLED`, `SUGGEST_ONLY`, `ALLOWED` | `DISABLED` (FR-025) |
+| allowDirectEdits | bool | `false` |
+| allowNewFiles | bool | `true` |
+| allowGitCommits | bool | `false` |
+| allowPushRequests | bool | `false` |
+| deleteMove | enum `NEVER`, `WITH_APPROVAL`, `WITHOUT_APPROVAL` | `WITH_APPROVAL` |
+| deletionThresholdPercent / deletionThresholdChars | int | 20 / 2000 (instance default) |
+| allowedClientIds | UUID[]? | null = every approved client |
+| updatedById, updatedAt | | |
+
+Invariants: `allowDirectEdits` and `deleteMove = WITHOUT_APPROVAL` require a connected git repository at the time they
+are set; when the repository is disconnected, a domain event resets them to `false` / `WITH_APPROVAL` and notifies
+members with agents (FR-028a). Clone copies the row (FR-026). A missing row reads as the default.
+
+### Instance setting
+
+`SystemSetting` keys: `agents.mode`, `agents.clientSelfRegistration`, `agents.defaults` (research D20).
+
+---
+
+## Review (extended)
+
+### ReviewComment (existing) — new kind and columns
+
+`ReviewItemKind` gains `SUGGESTION`.
+
+| New column | Type | Meaning |
+|---|---|---|
+| suggestionOp | enum? `REPLACE`, `INSERT`, `DELETE`, `CREATE_FILE`, `ADD_BINARY`, `REPLACE_BINARY` | |
+| suggestionText | text? | new text (≤ 256 KiB); null for `DELETE` and binaries |
+| suggestionAssetId | UUID? | staged binary (see StagedAsset) |
+| suggestionTargetPath | string? | for `CREATE_FILE` / `ADD_BINARY` |
+| baseAssetSha256 | string? | for `REPLACE_BINARY` |
+| outcome | enum? `OPEN`, `ACCEPTING`, `ACCEPTED`, `REJECTED`, `OUTDATED`, `SUPERSEDED`, `WITHDRAWN` | |
+| acceptLeaseUntil | DateTime? | the 30 s reservation (research D9) |
+| rejectReason | text? | ≤ 1000 chars, reaches the agent |
+| proposalId | UUID? | |
+| grantId | UUID? | originating grant; null for a human suggestion |
+| answersThreadId | UUID? | the comment or task the suggestion answers (FR-096) |
+| requestedById | UUID? | the member who asked (FR-094) |
+| changeFingerprint | string? | sha256 of (anchor quote, op, text); used for "same change after rejection" (FR-045) |
+
+Entity invariants (extended): a suggestion is a root item; it has no status, assignee or due date; `REPLACE`, `INSERT`
+and `DELETE` have a located anchor whose quote `exact` is the replaced text (`INSERT` has an empty exact and a
+zero-width anchor); `CREATE_FILE` and `ADD_BINARY` have no anchor and a target path; outcome transitions:
+
+```text
+OPEN ─accept→ ACCEPTING ─commit(applied)→ ACCEPTED ─reopen(undo)→ OPEN
+  │               └─commit(mismatch)→ OUTDATED ─replace→ SUPERSEDED (new suggestion OPEN)
+  │               └─lease expired→ OPEN
+  ├─reject→ REJECTED
+  ├─withdraw (agent)→ WITHDRAWN
+  └─30 days untouched / file deleted→ OUTDATED
+```
+
+### Proposal
+
+`(id, projectId, grantId?, authorUserId, title ≤ 200, rationale ≤ 4000, answersThreadId?, requestedById?, createdAt)`.
+Status is derived from its suggestions.
+
+### ReviewMention
+
+`(id, commentId, targetUserId?, targetGrantId?)`: exactly one target. Only members who can see the project, and grants
+connected to it, are valid targets (FR-093a).
+
+### AgentRequest
+
+`(id, commentId, grantId, requestedById, delivered: bool, notDeliveredReason?: enum NOT_ALLOWED, FROM_AGENT,
+GRANT_INACTIVE, createdAt)`. Created for each agent mention or agent task assignment (FR-094, FR-095).
+
+Task assignment to an agent: `ReviewComment.assigneeGrantId UUID?` beside `assigneeId`; exactly one of the two for an
+agent-assigned task. A task closes when every suggestion with `answersThreadId = task.id` is accepted (FR-096).
+
+---
+
+## Pending actions
+
+### PendingAction
+
+| Field | Type | Rules |
+|---|---|---|
+| id | UUID | |
+| projectId, grantId | UUID | |
+| requestedById | UUID? | FR-094 |
+| kind | enum `DELETE`, `MOVE`, `OVERSIZE_EDIT`, `BINARY_REPLACE`, `PUSH`, `DIRECT_WRITE` | `DIRECT_WRITE` when the instance requires approval |
+| payload | Json | exact request (file ids, versions, edits, target path, staged asset) |
+| effects | Json | human-readable list of what it removes or sends (FR-059) |
+| state | enum `PENDING`, `APPROVED`, `APPLIED`, `REJECTED`, `EXPIRED`, `CANCELLED`, `FAILED` | |
+| decidedById, decidedAt, failureReason | | |
+| expiresAt | DateTime | +24 h (FR-060) |
+
+`CANCELLED` when the project goes disabled (FR-023). On approve: re-authorize, re-check preconditions, then `APPLIED` or
+`FAILED` with the reason.
+
+### StagedAsset
+
+A binary uploaded by an agent for a suggestion or pending action, not yet in the tree: `(id, projectId, grantId,
+mimeType, sizeBytes, sha256, storageKey, expiresAt)`. Stored under `<storageRoot>/<projectId>/.agent-staging/`, removed
+when its suggestion or action closes or after 24 h.
+
+### Asset (existing)
+
+Gains `sha256 String?`, filled on upload and back-filled lazily on first agent read (research D15).
+
+---
+
+## Activity, presence, attribution
+
+### AgentEditSession / AgentRegionClaim
+
+| Model | Fields |
+|---|---|
+| AgentEditSession | id, grantId, projectId, fileNodeIds[], lastSeen Json (fileNodeId → version), activity enum (`READING`, `EDITING`, `PROPOSING`, `WAITING_APPROVAL`), expiresAt, closedAt? |
+| AgentRegionClaim | id, sessionId, fileNodeId, kind (`LINES`, `SECTION`), from/to or sectionId, atVersion, expiresAt |
+
+Expiry = last request + 5 min (FR-064). A claim conflicts with another grant's live claim on the same file when their
+carried-over ranges overlap.
+
+### AgentChangeMarker
+
+`(id, documentId, anchorRelPos Bytes, grantId, agentName, userId, appliedAt)`; swept after 30 days (research D12).
+
+### AgentUsageDay
+
+`(grantId, day, edits, suggestions, uploads, bytesRead)`, unique `(grantId, day)`; day in UTC.
+
+### IdempotencyRecord
+
+`(grantId, method, route, key, bodyHash, state IN_PROGRESS|DONE, status, responseHeaders Json, responseBody Bytes,
+createdAt)` unique on `(grantId, method, route, key)`; swept after 24 h (research D8).
+
+### Notification
+
+`(id, userId, kind, projectId?, subjectType, subjectId, text ≤ 300, createdAt, readAt?)`. Kinds: `AGENT_PAUSED_QUOTA`,
+`AGENT_DISCONNECTED_BY_OWNER`, `AGENT_REVOKED`, `AGENT_IDLE_REVOKED`, `PROPOSAL_WAITING`, `PENDING_ACTION_WAITING`,
+`PROJECT_AGENT_POLICY_CHANGED`, `MENTIONED`, `AGENT_FALLBACK_NO_GIT` (FR-087). `text` is built server-side from
+templates; agent-supplied strings inside it are plain text.
+
+### AuditLog (existing)
+
+No schema change: `metadata` gains `{ via: 'agent', grantId, clientId, agentName, requestedById? }` for agent actions.
+New action constants in `packages/domain/src/audit-actions.ts` (`AUDIT_AGENT_*`). A `(metadata->>'grantId')` index is
+added through Prisma's `@@index` on a generated column only if the "everything one agent did in a day" view (SC-008)
+measures slow; the existing `(timestamp, userId, action)` index is the first try.
+
+---
+
+## Live (non-persisted) state
+
+| State | Owner | Notes |
+|---|---|---|
+| Revision journal | collab memory | per `yjsStateId`, 60 min / 5,000 revisions; version `"<epoch>.<seq>"` (research D6) |
+| Agent awareness entries | collab memory | one synthetic awareness client per live edit session (research D11) |
+| Agent stream registry | API memory | open SSE responses indexed by grant, user, project, client (research D14) |

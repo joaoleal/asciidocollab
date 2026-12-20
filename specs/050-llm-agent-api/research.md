@@ -1,0 +1,320 @@
+# Phase 0 Research: Safe API for LLM Agents
+
+**Feature**: `050-llm-agent-api` | **Date**: 2026-12-20 | [spec.md](./spec.md) | [plan.md](./plan.md)
+
+The decisions below resolve every technical unknown found while drafting the plan. Each entry has a
+**Decision**, a **Rationale** and the **Alternatives considered**. Facts about today's code are cited by path, so a
+reader can check them.
+
+---
+
+## What exists today (the ground the design stands on)
+
+| Area | Fact | Where |
+|---|---|---|
+| Browser auth | `@fastify/session` cookie `sessionId`, Postgres store, `SameSite=Strict`; `requireAuth` reads only `request.session.userId` | `apps/api/src/plugins/auth.ts`, `require-auth.ts` |
+| CSRF | global Origin check on POST/PATCH/PUT/DELETE; a request without `Origin` passes as a non-browser client | `apps/api/src/plugins/origin-check.ts` |
+| Rate limiting | `@fastify/rate-limit` with `global: false`; per-route `rateLimitMax`/`rateLimitWindow` from convict fragments | `apps/api/src/plugins/rate-limit.ts`, `apps/api/src/config/schema-*.ts` |
+| Errors | routes map `Result` errors themselves to `{ error: { code, message } }`; no Problem Details | `apps/api/src/plugins/error-handler.ts`, `apps/api/src/lib/git-error-response.ts` |
+| Audit | `AuditLog` (user, project, action, resource, metadata); `recordAuthorizationDenial` writes `authz.denied` | `packages/domain/src/use-cases/audit-recording.ts` |
+| Session revocation hooks | password change, password reset and admin user removal call `sessionRepo.deleteByUserId` | `packages/domain/src/use-cases/auth/{change-password,reset-password,remove-user}.ts` |
+| Crypto | `SessionEncryption` (AES-256-GCM); `CryptoTokenGenerator` (random hex, sha256 hash); outbound PKCE helpers | `packages/infrastructure/src/services/`, `apps/api/src/lib/git-oauth.ts` |
+| No JWT/OAuth server library | none in any workspace `package.json` | — |
+| Instance settings | `SystemSetting` key/value with `get`/`set` port; `GET`/`PATCH /admin/settings` | `packages/domain/src/ports/admin/system-setting.repository.ts` |
+| Roles | `Role` VIEWER/EDITOR/OWNER on `ProjectMember`; checks in use cases | `packages/domain/src/value-objects/identity/role.ts` |
+| Live events | one SSE route `GET /projects/:projectId/events` on an in-process `fileTreeEventBus`; review changes are signals clients refetch on | `apps/api/src/routes/projects/events.ts`, `apps/api/src/plugins/file-tree-event-bus.ts` |
+| Review | one `ReviewComment` table (kinds COMMENT, TASK; self-referential threads; anchor = Yjs relative position pair + quote + line hint + section); assignee on tasks; plain-text bodies | `packages/db/prisma/schema.prisma`, `packages/domain/src/entities/review-comment.ts`, `apps/web/src/components/review/` |
+| Mentions, notifications | none exist | — |
+| Collab internal API | `apply-edits`, `apply-structured-replacement` (expected-text check by match ordinal), `apply-full-content` (carry-over from `base`), `read-content`, `flush-writebacks`; shared secret and optional mTLS | `apps/collab/src/internal-edit-server.ts`, `apps/collab/src/apply-edits.ts`, `apps/collab/src/carry-over.ts` |
+| Collab identity | only a browser session cookie forwarded to the API; no service principal; the server sets no awareness | `apps/collab/src/extensions/auth-hook.ts` |
+| File identity | `FileNode.id` is stable across renames; `Document.contentId` is the current `ETag` | `apps/api/src/routes/projects/file-content.ts` |
+| **Versions** | **`contentId` changes only on the REST PUT save; collab writebacks keep it, so today's `ETag` is not a content version** | `packages/domain/src/use-cases/content/save-document-content.ts` |
+| History | one Yjs blob per document, overwritten; no snapshots; undo only in the browser's `Y.UndoManager` | `packages/infrastructure/src/persistence/storage/filesystem-yjs-state-store.ts` |
+| Uploads | `UploadAssetUseCase`; editor/owner; MIME allowlist includes SVG; **the MIME check trusts the client-declared type, no content sniffing**; instance size limit | `packages/domain/src/use-cases/content/upload-asset.ts` |
+| Download headers | `nosniff` and CSP only at the edge (`docker/Caddyfile`), not in the API | `docker/Caddyfile` |
+| Git presence and lock | `GitRepository.findByProjectId` non-null means connected; `writeProjectFiles` refuses content writes during IMPORT/PULL/BRANCH_SWITCH/DISCARD/UNDO_PULL | `apps/api/src/lib/git-write-lock.ts` |
+| Project settings UI | section registry with `ownerOnly` sections | `apps/web/src/components/settings/sections.ts` |
+| Guided Tour | `apps/api/data/demo-project/` chapters 01–06; manifest with fixed UUIDs; reseeded when its content hash changes | `apps/api/src/bootstrap/demo-project/manifest.ts` |
+
+---
+
+## D1. Where the authorization server lives: inside `apps/api`
+
+- **Decision**: `apps/api` hosts the OAuth 2.1 authorization server (`/oauth/*`, `/.well-known/*`) and the agent
+  resource server (`/agent/v1/*`). The grant logic (create, narrow, revoke, rotate, effective permission) is domain use
+  cases behind new ports in `packages/domain/src/ports/agent/`; Prisma adapters in `packages/infrastructure`.
+- **Rationale**: Consent needs the browser session, the project membership and the policy, which all live in the API.
+  Grants are revoked by the same use cases that already revoke sessions (password change, reset, user removal). One
+  process keeps "revocation takes effect on the next request" trivially true.
+- **Alternatives considered**: An external identity provider (Keycloak, ORY Hydra): a second stateful service for
+  self-hosters, and consent still needs AsciiDoCollab's project data, so it would call back anyway. A full OAuth
+  library (`oidc-provider`): built around OpenID Connect and a JWT/session model of its own, hard to make it store only
+  hashes and to bind grants to projects and paths; the needed subset (code + PKCE, device grant, refresh rotation,
+  DPoP, revocation, introspection, metadata) is small and testable.
+
+## D2. Token format: opaque, hashed, DPoP-bound
+
+- **Decision**: Access and refresh tokens are 256-bit random opaque strings. Only their sha256 is stored, together with
+  the grant, the DPoP key thumbprint (`jkt`, RFC 7638), the audience (resource indicator) and the expiry. Access tokens
+  live 10 minutes; refresh tokens rotate on every use and belong to a family; reuse of a spent refresh token revokes the
+  grant (FR-005). Every agent request carries `Authorization: DPoP <token>` and a `DPoP` proof JWT; the server checks
+  the proof's signature against its embedded JWK, `htm`, `htu`, `iat` (±60 s), `ath`, a server-issued nonce, the `jti`
+  replay cache, and that the key's thumbprint equals the token's `jkt`.
+- **Library**: `jose` (MIT, zero dependencies, maintained) for JWS verification and JWK thumbprints, only in
+  `packages/infrastructure` behind a `DpopProofVerifier` port. Allowed algorithms: `ES256`, `EdDSA`; `none` and
+  symmetric algorithms are refused.
+- **Rationale**: Opaque tokens make revocation immediate (a lookup per request, which FR-010 and FR-013 need anyway)
+  and introspection natural; hashing satisfies FR-009. DPoP satisfies FR-006 without client certificates.
+- **Alternatives considered**: JWT access tokens: self-contained claims tempt skipping the per-request lookup that
+  live permission requires, and revocation needs a deny list. mTLS-bound tokens (RFC 8705): needs client certificates
+  through the edge; hostile to MCP clients. Writing JWS verification by hand: Constitution IV (reuse before rebuild).
+
+## D3. DPoP nonces and replay cache: Postgres, short-lived rows
+
+- **Decision**: Server nonces are HMAC-derived from a time slot (rotating every 5 minutes, current and previous slot
+  accepted), so issuing them needs no storage. Seen `jti` values are stored in `DpopProofReplay(jti, jkt, expiresAt)`
+  with a unique key and a periodic sweep; an insert conflict means replay.
+- **Rationale**: The API may run as more than one process; an in-memory cache would let a proof replay on a sibling.
+- **Alternatives considered**: In-memory LRU (unsafe with two API replicas); Redis (a new service).
+
+## D4. Agent interface separation from browser routes
+
+- **Decision**: The agent routes live in one encapsulated Fastify scope `/agent/v1` registered outside the
+  `protectedRoutes` scope, with its own `preHandler` (`requireAgentToken`) that (1) refuses any request carrying the
+  `sessionId` cookie with 401 `agent_credentials_required`, (2) verifies DPoP and the token, (3) loads the grant and
+  builds an `AgentPrincipal`. Browser routes keep `requireAuth`, which reads only the session, so an `Authorization`
+  header there is ignored and the request is refused for lack of a session; a test pins this. The token audience is
+  checked: an `/agent/v1` token is refused by `/mcp` and the reverse (FR-007).
+- **Origin check**: agent requests send no `Origin`, so the global check lets them through. The agent scope refuses
+  any request that carries an `Origin` header: agents are not browsers, and this stops any web page, the app's own
+  included, from driving the agent interface from script.
+- **CORS**: none for `/agent/v1` and `/oauth/token`; browser-based agents are out of scope.
+
+## D5. Effective permission: one domain service, evaluated twice
+
+- **Decision**: `AgentAuthorizer.evaluate(principal, projectId, capability, path?)` in the domain returns either an
+  allowed decision or a typed refusal (`role`, `scope`, `project_policy`, `project_switch`, `client_not_allowed`,
+  `instance_setting`, `grant_state`, `not_in_grant`). It reads the user's current `ProjectMember` row, the grant, the
+  project agent policy, and the instance setting each time. Every agent use case calls it at the start and **again
+  immediately before handing a write to collab or to storage**. `not_in_grant` and a missing resource map to the same
+  404 (FR-020). Each refusal is audited with `recordAuthorizationDenial` (`reason` = the refusal code).
+- **Capabilities, not scopes, inside the domain**: scopes map to capabilities (`read`, `review.write`, `edit`,
+  `create`, `delete_move`, `git.read`, `git.commit`, `git.push_request`), each with the minimum role of FR-015.
+  The policy switches and the instance setting turn a capability off or into "needs approval".
+- **Residual window**: between the second check and the Yjs transaction there is one internal HTTP call (bounded by
+  its 5 s timeout). A downgrade that commits inside that window lands after the write. Recorded as a known limit; SC-002
+  is tested with the downgrade committed before the second check.
+- **Alternatives considered**: Checking inside collab (collab would need the membership, grant and policy tables and
+  the instance setting: a second authorization engine). Row locks on `ProjectMember` (raw SQL outside Prisma's model,
+  Architecture constitution forbids without a recorded exemption, and it would block owners' membership changes behind
+  agent traffic).
+
+## D6. Content versions: a per-document revision journal in collab
+
+- **Decision**: Collab keeps, per document, a **revision journal**: a monotonically increasing sequence number and, for
+  each revision, the text changes (as `TextEdit` lists in the coordinates of the previous revision), the author
+  (`user` or `agent` with grant and user), and the time. Updates are coalesced: a revision closes on any read through
+  the internal API, on an agent edit, or 1 s after its first change. The journal lives **in collab memory**, keyed by
+  `yjsStateId`, independent of the room's lifetime, pruned to the last 60 minutes (and at most 5,000 revisions per
+  document). The version is the strong validator `"<collabEpoch>.<seq>"`, where `collabEpoch` is a random id chosen at
+  collab start. A version from another epoch, or older than the journal, is "too old": change reports say "re-read",
+  conditional reads answer 200 with the content, and edits answer 412 with the current version.
+- **Where it is exposed**: new internal endpoints `read-versioned`, `changes-since`, `apply-anchored-edits` (see
+  [contracts/internal-collab.md](./contracts/internal-collab.md)). The browser routes keep their `contentId` ETag
+  unchanged.
+- **Rationale**: Every content change goes through Yjs in collab (rooms load dormant documents on demand), so collab is
+  the only place that sees all changes with their authors. The spec's assumption (FR-054) asks for at least 60 minutes
+  and explicitly permits "too old, re-read"; losing the journal on a collab restart degrades to that answer, never to
+  a wrong edit. Keeping it in memory avoids a database write per keystroke burst.
+- **Alternatives considered**: Yjs state vector as the version (exact, but carrying an edit over requires the old
+  text, which needs `gc: false` snapshots: unbounded document growth). A Postgres revision table (a write per
+  coalesced revision from every typing session; durable across restarts, which the spec does not need). A content hash
+  (detects change, cannot rebase or report who changed what).
+- **Multiple collab replicas**: today a room lives in one collab process; the journal follows the same placement.
+
+## D7. Direct edits: anchored, expected-text, all-or-nothing in one Yjs transaction
+
+- **Decision**: `apply-anchored-edits` receives `baseVersion`, an ordered list of edits (anchor by line range, by
+  section id, or by n-th occurrence of a text; plus `expected` and `replacement`), `mode` (`atomic` | `partial`), and the
+  attribution. Inside one `connection.transact`: resolve each anchor in the base revision's text, carry the range over
+  every journal revision since `baseVersion` (an anchor whose range was touched by a later revision is a conflict),
+  compare the live text there with `expected`, then apply all (atomic) or the clean ones (partial) right to left.
+  Answer the new version, per-edit outcome and, for conflicts, the current text. The carry-over uses the existing
+  first-party `carry-over.ts` edit algebra (Constitution IV: extend an in-repo asset).
+- **Deletion threshold** (FR-056) and quotas are checked in the API before dispatch, using the resolved sizes the
+  collab `dry-run` flag returns; a dry run applies nothing.
+- **Alternatives considered**: Reusing `apply-structured-replacement` (it skips mismatches silently and is keyed by
+  match ordinal over the whole document: no base version, no atomicity, no conflict report). Reusing
+  `apply-full-content` (a whole-file replace, banned by FR-050).
+
+## D8. Idempotency: Postgres records keyed by grant + method + route + key
+
+- **Decision**: `IdempotencyRecord(grantId, method, route, key, bodyHash, status, responseBody, createdAt)`, unique on the
+  first four (SEC-008). The first request inserts an `in_progress` row; a concurrent duplicate gets 409
+  `idempotency_in_progress`; a later duplicate with the same body hash replays the stored response; a different body
+  gets 422 `idempotency_key_reused`. Rows expire after 24 hours (FR-055). Required on every non-GET agent route except
+  token and revocation.
+
+## D9. Suggestions: a third review item kind, accepted in the editor that shows it
+
+- **Decision (storage)**: `ReviewItemKind` gains `SUGGESTION`. A suggestion is a root `ReviewComment` row whose
+  anchor is the existing anchor (relative position pair + quote); the quote's `exact` is the text it replaces
+  (FR-035). New nullable columns hold the suggestion payload (`suggestionOp`, `suggestionText`, `suggestionAssetId`,
+  `outcome`, `proposalId`, `grantId`, `answersThreadId`, `requestedById`). A `Proposal` table groups them. The entity
+  invariants extend the existing ones (a suggestion has an anchor unless it creates a file; no status/assignee).
+- **Decision (accept)**: Accepting applies the change **in the accepting user's own editor** when the document is open
+  there, so the accept is one step of that user's `Y.UndoManager` (FR-042):
+  1. `POST …/suggestions/accept` with the exact ids and versions shown (FR-040) **reserves** them (state `accepting`,
+     30 s lease, permission checked, audit pending).
+  2. The client resolves each anchor, checks the live text equals `exact`, and applies the matching ones in **one**
+     local Yjs transaction with the editor's tracked origin.
+  3. `POST …/suggestions/commit` reports which applied and which were outdated; the server marks them accepted or
+     outdated, writes the audit, notifies the agent. An expired lease returns the suggestions to open.
+  Undoing the step calls `…/suggestions/reopen` for the ids of that step (the client keeps the id list on the undo
+  stack item's meta).
+  When the document is **not** open in the accepting client (bulk accept from the project review list across files),
+  the server applies through collab's `apply-anchored-edits` with the suggestion's anchor and expected text; there is
+  no editor undo in that case, which the spec allows (undo is per open document).
+- **Rationale**: A change applied by the server arrives in the browser as a remote update, which `Y.UndoManager` does
+  not track; only a local transaction can be undone with one keystroke. The reservation makes a bulk accept act on
+  exactly the listed suggestions and stops two people accepting the same one.
+- **Large suggestions** (FR-038a): rendering only; the stored change stays one replacement. Region splitting
+  (FR-038b) happens at proposal creation: the API diffs `exact` against the new text with the line-level pass of
+  `carry-over.ts` and stores one suggestion per separated hunk.
+- **Alternatives considered**: A separate `Suggestion` table (duplicates anchoring, threads, rail, tray and project
+  list; the spec requires reuse, FR-034). Server-side apply with a custom undo (no history is kept by design, FR-058).
+
+## D10. Pending actions: a table, listed with suggestions
+
+- **Decision**: `PendingAction(kind: DELETE | MOVE | OVERSIZE_EDIT | BINARY_REPLACE | PUSH | DIRECT_WRITE, payload Json,
+  effects Json, grantId, requestedById?, projectId, state, expiresAt)`. Approval re-runs `AgentAuthorizer` for the
+  **agent's** user and checks the approver is that user or a project owner, plus the payload's preconditions (file
+  version, path still free). Push approval additionally requires a fresh password re-entry (session `reauthAt` within
+  5 minutes) and calls the existing git push use case with `force: false`. A sweep expires rows after 24 hours.
+- The review panel lists pending actions next to suggestions through one combined endpoint, so "accept all" and
+  "decline all" over a filter cover both (FR-042a).
+
+## D11. Edit sessions, region claims and agent presence
+
+- **Decision**: `AgentEditSession` and `AgentRegionClaim` rows in Postgres (claims must hold across API replicas).
+  A claim is a line range or section id plus the revision it was taken at; it is carried over the journal like an
+  anchor on every check. Claims expire 5 minutes after the agent's last request (`expiresAt` bumped by the agent auth
+  hook). Another agent's edit inside a live claim is refused in the API before dispatch (FR-065); humans are never
+  checked.
+- **Change reports** (FR-063): the agent hook loads the agent's open sessions after the handler runs and asks collab
+  `changes-since` for each file at the session's last-seen version, excluding the agent's own revisions; the summary
+  goes into an `Agent-Changes` response header (counts) and a `changes` member of JSON bodies; MCP prefixes tool
+  results with it.
+- **Presence**: collab gains `agent-presence` (internal). For each live edit session collab publishes a **synthetic
+  awareness entry** in the document room and in `presence/<projectId>`: a separate `Awareness` instance per session
+  with its own client id, whose updates are applied to the room's awareness; fields
+  `user = { kind: 'agent', agentName, onBehalfOf, color: <agent token> }`, `claimedRanges` (relative position pairs) and
+  `openFileNodeId`. Removing the session (close or expiry) sets the state to null, which clients see as a leave.
+- **Alternatives considered**: Presence through the API's SSE bus only (the editor's participant list and cursors are
+  built from Yjs awareness; a second channel would need a second renderer). Letting agents connect as Yjs clients
+  (needs a service identity in collab's cookie-only auth and gives agents an unbounded write channel).
+
+## D12. Change markers on agent text: anchored records, 30 days
+
+- **Decision**: Each applied agent edit (direct, or an accepted suggestion) stores an `AgentChangeMarker(documentId,
+  anchorRelPos, grantId, agentName, userId, appliedAt)`, using the review anchor packing. The editor shows a marker on
+  the range while it still resolves; hover names agent, user and time (FR-080). Rows older than 30 days are swept.
+  They are attribution, not history: no old text is stored (FR-058).
+
+## D13. Notifications and mentions
+
+- **Decision**: New `Notification(userId, kind, projectId?, subjectRef, text, createdAt, readAt)` with a header
+  notification centre (unread count, list, mark read) fed by the existing per-project SSE plus a per-user poll on focus
+  (the user may have no project open). Mentions are stored structurally: a comment body keeps plain text, and a
+  `ReviewMention(commentId, targetUserId?, targetGrantId?)` row per mention; the composer inserts `@Name` tokens from the
+  picker and sends the targets alongside the body. `AgentRequest(commentId, grantId, requestedById, delivered, reason)`
+  records whether the agent was asked (FR-094).
+- **Rationale**: Parsing names back out of free text would let a display name collide with an agent's label.
+
+## D14. Live events for agents
+
+- **Decision**: `GET /agent/v1/projects/{projectId}/events` (SSE), fed by the same `fileTreeEventBus` plus new event
+  types, filtered by the grant's path patterns and by `AgentAuthorizer` at subscribe time. The stream registers in an
+  `AgentStreamRegistry` indexed by grant, user and project; every revocation trigger of FR-010a calls
+  `registry.close(selector, reason)`, which writes `event: access-revoked` and ends the response. Streams are capped
+  per grant (default 4) and announce `retry:`.
+- **Multiple API replicas**: the bus is in-process today (an existing limitation); revocation is additionally caught by
+  re-checking the grant state every 30 s on each stream.
+
+## D15. Binary files: one upload path, now checked against content
+
+- **Decision**: Agent uploads call `UploadAssetUseCase` unchanged in authority (a new `AgentUploadAsset` use case only
+  adds the agent authorizer and quota, then delegates). Because FR-099 requires the media type to be checked against the
+  content and today's use case trusts the declared type, the use case gains a `MediaTypeSniffer` port (infrastructure
+  adapter: magic-byte signatures for every allowlisted type; SVG must parse as XML with an `<svg>` root and contain no
+  `<script>`, event-handler attributes, or external references, else it is refused). This also hardens people's
+  uploads, which go through the same use case (Principle IX: one path).
+- **Downloads**: the agent route sets `Content-Type` from the stored type, `X-Content-Type-Options: nosniff`,
+  `Content-Disposition: attachment` for SVG and HTML, and `Cache-Control: no-store`. Text documents come back as
+  `text/plain; charset=utf-8` (or `text/asciidoc`) with the version `ETag`.
+- **Binary versions**: assets have no version today. `Asset` gains `sha256`, computed on upload; the binary `ETag` is
+  `"sha256:<hex>"`. Replacing a binary requires `If-Match` with it (FR-100).
+- **Library**: `file-type` (MIT) for magic bytes is considered; a hand-written table of the 11 allowlisted signatures
+  is smaller and has no ESM-only friction in the domain-facing adapter. Decision: hand-written table in
+  `packages/infrastructure`, tested against fixture files; revisit if the allowlist grows.
+
+## D16. MCP: a separate thin delivery app
+
+- **Decision**: New app `apps/mcp` using the official TypeScript MCP SDK (`@modelcontextprotocol/sdk`) over the
+  Streamable HTTP transport, mounted at `/mcp` by the edge. It is a protected resource (RFC 9728 metadata pointing at
+  the API's authorization server). On each session it exchanges the MCP access token for an `/agent/v1` token through
+  RFC 8693 token exchange at `/oauth/token` (same grant, same user, audience narrowed), and calls the agent API over
+  HTTP with its own DPoP key. Tools map one-to-one to agent routes and carry `readOnlyHint`, `destructiveHint`,
+  `idempotentHint`; binary files are resources (`blob`, base64, with `mimeType`) and an `upload_file` tool within the
+  same limit.
+- **Rationale**: As a plain client of the agent API it cannot grant more than the API (FR-077) by construction, and its
+  audit records are the API's. A separate process keeps the SDK's dependencies out of the API.
+- **Alternatives considered**: MCP inside `apps/api` (shares the process but needs its own principal model; easy to
+  bypass the agent scope by calling use cases directly).
+- **Architecture model**: a new app means updating `docs/architecture` (container, deployment, CI job) in the same
+  change, plus `docker/docker-compose.*.yml` and a Caddy route.
+
+## D17. Problem Details on the agent scope only
+
+- **Decision**: The `/agent/v1` and `/oauth` scopes install their own error handler emitting RFC 9457
+  `application/problem+json` (`type` URIs under `https://asciidocollab.dev/problems/<code>`, `title`, `status`, `detail`,
+  plus `refusal` for authorization reasons and `conflicts` for edit conflicts). OAuth endpoints use RFC 6749 error JSON
+  as the standard requires. Browser routes keep today's shape.
+
+## D18. Rate limits and quotas
+
+- **Decision**: A new config fragment `apps/api/src/config/schema-agent.ts` with one `rateLimitMax`/`rateLimitWindow`
+  pair per OAuth endpoint (SEC-007) and per agent route family (read, search, write, upload, events), keyed by grant
+  id (never by IP, so the user's browser buckets are untouched, FR-069). Daily quotas use `AgentUsageDay(grantId, day,
+  edits, suggestions, uploads)` incremented in the same transaction as the action's audit. `RateLimit-Policy` and
+  `RateLimit` headers are added by a hook from the limiter's state.
+
+## D19. Revision of the security constitution
+
+- **Decision**: Draft an amendment (security constitution 1.3.0 → 1.4.0) adding a section "Delegated Agent
+  Credentials" beside "Session-based authentication": OAuth 2.1 with PKCE and the device grant only; DPoP-bound opaque
+  tokens stored hashed; 10-minute access tokens; rotating refresh tokens with reuse detection; agent credentials
+  accepted only on the agent interface and never on browser routes; effective permission recomputed per request; no
+  long-lived personal tokens. The draft text is in [plan.md](./plan.md) › Constitution Check; ratification follows the
+  constitution's amendment procedure and is a task before any token is issued.
+
+## D20. Instance setting and defaults
+
+- **Decision**: `SystemSetting` keys `agents.mode` (`off` | `approval_required` | `on`, default `off` on upgrade and on
+  new installs), `agents.clientSelfRegistration` (`false`), and `agents.defaults` (JSON: limits, quotas, max grant
+  lifetime 90 d, idle revoke 30 d, deletion threshold 20 % / 2,000 chars). Configuration file values seed the defaults;
+  the admin page overrides them, as `maxUploadSizeBytes` already works.
+- **Rationale**: an instance upgrade must not suddenly expose agents; the project default (disabled) is a second lock.
+
+## D21. Guided Tour chapter
+
+- **Decision**: New `apps/api/data/demo-project/chapters/07-ai-agents.adoc` with a `DEMO_FILES` entry (fixed UUID v4
+  values), `include::` after the Git chapter in `index.adoc`; edits to `01-welcome` (what you will learn),
+  roles section, and `04-collaborating` (suggestions). The content hash changes, so existing installs reseed (FR-091).
+  The demo project's policy stays disabled; the chapter says controls are visible but disabled in the read-only tour.
+
+## D22. Performance targets (deferred in the spec, set here)
+
+- Agent read of a 1 MiB file: p95 under 300 ms on the dev stack; anchored edit batch of 100 changes: p95 under 500 ms;
+  presence visible within 5 s (SC-012). Measured by an opt-in performance tool, not asserted in unit tests
+  (Constitution II).
