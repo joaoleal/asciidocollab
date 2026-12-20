@@ -12,9 +12,3 @@ video::{media}/collaboration.mp4[poster={media}/collaboration.jpg,width=1280,hei
 * Organise a project into folders and files; the file tree updates for everyone.
 * Invite people by email and give each a role: Viewer, Editor or Owner.
 * Let an administrator manage accounts, open or close registration, and read the audit log.
-
-.Limits today
-****
-* Until 1.0, keep your documents in a Git repository so you always have a copy outside AsciiDoCollab.
-* Sign-in is by email and password. Single sign-on and two-factor authentication are not built yet.
-****

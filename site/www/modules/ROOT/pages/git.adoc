@@ -16,6 +16,5 @@ video::{media}/git.mp4[poster={media}/git.jpg,width=1280,height=800]
 
 .Limits today
 ****
-* Pull requests are opened on the provider's website; creating one from AsciiDoCollab is planned.
 * Repositories up to 500 MB can be imported by default. An administrator can change the limit.
 ****
