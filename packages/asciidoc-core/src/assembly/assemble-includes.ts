@@ -166,6 +166,86 @@ const ATTR_ENTRY_RE =
 // The document title line (`= Title`, or the Markdown-style `# Title`) that opens a header.
 const DOCUMENT_TITLE_RE = /^[=#][ \t]+\S/;
 
+// A block-attribute or block-anchor line (`[[top]]`, `[.role]`), which the header parser skips above
+// the title.
+const BLOCK_ATTRIBUTE_LINE_RE = /^\[[^\n]*\][ \t]*$/;
+
+/** True for a root line Asciidoctor consumes without ending the header: a comment or an attribute entry. */
+function isHeaderMetadataLine(line: string): boolean {
+  return line.startsWith('//') || ATTR_ENTRY_RE.test(line);
+}
+
+/** True for a line the preprocessor resolves before the header parser sees it: an include or a conditional. */
+function isPreprocessorLine(line: string): boolean {
+  return INCLUDE_LINE_RE.test(line) || /^[ \t]*(?:if(?:def|ndef|eval)|endif)::/.test(line);
+}
+
+/** True for a line the header parser passes over while it looks for the document title. */
+function isSkippableAboveTitle(line: string): boolean {
+  if (DOCUMENT_TITLE_RE.test(line)) return false;
+  return line.trim() === '' || isHeaderMetadataLine(line) || isPreprocessorLine(line) || BLOCK_ATTRIBUTE_LINE_RE.test(line);
+}
+
+// The phase after a header line that is neither blank, a comment nor an attribute entry: the author line,
+// then the revision line, then the body.
+const HEADER_LINE_AFTER = { author: 'revision', revision: 'after', after: 'body' } as const;
+
+/**
+ * Follows Asciidoctor's document-header parse over the root file, one line at a time.
+ *
+ * Above the title, blank, comment, attribute-entry and block-attribute lines are skipped. After it, attribute
+ * entries and comments are consumed between an author line and a revision line (each simply the next line
+ * that is not blank: Asciidoctor's revision pattern accepts almost any text), and the header ends at a blank
+ * line or at the first other line after them. A hidden include contributes only attribute entries, so an
+ * include or conditional line never moves the walk.
+ */
+class HeaderWalk {
+  private phase: 'pre' | 'author' | 'revision' | 'after' | 'body' = 'pre';
+  /** True while the untitled document still sits in the run of entries it opened with. */
+  private entryRun = false;
+
+  /**
+   * Moves past `lines[index]` and reports whether that line belongs to the header.
+   *
+   * @param lines - Every line of the root file.
+   * @param index - The line being read; called once per line, in order.
+   * @returns `true` when the line is part of the document header.
+   */
+  advance(lines: readonly string[], index: number): boolean {
+    const line = lines[index];
+    if (this.phase === 'body') return false;
+    if (isPreprocessorLine(line)) {
+      return this.phase !== 'pre' || this.entryRun || this.titleFollows(lines, index);
+    }
+    const blank = line.trim() === '';
+    if (this.phase === 'pre') {
+      if (DOCUMENT_TITLE_RE.test(line)) this.phase = 'author';
+      else if (ATTR_ENTRY_RE.test(line)) this.entryRun = true;
+      else if (blank) this.entryRun = false;
+      else if (!line.startsWith('//') && !BLOCK_ATTRIBUTE_LINE_RE.test(line)) this.phase = 'body';
+    } else if (blank) {
+      this.phase = 'body';
+    } else if (!isHeaderMetadataLine(line)) {
+      this.phase = HEADER_LINE_AFTER[this.phase];
+    }
+    return this.phase !== 'body';
+  }
+
+  /** The line where the last forward scan stopped, and whether it was the title; one scan serves its run. */
+  private scanEnd = -1;
+  private scanFoundTitle = false;
+
+  /** True when, past the skippable lines below `index`, the next line is the document title. */
+  private titleFollows(lines: readonly string[], index: number): boolean {
+    if (index < this.scanEnd) return this.scanFoundTitle;
+    let next = index + 1;
+    while (next < lines.length && isSkippableAboveTitle(lines[next])) next += 1;
+    this.scanEnd = next;
+    this.scanFoundTitle = next < lines.length && DOCUMENT_TITLE_RE.test(lines[next]);
+    return this.scanFoundTitle;
+  }
+}
+
 /**
  * Format an ABSOLUTE `:leveloffset:` value entry body. The assembler emits absolute offsets (a bare
  * number, e.g. `2` or `0`) — never a relative `+N`/`-N` — so re-emitting one deterministically sets
@@ -339,13 +419,12 @@ export function assembleIncludes(
     // ancestor suffices to skip it. An empty/unparseable opener (`ifeval::[]`) still balances its
     // `endif`. The directive lines that open/close regions are still emitted verbatim for the renderer.
     const conditionals = new ConditionalRegionStack();
-    // Asciidoctor reads the root's document header (title, author and revision lines, attribute entries)
-    // up to the first blank line, and a passthrough block inside it is not parsed as a block: its
-    // opening `++++` is swallowed by the header, which leaves every later `++++` paired with the wrong
-    // partner and turns each later placeholder into escaped text. A hidden include in the header
+    // A passthrough block inside the root's document header is not parsed as a block: the header takes
+    // its opening `++++` as an author or revision line, which leaves every later `++++` paired with the
+    // wrong partner and turns each later placeholder into escaped text. A hidden include in the header
     // therefore contributes only its attribute entries. Only the root can have a header.
-    let inHeader = depth === 0 && overrideContent === undefined;
-    let headerStarted = false;
+    const header = depth === 0 && overrideContent === undefined ? new HeaderWalk() : null;
+    let inHeader = false;
 
     // The hide-mode placeholder for one include, attributed to its directive line; nothing in the header.
     const placeholder = (target: string, directiveLine: number): string[] => {
@@ -490,15 +569,7 @@ export function assembleIncludes(
     const lines = content.split('\n');
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
       const line = lines[lineIndex];
-      if (inHeader) {
-        if (line.trim() === '') {
-          if (headerStarted) inHeader = false;
-        } else if (!headerStarted) {
-          headerStarted = true;
-          // A document that opens with neither a title nor an attribute entry has no header.
-          if (!DOCUMENT_TITLE_RE.test(line) && !ATTR_ENTRY_RE.test(line) && !line.startsWith('//')) inHeader = false;
-        }
-      }
+      inHeader = header !== null && header.advance(lines, lineIndex);
       // A region opener (`ifeval::[expr]`, or empty-bracket `ifdef`/`ifndef`) or closer (`endif::[]`)
       // moves the shared region stack; in emit:true mode the directive line is emitted verbatim so
       // the renderer sees the conditional. In emit:false (hidden-subtree attribute scan) the directive

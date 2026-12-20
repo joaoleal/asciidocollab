@@ -251,6 +251,50 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.unresolved).toHaveLength(2);
   });
 
+  it('keeps an include out of the placeholders when entries, a blank line and an anchor precede the title', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':icons: font\n\n[[top]]\n= Guide\ninclude::secret.adoc[]\n\ninclude::ch1.adoc[]',
+      'secret.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder secret.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('keeps an include above a title that a blank line separates from it out of the placeholders', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':icons: font\n\ninclude::attrs.adoc[]\n\n= Guide\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('places a placeholder for an include after the line that follows the author and revision lines', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\nAna Rita\nv1.0\nIntro paragraph.\ninclude::hidden.adoc[]',
+      'hidden.adoc': 'Hidden.',
+    }), hide);
+    expect(result.content).toContain('[placeholder hidden.adoc]');
+  });
+
+  it('places a placeholder for an include after a body line that ends an untitled entry run', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\nSome prose.\ninclude::ch1.adoc[]',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('places a placeholder for an include after an untitled entry run and a blank line', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\n\ninclude::ch1.adoc[]',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
   it('places a placeholder for an include that opens a document without a header', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'Some prose.\ninclude::ch1.adoc[]',
