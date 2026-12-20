@@ -867,3 +867,16 @@ describe('extractProseSegments — a callout number in prose', () => {
     expect(segmentTexts('Numbered markers, such as <1>, point to notes.\n')).toEqual(['Numbered markers, such as Code, point to notes.']);
   });
 });
+
+describe('extractProseSegments — markup that does not change the rendered words leaves the segment alone', () => {
+  // A dismissed issue is keyed by its words and their neighbours in the segment text, so the segment must
+  // be the words Asciidoctor renders: formatting a neighbour or adding a footnote keeps the dismissal.
+  test.each([
+    ['bold on a neighbouring word', 'Hello wrold here.\n', '*Hello* wrold here.\n'],
+    ['a footnote after the sentence', 'Hello wrold here.\n', 'Hello wrold here.footnote:[x]\n'],
+    ['bold inside a table cell', '|===\n| Hello wrold | b\n|===\n', '|===\n| *Hello* wrold | b\n|===\n'],
+    ['an escaped mark', 'Hello wrold *here.\n', 'Hello wrold \\*here.\n'],
+  ])('%s', (_label, plain, marked) => {
+    expect(segmentTexts(marked)).toEqual(segmentTexts(plain));
+  });
+});
