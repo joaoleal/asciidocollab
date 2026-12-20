@@ -33,6 +33,14 @@ describe('symbolAtCursor', () => {
     });
   });
 
+  test.each([
+    ['a bibliography anchor with a label', '* [[[okafor2021,1]]] C. Okafor.', 'okafor2021'],
+    ['a bibliography anchor', '* [[[haldane2019]]] R. Haldane.', 'haldane2019'],
+    ['an anchor with reference text', '[[install,Installing]]', 'install'],
+  ])('detects %s as the anchor kind', (_label, content, name) => {
+    expect(symbolAtCursor(viewAt(content, content.indexOf(name) + 2))).toEqual({ kind: 'anchor', name });
+  });
+
   test('detects an attribute definition :name: as the attribute kind', () => {
     const content = ':product: AsciiDoc';
     expect(symbolAtCursor(viewAt(content, 4))).toEqual({ kind: 'attribute', name: 'product' });

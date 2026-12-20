@@ -43,6 +43,16 @@ describe('definitionAtCursor', () => {
     expect(result).toMatchObject({ kind: 'anchor', name: 'install-guide' });
   });
 
+  test('detects a bibliography anchor definition, the whole entry as its range', () => {
+    const result = definitionAtCursor(stateWithCaret('* [[[okafor|2021,1]]] C. Okafor.\n'));
+    expect(result).toEqual({ kind: 'anchor', name: 'okafor2021', range: { from: 2, to: 20 } });
+  });
+
+  test('detects an anchor with reference text', () => {
+    const result = definitionAtCursor(stateWithCaret('[[inst|all,Installing]]\n'));
+    expect(result).toMatchObject({ kind: 'anchor', name: 'install' });
+  });
+
   test('detects an anchor:id[] macro definition', () => {
     const result = definitionAtCursor(stateWithCaret('anchor:install-|guide[]\n'));
     expect(result).toMatchObject({ kind: 'anchor', name: 'install-guide' });

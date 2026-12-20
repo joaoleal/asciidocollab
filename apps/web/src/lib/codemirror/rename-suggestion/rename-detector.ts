@@ -1,7 +1,8 @@
 import type { EditorState, Text } from '@codemirror/state';
 import { extractSymbols, type ProjectSymbol } from '@asciidocollab/asciidoc-core';
 import { inheritedAttributesSeed } from '@/lib/codemirror/inherited-attributes-field';
-import { ATTR_DEF_RE, ANCHOR_RE, covering } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
+import { ANCHOR_RE, anchorId } from '@asciidocollab/asciidoc-core';
+import { ATTR_DEF_RE, covering } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
 import { INLINE_SET_RE } from '@/lib/codemirror/asciidoc-attribute-fold';
 import type { DocumentRange, SymbolKind } from './types';
 
@@ -24,10 +25,10 @@ export interface DefinitionMatch {
   range: DocumentRange;
 }
 
-// `ATTR_DEF_RE`, `ANCHOR_RE`, and `covering` are the shared cursor-token primitives from
+// `ATTR_DEF_RE` and `covering` are the shared cursor-token primitives from
 // `asciidoc-symbol-at-cursor` (the refactor dialog's detector); `INLINE_SET_RE` is the single
 // `{set:}` grammar from `asciidoc-attribute-fold`. Reused here so the token boundaries stay in lock
-// step across every symbol detector.
+// step across every symbol detector; `ANCHOR_RE` comes from the extraction engine itself.
 // The `{set:` prefix length, used to locate the name span within an inline-set token.
 const SET_PREFIX_LENGTH = 5;
 // A cheap gate: a section-heading line (levels 1–6; the level-0 document title is excluded). The
@@ -95,7 +96,7 @@ export function definitionAtCursor(state: EditorState): DefinitionMatch | null {
 
   const anchor = covering(text, pos, ANCHOR_RE);
   if (anchor) {
-    const name = anchor[1] ?? anchor[2] ?? anchor[3];
+    const name = anchorId(anchor);
     if (name) {
       const start = anchor.index ?? 0;
       return {

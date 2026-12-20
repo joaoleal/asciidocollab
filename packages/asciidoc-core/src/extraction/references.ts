@@ -7,7 +7,7 @@
  * `realHeadingOffsets` authority. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
 import type { DocumentOrderEvent, ProjectSymbol, Reference } from '../types';
-import { XREF_RE, INCLUDE_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, ATTR_DEF_RE, INLINE_SET_RE, HEADING_RE, SECTION_ID_ATTR_RE } from './grammar';
+import { XREF_RE, INCLUDE_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, anchorId, ATTR_DEF_RE, INLINE_SET_RE, HEADING_RE, SECTION_ID_ATTR_RE } from './grammar';
 import { verbatimRanges, literalInlineRanges, isInRanges, rangeOf } from './text-ranges';
 import { realHeadingOffsets, headingToId, DEFAULT_ID_PREFIX, DEFAULT_ID_SEPARATOR } from './headings';
 import { documentOrderEvents, applyAttributeEvent, attributeEntryValueRanges } from './document-order';
@@ -111,7 +111,7 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
   const literal = literalInlineRanges(content);
   for (const match of content.matchAll(ANCHOR_RE)) {
     if (skip(match) || isInRanges(match.index ?? 0, literal)) continue;
-    const name = match[1] ?? match[2] ?? match[3] ?? match[4];
+    const name = anchorId(match);
     if (name) symbols.push({ kind: 'anchor', name, fileId, range: rangeOf(match) });
   }
   for (const match of content.matchAll(ATTR_DEF_RE)) {

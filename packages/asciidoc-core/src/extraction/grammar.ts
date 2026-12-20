@@ -17,6 +17,16 @@ export const ATTR_REF_RE = /\{([A-Za-z0-9][\w-]*)\}/g;
 // `anchor:id[]`. The bibliography form comes first so its id is matched from its own opening bracket.
 // The label / reftext excludes `[` as well as `]`, so a scan from one opener never runs past the next.
 export const ANCHOR_RE = /\[\[\[([A-Za-z][\w:.-]*)(?:,[^[\]\n]*)?\]\]\]|\[\[([A-Za-z][\w:.-]*)(?:,[^[\]\n]*)?\]\]|\[#([A-Za-z][\w:.-]*)\]|anchor:([A-Za-z](?:(?!anchor:)[\w:.-])*)\[/g;
+
+/**
+ * The id an `ANCHOR_RE` match declares, whichever of its four forms matched.
+ *
+ * @param match - A match of {@link ANCHOR_RE}.
+ * @returns The anchor id, or `undefined` when no form captured one.
+ */
+export function anchorId(match: RegExpMatchArray): string | undefined {
+  return match[1] ?? match[2] ?? match[3] ?? match[4];
+}
 export const ATTR_DEF_RE = /^:([A-Za-z0-9][\w-]*)(!?):/gm;
 // Attribute definition WITH its value: `:name: value` (an unset `:name!:` does not match). Group 2
 // captures the raw remainder of the line; the caller trims surrounding spaces/tabs. Capturing the

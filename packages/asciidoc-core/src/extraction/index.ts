@@ -15,6 +15,9 @@
 
 export { realHeadingOffsets, headingToId } from './headings';
 export { LEVELOFFSET_ENTRY_RE, VERBATIM_FENCE_RE } from './grammar';
+// The anchor pattern and its id accessor, so the editor's cursor detection recognises exactly the
+// anchors extraction does (a second copy had drifted: it knew no `[[[id,label]]]` or `[[id,reftext]]`).
+export { ANCHOR_RE, anchorId } from './grammar';
 // The verbatim/comment region scanner. Exported because "which characters are a code sample" is the
 // same question for the editor's prose extraction as for reference/attribute extraction, and the
 // grammar cannot answer it: a delimited block's body is modelled as flat raw lines, so a listing
