@@ -1,0 +1,22 @@
+{
+  "name": "@asciidocollab/site-video",
+  "version": "1.0.0",
+  "description": "Edits the website's demo recordings into finished clips with Remotion.",
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "@remotion/cli": "4.0.550",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "remotion": "4.0.550",
+    "@remotion/media": "4.0.550"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.18"
+  },
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "node render.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

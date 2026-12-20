@@ -2,6 +2,7 @@ packages:
   - "packages/*"
   - "apps/*"
   - "site"
+  - "site/video/editor"
 # Think twice before adding an override. It pins the tree down: a later advisory against the pinned
 # version cannot be resolved by `pnpm update`, so the override has to be hand-raised every time, and
 # it is easy to miss. Prefer bumping the parent that declares the vulnerable range.

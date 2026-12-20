@@ -1,0 +1,173 @@
+{
+  "voice": "bm_fable",
+  "lang": "en-gb",
+  "clips": {
+    "hero": {
+      "title": "Hero",
+      "steps": []
+    },
+    "writing": {
+      "title": "Writing",
+      "steps": [
+        {
+          "id": "s1",
+          "onScreen": "A chapter open, with highlighting, the outline of every file, and the preview beside it",
+          "narration": "This guide is split across several files. The outline on the left covers all of them.",
+          "caption": "One outline for every file"
+        },
+        {
+          "id": "s2",
+          "onScreen": "Type `image::`, pick an image from the list, and it appears in the preview",
+          "narration": "Image paths complete as you type, and so do includes. The preview updates as you write.",
+          "caption": "Paths complete as you type"
+        },
+        {
+          "id": "s3",
+          "onScreen": "Add a step to a diagram; the diagram redraws",
+          "narration": "Diagrams are drawn in the preview as you edit them.",
+          "caption": "Diagrams render as you type"
+        },
+        {
+          "id": "s4",
+          "onScreen": "Edit a formula; it re-renders",
+          "narration": "Formulas re-render as you change them.",
+          "caption": "Formulas render too"
+        },
+        {
+          "id": "s5",
+          "onScreen": "Ctrl-click an attribute reference; the file where it is defined opens on that line",
+          "narration": "Control-click an attribute to open the file where it is defined.",
+          "caption": "Jump to a definition"
+        }
+      ]
+    },
+    "collaboration": {
+      "title": "Working together",
+      "steps": [
+        {
+          "id": "s1",
+          "onScreen": "Ana Rita invites Peter as Editor and João as Viewer",
+          "narration": "Ana Rita invites Peter to edit the guide, and João to read it.",
+          "caption": "Invite people and give them a role"
+        },
+        {
+          "id": "s2",
+          "onScreen": "Ana Rita and Peter side by side in the same chapter, each cursor with a name and avatar",
+          "narration": "Ana Rita and Peter work in the same file at the same time. Each sees the other's cursor, with a name on it.",
+          "caption": "Edit together"
+        },
+        {
+          "id": "s3",
+          "onScreen": "Peter adds a file; it appears in Ana Rita's file tree",
+          "narration": "Peter adds a file, and it appears in Ana Rita's file tree.",
+          "caption": "New files appear for everyone"
+        },
+        {
+          "id": "s4",
+          "onScreen": "João reads the preview; the editor doesn't accept typing",
+          "narration": "João can follow along, but can't change anything.",
+          "caption": "Viewers read, but can't edit"
+        }
+      ]
+    },
+    "review": {
+      "title": "Review",
+      "steps": [
+        {
+          "id": "s1",
+          "onScreen": "Wendy selects a sentence and clicks Comment",
+          "narration": "Wendy reviews the guide and comments on a sentence.",
+          "caption": "Comment on a passage"
+        },
+        {
+          "id": "s2",
+          "onScreen": "Wendy's comment appears in the panel on the right, linked to the highlighted passage",
+          "narration": "The comment stays on that passage, even when the text around it changes.",
+          "caption": "Comments stay on their passage"
+        },
+        {
+          "id": "s3",
+          "onScreen": "Ana Rita replies, fixes the sentence, and resolves the thread",
+          "narration": "Ana Rita replies, fixes the sentence, and resolves the thread.",
+          "caption": "Reply and resolve"
+        },
+        {
+          "id": "s4",
+          "onScreen": "Wendy turns another comment into a task, assigned to Peter with a due date",
+          "narration": "Another comment becomes a task for Peter, with a due date.",
+          "caption": "Turn a comment into a task"
+        },
+        {
+          "id": "s5",
+          "onScreen": "The list of open comments and tasks across every file; click one to jump to it",
+          "narration": "Everything still open across the guide is in one list.",
+          "caption": "Every open item in one list"
+        }
+      ]
+    },
+    "pdf": {
+      "title": "PDF",
+      "steps": [
+        {
+          "id": "s1",
+          "onScreen": "Click Export PDF; the PDF opens and scrolls past diagrams and formulas",
+          "narration": "Export the guide to PDF. It's made in your browser, so nothing is sent to a server, and diagrams and formulas look as they do in the preview.",
+          "caption": "Export to PDF in your browser"
+        },
+        {
+          "id": "s2",
+          "onScreen": "Open the PDF preview beside the editor; rename a chapter; the preview follows",
+          "narration": "Keep a PDF preview open while you write. It follows your edits.",
+          "caption": "The preview follows your edits"
+        },
+        {
+          "id": "s3",
+          "onScreen": "In the theme editor, change a colour and a font; the sample updates",
+          "narration": "The theme sets the colours and fonts. Change one and the sample updates.",
+          "caption": "Style it with your own theme"
+        },
+        {
+          "id": "s4",
+          "onScreen": "Turn on numbered paragraphs; the numbers appear in the PDF",
+          "narration": "Extensions add things like numbered paragraphs.",
+          "caption": "Turn on numbered paragraphs"
+        }
+      ]
+    },
+    "git": {
+      "title": "Git",
+      "steps": [
+        {
+          "id": "s1",
+          "onScreen": "From the dashboard, import the guide's repository",
+          "narration": "The guide's source lives in a Git repository. You import it once.",
+          "caption": "Import a repository"
+        },
+        {
+          "id": "s2",
+          "onScreen": "Ana Rita edits a file, then commits and pushes from the toolbar",
+          "narration": "Ana Rita edits a file, then commits and pushes from the toolbar.",
+          "caption": "Commit and push from the toolbar"
+        },
+        {
+          "id": "s3",
+          "onScreen": "The toolbar shows Peter's new commits; Ana Rita pulls",
+          "narration": "Peter pushed changes from another computer. Ana Rita pulls them in.",
+          "caption": "Pull a teammate's changes"
+        },
+        {
+          "id": "s4",
+          "onScreen": "Ana Rita undoes the pull with one click; the files return to how they were",
+          "narration": "If a pull brings in something unexpected, one click undoes it.",
+          "caption": "Undo a pull"
+        },
+        {
+          "id": "s5",
+          "onScreen": "A file's history, then blame showing who wrote each line",
+          "narration": "The history shows who changed each line, and when.",
+          "caption": "History and blame"
+        }
+      ]
+    }
+  }
+}
