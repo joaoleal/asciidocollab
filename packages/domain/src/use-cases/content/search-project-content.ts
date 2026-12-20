@@ -90,6 +90,9 @@ export interface SearchProjectContentInput {
   /**
    * Keeps only the files whose project path (with its leading `/`) it accepts; every file when omitted.
    * Files it refuses are never read, so a narrowed caller cannot learn anything about them.
+   *
+   * @param path - A file's project path, starting with `/`.
+   * @returns Whether the file is searched.
    */
   readonly includePath?: (path: string) => boolean;
 }
