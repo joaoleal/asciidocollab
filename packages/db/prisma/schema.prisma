@@ -90,6 +90,7 @@ enum GitOperationState {
 enum ReviewItemKind {
   COMMENT
   TASK
+  SUGGESTION
 }
 
 enum ReviewItemStatus {
@@ -103,6 +104,161 @@ enum AnchorState {
   LOCATED
   SECTION
   DETACHED
+}
+
+// ─── Delegated agents ────────────────────────────────────────────────────────
+// Closed value sets mirror @asciidocollab/primitives; scopes are stored under their wire spelling.
+
+enum AgentClientState {
+  PENDING
+  APPROVED
+  SUSPENDED
+  REMOVED
+}
+
+enum AgentClientCreatedVia {
+  ADMIN
+  DYNAMIC_REGISTRATION
+}
+
+enum AgentClientGrantType {
+  authorization_code
+  device_code
+  refresh_token
+  token_exchange
+}
+
+enum AgentScope {
+  PROJECTS_READ @map("projects:read")
+  FILES_READ    @map("files:read")
+  REVIEW_READ   @map("review:read")
+  REVIEW_WRITE  @map("review:write")
+  FILES_WRITE   @map("files:write")
+  FILES_CREATE  @map("files:create")
+  FILES_DELETE  @map("files:delete")
+  GIT_READ      @map("git:read")
+  GIT_COMMIT    @map("git:commit")
+}
+
+enum AgentGrantState {
+  ACTIVE
+  PAUSED
+  REVOKED
+}
+
+enum AgentGrantPauseReason {
+  USER
+  QUOTA
+}
+
+enum AgentGrantRevokedReason {
+  USER
+  REVOKE_ALL
+  PASSWORD_CHANGED
+  PASSWORD_RESET
+  ACCOUNT_DELETED
+  REFRESH_REUSE
+  CODE_REUSE
+  KEY_MISMATCH
+  TOKEN_REVOKED
+  NO_PROJECTS
+  IDLE
+  EXPIRED
+  CLIENT_REMOVED
+}
+
+enum AgentGrantProjectRemovedReason {
+  MEMBER_REMOVED
+  OWNER_DISCONNECTED
+  USER_NARROWED
+}
+
+enum AgentTokenKind {
+  ACCESS
+  REFRESH
+}
+
+enum AgentTokenAudience {
+  AGENT_API
+  MCP
+}
+
+enum AgentDeviceAuthorizationState {
+  PENDING
+  APPROVED
+  DENIED
+  EXPIRED
+}
+
+enum ProjectAgentPolicyMode {
+  DISABLED
+  SUGGEST_ONLY
+  ALLOWED
+}
+
+enum ProjectAgentDeleteMove {
+  NEVER
+  WITH_APPROVAL
+  WITHOUT_APPROVAL
+}
+
+enum PendingActionKind {
+  DELETE
+  MOVE
+  OVERSIZE_EDIT
+  BINARY_REPLACE
+  PUSH
+  DIRECT_WRITE
+}
+
+enum PendingActionState {
+  PENDING
+  APPROVED
+  APPLIED
+  REJECTED
+  EXPIRED
+  CANCELLED
+  FAILED
+}
+
+enum SuggestionOperation {
+  REPLACE
+  INSERT
+  DELETE
+  CREATE_FILE
+  ADD_BINARY
+  REPLACE_BINARY
+}
+
+enum SuggestionOutcome {
+  OPEN
+  ACCEPTING
+  OUTDATED
+}
+
+enum AgentActivity {
+  READING
+  EDITING
+  PROPOSING
+  WAITING_APPROVAL
+}
+
+enum NotificationKind {
+  AGENT_PAUSED_QUOTA
+  AGENT_DISCONNECTED_BY_OWNER
+  AGENT_REVOKED
+  AGENT_IDLE_REVOKED
+  PROPOSAL_WAITING
+  PENDING_ACTION_WAITING
+  PROJECT_AGENT_POLICY_CHANGED
+  MENTIONED
+  AGENT_FALLBACK_NO_GIT
+}
+
+enum AgentRequestNotDeliveredReason {
+  NOT_ALLOWED
+  FROM_AGENT
+  GRANT_INACTIVE
 }
 
 model User {
@@ -135,6 +291,19 @@ model User {
   assignedReviewItems     ReviewComment[]          @relation("ReviewAssignee")
   resolvedReviewItems     ReviewComment[]          @relation("ReviewResolver")
   reviewReactions         ReviewReaction[]
+  ownedAgentClients       AgentClient[]            @relation("AgentClientOwner")
+  agentGrants             AgentGrant[]
+  agentAuthorizationCodes AgentAuthorizationCode[]
+  updatedAgentPolicies    ProjectAgentPolicy[]     @relation("ProjectAgentPolicyUpdatedBy")
+  authoredProposals       Proposal[]               @relation("ProposalAuthor")
+  requestedProposals      Proposal[]               @relation("ProposalRequestedBy")
+  requestedSuggestions    ReviewComment[]          @relation("ReviewRequestedBy")
+  reviewMentions          ReviewMention[]
+  agentRequests           AgentRequest[]
+  requestedPendingActions PendingAction[]          @relation("PendingActionRequestedBy")
+  decidedPendingActions   PendingAction[]          @relation("PendingActionDecidedBy")
+  agentChangeMarkers      AgentChangeMarker[]
+  notifications           Notification[]
 }
 
 model Project {
@@ -162,6 +331,13 @@ model Project {
   reviewComments        ReviewComment[]
   renderConfig          ProjectRenderConfig?
   dictionaryTerms       ProjectDictionaryTerm[]
+  agentGrantProjects    AgentGrantProject[]
+  agentPolicy           ProjectAgentPolicy?
+  proposals             Proposal[]
+  pendingActions        PendingAction[]
+  stagedAssets          StagedAsset[]
+  agentEditSessions     AgentEditSession[]
+  notifications         Notification[]
 }
 
 model ProjectMember {
@@ -186,13 +362,14 @@ model FileNode {
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
 
-  project             Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  parent              FileNode?     @relation("FileNodeHierarchy", fields: [parentId], references: [id])
-  children            FileNode[]    @relation("FileNodeHierarchy")
+  project             Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parent              FileNode?       @relation("FileNodeHierarchy", fields: [parentId], references: [id])
+  children            FileNode[]      @relation("FileNodeHierarchy")
   document            Document?
   asset               Asset?
-  mainFileForProjects Project[]     @relation("ProjectMainFile")
+  mainFileForProjects Project[]       @relation("ProjectMainFile")
   ignoredLints        IgnoredLint[]
+  binarySuggestions   ReviewComment[] @relation("ReviewTargetFile")
 
   @@unique([projectId, path])
   @@index([projectId])
@@ -211,6 +388,7 @@ model Document {
   fileNode              FileNode               @relation(fields: [fileNodeId], references: [id], onDelete: Cascade)
   collaborationSessions CollaborationSession[]
   reviewComments        ReviewComment[]
+  agentChangeMarkers    AgentChangeMarker[]
 }
 
 model CollaborationSession {
@@ -232,6 +410,9 @@ model Asset {
   id         String    @id @db.Uuid
   mimeType   String
   sizeBytes  BigInt
+  // Hex sha256 of the stored bytes, written by the writer that computed it; every other writer of the
+  // bytes leaves it empty, and the next read computes and saves it.
+  sha256     String?
   uploadedAt DateTime  @default(now())
   updatedAt  DateTime?
 
@@ -665,42 +846,72 @@ model IgnoredLint {
 }
 
 model ReviewComment {
-  id                String            @id @default(uuid()) @db.Uuid
-  projectId         String            @db.Uuid
-  documentId        String            @db.Uuid
-  parentId          String?           @db.Uuid
-  kind              ReviewItemKind
-  body              String
-  authorId          String?           @db.Uuid
-  status            ReviewItemStatus?
-  assigneeId        String?           @db.Uuid
-  dueDate           DateTime?         @db.Date
-  resolvedAt        DateTime?
-  resolvedById      String?           @db.Uuid
-  anchorRelPos      Bytes?
-  anchorQuotePrefix String?
-  anchorQuoteExact  String?
-  anchorQuoteSuffix String?
-  anchorLineHint    Int?
-  anchorSectionId   String?
-  anchorState       AnchorState       @default(LOCATED)
-  createdAt         DateTime          @default(now())
-  updatedAt         DateTime          @updatedAt
+  id                   String               @id @default(uuid()) @db.Uuid
+  projectId            String               @db.Uuid
+  // Required for comments and tasks (the entity enforces it). A suggestion that creates a file has no
+  // document, and a text suggestion outlives its file's deletion as outdated.
+  documentId           String?              @db.Uuid
+  parentId             String?              @db.Uuid
+  kind                 ReviewItemKind
+  body                 String
+  authorId             String?              @db.Uuid
+  status               ReviewItemStatus?
+  assigneeId           String?              @db.Uuid
+  // The agent a task is assigned to, beside `assigneeId`; an agent-assigned task has exactly one of the two.
+  assigneeGrantId      String?              @db.Uuid
+  dueDate              DateTime?            @db.Date
+  resolvedAt           DateTime?
+  resolvedById         String?              @db.Uuid
+  anchorRelPos         Bytes?
+  anchorQuotePrefix    String?
+  anchorQuoteExact     String?
+  anchorQuoteSuffix    String?
+  anchorLineHint       Int?
+  anchorSectionId      String?
+  anchorState          AnchorState          @default(LOCATED)
+  suggestionOp         SuggestionOperation?
+  suggestionText       String?
+  suggestionAssetId    String?              @db.Uuid
+  suggestionTargetPath String?
+  targetFileNodeId     String?              @db.Uuid
+  baseAssetSha256      String?
+  outcome              SuggestionOutcome?
+  rejectReason         String?
+  proposalId           String?              @db.Uuid
+  grantId              String?              @db.Uuid
+  answersThreadId      String?              @db.Uuid
+  requestedById        String?              @db.Uuid
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
 
-  project   Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  document  Document         @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  parent    ReviewComment?   @relation("ReviewThread", fields: [parentId], references: [id], onDelete: Cascade)
-  replies   ReviewComment[]  @relation("ReviewThread")
-  author    User?            @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: SetNull)
-  assignee  User?            @relation("ReviewAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
-  resolver  User?            @relation("ReviewResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
-  reactions ReviewReaction[]
+  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  document        Document?        @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  parent          ReviewComment?   @relation("ReviewThread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies         ReviewComment[]  @relation("ReviewThread")
+  author          User?            @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  assignee        User?            @relation("ReviewAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  assigneeGrant   AgentGrant?      @relation("ReviewAssigneeGrant", fields: [assigneeGrantId], references: [id], onDelete: SetNull)
+  resolver        User?            @relation("ReviewResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+  suggestionAsset StagedAsset?     @relation(fields: [suggestionAssetId], references: [id], onDelete: SetNull)
+  targetFileNode  FileNode?        @relation("ReviewTargetFile", fields: [targetFileNodeId], references: [id], onDelete: SetNull)
+  proposal        Proposal?        @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+  grant           AgentGrant?      @relation("ReviewOriginGrant", fields: [grantId], references: [id], onDelete: SetNull)
+  answersThread   ReviewComment?   @relation("ReviewAnswers", fields: [answersThreadId], references: [id], onDelete: SetNull)
+  answers         ReviewComment[]  @relation("ReviewAnswers")
+  requestedBy     User?            @relation("ReviewRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+  reactions       ReviewReaction[]
+  mentions        ReviewMention[]
+  agentRequests   AgentRequest[]
 
   @@index([projectId])
   @@index([documentId])
   @@index([parentId])
   @@index([assigneeId, status])
   @@index([documentId, resolvedAt])
+  @@index([proposalId])
+  @@index([grantId, outcome])
+  @@index([answersThreadId])
+  @@index([assigneeGrantId])
   @@map("review_comments")
 }
 
@@ -717,4 +928,394 @@ model ReviewReaction {
   @@unique([reviewCommentId, userId, emoji])
   @@index([reviewCommentId])
   @@map("review_reactions")
+}
+
+// ─── Delegated agents ────────────────────────────────────────────────────────
+// Every token, code and secret is stored as its sha256 only: no table holds a usable credential.
+
+// An agent application the instance allows. Only an administrator moves its state.
+model AgentClient {
+  id           String                 @id @default(uuid()) @db.Uuid
+  clientId     String                 @unique
+  name         String
+  ownerUserId  String?                @db.Uuid
+  redirectUris String[]
+  grantTypes   AgentClientGrantType[]
+  secretHash   String?
+  state        AgentClientState       @default(PENDING)
+  createdVia   AgentClientCreatedVia
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+
+  owner                User?                      @relation("AgentClientOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  grants               AgentGrant[]
+  authorizationCodes   AgentAuthorizationCode[]
+  deviceAuthorizations AgentDeviceAuthorization[]
+
+  @@index([state])
+  @@map("agent_clients")
+}
+
+// One user's delegation to one client.
+model AgentGrant {
+  id                       String                   @id @default(uuid()) @db.Uuid
+  userId                   String                   @db.Uuid
+  agentClientId            String                   @db.Uuid
+  scopes                   AgentScope[]
+  pathPatterns             String[]
+  allowRequestsFromEditors Boolean                  @default(false)
+  expiresAt                DateTime
+  lastUsedAt               DateTime                 @default(now())
+  state                    AgentGrantState          @default(ACTIVE)
+  pauseReason              AgentGrantPauseReason?
+  revokedReason            AgentGrantRevokedReason?
+  // { editsPerDay, openSuggestionsPerProject, suggestionsPerProposal }
+  quotas                   Json
+  createdAt                DateTime                 @default(now())
+  updatedAt                DateTime                 @updatedAt
+
+  user                 User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentClient          AgentClient                @relation(fields: [agentClientId], references: [id], onDelete: Cascade)
+  projects             AgentGrantProject[]
+  tokens               AgentToken[]
+  authorizationCodes   AgentAuthorizationCode[]
+  deviceAuthorizations AgentDeviceAuthorization[]
+  proposals            Proposal[]
+  originatedReviews    ReviewComment[]            @relation("ReviewOriginGrant")
+  assignedTasks        ReviewComment[]            @relation("ReviewAssigneeGrant")
+  mentions             ReviewMention[]
+  requests             AgentRequest[]
+  pendingActions       PendingAction[]
+  stagedAssets         StagedAsset[]
+  editSessions         AgentEditSession[]
+  changeMarkers        AgentChangeMarker[]
+  usageDays            AgentUsageDay[]
+
+  @@index([userId, state])
+  @@index([agentClientId])
+  @@index([state, expiresAt])
+  @@index([state, lastUsedAt])
+  @@map("agent_grants")
+}
+
+// A project a grant reaches. A removed row is kept for the audit trail and never restored.
+model AgentGrantProject {
+  grantId       String                          @db.Uuid
+  projectId     String                          @db.Uuid
+  removedAt     DateTime?
+  removedReason AgentGrantProjectRemovedReason?
+  createdAt     DateTime                        @default(now())
+
+  grant   AgentGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([grantId, projectId])
+  @@index([projectId])
+  @@map("agent_grant_projects")
+}
+
+// A 60-second, single-use authorization code; a second use revokes the grant it produced.
+model AgentAuthorizationCode {
+  id            String             @id @default(uuid()) @db.Uuid
+  codeHash      String             @unique
+  agentClientId String             @db.Uuid
+  userId        String             @db.Uuid
+  // The grant the consent created; revoked when the code is presented a second time.
+  grantId       String?            @db.Uuid
+  // { scopes, projects, paths, expiresAt } as consented.
+  requested     Json
+  redirectUri   String
+  codeChallenge String
+  dpopJkt       String?
+  resource      AgentTokenAudience
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime           @default(now())
+
+  agentClient AgentClient @relation(fields: [agentClientId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grant       AgentGrant? @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("agent_authorization_codes")
+}
+
+// A device-code authorization request (RFC 8628).
+model AgentDeviceAuthorization {
+  id              String                        @id @default(uuid()) @db.Uuid
+  deviceCodeHash  String                        @unique
+  userCodeHash    String                        @unique
+  agentClientId   String                        @db.Uuid
+  // { scopes, projects, paths, expiresAt, resource } as requested.
+  requested       Json
+  state           AgentDeviceAuthorizationState @default(PENDING)
+  approvedGrantId String?                       @db.Uuid
+  expiresAt       DateTime
+  lastPolledAt    DateTime?
+  interval        Int
+  createdAt       DateTime                      @default(now())
+
+  agentClient   AgentClient @relation(fields: [agentClientId], references: [id], onDelete: Cascade)
+  approvedGrant AgentGrant? @relation(fields: [approvedGrantId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("agent_device_authorizations")
+}
+
+// Device-code entry attempts per browser session or per hashed address, with a temporary lockout.
+model DeviceCodeAttempt {
+  id          String    @id @default(uuid()) @db.Uuid
+  // `session:<id>` or `address:<sha256>`.
+  key         String
+  windowStart DateTime
+  count       Int       @default(0)
+  lockedUntil DateTime?
+  expiresAt   DateTime
+
+  @@unique([key, windowStart])
+  @@index([expiresAt])
+  @@map("device_code_attempts")
+}
+
+// An access or refresh token, bound to the DPoP key thumbprint `jkt`.
+model AgentToken {
+  id             String             @id @default(uuid()) @db.Uuid
+  tokenHash      String             @unique
+  grantId        String             @db.Uuid
+  kind           AgentTokenKind
+  audience       AgentTokenAudience
+  jkt            String
+  familyId       String             @db.Uuid
+  expiresAt      DateTime
+  usedAt         DateTime?
+  // For an exchanged agent-interface token: the MCP token it was exchanged for; revoking that one revokes this.
+  subjectTokenId String?            @db.Uuid
+  createdAt      DateTime           @default(now())
+
+  grant           AgentGrant   @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  subjectToken    AgentToken?  @relation("AgentTokenExchange", fields: [subjectTokenId], references: [id], onDelete: Cascade)
+  exchangedTokens AgentToken[] @relation("AgentTokenExchange")
+
+  @@index([grantId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@index([subjectTokenId])
+  @@map("agent_tokens")
+}
+
+// A DPoP proof seen once; any API process refuses it again until it expires.
+model DpopProofReplay {
+  jti       String
+  jkt       String
+  expiresAt DateTime
+
+  @@id([jti, jkt])
+  @@index([expiresAt])
+  @@map("dpop_proof_replays")
+}
+
+// A project's agent policy; a missing row reads as the default (disabled).
+model ProjectAgentPolicy {
+  projectId                String                 @id @db.Uuid
+  mode                     ProjectAgentPolicyMode @default(DISABLED)
+  allowDirectEdits         Boolean                @default(false)
+  allowNewFiles            Boolean                @default(true)
+  allowGitCommits          Boolean                @default(false)
+  allowPushRequests        Boolean                @default(false)
+  deleteMove               ProjectAgentDeleteMove @default(WITH_APPROVAL)
+  deletionThresholdPercent Int                    @default(20)
+  deletionThresholdChars   Int                    @default(2000)
+  // JSON array of AgentClient ids; null allows every approved client.
+  allowedClientIds         Json?
+  updatedById              String?                @db.Uuid
+  createdAt                DateTime               @default(now())
+  updatedAt                DateTime               @updatedAt
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  updatedBy User?   @relation("ProjectAgentPolicyUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("project_agent_policies")
+}
+
+// A group of suggestions proposed together; its status is derived from its suggestions.
+model Proposal {
+  id              String   @id @default(uuid()) @db.Uuid
+  projectId       String   @db.Uuid
+  grantId         String?  @db.Uuid
+  authorUserId    String?  @db.Uuid
+  title           String
+  rationale       String
+  answersThreadId String?  @db.Uuid
+  requestedById   String?  @db.Uuid
+  createdAt       DateTime @default(now())
+
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  grant       AgentGrant?     @relation(fields: [grantId], references: [id], onDelete: SetNull)
+  author      User?           @relation("ProposalAuthor", fields: [authorUserId], references: [id], onDelete: SetNull)
+  requestedBy User?           @relation("ProposalRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+  suggestions ReviewComment[]
+
+  @@index([projectId])
+  @@index([grantId])
+  @@map("proposals")
+}
+
+// One mention in a review comment: exactly one of a member or a connected agent.
+model ReviewMention {
+  id            String   @id @default(uuid()) @db.Uuid
+  commentId     String   @db.Uuid
+  targetUserId  String?  @db.Uuid
+  targetGrantId String?  @db.Uuid
+  createdAt     DateTime @default(now())
+
+  comment     ReviewComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  targetUser  User?         @relation(fields: [targetUserId], references: [id], onDelete: Cascade)
+  targetGrant AgentGrant?   @relation(fields: [targetGrantId], references: [id], onDelete: Cascade)
+
+  @@index([commentId])
+  @@index([targetUserId])
+  @@index([targetGrantId])
+  @@map("review_mentions")
+}
+
+// A member asked an agent, by mention or task assignment; records whether the agent was told.
+model AgentRequest {
+  id                 String                          @id @default(uuid()) @db.Uuid
+  commentId          String                          @db.Uuid
+  grantId            String                          @db.Uuid
+  requestedById      String                          @db.Uuid
+  delivered          Boolean
+  notDeliveredReason AgentRequestNotDeliveredReason?
+  createdAt          DateTime                        @default(now())
+
+  comment     ReviewComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  grant       AgentGrant    @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  requestedBy User          @relation(fields: [requestedById], references: [id], onDelete: Cascade)
+
+  @@index([grantId, createdAt])
+  @@index([commentId])
+  @@map("agent_requests")
+}
+
+// An agent request a person must approve before it runs.
+model PendingAction {
+  id            String             @id @default(uuid()) @db.Uuid
+  projectId     String             @db.Uuid
+  grantId       String             @db.Uuid
+  requestedById String?            @db.Uuid
+  kind          PendingActionKind
+  payload       Json
+  effects       Json
+  state         PendingActionState @default(PENDING)
+  decidedById   String?            @db.Uuid
+  decidedAt     DateTime?
+  failureReason String?
+  expiresAt     DateTime
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  grant       AgentGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  requestedBy User?      @relation("PendingActionRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+  decidedBy   User?      @relation("PendingActionDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([projectId, state])
+  @@index([grantId])
+  @@index([state, expiresAt])
+  @@map("pending_actions")
+}
+
+// A binary an agent uploaded for a suggestion or pending action, not yet in the tree.
+model StagedAsset {
+  id         String   @id @default(uuid()) @db.Uuid
+  projectId  String   @db.Uuid
+  grantId    String   @db.Uuid
+  mimeType   String
+  sizeBytes  BigInt
+  sha256     String
+  storageKey String   @unique
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  grant       AgentGrant      @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  suggestions ReviewComment[]
+
+  @@index([projectId])
+  @@index([expiresAt])
+  @@map("staged_assets")
+}
+
+// An agent's working session in a project; region claims live in collab memory, not here.
+model AgentEditSession {
+  id          String        @id @default(uuid()) @db.Uuid
+  grantId     String        @db.Uuid
+  projectId   String        @db.Uuid
+  fileNodeIds String[]      @db.Uuid
+  // fileNodeId → the last version the agent saw.
+  lastSeen    Json
+  activity    AgentActivity
+  expiresAt   DateTime
+  closedAt    DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  grant   AgentGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([grantId])
+  @@index([projectId])
+  @@index([expiresAt])
+  @@map("agent_edit_sessions")
+}
+
+// Attribution of an applied direct agent edit; swept after 30 days, the audit record keeps it after that.
+model AgentChangeMarker {
+  id           String   @id @default(uuid()) @db.Uuid
+  documentId   String   @db.Uuid
+  anchorRelPos Bytes
+  grantId      String   @db.Uuid
+  agentName    String
+  userId       String   @db.Uuid
+  appliedAt    DateTime @default(now())
+
+  document Document   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  grant    AgentGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+  @@index([appliedAt])
+  @@map("agent_change_markers")
+}
+
+// A grant's applied writes on one UTC day.
+model AgentUsageDay {
+  grantId String   @db.Uuid
+  day     DateTime @db.Date
+  edits   Int      @default(0)
+
+  grant AgentGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@id([grantId, day])
+  @@map("agent_usage_days")
+}
+
+// A notification-centre entry; `text` is built server-side, agent-supplied strings inside it are plain text.
+model Notification {
+  id          String           @id @default(uuid()) @db.Uuid
+  userId      String           @db.Uuid
+  kind        NotificationKind
+  projectId   String?          @db.Uuid
+  subjectType String
+  subjectId   String
+  text        String
+  createdAt   DateTime         @default(now())
+  readAt      DateTime?
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
 }

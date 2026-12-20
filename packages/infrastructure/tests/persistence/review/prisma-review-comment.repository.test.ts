@@ -420,6 +420,33 @@ describe('PrismaReviewCommentRepository', () => {
       const found = await repo.findById(projectId, comment.id);
       expect(found!.anchor!.state).toBe(domain);
     });
+
+    it('stores and reads back the suggestion kind as SUGGESTION', async () => {
+      const { projectId, documentId, authorId } = await setupDocument();
+      const suggestion = new ReviewComment(
+        ReviewCommentId.create(randomUUID()),
+        projectId,
+        documentId,
+        null,
+        'suggestion',
+        'tighter wording',
+        authorId,
+        null,
+        null,
+        null,
+        null,
+        null,
+        new ReviewAnchor(null, { prefix: '', exact: 'passage', suffix: '' }, 5, null, 'located'),
+      );
+      await repo.create(suggestion);
+
+      const row = await client.reviewComment.findUniqueOrThrow({ where: { id: suggestion.id.value } });
+      expect(row.kind).toBe('SUGGESTION');
+
+      const found = await repo.findById(projectId, suggestion.id);
+      expect(found!.kind).toBe('suggestion');
+      expect(found!.isSuggestion()).toBe(true);
+    });
   });
 
   it('maps a comment with neither author nor anchor to all-null columns and back', async () => {
@@ -711,6 +738,12 @@ describe('PrismaReviewCommentRepository', () => {
           ReviewCommentId.create(rowId),
         ),
       ).rejects.toThrow('Unknown anchor state: FLOATING');
+    });
+
+    it('fails loudly on a row whose document was removed rather than inventing one', async () => {
+      await expect(
+        repoOver(row({ kind: 'SUGGESTION', documentId: null })).findById(projectId, ReviewCommentId.create(rowId)),
+      ).rejects.toThrow(`Review item ${rowId} has no document`);
     });
   });
 });

@@ -152,7 +152,7 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
 type ReviewCommentRecord = {
   id: string;
   projectId: string;
-  documentId: string;
+  documentId: string | null;
   parentId: string | null;
   kind: string;
   body: string;
@@ -173,15 +173,17 @@ type ReviewCommentRecord = {
   updatedAt: Date;
 };
 
-function toPrismaKind(value: ReviewItemKind): 'COMMENT' | 'TASK' {
+function toPrismaKind(value: ReviewItemKind): 'COMMENT' | 'TASK' | 'SUGGESTION' {
   if (value === 'comment') return 'COMMENT';
   if (value === 'task') return 'TASK';
+  if (value === 'suggestion') return 'SUGGESTION';
   throw new Error(`Unknown review item kind: ${value}`);
 }
 
 function toDomainKind(value: string): ReviewItemKind {
   if (value === 'COMMENT') return 'comment';
   if (value === 'TASK') return 'task';
+  if (value === 'SUGGESTION') return 'suggestion';
   throw new Error(`Unknown review item kind: ${value}`);
 }
 
@@ -233,6 +235,12 @@ function toDomainReviewComment(record: ReviewCommentRecord): ReviewComment {
           toDomainAnchorState(record.anchorState),
         )
       : null;
+
+  // Only a suggestion can lose its document (it outlives its file's deletion, or creates a file), and
+  // the entity does not yet model a review item without one.
+  if (record.documentId === null) {
+    throw new Error(`Review item ${record.id} has no document`);
+  }
 
   return new ReviewComment(
     ReviewCommentId.create(record.id),
