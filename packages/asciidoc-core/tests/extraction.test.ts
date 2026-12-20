@@ -1257,6 +1257,33 @@ describe('extractReferences over verbatim and empty targets', () => {
     expect(references.filter((r) => r.kind !== 'include').map((r) => r.target)).toEqual(['install', 'product']);
   });
 
+  // Asciidoctor substitutes each list item, title, heading and table cell on its own, so a plus mark
+  // in one never pairs with a plus mark in the next.
+  test.each([
+    ['list items', '* Build with g++\n* Set {cc} and run g++\n'],
+    ['a block title and its paragraph', '.Using g++\nSet {cc} and run g++\n'],
+    ['a heading and its paragraph', '== Using g++\nSet {cc} and run g++\n'],
+    ['table cells', '|===\n|g++ |{cc} and g++\n|===\n'],
+  ])('a plus pair split across %s is no passthrough', (_label, content) => {
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target)).toEqual(['cc']);
+  });
+
+  test.each([
+    ['a double-dollar passthrough', 'Type ' + '$$' + '{date}' + '$$' + ' literally.\n'],
+    ['a pass macro with subs that leave out attributes', 'Type pass:q[{date} *now*] literally.\n'],
+    ['a formula with subs that leave out attributes', 'Type stem:q[{date}] literally.\n'],
+  ])('a brace group in %s is not an attribute reference', (_label, content) => {
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
+  });
+
+  test.each([
+    ['a pass macro', 'Type pass:a[{date}] here.\n'],
+    ['a pass macro with several subs', 'Type pass:c,attributes[{date}] here.\n'],
+    ['a formula', 'Type stem:a[{date}] here.\n'],
+  ])('a brace group in %s whose subs include attributes is a reference', (_label, content) => {
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target)).toEqual(['date']);
+  });
+
   test('a plus inside a listing does not pair with a plus after it', () => {
     const references = extractReferences('f1', '----\ni++;\n----\nSee <<setup>> in C++.\n');
     expect(references.filter((r) => r.kind === 'xref').map((r) => r.target)).toEqual(['setup']);

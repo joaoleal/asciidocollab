@@ -61,8 +61,28 @@ export function verbatimRanges(content: string): TextSpan[] {
   return ranges;
 }
 
-/** The inline macros whose content Asciidoctor leaves unsubstituted: formulas and the bare `pass:[]`. */
-const LITERAL_MACRO_OPENERS = ['stem:[', 'latexmath:[', 'asciimath:[', 'pass:['];
+/**
+ * The inline macros whose content Asciidoctor may leave unsubstituted: the formulas and `pass:`, each
+ * with an optional subs list (`pass:q[`). Group 1 = the macro name, group 2 = the subs.
+ */
+const LITERAL_MACRO_RE = /(stem|latexmath|asciimath|pass):([a-z]+(?:,[a-z]+)*)?\[/y;
+
+/** The subs that include attribute substitution, which makes a macro's `{name}` a real reference. */
+const ATTRIBUTE_SUBS = new Set(['a', 'attributes', 'n', 'normal']);
+
+/** The first letters of the macro names, so the pattern runs only where a macro can start. */
+const MACRO_INITIALS = new Set(['s', 'l', 'a', 'p']);
+
+/**
+ * A line that opens a block of its own, whose text Asciidoctor substitutes apart from the line above:
+ * a list item, a heading, a block title, a block attribute line or a delimiter. Group 1 is set for the
+ * single-line kinds, which also end their block at the end of the line.
+ */
+const BLOCK_LINE_RE =
+  /^(?:[ \t]*(?:[*-]+|\.+|\d+\.)[ \t]+\S|(=+[ \t]+\S.*|\.[^\s.].*|\[.*\][ \t]*|(?:-{4,}|={4,}|\*{4,}|_{4,}|\+{4,}|\.{4,}|\/{4,}|--|[|,:!]===)[ \t]*)$)/;
+
+/** The fence of a table, inside which every `|` starts a cell of its own. */
+const TABLE_FENCE_RE = /^\|===[ \t]*$/;
 
 /** A blank line: substitutions run per block, so no inline span reaches across one. */
 const BLANK_LINE_RE = /\n[ \t]*\n/g;
@@ -79,14 +99,15 @@ function isSpaceOrEdge(char: string | undefined): boolean {
 
 /**
  * Inline spans whose content Asciidoctor substitutes nothing in, so a `{name}` or `<<id>>` inside is
- * formula or literal text: `stem:[…]`, `latexmath:[…]`, `asciimath:[…]`, the bare `pass:[…]`, and the
- * plus passthroughs `+++…+++`, `++…++` and constrained `+…+` (which also covers the literal monospace
- * idiom `` `+{date}+` ``). Treating such a brace group as a reference reported `{t}` in
+ * formula or literal text: `stem:[…]`, `latexmath:[…]`, `asciimath:[…]` and `pass:[…]` (also with a subs
+ * list that leaves out attributes, `pass:q[…]`), `$$…$$`, and the plus passthroughs `+++…+++`, `++…++`
+ * and constrained `+…+` (which also covers the literal monospace idiom `` `+{date}+` ``). Treating such a brace group as a reference reported `{t}` in
  * `stem:[\bar{t}]` as an undefined attribute.
  *
  * Mirrors Asciidoctor's matching: a macro ends at its first unescaped `]` (so a formula may contain
  * `[`), a plus passthrough at the first closer of its kind (so it may contain `+`), each may wrap onto
- * the next line, and none reaches across a blank line or into an excluded span. An escaped opener
+ * the next line, and none reaches across a blank line, into the next list item, title, heading or table
+ * cell, or into an excluded span. An escaped opener
  * (`\+…`) is plain text.
  *
  * A hand-written left-to-right scan rather than one regex: the bodies may contain their own opening
@@ -102,7 +123,7 @@ function isSpaceOrEdge(char: string | undefined): boolean {
 export function literalInlineRanges(content: string, excluded: readonly TextSpan[]): TextSpan[] {
   const ranges: TextSpan[] = [];
   const blanks = [...content.matchAll(BLANK_LINE_RE)].map((blank) => ({ from: blank.index, to: blank.index + blank[0].length }));
-  const barriers = [...excluded, ...blanks].toSorted((left, right) => left.from - right.from);
+  const barriers = [...excluded, ...blanks, ...blockBoundaries(content)].toSorted((left, right) => left.from - right.from);
   let blockStart = 0;
   for (const barrier of barriers) {
     if (barrier.from > blockStart) scanBlock(content, blockStart, barrier.from, ranges);
@@ -110,6 +131,36 @@ export function literalInlineRanges(content: string, excluded: readonly TextSpan
   }
   if (blockStart < content.length) scanBlock(content, blockStart, content.length, ranges);
   return ranges;
+}
+
+/**
+ * Zero-width boundaries between blocks that no blank line separates: before a list item, around a
+ * heading, block title, block attribute or delimiter line, and before each table cell.
+ */
+function blockBoundaries(content: string): TextSpan[] {
+  const boundaries: TextSpan[] = [];
+  let inTable = false;
+  let lineStart = 0;
+  while (lineStart <= content.length) {
+    const newline = content.indexOf('\n', lineStart);
+    const lineEnd = newline === -1 ? content.length : newline;
+    const line = content.slice(lineStart, lineEnd);
+    const block = BLOCK_LINE_RE.exec(line);
+    if (block !== null) {
+      boundaries.push({ from: lineStart, to: lineStart });
+      if (block[1] !== undefined) boundaries.push({ from: lineEnd, to: lineEnd });
+    }
+    if (TABLE_FENCE_RE.test(line)) {
+      inTable = !inTable;
+    } else if (inTable) {
+      for (let index = line.indexOf('|'); index !== -1; index = line.indexOf('|', index + 1)) {
+        boundaries.push({ from: lineStart + index, to: lineStart + index });
+      }
+    }
+    if (newline === -1) break;
+    lineStart = newline + 1;
+  }
+  return boundaries;
 }
 
 /** Collect the literal spans of `content[from, to)`, one block of text, into `ranges`. */
@@ -129,7 +180,7 @@ function scanBlock(content: string, from: number, to: number, ranges: TextSpan[]
   const closerAfter = (table: Int32Array, position: number): number =>
     position >= to ? -1 : table[position - from];
   /**
-   * The end of the plus passthrough with delimiter `mark` opening at `index`, or -1. Like Asciidoctor,
+   * The end of the plus (or `$$`) passthrough with delimiter `mark` opening at `index`, or -1. Like Asciidoctor,
    * it closes at the first later `mark`, even one followed by another `+`, which is left over as text.
    * A failed search means no later occurrence of `mark` exists in the block, so there is no later
    * opener to search again: the scan stays linear.
@@ -151,15 +202,27 @@ function scanBlock(content: string, from: number, to: number, ranges: TextSpan[]
   let index = from;
   while (index < to) {
     const escaped = content[index - 1] === '\\';
-    const opener = escaped ? undefined : LITERAL_MACRO_OPENERS.find((name) => content.startsWith(name, index));
-    if (opener !== undefined) {
+    LITERAL_MACRO_RE.lastIndex = index;
+    const macro = escaped || !MACRO_INITIALS.has(content[index]) ? null : LITERAL_MACRO_RE.exec(content);
+    const substitutesAttributes = macro?.[2]?.split(',').some((sub) => ATTRIBUTE_SUBS.has(sub)) ?? false;
+    if (macro !== null && !substitutesAttributes) {
       // A formula needs at least one character; Asciidoctor closes an empty `pass:[]` at once.
-      const close = closerAfter(nextBracket, index + opener.length + (opener === 'pass:[' ? 0 : 1));
+      const close = closerAfter(nextBracket, index + macro[0].length + (macro[1] === 'pass' ? 0 : 1));
       if (close !== -1) {
         ranges.push({ from: index, to: close + 1 });
         index = close + 1;
         continue;
       }
+    }
+    if (content.startsWith('$$', index) && !escaped) {
+      const end = plusCloser('$$', index);
+      if (end !== -1) {
+        ranges.push({ from: index, to: end });
+        index = end;
+        continue;
+      }
+      index += 2;
+      continue;
     }
     if (content[index] === '+' && !escaped) {
       const mark = content.startsWith('+++', index) ? '+++' : (content.startsWith('++', index) ? '++' : '+');
