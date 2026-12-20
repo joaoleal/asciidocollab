@@ -186,5 +186,10 @@ export type { PendingActionRepository, PendingActionDecision } from './agent/pen
 export type { AgentUsageRepository, AgentUsageConsumption } from './agent/agent-usage.repository';
 export { utcDay } from './agent/agent-usage.repository';
 
+// events/
+export type { ProjectEvent, ProjectEventPublisher } from './events/project-event-publisher';
+export type { AgentStreamEntry, StreamRegistry, AgentStreamSelector } from './events/stream-registry';
+export { streamMatches } from './events/stream-registry';
+
 // time/
 export type { Clock } from './time/clock';

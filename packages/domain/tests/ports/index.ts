@@ -54,3 +54,7 @@ export { InMemoryAgentGrantRepository } from './agent/in-memory-agent-grant.repo
 export { InMemoryProjectAgentPolicyRepository } from './agent/in-memory-project-agent-policy.repository';
 export { InMemoryPendingActionRepository } from './agent/in-memory-pending-action.repository';
 export { InMemoryAgentUsageRepository } from './agent/in-memory-agent-usage.repository';
+
+// events/
+export { InMemoryProjectEventPublisher } from './events/in-memory-project-event-publisher';
+export { InMemoryStreamRegistry } from './events/in-memory-stream-registry';

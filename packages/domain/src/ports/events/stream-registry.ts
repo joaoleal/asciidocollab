@@ -1,0 +1,98 @@
+import type { AgentRefusalReason } from '@asciidocollab/primitives';
+import { AgentClientId } from '../../value-objects/ids/agent-client-id';
+import { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
+import { ProjectId } from '../../value-objects/ids/project-id';
+import { UserId } from '../../value-objects/ids/user-id';
+
+/** One open agent event stream, indexed every way a revocation can name it. */
+export interface AgentStreamEntry {
+  /** Unique id of this stream. */
+  readonly id: string;
+  /** The grant the stream's credential carries. */
+  readonly grantId: AgentGrantId;
+  /** The grant's user. */
+  readonly userId: UserId;
+  /** The project the stream watches. */
+  readonly projectId: ProjectId;
+  /** The grant's client. */
+  readonly agentClientId: AgentClientId;
+  /**
+   * Tells the agent why its access ended and ends the response. Called at most once, by the registry.
+   *
+   * @param reason - What the agent is told.
+   */
+  close(reason: AgentRefusalReason): void;
+}
+
+/** Which open streams a revocation closes. */
+export type AgentStreamSelector =
+  | { readonly kind: 'grant'; readonly grantId: AgentGrantId }
+  | { readonly kind: 'user'; readonly userId: UserId }
+  | { readonly kind: 'project'; readonly projectId: ProjectId }
+  | { readonly kind: 'member'; readonly userId: UserId; readonly projectId: ProjectId }
+  | { readonly kind: 'client'; readonly agentClientId: AgentClientId }
+  | { readonly kind: 'all' };
+
+/**
+ * The one registry of open agent event streams. Every trigger that ends or narrows an agent's access
+ * calls `close`, so a stream on the same server ends at once; a stream on another server is caught by
+ * its periodic re-check.
+ */
+export interface StreamRegistry {
+  /**
+   * Adds a stream unless its grant already holds `cap` open streams, as one atomic step: of streams
+   * racing for the last place, exactly one gets it.
+   *
+   * @param entry - The stream to add.
+   * @param cap - The most streams one grant may hold open.
+   * @returns True when added; false when the grant is at its cap.
+   */
+  tryRegister(entry: AgentStreamEntry, cap: number): boolean;
+
+  /**
+   * Removes a stream that ended on its own (the agent disconnected or the stream reached its age);
+   * nothing is sent to it.
+   *
+   * @param id - The stream's id; an unknown id is ignored.
+   */
+  unregister(id: string): void;
+
+  /**
+   * Ends every matching stream with a reason and removes it.
+   *
+   * @param selector - Which streams.
+   * @param reason - What each agent is told.
+   * @returns How many streams were closed.
+   */
+  close(selector: AgentStreamSelector, reason: AgentRefusalReason): number;
+}
+
+/**
+ * Tells whether an open stream falls under a selector.
+ *
+ * @param entry - The open stream.
+ * @param selector - The revocation's selector.
+ * @returns True when the selector names the stream.
+ */
+export function streamMatches(entry: AgentStreamEntry, selector: AgentStreamSelector): boolean {
+  switch (selector.kind) {
+    case 'grant': {
+      return entry.grantId.equals(selector.grantId);
+    }
+    case 'user': {
+      return entry.userId.equals(selector.userId);
+    }
+    case 'project': {
+      return entry.projectId.equals(selector.projectId);
+    }
+    case 'member': {
+      return entry.userId.equals(selector.userId) && entry.projectId.equals(selector.projectId);
+    }
+    case 'client': {
+      return entry.agentClientId.equals(selector.agentClientId);
+    }
+    case 'all': {
+      return true;
+    }
+  }
+}

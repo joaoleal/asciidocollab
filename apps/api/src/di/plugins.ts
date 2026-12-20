@@ -6,6 +6,8 @@ import { corsPluginWrapped } from '../plugins/cors';
 import { httpsRedirectPluginWrapped } from '../plugins/https-redirect';
 import { errorHandler, notFoundHandler } from '../plugins/error-handler';
 import { fileTreeEventBusPlugin } from '../plugins/file-tree-event-bus';
+import { projectEventPublisherPlugin } from '../plugins/project-event-publisher';
+import { agentStreamRegistryPlugin } from '../plugins/agent-stream-registry';
 import { contentWriteTrackerPlugin } from '../plugins/content-write-tracker';
 import { gitOperationWatcherPlugin } from '../plugins/git-operation-watcher';
 import { failedSignInPurge } from '../plugins/failed-sign-in-purge';
@@ -18,6 +20,8 @@ import { failedSignInPurge } from '../plugins/failed-sign-in-purge';
  */
 export async function registerPlugins(app: FastifyInstance): Promise<void> {
   await app.register(fileTreeEventBusPlugin);
+  await app.register(projectEventPublisherPlugin);
+  await app.register(agentStreamRegistryPlugin);
   await app.register(contentWriteTrackerPlugin);
   await app.register(gitOperationWatcherPlugin);
   await app.register(failedSignInPurge);

@@ -70,4 +70,4 @@ export const fileTreeEventBusPlugin = fp(async function (app: FastifyInstance) {
   };
 
   app.decorate('fileTreeEventBus', bus);
-});
+}, { name: 'file-tree-event-bus' });

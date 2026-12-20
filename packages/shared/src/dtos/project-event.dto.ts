@@ -1,3 +1,4 @@
+import type { PendingActionState } from '@asciidocollab/primitives';
 import type { FileTreeEventDto } from './file-tree-event.dto';
 
 /**
@@ -61,6 +62,40 @@ export interface GitStateChangedEventDto {
   type: 'git-state-changed';
 }
 
+/** Emitted via SSE when an agent's proposal, or one of its suggestions, changed state. */
+export interface ProposalChangedEventDto {
+  /** Discriminator identifying this as a proposal change. */
+  type: 'proposal-changed';
+  /** The proposal; the client re-reads the review list. */
+  proposalId: string;
+}
+
+/** Emitted via SSE when an agent's pending action was requested or decided. */
+export interface PendingActionChangedEventDto {
+  /** Discriminator identifying this as a pending-action change. */
+  type: 'pending-action-changed';
+  /** The action; the client re-reads the review list. */
+  pendingActionId: string;
+  /** The action's state now. */
+  state: PendingActionState;
+}
+
+/** Emitted via SSE when an editor sent an agent a request in the project. */
+export interface AgentRequestEventDto {
+  /** Discriminator identifying this as an agent request. */
+  type: 'agent-request';
+  /** The request. */
+  requestId: string;
+  /** The grant of the agent asked; only its streams act on the request. */
+  grantId: string;
+}
+
+/** Emitted via SSE when the project's agent policy changed; the header re-reads it. */
+export interface AgentPolicyChangedEventDto {
+  /** Discriminator identifying this as an agent policy change. */
+  type: 'agent-policy-changed';
+}
+
 /**
  * The discriminated union of every event carried by the per-project SSE stream
  * (`GET /projects/:projectId/events`). Consumers discriminate on `type`: existing
@@ -68,7 +103,8 @@ export interface GitStateChangedEventDto {
  * ({@link ContentChangedEventDto}), main-file-setting changes
  * ({@link MainFileChangedEventDto}), review-item changes
  * ({@link ReviewItemsChangedEventDto}), whole-tree changes ({@link TreeChangedEventDto}), and
- * git-only changes ({@link GitStateChangedEventDto}) share one transport.
+ * git-only changes ({@link GitStateChangedEventDto}), and the agent changes (proposals, pending actions,
+ * requests, the agent policy) share one transport.
  */
 export type ProjectEventDto =
   | FileTreeEventDto
@@ -76,4 +112,8 @@ export type ProjectEventDto =
   | MainFileChangedEventDto
   | ReviewItemsChangedEventDto
   | TreeChangedEventDto
-  | GitStateChangedEventDto;
+  | GitStateChangedEventDto
+  | ProposalChangedEventDto
+  | PendingActionChangedEventDto
+  | AgentRequestEventDto
+  | AgentPolicyChangedEventDto;
