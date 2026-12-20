@@ -37,6 +37,10 @@ jest.mock('@/components/theme-toggle', () => ({
   },
 }));
 
+jest.mock('@/components/notifications/notification-centre', () => ({
+  NotificationCentre: () => <div data-testid="notification-centre" />,
+}));
+
 jest.mock('@/components/logo', () => ({
   Logo: () => <div data-testid="logo" />,
 }));
@@ -75,6 +79,11 @@ describe('DashboardLayout', () => {
   test('UserMenu is present in the header', async () => {
     render(await DashboardLayout({ children: <span>content</span> }));
     expect(screen.getByTestId('user-menu')).toBeInTheDocument();
+  });
+
+  test('the notification centre is in the header', async () => {
+    render(await DashboardLayout({ children: <span>content</span> }));
+    expect(screen.getByTestId('notification-centre')).toBeInTheDocument();
   });
 
   test('children are rendered in the layout', async () => {
