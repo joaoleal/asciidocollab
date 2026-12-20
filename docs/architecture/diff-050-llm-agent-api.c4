@@ -122,12 +122,31 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
         description 'The edit algebra and the "expected text still at the anchor" rule, moved here from collab.'
       }
       agentRepos = port 'Agent repositories' {
-        summary 'Clients, grants, tokens, policy, sessions, usage.'
-        description 'Clients, grants, tokens, codes, policy, edit sessions, usage (atomic consume), pending actions, staged assets, change markers, notifications.'
+        summary 'Clients, grants, tokens, policy, sessions.'
+        description 'Clients, grants, tokens, codes, policy, edit sessions, pending actions, staged assets, change markers, notifications.'
       }
-      livePorts = port 'Live state' {
-        summary 'Journal, claims, agent activity, live document.'
-        description 'RevisionJournalStore, RegionClaimStore, AgentFileActivityStore, LiveDocumentGateway, AgentPresencePublisher. All asynchronous; atomicity stated in each contract and proven by a contract suite.'
+      usageCounters = port 'AgentUsageRepository' {
+        summary 'Daily quota counters per grant.'
+        description 'Daily counters of edits, suggestions and uploads per grant. consume(grant, day, kind, limit) checks and increments atomically by contract.'
+      }
+      journalStore = port 'RevisionJournalStore' {
+        summary 'Change history and version counter per document.'
+        description 'Per document: the revisions since it was loaded and the version counter. append(document, revision, now) assigns the next time-based version atomically; since(version) answers the revisions or "too old".'
+      }
+      claimStore = port 'RegionClaimStore' {
+        summary 'Region claims per document.'
+        description 'Live region claims per document. tryClaim is an atomic overlap check and take by contract; refresh, release, liveFor.'
+      }
+      activityStore = port 'AgentFileActivityStore' {
+        summary 'When an agent last used a file.'
+        description 'Last agent request per document and grant; drives how long the journal is kept and who is "active now".'
+      }
+      liveDocument = port 'LiveDocumentGateway' {
+        summary 'Exclusive work and one change per document.'
+        description 'exclusive(document, work): no other exclusive work on that document meanwhile. transact(document, work): one change, with opaque anchors.'
+      }
+      presencePort = port 'AgentPresencePublisher' {
+        description 'Shows an agent session among the participants of a document and project.'
       }
       collabDocService = port 'CollaborativeDocumentService' {
         description 'How API use cases reach the live side. Returns typed outcomes, including "outcome unknown".'
@@ -148,13 +167,18 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       ucAgent -> agentAuthorizer 'checks permission with'
       ucAgent -> gitWriteGuard 'writes inside'
       ucAgent -> agentRepos
+      ucAgent -> usageCounters 'consumes quota through'
       ucAgent -> collabDocService 'reaches live documents through'
       ucAgent -> dpopPorts
       ucAgent -> eventPorts
       ucAgent -> contentChecks
       ucAgent -> clock
       ucReview -> collabDocService 'applies accepts through'
-      ucLive -> livePorts
+      ucLive -> journalStore 'appends changes, reads since a version'
+      ucLive -> claimStore 'takes and checks claims in'
+      ucLive -> activityStore 'records and reads agent use in'
+      ucLive -> liveDocument 'edits within'
+      ucLive -> presencePort 'publishes agent presence with'
       ucLive -> carryOver
       ucLive -> clock
       ucSweeps -> agentRepos 'expires rows in'
@@ -164,10 +188,16 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       prismaAgentRepos = adapter 'Prisma agent repositories' {
         description 'Implements the agent repositories and DpopReplayCache in PostgreSQL.'
       }
-      inMemoryLive = adapter 'In-memory live stores' {
-        summary 'Journal, claims, activity; swappable.'
-        description 'InMemoryRevisionJournalStore, InMemoryRegionClaimStore, InMemoryAgentFileActivityStore and SystemClock. A database adapter replaces them by passing the same contract suites.'
+      memJournal = adapter 'InMemoryRevisionJournalStore' {
+        description 'Kept in collab memory; lost on restart. A database adapter replaces it by passing the same contract suite.'
       }
+      memClaims = adapter 'InMemoryRegionClaimStore' {
+        description 'Kept in collab memory; lost on restart. A database adapter replaces it by passing the same contract suite.'
+      }
+      memActivity = adapter 'InMemoryAgentFileActivityStore' {
+        description 'Kept in collab memory. A database adapter replaces it by passing the same contract suite.'
+      }
+      systemClock = adapter 'SystemClock'
       dpopVerifier = adapter 'JoseDpopProofVerifier' {
         technology 'jose'
       }
@@ -180,8 +210,11 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
 
       prismaAgentRepos -[implements]-> asciidocollab.domain.agentRepos 'implements'
       prismaAgentRepos -[implements]-> asciidocollab.domain.dpopPorts 'implements'
-      inMemoryLive -[implements]-> asciidocollab.domain.livePorts 'implements'
-      inMemoryLive -[implements]-> asciidocollab.domain.clock 'implements'
+      prismaAgentRepos -[implements]-> asciidocollab.domain.usageCounters 'implements'
+      memJournal -[implements]-> asciidocollab.domain.journalStore 'implements'
+      memClaims -[implements]-> asciidocollab.domain.claimStore 'implements'
+      memActivity -[implements]-> asciidocollab.domain.activityStore 'implements'
+      systemClock -[implements]-> asciidocollab.domain.clock 'implements'
       dpopVerifier -[implements]-> asciidocollab.domain.dpopPorts 'implements'
       contentCheckers -[implements]-> asciidocollab.domain.contentChecks 'implements'
       collabDocClient -[implements]-> asciidocollab.domain.collabDocService 'implements'
@@ -206,8 +239,8 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
     asciidocollab.api.sweepTimers -> asciidocollab.domain.ucSweeps 'runs'
     asciidocollab.infrastructure.collabDocClient -[calls]-> asciidocollab.collab.editServer 'reads versions, applies edits and accepts, claims through'
     asciidocollab.collab.editServer -> asciidocollab.domain.ucLive 'translates each endpoint into'
-    asciidocollab.collab.liveDocGateway -[implements]-> asciidocollab.domain.livePorts 'implements'
-    asciidocollab.collab.agentPresence -[implements]-> asciidocollab.domain.livePorts 'implements'
+    asciidocollab.collab.liveDocGateway -[implements]-> asciidocollab.domain.liveDocument 'implements'
+    asciidocollab.collab.agentPresence -[implements]-> asciidocollab.domain.presencePort 'implements'
     asciidocollab.collab.liveDocGateway -> asciidocollab.collab.wsServer 'transacts through a direct connection to'
   }
 
@@ -230,14 +263,18 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       asciidocollab.api.agentAuth -> asciidocollab.domain.ucAgent 'AuthenticateAgentRequest'
       asciidocollab.api.agentRoutes -> asciidocollab.domain.ucAgent 'AgentEditFile'
       asciidocollab.domain.ucAgent -> asciidocollab.domain.agentAuthorizer 'check, then check again before the write'
+      asciidocollab.domain.ucAgent -> asciidocollab.domain.usageCounters 'consume today\'s edit quota'
       asciidocollab.domain.ucAgent -> asciidocollab.domain.gitWriteGuard 'hold the write announcement'
       asciidocollab.domain.ucAgent -> asciidocollab.domain.collabDocService 'apply anchored edits (deadline)'
       asciidocollab.infrastructure.collabDocClient -> asciidocollab.collab.editServer 'POST apply-anchored-edits'
       asciidocollab.collab.editServer -> asciidocollab.domain.ucLive 'ApplyAnchoredEdits'
-      asciidocollab.domain.ucLive -> asciidocollab.domain.livePorts 'exclusive: journal since baseVersion, live claims'
+      asciidocollab.domain.ucLive -> asciidocollab.domain.liveDocument 'exclusive (one at a time per document)'
+      asciidocollab.domain.ucLive -> asciidocollab.domain.journalStore 'changes since baseVersion'
+      asciidocollab.domain.ucLive -> asciidocollab.domain.claimStore 'live claims of other agents'
       asciidocollab.domain.ucLive -> asciidocollab.domain.carryOver 'carry anchors over later changes'
       asciidocollab.domain.ucLive -> asciidocollab.collab.liveDocGateway 'transact: expected text still there? replace'
       asciidocollab.collab.liveDocGateway -> asciidocollab.collab.wsServer 'one Yjs change, sent to the person typing'
+      asciidocollab.domain.ucLive -> asciidocollab.domain.journalStore 'append: next time-based version'
       asciidocollab.mcp.mcpServer <- asciidocollab.mcp.agentApiClient 'new version, or the conflicts with current text'
       agent <- asciidocollab.mcp.mcpServer 'result, prefixed with changes made by others'
 
