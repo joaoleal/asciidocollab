@@ -274,3 +274,37 @@ describe('ReviewComment anchor operations without an anchor', () => {
     expect(() => reply.detachAnchor()).toThrow(ReviewOperationInvalidError);
   });
 });
+
+function rootSuggestion(): ReviewComment {
+  return new ReviewComment(ROOT, PROJECT, DOCUMENT, null, 'suggestion', 'tighter wording', AUTHOR, null, null, null, null, null, anchor());
+}
+
+describe('ReviewComment suggestions', () => {
+  test('a suggestion is a root item with no status, assignee, due date or resolution', () => {
+    const item = rootSuggestion();
+    expect(item.isSuggestion()).toBe(true);
+    expect(item.isTask()).toBe(false);
+    expect(item.isComment()).toBe(false);
+    expect(() => new ReviewComment(REPLY, PROJECT, DOCUMENT, ROOT, 'suggestion', 's', AUTHOR)).toThrow();
+    expect(() => new ReviewComment(ROOT, PROJECT, DOCUMENT, null, 'suggestion', 's', AUTHOR, 'open')).toThrow();
+    expect(() => new ReviewComment(ROOT, PROJECT, DOCUMENT, null, 'suggestion', 's', AUTHOR, null, ASSIGNEE)).toThrow();
+    expect(
+      () => new ReviewComment(ROOT, PROJECT, DOCUMENT, null, 'suggestion', 's', AUTHOR, null, null, new Date('2026-07-20')),
+    ).toThrow();
+    expect(
+      () => new ReviewComment(ROOT, PROJECT, DOCUMENT, null, 'suggestion', 's', AUTHOR, null, null, null, new Date(), RESOLVER),
+    ).toThrow();
+  });
+
+  test('a suggestion is never converted, assigned, resolved or reopened', () => {
+    const item = rootSuggestion();
+    expect(() => item.convertToTask()).toThrow(ReviewOperationInvalidError);
+    expect(() => item.convertToComment()).toThrow(ReviewOperationInvalidError);
+    expect(() => item.assign(ASSIGNEE, null)).toThrow(ReviewOperationInvalidError);
+    expect(() => item.setStatus('resolved', RESOLVER)).toThrow(ReviewOperationInvalidError);
+    expect(() => item.resolveAsComment(RESOLVER)).toThrow(ReviewOperationInvalidError);
+    expect(() => item.reopenAsComment()).toThrow(ReviewOperationInvalidError);
+    expect(item.kind).toBe('suggestion');
+    expect(item.isResolved()).toBe(false);
+  });
+});

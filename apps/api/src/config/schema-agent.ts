@@ -1,0 +1,337 @@
+import type convict from 'convict';
+
+/** One configurable rate limit: requests allowed per window. */
+export interface AgentRateLimit {
+  /** Maximum requests per window. */
+  rateLimitMax: number;
+  /** Window length in milliseconds. */
+  rateLimitWindow: number;
+}
+
+/** The OAuth endpoints, each with its own limit. */
+export const AGENT_OAUTH_ENDPOINTS = [
+  'discovery',
+  'authorize',
+  'decision',
+  'deviceAuthorization',
+  'deviceVerify',
+  'token',
+  'revoke',
+  'introspect',
+  'register',
+] as const;
+/** One OAuth endpoint with a configurable limit. */
+export type AgentOAuthEndpoint = (typeof AGENT_OAUTH_ENDPOINTS)[number];
+
+/** The agent route families of `/agent/v1`, each with its own limit keyed by grant. */
+export const AGENT_API_FAMILIES = ['read', 'search', 'write', 'upload', 'events'] as const;
+/** One agent route family with a configurable limit. */
+export type AgentApiFamily = (typeof AGENT_API_FAMILIES)[number];
+
+/** The browser write routes the agent feature adds, each with its own limit. */
+export const AGENT_BROWSER_ROUTES = [
+  'policyUpdate',
+  'projectAgentDisconnect',
+  'grantNarrow',
+  'grantPause',
+  'grantResume',
+  'grantRevoke',
+  'grantRevokeAll',
+  'grantDeclineAll',
+  'suggestionCreate',
+  'suggestionAccept',
+  'suggestionUndoAccept',
+  'suggestionReject',
+  'pendingActionApprove',
+  'pendingActionReject',
+  'reauthenticate',
+  'adminSettings',
+  'adminClientRegister',
+  'adminClientApprove',
+  'adminClientSuspend',
+  'adminClientRemove',
+] as const;
+/** One browser agent route with a configurable limit. */
+export type AgentBrowserRoute = (typeof AGENT_BROWSER_ROUTES)[number];
+
+/** Limits that seed the instance defaults an administrator may override. */
+export interface AgentDefaultsConfig {
+  /** Largest text a single read returns, in bytes. */
+  readMaxBytes: number;
+  /** Most changes one edit batch may carry. */
+  batchMaxChanges: number;
+  /** Largest edit batch body, in bytes. */
+  batchMaxBytes: number;
+  /** Most results one search returns. */
+  searchMaxResults: number;
+  /** Applied writes a grant may make per UTC day. */
+  editsPerDay: number;
+  /** Open suggestions a grant may hold in one project. */
+  openSuggestionsPerProject: number;
+  /** Suggestions one proposal may carry. */
+  suggestionsPerProposal: number;
+  /** Longest lifetime a grant may be given, in days. */
+  maxGrantLifetimeDays: number;
+  /** Days without use after which a grant is revoked. */
+  idleRevokeDays: number;
+  /** Share of a file an edit may delete before it needs approval, in percent. */
+  deletionThresholdPercent: number;
+  /** Characters an edit may delete before it needs approval. */
+  deletionThresholdChars: number;
+}
+
+/** Lifetimes of the credentials the authorization server issues. */
+export interface AgentTokenLifetimesConfig {
+  /** Access token lifetime in milliseconds. */
+  accessTokenTtlMs: number;
+  /** Authorization code lifetime in milliseconds. */
+  authorizationCodeTtlMs: number;
+  /** Device authorization lifetime in milliseconds. */
+  deviceCodeTtlMs: number;
+  /** Seconds a device client must wait between polls. */
+  devicePollIntervalSeconds: number;
+  /** Lifetime of an agent-interface token exchanged for an MCP token, in milliseconds. */
+  exchangedTokenTtlMs: number;
+}
+
+/** Limits on agent event streams. */
+export interface AgentStreamsConfig {
+  /** Streams one grant may hold open at once. */
+  perGrantCap: number;
+  /** Longest a stream stays open before the agent must reconnect, in milliseconds. */
+  maxAgeMs: number;
+  /** How often an open stream re-runs its authorization, in milliseconds. */
+  recheckPeriodMs: number;
+}
+
+/** Configuration of the agent interface, its authorization server and the agent browser routes. */
+export interface AgentConfig {
+  /** Per-endpoint limits of the OAuth authorization server. */
+  oauth: Record<AgentOAuthEndpoint, AgentRateLimit>;
+  /** Per-family limits of `/agent/v1`, keyed by grant. */
+  api: Record<AgentApiFamily, AgentRateLimit>;
+  /** Per-route limits of the browser routes the agent feature adds. */
+  browser: Record<AgentBrowserRoute, AgentRateLimit>;
+  /** Per-address limit on agent and token requests that fail authentication, applied before any token lookup. */
+  failedAuthentication: AgentRateLimit;
+  /** Credential lifetimes. */
+  tokens: AgentTokenLifetimesConfig;
+  /** Seeds of the instance defaults. */
+  defaults: AgentDefaultsConfig;
+  /** Event stream limits. */
+  streams: AgentStreamsConfig;
+  /** How long the API waits for a collab call before giving up, in milliseconds; also each write's deadline. */
+  collabCallDeadlineMs: number;
+  /** HMAC key for DPoP nonces; required in production, shared by every API process. */
+  nonceSecret: string;
+}
+
+/** Shortest nonce secret accepted, in characters. */
+export const AGENT_NONCE_SECRET_MIN_LENGTH = 32;
+
+/**
+ * Turns a camelCase config key into the upper snake case used in environment variable names.
+ *
+ * @param key - The camelCase key, such as `deviceAuthorization`.
+ * @returns The key in upper snake case, such as `DEVICE_AUTHORIZATION`.
+ */
+function toEnvironmentSegment(key: string): string {
+  return key.replaceAll(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
+}
+
+/**
+ * Builds the convict schema of one rate limit pair bound to `ASCIIDOCOLLAB_AGENT_<GROUP>_<KEY>_RATE_LIMIT_*`.
+ *
+ * @param group - The environment group, such as `OAUTH`, `API` or `BROWSER`.
+ * @param key - The endpoint, family or route key.
+ * @param defaults - The default limit.
+ * @returns The schema fragment for that pair.
+ */
+function rateLimitSchema(group: string, key: string, defaults: AgentRateLimit): convict.Schema<AgentRateLimit> {
+  const prefix = `ASCIIDOCOLLAB_AGENT_${group}_${toEnvironmentSegment(key)}`;
+  return {
+    rateLimitMax: {
+      doc: `Maximum ${key} requests per window.`,
+      format: 'positive-int',
+      default: defaults.rateLimitMax,
+      env: `${prefix}_RATE_LIMIT_MAX`,
+    },
+    rateLimitWindow: {
+      doc: `${key} rate limit window in milliseconds.`,
+      format: 'positive-int',
+      default: defaults.rateLimitWindow,
+      env: `${prefix}_RATE_LIMIT_WINDOW`,
+    },
+  };
+}
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 3_600_000;
+
+const OAUTH_DEFAULTS: Record<AgentOAuthEndpoint, AgentRateLimit> = {
+  discovery: { rateLimitMax: 120, rateLimitWindow: MINUTE_MS },
+  authorize: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
+  decision: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
+  deviceAuthorization: { rateLimitMax: 20, rateLimitWindow: MINUTE_MS },
+  deviceVerify: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
+  token: { rateLimitMax: 60, rateLimitWindow: MINUTE_MS },
+  revoke: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
+  introspect: { rateLimitMax: 300, rateLimitWindow: MINUTE_MS },
+  register: { rateLimitMax: 5, rateLimitWindow: HOUR_MS },
+};
+
+const API_DEFAULTS: Record<AgentApiFamily, AgentRateLimit> = {
+  read: { rateLimitMax: 600, rateLimitWindow: MINUTE_MS },
+  search: { rateLimitMax: 60, rateLimitWindow: MINUTE_MS },
+  write: { rateLimitMax: 120, rateLimitWindow: MINUTE_MS },
+  upload: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
+  events: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
+};
+
+const BROWSER_DEFAULT: AgentRateLimit = { rateLimitMax: 60, rateLimitWindow: MINUTE_MS };
+const BROWSER_OVERRIDES = {
+  grantRevokeAll: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
+  reauthenticate: { rateLimitMax: 10, rateLimitWindow: 15 * MINUTE_MS },
+  adminClientRegister: { rateLimitMax: 20, rateLimitWindow: HOUR_MS },
+} satisfies Partial<Record<AgentBrowserRoute, AgentRateLimit>>;
+
+/**
+ * Builds the schema of one positive integer setting bound to `ASCIIDOCOLLAB_AGENT_<NAME>`.
+ *
+ * @param name - The environment name after the `ASCIIDOCOLLAB_AGENT_` prefix.
+ * @param description - What the setting controls, shown in convict's documentation.
+ * @param defaultValue - Used when neither a config file nor the environment sets it.
+ * @returns The schema entry.
+ */
+function positiveInt(name: string, description: string, defaultValue: number): convict.SchemaObj<number> {
+  return { doc: description, format: 'positive-int', default: defaultValue, env: `ASCIIDOCOLLAB_AGENT_${name}` };
+}
+
+/** Convict schema fragment for the agent interface, its authorization server and the agent browser routes. */
+export const agentSchema: convict.Schema<AgentConfig> = {
+  oauth: {
+    discovery: rateLimitSchema('OAUTH', 'discovery', OAUTH_DEFAULTS.discovery),
+    authorize: rateLimitSchema('OAUTH', 'authorize', OAUTH_DEFAULTS.authorize),
+    decision: rateLimitSchema('OAUTH', 'decision', OAUTH_DEFAULTS.decision),
+    deviceAuthorization: rateLimitSchema('OAUTH', 'deviceAuthorization', OAUTH_DEFAULTS.deviceAuthorization),
+    deviceVerify: rateLimitSchema('OAUTH', 'deviceVerify', OAUTH_DEFAULTS.deviceVerify),
+    token: rateLimitSchema('OAUTH', 'token', OAUTH_DEFAULTS.token),
+    revoke: rateLimitSchema('OAUTH', 'revoke', OAUTH_DEFAULTS.revoke),
+    introspect: rateLimitSchema('OAUTH', 'introspect', OAUTH_DEFAULTS.introspect),
+    register: rateLimitSchema('OAUTH', 'register', OAUTH_DEFAULTS.register),
+  },
+  api: {
+    read: rateLimitSchema('API', 'read', API_DEFAULTS.read),
+    search: rateLimitSchema('API', 'search', API_DEFAULTS.search),
+    write: rateLimitSchema('API', 'write', API_DEFAULTS.write),
+    upload: rateLimitSchema('API', 'upload', API_DEFAULTS.upload),
+    events: rateLimitSchema('API', 'events', API_DEFAULTS.events),
+  },
+  browser: {
+    policyUpdate: rateLimitSchema('BROWSER', 'policyUpdate', BROWSER_DEFAULT),
+    projectAgentDisconnect: rateLimitSchema('BROWSER', 'projectAgentDisconnect', BROWSER_DEFAULT),
+    grantNarrow: rateLimitSchema('BROWSER', 'grantNarrow', BROWSER_DEFAULT),
+    grantPause: rateLimitSchema('BROWSER', 'grantPause', BROWSER_DEFAULT),
+    grantResume: rateLimitSchema('BROWSER', 'grantResume', BROWSER_DEFAULT),
+    grantRevoke: rateLimitSchema('BROWSER', 'grantRevoke', BROWSER_DEFAULT),
+    grantRevokeAll: rateLimitSchema('BROWSER', 'grantRevokeAll', BROWSER_OVERRIDES.grantRevokeAll),
+    grantDeclineAll: rateLimitSchema('BROWSER', 'grantDeclineAll', BROWSER_DEFAULT),
+    suggestionCreate: rateLimitSchema('BROWSER', 'suggestionCreate', BROWSER_DEFAULT),
+    suggestionAccept: rateLimitSchema('BROWSER', 'suggestionAccept', BROWSER_DEFAULT),
+    suggestionUndoAccept: rateLimitSchema('BROWSER', 'suggestionUndoAccept', BROWSER_DEFAULT),
+    suggestionReject: rateLimitSchema('BROWSER', 'suggestionReject', BROWSER_DEFAULT),
+    pendingActionApprove: rateLimitSchema('BROWSER', 'pendingActionApprove', BROWSER_DEFAULT),
+    pendingActionReject: rateLimitSchema('BROWSER', 'pendingActionReject', BROWSER_DEFAULT),
+    reauthenticate: rateLimitSchema('BROWSER', 'reauthenticate', BROWSER_OVERRIDES.reauthenticate),
+    adminSettings: rateLimitSchema('BROWSER', 'adminSettings', BROWSER_DEFAULT),
+    adminClientRegister: rateLimitSchema('BROWSER', 'adminClientRegister', BROWSER_OVERRIDES.adminClientRegister),
+    adminClientApprove: rateLimitSchema('BROWSER', 'adminClientApprove', BROWSER_DEFAULT),
+    adminClientSuspend: rateLimitSchema('BROWSER', 'adminClientSuspend', BROWSER_DEFAULT),
+    adminClientRemove: rateLimitSchema('BROWSER', 'adminClientRemove', BROWSER_DEFAULT),
+  },
+  failedAuthentication: rateLimitSchema('FAILED', 'authentication', { rateLimitMax: 30, rateLimitWindow: MINUTE_MS }),
+  tokens: {
+    accessTokenTtlMs: positiveInt('ACCESS_TOKEN_TTL_MS', 'Access token lifetime in milliseconds.', 10 * MINUTE_MS),
+    authorizationCodeTtlMs: positiveInt(
+      'AUTHORIZATION_CODE_TTL_MS',
+      'Authorization code lifetime in milliseconds.',
+      MINUTE_MS,
+    ),
+    deviceCodeTtlMs: positiveInt('DEVICE_CODE_TTL_MS', 'Device authorization lifetime in milliseconds.', 10 * MINUTE_MS),
+    devicePollIntervalSeconds: positiveInt(
+      'DEVICE_POLL_INTERVAL_SECONDS',
+      'Seconds a device client must wait between polls.',
+      5,
+    ),
+    exchangedTokenTtlMs: positiveInt(
+      'EXCHANGED_TOKEN_TTL_MS',
+      'Lifetime of an agent-interface token exchanged for an MCP token, in milliseconds.',
+      5 * MINUTE_MS,
+    ),
+  },
+  defaults: {
+    readMaxBytes: positiveInt('DEFAULT_READ_MAX_BYTES', 'Largest text a single agent read returns, in bytes.', 1_048_576),
+    batchMaxChanges: positiveInt('DEFAULT_BATCH_MAX_CHANGES', 'Most changes one agent edit batch may carry.', 100),
+    batchMaxBytes: positiveInt('DEFAULT_BATCH_MAX_BYTES', 'Largest agent edit batch body, in bytes.', 262_144),
+    searchMaxResults: positiveInt('DEFAULT_SEARCH_MAX_RESULTS', 'Most results one agent search returns.', 200),
+    editsPerDay: positiveInt('DEFAULT_EDITS_PER_DAY', 'Applied writes a grant may make per UTC day.', 2000),
+    openSuggestionsPerProject: positiveInt(
+      'DEFAULT_OPEN_SUGGESTIONS_PER_PROJECT',
+      'Open suggestions a grant may hold in one project.',
+      500,
+    ),
+    suggestionsPerProposal: positiveInt(
+      'DEFAULT_SUGGESTIONS_PER_PROPOSAL',
+      'Suggestions one agent proposal may carry.',
+      200,
+    ),
+    maxGrantLifetimeDays: positiveInt('DEFAULT_MAX_GRANT_LIFETIME_DAYS', 'Longest lifetime a grant may be given, in days.', 90),
+    idleRevokeDays: positiveInt('DEFAULT_IDLE_REVOKE_DAYS', 'Days without use after which a grant is revoked.', 30),
+    deletionThresholdPercent: {
+      doc: 'Share of a file an agent edit may delete before it needs approval, in percent.',
+      format: 'percent-int',
+      default: 20,
+      env: 'ASCIIDOCOLLAB_AGENT_DEFAULT_DELETION_THRESHOLD_PERCENT',
+    },
+    deletionThresholdChars: positiveInt(
+      'DEFAULT_DELETION_THRESHOLD_CHARS',
+      'Characters an agent edit may delete before it needs approval.',
+      2000,
+    ),
+  },
+  streams: {
+    perGrantCap: positiveInt('STREAM_PER_GRANT_CAP', 'Event streams one grant may hold open at once.', 4),
+    maxAgeMs: positiveInt('STREAM_MAX_AGE_MS', 'Longest an agent event stream stays open, in milliseconds.', 2 * HOUR_MS),
+    recheckPeriodMs: positiveInt(
+      'STREAM_RECHECK_PERIOD_MS',
+      'How often an open agent event stream re-runs its authorization, in milliseconds.',
+      30_000,
+    ),
+  },
+  collabCallDeadlineMs: positiveInt(
+    'COLLAB_CALL_DEADLINE_MS',
+    'How long the API waits for a collab call made for an agent, in milliseconds; also the deadline every write carries.',
+    5000,
+  ),
+  nonceSecret: {
+    doc: `HMAC key for DPoP nonces, at least ${AGENT_NONCE_SECRET_MIN_LENGTH} characters (e.g. openssl rand -base64 32). Required in production and identical on every API process.`,
+    format: 'agent-nonce-secret',
+    default: '',
+    sensitive: true,
+    env: 'ASCIIDOCOLLAB_AGENT_NONCE_SECRET',
+  },
+};
+
+/**
+ * Enforces what the per-field formats cannot: in production the DPoP nonce secret must be set, because
+ * a per-process random fallback would make a nonce issued by one API process fail on another.
+ *
+ * @param environment - The resolved application environment (`production`, `development` or `test`).
+ * @param agent - The resolved `agent` config fragment.
+ * @throws {Error} If the environment is production and the nonce secret is empty.
+ */
+export function assertAgentConfigConsistent(environment: string, agent: AgentConfig): void {
+  if (environment === 'production' && agent.nonceSecret === '') {
+    throw new Error('ASCIIDOCOLLAB_AGENT_NONCE_SECRET is required in production');
+  }
+}

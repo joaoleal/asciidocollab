@@ -20,6 +20,7 @@ secrets and the compose file derives the URLs from your domain.
 | `ASCIIDOCOLLAB_API_FRONTEND_URL`              | Address people open the app on ([Public address](#public-address))   |
 | `ASCIIDOCOLLAB_AUTH_EMAIL_FROM`               | From address for outbound email; the API refuses to start without it |
 | `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` | Encryption key for stored git tokens (`openssl rand -base64 32`)     |
+| `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`            | Signs the agent interface's nonces (`openssl rand -base64 32`)       |
 
 The API refuses to start without `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`, even if nobody uses git sync. The git
 worker needs the same value. See [Git repository sync](#git-repository-sync).

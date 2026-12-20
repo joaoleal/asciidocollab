@@ -25,6 +25,7 @@ import { createMtlsFetch } from './extensions/mtls-fetch.js';
 import { createCollabServer } from './server.js';
 import { createCollabConfig } from './config/collab-config.js';
 import pino from 'pino';
+import { COLLAB_LOG_REDACT_PATHS } from './log-redaction.js';
 
 /** Wires up all dependencies and returns the configured server and its supporting objects. */
 export async function compositionRoot() {
@@ -53,7 +54,7 @@ export async function compositionRoot() {
   // re-matches live content with exactly the same semantics as the API search.
   const regexEngine = new Re2RegexEngine();
 
-  const logger = pino({ redact: ['req.headers.cookie', 'req.headers.Cookie'] });
+  const logger = pino({ redact: [...COLLAB_LOG_REDACT_PATHS] });
 
   const tlsCert = config.get('apiInternalTls.cert');
   const tlsKey = config.get('apiInternalTls.key');

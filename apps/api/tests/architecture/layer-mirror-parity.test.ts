@@ -1,9 +1,6 @@
 import * as core from '@asciidocollab/asciidoc-core';
 import {
   REVIEW_BODY_MAX_LEN as DOMAIN_REVIEW_BODY_MAX_LEN,
-  REVIEW_ITEM_KINDS as DOMAIN_REVIEW_ITEM_KINDS,
-  REVIEW_ITEM_STATUSES as DOMAIN_REVIEW_ITEM_STATUSES,
-  ANCHOR_STATES as DOMAIN_ANCHOR_STATES,
   DEFAULT_KEY_BINDINGS,
   gitRemoteUrlCarriesCredentials,
   DISPLAY_NAME_MAX_CHARACTERS as DOMAIN_DISPLAY_NAME_MAX_CHARACTERS,
@@ -11,9 +8,6 @@ import {
 } from '@asciidocollab/domain';
 import {
   REVIEW_BODY_MAX_LEN as SHARED_REVIEW_BODY_MAX_LEN,
-  REVIEW_ITEM_KINDS as SHARED_REVIEW_ITEM_KINDS,
-  REVIEW_ITEM_STATUSES as SHARED_REVIEW_ITEM_STATUSES,
-  ANCHOR_STATES as SHARED_ANCHOR_STATES,
   DEFAULT_EDITOR_KEY_COMBOS,
   remoteUrlCarriesCredentials,
   DISPLAY_NAME_MAX_CHARACTERS as SHARED_DISPLAY_NAME_MAX_CHARACTERS,
@@ -22,8 +16,9 @@ import {
 
 /**
  * `@asciidocollab/shared` is a LEAF in `onion.config.json` — it may not import the domain, so the review
- * enums and the body-length limit exist as independent declarations on each side (see the comments in
- * `packages/shared/src/review/constants.ts` and `enums.ts`). Mirroring buys the layering at the cost of
+ * body-length limit exists as independent declarations on each side (see the comment in
+ * `packages/shared/src/review/constants.ts`; the review value sets need no mirror, because both sides
+ * import them from `@asciidocollab/primitives`). Mirroring buys the layering at the cost of
  * a drift risk, and that risk needs a test somewhere that can see BOTH sides.
  *
  * That somewhere is here. `apps/api` is the layer permitted to import domain, shared and asciidoc-core
@@ -43,12 +38,6 @@ describe('cross-layer mirror parity', () => {
 
   test('the review body limit agrees between shared and domain', () => {
     expect(SHARED_REVIEW_BODY_MAX_LEN).toBe(DOMAIN_REVIEW_BODY_MAX_LEN);
-  });
-
-  test('the review enum value sets agree between shared and domain', () => {
-    expect([...SHARED_REVIEW_ITEM_KINDS]).toEqual([...DOMAIN_REVIEW_ITEM_KINDS]);
-    expect([...SHARED_REVIEW_ITEM_STATUSES]).toEqual([...DOMAIN_REVIEW_ITEM_STATUSES]);
-    expect([...SHARED_ANCHOR_STATES]).toEqual([...DOMAIN_ANCHOR_STATES]);
   });
 
   test('the editor shortcut defaults agree between shared and domain', () => {

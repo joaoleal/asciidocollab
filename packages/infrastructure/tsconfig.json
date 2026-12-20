@@ -20,6 +20,7 @@
   "references": [
     { "path": "../domain" },
     { "path": "../shared" },
+    { "path": "../primitives" },
     { "path": "../db" }
   ]
 }

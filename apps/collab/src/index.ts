@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import pino from 'pino';
+import { COLLAB_LOG_REDACT_PATHS } from './log-redaction.js';
 import { compositionRoot } from './composition-root.js';
 import { startOrphanedRoomWatchdog } from './watchdog.js';
 import { verifySharedStorage } from './storage-probe.js';
 import { startInternalEditServer } from './internal-edit-server.js';
 
 const logger = pino({
-  redact: ['req.headers.cookie', 'req.headers.Cookie'],
+  redact: [...COLLAB_LOG_REDACT_PATHS],
 });
 
 async function main() {

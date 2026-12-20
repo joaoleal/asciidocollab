@@ -3,7 +3,7 @@ import { ReviewComment } from '../../entities/review-comment';
 import { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { UserId } from '../../value-objects/ids/user-id';
-import { ReviewItemKind } from '../../constants/review';
+import { DiscussionItemKind } from '../../constants/review';
 import { ReviewCommentRepository } from '../../ports/review/review-comment.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -19,7 +19,7 @@ import { requireProjectEditor } from './review-authorization';
 /** Command to convert a review item between comment and task kinds. */
 export interface ConvertToTaskCommand {
   /** The target kind: `task` promotes a comment; `comment` reverts a task. */
-  kind: ReviewItemKind;
+  kind: DiscussionItemKind;
 }
 
 /** Result of {@link ConvertToTaskUseCase.execute}. */

@@ -3,6 +3,9 @@
 import type { AnchorQuoteDto } from './review.dto';
 import type { ReviewItemKind, ReviewItemStatus } from './enums';
 
+/** The kinds a person creates and converts between directly; a suggestion is proposed, never converted. */
+export type DiscussionItemKind = Exclude<ReviewItemKind, 'suggestion'>;
+
 /** Anchor payload supplied when creating a root item. */
 export interface CreateAnchorInput {
   /** Base64-encoded Yjs RelativePosition pair (start,end). */
@@ -18,7 +21,7 @@ export interface CreateAnchorInput {
 /** Create a root comment or task on a document passage. */
 export interface CreateReviewItemInput {
   /** Whether to create a comment or a task. */
-  kind: ReviewItemKind;
+  kind: DiscussionItemKind;
   /** The body text (non-empty, ≤ REVIEW_BODY_MAX_LEN). */
   body: string;
   /** The passage anchor. */
@@ -46,7 +49,7 @@ export interface ResolveInput {
 /** Convert a comment to a task or a task back to a comment. */
 export interface ConvertToTaskInput {
   /** Target kind after conversion. */
-  kind: ReviewItemKind;
+  kind: DiscussionItemKind;
 }
 
 /** Assign (or clear) a task's assignee and optional due date. */

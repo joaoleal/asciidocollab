@@ -134,6 +134,9 @@ services:
       ASCIIDOCOLLAB_AUTH_SESSION_SECRET: ${ASCIIDOCOLLAB_AUTH_SESSION_SECRET:?run ./docker/generate-secrets.sh first}
       ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY: ${ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY:?run ./docker/generate-secrets.sh first}
 
+      # Keys the DPoP nonces of the LLM agent interface; the api refuses to start without it.
+      ASCIIDOCOLLAB_AGENT_NONCE_SECRET: ${ASCIIDOCOLLAB_AGENT_NONCE_SECRET:?run ./docker/generate-secrets.sh again to add it}
+
       # Shared file storage — MUST be the same volume at the same path as
       # collab, or collab's startup check fails and live edits would diverge.
       ASCIIDOCOLLAB_STORAGE_PATH: /data/storage

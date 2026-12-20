@@ -19,7 +19,7 @@ import {
   ProjectId,
   DocumentId,
   ReviewCommentId,
-  isReviewItemKind,
+  isDiscussionItemKind,
   isReviewItemStatus,
   // The body limit is a business rule, and the API is a layer that may read the domain directly. The
   // route's `maxLength` rejects an over-long body early, but it is enforcing the DOMAIN's rule, so it
@@ -170,7 +170,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       const projectId = ProjectId.create(request.params.projectId);
       const documentId = DocumentId.create(request.params.documentId);
       const { kind, body, anchor } = request.body;
-      if (!isReviewItemKind(kind)) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'invalid kind' } });
+      if (!isDiscussionItemKind(kind)) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'invalid kind' } });
 
       const useCase = new CreateReviewCommentUseCase(
         request.server.repos.reviewComment,
@@ -388,7 +388,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         }
         case 'convert': {
           const kind = request.body.kind;
-          if (!kind || !isReviewItemKind(kind)) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'invalid kind' } });
+          if (!kind || !isDiscussionItemKind(kind)) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'invalid kind' } });
           result = await new ConvertToTaskUseCase(
             request.server.repos.reviewComment,
             request.server.repos.projectMember,

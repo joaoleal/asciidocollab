@@ -13,11 +13,13 @@
   "dependencies": {
     "@asciidocollab/db": "workspace:*",
     "@asciidocollab/domain": "workspace:*",
+    "@asciidocollab/primitives": "workspace:*",
     "@asciidocollab/shared": "workspace:*",
     "@fastify/session": "^11.1.2",
     "@prisma/client": "^7.9.1",
     "argon2": "^0.45.1",
     "fastify": "^5.12.9",
+    "jose": "6.2.8",
     "nodemailer": "^10.6.7",
     "pino": "^10.3.1",
     "re2": "^1.26.1"

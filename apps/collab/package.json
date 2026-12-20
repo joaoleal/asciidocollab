@@ -16,6 +16,7 @@
     "@asciidocollab/db": "workspace:*",
     "@asciidocollab/domain": "workspace:*",
     "@asciidocollab/infrastructure": "workspace:*",
+    "@asciidocollab/primitives": "workspace:*",
     "@asciidocollab/shared": "workspace:*",
     "@hocuspocus/server": "^4.5.0",
     "@prisma/adapter-pg": "^7.9.1",

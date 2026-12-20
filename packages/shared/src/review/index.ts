@@ -20,6 +20,7 @@ export type {
   ThreadDto,
 } from './review.dto';
 export type {
+  DiscussionItemKind,
   CreateAnchorInput,
   CreateReviewItemInput,
   ReplyInput,

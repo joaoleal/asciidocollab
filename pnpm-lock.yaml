@@ -200,6 +200,9 @@ importers:
       '@asciidocollab/infrastructure':
         specifier: workspace:*
         version: link:../../packages/infrastructure
+      '@asciidocollab/primitives':
+        specifier: workspace:*
+        version: link:../../packages/primitives
       '@asciidocollab/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -668,6 +671,9 @@ importers:
       '@asciidocollab/domain':
         specifier: workspace:*
         version: link:../domain
+      '@asciidocollab/primitives':
+        specifier: workspace:*
+        version: link:../primitives
       '@asciidocollab/shared':
         specifier: workspace:*
         version: link:../shared
@@ -683,6 +689,9 @@ importers:
       fastify:
         specifier: ^5.12.9
         version: 5.12.9
+      jose:
+        specifier: 6.2.8
+        version: 6.2.8
       nodemailer:
         specifier: ^10.6.7
         version: 10.6.7

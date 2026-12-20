@@ -19,6 +19,7 @@ import { ReviewOperationInvalidError } from '../errors/review/review-operation-i
  * @invariant `body` is non-empty.
  * @invariant A reply carries no anchor, status, assignee, or due date and is a comment.
  * @invariant `status`/`assignee`/`dueDate` are non-null only on task-kind items.
+ * @invariant A suggestion is a root item and is never resolved or converted: it is accepted or rejected.
  * @invariant Anchor fields exist only on root items.
  */
 export class ReviewComment {
@@ -71,6 +72,11 @@ export class ReviewComment {
       if (status !== null) throw new Error('a comment must not carry a status');
       if (assigneeId !== null) throw new Error('a comment must not carry an assignee');
       if (dueDate !== null) throw new Error('a comment must not carry a due date');
+    } else if (kind === 'suggestion') {
+      if (status !== null) throw new Error('a suggestion must not carry a status');
+      if (assigneeId !== null) throw new Error('a suggestion must not carry an assignee');
+      if (dueDate !== null) throw new Error('a suggestion must not carry a due date');
+      if (resolvedAt !== null) throw new Error('a suggestion is never resolved');
     } else {
       // root task
       if (status === null) throw new Error('a task must carry a status');
@@ -109,6 +115,11 @@ export class ReviewComment {
   /** @returns Whether this item is a pure comment. */
   isComment(): boolean {
     return this._kind === 'comment';
+  }
+
+  /** @returns Whether this item is a suggested change, which is accepted or rejected rather than resolved. */
+  isSuggestion(): boolean {
+    return this._kind === 'suggestion';
   }
 
   /** @returns Whether this item currently carries a resolution stamp. */
@@ -188,6 +199,7 @@ export class ReviewComment {
   convertToTask(): void {
     if (this.isReply()) throw new ReviewOperationInvalidError('a reply cannot become a task');
     if (this.isTask()) throw new ReviewOperationInvalidError('item is already a task');
+    if (this.isSuggestion()) throw new ReviewOperationInvalidError('a suggestion cannot become a task');
     this._kind = 'task';
     this._status = 'open';
     // A promoted comment starts as an OPEN task, so drop any resolution stamp it
@@ -255,6 +267,7 @@ export class ReviewComment {
    */
   resolveAsComment(resolverId: UserId | null): void {
     if (this.isTask()) throw new ReviewOperationInvalidError('a task is resolved via its status');
+    if (this.isSuggestion()) throw new ReviewOperationInvalidError('a suggestion is accepted or rejected, not resolved');
     if (this.isResolved()) return;
     this._stampResolved(resolverId);
     this._touch();
@@ -268,6 +281,7 @@ export class ReviewComment {
    */
   reopenAsComment(): void {
     if (this.isTask()) throw new ReviewOperationInvalidError('a task is reopened via its status');
+    if (this.isSuggestion()) throw new ReviewOperationInvalidError('a suggestion is accepted or rejected, not reopened');
     if (!this.isResolved()) return;
     this._clearResolved();
     this._touch();

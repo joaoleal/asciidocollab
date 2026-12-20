@@ -16,9 +16,9 @@
     { "from": "asciidoc-pdf", "allowedImports": ["asciidoc-core"] },
     { "from": "domain", "allowedImports": ["asciidoc-core", "primitives"] },
     { "from": "shared", "allowedImports": ["asciidoc-core", "primitives"] },
-    { "from": "infrastructure", "allowedImports": ["domain", "shared"] },
+    { "from": "infrastructure", "allowedImports": ["domain", "shared", "primitives"] },
     { "from": "api", "allowedImports": ["domain", "infrastructure", "shared", "primitives"] },
-    { "from": "collab", "allowedImports": ["domain", "infrastructure", "shared"] },
+    { "from": "collab", "allowedImports": ["domain", "infrastructure", "shared", "primitives"] },
     { "from": "web", "allowedImports": ["shared", "asciidoc-core", "asciidoc-pdf", "primitives"] }
   ]
 }

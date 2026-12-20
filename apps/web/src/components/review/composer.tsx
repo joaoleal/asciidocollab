@@ -6,7 +6,7 @@ import {
   REACTION_EMOJI_ALLOWLIST,
   REVIEW_BODY_MAX_LEN,
   type CreateAnchorInput,
-  type ReviewItemKind,
+  type DiscussionItemKind,
 } from '@asciidocollab/shared';
 import { createReviewItem, replyToThread, editReviewItem } from '@/lib/api/review';
 import { cn } from '@/lib/utilities';
@@ -47,7 +47,7 @@ export interface NewCommentComposerProperties extends CommonComposerProperties {
   /** The captured selection anchor from {@link captureAnchor}. */
   anchor: CreateAnchorInput;
   /** The kind to create; defaults to `comment`. */
-  kind?: ReviewItemKind;
+  kind?: DiscussionItemKind;
 }
 
 /** Reply mode: appends a reply to an existing thread's root. */

@@ -6,7 +6,7 @@ import { ProjectId } from '../../value-objects/ids/project-id';
 import { DocumentId } from '../../value-objects/ids/document-id';
 import { UserId } from '../../value-objects/ids/user-id';
 import { ReviewAnchor, AnchorQuote } from '../../value-objects/review/review-anchor';
-import { ReviewItemKind, REVIEW_BODY_MAX_LEN } from '../../constants/review';
+import { DiscussionItemKind, REVIEW_BODY_MAX_LEN } from '../../constants/review';
 import { ReviewCommentRepository } from '../../ports/review/review-comment.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -34,7 +34,7 @@ export interface CreateAnchorCommand {
 /** Command to create a root review comment or task. */
 export interface CreateReviewItemCommand {
   /** Whether to create a comment or a task. */
-  kind: ReviewItemKind;
+  kind: DiscussionItemKind;
   /** The body text. */
   body: string;
   /** The passage anchor. */

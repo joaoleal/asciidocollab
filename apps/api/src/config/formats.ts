@@ -154,3 +154,37 @@ convict.addFormat({
     }
   },
 });
+
+/**
+ * Custom convict format for a whole percentage from 1 to 100.
+ *
+ * Used for shares such as the agent deletion threshold, where 0 would send every edit to approval and
+ * anything above 100 could never be reached.
+ */
+convict.addFormat({
+  name: 'percent-int',
+  coerce: (value: unknown) => (typeof value === 'string' ? Number(value) : value),
+  validate: (value: unknown) => {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 100) {
+      throw new Error(`must be an integer from 1 to 100, got ${String(value)}`);
+    }
+  },
+});
+
+/**
+ * Custom convict format for the DPoP nonce secret: empty (unset), or at least 32 characters.
+ *
+ * Whether it may be empty depends on the environment, which a per-field format cannot see; loading the
+ * config refuses an empty one in production.
+ */
+convict.addFormat({
+  name: 'agent-nonce-secret',
+  validate: (value: unknown) => {
+    if (typeof value !== 'string') {
+      throw new TypeError('must be a string');
+    }
+    if (value.length > 0 && value.length < 32) {
+      throw new Error('must be at least 32 characters (e.g. openssl rand -base64 32)');
+    }
+  },
+});
