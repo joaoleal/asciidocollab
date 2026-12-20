@@ -73,13 +73,15 @@ const ATTRIBUTE_SUBS = new Set(['a', 'attributes', 'n', 'normal']);
 /** The first letters of the macro names, so the pattern runs only where a macro can start. */
 const MACRO_INITIALS = new Set(['s', 'l', 'a', 'p']);
 
-/**
- * A line that opens a block of its own, whose text Asciidoctor substitutes apart from the line above:
- * a list item, a heading, a block title, a block attribute line or a delimiter. Group 1 is set for the
- * single-line kinds, which also end their block at the end of the line.
- */
-const BLOCK_LINE_RE =
-  /^(?:[ \t]*(?:[*-]+|\.+|\d+\.)[ \t]+\S|(=+[ \t]+\S.*|\.[^\s.].*|\[.*\][ \t]*|(?:-{4,}|={4,}|\*{4,}|_{4,}|\+{4,}|\.{4,}|\/{4,}|--|[|,:!]===)[ \t]*)$)/;
+// A list item line: its text is a block of its own when it opens a block or continues a list.
+const LIST_ITEM_LINE_RE = /^[ \t]*(?:[*-]+|\.+|\d+\.)[ \t]+\S/;
+
+// A heading, block title or block attribute line: a block of its own, but only where a block may start
+// (inside a paragraph, Asciidoctor reads such a line as paragraph text).
+const SINGLE_LINE_BLOCK_RE = /^(?:=+[ \t]+\S|\.[^\s.]|\[.*\][ \t]*$)/;
+
+// A delimiter line, which ends a paragraph wherever it stands.
+const DELIMITER_LINE_RE = /^(?:-{4,}|={4,}|\*{4,}|_{4,}|\+{4,}|\.{4,}|\/{4,}|--|[|,:!]===)[ \t]*$/;
 
 /** The fence of a table, inside which every `|` starts a cell of its own. */
 const TABLE_FENCE_RE = /^\|===[ \t]*$/;
@@ -134,8 +136,9 @@ export function literalInlineRanges(content: string, excluded: readonly TextSpan
 }
 
 /**
- * Zero-width boundaries between blocks that no blank line separates: before a list item, around a
- * heading, block title, block attribute or delimiter line, and before each table cell. Lines inside
+ * Zero-width boundaries between blocks that no blank line separates, following Asciidoctor: around a
+ * delimiter line anywhere; around a heading, block title or block attribute line, and before a list
+ * item, where a block may start; before each further item of a list; before each table cell. Lines inside
  * `excluded` (a listing showing `|===`, say) are code, not structure, and are passed over.
  */
 function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSpan[] {
@@ -143,21 +146,40 @@ function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSp
   const skipped = excluded.toSorted((left, right) => left.from - right.from);
   let skip = 0;
   let inTable = false;
+  let blockStart = true; // a block may start on this line
+  let inList = false; // the current block is a list, so a new item starts a block of its own
   let lineStart = 0;
   while (lineStart <= content.length) {
     const newline = content.indexOf('\n', lineStart);
     const lineEnd = newline === -1 ? content.length : newline;
     while (skip < skipped.length && skipped[skip].to <= lineStart) skip++;
     if (skip < skipped.length && skipped[skip].from <= lineStart) {
+      blockStart = true; // a listing or an attribute entry ends where the next block may start
+      inList = false;
       if (newline === -1) break;
       lineStart = newline + 1;
       continue;
     }
     const line = content.slice(lineStart, lineEnd);
-    const block = BLOCK_LINE_RE.exec(line);
-    if (block !== null) {
+    const around = (): void => {
+      boundaries.push({ from: lineStart, to: lineStart }, { from: lineEnd, to: lineEnd });
+    };
+    if (line.trim() === '') {
+      blockStart = true;
+      inList = false;
+    } else if (DELIMITER_LINE_RE.test(line)) {
+      around();
+      blockStart = true;
+      inList = false;
+    } else if (LIST_ITEM_LINE_RE.test(line) && (blockStart || inList)) {
       boundaries.push({ from: lineStart, to: lineStart });
-      if (block[1] !== undefined) boundaries.push({ from: lineEnd, to: lineEnd });
+      blockStart = false;
+      inList = true;
+    } else if (SINGLE_LINE_BLOCK_RE.test(line) && blockStart) {
+      around();
+      inList = false;
+    } else {
+      blockStart = false;
     }
     if (TABLE_FENCE_RE.test(line)) {
       inTable = !inTable;

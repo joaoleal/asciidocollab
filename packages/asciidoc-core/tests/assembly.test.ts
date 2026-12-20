@@ -402,6 +402,24 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toContain('[placeholder missing.adoc]');
   });
 
+  it('puts the placeholder of an include under a paragraph line before its entries, ending the paragraph', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'Some prose.\ninclude::vars.adoc[]',
+      'vars.adoc': ':product: Foo',
+    }), hide);
+    expect(result.content).toBe('Some prose.\n[placeholder vars.adoc]\n:product: Foo');
+  });
+
+  it('decides each placeholder above the title against the attributes in scope at it', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::a.adoc[]\ninclude::b.adoc[]\nifdef::draft[]\n= Title\nendif::[]\nBody',
+      'a.adoc': ':draft:',
+      'b.adoc': ':draft!:',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder a.adoc]');
+    expect(result.content).toContain('[placeholder b.adoc]');
+  });
+
   it('places a placeholder for an include that opens a document without a header', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'Some prose.\ninclude::ch1.adoc[]',

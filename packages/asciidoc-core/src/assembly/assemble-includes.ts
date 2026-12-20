@@ -203,6 +203,13 @@ function namesBlockStyle(line: string): boolean {
   return /^[A-Za-z]/.test(first) && !first.includes('=');
 }
 
+/** True when both attribute maps hold the same entries. */
+function sameAttributes(left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): boolean {
+  if (left.size !== right.size) return false;
+  for (const [name, value] of left) if (right.get(name) !== value) return false;
+  return true;
+}
+
 // The phase after a header line that is neither blank, a comment nor an attribute entry: the author line,
 // then the revision line, then the body.
 const HEADER_LINE_AFTER = { author: 'revision', revision: 'after', after: 'body' } as const;
@@ -263,6 +270,15 @@ class HeaderWalk {
   }
 
   /**
+   * Whether the walk is still above the document title, where every attribute entry belongs to the header.
+   *
+   * @returns `true` before the title (or the first body line) has been read.
+   */
+  isAboveTitle(): boolean {
+    return this.phase === 'pre';
+  }
+
+  /**
    * Whether a placeholder block may stand for the include on `lines[index]`. Inside the header it may
    * not, and that includes the run of entries an untitled document opens with. Above the title it may not either when header material follows it (the title or another
    * attribute entry), because the block would end the header there. A placeholder that is allowed
@@ -284,13 +300,17 @@ class HeaderWalk {
   /** Where the last look-ahead stopped and what it found; one look-ahead serves every include before it. */
   private scanEnd = -1;
   private scanResult = false;
+  /** The attributes the last look-ahead evaluated its conditional regions against. */
+  private scanAttributes: ReadonlyMap<string, string> = new Map();
 
   /**
    * True when, past the skippable lines and comment blocks below `index`, the header goes on: an
    * attribute entry comes up, or a document title that no block style turns into a section.
    */
   private headerFollows(lines: readonly string[], index: number, attributes: ReadonlyMap<string, string>): boolean {
-    if (index < this.scanEnd) return this.scanResult;
+    // A hidden include between two lookups may change the attributes that decide a region below.
+    if (index < this.scanEnd && sameAttributes(attributes, this.scanAttributes)) return this.scanResult;
+    this.scanAttributes = new Map(attributes);
     let styled = this.styled;
     // Asciidoctor never sees the lines of an inactive region, so neither does this look-ahead.
     const regions = new ConditionalRegionStack();
@@ -605,6 +625,12 @@ export function assembleIncludes(
         // the parent attributes all resulting lines to the include directive.
         const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, false, null);
         const lines: string[] = [];
+        // In the body the placeholder block comes first, ending any paragraph above it before the child's
+        // entries. Above the document title it comes last: those entries belong to the header, which a
+        // block before them would end. Every line here maps to the directive, so the order leaves the
+        // source map unchanged.
+        const placeholderLast = header !== null && header.isAboveTitle();
+        if (hideMode && emit && !placeholderLast) lines.push(...placeholder(resolved.path, directiveLine));
         if (childOffset !== offset) {
           lines.push(`:leveloffset: ${absolute(childOffset)}`);
           if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });
@@ -621,10 +647,7 @@ export function assembleIncludes(
           lines.push(`:leveloffset: ${absolute(offset)}`);
           if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });
         }
-        // The placeholder goes after the child's entries: above the document title they belong to the
-        // header, which a block before them would end. Every line here maps to the directive, so the
-        // order leaves the source map unchanged.
-        if (hideMode && emit) lines.push(...placeholder(resolved.path, directiveLine));
+        if (hideMode && emit && placeholderLast) lines.push(...placeholder(resolved.path, directiveLine));
         return lines;
       }
 

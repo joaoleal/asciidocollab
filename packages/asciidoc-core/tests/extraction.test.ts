@@ -1284,6 +1284,17 @@ describe('extractReferences over verbatim and empty targets', () => {
     expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target)).toEqual(['date']);
   });
 
+  // Inside a paragraph, a line shaped like a list item, title, heading or attribute line is paragraph
+  // text, as in Asciidoctor, so a passthrough reaches across it.
+  test.each([
+    ['a list-item line', 'Para g++ text\n* Set {cc} and g++\n'],
+    ['a title line', 'Para g++ text\n.Set {cc} and g++\n'],
+    ['a heading line', 'Para g++ text\n== Set {cc} and g++\n'],
+    ['an attribute-shaped line', 'The stem:[\\bar{t} +\n[x] b] holds.\n'],
+  ])('a passthrough in a paragraph reaches across %s', (_label, content) => {
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
+  });
+
   test('a table fence shown inside a listing does not split later passthroughs at each pipe', () => {
     const content = '----\n|===\n----\n\nType `+{a|b}+` or stem:[x|{t}] here.\n';
     expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
