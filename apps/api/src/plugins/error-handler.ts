@@ -20,7 +20,7 @@ import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
  * @param reply - The reply the rate limiter has already stamped with the real remaining time.
  * @returns Whole seconds, always positive.
  */
-function extractRetryAfterSeconds(error: FastifyError | Error, reply: FastifyReply): number {
+export function extractRetryAfterSeconds(error: FastifyError | Error, reply: FastifyReply): number {
   const fromReply = toPositiveSeconds(reply.getHeader('retry-after'));
   if (fromReply !== null) return fromReply;
 
