@@ -147,6 +147,21 @@ describe('a lint ending on the space inserted before a placeholder', () => {
     expect(diagnostic.grammarSuggestions).toEqual([]);
   });
 
+  test('offers no insert fix, which would land inside the construct', () => {
+    const diagnostic = lintToDiagnostic(lint({ span: { start: 0, end: 5 }, suggestions: [{ text: ',', kind: 'insert-after' }] }), segment);
+    expect(diagnostic.grammarSuggestions).toEqual([]);
+  });
+
+  test('offers no insert fix for a span ending partway into the noun', () => {
+    const diagnostic = lintToDiagnostic(lint({ span: { start: 0, end: 6 }, suggestions: [{ text: ',', kind: 'insert-after' }] }), segment);
+    expect(diagnostic.grammarSuggestions).toEqual([]);
+  });
+
+  test('still offers an insert fix for a span ending with the noun', () => {
+    const diagnostic = lintToDiagnostic(lint({ span: { start: 0, end: 9 }, suggestions: [{ text: ',', kind: 'insert-after' }] }), segment);
+    expect(diagnostic.grammarSuggestions).toEqual([{ text: ',', kind: 'insert-after' }]);
+  });
+
   test('still offers a fix that ends before it', () => {
     const diagnostic = lintToDiagnostic(lint({ span: { start: 0, end: 4 }, suggestions: [{ text: 'words', kind: 'replace' }] }), segment);
     expect(diagnostic.grammarSuggestions).toEqual([{ text: 'words', kind: 'replace' }]);

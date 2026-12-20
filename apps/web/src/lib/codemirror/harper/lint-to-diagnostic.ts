@@ -62,9 +62,11 @@ export function lintToDiagnostic(lint: EngineLint, segment: ProseSegment): Gramm
   // one that inserts after a display formula would write onto its closing fence.
   // The same goes for any span over markup the checker never saw (a dropped `*`): the range a fix
   // rewrites would take the markup with it.
+  // An insertion lands after the span's last character, which is inside the construct unless the span
+  // ends with the whole noun.
   const touched = touchedPlaceholders(lint.span, segment);
   const insertOnly = touched.length > 0 || coversHiddenText(lint.span, segment);
-  const suggestions = touched.some((placeholder) => placeholder.block === true)
+  const suggestions = touched.some((placeholder) => placeholder.block === true || placeholder.end > lint.span.end)
     ? []
     : (insertOnly ? lint.suggestions.filter((suggestion) => suggestion.kind === 'insert-after') : lint.suggestions);
   return {
