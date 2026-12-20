@@ -58,6 +58,10 @@ export const GRAMMAR_DIAGNOSTIC_SOURCE = 'harper';
 export function lintToDiagnostic(lint: EngineLint, segment: ProseSegment): GrammarDiagnostic {
   const { from, to } = spanToDocumentRange(segment, lint.span.start, lint.span.end);
   const category = categoryForLintKind(lint.kind);
+  // A fix that replaces or removes the span would overwrite the construct a placeholder stands for.
+  const suggestions = overlapsPlaceholder(lint.span, segment)
+    ? lint.suggestions.filter((suggestion) => suggestion.kind === 'insert-after')
+    : lint.suggestions;
   return {
     from,
     to,
@@ -69,25 +73,46 @@ export function lintToDiagnostic(lint: EngineLint, segment: ProseSegment): Gramm
     message: lint.message,
     markClass: GRAMMAR_CATEGORY_MARK_CLASS[category],
     category,
-    grammarSuggestions: lint.suggestions,
+    grammarSuggestions: suggestions,
     grammarLint: lint,
     grammarSegmentText: segment.text,
     // One-click fixes in the inline lint tooltip (the "diagnostic/tooltip surface"). Each applies its
     // fix as an ordinary document change through the CRDT.
-    actions: grammarSuggestionActions(lint.suggestions),
+    actions: grammarSuggestionActions(suggestions),
   };
 }
 
 /**
- * Whether a lint should be reported for the segment it was found in. A list item, a table cell or a
- * description is a fragment that may properly begin in lowercase (`* administering Linux servers;`),
- * so the capitalisation lint on its OPENING word is the checker misreading the fragment as a sentence.
- * A capitalisation lint later in the fragment (after a full stop) still stands.
+ * Whether a lint should be reported for the segment it was found in.
+ *
+ * A list item, a table cell or a description is a fragment that may properly begin in lowercase
+ * (`* administering Linux servers;`), so the capitalisation lint on its OPENING word is the checker
+ * misreading the fragment as a sentence; a capitalisation lint later in the fragment still stands. A
+ * lint whose span holds nothing but placeholder nouns (`Code Code` for two adjacent code spans) is about
+ * the stand-ins, not the author's words, unless its fix only inserts text after them.
  *
  * @param lint - The lint the engine reported.
  * @param segment - The segment it was found in.
- * @returns `false` only for the opening-capitalisation lint of a fragment.
+ * @returns `false` for a fragment's opening-capitalisation lint and for a lint about placeholders alone.
  */
-export function isReportableLint(lint: Pick<EngineLint, 'kind' | 'span'>, segment: ProseSegment): boolean {
-  return !(segment.fragment === true && lint.kind === 'Capitalization' && lint.span.start === 0);
+export function isReportableLint(lint: Pick<EngineLint, 'kind' | 'span' | 'suggestions'>, segment: ProseSegment): boolean {
+  if (segment.fragment === true && lint.kind === 'Capitalization' && lint.span.start === 0) return false;
+  const onlyInserts = lint.suggestions.length > 0 && lint.suggestions.every((suggestion) => suggestion.kind === 'insert-after');
+  return onlyInserts || !onlyPlaceholders(lint.span, segment);
+}
+
+/** True when every non-space character of `span` belongs to a placeholder noun. */
+function onlyPlaceholders(span: EngineLint['span'], segment: ProseSegment): boolean {
+  const placeholders = segment.placeholders ?? [];
+  if (placeholders.length === 0 || span.end <= span.start) return false;
+  for (let index = span.start; index < span.end; index++) {
+    if (/\s/.test(segment.text[index] ?? '')) continue;
+    if (!placeholders.some((placeholder) => index >= placeholder.start && index < placeholder.end)) return false;
+  }
+  return true;
+}
+
+/** True when `span` shares at least one character with a placeholder noun. */
+function overlapsPlaceholder(span: EngineLint['span'], segment: ProseSegment): boolean {
+  return (segment.placeholders ?? []).some((placeholder) => span.start < placeholder.end && placeholder.start < span.end);
 }

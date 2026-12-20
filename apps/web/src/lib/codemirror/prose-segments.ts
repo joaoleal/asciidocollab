@@ -135,6 +135,19 @@ export interface ProseSegment {
    * properly begin in lowercase, unlike a sentence of a paragraph.
    */
   fragment?: boolean;
+  /**
+   * Where the placeholder nouns sit in `text`, as `[start, end)` ranges, ascending; absent when there
+   * are none. A lint about a placeholder alone is about the stand-in, not the author's writing.
+   */
+  placeholders?: PlaceholderSpan[];
+}
+
+/** One placeholder noun's position in its segment's text. */
+export interface PlaceholderSpan {
+  /** Index of the noun's first character in the segment text. */
+  start: number;
+  /** Index just past the noun's last character. */
+  end: number;
 }
 
 const KEEP = 0;
@@ -460,6 +473,8 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
   // Indices into `chars` at which a segment must end (a forced segment start was crossed there), each
   // with whether the segment beginning there is a fragment.
   const forcedBreaks = new Map<number, boolean>();
+  // Each placeholder noun's position in `chars`, ascending.
+  const placeholderSpans: PlaceholderSpan[] = [];
   const forceBreak = (offset: number): void => {
     const fragment = segmentStarts.get(offset);
     if (fragment === undefined) return;
@@ -508,6 +523,7 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
         map.push(from);
       }
       const word = followsAn() ? PLACEHOLDER_AFTER_AN : PLACEHOLDER;
+      placeholderSpans.push({ start: chars.length, end: chars.length + word.length });
       for (let offset = 0; offset < word.length; offset++) {
         chars.push(word[offset]);
         map.push(offset === word.length - 1 ? to - 1 : Math.min(from + offset, to - 1));
@@ -588,10 +604,14 @@ export function extractProseSegments(tree: Tree | SyntaxNode, text: string): Pro
         index_++;
       }
     }
+    const placeholders = placeholderSpans
+      .filter((span) => span.start >= start && span.end <= lastProse + 1)
+      .map((span) => ({ start: span.start - start, end: span.end - start }));
     segments.push({
       text: chars.slice(start, lastProse + 1).join(''),
       map: map.slice(start, lastProse + 1),
       ...(fragment ? { fragment: true } : {}),
+      ...(placeholders.length > 0 ? { placeholders } : {}),
     });
     index = index_;
   }

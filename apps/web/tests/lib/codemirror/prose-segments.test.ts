@@ -476,6 +476,14 @@ describe('extractProseSegments', () => {
       });
     });
 
+    test('each segment records where its placeholders sit in its text', () => {
+      const text = 'Intro.\n\nRun `a` and {tool}ctl now.\n';
+      const [first, second] = extractProseSegments(parse(text), text);
+      expect(first.placeholders).toBeUndefined();
+      expect(second.text).toBe('Run Code and Code now.');
+      expect(second.placeholders).toEqual([{ start: 4, end: 8 }, { start: 13, end: 17 }]);
+    });
+
     test('an invisible index term leaves no placeholder', () => {
       expect(segmentTexts('The journal indexterm:[journal] keeps events.\n')).toEqual(['The journal keeps events.']);
     });

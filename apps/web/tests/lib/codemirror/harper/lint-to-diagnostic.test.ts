@@ -1,4 +1,4 @@
-import { lintToDiagnostic } from '@/lib/codemirror/harper/lint-to-diagnostic';
+import { isReportableLint, lintToDiagnostic } from '@/lib/codemirror/harper/lint-to-diagnostic';
 import { GRAMMAR_CATEGORY_MARK_CLASS } from '@/lib/codemirror/harper/category-colors';
 import type { EngineLint } from '@/lib/codemirror/harper/harper-engine';
 import type { ProseSegment } from '@/lib/codemirror/prose-segments';
@@ -65,5 +65,41 @@ describe('lintToDiagnostic', () => {
     const segment = segmentAt('a bad line', 0);
     const diagnostic = lintToDiagnostic(lint({ span: { start: 2, end: 5 }, rule: '' }), segment);
     expect(diagnostic.source).toBe('harper');
+  });
+});
+
+// A placeholder noun stands for a construct the author wrote (`code`, {attr}, <<xref>>). A lint about
+// the noun alone is about our stand-in, and a fix that rewrites it would overwrite the construct.
+describe('lints that touch a placeholder', () => {
+  const placeholderSegment: ProseSegment = { ...segmentAt('Run Code Code now.', 0), placeholders: [{ start: 4, end: 8 }, { start: 9, end: 13 }] };
+
+  test('a lint about placeholders alone is not reported', () => {
+    expect(isReportableLint(lint({ span: { start: 4, end: 13 }, kind: 'Repetition' }), placeholderSegment)).toBe(false);
+    expect(isReportableLint(lint({ span: { start: 4, end: 8 }, kind: 'Spelling' }), placeholderSegment)).toBe(false);
+  });
+
+  test('a lint that only inserts after a placeholder is still reported', () => {
+    const insert = lint({ span: { start: 9, end: 13 }, suggestions: [{ text: ',', kind: 'insert-after' }] });
+    expect(isReportableLint(insert, placeholderSegment)).toBe(true);
+  });
+
+  test('a lint reaching into prose is reported', () => {
+    expect(isReportableLint(lint({ span: { start: 9, end: 17 } }), placeholderSegment)).toBe(true);
+  });
+
+  test('a fix that would rewrite a placeholder is not offered, and the lint keeps its identity', () => {
+    const original = lint({
+      span: { start: 9, end: 17 },
+      suggestions: [{ text: 'Code', kind: 'replace' }, { text: '', kind: 'remove' }, { text: '!', kind: 'insert-after' }],
+    });
+    const diagnostic = lintToDiagnostic(original, placeholderSegment);
+    expect(diagnostic.grammarSuggestions).toEqual([{ text: '!', kind: 'insert-after' }]);
+    expect(diagnostic.actions).toHaveLength(1);
+    expect(diagnostic.grammarLint).toBe(original);
+  });
+
+  test('a fix inside prose is still offered', () => {
+    const diagnostic = lintToDiagnostic(lint({ span: { start: 14, end: 17 }, suggestions: [{ text: 'then', kind: 'replace' }] }), placeholderSegment);
+    expect(diagnostic.grammarSuggestions).toEqual([{ text: 'then', kind: 'replace' }]);
   });
 });
