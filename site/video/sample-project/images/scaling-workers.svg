@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400" viewBox="0 0 900 400" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <title>Partitions spread again when a third worker joins</title>
+  <rect x="0" y="0" width="900" height="400" fill="#FFFFFF"/>
+
+  <!-- Before -->
+  <text x="210" y="36" font-size="16" font-weight="bold" fill="#0E5A6B" text-anchor="middle">Two workers</text>
+
+  <rect x="40" y="60" width="160" height="300" rx="8" fill="#F3F6F7" stroke="#9FB8BF" stroke-width="1.5"/>
+  <text x="120" y="86" font-size="13" font-weight="bold" fill="#1F2A30" text-anchor="middle">tw-worker-01</text>
+  <rect x="64" y="104" width="112" height="30" rx="4" fill="#1C8C9E"/><text x="120" y="124" font-size="12" fill="#FFFFFF" text-anchor="middle">p0</text>
+  <rect x="64" y="142" width="112" height="30" rx="4" fill="#1C8C9E"/><text x="120" y="162" font-size="12" fill="#FFFFFF" text-anchor="middle">p1</text>
+  <rect x="64" y="180" width="112" height="30" rx="4" fill="#1C8C9E"/><text x="120" y="200" font-size="12" fill="#FFFFFF" text-anchor="middle">p2</text>
+  <rect x="64" y="218" width="112" height="30" rx="4" fill="#0E5A6B"/><text x="120" y="238" font-size="12" fill="#FFFFFF" text-anchor="middle">p3</text>
+  <rect x="64" y="256" width="112" height="30" rx="4" fill="#0E5A6B"/><text x="120" y="276" font-size="12" fill="#FFFFFF" text-anchor="middle">p4</text>
+  <rect x="64" y="294" width="112" height="30" rx="4" fill="#0E5A6B"/><text x="120" y="314" font-size="12" fill="#FFFFFF" text-anchor="middle">p5</text>
+
+  <rect x="220" y="60" width="160" height="300" rx="8" fill="#F3F6F7" stroke="#9FB8BF" stroke-width="1.5"/>
+  <text x="300" y="86" font-size="13" font-weight="bold" fill="#1F2A30" text-anchor="middle">tw-worker-02</text>
+  <rect x="244" y="104" width="112" height="30" rx="4" fill="#1C8C9E"/><text x="300" y="124" font-size="12" fill="#FFFFFF" text-anchor="middle">p6</text>
+  <rect x="244" y="142" width="112" height="30" rx="4" fill="#1C8C9E"/><text x="300" y="162" font-size="12" fill="#FFFFFF" text-anchor="middle">p7</text>
+  <rect x="244" y="180" width="112" height="30" rx="4" fill="#1C8C9E"/><text x="300" y="200" font-size="12" fill="#FFFFFF" text-anchor="middle">p8</text>
+  <rect x="244" y="218" width="112" height="30" rx="4" fill="#1C8C9E"/><text x="300" y="238" font-size="12" fill="#FFFFFF" text-anchor="middle">p9</text>
+  <rect x="244" y="256" width="112" height="30" rx="4" fill="#D9643A"/><text x="300" y="276" font-size="12" fill="#FFFFFF" text-anchor="middle">p10</text>
+  <rect x="244" y="294" width="112" height="30" rx="4" fill="#D9643A"/><text x="300" y="314" font-size="12" fill="#FFFFFF" text-anchor="middle">p11</text>
+
+  <!-- Arrow -->
+  <line x1="410" y1="210" x2="470" y2="210" stroke="#3B4A52" stroke-width="3"/>
+  <path d="M482 210 L466 200 L466 220 Z" fill="#3B4A52"/>
+  <text x="446" y="190" font-size="12" fill="#3B4A52" text-anchor="middle">add one</text>
+
+  <!-- After -->
+  <text x="690" y="36" font-size="16" font-weight="bold" fill="#0E5A6B" text-anchor="middle">Three workers</text>
+
+  <rect x="500" y="60" width="120" height="300" rx="8" fill="#F3F6F7" stroke="#9FB8BF" stroke-width="1.5"/>
+  <text x="560" y="86" font-size="13" font-weight="bold" fill="#1F2A30" text-anchor="middle">worker-01</text>
+  <rect x="516" y="104" width="88" height="30" rx="4" fill="#1C8C9E"/><text x="560" y="124" font-size="12" fill="#FFFFFF" text-anchor="middle">p0</text>
+  <rect x="516" y="142" width="88" height="30" rx="4" fill="#1C8C9E"/><text x="560" y="162" font-size="12" fill="#FFFFFF" text-anchor="middle">p1</text>
+  <rect x="516" y="180" width="88" height="30" rx="4" fill="#1C8C9E"/><text x="560" y="200" font-size="12" fill="#FFFFFF" text-anchor="middle">p2</text>
+  <rect x="516" y="218" width="88" height="30" rx="4" fill="#0E5A6B"/><text x="560" y="238" font-size="12" fill="#FFFFFF" text-anchor="middle">p3</text>
+
+  <rect x="630" y="60" width="120" height="300" rx="8" fill="#F3F6F7" stroke="#9FB8BF" stroke-width="1.5"/>
+  <text x="690" y="86" font-size="13" font-weight="bold" fill="#1F2A30" text-anchor="middle">worker-02</text>
+  <rect x="646" y="104" width="88" height="30" rx="4" fill="#1C8C9E"/><text x="690" y="124" font-size="12" fill="#FFFFFF" text-anchor="middle">p6</text>
+  <rect x="646" y="142" width="88" height="30" rx="4" fill="#1C8C9E"/><text x="690" y="162" font-size="12" fill="#FFFFFF" text-anchor="middle">p7</text>
+  <rect x="646" y="180" width="88" height="30" rx="4" fill="#1C8C9E"/><text x="690" y="200" font-size="12" fill="#FFFFFF" text-anchor="middle">p8</text>
+  <rect x="646" y="218" width="88" height="30" rx="4" fill="#1C8C9E"/><text x="690" y="238" font-size="12" fill="#FFFFFF" text-anchor="middle">p9</text>
+
+  <rect x="760" y="60" width="120" height="300" rx="8" fill="#FFFFFF" stroke="#D9643A" stroke-width="2"/>
+  <text x="820" y="86" font-size="13" font-weight="bold" fill="#1F2A30" text-anchor="middle">worker-03</text>
+  <rect x="776" y="104" width="88" height="30" rx="4" fill="#0E5A6B"/><text x="820" y="124" font-size="12" fill="#FFFFFF" text-anchor="middle">p4</text>
+  <rect x="776" y="142" width="88" height="30" rx="4" fill="#0E5A6B"/><text x="820" y="162" font-size="12" fill="#FFFFFF" text-anchor="middle">p5</text>
+  <rect x="776" y="180" width="88" height="30" rx="4" fill="#D9643A"/><text x="820" y="200" font-size="12" fill="#FFFFFF" text-anchor="middle">p10</text>
+  <rect x="776" y="218" width="88" height="30" rx="4" fill="#D9643A"/><text x="820" y="238" font-size="12" fill="#FFFFFF" text-anchor="middle">p11</text>
+
+  <text x="690" y="392" font-size="12" fill="#5F6F76" text-anchor="middle">Each partition moves whole, and resumes from its last checkpoint.</text>
+</svg>

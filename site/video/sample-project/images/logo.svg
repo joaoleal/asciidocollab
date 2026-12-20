@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="160" viewBox="0 0 520 160">
+  <title>Tidewater</title>
+  <!-- Mark: a disc with three waves -->
+  <circle cx="80" cy="80" r="64" fill="#0E5A6B"/>
+  <path d="M28 70 C44 58 60 58 76 70 S108 82 124 70 L132 70" fill="none" stroke="#F4ECDD" stroke-width="9" stroke-linecap="round"/>
+  <path d="M26 94 C42 82 58 82 74 94 S106 106 122 94 L134 94" fill="none" stroke="#1C8C9E" stroke-width="9" stroke-linecap="round"/>
+  <path d="M36 116 C50 106 64 106 78 116 S106 126 120 116" fill="none" stroke="#D9643A" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="104" cy="44" r="8" fill="#F4ECDD"/>
+  <!-- Wordmark -->
+  <text x="164" y="96" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="58" font-weight="bold" fill="#0E5A6B">Tidewater</text>
+  <text x="166" y="126" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="17" fill="#3B4A52" letter-spacing="2">EVENT PIPELINES</text>
+</svg>

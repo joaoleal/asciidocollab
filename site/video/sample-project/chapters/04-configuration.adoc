@@ -1,0 +1,275 @@
+[[configuration]]
+== Configuration
+
+This chapter describes where {product} reads its settings, the settings you are most likely to change, and how to apply a change without stopping the cluster.
+
+[[config-sources]]
+=== Where settings come from
+
+`{daemon}` reads its settings from three places.
+When the same setting appears in more than one, the later source in this list wins:
+
+. the configuration file, `{config-file}`;
+. environment variables whose names start with `TIDEWATER_`;
+. command-line flags given to `{daemon}`.
+
+An environment variable name is the setting name in capitals, with dots replaced by double underscores.
+For example, `journal.retention_days` becomes `TIDEWATER_JOURNAL__RETENTION_DAYS`.
+
+Use the file for almost everything.
+Environment variables are useful in containers, and for secrets you do not want in a file.
+Flags are meant for one-off tests.
+
+NOTE: `{cli} config show --effective` prints the settings a running host actually uses, and the source of each one.
+Run it on the host when a change does not seem to take effect.
+
+[[config-file]]
+=== The configuration file
+
+The file is in TOML.
+Settings are grouped into sections named after the part of {product} they affect: `[cluster]`, `[node]`, `[tls]`, `[intake]`, `[journal]`, `[worker]`, `[sink]`, `[console]` and `[log]`.
+
+A setting that is not in the file takes its default value.
+Keep the file short: list only the settings you change, and add a comment that says why.
+
+The file below is the one used on the journal hosts of the example cluster:
+
+[source,toml,subs="attributes+"]
+----
+[cluster]
+name = "shop-events"
+coordinator = "tw-coord-01.example.net:{cluster-port}"
+
+[node]
+roles = ["journal", "intake"]
+advertise = "tw-journal-01.example.net"
+
+[tls]
+ca = "/etc/tidewater/tls/ca.crt"
+cert = "/etc/tidewater/tls/host.crt"
+key = "/etc/tidewater/tls/host.key"
+
+[intake]
+listen = "0.0.0.0:{intake-port}"
+max_event_bytes = 262144   # <1>
+
+[journal]
+path = "{data-dir}/journal"
+retention_days = {retention-days}
+replication_factor = {replication-factor}
+min_free_percent = 15      # <2>
+
+[log]
+format = "json"
+level = "info"
+----
+<1> Raised from the default of 64 KiB, because some order events carry long basket lists.
+<2> Intake starts refusing writes when free space on the journal disk falls below this share.
+
+[[settings-reference]]
+=== Settings reference
+
+The table lists the settings that operators change most often.
+`{cli} config list` prints all of them, including the ones used only for tests.
+
+Sizes accept the units `KiB`, `MiB` and `GiB`.
+Durations accept `ms`, `s`, `m` and `h`, as in `30s` or `2h`.
+
+[[settings-table]]
+.Common settings
+[cols="3,1,4",options="header"]
+|===
+|Setting |Default |Description
+
+|`cluster.name`
+|_none_
+|Name of the cluster. Hosts with a different name refuse to join. Required.
+
+|`cluster.coordinator`
+|_none_
+|Address of a coordinator, as `host:port`. A list is allowed when you run three coordinators. Required.
+
+|`node.roles`
+|`["worker"]`
+|Roles this host runs. Any of `coordinator`, `journal`, `intake`, `worker`.
+
+|`node.advertise`
+|host name
+|Name other hosts use to reach this one. Must match the name in the host certificate.
+
+|`tls.ca`
+|_none_
+|Path to the CA certificate that signs every host certificate. Required.
+
+|`tls.cert`
+|_none_
+|Path to this host's certificate. Required.
+
+|`tls.key`
+|_none_
+|Path to this host's private key. Must not be readable by other users. Required.
+
+|`intake.listen`
+|`0.0.0.0:{intake-port}`
+|Address and port for event intake over HTTP.
+
+|`intake.max_event_bytes`
+|`65536`
+|Largest event accepted, in bytes. Larger events are rejected with status 413.
+
+|`intake.max_request_bytes`
+|`8388608`
+|Largest request body accepted. A request may carry many events.
+
+|`intake.ack_replicas`
+|`all`
+|How many replicas must store an event before intake acknowledges it. `all` or a number.
+
+|`journal.path`
+|`{data-dir}/journal`
+|Directory that holds the journal segments. Put it on its own file system.
+
+|`journal.segment_size`
+|`{segment-size}`
+|Size at which a segment is closed and a new one started.
+
+|`journal.retention_days`
+|`{retention-days}`
+|Days an event stays in the journal after it arrives. See <<retention>>.
+
+|`journal.retention_waits_for_readers`
+|`true`
+|Keep segments that a flow has not read yet, even when they are older than the retention period.
+
+|`journal.replication_factor`
+|`{replication-factor}`
+|Number of hosts that store each partition. Cannot be larger than the number of journal hosts.
+
+|`journal.replica_timeout`
+|`30s`
+|How long a follower may be silent before the coordinator replaces it.
+
+|`journal.min_free_percent`
+|`10`
+|Intake refuses writes when free disk space falls below this share.
+
+|`worker.threads`
+|`{worker-threads}`
+|Threads per worker. See <<worker-threads>>.
+
+|`worker.batch_size`
+|`500`
+|Most events a worker hands to a sink in one batch.
+
+|`worker.batch_wait`
+|`200ms`
+|Longest time a worker waits to fill a batch before it sends a partial one.
+
+|`worker.session_timeout`
+|`20s`
+|How long a worker may be silent before its partitions move to other workers.
+
+|`sink.retry_max_delay`
+|`5m`
+|Longest delay between two retries of a failed batch.
+
+|`sink.deduplicate`
+|`false`
+|Ask sinks that support it to drop events they have already written.
+
+|`console.listen`
+|`0.0.0.0:{console-port}`
+|Address and port for the web console and management API. Coordinator only.
+
+|`log.level`
+|`info`
+|One of `error`, `warn`, `info`, `debug`. Use `debug` only for short periods.
+
+|`log.format`
+|`text`
+|`text` for people, `json` for log collectors.
+|===
+
+[[retention]]
+=== Retention
+
+The journal keeps each event for `journal.retention_days` after it arrives.
+The default is {retention-days} days.
+This is long enough to replay a flow after a bad deployment found a week later, and short enough to keep journal disks a reasonable size on most clusters.
+
+Retention is measured from the time the event reached intake, not from the event's own timestamp.
+An event that a producer sends three days late still stays for the full {retention-days} days.
+
+With `journal.retention_waits_for_readers = true`, the default, the journal also keeps any segment that a flow has not finished reading.
+A flow whose sink has been down for longer than the retention period therefore keeps its events, at the cost of disk space.footnote:[The journal reports the oldest unread segment per flow in the `tidewater_journal_oldest_unread_seconds` metric. Alert on it before the disk fills.]
+
+Set it to `false` if a full disk worries you more than a lost event.
+Events older than the retention period are then deleted whether or not every flow has read them.
+
+To change retention, edit the file on every journal host and reload:
+
+[source,console]
+----
+# sed -i 's/^retention_days = .*/retention_days = 21/' /etc/tidewater/tidewater.toml
+# systemctl reload tidewater@journal
+----
+
+A shorter retention takes effect at the next cleanup run, within ten minutes.
+A longer retention cannot bring back segments that have already been deleted.
+
+CAUTION: Raising the retention period raises the disk space you need in proportion.
+Check the new figure with <<disk-sizing>> before you change it.
+
+[[worker-threads]]
+=== Worker threads
+
+`worker.threads` sets how many partitions a worker processes at the same time.
+The default of {worker-threads} suits a host with eight cores.
+
+Set it to the number of cores when steps are mostly computation, such as parsing or filtering.
+Set it higher, up to twice the number of cores, when steps spend their time waiting on lookups or on sinks.footnote:[A thread waiting on the network uses no CPU. Doubling the threads on such a workload often doubles the throughput, until the destination itself becomes the limit.]
+
+A thread only helps if there is a partition for it.
+A worker with 16 threads assigned four partitions leaves twelve threads idle.
+The total number of threads across the workers of a flow should not be larger than the flow's partition count.
+
+[[secrets]]
+=== Secrets
+
+Sinks need credentials for their destinations.
+Do not write them in flow files, which are often kept in version control.
+
+Instead, refer to a secret by name:
+
+[source,toml]
+----
+[[sink]]
+type = "clickhouse"
+url = "https://ch-01.example.net:8443"
+user = "tidewater"
+password = "${secret:clickhouse-password}"
+----
+
+{product} looks up `clickhouse-password` in the secrets directory, `/etc/tidewater/secrets/`, where each secret is a file with mode `0640`.
+It also supports reading secrets from environment variables, using `${env:NAME}`.
+
+Secret values are never written to the logs, to `{cli} config show`, or to a support bundle.
+
+[[applying-changes]]
+=== Applying changes
+
+Most settings take effect on `systemctl reload`, which keeps the process and its connections.
+A few need a restart.
+`{cli} config check` tells you which:
+
+[source,console]
+----
+# tidectl config check --against-running
+journal.retention_days        14 -> 21   applies on reload
+worker.threads                8 -> 12    applies on reload
+node.advertise                changed    NEEDS RESTART
+----
+
+Settings that need a restart are the ones that change the identity of a host or the ports it listens on.footnote:[In {product} {product-previous-version}, `worker.threads` also needed a restart. That changed in {product-version}.]
+
+Apply changes to one host at a time, and wait for `{cli} status` to show the host as `ready` before moving to the next.

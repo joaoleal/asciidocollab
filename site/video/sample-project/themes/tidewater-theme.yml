@@ -1,0 +1,183 @@
+# PDF theme for the Tidewater Operator's Guide.
+#
+# Brand colours:
+#   deep teal  0E5A6B  headings, rules, header and footer text
+#   sea        1C8C9E  links and accents
+#   sand       F4ECDD  sidebars and table heads
+#   coral      D9643A  warnings and the title-page rule
+#   ink        1F2A30  body text
+#
+# Headings use IBM Plex Sans, shipped in fonts/ under the SIL Open Font License (fonts/OFL.txt).
+# Body text and code keep the default Noto Serif and M+ 1mn.
+extends: default
+
+font:
+  catalog:
+    merge: true
+    IBM Plex Sans:
+      normal: IBMPlexSans-Regular.ttf
+      bold: IBMPlexSans-Bold.ttf
+      italic: IBMPlexSans-Italic.ttf
+      bold_italic: IBMPlexSans-BoldItalic.ttf
+
+page:
+  size: A4
+  layout: portrait
+  margin: [0.8in, 0.75in, 0.8in, 0.75in]
+
+base:
+  font-color: 1F2A30
+  font-size: 10.5
+  line-height: 1.45
+
+role:
+  brand:
+    font-color: 0E5A6B
+
+link:
+  font-color: 1C8C9E
+
+heading:
+  font-family: IBM Plex Sans
+  font-color: 0E5A6B
+  font-style: bold
+  line-height: 1.2
+  margin-top: 14
+  margin-bottom: 7
+  h1:
+    font-size: 26
+  h2:
+    font-size: 22
+  h3:
+    font-size: 15
+  h4:
+    font-size: 12.5
+    font-color: 1C8C9E
+
+chapter:
+  break-before: always
+
+title-page:
+  text-align: center
+  logo:
+    top: 14%
+  title:
+    top: 52%
+    font-family: IBM Plex Sans
+    font-size: 30
+    font-color: 0E5A6B
+    font-style: bold
+  subtitle:
+    font-family: IBM Plex Sans
+    font-color: 1C8C9E
+  authors:
+    margin-top: 18
+    font-family: IBM Plex Sans
+    font-color: 3B4A52
+  revision:
+    margin-top: 6
+    font-color: 3B4A52
+
+toc:
+  font-color: 1F2A30
+  dot-leader:
+    font-color: 9FB8BF
+  h2:
+    font-style: bold
+
+caption:
+  font-family: IBM Plex Sans
+  font-color: 0E5A6B
+  font-style: bold
+  font-size: 9.5
+
+code:
+  background-color: F3F6F7
+  border-color: D3DEE1
+  border-width: 0.5
+  border-radius: 3
+  font-size: 8.8
+
+codespan:
+  font-color: 0E5A6B
+
+sidebar:
+  background-color: F4ECDD
+  border-color: E2D3B5
+  border-width: 0.5
+  border-radius: 4
+  title:
+    font-family: IBM Plex Sans
+    font-color: 0E5A6B
+
+admonition:
+  column-rule-color: 1C8C9E
+  column-rule-width: 1.5
+  icon:
+    note:
+      stroke-color: 1C8C9E
+    tip:
+      stroke-color: 2E8B57
+    important:
+      stroke-color: 0E5A6B
+    caution:
+      stroke-color: D9A23A
+    warning:
+      stroke-color: D9643A
+
+table:
+  border-color: C5D3D7
+  border-width: 0.5
+  grid-color: C5D3D7
+  grid-width: 0.5
+  font-size: 9.5
+  head:
+    background-color: F4ECDD
+    font-family: IBM Plex Sans
+    font-style: bold
+    font-color: 0E5A6B
+
+thematic-break:
+  border-color: 0E5A6B
+
+header:
+  height: 0.55in
+  line-height: 1
+  vertical-align: bottom
+  padding: [0, 0, 6, 0]
+  border-color: C5D3D7
+  border-width: 0.5
+  font-family: IBM Plex Sans
+  font-size: 8.5
+  font-color: 0E5A6B
+  recto:
+    left:
+      content: '{document-title}'
+    right:
+      content: '{chapter-title}'
+  verso:
+    left:
+      content: '{chapter-title}'
+    right:
+      content: '{document-title}'
+
+footer:
+  height: 0.55in
+  line-height: 1
+  vertical-align: top
+  padding: [6, 0, 0, 0]
+  border-color: C5D3D7
+  border-width: 0.5
+  font-family: IBM Plex Sans
+  font-size: 8.5
+  font-color: 3B4A52
+  recto:
+    left:
+      content: '{product} {product-version}'
+    right:
+      content: '{page-number}'
+  verso:
+    left:
+      content: '{page-number}'
+    right:
+      content: '{product} {product-version}'

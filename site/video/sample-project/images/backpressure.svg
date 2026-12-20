@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="380" viewBox="0 0 900 380" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <title>A burst above worker capacity, and the backlog it leaves in the journal</title>
+  <rect x="0" y="0" width="900" height="380" fill="#FFFFFF"/>
+
+  <!-- Axes -->
+  <line x1="80" y1="320" x2="860" y2="320" stroke="#3B4A52" stroke-width="1.5"/>
+  <line x1="80" y1="320" x2="80" y2="40" stroke="#3B4A52" stroke-width="1.5"/>
+  <text x="860" y="346" font-size="13" fill="#3B4A52" text-anchor="end">time</text>
+  <text x="30" y="180" font-size="13" fill="#3B4A52" text-anchor="middle" transform="rotate(-90 30 180)">events per second</text>
+
+  <!-- Backlog grows: area between intake and capacity during the burst -->
+  <path d="M300 170 L300 80 L480 80 L480 170 Z" fill="#D9643A" fill-opacity="0.22"/>
+  <!-- Backlog drains: spare capacity after the burst -->
+  <path d="M480 170 L480 230 L660 230 L660 170 Z" fill="#1C8C9E" fill-opacity="0.18"/>
+
+  <!-- Capacity line -->
+  <line x1="80" y1="170" x2="860" y2="170" stroke="#0E5A6B" stroke-width="2.5" stroke-dasharray="9 6"/>
+  <text x="852" y="160" font-size="13" fill="#0E5A6B" text-anchor="end">worker capacity C</text>
+
+  <!-- Intake rate -->
+  <path d="M80 236 L180 228 L260 232 L300 230 L300 80 L480 80 L480 230 L560 226 L660 230 L760 234 L860 230" fill="none" stroke="#1F2A30" stroke-width="3"/>
+  <text x="120" y="256" font-size="13" fill="#1F2A30">intake rate</text>
+
+  <!-- Labels -->
+  <text x="390" y="130" font-size="14" font-weight="bold" fill="#A3431F" text-anchor="middle">backlog grows</text>
+  <text x="390" y="150" font-size="12" fill="#A3431F" text-anchor="middle">Q = (λ_b − C) · t_b</text>
+  <text x="570" y="205" font-size="14" font-weight="bold" fill="#0E5A6B" text-anchor="middle">backlog drains</text>
+
+  <!-- Burst bracket -->
+  <line x1="300" y1="290" x2="480" y2="290" stroke="#5F6F76" stroke-width="1.2"/>
+  <line x1="300" y1="284" x2="300" y2="296" stroke="#5F6F76" stroke-width="1.2"/>
+  <line x1="480" y1="284" x2="480" y2="296" stroke="#5F6F76" stroke-width="1.2"/>
+  <text x="390" y="310" font-size="12" fill="#5F6F76" text-anchor="middle">burst, t_b</text>
+  <line x1="480" y1="290" x2="660" y2="290" stroke="#5F6F76" stroke-width="1.2" stroke-dasharray="3 3"/>
+  <line x1="660" y1="284" x2="660" y2="296" stroke="#5F6F76" stroke-width="1.2"/>
+  <text x="570" y="310" font-size="12" fill="#5F6F76" text-anchor="middle">drain time</text>
+</svg>

@@ -1,0 +1,211 @@
+[[capacity-planning]]
+== Capacity planning
+
+This chapter shows how to estimate the size of a cluster for a given workload: how many worker threads, how much journal disk, and how much room to leave for bursts.
+The method uses a few simple formulas.
+They give a starting point, not a guarantee, so measure the real cluster once it runs and adjust.
+
+[[what-to-measure]]
+=== What to measure first
+
+You need four numbers about the workload before you can size anything.
+
+Intake rate::
+Events per second, both the average over a day and the peak over five minutes.
+If the producers already exist, take these from their own logs or metrics.
+
+Event size::
+The mean size of one event as the producer sends it, in bytes.
+Compressed size does not matter here, because the journal stores events uncompressed.
+
+Processing time::
+The mean time one worker thread spends on one event, from reading it to handing it to the sink.
+Measure it on a test cluster with the real flow, using the `tidewater_step_duration_seconds` metric.
+
+Retention::
+How many days of events the journal must keep.
+The default is {retention-days} days; see <<retention>>.
+
+[[worker-capacity]]
+=== Worker capacity
+
+One worker thread that spends stem:[\bar{t}] milliseconds on each event can process stem:[1000 / \bar{t}] events per second.
+A cluster with stem:[W] worker hosts, each running stem:[T] threads, can therefore process
+
+[latexmath]
+++++
+C = W \cdot T \cdot \frac{1000}{\bar{t}}
+++++
+
+events per second.
+This assumes the flow has at least stem:[W \cdot T] partitions, so that no thread is idle.
+
+The share of that capacity the workload uses is the _utilisation_:
+
+[latexmath]
+++++
+\rho = \frac{\lambda}{C}
+++++
+
+where stem:[\lambda] is the intake rate in events per second.
+A cluster with stem:[\rho] close to 1 has no spare capacity.
+Lag grows at the first burst, and it shrinks only slowly afterwards.
+
+Plan for stem:[\rho \le 0.7] at the peak rate.
+The figure comes from the observation that queueing delay rises steeply above 70 to 80 percent utilisation <<haldane2019>>.
+Our own load tests showed the same knee <<tidewater-bench2024>>.
+
+Because workers only read from the journal and never write to it, disk speed on the journal hosts has no effect on worker throughput.
+
+[[bursts]]
+=== Bursts and queue depth
+
+A burst is a period when the intake rate stem:[\lambda_b] is higher than the capacity stem:[C].
+During a burst of length stem:[t_b] seconds, the backlog in the journal grows to
+
+[latexmath]
+++++
+Q = (\lambda_b - C) \cdot t_b
+++++
+
+events.
+After the burst, the intake rate falls back to stem:[\lambda] and the workers clear the backlog with their spare capacity, which takes
+
+[latexmath]
+++++
+t_{\text{drain}} = \frac{Q}{C - \lambda}
+++++
+
+seconds.
+Nothing is lost during a burst, because the journal holds the backlog.
+What the burst costs is delay: an event that arrives at the end of the burst waits about stem:[Q / C] seconds before a worker reaches it.
+
+This is the behaviour <<okafor2021>> describe as _deferred backpressure_.
+The producer is never slowed down; the delay is moved to the consumer side, where it is easier to see and to tolerate.
+
+TIP: The `tidewater_flow_lag_events` metric is stem:[Q] for each partition.
+Divide it by the partition's processing rate to get the delay in seconds, which is easier to explain to the owners of a flow.
+
+[[disk-sizing]]
+=== Journal disk
+
+The journal must hold every event for the retention period, on every replica.
+With an average intake rate stem:[\bar{\lambda}], a mean event size stem:[\bar{b}] bytes, a retention of stem:[R] days and a replication factor stem:[r], the space needed across the cluster is
+
+[latexmath]
+++++
+S = \bar{\lambda} \cdot \bar{b} \cdot 86\,400 \cdot R \cdot r
+++++
+
+bytes.
+Divide stem:[S] by the number of journal hosts to get the space per host.
+Then add the free-space margin set by `journal.min_free_percent`, and a further margin for flows that fall behind while `journal.retention_waits_for_readers` is on.
+
+Use the average rate for stem:[\bar{\lambda}], not the peak.
+A day of bursts takes no more disk than a day of steady traffic with the same total.
+
+[[worked-example]]
+=== Worked example
+
+The `orders` flow from <<introduction>> has these measurements:
+
+[cols="2,1,2",options="header"]
+|===
+|Quantity |Symbol |Value
+
+|Average intake rate
+|stem:[\bar{\lambda}]
+|5,000 events/s
+
+|Peak intake rate, five minutes
+|stem:[\lambda]
+|12,000 events/s
+
+|Burst rate, end-of-sale
+|stem:[\lambda_b]
+|24,000 events/s for 10 minutes
+
+|Mean event size
+|stem:[\bar{b}]
+|1,200 bytes
+
+|Mean processing time per event
+|stem:[\bar{t}]
+|4 ms
+
+|Threads per worker
+|stem:[T]
+|{worker-threads}
+
+|Retention
+|stem:[R]
+|{retention-days} days
+
+|Replication factor
+|stem:[r]
+|{replication-factor}
+|===
+
+*Workers.*
+One thread handles stem:[1000 / 4 = 250] events per second, so one worker with {worker-threads} threads handles 2,000.
+For stem:[\rho \le 0.7] at the peak, the cluster needs stem:[C \ge 12\,000 / 0.7 \approx 17\,143] events per second.
+That is nine workers:
+
+[latexmath]
+++++
+C = 9 \cdot 8 \cdot \frac{1000}{4} = 18\,000, \qquad \rho = \frac{12\,000}{18\,000} \approx 0.67
+++++
+
+The flow needs at least stem:[9 \cdot 8 = 72] partitions.
+Round up to 96, which leaves room to add workers later without changing the flow.
+
+*Bursts.*
+The end-of-sale burst exceeds capacity by 6,000 events per second for 600 seconds:
+
+[latexmath]
+++++
+Q = (24\,000 - 18\,000) \cdot 600 = 3\,600\,000 \text{ events}
+++++
+
+Once the burst ends, the workers have stem:[18\,000 - 12\,000 = 6\,000] events per second to spare, so the backlog clears in 600 seconds.
+The last orders of the sale reach the analytics database a little over three minutes late, because stem:[3\,600\,000 / 18\,000 = 200] seconds.
+The shop's analysts agreed that this was acceptable.
+
+*Disk.*
+With the default retention of {retention-days} days:
+
+[latexmath]
+++++
+S = 5\,000 \cdot 1\,200 \cdot 86\,400 \cdot 14 \cdot 2 \approx 14.5 \text{ TB}
+++++
+
+Spread over three journal hosts, that is about 4.8 TB each.
+Add 15 percent for `journal.min_free_percent` and two days of unread data for a sink outage, and each host needs about 6.3 TB of journal disk.
+The cluster uses 7.68 TB NVMe drives, one per journal host.
+
+[[headroom]]
+=== Headroom and growth
+
+The 0.7 utilisation target leaves 30 percent of worker capacity for bursts and for the loss of a worker.
+In the example, losing one of nine workers raises stem:[\rho] at the peak from 0.67 to 0.75, which the cluster can absorb.
+
+This target comes from load tests on one hardware profile: local NVMe drives and workers on the same network switch as the journal hosts <<tidewater-bench2024>>.
+We have not yet repeated them with journal disks on network-attached block storage, which many cloud deployments use.
+Until we have, treat 0.7 as an upper bound on such deployments, and watch `tidewater_worker_busy_ratio` closely in the first weeks.
+
+Journal disk grows with the intake rate and with retention, and both tend to grow over time.
+Review the figures every quarter, or whenever a new flow is added, and order disks before the journal reaches 70 percent of its space.
+<<vasquez2020>> describes a simple way to forecast this from the `tidewater_journal_bytes` metric.
+
+[[sizing-checklist]]
+=== Checklist
+
+Before you build or extend a cluster, check each item.
+
+* [ ] Average and peak intake rate measured over at least a week.
+* [ ] Processing time measured with the real flow, including lookups.
+* [ ] stem:[\rho \le 0.7] at the peak rate.
+* [ ] Partition count at least equal to the total number of worker threads.
+* [ ] Longest expected burst drains in an amount of time the flow's owners accept.
+* [ ] Journal disk sized for retention, replicas, free-space margin and a sink outage.
+* [ ] A date set for the next review.

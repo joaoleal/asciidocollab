@@ -1,0 +1,39 @@
+// Shared attributes for the Tidewater Operator's Guide.
+// Every chapter reads these through guide.adoc. Change a value here, not in a chapter.
+// No blank lines in this file: it is included in the document header, and a blank line ends the header.
+//
+// Product
+:product: Tidewater
+:product-version: 3.2
+:product-previous-version: 3.1
+:revnumber: {product-version}
+:daemon: tidewaterd
+:cli: tidectl
+:config-file: /etc/tidewater/tidewater.toml
+:data-dir: /var/lib/tidewater
+//
+// Addresses
+:project-url: https://tidewater.example.org
+:docs-url: https://tidewater.example.org/docs/3.2
+:repo-url: https://git.example.org/tidewater/tidewater
+:issues-url: https://git.example.org/tidewater/tidewater/issues
+:forum-url: https://forum.tidewater.example.org
+//
+// Network ports
+:intake-port: 7400
+:cluster-port: 7401
+:console-port: 7480
+:metrics-port: 9478
+//
+// Defaults that more than one chapter quotes
+:retention-days: 14
+:segment-size: 256 MiB
+:replication-factor: 2
+:worker-threads: 8
+//
+// Rendering
+:imagesdir: images
+:stem: latexmath
+:source-highlighter: rouge
+:icons: font
+:xrefstyle: short

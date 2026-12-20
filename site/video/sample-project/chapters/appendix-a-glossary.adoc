@@ -1,0 +1,97 @@
+[appendix]
+[[glossary]]
+== Glossary
+
+This glossary defines the terms used in this guide.
+Where a term has a wider meaning outside {product}, the definition gives the meaning used here.
+
+[glossary]
+At-least-once delivery::
+A promise that every event reaches its destination, possibly more than once.
+{product} gives this promise. See <<sinks>>.
+
+Backlog::
+Events stored in the journal that a flow's workers have not processed yet.
+Measured by the `tidewater_flow_lag_events` metric.
+
+Backpressure::
+Any mechanism by which a slow consumer causes a producer to slow down or wait.
+{product} defers it: the journal absorbs the difference, and producers are slowed only when the journal disk is nearly full.
+
+Batch::
+A group of events a worker hands to a sink in one call.
+Its size is limited by `worker.batch_size` and `worker.batch_wait`.
+
+Checkpoint::
+The position in a partition up to which a sink has written every event.
+A worker that takes over a partition starts each sink from its checkpoint.
+
+Coordinator::
+The role that holds the cluster's shared state and assigns partitions and flows to hosts.
+It is not on the path of any event.
+
+Event::
+One record sent by a producer, such as one order or one page view.
+{product} stores events as JSON.
+
+Flow::
+A named pipeline from a source, through a list of steps, to one or more sinks.
+Defined in a file under `/etc/tidewater/flows/`.
+
+Follower::
+A journal host that holds a copy of a partition and copies each write from the leader.
+
+Intake::
+The role that accepts events from producers over HTTP or from watched directories.
+
+Journal::
+The durable, ordered store of events on the journal hosts' local disks.
+
+Lag::
+How far a flow's workers are behind the newest event in a partition, counted in events.
+
+Leader::
+The journal host that accepts writes for a partition.
+Each partition has exactly one leader at a time.
+
+Lookup table::
+A table loaded into each worker's memory, used by a `lookup` step to add fields to events.
+
+Offset::
+The position of an event within its partition.
+Offsets start at 0 and increase by one for each event.
+
+Partition::
+One ordered part of a flow's events.
+A flow's events are split across its partitions by the partition key.
+
+Partition key::
+The event field that decides which partition an event goes to.
+Events with the same key always go to the same partition, and so stay in order.
+
+Producer::
+Any system that sends events to {product}.
+
+Replication factor::
+The number of journal hosts that store each partition.
+The default is {replication-factor}.
+
+Retention::
+How long the journal keeps an event after it arrives, {retention-days} days by default.
+See <<retention>>.
+
+Segment::
+One file of a partition in the journal.
+A segment is closed when it reaches `journal.segment_size` and never changes afterwards.
+
+Sink::
+The part of a flow that writes events to a destination, such as a database or an object store.
+
+Step::
+One operation in a flow, such as a filter or a lookup, applied to each event in order.
+
+Utilisation::
+The share of worker capacity a workload uses, written stem:[\rho] in <<capacity-planning>>.
+
+Worker::
+The role that reads events from the journal, applies a flow's steps, and passes the results to its sinks.

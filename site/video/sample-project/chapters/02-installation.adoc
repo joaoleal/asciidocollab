@@ -1,0 +1,379 @@
+[[installation]]
+== Installation
+
+This chapter takes you from bare hosts to a three-role cluster that accepts and delivers events.
+It covers the requirements, the package install, the first configuration, and a test that the cluster works end to end.
+
+Plan for about an hour for a first cluster.
+Most of that time goes on certificates and firewall rules, not on {product} itself.
+
+[[requirements]]
+=== Requirements
+
+A production cluster needs at least five hosts: one coordinator, two journal hosts and two worker hosts.
+The intake role runs on the journal hosts by default.
+A test cluster can run every role on a single host, as described in <<single-host>>.
+
+The figures below are for a cluster that handles up to about 5,000 events per second.
+For larger workloads, work out the numbers with <<capacity-planning>>.
+
+[[requirements-table]]
+.Host requirements
+[cols="2,2,2,3",options="header"]
+|===
+|Item |Minimum |Recommended |Notes
+
+|Operating system
+|Linux, kernel 5.10
+|Linux, kernel 6.1 or later
+|Packages are built for Debian 12, Ubuntu 24.04 and RHEL 9. Other distributions can use the tarball.
+
+|CPU, coordinator
+|2 cores
+|4 cores
+|The coordinator does little work. Two cores are enough for clusters of up to 40 hosts.
+
+|CPU, journal host
+|4 cores
+|8 cores
+|Intake parsing and TLS take most of the CPU on these hosts.
+
+|CPU, worker host
+|4 cores
+|8 cores or more
+|Workers scale with cores. See <<worker-threads>>.
+
+|Memory, coordinator
+|2 GiB
+|4 GiB
+|
+
+|Memory, journal host
+|8 GiB
+|16 GiB
+|The page cache holds recent segments. More memory means fewer disk reads when workers fall behind.
+
+|Memory, worker host
+|4 GiB
+|8 GiB
+|Lookup tables used by enrichment steps are held in memory. Add their size to these figures.
+
+|Journal disk
+|200 GiB SSD
+|NVMe SSD, sized with <<disk-sizing>>
+|A dedicated file system for `{data-dir}/journal`. Do not share it with the operating system.
+
+|File system
+|ext4
+|XFS or ext4
+|The journal needs `fsync` that is honoured by the device. Network file systems are not supported.
+
+|Network
+|1 Gbit/s
+|10 Gbit/s between journal hosts
+|Replication traffic is about the intake volume multiplied by the replication factor.
+
+|Clock
+|NTP or chrony
+|chrony with at least two sources
+|Journal hosts reject writes when their clocks differ by more than two seconds.
+|===
+
+[[ports]]
+==== Network ports
+
+Open these ports between the hosts of a cluster.
+Only the intake port and the console port need to be reachable from outside the cluster.
+
+[cols="1,2,3",options="header"]
+|===
+|Port |Used by |Purpose
+
+|{intake-port}/tcp
+|Intake role
+|Event intake over HTTP. Producers send events here.
+
+|{cluster-port}/tcp
+|All roles
+|Traffic between cluster hosts: replication, partition assignment, heartbeats. Always TLS.
+
+|{console-port}/tcp
+|Coordinator
+|Web console and the management API used by `{cli}`.
+
+|{metrics-port}/tcp
+|All roles
+|Metrics in the Prometheus text format, for your monitoring system.
+|===
+
+==== Accounts and directories
+
+The packages create a system user and group, both called `tidewater`.
+The daemon runs as this user and never needs root after it starts.
+
+The packages also create these directories:
+
+* `/etc/tidewater/` for configuration and certificates, owned by `root`, readable by the `tidewater` group;
+* `{data-dir}/` for the journal and the coordinator state, owned by `tidewater`;
+* `/var/log/tidewater/` for logs, when you do not send them to the system journal.
+
+[[install-packages]]
+=== Installing from packages
+
+Install the same version on every host.
+The steps below are for Debian and Ubuntu.
+The RHEL steps differ only in the package manager commands, shown after.
+
+. Add the project's signing key and package source:
++
+[source,console,subs="attributes+"]
+----
+# curl -fsSL {project-url}/keys/release.asc \
+    -o /etc/apt/keyrings/tidewater.asc  # <1>
+# echo "deb [signed-by=/etc/apt/keyrings/tidewater.asc] \
+    {project-url}/apt stable main" \
+    > /etc/apt/sources.list.d/tidewater.list
+# apt update
+----
+<1> The key fingerprint is printed on the download page. Compare it before you continue.
+
+. Install the packages:
++
+[source,console,subs="attributes+"]
+----
+# apt install tidewater={product-version}.* tidewater-cli={product-version}.*  # <1>
+# apt-mark hold tidewater tidewater-cli  # <2>
+----
+<1> `tidewater` contains the daemon and its `systemd` units. `tidewater-cli` contains `{cli}`.
+<2> Holding the packages stops an unattended upgrade from moving one host to a new version on its own.
+Upgrade the whole cluster together, as described in <<upgrading>>.
+
+. Check the installed version:
++
+[source,console,subs="attributes+"]
+----
+$ {daemon} --version
+{daemon} {product-version}.4 (build 2026-10-02, linux/amd64)
+----
+
+On RHEL 9, use the repository file instead of the APT source:
+
+[source,console,subs="attributes+"]
+----
+# curl -fsSL {project-url}/rpm/tidewater.repo \
+    -o /etc/yum.repos.d/tidewater.repo
+# dnf install tidewater-{product-version}.\* tidewater-cli-{product-version}.\*
+# dnf versionlock add tidewater tidewater-cli
+----
+
+[[certificates]]
+=== Creating certificates
+
+All traffic on the cluster port is TLS with client certificates.
+Each host needs a certificate signed by a certificate authority (CA) that every other host trusts.
+
+If your organisation already runs an internal CA, request one certificate per host, with the host's DNS name in the subject alternative name.
+Otherwise, `{cli}` can create a small CA for the cluster:
+
+[source,console]
+----
+$ tidectl certs init-ca --out ./tw-ca  # <1>
+$ for host in tw-coord-01 tw-journal-01 tw-journal-02 \
+              tw-worker-01 tw-worker-02; do
+    tidectl certs issue --ca ./tw-ca --host "$host" \
+      --out "./certs/$host"  # <2>
+  done
+----
+<1> Creates `ca.crt` and `ca.key`. Keep `ca.key` off the cluster hosts, on an encrypted disk or in your secrets store.
+<2> Creates `host.crt` and `host.key` for each host. Certificates are valid for 397 days.
+
+Copy each host's files and the CA certificate to `/etc/tidewater/tls/` on that host.
+Set the key file mode to `0640` with group `tidewater`.
+
+CAUTION: Certificates issued by `{cli} certs` do not renew themselves.
+Put the expiry date in your calendar, or let your monitoring alert on the `tidewater_tls_cert_expiry_seconds` metric.
+
+[[first-config]]
+=== Writing the first configuration
+
+Each host reads `{config-file}`.
+Most settings are the same on every host, so write one file and change only the `[node]` section per host.
+
+Generate a starting file on the coordinator:
+
+[source,console,subs="attributes+"]
+----
+$ {cli} init --cluster-name shop-events \
+    --coordinator tw-coord-01.example.net \
+    > tidewater.toml
+----
+
+The generated file looks like this, with comments removed:
+
+[source,toml,subs="attributes+"]
+----
+[cluster]
+name = "shop-events"
+coordinator = "tw-coord-01.example.net:{cluster-port}"
+
+[node]
+roles = ["coordinator"]  # <1>
+advertise = "tw-coord-01.example.net"
+
+[tls]
+ca = "/etc/tidewater/tls/ca.crt"
+cert = "/etc/tidewater/tls/host.crt"
+key = "/etc/tidewater/tls/host.key"
+
+[journal]
+retention_days = {retention-days}  # <2>
+replication_factor = {replication-factor}
+
+[intake]
+listen = "0.0.0.0:{intake-port}"
+----
+<1> On journal hosts, set `roles = ["journal", "intake"]`. On worker hosts, set `roles = ["worker"]`.
+<2> How long events stay in the journal after they arrive. See <<retention>> before you change it.
+
+Copy the file to every host, edit the `[node]` section, and check it:
+
+[source,console]
+----
+# tidectl config check /etc/tidewater/tidewater.toml
+config OK: 3 sections, 11 settings, roles=journal,intake
+----
+
+Every setting is described in <<configuration>>.
+
+[[starting]]
+=== Starting the cluster
+
+Start the roles in this order: coordinator, then journal hosts, then workers.
+Each role is a separate instance of the `tidewater@` unit.
+
+[source,console]
+----
+# systemctl enable --now tidewater@coordinator    # on tw-coord-01
+# systemctl enable --now tidewater@journal        # on each journal host
+# systemctl enable --now tidewater@intake         # on each journal host
+# systemctl enable --now tidewater@worker         # on each worker host
+----
+
+A host that starts before the coordinator waits for it and retries every five seconds.
+Starting in another order is safe, only slower.
+
+[[verifying]]
+=== Checking the installation
+
+Run `{cli} status` from any host:
+
+[source,console,subs="attributes+"]
+----
+$ {cli} status
+cluster  shop-events  version {product-version}.4  coordinator tw-coord-01 (leader)
+
+ROLE         HOST            STATE    SINCE    NOTES
+coordinator  tw-coord-01     ready    4m12s
+journal      tw-journal-01   ready    3m40s    0 segments, 0 B
+journal      tw-journal-02   ready    3m38s    0 segments, 0 B
+intake       tw-journal-01   ready    3m40s    listening :{intake-port}
+intake       tw-journal-02   ready    3m37s    listening :{intake-port}
+worker       tw-worker-01    ready    2m05s    0 flows
+worker       tw-worker-02    ready    2m01s    0 flows
+----
+
+Every row should say `ready`.
+If a row says `waiting` for more than a minute, check that host's log with `journalctl -u tidewater@<role>` and look up the message in <<troubleshooting>>.
+
+Next, send a test event through a temporary flow:
+
+[source,console,subs="attributes+"]
+----
+$ {cli} flow create smoke-test --source http --sink stdout  # <1>
+$ curl -s -X POST https://tw-journal-01.example.net:{intake-port}/v1/flows/smoke-test/events \
+    -H 'Content-Type: application/json' \
+    -d '{"hello": "tidewater"}'
+{"accepted":1,"offset":"p0:0"}  # <2>
+$ {cli} flow tail smoke-test --count 1  # <3>
+{"hello":"tidewater","_tw":{"flow":"smoke-test","partition":0,"offset":0}}
+$ {cli} flow delete smoke-test
+----
+<1> The `stdout` sink writes events to the worker's log. Use it only for tests.
+<2> The journal has stored the event. `p0:0` means partition 0, offset 0.
+<3> Shows the last event the sink received.
+
+If the event comes back, the cluster accepts, stores and delivers events.
+
+[[console]]
+=== Opening the console
+
+The web console runs on the coordinator at `https://tw-coord-01.example.net:{console-port}/`.
+Sign in with the administrator password printed by `{cli} init`, then change it under *Settings* > *Account*.
+
+.The console overview page, with one flow running
+image::console-overview.svg[Tidewater console overview showing flows, partitions and worker lag,width=100%]
+
+The overview page shows each flow, its intake rate, and how far its workers are behind the newest event.
+The lag column matters most.
+A lag that grows for more than a few minutes means the workers cannot keep up, and <<capacity-planning>> explains what to do.
+
+[[single-host]]
+=== Single-host test installation
+
+For a test or a demonstration you can run every role on one host.
+Install the packages as above, then generate a configuration with all roles enabled:
+
+[source,console]
+----
+$ tidectl init --cluster-name demo --single-host > /etc/tidewater/tidewater.toml
+# systemctl enable --now tidewater@all
+----
+
+The `all` instance runs the four roles in one process.
+The replication factor is forced to 1, so the loss of the disk loses every event.
+
+WARNING: Do not use a single-host installation for data you need to keep.
+
+[[upgrading]]
+=== Upgrading from {product-previous-version}
+
+An upgrade replaces the packages host by host while the cluster keeps running.
+Events are not lost, but intake latency rises while each journal host restarts.
+
+. Read the release notes for {product-version}.
+  Two settings changed names, and `{cli} config check` warns about both.
+. Upgrade the coordinator first, then journal hosts one at a time, then workers.
+. On each host, run:
++
+[source,console,subs="attributes+"]
+----
+# apt-mark unhold tidewater tidewater-cli
+# apt install tidewater={product-version}.* tidewater-cli={product-version}.*
+# apt-mark hold tidewater tidewater-cli
+# systemctl restart 'tidewater@*'
+$ {cli} status --wait-ready 120s  # <1>
+----
+<1> Waits up to two minutes for every role on the cluster to report `ready`. Do not move to the next host until it returns.
+
+. When every host runs {product-version}, finish the upgrade:
++
+[source,console]
+----
+$ tidectl cluster finalize-upgrade
+----
++
+Until you run this command, the cluster keeps the {product-previous-version} journal format so that you can still downgrade.
+
+[[uninstalling]]
+=== Removing {product}
+
+To remove {product} from a host, stop the units and remove the packages:
+
+[source,console]
+----
+# systemctl disable --now 'tidewater@*'
+# apt purge tidewater tidewater-cli
+----
+
+`apt purge` removes `/etc/tidewater/` but leaves `{data-dir}/` in place, because it may hold events you still need.
+Delete it yourself when you are sure.
