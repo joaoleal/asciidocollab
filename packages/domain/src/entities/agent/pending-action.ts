@@ -6,6 +6,7 @@ import { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import { PendingActionId } from '../../value-objects/ids/pending-action-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { UserId } from '../../value-objects/ids/user-id';
+import type { JsonObject } from '../../types/json';
 
 /** How long an undecided action waits before it expires: 24 hours. */
 export const PENDING_ACTION_LIFETIME_MS = 24 * 60 * 60 * 1000;
@@ -40,7 +41,7 @@ export interface PendingActionData {
   /** What the agent wants to do. */
   readonly kind: string;
   /** The exact request, replayed on approval: file ids, versions, edits, target path, staged asset. */
-  readonly payload: Readonly<Record<string, unknown>>;
+  readonly payload: JsonObject;
   /** Human-readable lines naming exactly what the action removes or sends. */
   readonly effects: readonly string[];
   /** Where the action stands. */
@@ -83,7 +84,7 @@ export class PendingAction {
     /** What the agent wants to do. */
     public readonly kind: PendingActionKind,
     /** The exact request, replayed on approval. */
-    public readonly payload: Readonly<Record<string, unknown>>,
+    public readonly payload: JsonObject,
     /** Lines naming exactly what the action removes or sends. */
     public readonly effects: readonly string[],
     /** Where the action stands. */

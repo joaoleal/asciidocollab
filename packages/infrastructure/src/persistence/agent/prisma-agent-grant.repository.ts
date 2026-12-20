@@ -1,0 +1,283 @@
+import { PrismaClient } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
+import { AgentClientId, AgentGrant, AgentGrantId, ProjectId, Timestamps, UserId } from '@asciidocollab/domain';
+import type { AgentGrantQuotas, AgentGrantRepository } from '@asciidocollab/domain';
+import type { AgentGrantProjectRemovedReason, AgentGrantRevokedReason } from '@asciidocollab/primitives';
+import { fromScopeColumn, toScopeColumn } from './agent-scope-column';
+
+/** A grant row with its project rows in grant order. */
+const WITH_PROJECTS = { projects: { orderBy: [{ createdAt: 'asc' }, { projectId: 'asc' }] } } satisfies Prisma.AgentGrantInclude;
+
+type GrantRow = Prisma.AgentGrantGetPayload<{ include: typeof WITH_PROJECTS }>;
+
+/**
+ * Reads one quota out of the stored JSON object.
+ *
+ * @param value - The `quotas` column, already known to be an object.
+ * @param key - The quota to read.
+ * @returns The number stored under `key`.
+ * @throws {Error} When it is missing or not a number.
+ */
+function quota(value: Prisma.JsonObject, key: keyof AgentGrantQuotas): number {
+  const entry = value[key];
+  if (typeof entry !== 'number') throw new Error(`Agent grant quota ${key} is not a number`);
+  return entry;
+}
+
+/**
+ * Reads the stored quotas.
+ *
+ * @param value - The `quotas` column.
+ * @returns The three limits, each checked to be a number.
+ * @throws {Error} When the column is not an object of numbers.
+ */
+function toQuotas(value: Prisma.JsonValue): AgentGrantQuotas {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Agent grant quotas must be an object');
+  }
+  return {
+    editsPerDay: quota(value, 'editsPerDay'),
+    openSuggestionsPerProject: quota(value, 'openSuggestionsPerProject'),
+    suggestionsPerProposal: quota(value, 'suggestionsPerProposal'),
+  };
+}
+
+/**
+ * Rebuilds a grant from its rows, through the entity's own validation.
+ *
+ * @param row - The grant row with its project rows.
+ * @returns The grant.
+ */
+function toDomain(row: GrantRow): AgentGrant {
+  return AgentGrant.create(
+    {
+      id: AgentGrantId.create(row.id),
+      userId: UserId.create(row.userId),
+      agentClientId: AgentClientId.create(row.agentClientId),
+      scopes: row.scopes.map((scope) => fromScopeColumn(scope)),
+      pathPatterns: row.pathPatterns,
+      allowRequestsFromEditors: row.allowRequestsFromEditors,
+      expiresAt: row.expiresAt,
+      lastUsedAt: row.lastUsedAt,
+      state: row.state,
+      pauseReason: row.pauseReason,
+      revokedReason: row.revokedReason,
+      quotas: toQuotas(row.quotas),
+      projects: row.projects.map((project) => ({
+        projectId: ProjectId.create(project.projectId),
+        removedAt: project.removedAt,
+        removedReason: project.removedReason,
+      })),
+    },
+    new Timestamps(row.createdAt, row.updatedAt),
+  );
+}
+
+/**
+ * Stores grants in `agent_grants` and their project rows in `agent_grant_projects`. The bulk changes
+ * are conditional updates (`state <> REVOKED`, `removedAt IS NULL`), so a grant two processes race to
+ * revoke is reported by exactly one of them.
+ */
+export class PrismaAgentGrantRepository implements AgentGrantRepository {
+  /** Wraps the shared Prisma client. */
+  constructor(
+    /** Client for the instance database. */
+    private readonly prisma: PrismaClient,
+  ) {}
+
+  /**
+   * @param grant - The grant as it should now be stored, with every project row it ever had.
+   * @returns Resolves once the grant and its rows are stored together.
+   * @throws {Error} Only on a storage failure.
+   */
+  async save(grant: AgentGrant): Promise<void> {
+    const data = {
+      userId: grant.userId.value,
+      agentClientId: grant.agentClientId.value,
+      scopes: grant.scopes.map((scope) => toScopeColumn(scope)),
+      pathPatterns: grant.pathPatterns.map((pattern) => pattern.value),
+      allowRequestsFromEditors: grant.allowRequestsFromEditors,
+      expiresAt: grant.expiresAt,
+      lastUsedAt: grant.lastUsedAt,
+      state: grant.state,
+      pauseReason: grant.pauseReason,
+      revokedReason: grant.revokedReason,
+      quotas: { ...grant.quotas },
+      updatedAt: grant.updatedAt,
+    };
+    const createdAt = grant.createdAt;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.agentGrant.upsert({
+        where: { id: grant.id.value },
+        create: { id: grant.id.value, createdAt, ...data },
+        update: data,
+      });
+      for (const [index, row] of grant.projects.entries()) {
+        const rowData = { removedAt: row.removedAt, removedReason: row.removedReason };
+        await tx.agentGrantProject.upsert({
+          where: { grantId_projectId: { grantId: grant.id.value, projectId: row.projectId.value } },
+          // Rows keep the grant's order through their creation time: one millisecond apart.
+          create: {
+            grantId: grant.id.value,
+            projectId: row.projectId.value,
+            createdAt: new Date(createdAt.getTime() + index),
+            ...rowData,
+          },
+          update: rowData,
+        });
+      }
+    });
+  }
+
+  /**
+   * @param id - The grant a token or a page names.
+   * @returns The grant with its project rows, or null.
+   * @throws {Error} Only on a storage failure.
+   */
+  async findById(id: AgentGrantId): Promise<AgentGrant | null> {
+    const row = await this.prisma.agentGrant.findUnique({ where: { id: id.value }, include: WITH_PROJECTS });
+    return row === null ? null : toDomain(row);
+  }
+
+  /**
+   * @param userId - The user who delegated.
+   * @returns The user's grants, newest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  async listForUser(userId: UserId): Promise<AgentGrant[]> {
+    const rows = await this.prisma.agentGrant.findMany({
+      where: { userId: userId.value },
+      include: WITH_PROJECTS,
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => toDomain(row));
+  }
+
+  /**
+   * @param projectId - The project whose agents are wanted.
+   * @returns The active grants with a live row for it.
+   * @throws {Error} Only on a storage failure.
+   */
+  async findActiveForProject(projectId: ProjectId): Promise<AgentGrant[]> {
+    const rows = await this.prisma.agentGrant.findMany({
+      where: { state: 'ACTIVE', projects: { some: { projectId: projectId.value, removedAt: null } } },
+      include: WITH_PROJECTS,
+      orderBy: { id: 'asc' },
+    });
+    return rows.map((row) => toDomain(row));
+  }
+
+  /**
+   * @param userId - The user whose agents all lose access.
+   * @param reason - Why.
+   * @param at - When.
+   * @returns The grants this call revoked.
+   * @throws {Error} Only on a storage failure.
+   */
+  async revokeAllForUser(userId: UserId, reason: AgentGrantRevokedReason, at: Date): Promise<AgentGrant[]> {
+    return this.revokeWhere({ userId: userId.value }, reason, at);
+  }
+
+  /**
+   * @param userId - The user whose grants lose the project.
+   * @param projectId - The project the grants lose.
+   * @param reason - Why.
+   * @param at - When.
+   * @returns The grants this call changed.
+   * @throws {Error} Only on a storage failure.
+   */
+  async markProjectRemoved(
+    userId: UserId,
+    projectId: ProjectId,
+    reason: AgentGrantProjectRemovedReason,
+    at: Date,
+  ): Promise<AgentGrant[]> {
+    const candidates = await this.prisma.agentGrant.findMany({
+      where: {
+        userId: userId.value,
+        state: { not: 'REVOKED' },
+        projects: { some: { projectId: projectId.value, removedAt: null } },
+      },
+      select: { id: true },
+    });
+    const changed: string[] = [];
+    for (const { id } of candidates) {
+      const won = await this.prisma.$transaction(async (tx) => {
+        const removed = await tx.agentGrantProject.updateMany({
+          where: { grantId: id, projectId: projectId.value, removedAt: null },
+          data: { removedAt: at, removedReason: reason },
+        });
+        if (removed.count === 0) return false;
+        const live = await tx.agentGrantProject.count({ where: { grantId: id, removedAt: null } });
+        await tx.agentGrant.updateMany({
+          where: { id, state: { not: 'REVOKED' } },
+          data:
+            live === 0
+              ? { state: 'REVOKED', pauseReason: null, revokedReason: 'NO_PROJECTS', updatedAt: at }
+              : { updatedAt: at },
+        });
+        return true;
+      });
+      if (won) changed.push(id);
+    }
+    return this.loadAll(changed);
+  }
+
+  /**
+   * @param at - The sweep's current time.
+   * @returns The grants this call revoked with `EXPIRED`.
+   * @throws {Error} Only on a storage failure.
+   */
+  async expireBefore(at: Date): Promise<AgentGrant[]> {
+    return this.revokeWhere({ expiresAt: { lte: at } }, 'EXPIRED', at);
+  }
+
+  /**
+   * @param before - Grants last used strictly before this are idle.
+   * @param at - The sweep's current time.
+   * @returns The grants this call revoked with `IDLE`.
+   * @throws {Error} Only on a storage failure.
+   */
+  async idleBefore(before: Date, at: Date): Promise<AgentGrant[]> {
+    return this.revokeWhere({ lastUsedAt: { lt: before } }, 'IDLE', at);
+  }
+
+  /**
+   * Revokes each unrevoked grant matching a filter with its own conditional update, so a grant another
+   * process revoked first is left out.
+   *
+   * @param where - Which grants.
+   * @param reason - Why.
+   * @param at - When.
+   * @returns The grants this call revoked.
+   */
+  private async revokeWhere(
+    where: Prisma.AgentGrantWhereInput,
+    reason: AgentGrantRevokedReason,
+    at: Date,
+  ): Promise<AgentGrant[]> {
+    const candidates = await this.prisma.agentGrant.findMany({
+      where: { ...where, state: { not: 'REVOKED' } },
+      select: { id: true },
+    });
+    const revoked: string[] = [];
+    for (const { id } of candidates) {
+      const result = await this.prisma.agentGrant.updateMany({
+        where: { id, state: { not: 'REVOKED' } },
+        data: { state: 'REVOKED', pauseReason: null, revokedReason: reason, updatedAt: at },
+      });
+      if (result.count === 1) revoked.push(id);
+    }
+    return this.loadAll(revoked);
+  }
+
+  private async loadAll(ids: readonly string[]): Promise<AgentGrant[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.prisma.agentGrant.findMany({
+      where: { id: { in: [...ids] } },
+      include: WITH_PROJECTS,
+      orderBy: { id: 'asc' },
+    });
+    return rows.map((row) => toDomain(row));
+  }
+}

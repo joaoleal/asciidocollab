@@ -1,0 +1,179 @@
+/**
+ * @file Behaviour every `PendingActionRepository` adapter must show, run against the in-memory fake
+ * here and against the Prisma adapter in `packages/infrastructure`. It speaks only strings and dates,
+ * through a driver each side implements over its own build of the domain, so the two module
+ * instances never meet.
+ */
+
+/** One of the two projects a driver prepares. */
+export type ContractProject = 'first' | 'second';
+
+/** The action the contract asks a driver to store. */
+export interface PendingInput {
+  /** Its project. */
+  readonly project: ContractProject;
+  /** When the agent asked. */
+  readonly createdAt: Date;
+  /** When it expires. */
+  readonly expiresAt: Date;
+}
+
+/** Drives one adapter instance on behalf of the contract. */
+export interface PendingActionContractDriver {
+  /**
+   * Stores a new `PENDING` action.
+   *
+   * @param input - Its project, creation time and expiry.
+   * @returns The new action's id.
+   */
+  createPending(input: PendingInput): Promise<string>;
+  /**
+   * Calls `claimForDecision`.
+   *
+   * @param project - The project the decider acts in.
+   * @param id - The action id.
+   * @param state - The decision.
+   * @param at - When.
+   * @returns The returned action's state, or null when the claim lost.
+   */
+  claim(project: ContractProject, id: string, state: 'APPROVED' | 'REJECTED', at: Date): Promise<string | null>;
+  /**
+   * Calls `cancelPendingForProject`.
+   *
+   * @param project - The project.
+   * @returns The ids of the cancelled actions.
+   */
+  cancelForProject(project: ContractProject): Promise<string[]>;
+  /**
+   * Calls `expireBefore`.
+   *
+   * @param at - The sweep time.
+   * @returns The ids of the expired actions.
+   */
+  expireBefore(at: Date): Promise<string[]>;
+  /**
+   * Calls `listOpenForProject`.
+   *
+   * @param project - The project.
+   * @returns The ids of the open actions in the order returned.
+   */
+  listOpen(project: ContractProject): Promise<string[]>;
+  /**
+   * Calls `findById` and reads the state.
+   *
+   * @param project - The project to look in.
+   * @param id - The action id.
+   * @returns The stored state, or null when not found in that project.
+   */
+  stateOf(project: ContractProject, id: string): Promise<string | null>;
+  /**
+   * Loads the action, marks it applied through the entity and saves it.
+   *
+   * @param project - The project.
+   * @param id - The action id.
+   * @returns Resolves once saved.
+   */
+  applyAndSave(project: ContractProject, id: string): Promise<void>;
+}
+
+const T0 = new Date('2026-12-01T10:00:00Z');
+const DAY = 24 * 60 * 60 * 1000;
+const at = (ms: number): Date => new Date(T0.getTime() + ms);
+
+/**
+ * Registers the contract's tests.
+ *
+ * @param makeDriver - Builds a driver over an empty store; called before every test.
+ */
+export function describePendingActionRepositoryContract(makeDriver: () => Promise<PendingActionContractDriver>): void {
+  describe('PendingActionRepository contract', () => {
+    let driver: PendingActionContractDriver;
+
+    beforeEach(async () => {
+      driver = await makeDriver();
+    });
+
+    const pending = (project: ContractProject = 'first', createdAt: Date = T0): Promise<string> =>
+      driver.createPending({ project, createdAt, expiresAt: new Date(createdAt.getTime() + DAY) });
+
+    it('stores an action and finds it only within its project', async () => {
+      const id = await pending();
+      expect(await driver.stateOf('first', id)).toBe('PENDING');
+      expect(await driver.stateOf('second', id)).toBeNull();
+    });
+
+    it('lists a project’s open actions, oldest first', async () => {
+      const older = await pending('first', T0);
+      const newer = await pending('first', at(1000));
+      await pending('second');
+      const decided = await pending('first', at(2000));
+      await driver.claim('first', decided, 'REJECTED', at(3000));
+      expect(await driver.listOpen('first')).toEqual([older, newer]);
+    });
+
+    it('decides a pending action once', async () => {
+      const id = await pending();
+      expect(await driver.claim('first', id, 'APPROVED', at(1000))).toBe('APPROVED');
+      expect(await driver.claim('first', id, 'REJECTED', at(2000))).toBeNull();
+      expect(await driver.stateOf('first', id)).toBe('APPROVED');
+    });
+
+    it('refuses a decision from another project, or after the expiry', async () => {
+      const id = await pending();
+      expect(await driver.claim('second', id, 'APPROVED', at(1000))).toBeNull();
+      expect(await driver.claim('first', id, 'APPROVED', at(DAY))).toBeNull();
+      expect(await driver.stateOf('first', id)).toBe('PENDING');
+    });
+
+    it('records the outcome of a claimed action', async () => {
+      const id = await pending();
+      await driver.claim('first', id, 'APPROVED', at(1000));
+      await driver.applyAndSave('first', id);
+      expect(await driver.stateOf('first', id)).toBe('APPLIED');
+    });
+
+    it('cancels only a project’s pending actions', async () => {
+      const open = await pending('first');
+      const approved = await pending('first');
+      const elsewhere = await pending('second');
+      await driver.claim('first', approved, 'APPROVED', at(1000));
+      expect(await driver.cancelForProject('first')).toEqual([open]);
+      expect(await driver.stateOf('first', open)).toBe('CANCELLED');
+      expect(await driver.stateOf('first', approved)).toBe('APPROVED');
+      expect(await driver.stateOf('second', elsewhere)).toBe('PENDING');
+    });
+
+    it('expires only pending actions whose expiry has passed', async () => {
+      const due = await pending('first', T0);
+      const notDue = await pending('first', at(DAY));
+      expect(await driver.expireBefore(at(DAY))).toEqual([due]);
+      expect(await driver.stateOf('first', due)).toBe('EXPIRED');
+      expect(await driver.stateOf('first', notDue)).toBe('PENDING');
+    });
+
+    it('lets exactly one of a racing approval and cancellation win', async () => {
+      const ids = await Promise.all(Array.from({ length: 10 }, () => pending()));
+      const [claims, cancelled] = await Promise.all([
+        Promise.all(ids.map((id) => driver.claim('first', id, 'APPROVED', at(1000)))),
+        driver.cancelForProject('first'),
+      ]);
+      for (const [index, id] of ids.entries()) {
+        const approved = claims[index] === 'APPROVED';
+        expect(approved).toBe(!cancelled.includes(id));
+        expect(await driver.stateOf('first', id)).toBe(approved ? 'APPROVED' : 'CANCELLED');
+      }
+    });
+
+    it('lets exactly one of two racing decisions win', async () => {
+      const id = await pending();
+      const results = await Promise.all([
+        driver.claim('first', id, 'APPROVED', at(1000)),
+        driver.claim('first', id, 'REJECTED', at(1000)),
+        driver.claim('first', id, 'APPROVED', at(1000)),
+      ]);
+      const winners = results.filter((result) => result !== null);
+      expect(winners).toHaveLength(1);
+      expect(await driver.stateOf('first', id)).toBe(winners[0]);
+    });
+  });
+}

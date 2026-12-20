@@ -28,3 +28,4 @@ export type {
   DocumentTree,
   MainFileClearedOutcome,
 } from './asciidoc';
+export type { JsonValue, JsonObject } from './json';

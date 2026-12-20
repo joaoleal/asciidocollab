@@ -47,3 +47,10 @@ export { InMemoryReviewReactionRepository } from './review/in-memory-review-reac
 
 // project/
 export { InMemoryProjectRenderConfigRepository } from './project/in-memory-project-render-config.repository';
+
+// agent/
+export { InMemoryAgentClientRepository } from './agent/in-memory-agent-client.repository';
+export { InMemoryAgentGrantRepository } from './agent/in-memory-agent-grant.repository';
+export { InMemoryProjectAgentPolicyRepository } from './agent/in-memory-project-agent-policy.repository';
+export { InMemoryPendingActionRepository } from './agent/in-memory-pending-action.repository';
+export { InMemoryAgentUsageRepository } from './agent/in-memory-agent-usage.repository';

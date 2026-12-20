@@ -1,0 +1,405 @@
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import {
+  AgentClient,
+  AgentClientId,
+  AgentGrant,
+  AgentGrantId,
+  PendingAction,
+  PendingActionId,
+  ProjectAgentPolicy,
+  ProjectId,
+  Timestamps,
+  UserId,
+} from '@asciidocollab/domain';
+import { PrismaAgentClientRepository } from '../../../src/persistence/agent/prisma-agent-client.repository';
+import { PrismaAgentGrantRepository } from '../../../src/persistence/agent/prisma-agent-grant.repository';
+import { PrismaAgentUsageRepository } from '../../../src/persistence/agent/prisma-agent-usage.repository';
+import { PrismaPendingActionRepository } from '../../../src/persistence/agent/prisma-pending-action.repository';
+import { PrismaProjectAgentPolicyRepository } from '../../../src/persistence/agent/prisma-project-agent-policy.repository';
+import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
+import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
+import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
+import { createTestProject, createTestUser } from '../../helpers/test-data';
+import { describeAgentClientRepositoryContract } from '../../../../domain/tests/ports/agent/agent-client-repository.contract';
+import type { ClientSnapshot } from '../../../../domain/tests/ports/agent/agent-client-repository.contract';
+import { describeAgentGrantRepositoryContract } from '../../../../domain/tests/ports/agent/agent-grant-repository.contract';
+import type {
+  GrantContractProject,
+  GrantContractUser,
+  GrantSnapshot,
+} from '../../../../domain/tests/ports/agent/agent-grant-repository.contract';
+import { describeAgentUsageRepositoryContract } from '../../../../domain/tests/ports/agent/agent-usage-repository.contract';
+import { describePendingActionRepositoryContract } from '../../../../domain/tests/ports/agent/pending-action-repository.contract';
+import { describeProjectAgentPolicyRepositoryContract } from '../../../../domain/tests/ports/agent/project-agent-policy-repository.contract';
+
+const PROJECTS: Record<GrantContractProject, ProjectId> = {
+  first: ProjectId.create('550e8400-e29b-41d4-a716-446655440011'),
+  second: ProjectId.create('550e8400-e29b-41d4-a716-446655440012'),
+  third: ProjectId.create('550e8400-e29b-41d4-a716-446655440013'),
+};
+const USERS: Record<GrantContractUser, UserId> = {
+  alice: UserId.create('550e8400-e29b-41d4-a716-446655440021'),
+  bob: UserId.create('550e8400-e29b-41d4-a716-446655440022'),
+};
+const CLIENT = AgentClientId.create('550e8400-e29b-41d4-a716-446655440031');
+const GRANTS = {
+  first: AgentGrantId.create('550e8400-e29b-41d4-a716-446655440041'),
+  second: AgentGrantId.create('550e8400-e29b-41d4-a716-446655440042'),
+};
+const POLICY_CLIENTS = {
+  a: AgentClientId.create('550e8400-e29b-41d4-a716-446655440051'),
+  b: AgentClientId.create('550e8400-e29b-41d4-a716-446655440052'),
+};
+const SEEDED = new Date('2026-11-01T00:00:00Z');
+
+let container: TestContainer;
+let prisma: PrismaClient;
+
+beforeAll(async () => {
+  container = await startTestContainer();
+  prisma = container.client;
+});
+
+afterAll(async () => {
+  await stopTestContainer(container);
+});
+
+/**
+ * Builds a client for the seed or the contract.
+ *
+ * @param id - Its internal id.
+ * @param clientId - Its public id.
+ * @param createdAt - Its registration time.
+ * @returns A pending client.
+ */
+function client(id: AgentClientId, clientId: string, createdAt: Date): AgentClient {
+  return AgentClient.create(
+    {
+      id,
+      clientId,
+      name: 'Contract agent',
+      ownerUserId: null,
+      redirectUris: ['https://agent.example.com/callback', 'http://127.0.0.1/cb'],
+      grantTypes: ['authorization_code', 'refresh_token'],
+      secretHash: null,
+      state: 'PENDING',
+      createdVia: 'ADMIN',
+    },
+    new Timestamps(createdAt, createdAt),
+  );
+}
+
+/**
+ * Builds an active grant.
+ *
+ * @param id - Its id.
+ * @param user - The delegating user.
+ * @param projects - The covered projects.
+ * @param times - Creation, expiry and last use.
+ * @param times.createdAt - When consent was given.
+ * @param times.expiresAt - When it expires.
+ * @param times.lastUsedAt - When it was last used.
+ * @returns The grant.
+ */
+function grant(
+  id: AgentGrantId,
+  user: UserId,
+  projects: readonly ProjectId[],
+  times: { createdAt: Date; expiresAt: Date; lastUsedAt: Date },
+): AgentGrant {
+  return AgentGrant.create(
+    {
+      id,
+      userId: user,
+      agentClientId: CLIENT,
+      scopes: ['files:read', 'review:write'],
+      pathPatterns: ['docs/**'],
+      allowRequestsFromEditors: true,
+      expiresAt: times.expiresAt,
+      lastUsedAt: times.lastUsedAt,
+      state: 'ACTIVE',
+      pauseReason: null,
+      revokedReason: null,
+      quotas: { editsPerDay: 10, openSuggestionsPerProject: 20, suggestionsPerProposal: 30 },
+      projects: projects.map((projectId) => ({ projectId, removedAt: null, removedReason: null })),
+    },
+    new Timestamps(times.createdAt, times.createdAt),
+  );
+}
+
+/**
+ * Empties every table the contracts touch and seeds the users, projects, the client every grant
+ * references and two grants for the actions and the usage counter.
+ *
+ * @param seedClient - Whether to store the shared client (the client contract starts from none).
+ */
+async function reset(seedClient = true): Promise<void> {
+  await prisma.agentUsageDay.deleteMany();
+  await prisma.pendingAction.deleteMany();
+  await prisma.projectAgentPolicy.deleteMany();
+  await prisma.agentGrantProject.deleteMany();
+  await prisma.agentGrant.deleteMany();
+  await prisma.agentClient.deleteMany();
+  await prisma.project.deleteMany();
+  await prisma.user.deleteMany();
+  const users = new PrismaUserRepository(prisma);
+  for (const id of Object.values(USERS)) await users.save(createTestUser({ id }));
+  const projects = new PrismaProjectRepository(prisma);
+  for (const id of Object.values(PROJECTS)) await projects.save(createTestProject({ id }));
+  if (!seedClient) return;
+  await new PrismaAgentClientRepository(prisma).save(client(CLIENT, 'contract-agent', SEEDED));
+  const grants = new PrismaAgentGrantRepository(prisma);
+  const times = { createdAt: SEEDED, expiresAt: new Date('2027-01-01T00:00:00Z'), lastUsedAt: SEEDED };
+  await grants.save(grant(GRANTS.first, USERS.alice, [PROJECTS.first, PROJECTS.second], times));
+  await grants.save(grant(GRANTS.second, USERS.alice, [PROJECTS.first], times));
+}
+
+/**
+ * Names the contract project a project id stands for.
+ *
+ * @param projectId - A project id from `PROJECTS`.
+ * @returns The contract's name for it.
+ */
+function projectName(projectId: ProjectId): GrantContractProject {
+  if (projectId.equals(PROJECTS.first)) return 'first';
+  if (projectId.equals(PROJECTS.second)) return 'second';
+  if (projectId.equals(PROJECTS.third)) return 'third';
+  throw new Error(`Unknown project ${projectId.value}`);
+}
+
+/**
+ * Snapshots a client for the contract.
+ *
+ * @param stored - The stored client, or null.
+ * @returns Its fields in contract form.
+ */
+function clientSnapshot(stored: AgentClient | null): ClientSnapshot | null {
+  if (stored === null) return null;
+  return {
+    id: stored.id.value,
+    clientId: stored.clientId,
+    name: stored.name,
+    state: stored.state,
+    redirectUris: stored.redirectUris,
+    grantTypes: stored.grantTypes,
+    secretHash: stored.secretHash,
+    createdVia: stored.createdVia,
+    createdAt: stored.createdAt,
+  };
+}
+
+/**
+ * Snapshots a grant for the contract.
+ *
+ * @param stored - The stored grant, or null.
+ * @returns Its fields in contract form.
+ */
+function grantSnapshot(stored: AgentGrant | null): GrantSnapshot | null {
+  if (stored === null) return null;
+  return {
+    state: stored.state,
+    pauseReason: stored.pauseReason,
+    revokedReason: stored.revokedReason,
+    scopes: stored.scopes,
+    pathPatterns: stored.pathPatterns.map((pattern) => pattern.value),
+    allowRequestsFromEditors: stored.allowRequestsFromEditors,
+    expiresAt: stored.expiresAt,
+    lastUsedAt: stored.lastUsedAt,
+    createdAt: stored.createdAt,
+    quotas: { ...stored.quotas },
+    projects: stored.projects.map((row) => ({ project: projectName(row.projectId), removedReason: row.removedReason })),
+  };
+}
+
+const sortedIds = (grants: AgentGrant[]): string[] =>
+  grants.map((stored) => stored.id.value).toSorted((a, b) => a.localeCompare(b));
+const idsInOrder = (items: ReadonlyArray<{ id: { value: string } }>): string[] => items.map((item) => item.id.value);
+const clientIds = (clients: AgentClient[]): string[] => clients.map((stored) => stored.clientId);
+const stateOf = (action: PendingAction | null): string | null => action?.state ?? null;
+
+describe('Prisma agent repositories', () => {
+  describeAgentClientRepositoryContract(async () => {
+    await reset(false);
+    const repository = new PrismaAgentClientRepository(prisma);
+    return {
+      async register(input) {
+        const registered = AgentClient.create(
+          {
+            id: AgentClientId.create(randomUUID()),
+            clientId: input.clientId,
+            name: input.name,
+            ownerUserId: null,
+            redirectUris: ['https://agent.example.com/callback', 'http://127.0.0.1/cb'],
+            grantTypes: ['authorization_code', 'refresh_token'],
+            secretHash: input.secretHash,
+            state: 'PENDING',
+            createdVia: 'ADMIN',
+          },
+          new Timestamps(input.createdAt, input.createdAt),
+        );
+        await repository.save(registered);
+        return registered.id.value;
+      },
+      async approve(id, at) {
+        const stored = await repository.findById(AgentClientId.create(id));
+        if (stored === null) throw new Error('missing client');
+        await repository.save(stored.approve(at));
+      },
+      findById: async (id) => clientSnapshot(await repository.findById(AgentClientId.create(id))),
+      findByClientId: async (clientId) => clientSnapshot(await repository.findByClientId(clientId)),
+      listAll: async () => clientIds(await repository.listAll()),
+    };
+  });
+
+  describeAgentGrantRepositoryContract(async () => {
+    await reset();
+    await prisma.agentGrant.deleteMany();
+    const repository = new PrismaAgentGrantRepository(prisma);
+    const load = async (id: string): Promise<AgentGrant> => {
+      const stored = await repository.findById(AgentGrantId.create(id));
+      if (stored === null) throw new Error('missing grant');
+      return stored;
+    };
+    return {
+      async issue(input) {
+        const issued = grant(
+          AgentGrantId.create(randomUUID()),
+          USERS[input.user],
+          input.projects.map((project) => PROJECTS[project]),
+          input,
+        );
+        await repository.save(issued);
+        return issued.id.value;
+      },
+      async change(id, change, at) {
+        const stored = await load(id);
+        if (change === 'pause') await repository.save(stored.pause('USER', at));
+        if (change === 'use') await repository.save(stored.recordUse(at));
+        if (change === 'narrow') await repository.save(stored.narrow({ projectIds: stored.liveProjectIds().slice(0, 1) }, at));
+      },
+      find: async (id) => grantSnapshot(await repository.findById(AgentGrantId.create(id))),
+      listForUser: async (user) => idsInOrder(await repository.listForUser(USERS[user])),
+      findActiveForProject: async (project) => sortedIds(await repository.findActiveForProject(PROJECTS[project])),
+      revokeAllForUser: async (user, at) => sortedIds(await repository.revokeAllForUser(USERS[user], 'PASSWORD_CHANGED', at)),
+      markProjectRemoved: async (user, project, at) =>
+        sortedIds(await repository.markProjectRemoved(USERS[user], PROJECTS[project], 'MEMBER_REMOVED', at)),
+      expireBefore: async (at) => sortedIds(await repository.expireBefore(at)),
+      idleBefore: async (before, at) => sortedIds(await repository.idleBefore(before, at)),
+    };
+  });
+
+  describeProjectAgentPolicyRepositoryContract(async () => {
+    await reset();
+    const clients = new PrismaAgentClientRepository(prisma);
+    await clients.save(client(POLICY_CLIENTS.a, 'policy-agent-a', SEEDED));
+    await clients.save(client(POLICY_CLIENTS.b, 'policy-agent-b', SEEDED));
+    const repository = new PrismaProjectAgentPolicyRepository(prisma);
+    return {
+      async save(project, policy) {
+        await repository.save(
+          ProjectAgentPolicy.create({
+            ...policy,
+            projectId: PROJECTS[project],
+            allowedClientIds:
+              policy.allowedClients?.map((key) => (key === 'a' ? POLICY_CLIENTS.a : POLICY_CLIENTS.b)) ?? null,
+            updatedById: USERS.alice,
+            updatedAt: new Date('2026-12-01T10:00:00Z'),
+          }),
+        );
+      },
+      async find(project) {
+        const policy = await repository.findByProject(PROJECTS[project]);
+        if (policy === null) return null;
+        return {
+          mode: policy.mode,
+          allowDirectEdits: policy.allowDirectEdits,
+          allowNewFiles: policy.allowNewFiles,
+          allowGitCommits: policy.allowGitCommits,
+          allowPushRequests: policy.allowPushRequests,
+          deleteMove: policy.deleteMove,
+          deletionThresholdPercent: policy.deletionThresholdPercent,
+          deletionThresholdChars: policy.deletionThresholdChars,
+          allowedClients: policy.allowedClientIds?.map((id) => (id.equals(POLICY_CLIENTS.a) ? 'a' : 'b')) ?? null,
+        };
+      },
+    };
+  });
+
+  describePendingActionRepositoryContract(async () => {
+    await reset();
+    const repository = new PrismaPendingActionRepository(prisma);
+    return {
+      async createPending(input) {
+        const action = PendingAction.create({
+          id: PendingActionId.create(randomUUID()),
+          projectId: PROJECTS[input.project],
+          grantId: GRANTS.first,
+          requestedById: null,
+          kind: 'DELETE',
+          payload: { fileNodeId: '550e8400-e29b-41d4-a716-446655440061', versions: [1, 2], note: null },
+          effects: ['Deletes docs/a.adoc'],
+          state: 'PENDING',
+          decidedById: null,
+          decidedAt: null,
+          failureReason: null,
+          expiresAt: input.expiresAt,
+          createdAt: input.createdAt,
+        });
+        await repository.save(action);
+        return action.id.value;
+      },
+      async claim(name, id, state, at) {
+        const decided = await repository.claimForDecision(PROJECTS[name], PendingActionId.create(id), {
+          state,
+          by: USERS.alice,
+          at,
+        });
+        return stateOf(decided);
+      },
+      cancelForProject: async (name) => idsInOrder(await repository.cancelPendingForProject(PROJECTS[name])),
+      expireBefore: async (at) => idsInOrder(await repository.expireBefore(at)),
+      listOpen: async (name) => idsInOrder(await repository.listOpenForProject(PROJECTS[name])),
+      stateOf: async (name, id) => stateOf(await repository.findById(PROJECTS[name], PendingActionId.create(id))),
+      async applyAndSave(name, id) {
+        const action = await repository.findById(PROJECTS[name], PendingActionId.create(id));
+        if (action === null) throw new Error('missing action');
+        await repository.save(action.markApplied());
+      },
+    };
+  });
+
+  describeAgentUsageRepositoryContract(async () => {
+    await reset();
+    const repository = new PrismaAgentUsageRepository(prisma);
+    return {
+      consume: (which, day, limit) => repository.consume(GRANTS[which], day, limit),
+      usedOn: (which, day) => repository.usedOn(GRANTS[which], day),
+    };
+  });
+
+  it('keeps a pending action’s payload exactly as stored', async () => {
+    await reset();
+    const repository = new PrismaPendingActionRepository(prisma);
+    const payload = { edits: [{ from: 1, to: 4, text: 'x' }], target: 'docs/b.adoc', overwrite: false, note: null };
+    const action = PendingAction.create({
+      id: PendingActionId.create(randomUUID()),
+      projectId: PROJECTS.first,
+      grantId: GRANTS.first,
+      requestedById: USERS.bob,
+      kind: 'MOVE',
+      payload,
+      effects: ['Moves docs/a.adoc to docs/b.adoc'],
+      state: 'PENDING',
+      decidedById: null,
+      decidedAt: null,
+      failureReason: null,
+      expiresAt: new Date('2026-12-02T10:00:00Z'),
+      createdAt: new Date('2026-12-01T10:00:00Z'),
+    });
+    await repository.save(action);
+    const stored = await repository.findById(PROJECTS.first, action.id);
+    expect(stored?.payload).toEqual(payload);
+    expect(stored?.requestedById?.equals(USERS.bob)).toBe(true);
+  });
+});

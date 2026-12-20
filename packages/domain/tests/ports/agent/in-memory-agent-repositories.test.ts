@@ -1,0 +1,269 @@
+import { randomUUID } from 'node:crypto';
+import {
+  AgentClient,
+  AgentClientId,
+  AgentGrant,
+  AgentGrantId,
+  PendingAction,
+  PendingActionId,
+  ProjectAgentPolicy,
+  ProjectId,
+  Timestamps,
+  UserId,
+} from '../../../src';
+import { InMemoryAgentClientRepository } from './in-memory-agent-client.repository';
+import { InMemoryAgentGrantRepository } from './in-memory-agent-grant.repository';
+import { InMemoryAgentUsageRepository } from './in-memory-agent-usage.repository';
+import { InMemoryPendingActionRepository } from './in-memory-pending-action.repository';
+import { InMemoryProjectAgentPolicyRepository } from './in-memory-project-agent-policy.repository';
+import { describeAgentClientRepositoryContract } from './agent-client-repository.contract';
+import type { ClientSnapshot } from './agent-client-repository.contract';
+import { describeAgentGrantRepositoryContract } from './agent-grant-repository.contract';
+import type { GrantContractProject, GrantContractUser, GrantSnapshot } from './agent-grant-repository.contract';
+import { describeAgentUsageRepositoryContract } from './agent-usage-repository.contract';
+import { describePendingActionRepositoryContract } from './pending-action-repository.contract';
+import { describeProjectAgentPolicyRepositoryContract } from './project-agent-policy-repository.contract';
+
+const PROJECTS: Record<GrantContractProject, ProjectId> = {
+  first: ProjectId.create('550e8400-e29b-41d4-a716-446655440011'),
+  second: ProjectId.create('550e8400-e29b-41d4-a716-446655440012'),
+  third: ProjectId.create('550e8400-e29b-41d4-a716-446655440013'),
+};
+const USERS: Record<GrantContractUser, UserId> = {
+  alice: UserId.create('550e8400-e29b-41d4-a716-446655440021'),
+  bob: UserId.create('550e8400-e29b-41d4-a716-446655440022'),
+};
+const CLIENT = AgentClientId.create('550e8400-e29b-41d4-a716-446655440031');
+const GRANTS = {
+  first: AgentGrantId.create('550e8400-e29b-41d4-a716-446655440041'),
+  second: AgentGrantId.create('550e8400-e29b-41d4-a716-446655440042'),
+};
+const POLICY_CLIENTS = {
+  a: AgentClientId.create('550e8400-e29b-41d4-a716-446655440051'),
+  b: AgentClientId.create('550e8400-e29b-41d4-a716-446655440052'),
+};
+
+/**
+ * Names the contract project a project id stands for.
+ *
+ * @param projectId - A project id from `PROJECTS`.
+ * @returns The contract's name for it.
+ */
+function projectName(projectId: ProjectId): GrantContractProject {
+  const entry = Object.entries(PROJECTS).find(([, id]) => id.equals(projectId));
+  if (entry === undefined) throw new Error(`Unknown project ${projectId.value}`);
+  const [name] = entry;
+  if (name !== 'first' && name !== 'second' && name !== 'third') throw new Error(`Unknown project name ${name}`);
+  return name;
+}
+
+/**
+ * Snapshots a client for the contract.
+ *
+ * @param client - The stored client, or null.
+ * @returns Its fields in contract form.
+ */
+function clientSnapshot(client: AgentClient | null): ClientSnapshot | null {
+  if (client === null) return null;
+  return {
+    id: client.id.value,
+    clientId: client.clientId,
+    name: client.name,
+    state: client.state,
+    redirectUris: client.redirectUris,
+    grantTypes: client.grantTypes,
+    secretHash: client.secretHash,
+    createdVia: client.createdVia,
+    createdAt: client.createdAt,
+  };
+}
+
+/**
+ * Snapshots a grant for the contract.
+ *
+ * @param grant - The stored grant, or null.
+ * @returns Its fields in contract form.
+ */
+function grantSnapshot(grant: AgentGrant | null): GrantSnapshot | null {
+  if (grant === null) return null;
+  return {
+    state: grant.state,
+    pauseReason: grant.pauseReason,
+    revokedReason: grant.revokedReason,
+    scopes: grant.scopes,
+    pathPatterns: grant.pathPatterns.map((pattern) => pattern.value),
+    allowRequestsFromEditors: grant.allowRequestsFromEditors,
+    expiresAt: grant.expiresAt,
+    lastUsedAt: grant.lastUsedAt,
+    createdAt: grant.createdAt,
+    quotas: { ...grant.quotas },
+    projects: grant.projects.map((row) => ({ project: projectName(row.projectId), removedReason: row.removedReason })),
+  };
+}
+
+const ids = (grants: AgentGrant[]): string[] => grants.map((grant) => grant.id.value).toSorted((a, b) => a.localeCompare(b));
+const clientIds = (clients: AgentClient[]): string[] => clients.map((client) => client.clientId);
+const stateOf = (action: PendingAction | null): string | null => action?.state ?? null;
+const idsInOrder = (items: ReadonlyArray<{ id: { value: string } }>): string[] => items.map((item) => item.id.value);
+
+describeAgentClientRepositoryContract(async () => {
+  const repository = new InMemoryAgentClientRepository();
+  return {
+    async register(input) {
+      const client = AgentClient.create(
+        {
+          id: AgentClientId.create(randomUUID()),
+          clientId: input.clientId,
+          name: input.name,
+          ownerUserId: null,
+          redirectUris: ['https://agent.example.com/callback', 'http://127.0.0.1/cb'],
+          grantTypes: ['authorization_code', 'refresh_token'],
+          secretHash: input.secretHash,
+          state: 'PENDING',
+          createdVia: 'ADMIN',
+        },
+        new Timestamps(input.createdAt, input.createdAt),
+      );
+      await repository.save(client);
+      return client.id.value;
+    },
+    async approve(id, at) {
+      const client = await repository.findById(AgentClientId.create(id));
+      if (client === null) throw new Error('missing client');
+      await repository.save(client.approve(at));
+    },
+    findById: async (id) => clientSnapshot(await repository.findById(AgentClientId.create(id))),
+    findByClientId: async (clientId) => clientSnapshot(await repository.findByClientId(clientId)),
+    listAll: async () => clientIds(await repository.listAll()),
+  };
+});
+
+describeAgentGrantRepositoryContract(async () => {
+  const repository = new InMemoryAgentGrantRepository();
+  const load = async (id: string): Promise<AgentGrant> => {
+    const grant = await repository.findById(AgentGrantId.create(id));
+    if (grant === null) throw new Error('missing grant');
+    return grant;
+  };
+  return {
+    async issue(input) {
+      const grant = AgentGrant.create(
+        {
+          id: AgentGrantId.create(randomUUID()),
+          userId: USERS[input.user],
+          agentClientId: CLIENT,
+          scopes: ['files:read', 'review:write'],
+          pathPatterns: ['docs/**'],
+          allowRequestsFromEditors: true,
+          expiresAt: input.expiresAt,
+          lastUsedAt: input.lastUsedAt,
+          state: 'ACTIVE',
+          pauseReason: null,
+          revokedReason: null,
+          quotas: { editsPerDay: 10, openSuggestionsPerProject: 20, suggestionsPerProposal: 30 },
+          projects: input.projects.map((project) => ({ projectId: PROJECTS[project], removedAt: null, removedReason: null })),
+        },
+        new Timestamps(input.createdAt, input.createdAt),
+      );
+      await repository.save(grant);
+      return grant.id.value;
+    },
+    async change(id, change, at) {
+      const grant = await load(id);
+      if (change === 'pause') await repository.save(grant.pause('USER', at));
+      if (change === 'use') await repository.save(grant.recordUse(at));
+      if (change === 'narrow') await repository.save(grant.narrow({ projectIds: grant.liveProjectIds().slice(0, 1) }, at));
+    },
+    find: async (id) => grantSnapshot(await repository.findById(AgentGrantId.create(id))),
+    listForUser: async (user) => idsInOrder(await repository.listForUser(USERS[user])),
+    findActiveForProject: async (project) => ids(await repository.findActiveForProject(PROJECTS[project])),
+    revokeAllForUser: async (user, at) => ids(await repository.revokeAllForUser(USERS[user], 'PASSWORD_CHANGED', at)),
+    markProjectRemoved: async (user, project, at) =>
+      ids(await repository.markProjectRemoved(USERS[user], PROJECTS[project], 'MEMBER_REMOVED', at)),
+    expireBefore: async (at) => ids(await repository.expireBefore(at)),
+    idleBefore: async (before, at) => ids(await repository.idleBefore(before, at)),
+  };
+});
+
+describeProjectAgentPolicyRepositoryContract(async () => {
+  const repository = new InMemoryProjectAgentPolicyRepository();
+  return {
+    async save(project, policy) {
+      await repository.save(
+        ProjectAgentPolicy.create({
+          ...policy,
+          projectId: PROJECTS[project],
+          allowedClientIds: policy.allowedClients?.map((key) => (key === 'a' ? POLICY_CLIENTS.a : POLICY_CLIENTS.b)) ?? null,
+          updatedById: USERS.alice,
+          updatedAt: new Date('2026-12-01T10:00:00Z'),
+        }),
+      );
+    },
+    async find(project) {
+      const policy = await repository.findByProject(PROJECTS[project]);
+      if (policy === null) return null;
+      return {
+        mode: policy.mode,
+        allowDirectEdits: policy.allowDirectEdits,
+        allowNewFiles: policy.allowNewFiles,
+        allowGitCommits: policy.allowGitCommits,
+        allowPushRequests: policy.allowPushRequests,
+        deleteMove: policy.deleteMove,
+        deletionThresholdPercent: policy.deletionThresholdPercent,
+        deletionThresholdChars: policy.deletionThresholdChars,
+        allowedClients: policy.allowedClientIds?.map((id) => (id.equals(POLICY_CLIENTS.a) ? 'a' : 'b')) ?? null,
+      };
+    },
+  };
+});
+
+describePendingActionRepositoryContract(async () => {
+  const repository = new InMemoryPendingActionRepository();
+  return {
+    async createPending(input) {
+      const action = PendingAction.create({
+        id: PendingActionId.create(randomUUID()),
+        projectId: PROJECTS[input.project],
+        grantId: GRANTS.first,
+        requestedById: null,
+        kind: 'DELETE',
+        payload: { fileNodeId: '550e8400-e29b-41d4-a716-446655440061' },
+        effects: ['Deletes docs/a.adoc'],
+        state: 'PENDING',
+        decidedById: null,
+        decidedAt: null,
+        failureReason: null,
+        expiresAt: input.expiresAt,
+        createdAt: input.createdAt,
+      });
+      await repository.save(action);
+      return action.id.value;
+    },
+    async claim(name, id, state, at) {
+      const decided = await repository.claimForDecision(PROJECTS[name], PendingActionId.create(id), {
+        state,
+        by: USERS.alice,
+        at,
+      });
+      return decided?.state ?? null;
+    },
+    cancelForProject: async (name) =>
+      idsInOrder(await repository.cancelPendingForProject(PROJECTS[name])),
+    expireBefore: async (at) => idsInOrder(await repository.expireBefore(at)),
+    listOpen: async (name) => idsInOrder(await repository.listOpenForProject(PROJECTS[name])),
+    stateOf: async (name, id) => stateOf(await repository.findById(PROJECTS[name], PendingActionId.create(id))),
+    async applyAndSave(name, id) {
+      const action = await repository.findById(PROJECTS[name], PendingActionId.create(id));
+      if (action === null) throw new Error('missing action');
+      await repository.save(action.markApplied());
+    },
+  };
+});
+
+describeAgentUsageRepositoryContract(async () => {
+  const repository = new InMemoryAgentUsageRepository();
+  return {
+    consume: (grant, day, limit) => repository.consume(GRANTS[grant], day, limit),
+    usedOn: (grant, day) => repository.usedOn(GRANTS[grant], day),
+  };
+});

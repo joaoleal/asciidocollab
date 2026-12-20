@@ -64,6 +64,13 @@ export { PrismaAssetRepository } from './persistence/file-tree/prisma-asset.repo
 export { PrismaReviewCommentRepository } from './persistence/review/prisma-review-comment.repository';
 export { PrismaReviewReactionRepository } from './persistence/review/prisma-review-reaction.repository';
 
+// persistence/agent/
+export { PrismaAgentClientRepository } from './persistence/agent/prisma-agent-client.repository';
+export { PrismaAgentGrantRepository } from './persistence/agent/prisma-agent-grant.repository';
+export { PrismaProjectAgentPolicyRepository } from './persistence/agent/prisma-project-agent-policy.repository';
+export { PrismaPendingActionRepository } from './persistence/agent/prisma-pending-action.repository';
+export { PrismaAgentUsageRepository } from './persistence/agent/prisma-agent-usage.repository';
+
 // storage/
 export { FilesystemProjectFileStore } from './persistence/storage/filesystem-project-file-store';
 export { FilesystemYjsStateStore } from './persistence/storage/filesystem-yjs-state-store';

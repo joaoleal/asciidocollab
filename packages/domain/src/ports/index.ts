@@ -178,5 +178,13 @@ export type {
   ExcludedPdfExtension,
 } from './pdf-extensions/pdf-extension-source.port';
 
+// agent/
+export type { AgentClientRepository } from './agent/agent-client.repository';
+export type { AgentGrantRepository } from './agent/agent-grant.repository';
+export type { ProjectAgentPolicyRepository } from './agent/project-agent-policy.repository';
+export type { PendingActionRepository, PendingActionDecision } from './agent/pending-action.repository';
+export type { AgentUsageRepository, AgentUsageConsumption } from './agent/agent-usage.repository';
+export { utcDay } from './agent/agent-usage.repository';
+
 // time/
 export type { Clock } from './time/clock';
