@@ -415,9 +415,26 @@ describe('extractProseSegments', () => {
       ['an inline formula', 'where stem:[\\lambda] is the rate.\n', 'where Code is the rate.'],
       ['a passthrough', 'The +{date}+ value is kept.\n', 'The Code value is kept.'],
       ['a keyboard macro', 'Press kbd:[Ctrl+C] to stop.\n', 'Press Code to stop.'],
-      ['an inline macro', 'Read link:https://zzqx.test[the guide] first.\n', 'Read Code first.'],
+      ['a link without a label', 'Read link:https://zzqx.test[] first.\n', 'Read Code first.'],
+      ['an image', 'Read image:zzqx.png[A zzqx chart] first.\n', 'Read Code first.'],
     ])('%s', (_label, text, expected) => {
       expect(segmentTexts(text)).toEqual([expected]);
+    });
+
+    // A link or cross-reference label is what the reader sees in the sentence, so it is checked as prose.
+    test.each([
+      ['a link macro', 'Read link:https://zzqx.test[the guide] first.\n'],
+      ['a URL', 'Read https://zzqx.test[the guide] first.\n'],
+      ['a cross-reference', 'Read <<setup,the guide>> first.\n'],
+      ['an xref macro', 'Read xref:setup[the guide] first.\n'],
+      ['a link opening a new window', 'Read link:https://zzqx.test[the guide^] first.\n'],
+      ['a link with attributes', 'Read link:https://zzqx.test[the guide,window=_blank] first.\n'],
+      ['a link with a quoted label', 'Read link:https://zzqx.test["the guide",role=external] first.\n'],
+    ])('the label of %s stays prose', (_label, text) => {
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('Read the guide first.');
+      const at = segment.text.indexOf('guide');
+      expect(text.slice(segment.map[at], segment.map[at + 4] + 1)).toBe('guide');
     });
 
     test('the placeholder agrees with the article the author wrote', () => {
