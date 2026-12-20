@@ -270,6 +270,18 @@ describe('EditorRibbon Table tab', () => {
     expect(tooltipOf(tool('Move Column Left'))).toBe('Already at first column');
   });
 
+  test('updates an action\'s reason when an edit of the same length changes a cell span', () => {
+    const doc = 'Intro\n\n|===\n|H1 |H2 |H3\n\n|a 2+|b\n|c |d |e\n|===\n';
+    const view = editor(doc);
+    render(<EditorRibbon {...settings({ view })} />);
+    moveCursor(view, doc.indexOf('|d') + 1);
+    fireEvent.click(screen.getByRole('tab', { name: 'Table' }));
+    expect(tooltipOf(tool('Move Column Left'))).toBe('A spanning cell is in the way');
+    const span = doc.indexOf('2+');
+    act(() => view.dispatch({ changes: { from: span, to: span + 1, insert: '1' } }));
+    expect(tool('Move Column Left')).not.toHaveAttribute('aria-disabled');
+  });
+
   test('a table action rewrites the table and hands focus back to the editor', () => {
     const view = editor(DOC);
     render(<EditorRibbon {...settings({ view })} />);

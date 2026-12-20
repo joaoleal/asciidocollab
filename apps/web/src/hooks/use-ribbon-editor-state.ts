@@ -11,13 +11,15 @@ import { activeInlineFormats, type InlineFormat } from '@/lib/codemirror/asciido
 export interface RibbonEditorState {
   /** The table under the cursor, or `null` outside a table. */
   tableContext: TableContext | null;
+  /** The text of that table, whose cell specs decide which table actions are available; `null` outside a table. */
+  tableText: string | null;
   /** `=` markers of the cursor line's heading; 0 when it is not one. */
   headingLevel: number;
   /** The inline styles the selection lies inside, sorted. */
   activeFormats: readonly InlineFormat[];
 }
 
-const EMPTY: RibbonEditorState = { tableContext: null, headingLevel: 0, activeFormats: [] };
+const EMPTY: RibbonEditorState = { tableContext: null, tableText: null, headingLevel: 0, activeFormats: [] };
 
 /**
  * The ribbon's view of one editor state, computed from a single parse of the cursor line.
@@ -26,13 +28,15 @@ const EMPTY: RibbonEditorState = { tableContext: null, headingLevel: 0, activeFo
  * cursor line it reports no heading and no style, and the update that brings the tree reads them again.
  *
  * @param state - Editor state read.
- * @returns The table context (`null` when the table field is not installed), heading level and active styles.
+ * @returns The table context and text (`null` when the table field is not installed), heading level and active styles.
  */
 export function ribbonEditorState(state: EditorState): RibbonEditorState {
   const tableContext = state.field(tableContextField, false) ?? null;
-  if (!syntaxTreeAvailable(state, state.doc.lineAt(state.selection.main.head).to)) return { ...EMPTY, tableContext };
+  const tableText = tableContext === null ? null : state.sliceDoc(tableContext.tableFrom, tableContext.tableTo);
+  if (!syntaxTreeAvailable(state, state.doc.lineAt(state.selection.main.head).to)) return { ...EMPTY, tableContext, tableText };
   return {
     tableContext,
+    tableText,
     headingLevel: headingLevelAt(state),
     activeFormats: [...activeInlineFormats(state)].toSorted(),
   };
@@ -56,7 +60,9 @@ function sameState(a: RibbonEditorState, b: RibbonEditorState): boolean {
   return (
     a.headingLevel === b.headingLevel &&
     a.activeFormats.join(',') === b.activeFormats.join(',') &&
-    sameTable(a.tableContext, b.tableContext)
+    sameTable(a.tableContext, b.tableContext) &&
+    // An edit that keeps the table's length and shape can still change a cell span, and with it an action's reason.
+    a.tableText === b.tableText
   );
 }
 

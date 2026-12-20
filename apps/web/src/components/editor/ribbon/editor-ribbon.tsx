@@ -427,9 +427,9 @@ export const EditorRibbon = memo(function EditorRibbon(properties: EditorRibbonP
   const toolItem = (tool: RibbonTool): RowItem => (tool.kind === 'menu' ? menuItem(tool) : commandItem(tool));
 
   const tableGroups = (): RowItem[][] => {
-    const context = editorState.tableContext;
-    if (view === null || context === null) return [];
-    const tools = tableTools(context, view.state.sliceDoc(context.tableFrom, context.tableTo));
+    const { tableContext: context, tableText } = editorState;
+    if (view === null || context === null || tableText === null) return [];
+    const tools = tableTools(context, tableText);
     const groups = new Map<string, RowItem[]>();
     for (const tool of tools) {
       const Icon = tool.icon;

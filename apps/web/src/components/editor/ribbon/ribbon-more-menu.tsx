@@ -1,5 +1,5 @@
 'use client';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { IconButton } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -102,11 +102,12 @@ const LABEL_CLASS = 'px-2 pb-0.5 pt-1.5 text-xs font-medium text-muted-foregroun
  */
 export function RibbonMoreMenu({ groups, closeSignal, onRan }: RibbonMoreMenuProperties) {
   const [open, setOpen] = useState(false);
-  const [ran, setRan] = useState(false);
+  // A ref, not state: the menu closes and calls `onCloseAutoFocus` in the same render the entry ran in.
+  const ran = useRef(false);
   useEffect(() => setOpen(false), [closeSignal]);
 
   const runAndClose = (action: () => void) => {
-    setRan(true);
+    ran.current = true;
     action();
   };
 
@@ -118,9 +119,9 @@ export function RibbonMoreMenu({ groups, closeSignal, onRan }: RibbonMoreMenuPro
       <DropdownMenuContent
         align="end"
         onCloseAutoFocus={(event) => {
-          if (!ran) return;
+          if (!ran.current) return;
           event.preventDefault();
-          setRan(false);
+          ran.current = false;
           onRan();
         }}
       >

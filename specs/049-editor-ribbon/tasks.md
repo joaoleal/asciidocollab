@@ -330,6 +330,9 @@ End-of-feature code review (`/code-review`, after the full gate passed):
 - Fifth pass, fixed with tests: choosing a heading level reads the markers written on the line, so markers a paragraph
   absorbs are replaced or removed instead of stacked; the line right after a closed listing block is no longer taken
   as inside it (the closing fence holds its line break), for the heading tool and for the style tools' on-state.
+- Sixth pass (after the full gate passed): the Table tab's reasons follow an edit that keeps the table's length, such as
+  a changed cell span (fixed, test added). The More menu's "an entry ran" flag became a ref, as in the other menus;
+  the reported focus loss did not reproduce (Radix runs the entry in `flushSync`), so this is hardening only.
 
 Polish results:
 
