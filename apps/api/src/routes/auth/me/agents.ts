@@ -6,7 +6,7 @@ import {
   AgentStateTransitionError,
   UserId,
 } from '@asciidocollab/domain';
-import type { AgentGrant, DomainError, OwnAgentGrant } from '@asciidocollab/domain';
+import type { AgentGrant, DomainError, OwnAgentGrant, OwnGrantProjectCoverage } from '@asciidocollab/domain';
 import { AGENT_GRANT_STATES } from '@asciidocollab/primitives';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requestContextFrom } from '../../../lib/request-context';
@@ -118,7 +118,7 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.get<{ Params: { grantId: string }; Querystring: { q?: string; cursor?: string; limit?: number } }>(
+  app.get<{ Params: { grantId: string }; Querystring: { q?: string; coverage?: OwnGrantProjectCoverage; cursor?: string; limit?: number } }>(
     '/auth/me/agents/:grantId/projects',
     {
       schema: {
@@ -127,6 +127,7 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
           type: 'object',
           properties: {
             q: { type: 'string', maxLength: 200 },
+            coverage: { type: 'string', enum: ['all', 'covered', 'removed'] },
             cursor: UUID,
             limit: { type: 'integer', minimum: 1, maximum: PAGE_MAX },
           },
@@ -138,6 +139,7 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
         userId: UserId.create(getAuthenticatedUserId(request)),
         grantId: AgentGrantId.create(request.params.grantId),
         query: request.query.q ?? '',
+        coverage: request.query.coverage ?? 'all',
         after: request.query.cursor ?? null,
         limit: request.query.limit ?? PAGE_DEFAULT,
       });

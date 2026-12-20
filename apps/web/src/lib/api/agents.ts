@@ -66,8 +66,128 @@ export interface ConsentDecision {
   allowRequestsFromEditors: boolean;
 }
 
-/** Calls behind the consent and device pages. */
+/** One of the user's agent grants as the Connected agents section lists it. */
+export interface OwnAgentGrant {
+  /** Grant id. */
+  id: string;
+  /** The agent's name. */
+  agentName: string;
+  /** `ACTIVE`, `PAUSED` or `REVOKED`. */
+  state: 'ACTIVE' | 'PAUSED' | 'REVOKED';
+  /** `USER` or `QUOTA` while paused. */
+  pauseReason: string | null;
+  /** The scopes granted. */
+  scopes: string[];
+  /** The path patterns; empty for whole projects. */
+  pathPatterns: string[];
+  /** When the grant ends, ISO 8601. */
+  expiresAt: string;
+  /** When the agent last used it, ISO 8601. */
+  lastUsedAt: string;
+  /** Whether other editors may send the agent requests. */
+  allowRequestsFromEditors: boolean;
+  /** Its last change, ISO 8601; sent back with revoke all. */
+  updatedAt: string;
+  /** How many projects it still covers. */
+  projectCount: number;
+  /** Edits made today, UTC. */
+  editsToday: number;
+}
+
+/** One page of the user's grants. */
+export interface OwnAgentGrantPage {
+  /** The grants. */
+  data: OwnAgentGrant[];
+  /** How many match across all pages. */
+  total: number;
+  /** Cursor of the next page, or null. */
+  nextCursor: string | null;
+}
+
+/** One project of a grant. */
+export interface OwnGrantProject {
+  /** Project id. */
+  id: string;
+  /** Project name. */
+  name: string;
+  /** When it left the grant, or null while covered. */
+  removedAt: string | null;
+}
+
+/** Which of a grant's projects to list. */
+export type GrantProjectCoverage = 'all' | 'covered' | 'removed';
+
+/** Filters of the Connected agents list. */
+export interface OwnAgentGrantFilters {
+  /** Part of the agent's name. */
+  query: string;
+  /** A grant state, or empty for all. */
+  state: '' | 'ACTIVE' | 'PAUSED' | 'REVOKED';
+  /** A project policy mode, or empty for any. */
+  policy: string;
+}
+
+/** Calls behind the consent and device pages and the Connected agents section. */
 export const agentsApi = {
+  /**
+   * Lists one page of the user's grants.
+   *
+   * @param filters - Search and filters.
+   * @param cursor - The next-page cursor, or null.
+   * @returns The page.
+   */
+  async listGrants(filters: OwnAgentGrantFilters, cursor: string | null): Promise<OwnAgentGrantPage> {
+    const parameters = new URLSearchParams();
+    if (filters.query !== '') parameters.set('q', filters.query);
+    if (filters.state !== '') parameters.set('state', filters.state);
+    if (filters.policy !== '') parameters.set('policy', filters.policy);
+    if (cursor !== null) parameters.set('cursor', cursor);
+    return apiRequest(`/auth/me/agents?${parameters.toString()}`);
+  },
+
+  /**
+   * Lists one page of a grant's projects.
+   *
+   * @param grantId - Which of the user's grants to list the projects of.
+   * @param query - Part of a project name.
+   * @param coverage - Every project, those still covered, or those that left the grant.
+   * @param cursor - The next-page cursor, or null.
+   * @returns The page.
+   */
+  async grantProjects(
+    grantId: string,
+    query: string,
+    coverage: GrantProjectCoverage,
+    cursor: string | null,
+  ): Promise<{ data: OwnGrantProject[]; total: number; nextCursor: string | null }> {
+    const parameters = new URLSearchParams();
+    if (query !== '') parameters.set('q', query);
+    parameters.set('coverage', coverage);
+    if (cursor !== null) parameters.set('cursor', cursor);
+    return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}/projects?${parameters.toString()}`);
+  },
+
+  /**
+   * Pauses, resumes or revokes one grant.
+   *
+   * @param grantId - Which of the user's grants to change.
+   * @param action - What to do.
+   * @returns The grant as changed.
+   */
+  async changeGrant(grantId: string, action: 'pause' | 'resume' | 'revoke'): Promise<{ data: Omit<OwnAgentGrant, 'agentName' | 'projectCount' | 'editsToday'> }> {
+    return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}/${action}`, { method: 'POST' });
+  },
+
+  /**
+   * Revokes every grant, refused by the server when the list shown is not the current one.
+   *
+   * @param shown - Every live grant as shown.
+   * @returns How many were revoked.
+   */
+  async revokeAll(shown: { id: string; updatedAt: string }[]): Promise<{ data: { revoked: number } }> {
+    return apiRequest('/auth/me/agents/revoke-all', { method: 'POST', body: JSON.stringify({ grants: shown }) });
+  },
+
   /**
    * Reads what a consent request asks for.
    *

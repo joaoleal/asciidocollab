@@ -17,7 +17,7 @@ Each write route has a configurable rate limit under `agent.browser.<route>` unl
 
 | Route | Notes |
 |---|---|
-| `GET /auth/me/agents?q=&state=&policy=&cursor=` | grants with projects, scopes, path patterns, expiry, last use, usage today, activity; each grant's project list searchable, filterable and paged through `GET /auth/me/agents/:grantId/projects?q=&cursor=` |
+| `GET /auth/me/agents?q=&state=&policy=&cursor=` | grants with projects, scopes, path patterns, expiry, last use, usage today, activity; each grant's project list searchable, filterable and paged through `GET /auth/me/agents/:grantId/projects?q=&coverage=all|covered|removed&cursor=` |
 | `PATCH /auth/me/agents/:grantId` | narrow only; `{ projects?, scopes?, paths?, expiresAt?, allowRequestsFromEditors? }` |
 | `POST /auth/me/agents/:grantId/pause` / `resume` / `revoke` | |
 | `POST /auth/me/agents/revoke-all` | `{ grants: [{ id, updatedAt }] }` exactly as listed; refused when the user's live grants differ (the button stays disabled until the complete list is shown) |

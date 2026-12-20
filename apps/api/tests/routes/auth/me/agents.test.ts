@@ -110,6 +110,16 @@ describe('GET /auth/me/agents/:grantId/projects', () => {
     const response = await app.inject({ method: 'GET', url: `/auth/me/agents/${GRANT_ID}/projects?q=bo` });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ data: [{ id: PROJECT_ID, name: 'Book', removedAt: null }], total: 1, nextCursor: null });
+    expect(listOwnGrantProjects).toHaveBeenLastCalledWith(expect.objectContaining({ query: 'bo', coverage: 'all' }));
+    await app.close();
+  });
+
+  it('passes the coverage filter and refuses an unknown one', async () => {
+    listOwnGrantProjects.mockResolvedValue({ success: true, value: { items: [], total: 0, next: null } });
+    const app = await buildTestServer();
+    expect(await statusOf(app, { method: 'GET', url: `/auth/me/agents/${GRANT_ID}/projects?coverage=removed` })).toBe(200);
+    expect(listOwnGrantProjects).toHaveBeenLastCalledWith(expect.objectContaining({ coverage: 'removed' }));
+    expect(await statusOf(app, { method: 'GET', url: `/auth/me/agents/${GRANT_ID}/projects?coverage=gone` })).toBe(400);
     await app.close();
   });
 

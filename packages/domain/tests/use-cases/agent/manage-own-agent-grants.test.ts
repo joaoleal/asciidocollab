@@ -86,22 +86,38 @@ describe('the user’s own agent grants', () => {
     const { grant } = await connectedAgent(world);
     const { deps } = await ownDependencies(world);
     const projects = new ListOwnGrantProjectsUseCase(deps);
-    const first = await projects.execute({ userId: USER, grantId: grant.id, query: '', after: null, limit: 1 });
+    const first = await projects.execute({ userId: USER, grantId: grant.id, query: '', coverage: 'all', after: null, limit: 1 });
     if (!first.success) throw first.error;
     expect(first.value.items.map((item) => item.name)).toEqual(['Articles']);
-    const second = await projects.execute({ userId: USER, grantId: grant.id, query: '', after: first.value.next, limit: 1 });
+    const second = await projects.execute({ userId: USER, grantId: grant.id, query: '', coverage: 'all', after: first.value.next, limit: 1 });
     if (!second.success) throw second.error;
     expect(second.value.items.map((item) => item.name)).toEqual(['Book']);
-    const searched = await projects.execute({ userId: USER, grantId: grant.id, query: 'boo', after: null, limit: 10 });
+    const searched = await projects.execute({ userId: USER, grantId: grant.id, query: 'boo', coverage: 'all', after: null, limit: 10 });
     if (!searched.success) throw searched.error;
     expect(searched.value.total).toBe(1);
+  });
+
+  it('filters a grant’s projects by whether the grant still covers them', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    await world.grants.save(grant.removeProject(SECOND_PROJECT, 'USER_NARROWED', NOW));
+    const { deps } = await ownDependencies(world);
+    const projects = new ListOwnGrantProjectsUseCase(deps);
+    const names = await Promise.all(
+      (['covered', 'removed', 'all'] as const).map(async (coverage) => {
+        const listed = await projects.execute({ userId: USER, grantId: grant.id, query: '', coverage, after: null, limit: 10 });
+        if (!listed.success) throw listed.error;
+        return listed.value.items.map((item) => item.removedAt === null);
+      }),
+    );
+    expect(names).toEqual([[true], [false], [true, false]]);
   });
 
   it('answers another user’s grant as missing', async () => {
     const world = await oauthWorld();
     const { grant } = await connectedAgent(world);
     const { deps } = await ownDependencies(world);
-    const projects = await new ListOwnGrantProjectsUseCase(deps).execute({ userId: OTHER_USER, grantId: grant.id, query: '', after: null, limit: 10 });
+    const projects = await new ListOwnGrantProjectsUseCase(deps).execute({ userId: OTHER_USER, grantId: grant.id, query: '', coverage: 'all', after: null, limit: 10 });
     const paused = await new ChangeOwnAgentGrantUseCase(deps).pause(OTHER_USER, grant.id);
     const revoked = await new ChangeOwnAgentGrantUseCase(deps).revoke(OTHER_USER, AgentGrantId.create('550e8400-e29b-41d4-a716-446655440099'));
     expect(projects.success ? null : projects.error).toBeInstanceOf(AgentGrantNotFoundError);

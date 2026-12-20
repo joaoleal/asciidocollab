@@ -182,7 +182,10 @@ export class ListOwnAgentGrantsUseCase {
   }
 }
 
-/** Lists one of the user's grants' projects: searchable by name and paged. */
+/** Which of a grant's projects to list: every one, those it still covers, or those that left it. */
+export type OwnGrantProjectCoverage = 'all' | 'covered' | 'removed';
+
+/** Lists one of the user's grants' projects: searchable by name, filterable by coverage and paged. */
 export class ListOwnGrantProjectsUseCase {
   /**
    * @param dependencies - The stores the list reads.
@@ -196,6 +199,7 @@ export class ListOwnGrantProjectsUseCase {
    * @param input.userId - The signed-in user.
    * @param input.grantId - The grant whose projects are listed.
    * @param input.query - Part of a project name; empty for all.
+   * @param input.coverage - Every project, only those still covered, or only those that left the grant.
    * @param input.after - The last project id of the previous page, or null.
    * @param input.limit - Page size.
    * @returns The page, or not found for a grant that is not the user's.
@@ -205,6 +209,7 @@ export class ListOwnGrantProjectsUseCase {
     readonly userId: UserId;
     readonly grantId: AgentGrantId;
     readonly query: string;
+    readonly coverage: OwnGrantProjectCoverage;
     readonly after: string | null;
     readonly limit: number;
   }): Promise<Result<{ items: OwnGrantProject[]; total: number; next: string | null }, AgentGrantNotFoundError>> {
@@ -213,6 +218,8 @@ export class ListOwnGrantProjectsUseCase {
     const needle = input.query.trim().toLowerCase();
     const projects: OwnGrantProject[] = [];
     for (const row of found.value.projects) {
+      if (input.coverage === 'covered' && row.removedAt !== null) continue;
+      if (input.coverage === 'removed' && row.removedAt === null) continue;
       const project = await this.dependencies.projects.findById(row.projectId);
       const name = project?.name.value ?? '';
       if (needle !== '' && !name.toLowerCase().includes(needle)) continue;

@@ -4,6 +4,8 @@ import { authApi } from "@/lib/api";
 import { DisplayNameCard } from "./display-name-card";
 import { PasswordCard } from "./password-card";
 import { EmailCard } from "./email-card";
+import { AccountSections, resolveAccountSection } from "./account-sections";
+import { ConnectedAgentsPanel } from "./connected-agents-panel";
 
 interface AccountPageProperties {
   searchParams: Promise<Record<string, string | undefined>>;
@@ -25,7 +27,7 @@ export default async function AccountPage({ searchParams }: AccountPagePropertie
   const emailConfirmed = parameters.confirmed === 'email';
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6">
       <div>
         <h2 className="text-2xl font-bold tracking-tight">Account</h2>
         <p className="text-muted-foreground">Manage your account settings</p>
@@ -35,9 +37,15 @@ export default async function AccountPage({ searchParams }: AccountPagePropertie
           Email address updated successfully.
         </div>
       )}
-      <DisplayNameCard displayName={displayName} avatarKey={avatarKey} />
-      <PasswordCard passwordPolicy={passwordPolicy} />
-      <EmailCard email={email} />
+      <AccountSections
+        initial={resolveAccountSection(parameters.section ?? (emailConfirmed ? "email" : undefined))}
+        panels={{
+          profile: <DisplayNameCard displayName={displayName} avatarKey={avatarKey} />,
+          password: <PasswordCard passwordPolicy={passwordPolicy} />,
+          email: <EmailCard email={email} />,
+          agents: <ConnectedAgentsPanel />,
+        }}
+      />
     </div>
   );
 }
