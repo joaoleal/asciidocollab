@@ -90,6 +90,11 @@ const CROSS_FILE_LINT_ATTEMPTS = 3;
 /** Quiet period, in milliseconds, before a superseded cross-file pass tries again. */
 const CROSS_FILE_LINT_RETRY_MS = 1500;
 
+/** True when two name sets hold the same names. */
+function sameNames(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  return left.size === right.size && [...left].every((name) => right.has(name));
+}
+
 /** Lowercase the keys of an attribute map into a name set (Asciidoctor matches names case-insensitively). */
 function toLowercaseNames(scope: ReadonlyMap<string, string>): ReadonlySet<string> {
   const names = new Set<string>();
@@ -413,7 +418,14 @@ export function useEditorMount({
     return index?.attributes ? toLowercaseNames(index.attributes) : new Set<string>();
   };
   const crossDocumentNamesReference = useRef<ReadonlySet<string>>(knownAttributeNames());
-  useEffect(() => { crossDocumentNamesReference.current = knownAttributeNames(); }, [resolvedScope]);
+  // The spell and grammar checkers read these names too (a redefined built-in is not its built-in
+  // value), but lint only on an edit, so a change of names re-runs them.
+  useEffect(() => {
+    const names = knownAttributeNames();
+    if (sameNames(names, crossDocumentNamesReference.current)) return;
+    crossDocumentNamesReference.current = names;
+    if (viewReference.current) refreshGrammarLints(viewReference.current);
+  }, [resolvedScope]);
   // The full resolved cross-document scope (name → value), read by the section outline to resolve
   // `{attr}` titles and exclude inactive conditional-branch headings.
   const resolvedScopeReference = useRef<ReadonlyMap<string, string>>(resolvedScope);
