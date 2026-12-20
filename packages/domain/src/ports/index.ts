@@ -212,7 +212,27 @@ export type { AgentGrantRepository } from './agent/agent-grant.repository';
 export type { ProjectAgentPolicyRepository } from './agent/project-agent-policy.repository';
 export type { PendingActionRepository, PendingActionDecision } from './agent/pending-action.repository';
 export type { AgentUsageRepository, AgentUsageConsumption } from './agent/agent-usage.repository';
-export type { AgentTokenRepository } from './agent/agent-token.repository';
+export type { AgentTokenRepository, AgentTokenRecord, RefreshRotation } from './agent/agent-token.repository';
+export type {
+  AgentAuthorizationCodeRepository,
+  AgentAuthorizationCodeRecord,
+  AgentConsentedAccess,
+  AuthorizationCodeConsumption,
+} from './agent/agent-authorization-code.repository';
+export type {
+  AgentDeviceAuthorizationRepository,
+  AgentDeviceAuthorizationRecord,
+  AgentDeviceRequest,
+  DevicePollPacing,
+} from './agent/agent-device-authorization.repository';
+export type {
+  DeviceCodeAttemptRepository,
+  DeviceCodeAttemptWindow,
+  DeviceCodeAttemptCount,
+} from './agent/device-code-attempt.repository';
+export type { DpopProofVerifier, DpopProofExpectations, VerifiedDpopProof } from './agent/dpop-proof-verifier';
+export type { DpopReplayCache } from './agent/dpop-replay-cache';
+export type { DpopNonceIssuer } from './agent/dpop-nonce-issuer';
 export { utcDay } from './agent/agent-usage.repository';
 
 // notification/

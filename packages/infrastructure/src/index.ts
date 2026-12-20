@@ -70,6 +70,11 @@ export { PrismaAgentGrantRepository } from './persistence/agent/prisma-agent-gra
 export { PrismaProjectAgentPolicyRepository } from './persistence/agent/prisma-project-agent-policy.repository';
 export { PrismaPendingActionRepository } from './persistence/agent/prisma-pending-action.repository';
 export { PrismaAgentUsageRepository } from './persistence/agent/prisma-agent-usage.repository';
+export { PrismaAgentTokenRepository } from './persistence/agent/prisma-agent-token.repository';
+export { PrismaAgentAuthorizationCodeRepository } from './persistence/agent/prisma-agent-authorization-code.repository';
+export { PrismaAgentDeviceAuthorizationRepository } from './persistence/agent/prisma-agent-device-authorization.repository';
+export { PrismaDeviceCodeAttemptRepository } from './persistence/agent/prisma-device-code-attempt.repository';
+export { PrismaDpopReplayCache } from './persistence/agent/prisma-dpop-replay-cache';
 
 // persistence/notification/
 export { PrismaNotificationRepository } from './persistence/notification/prisma-notification.repository';

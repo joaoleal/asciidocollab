@@ -14,7 +14,7 @@ import {
   Timestamps,
   UserId,
 } from '../../src';
-import type { AgentGrantData } from '../../src';
+import type { AgentGrantData, AgentTokenRecord } from '../../src';
 import { InMemoryAgentClientRepository } from '../ports/agent/in-memory-agent-client.repository';
 import { InMemoryAgentGrantRepository } from '../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryAgentTokenRepository } from '../ports/agent/in-memory-agent-token.repository';
@@ -55,6 +55,28 @@ function grant(overrides: Partial<AgentGrantData> = {}): AgentGrant {
   );
 }
 
+/**
+ * Builds a stored token of a grant.
+ *
+ * @param id - Its row id, also used as its hash.
+ * @param grantId - The grant it belongs to.
+ * @returns The token's record.
+ */
+function storedToken(id: string, grantId: AgentGrantId): AgentTokenRecord {
+  return {
+    id,
+    tokenHash: id,
+    grantId,
+    kind: 'ACCESS',
+    audience: 'AGENT_API',
+    jkt: 'thumbprint',
+    familyId: id,
+    expiresAt: NOW,
+    usedAt: null,
+    subjectTokenId: null,
+  };
+}
+
 async function world() {
   const grants = new InMemoryAgentGrantRepository();
   const clients = new InMemoryAgentClientRepository();
@@ -81,9 +103,9 @@ async function world() {
       new Timestamps(GRANTED, GRANTED),
     ),
   );
-  tokens.add({ id: 'access-1', grantId: GRANT.value });
-  tokens.add({ id: 'refresh-1', grantId: GRANT.value });
-  tokens.add({ id: 'other', grantId: SECOND_GRANT.value });
+  await tokens.save(storedToken('access-1', GRANT));
+  await tokens.save(storedToken('refresh-1', GRANT));
+  await tokens.save(storedToken('other', SECOND_GRANT));
   const closed: { id: string; reason: AgentRefusalReason }[] = [];
   for (const [id, grantId] of [['stream-1', GRANT], ['stream-2', SECOND_GRANT]] as const) {
     streams.tryRegister(

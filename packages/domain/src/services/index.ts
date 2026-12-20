@@ -40,3 +40,9 @@ export {
   type EndAgentGrantDependencies,
   type EndAgentGrantOptions,
 } from './end-agent-grant';
+export {
+  DpopProofCheck,
+  DPOP_PROOF_MAX_AGE_MS,
+  type DpopProofInput,
+  type DpopProofCheckDependencies,
+} from './dpop-proof-check';

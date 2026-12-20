@@ -1,41 +1,80 @@
-import type { AgentTokenRepository } from '../../../src/ports/agent/agent-token.repository';
+import type {
+  AgentTokenRecord,
+  AgentTokenRepository,
+  RefreshRotation,
+} from '../../../src/ports/agent/agent-token.repository';
 import type { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
-
-/** A stored token as the fake keeps it. */
-export interface StoredAgentToken {
-  /** Token row id. */
-  readonly id: string;
-  /** The grant it was issued under. */
-  readonly grantId: string;
-}
 
 /** Tokens in memory, keyed by row id. */
 export class InMemoryAgentTokenRepository implements AgentTokenRepository {
-  private readonly tokens = new Map<string, StoredAgentToken>();
+  private readonly tokens = new Map<string, AgentTokenRecord>();
 
-  /**
-   * Stores a token, as issuing would.
-   *
-   * @param token - The token row.
-   */
-  add(token: StoredAgentToken): void {
-    this.tokens.set(token.id, token);
-  }
-
-  /** @returns The tokens still stored. */
-  all(): StoredAgentToken[] {
+  /** @returns The tokens still stored, in issue order. */
+  all(): AgentTokenRecord[] {
     return [...this.tokens.values()];
   }
 
   /** @inheritdoc */
+  async save(token: AgentTokenRecord): Promise<void> {
+    if (this.tokens.has(token.id) || this.find(token.tokenHash) !== null) {
+      throw new Error('A token with this id or hash is already stored');
+    }
+    this.tokens.set(token.id, token);
+  }
+
+  /** @inheritdoc */
+  async findByHash(tokenHash: string): Promise<AgentTokenRecord | null> {
+    return this.find(tokenHash);
+  }
+
+  /** @inheritdoc */
+  async rotateRefresh(tokenHash: string, at: Date): Promise<RefreshRotation> {
+    const token = this.find(tokenHash);
+    if (token?.kind !== 'REFRESH') return { outcome: 'unknown' };
+    if (token.usedAt !== null) return { outcome: 'reused', token };
+    if (token.expiresAt.getTime() <= at.getTime()) return { outcome: 'expired', token };
+    const spent = { ...token, usedAt: new Date(at) };
+    this.tokens.set(token.id, spent);
+    return { outcome: 'rotated', token: spent };
+  }
+
+  /** @inheritdoc */
+  async revoke(tokenHash: string): Promise<AgentTokenRecord | null> {
+    const token = this.find(tokenHash);
+    if (token === null) return null;
+    this.remove((stored) => stored.id === token.id);
+    return token;
+  }
+
+  /** @inheritdoc */
   async revokeAllForGrant(grantId: AgentGrantId): Promise<number> {
-    let revoked = 0;
-    for (const [id, token] of this.tokens) {
-      if (token.grantId === grantId.value) {
-        this.tokens.delete(id);
-        revoked += 1;
+    return this.remove((token) => token.grantId.equals(grantId));
+  }
+
+  /** @inheritdoc */
+  async expireBefore(at: Date): Promise<number> {
+    return this.remove((token) => token.expiresAt.getTime() <= at.getTime());
+  }
+
+  private find(tokenHash: string): AgentTokenRecord | null {
+    return [...this.tokens.values()].find((token) => token.tokenHash === tokenHash) ?? null;
+  }
+
+  /** Removes the matching tokens and, transitively, every token exchanged from a removed one. */
+  private remove(matches: (token: AgentTokenRecord) => boolean): number {
+    const removed = new Set<string>();
+    for (const token of this.tokens.values()) if (matches(token)) removed.add(token.id);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const token of this.tokens.values()) {
+        if (!removed.has(token.id) && token.subjectTokenId !== null && removed.has(token.subjectTokenId)) {
+          removed.add(token.id);
+          grew = true;
+        }
       }
     }
-    return revoked;
+    for (const id of removed) this.tokens.delete(id);
+    return removed.size;
   }
 }

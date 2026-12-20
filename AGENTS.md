@@ -103,7 +103,7 @@ report.
 | `apps/web/src/` or `apps/web/tests/`                               | `pnpm --filter @asciidocollab/web test`        |
 | `apps/api/src/` or `apps/api/tests/`                               | `pnpm --filter @asciidocollab/api test`        |
 | `packages/domain/src/` or `packages/domain/tests/`                 | `cd packages/domain && npx jest`               |
-| `packages/infrastructure/src/` or `packages/infrastructure/tests/` | `cd packages/infrastructure && npx jest`       |
+| `packages/infrastructure/src/` or `packages/infrastructure/tests/` | `pnpm --filter @asciidocollab/infrastructure test` |
 | `apps/collab/src/` or `apps/collab/tests/`                         | `pnpm --filter @asciidocollab/collab test`     |
 | `apps/git-worker/src/` or `apps/git-worker/tests/`                 | `pnpm --filter @asciidocollab/git-worker test` |
 | `packages/asciidoc-pdf/`                                           | `pnpm --filter @asciidocollab/asciidoc-pdf test`, and `test:engine` (needs the built wasm engine) |
