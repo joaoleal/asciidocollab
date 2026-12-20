@@ -223,6 +223,18 @@ export const DEMO_FILES: readonly DemoFileSpec[] = [
     yjsStateId: '9eb98316-43d4-46f6-a2a1-afdff87543d5',
   },
   {
+    id: '1a869438-2912-4aa8-96c0-3e53a50f7a75',
+    parentId: CHAPTERS_FOLDER_ID,
+    name: '07-ai-agents.adoc',
+    path: '/chapters/07-ai-agents.adoc',
+    source: 'chapters/07-ai-agents.adoc',
+    mimeType: 'text/asciidoc',
+    kind: 'text',
+    documentId: '2d85eec0-5083-4a05-8b7c-73caf739d000',
+    contentId: '32b9f72d-a5b9-480d-9e8d-92746b64b7eb',
+    yjsStateId: 'c008abff-bc09-46fc-815c-942dc91d5f2c',
+  },
+  {
     id: 'c887483f-32d2-4534-b518-a04d42fe0cd6',
     parentId: THEME_FOLDER_ID,
     name: 'showcase-theme.yml',

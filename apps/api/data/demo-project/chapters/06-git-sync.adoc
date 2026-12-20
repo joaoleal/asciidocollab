@@ -106,11 +106,3 @@ changes right now — conflict or not — abort the pull and {product-name} rest
 your project to *exactly* the state it was in beforehand, as if the pull had never
 happened.
 ====
-
-=== That's the tour
-
-You now know how to write in AsciiDoc, collaborate in real time, export a polished
-PDF, and keep it all in a Git repository. Jump back to <<welcome,the welcome
-chapter>> to recap the map — or better yet: create your own project, connect it to
-a remote, invite a teammate, and start writing together. Welcome aboard
-{product-name}.

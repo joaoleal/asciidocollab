@@ -1,0 +1,114 @@
+<<<
+
+[#ai-agents]
+== Working with AI agents
+
+An AI agent, such as a coding assistant or a writing tool, can work in your
+projects on your behalf: it can read files, search them and propose changes. It
+only ever does so through a *grant* that you approve, in projects whose owners
+allow agents.
+
+NOTE: This tour is read-only (you are a <<roles,viewer>>) and agents are off in
+it, so the agent controls described here are visible but disabled. In a project
+of your own, an owner switches them on.
+
+[#ai-grants]
+=== What a grant is
+
+A grant is your permission for one agent to work for you. You approve it in your
+own signed-in browser, and it records:
+
+* the agent it is for;
+* what the agent may do, such as read files, or suggest changes and comment;
+* the projects it covers (you always choose them; a grant never means "all my
+  projects") and, if you like, only some folders;
+* when it ends. Grants expire, and one unused for a month is revoked on its own.
+
+The agent never receives your password or your session. Its credentials expire
+within minutes, are bound to a key only the agent holds, and are renewed only
+while the grant lasts.
+
+[#ai-never]
+=== What an agent can never do
+
+Whatever the grant says, an agent can never do more than *you* can do in the
+project right now. Your role is checked on every request, so if you lose access to
+a project, your agents lose it too, at once. And whatever its scopes, an agent can
+never:
+
+* change members, invitations, roles or the project's settings;
+* connect, disconnect or switch the project's git repository, pull, or push
+  without a person approving;
+* clone, archive or delete a project, or touch your account;
+* use an instance administrator's rights;
+* see a project or folder outside its grant. To the agent, those do not exist.
+
+[#ai-connect]
+=== Connecting an agent
+
+There are two ways to approve an agent, and both end on the same consent page,
+which names the agent and lists each permission in plain words:
+
+In the browser:: The agent opens {product-name} in your browser. You sign in if
+needed, choose the projects, folders and expiry, and approve.
+With a device code:: An agent without a browser, such as one running in a
+terminal, shows you a short code. Enter it on the *device code* page of
+{product-name}, then approve as above. The code works once and expires after
+ten minutes.
+
+Only agents an instance administrator has approved can be connected. Your
+*Connected agents* page under *Account* lists every grant you gave, what each may
+do, when it was last used, and lets you pause, resume or revoke any of them, or
+revoke them all.
+
+[#ai-policy]
+=== The project's agent policy
+
+Each project's owners decide what agents may do there. The policy is shown to every
+member in the project header, and it is one of three modes:
+
+Off:: Agents can do nothing in the project. *This is the default*: no agent
+works in a project until an owner chooses otherwise.
+Suggest only:: Agents may read and propose changes; a person accepts or rejects
+every one.
+Allowed:: Agents may act within the switches the owners turn on: creating files,
+committing, asking for a push (which a person always approves), and how agents
+may delete and move files.
+
+Owners set the policy in the *AI Agents* section of the project's settings, which
+also lists the agents connected to the project and lets an owner disconnect any
+of them. Every member is notified when the policy changes.
+
+[IMPORTANT]
+====
+Two choices apply changes *without review*: editing text directly, and deleting
+or moving files without approval. {product-name} cannot undo those changes; git
+is the only way back. So they are available only while the project is connected
+to a <<git,git repository>>, and if the repository is disconnected they turn back
+into choices a person reviews.
+====
+
+[#ai-safety]
+=== The safety model
+
+Several locks stand between an agent and your work, and every one must allow an
+action before it happens:
+
+. The instance: an administrator can turn agents off for the whole installation,
+or require a person's approval for every write.
+. The project: its owners' policy, off by default.
+. Your role in the project, read again on every request.
+. The grant: its permissions, projects, folders and expiry.
+
+Text written by an agent is always shown as plain text, never as markup or
+links, and what agents do is recorded in the audit log with the agent and the
+person it works for. The *notification centre* in the header tells you when
+something happens to your agents or a project's policy changes.
+
+=== That's the tour
+
+You now know how to write in AsciiDoc, collaborate in real time, export a polished
+PDF, keep it all in a Git repository, and let AI agents help within limits you
+set. Jump back to <<welcome,the welcome chapter>> to recap the map — or better yet:
+create your own project, connect it to a remote, invite a teammate, and start
+writing together. Welcome aboard {product-name}.
