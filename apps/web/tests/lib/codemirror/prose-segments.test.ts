@@ -212,8 +212,9 @@ describe('extractProseSegments', () => {
     test('an INDENTED attribute-looking line is not treated as an entry', () => {
       // AsciiDoc has no indented attribute-entry form (the shared `ATTR_ENTRY_LINE_RE` is anchored at
       // column 0), so this line is not masked as one — masking it here would mean applying a rule the
-      // preview and attribute-resolution layers do not.
-      expect(segmentTexts('  :product-name: AsciidoCollab\n')).toEqual([':product-name: AsciidoCollab']);
+      // preview and attribute-resolution layers do not. Inside a paragraph the line is prose; alone at a
+      // block start, an indented line is a literal paragraph, which is not prose either.
+      expect(segmentTexts('Configured by\n  :product-name: AsciidoCollab\n')).toEqual(['Configured by\n :product-name: AsciidoCollab']);
     });
 
     test('a body line that merely contains a colon is still checked', () => {
@@ -821,5 +822,16 @@ describe('spanToDocumentRange', () => {
     const { from, to } = spanToDocumentRange(segment, end, end);
     expect(from).toBe(to);
     expect(from).toBe((segment.map.at(-1) ?? 0) + 1);
+  });
+});
+
+describe('extractProseSegments — verbatim paragraphs are not prose', () => {
+  test.each([
+    ['a [source] paragraph', '[source,bash]\ntidectl flow list --sort lag\n\nProse here.\n'],
+    ['a [literal] open block', '[literal]\n--\nfinsh sectoin\n--\n\nProse here.\n'],
+    ['a [comment] paragraph', '[comment]\nsome sectoin text\n\nProse here.\n'],
+    ['an indented paragraph', 'Prose here.\n\n  $ cd dir\n  $ tidectl status --json\n'],
+  ])('%s', (_label, text) => {
+    expect(segmentTexts(text)).toEqual(['Prose here.']);
   });
 });

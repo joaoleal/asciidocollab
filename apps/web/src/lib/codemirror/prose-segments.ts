@@ -19,6 +19,8 @@ import { isRevisionLineText } from './asciidoc-block-token-helpers';
 /** Grammar node names whose text is NOT prose and must not be spell/grammar-checked. */
 export const SPELLCHECK_SKIP_NODES = new Set([
   'ListingBlock', 'LiteralBlock', 'PassthroughBlock', 'CommentBlock', 'CommentLine',
+  // A paragraph or open block made verbatim by its style (`[source]`, `[comment]`) or its indent.
+  'VerbatimParagraph', 'CommentParagraph',
   'StemBlock', 'Monospace', 'AttributeEntry', 'AttributeReference', 'BlockMacro',
   'InlineMacro', 'CrossReference', 'Footnote', 'Conditional', 'BlockAttributeLine', 'BlockAnchor',
   'DocumentTitle',

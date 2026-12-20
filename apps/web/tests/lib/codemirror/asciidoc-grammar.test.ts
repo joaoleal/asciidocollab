@@ -643,8 +643,10 @@ describe('AsciiDoc Lezer Grammar', () => {
       expect(hasAdmon).toBe(true);
     });
 
-    test('an INDENTED non-empty line is NOT treated as blank (stays a paragraph)', () => {
-      expect(hasNode(parseDocument('   indented prose, not a blank line\n'), 'Paragraph')).toBe(true);
+    test('an INDENTED non-empty line is NOT treated as blank (it is a literal paragraph)', () => {
+      // Asciidoctor renders an indented line at a block start as a literal block (`<pre>`).
+      const tree = parseDocument('   indented prose, not a blank line\n');
+      expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 0, to: 36 }]);
     });
   });
 
@@ -1504,6 +1506,64 @@ example block
   // — so every line after the block was swallowed as body text of a block that never closes and was
   // silently never spell/grammar checked. `acceptBlockToken` now gates each branch on
   // `Stack.canShift`, so these lines fall through to the grammar's `rawBodyLine` instead.
+  describe('A verbatim style over a paragraph or open block makes it verbatim', () => {
+    test.each([
+      ['[source,bash]'], ['[listing]'], ['[literal]'], ['[pass]'], ['[stem]'],
+    ])('%s over a paragraph', (line) => {
+      const tree = parseDocument(`${line}\ntidectl flow list --sort lag\nsecond line\n\nProse below.\n`);
+      expect(collectNodes(tree, 'VerbatimParagraph')).toHaveLength(1);
+      expect(collectNodes(tree, 'Paragraph')).toHaveLength(1);
+    });
+
+    test('a style survives a title, an anchor and a blank line between it and the paragraph', () => {
+      const tree = parseDocument('[source]\n.Title\n[[x]]\n\ncode here\n\nProse.\n');
+      expect(collectNodes(tree, 'VerbatimParagraph')).toHaveLength(1);
+      expect(hasNode(tree, 'BlockTitle')).toBe(true);
+    });
+
+    test('a verbatim style over an open block covers it to its closing fence', () => {
+      const source = '[source,python]\n--\nprint(1)\n\nprint(2)\n--\n\nProse.\n';
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 16, to: source.indexOf('\n\nProse') + 1 }]);
+      expect(hasNode(tree, 'OpenBlock')).toBe(false);
+    });
+
+    test('[comment] over a paragraph or open block is a comment', () => {
+      expect(collectNodes(parseDocument('[comment]\nsome sectoin text\n\nProse.\n'), 'CommentParagraph')).toHaveLength(1);
+      expect(collectNodes(parseDocument('[comment]\n--\nhidden\n--\n\nProse.\n'), 'CommentParagraph')).toHaveLength(1);
+    });
+
+    test('a prose style leaves the paragraph prose', () => {
+      const tree = parseDocument('[verse]\nA line of verse.\n');
+      expect(hasNode(tree, 'VerbatimParagraph')).toBe(false);
+      expect(hasNode(tree, 'Paragraph')).toBe(true);
+    });
+
+    test('a [source] listing fence keeps its listing block', () => {
+      const tree = parseDocument('[source,ruby]\n----\nputs 1\n----\n');
+      expect(hasNode(tree, 'ListingBlock')).toBe(true);
+      expect(hasNode(tree, 'VerbatimParagraph')).toBe(false);
+    });
+  });
+
+  describe('An indented paragraph is a literal paragraph', () => {
+    test('indented lines at a block start are verbatim until the blank line', () => {
+      const source = 'Intro.\n\n  $ cd dir\n  $ tidectl status --json\n\nProse.\n';
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 8, to: source.indexOf('\n\nProse') + 1 }]);
+      expect(collectNodes(tree, 'Paragraph')).toHaveLength(2);
+    });
+
+    test('after a list item and a blank line', () => {
+      expect(hasNode(parseDocument('* item\n\n  $ cd dir\n'), 'VerbatimParagraph')).toBe(true);
+    });
+
+    test('an indented line inside a paragraph or list item continues it', () => {
+      expect(hasNode(parseDocument('Para\n  indented\n'), 'VerbatimParagraph')).toBe(false);
+      expect(hasNode(parseDocument('* item\n  more text\n'), 'VerbatimParagraph')).toBe(false);
+    });
+  });
+
   describe('Section and document titles take inline markup', () => {
     test('a section title holds code, attribute references and bold', () => {
       const tree = parseDocument('== Configuring `tidewaterd.conf` from {product} *now*\n\nText.\n');

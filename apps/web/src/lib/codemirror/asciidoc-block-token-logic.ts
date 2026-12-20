@@ -28,7 +28,7 @@ import {
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
-  openVerbatimFence,
+  openVerbatimFence, pendingStyle,
 } from './asciidoc-block-context-logic';
 
 /**
@@ -305,6 +305,69 @@ function acceptVerbatimFence(input: InputStream, stack: Stack, token: number): b
   return acceptBlockToken(input, stack, token);
 }
 
+/** Whether the line at `offset` is blank: nothing but spaces and tabs. */
+function isBlankLine(input: InputStream, offset: number): boolean {
+  let at = offset;
+  while (input.peek(at) === SPACE || input.peek(at) === TAB) at++;
+  return input.peek(at) === NEWLINE || input.peek(at) === -1;
+}
+
+/** The offset just past the line at `offset`, its newline included. */
+function nextLineOffset(input: InputStream, offset: number): number {
+  let at = offset;
+  while (input.peek(at) !== NEWLINE && input.peek(at) !== -1) at++;
+  return input.peek(at) === NEWLINE ? at + 1 : at;
+}
+
+/** Whether the line at `offset` is an open block's `--` fence. */
+function isOpenFenceLine(input: InputStream, offset: number): boolean {
+  return input.peek(offset) === DASH && input.peek(offset + 1) === DASH && endsLine(input, offset + 2);
+}
+
+/**
+ * The length of the paragraph starting at `offset`: its lines up to a blank line, a delimiter line or
+ * the end, as Asciidoctor reads a paragraph.
+ *
+ * @param input - The token position.
+ * @param offset - The first char of the paragraph's first line.
+ * @returns The paragraph's length, its last newline included.
+ */
+function paragraphLength(input: InputStream, offset: number): number {
+  let at = nextLineOffset(input, offset);
+  while (input.peek(at) !== -1 && !isBlankLine(input, at) && !startsDelimitedBlock(input, at)) at = nextLineOffset(input, at);
+  return at - offset;
+}
+
+/**
+ * The length of the `--` open block starting at `offset`, through its closing `--` (or to the end).
+ *
+ * @param input - The token position.
+ * @param offset - The first char of the opening fence.
+ * @returns The block's length, its closing fence's newline included.
+ */
+function openBlockLength(input: InputStream, offset: number): number {
+  let at = nextLineOffset(input, offset);
+  while (input.peek(at) !== -1 && !isOpenFenceLine(input, at)) at = nextLineOffset(input, at);
+  return (input.peek(at) === -1 ? at : nextLineOffset(input, at)) - offset;
+}
+
+/**
+ * Whether the line at the cursor is the body a pending verbatim style applies to: a paragraph line or an
+ * open block's fence, not more metadata (an attribute line, an anchor, a title, a comment) or another
+ * delimited block, which takes the style its own way.
+ *
+ * @param input - The token position, at a line start.
+ * @returns `true` when the style turns this line's block verbatim.
+ */
+function startsStyledBody(input: InputStream): boolean {
+  const first = input.peek(0);
+  if (first === NEWLINE || first === -1 || first === LBRACK) return false;
+  if (first === SLASH && input.peek(1) === SLASH) return false;
+  if (first === DOT && input.peek(1) !== SPACE && input.peek(1) !== DOT && input.peek(1) !== NEWLINE) return false;
+  if (first === COLON) return false;
+  return isOpenFenceLine(input, 0) || !startsDelimitedBlock(input);
+}
+
 /** One scan memo per parse: each parse reads its own input, so positions never mean other text. */
 const scanMemos = new WeakMap<InputStream, SpanScanMemo>();
 
@@ -349,7 +412,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     inlineMacroToken, footnoteToken,
     blockTitleToken,
     thematicBreakToken, pageBreakToken, hardBreakToken,
-    continuationLineToken, paragraphLineToken,
+    continuationLineToken, paragraphLineToken, verbatimParagraphToken, commentParagraphToken,
     authorLineToken, revisionLineToken,
     boldMarkToken, italicMarkToken, monoMarkToken, highlightMarkToken, subscriptMarkToken, superscriptMarkToken, xrefOpen,
     blockColsToken,
@@ -365,6 +428,11 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   ]);
   // By the count of `=`: one is the document title, six the deepest section; seven or more is text.
   const titleTokens = [documentTitleToken, heading1Token, heading2Token, heading3Token, heading4Token, heading5Token];
+  // The styles that make a paragraph or an open block verbatim, and the one that makes it a comment.
+  const styledBodyTokens = new Map([
+    ...['source', 'listing', 'literal', 'pass', 'stem', 'latexmath', 'asciimath'].map((style): [string, number] => [style, verbatimParagraphToken]),
+    ['comment', commentParagraphToken],
+  ]);
   const emphasisTokens = new Map([[STAR, boldMarkToken], [UNDERSCORE, italicMarkToken], [BACKTICK, monoMarkToken], [HASH, highlightMarkToken]]);
   const verbatimClosers = [listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim];
   const cellMarks = new Map<string, number>([
@@ -403,6 +471,15 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
    * @returns Whether a block token was accepted.
    */
   function readBlockStart(input: InputStream, stack: Stack): boolean {
+    // A verbatim style above (`[source,bash]`, `[literal]`, `[comment]`) makes the paragraph or the
+    // `--` open block below verbatim. Checked before any marker, which such a body does not have.
+    const styled = styledBodyTokens.get(pendingStyle(stack.context) ?? '');
+    if (styled !== undefined && stack.canShift(styled) && startsStyledBody(input)) {
+      input.advance(isOpenFenceLine(input, 0) ? openBlockLength(input, 0) : paragraphLength(input, 0));
+      input.acceptToken(styled);
+      return true;
+    }
+
     // Asciidoctor allows list markers to be indented. Skip leading whitespace only when a real
     // list marker follows, so the accepted marker token still spans from the line start.
     let leadingWs = 0;
@@ -971,6 +1048,12 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (readBlockStart(input, stack)) return;
     if (firstChar !== NEWLINE && firstChar !== -1 && stack.canShift(continuationLineToken)) {
       input.acceptTokenTo(continuationLineToken, lineStart);
+      return;
+    }
+    // An indented line that starts a block is a literal paragraph (an indented line inside a paragraph
+    // or a list item's text was absorbed above).
+    if ((firstChar === SPACE || firstChar === TAB) && stack.canShift(verbatimParagraphToken)) {
+      input.acceptTokenTo(verbatimParagraphToken, lineStart + paragraphLength(input, lineStart - input.pos));
     }
   };
 }

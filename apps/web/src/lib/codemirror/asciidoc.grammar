@@ -39,6 +39,7 @@
   hardBreakToken,
   continuationLineToken,
   paragraphLineToken,
+  verbatimParagraphToken, commentParagraphToken,
   boldMarkToken, italicMarkToken, monoMarkToken, highlightMarkToken, subscriptMarkToken, superscriptMarkToken,
   xrefOpen,
   blockColsToken,
@@ -84,6 +85,8 @@ block {
   DescriptionList |
   AdmonitionNoteParagraph | AdmonitionTipParagraph | AdmonitionWarningParagraph | AdmonitionImportantParagraph | AdmonitionCautionParagraph |
   AdmonitionParagraph |
+  VerbatimParagraph |
+  CommentParagraph |
   blankLine |
   Paragraph
 }
@@ -128,6 +131,11 @@ TableCols          { blockColsToken }
 // delimiter) so it highlights distinctly from a generic `[source,ruby]` block-attribute line.
 DiagramBlockDeclaration { diagramDeclToken }
 BlockAttributeLine { blockAttrToken }
+// A paragraph (or `--` open block) that a verbatim style above makes code, verbatim text or raw
+// output (`[source,bash]`, `[literal]`, `[pass]`), or that is indented: one token, never prose.
+VerbatimParagraph  { verbatimParagraphToken }
+// A paragraph or open block under `[comment]`: Asciidoctor drops it from the output.
+CommentParagraph   { commentParagraphToken }
 // A block anchor `[[id]]` / `[[id, reftext]]` alone on a line: block metadata naming the block below.
 // Its own node (not a `BlockAttributeLine`) so it keeps the anchor colour an inline `[[id]]` has.
 BlockAnchor        { blockAnchorToken }

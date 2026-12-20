@@ -61,6 +61,7 @@ export const asciidocHighlightTags = styleTags({
   ListingBlock:       t.content,
   LiteralBlock:       t.content,
   PassthroughBlock:   t.content,
+  VerbatimParagraph:  t.content,
   // Stem: body colored with stem tag; the `[stem]` annotation reads as a block-attribute line
   // (amber, like `[source,ruby]`) rather than receding to grey; the `++++` fence still recedes.
   StemBlock:          ad.stem,
@@ -160,6 +161,7 @@ export const asciidocHighlightTags = styleTags({
   RoleSpan:           t.special(t.string),
   CommentLine:        t.lineComment,
   CommentBlock:       t.blockComment,
+  CommentParagraph:   t.blockComment,
   BlockMacro:         t.macroName,
   BlockTitle:         ad.blockTitle,
   BlockAttributeLine: t.meta,

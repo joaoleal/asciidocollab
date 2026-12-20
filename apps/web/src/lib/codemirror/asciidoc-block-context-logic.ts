@@ -68,15 +68,20 @@ export interface TableFrame {
 /** An open block: a compound block's fence line, or a table. */
 type Frame = string | TableFrame;
 
-/** What an attribute line above a table says about it. */
-interface TableAttributes {
+/** What the attribute lines above a block say about it: its style, and for a table its columns and header. */
+interface PendingAttributes {
+  /** The block style, the first positional attribute (`source` in `[source,bash]`). */
+  readonly style: string | null;
+  /** The table's `cols` value. */
   readonly cols: string | null;
+  /** Whether the table's first row is a header, when an option says. */
   readonly header: boolean | null;
+  /** The table's cell separator, when one is named. */
   readonly separator: string | null;
 }
 
 /**
- * The parse context: the header state, the open blocks (innermost last) and pending table attributes,
+ * The parse context: the header state, the open blocks (innermost last) and pending block attributes,
  * with a hash computed once from all three.
  *
  * Example, sidebar, quote and open blocks hold ordinary blocks, and Asciidoctor closes one only at a
@@ -92,8 +97,8 @@ export interface BlockContext {
   readonly header: number;
   /** The open blocks, innermost last. */
   readonly frames: readonly Frame[];
-  /** The table attributes of the attribute lines above, until the block they describe. */
-  readonly pending: TableAttributes | null;
+  /** The block attributes of the attribute lines above, until the block they describe. */
+  readonly pending: PendingAttributes | null;
   /** The fence line of the open verbatim block (`------`), which only the same line closes; `null` outside one. */
   readonly verbatim: string | null;
   /** The context's hash; the four plain header states hash to their own number. */
@@ -113,7 +118,7 @@ export function headerContext(header: number): BlockContext {
 }
 
 /** A context from its parts, hashed once (FNV-1a over its serialised form, kept clear of `0`–`3`). */
-function contextOf(header: number, frames: readonly Frame[], pending: TableAttributes | null,
+function contextOf(header: number, frames: readonly Frame[], pending: PendingAttributes | null,
   verbatim: string | null): BlockContext {
   if (frames.length === 0 && pending === null && verbatim === null) return headerContext(header);
   const key = JSON.stringify([header, frames, pending, verbatim]);
@@ -124,6 +129,16 @@ function contextOf(header: number, frames: readonly Frame[], pending: TableAttri
   }
   hash >>>= 0;
   return { header, frames, pending, verbatim, hash: hash < 4 ? hash + 4 : hash };
+}
+
+/**
+ * The style the attribute lines above the next block give it.
+ *
+ * @param context - The parse context.
+ * @returns The style (`source`, `literal`, `comment`…), or `null` when none is pending.
+ */
+export function pendingStyle(context: BlockContext): string | null {
+  return context.pending?.style ?? null;
 }
 
 /**
@@ -287,16 +302,20 @@ function columnStyles(cols: string): string[] {
   return styles;
 }
 
-/** What an attribute line (`[cols="1,l", options="header"]`) says about a table below it, or `null`. */
-function readTableAttributes(line: string, pending: TableAttributes | null): TableAttributes | null {
+/** What an attribute line (`[source,bash]`, `[cols="1,l", options="header"]`) says about the block below it, merged into what earlier lines said. */
+function readBlockAttributes(line: string, pending: PendingAttributes | null): PendingAttributes | null {
+  const first = line.startsWith('[') ? line.slice(1).split(/[,\]]/, 1)[0].trim() : '';
+  // A named attribute (`cols="1,l"`) is not a style; a style may carry shorthands (`source#id.role`).
+  const style = first.includes('=') ? null : (/^[A-Za-z][\w-]*/.exec(first)?.[0] ?? null);
   const cols = /(?:^|[\s,[])cols\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]*))/.exec(line);
   const separator = /(?:^|[\s,[])separator\s*=\s*(?:"(.)"|'(.)'|([^\s,\]"']))/u.exec(line);
   const optionsMatch = /(?:^|[\s,[])opt(?:ion)?s\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]*))/.exec(line);
   const options = new Set((optionsMatch?.[1] ?? optionsMatch?.[2] ?? optionsMatch?.[3] ?? '').split(',').map((option) => option.trim()));
   const noHeader = line.includes('%noheader') || options.has('noheader');
   const header = /%header(?![\w-])/.test(line) || options.has('header');
-  if (cols === null && separator === null && !noHeader && !header) return pending;
+  if (style === null && cols === null && separator === null && !noHeader && !header) return pending;
   return {
+    style: style ?? pending?.style ?? null,
     cols: cols === null ? (pending?.cols ?? null) : (cols[1] ?? cols[2] ?? cols[3] ?? '').trim(),
     header: noHeader ? false : (header ? true : (pending?.header ?? null)),
     separator: separator === null ? (pending?.separator ?? null) : (separator[1] ?? separator[2] ?? separator[3]),
@@ -341,7 +360,7 @@ function countCells(line: string, separator: string): number {
  * cells on its first line, and its header row from `%header`/`%noheader`, else from Asciidoctor's
  * implicit rule: a first line followed by a blank line and then a new cell.
  */
-function openTableFrame(input: InputStream, fence: string, attributes: TableAttributes | null): TableFrame {
+function openTableFrame(input: InputStream, fence: string, attributes: PendingAttributes | null): TableFrame {
   const separator = attributes?.separator ?? '|';
   let { end } = readLine(input);
   let first: string | null = null;
@@ -401,7 +420,7 @@ function readFence(input: InputStream, canonical: string): string {
  */
 export function createBlockContextLogic(T: Record<string, number>): ContextTracker<BlockContext> {
   const {
-    docTitleToken, attrEntryToken, commentLineToken, blankLineToken, blockAttrToken, blockAnchorToken,
+    docTitleToken, attrEntryToken, commentLineToken, blankLineToken, blockAttrToken, blockAnchorToken, stemAttrToken,
     authorLineToken, revisionLineToken, blockTitleToken, blockColsToken,
     exampleDelim, sidebarDelim, quoteDelim, openDelim, tableDelim,
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
@@ -412,7 +431,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
   const closesBlock = new Set([exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim]);
   const cellMarks = new Set(['cellMark', 'literalCellMark', 'monoCellMark', 'strongCellMark', 'emphasisCellMark',
     'headerCellMark', 'headerStyleCellMark', 'asciidocCellMark'].map((name) => T[name]).filter((term) => term !== undefined));
-  // Lines that leave pending table attributes in force: Asciidoctor collects every metadata line, and
+  // Lines that leave pending block attributes in force: Asciidoctor collects every metadata line, and
   // blank lines between them, before the block they describe.
   const keepsPending = new Set([blankLineToken, commentLineToken, blockAnchorToken, blockTitleToken]);
 
@@ -459,10 +478,11 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     }
   }
 
-  /** The pending table attributes after a token: set by an attribute line, kept by metadata, else dropped. */
-  function pendingAfter(state: BlockContext, term: number, input: InputStream | null): TableAttributes | null {
-    if (input === null) return term === blockAttrToken || keepsPending.has(term) ? state.pending : null;
-    if (term === blockAttrToken || term === blockColsToken) return readTableAttributes(readLine(input).text, state.pending);
+  /** The pending block attributes after a token: set by an attribute line, kept by metadata, else dropped. */
+  function pendingAfter(state: BlockContext, term: number, input: InputStream | null): PendingAttributes | null {
+    if (input === null) return term === blockAttrToken || term === stemAttrToken || keepsPending.has(term) ? state.pending : null;
+    if (term === blockAttrToken || term === blockColsToken) return readBlockAttributes(readLine(input).text, state.pending);
+    if (term === stemAttrToken) return { style: 'stem', cols: null, header: null, separator: null };
     if (keepsPending.has(term)) return state.pending;
     // A token inside a line (a block title's inline markup) leaves them; a line starting anything
     // else, or an empty line's newline, is the block they describe or a blank line between.
@@ -509,7 +529,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
       return contextOf(header, frames, pending, state.verbatim);
     },
     // Kept strict (the default) so a cached tree node from a different header position, block depth,
-    // table column or pending table attributes is never reused during an incremental reparse.
+    // table column or pending block attributes is never reused during an incremental reparse.
     hash: (context) => context.hash,
   });
 }
