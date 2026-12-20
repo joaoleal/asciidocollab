@@ -351,6 +351,14 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toBe('= Guide\n:a: 1\n:b: 2\n:toc:\n\nBody.');
   });
 
+  it('continues an untitled entry run past a wrapped attribute entry', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':description: a long \\\n  value\ninclude::attrs.adoc[]\n:toc:\n\nBody',
+      'attrs.adoc': ':product: Tidewater',
+    }), hide);
+    expect(result.content).toBe(':description: a long \\\n  value\n:product: Tidewater\n:toc:\n\nBody');
+  });
+
   it('continues the header past a wrapped attribute entry', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': '= Guide\nAna Rita\nv1.0\n:description: a long \\\n  value\ninclude::attrs.adoc[]\n:toc:\n\ninclude::ch1.adoc[]',
