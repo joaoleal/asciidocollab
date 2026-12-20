@@ -1,6 +1,7 @@
 import { EditorPreferencesId } from '../value-objects/ids/editor-preferences-id';
 import { EditorTheme } from '../value-objects/editor/editor-theme';
 import { PreviewStyle } from '../value-objects/editor/preview-style';
+import { ToolbarRows } from '../value-objects/editor/toolbar-rows';
 import { UserId } from '../value-objects/ids/user-id';
 import { Timestamps } from '../value-objects/common/timestamps';
 import { ValidationError } from '../errors/common/validation-error';
@@ -12,7 +13,7 @@ import {
   DEFAULT_PRIVATE_COMMIT_EMAIL,
 } from '../constants/editor-preferences';
 
-/** Stores a user's editor display preferences (font size, theme, scroll sync, soft wrap, preview style, spellcheck toggle, minimap toggle, privacy-preserving commit email opt-in). */
+/** Stores a user's editor display preferences (font size, theme, scroll sync, soft wrap, preview style, spellcheck toggle, minimap toggle, privacy-preserving commit email opt-in, toolbar row layout). */
 export class EditorPreferences {
   public readonly timestamps: Timestamps;
 
@@ -32,6 +33,7 @@ export class EditorPreferences {
    * @param privateCommitEmail - When true, a git commit authored by this user records a
    *  deterministic privacy-preserving email instead of the user's real account email (see
    *  `resolveCommitAuthorEmail`). The author's display name is unaffected. Defaults to off.
+   * @param toolbarRows - How many rows the editor's toolbar ribbon occupies; defaults to two.
    */
   constructor(
     public readonly id: EditorPreferencesId,
@@ -45,6 +47,7 @@ export class EditorPreferences {
     public readonly spellcheckEnabled: boolean = DEFAULT_SPELLCHECK_ENABLED,
     public readonly minimapEnabled: boolean = DEFAULT_MINIMAP_ENABLED,
     public readonly privateCommitEmail: boolean = DEFAULT_PRIVATE_COMMIT_EMAIL,
+    public readonly toolbarRows: ToolbarRows = ToolbarRows.default(),
   ) {
     if (fontSize < FONT_SIZE_MIN || fontSize > FONT_SIZE_MAX) {
       throw new ValidationError(

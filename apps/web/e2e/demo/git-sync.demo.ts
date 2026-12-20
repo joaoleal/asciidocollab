@@ -714,9 +714,9 @@ test('G07 clicking a blame entry opens that whole commit at this line', async ({
     id: 'G07',
     title: 'Blame → commit',
     summary:
-      'Blame is a checkbox in the editor settings, like its neighbours. The gutter shows each line\'s author with their avatar (or initial) and the date in a smaller, muted face. Clicking an entry opens the whole commit, with this file selected in a folder tree and the line in view.',
+      'Blame is a toggle in the toolbar\'s Settings tab, like its neighbours. The gutter shows each line\'s author with their avatar (or initial) and the date in a smaller, muted face. Clicking an entry opens the whole commit, with this file selected in a folder tree and the line in view.',
     lookFor: [
-      'The Blame setting is a checkbox, like Soft wrap and Text preview.',
+      'The Blame setting is a toggle, like Soft Wrap and Text preview.',
       'A member\'s avatar in the gutter, also on the lines of the first commit: "Initialize & publish" commits as the person who ran it. An initial for authors who are not members.',
       'Author and date read differently: the name in the text colour, the date smaller and muted, in the gutter, the commit header and history alike.',
       'Clicking an entry: the commit dialog opens with this file selected and the line scrolled into view.',
@@ -725,14 +725,13 @@ test('G07 clicking a blame entry opens that whole commit at this line', async ({
   });
   const page = demo.page;
   await openFile(demo, projectId, 'guide.adoc');
-  await demo.say('Who changed this line, and as part of what? Turn on blame from the editor settings.');
-  await demo.click(page.getByRole('button', { name: 'Editor settings' }));
-  const blame = page.getByRole('checkbox', { name: 'Blame' });
+  await demo.say('Who changed this line, and as part of what? Turn on blame from the toolbar\'s Settings tab.');
+  await demo.click(page.getByRole('tab', { name: 'Settings' }));
+  const blame = page.getByRole('button', { name: 'Blame' });
   await demo.point(blame, 1000);
-  await demo.say('Blame is a checkbox, like the settings next to it.', 2500);
-  await blame.check();
-  await expect(blame).toBeChecked();
-  await page.keyboard.press('Escape');
+  await demo.say('Blame is a toggle, like the settings next to it.', 2500);
+  await blame.click();
+  await expect(blame).toHaveAttribute('aria-pressed', 'true');
   const teammateEntry = page.locator('.cm-blame-gutter [aria-label*="by Rita Teammate"]').first();
   await expect(teammateEntry).toBeVisible({ timeout: 30_000 });
   await demo.say('Each line shows its last author and when — lines by different people stand apart.', 3500);

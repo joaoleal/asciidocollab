@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Settings, Trash2 } from 'lucide-react';
 import { Button, IconButton, type ButtonSize, type ButtonVariant } from '@/components/ui/button';
+import { PRESSED_INDICATOR } from '@/components/ui/pressed-indicator';
 
 const SIZES: ButtonSize[] = ['form', 'toolbar', 'compact'];
 const VARIANTS: ButtonVariant[] = ['default', 'destructive', 'outline', 'secondary', 'ghost'];
@@ -172,6 +173,28 @@ describe('Button', () => {
   test('exposes a toggle state', () => {
     render(<Button pressed={false}>Wrap</Button>);
     expect(screen.getByRole('button', { name: 'Wrap', pressed: false })).toBeInTheDocument();
+  });
+
+  test('marks a pressed toggle with an underline as well as its fill, so the state does not rest on colour alone', () => {
+    render(
+      <>
+        <Button pressed>Wrap</Button>
+        <Button pressed={false}>Blame</Button>
+      </>,
+    );
+    expect(screen.getByRole('button', { name: 'Wrap' })).toHaveClass('bg-accent', PRESSED_INDICATOR);
+    expect(screen.getByRole('button', { name: 'Blame' })).not.toHaveClass(PRESSED_INDICATOR);
+  });
+
+  test('keeps the underline for toggles: an open menu trigger shares the fill but not the bar', () => {
+    render(
+      <Button opens="menu" aria-expanded>
+        Insert
+      </Button>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Insert' });
+    expect(trigger).toHaveClass('bg-accent');
+    expect(trigger).not.toHaveClass(PRESSED_INDICATOR);
   });
 });
 

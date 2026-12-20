@@ -13,6 +13,12 @@ import { ad } from "./asciidoc-highlight-tags";
 const c = (name: string, alpha?: number) =>
   alpha === undefined ? `hsl(var(${name}))` : `hsl(var(${name}) / ${alpha})`;
 
+/**
+ * Builds an `hsl(var(--name, var(--fallback)))` colour string for a token only some editor themes set.
+ * Dracula colours bold and italic text; the app palette leaves them in the body colour.
+ */
+const cOr = (name: string, fallback: string) => `hsl(var(${name}, var(${fallback})))`;
+
 /** Chrome: editor surface, gutters, cursor, selection, active line. */
 export const asciidocEditorTheme = EditorView.theme({
   "&": {
@@ -256,8 +262,8 @@ export const asciidocHighlightStyle = HighlightStyle.define([
     color: c("--markup") },
 
   // ── Bold / italic / monospace content (delimiters handled by ad.markup) ──
-  { tag: t.strong,    color: c("--foreground"), fontWeight: "700" },
-  { tag: t.emphasis,  color: c("--foreground"), fontStyle: "italic" },
+  { tag: t.strong,    color: cOr("--syntax-strong", "--foreground"), fontWeight: "700" },
+  { tag: t.emphasis,  color: cOr("--syntax-emphasis", "--foreground"), fontStyle: "italic" },
   { tag: t.strikethrough, textDecoration: "line-through" },
   // Inline code chip: fg on bg
   { tag: t.monospace, color: c("--syntax-code-fg"), backgroundColor: c("--syntax-code-bg"),
@@ -328,6 +334,14 @@ export const asciidocHighlightStyle = HighlightStyle.define([
   { tag: [t.number, t.bool, t.atom], color: c("--syntax-attr") },
   { tag: [t.function(t.variableName), t.definition(t.variableName)], color: c("--syntax-link") },
   { tag: [t.typeName, t.className], color: c("--syntax-keyword") },
+  // Tags the shared `defaultHighlightStyle` (mounted for embedded source blocks) paints with fixed
+  // dark literals such as #00c and #30a, which vanish on a dark editor. Every tag it colours must get
+  // a token colour here, or that literal shows through.
+  { tag: [t.propertyName, t.definition(t.propertyName), t.local(t.variableName), t.special(t.variableName)],
+    color: c("--foreground") },
+  { tag: t.namespace, color: c("--syntax-keyword") },
+  { tag: [t.regexp, t.literal, t.inserted], color: c("--syntax-string") },
+  { tag: t.deleted, color: c("--destructive") },
 
   // ── Comments ─────────────────────────────────────────────────────────────
   { tag: [t.comment, t.lineComment, t.blockComment], color: c("--syntax-comment"), fontStyle: "italic" },

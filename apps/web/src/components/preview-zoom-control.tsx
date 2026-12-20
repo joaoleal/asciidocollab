@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
-import { IconButton } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
+import { Stepper } from '@/components/ui/stepper';
 import { clamp } from '@/lib/utilities';
 
 /**
@@ -129,24 +129,32 @@ interface PreviewZoomControlProperties {
   testIdPrefix: string;
 }
 
-/** Zoom stepper, preset selector and stepper, in the order both preview panes present them. */
+/** The zoom as a `Stepper`: zoom out, the preset selector, zoom in, in the order both preview panes present them. */
 export function PreviewZoomControl({ zoom, testIdPrefix }: PreviewZoomControlProperties) {
   return (
-    // One unit, so the steppers stay beside the box when a header continues on a second line.
-    <div className="flex flex-wrap items-center justify-end gap-1">
-      {/* A preset selector is the primary affordance; +/- fine-tune around it. */}
-      <IconButton
-        size="compact"
-        label="zoom out"
-        tooltip="Zoom out"
-        icon={<ZoomOut />}
-        onClick={zoom.zoomOut}
-        disabledReason={!zoom.canZoomOut && 'Already at the smallest zoom'}
-        data-testid={`${testIdPrefix}-zoom-out`}
-      />
+    <Stepper
+      decrease={{
+        label: 'zoom out',
+        tooltip: 'Zoom out',
+        icon: <ZoomOut />,
+        onStep: zoom.zoomOut,
+        disabledReason: !zoom.canZoomOut && 'Already at the smallest zoom',
+        'data-testid': `${testIdPrefix}-zoom-out`,
+      }}
+      increase={{
+        label: 'zoom in',
+        tooltip: 'Zoom in',
+        icon: <ZoomIn />,
+        onStep: zoom.zoomIn,
+        disabledReason: !zoom.canZoomIn && 'Already at the largest zoom',
+        'data-testid': `${testIdPrefix}-zoom-in`,
+      }}
+    >
+      {/* Named presets (Fit, 75 % …), so the value between the steps is a choice rather than a number. */}
       <Select
         size="compact"
         layout="hug"
+        frame="joined"
         aria-label="zoom level"
         tooltip="Zoom level"
         options={[
@@ -158,15 +166,6 @@ export function PreviewZoomControl({ zoom, testIdPrefix }: PreviewZoomControlPro
         onChange={zoom.selectPreset}
         data-testid={`${testIdPrefix}-zoom-preset`}
       />
-      <IconButton
-        size="compact"
-        label="zoom in"
-        tooltip="Zoom in"
-        icon={<ZoomIn />}
-        onClick={zoom.zoomIn}
-        disabledReason={!zoom.canZoomIn && 'Already at the largest zoom'}
-        data-testid={`${testIdPrefix}-zoom-in`}
-      />
-    </div>
+    </Stepper>
   );
 }

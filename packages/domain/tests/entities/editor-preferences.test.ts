@@ -2,6 +2,7 @@ import { EditorPreferences } from '../../src/entities/editor-preferences';
 import { EditorPreferencesId } from '../../src/value-objects/ids/editor-preferences-id';
 import { EditorTheme } from '../../src/value-objects/editor/editor-theme';
 import { PreviewStyle } from '../../src/value-objects/editor/preview-style';
+import { ToolbarRows } from '../../src/value-objects/editor/toolbar-rows';
 import { UserId } from '../../src/value-objects/ids/user-id';
 import { ValidationError } from '../../src/errors/common/validation-error';
 
@@ -83,5 +84,17 @@ describe('EditorPreferences entity', () => {
   test('reflects the provided privateCommitEmail flag', () => {
     const prefs = new EditorPreferences(validId, validUserId, 14, defaultTheme, false, undefined, true, PreviewStyle.default(), true, true, true);
     expect(prefs.privateCommitEmail).toBe(true);
+  });
+
+  test('a user who never chose a toolbar layout gets two rows', () => {
+    const prefs = new EditorPreferences(validId, validUserId, 14, defaultTheme);
+    expect(prefs.toolbarRows.value).toBe(2);
+  });
+
+  test('reflects the provided toolbar row count', () => {
+    const oneRow = ToolbarRows.parse(1);
+    if (!oneRow.success) throw oneRow.error;
+    const prefs = new EditorPreferences(validId, validUserId, 14, defaultTheme, false, undefined, true, PreviewStyle.default(), true, false, false, oneRow.value);
+    expect(prefs.toolbarRows.value).toBe(1);
   });
 });

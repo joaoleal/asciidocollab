@@ -8,8 +8,8 @@ import {
   AUTO_WRAP_MARKS,
   autoWrapInputHandler,
   formatCommands,
-  wrapWith,
 } from '@/lib/codemirror/asciidoc-format-keymap';
+import { wrapWith } from '@/lib/codemirror/asciidoc-inline-format';
 import { DEFAULT_EDITOR_KEY_COMBOS } from '@asciidocollab/shared';
 import { codemirrorKey } from '@/lib/codemirror/editor-shortcuts';
 import { createTestBlockTokenizer, createTestBlockContext } from '../../helpers/asciidoc-test-tokenizer';
@@ -177,6 +177,24 @@ describe('wrap commands — empty cursor inserts placeholder', () => {
   });
 });
 
+describe('format commands — inside the style they remove it', () => {
+  test.each([
+    ['Mod-b', 'a *word* b', 'a word b'],
+    ['Mod-i', 'a _word_ b', 'a word b'],
+    ['Mod-`', 'a `word` b', 'a word b'],
+  ])('%s on %s unwraps it, keeping the cursor on the same letter', (key, doc, unwrapped) => {
+    const view = setup(doc, 5);
+    const r = runCommand(view, bindingFor(key));
+    expect(r.doc).toBe(unwrapped);
+    expect([r.from, r.to]).toEqual([4, 4]);
+  });
+
+  test('Mod-b unwraps bold on a paragraph continuation line too', () => {
+    const view = setup('First line\nand *bold* here', 17);
+    expect(runCommand(view, bindingFor('Mod-b')).doc).toBe('First line\nand bold here');
+  });
+});
+
 describe('Mod-/ — toggleComment', () => {
   test('comments an uncommented line then uncomments it on a second run', () => {
     const view = setup('hello', 0, 0);
@@ -220,5 +238,18 @@ describe('autoWrapInputHandler', () => {
       expect(handled).toBe(true);
       expect(view.state.doc.toString()).toBe(`${mark}x${mark}`);
     }
+  });
+});
+
+describe('style shortcuts in a read-only editor', () => {
+  it.each(['Mod-b', 'Mod-i', 'Mod-`'])('%s leaves the text alone and lets the key pass', (key) => {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const view = new EditorView({
+      state: EditorState.create({ doc: 'some words', selection: { anchor: 0, head: 4 }, extensions: [asciidocLang, EditorState.readOnly.of(true)] }),
+      parent,
+    });
+    mounted.push(view);
+    expect(runCommand(view, bindingFor(key))).toMatchObject({ handled: false, doc: 'some words' });
   });
 });

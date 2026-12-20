@@ -7,3 +7,5 @@
  */
 export { PREVIEW_STYLE_VALUES, isPreviewStyleValue } from './preview-style';
 export type { PreviewStyleValue } from './preview-style';
+export { TOOLBAR_ROWS_VALUES, isToolbarRowsValue } from './toolbar-rows';
+export type { ToolbarRowsValue } from './toolbar-rows';

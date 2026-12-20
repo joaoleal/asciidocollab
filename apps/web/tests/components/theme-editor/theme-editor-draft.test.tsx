@@ -15,12 +15,14 @@ jest.mock('@/hooks/use-editor-preferences', () => ({
     theme: 'default',
     softWrap: true,
     minimapEnabled: false,
+    toolbarRows: 2,
     spellIgnore: [],
     spellcheckEnabled: true,
     setFontSize: jest.fn(),
     setTheme: jest.fn(),
     setSoftWrap: jest.fn(),
     setMinimapEnabled: jest.fn(),
+    setToolbarRows: jest.fn(),
   }),
 }));
 

@@ -3,7 +3,7 @@
 /**
  * @file The editor-settings affordance: the toolbar button and the panel it toggles.
  *
- * Extracted from `EditorToolbar` because the settings are NOT AsciiDoc-specific. Font size, editor
+ * Kept apart from the AsciiDoc ribbon because the settings are NOT AsciiDoc-specific. Font size, editor
  * theme, soft wrap and the minimap apply to any text the editor shows, but they used to live inside
  * a toolbar that is rendered only for AsciiDoc files — so opening a YAML theme left an author with
  * no way to reach their own editor settings, and no indication that the settings they had set

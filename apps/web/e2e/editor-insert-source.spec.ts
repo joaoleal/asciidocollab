@@ -29,6 +29,7 @@ test.describe('insert source block', () => {
 
     await page.locator('.cm-editor .cm-content').click();
     await page.keyboard.press('Control+End');
+    await page.getByRole('tab', { name: 'Insert' }).click();
     await page.getByRole('button', { name: /code block/i }).click();
 
     const text = await getEditorText(page);

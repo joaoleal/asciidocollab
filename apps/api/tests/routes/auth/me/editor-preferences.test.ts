@@ -10,37 +10,57 @@ jest.mock('../../../../src/plugins/require-auth', () => ({
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440001';
 
-function buildTestServer(
-  storedPrefs: { fontSize: number; theme: string; scrollSyncEnabled?: boolean; previewStyle?: string; spellcheckEnabled?: boolean; privateCommitEmail?: boolean } | null = null
-) {
+interface StoredPrefs {
+  fontSize: number;
+  theme: string;
+  scrollSyncEnabled?: boolean;
+  previewStyle?: string;
+  spellcheckEnabled?: boolean;
+  privateCommitEmail?: boolean;
+  toolbarRows?: number;
+  userId?: string;
+}
+
+function buildTestServerWithRepo(storedPrefs: StoredPrefs | null = null) {
   const app = Fastify();
 
   let currentPrefs = storedPrefs;
-  decorateApp(app, 'repos', {
-    editorPreferences: {
-      findByUserId: jest.fn().mockImplementation(() =>
-        currentPrefs
-          ? {
-              id: { value: '660e8400-e29b-41d4-a716-446655440001' },
-              userId: { value: USER_ID },
-              fontSize: currentPrefs.fontSize,
-              theme: { value: currentPrefs.theme },
-              scrollSyncEnabled: currentPrefs.scrollSyncEnabled ?? false,
-              softWrap: true,
-              previewStyle: { value: currentPrefs.previewStyle ?? 'print' },
-              spellcheckEnabled: currentPrefs.spellcheckEnabled ?? true,
-              privateCommitEmail: currentPrefs.privateCommitEmail ?? false,
-            }
-          : null
-      ),
-      save: jest.fn().mockImplementation((prefs: { fontSize: number; theme: { value: string }; previewStyle: { value: string }; spellcheckEnabled: boolean; privateCommitEmail: boolean }) => {
-        currentPrefs = { fontSize: prefs.fontSize, theme: prefs.theme.value, previewStyle: prefs.previewStyle.value, spellcheckEnabled: prefs.spellcheckEnabled, privateCommitEmail: prefs.privateCommitEmail };
-      }),
-    },
+  const findByUserId = jest.fn().mockImplementation(() =>
+    currentPrefs
+      ? {
+          id: { value: '660e8400-e29b-41d4-a716-446655440001' },
+          userId: { value: USER_ID },
+          fontSize: currentPrefs.fontSize,
+          theme: { value: currentPrefs.theme },
+          scrollSyncEnabled: currentPrefs.scrollSyncEnabled ?? false,
+          softWrap: true,
+          previewStyle: { value: currentPrefs.previewStyle ?? 'print' },
+          spellcheckEnabled: currentPrefs.spellcheckEnabled ?? true,
+          privateCommitEmail: currentPrefs.privateCommitEmail ?? false,
+          toolbarRows: { value: currentPrefs.toolbarRows ?? 2 },
+        }
+      : null
+  );
+  const save = jest.fn().mockImplementation((prefs: { userId: { value: string }; fontSize: number; theme: { value: string }; previewStyle: { value: string }; spellcheckEnabled: boolean; privateCommitEmail: boolean; toolbarRows: { value: number } }) => {
+    currentPrefs = { userId: prefs.userId.value, fontSize: prefs.fontSize, theme: prefs.theme.value, previewStyle: prefs.previewStyle.value, spellcheckEnabled: prefs.spellcheckEnabled, privateCommitEmail: prefs.privateCommitEmail, toolbarRows: prefs.toolbarRows.value };
   });
+  decorateApp(app, 'repos', { editorPreferences: { findByUserId, save } });
 
   app.register(editorPreferencesRoutes);
-  return app;
+  return { app, findByUserId, save, stored: () => currentPrefs };
+}
+
+function buildTestServer(storedPrefs: StoredPrefs | null = null) {
+  return buildTestServerWithRepo(storedPrefs).app;
+}
+
+function putPrefs(app: ReturnType<typeof Fastify>, body: Record<string, unknown>) {
+  return app.inject({
+    method: 'PUT',
+    url: '/auth/me/editor-preferences',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
 }
 
 describe('Editor Preferences Routes', () => {
@@ -242,6 +262,64 @@ describe('Editor Preferences Routes', () => {
     const app = buildTestServer(null);
     const response = await app.inject({ method: 'GET', url: '/auth/me/editor-preferences' });
     expect(response.statusCode).toBe(401);
+  });
+});
+
+describe('Editor Preferences Routes — toolbar rows', () => {
+  test('GET returns two rows for a user who has never saved preferences', async () => {
+    const app = buildTestServer(null);
+    const response = await app.inject({ method: 'GET', url: '/auth/me/editor-preferences' });
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body)).toHaveProperty('toolbarRows', 2);
+  });
+
+  test('PUT with one row returns 204 and the next GET returns it', async () => {
+    const app = buildTestServer(null);
+    const putResponse = await putPrefs(app, { fontSize: 14, theme: 'default', toolbarRows: 1 });
+    expect(putResponse.statusCode).toBe(204);
+
+    const getResponse = await app.inject({ method: 'GET', url: '/auth/me/editor-preferences' });
+    expect(JSON.parse(getResponse.body)).toHaveProperty('toolbarRows', 1);
+  });
+
+  test('PUT without toolbarRows keeps the stored row count', async () => {
+    const { app, stored } = buildTestServerWithRepo({ fontSize: 14, theme: 'default', toolbarRows: 1 });
+    const putResponse = await putPrefs(app, { fontSize: 18, theme: 'default' });
+    expect(putResponse.statusCode).toBe(204);
+    expect(stored()).toMatchObject({ fontSize: 18, toolbarRows: 1 });
+
+    const getResponse = await app.inject({ method: 'GET', url: '/auth/me/editor-preferences' });
+    expect(JSON.parse(getResponse.body)).toHaveProperty('toolbarRows', 1);
+  });
+
+  test.each([3, 0, 1.5, 'two'])('PUT with toolbarRows %p returns 400 and stores nothing', async (toolbarRows) => {
+    const { app, save, stored } = buildTestServerWithRepo({ fontSize: 14, theme: 'default', toolbarRows: 1 });
+    const response = await putPrefs(app, { fontSize: 20, theme: 'default', toolbarRows });
+    expect(response.statusCode).toBe(400);
+    expect(save).not.toHaveBeenCalled();
+    expect(stored()).toMatchObject({ fontSize: 14, toolbarRows: 1 });
+  });
+
+  test('PUT with the numeric string "2" is coerced and stored as the number 2', async () => {
+    const { app, stored } = buildTestServerWithRepo({ fontSize: 14, theme: 'default', toolbarRows: 1 });
+    const response = await putPrefs(app, { fontSize: 14, theme: 'default', toolbarRows: '2' });
+    expect(response.statusCode).toBe(204);
+    expect(stored()?.toolbarRows).toBe(2);
+  });
+
+  test('a caller only ever reads and writes their own record, whatever user the body names', async () => {
+    const { app, findByUserId, save, stored } = buildTestServerWithRepo(null);
+    const otherUserId = '550e8400-e29b-41d4-a716-446655440999';
+
+    const putResponse = await putPrefs(app, { fontSize: 14, theme: 'default', toolbarRows: 1, userId: otherUserId });
+    expect(putResponse.statusCode).toBe(204);
+    await app.inject({ method: 'GET', url: '/auth/me/editor-preferences' });
+
+    for (const [userId] of findByUserId.mock.calls) {
+      expect(userId.value).toBe(USER_ID);
+    }
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(stored()?.userId).toBe(USER_ID);
   });
 });
 

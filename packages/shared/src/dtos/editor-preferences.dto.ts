@@ -1,4 +1,4 @@
-import type { PreviewStyleValue } from '@asciidocollab/primitives';
+import type { PreviewStyleValue, ToolbarRowsValue } from '@asciidocollab/primitives';
 
 /** DTO representing a user's editor preferences, returned by the API. */
 export interface EditorPreferencesDto {
@@ -21,6 +21,8 @@ export interface EditorPreferencesDto {
    * the user's real account email. Defaults to false.
    */
   privateCommitEmail?: boolean;
+  /** How many rows the editor's toolbar ribbon occupies, 1 or 2. Defaults to 2. */
+  toolbarRows?: ToolbarRowsValue;
 }
 
 /**

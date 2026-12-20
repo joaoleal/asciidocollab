@@ -8,6 +8,7 @@ import { EditorPreferencesId } from '@asciidocollab/domain';
 import { EditorPreferences } from '@asciidocollab/domain';
 import { EditorTheme } from '@asciidocollab/domain';
 import { PreviewStyle } from '@asciidocollab/domain';
+import { ToolbarRows } from '@asciidocollab/domain';
 
 function makeTheme(v: string) {
   const r = EditorTheme.parse(v);
@@ -17,6 +18,12 @@ function makeTheme(v: string) {
 
 function makePreviewStyle(v: string) {
   const r = PreviewStyle.parse(v);
+  if (!r.success) throw r.error;
+  return r.value;
+}
+
+function makeToolbarRows(v: number) {
+  const r = ToolbarRows.parse(v);
   if (!r.success) throw r.error;
   return r.value;
 }
@@ -206,5 +213,50 @@ describe('PrismaEditorPreferencesRepository', () => {
     await repo.save(prefs);
     const retrieved = await repo.findByUserId(userId);
     expect(retrieved?.privateCommitEmail).toBe(true);
+  });
+
+  it('round-trips a one-row toolbar layout and updates it in place', async () => {
+    const id = EditorPreferencesId.create('550e8400-e29b-41d4-a716-446655440000');
+    const theme = makeTheme('default');
+    const style = makePreviewStyle('print');
+    await repo.save(new EditorPreferences(id, userId, 14, theme, false, undefined, true, style, true, false, false, makeToolbarRows(1)));
+    const saved = await repo.findByUserId(userId);
+    expect(saved?.toolbarRows.value).toBe(1);
+
+    await repo.save(new EditorPreferences(id, userId, 14, theme, false, undefined, true, style, true, false, false, makeToolbarRows(2)));
+    const updated = await repo.findByUserId(userId);
+    expect(updated?.toolbarRows.value).toBe(2);
+  });
+
+  // The column default is what every row written before the field existed holds.
+  it('reads two toolbar rows from a row inserted without a toolbarRows value', async () => {
+    await client.editorPreferences.create({
+      data: {
+        id: '550e8400-e29b-41d4-a716-446655440096',
+        userId: userId.value,
+        fontSize: 14,
+        theme: 'default',
+      },
+    });
+
+    const stored = await client.editorPreferences.findUnique({ where: { userId: userId.value } });
+    expect(stored?.toolbarRows).toBe(2);
+    const retrieved = await repo.findByUserId(userId);
+    expect(retrieved?.toolbarRows.value).toBe(2);
+  });
+
+  it('reads an out-of-set stored toolbar row count as two rows rather than failing', async () => {
+    await client.editorPreferences.create({
+      data: {
+        id: '550e8400-e29b-41d4-a716-446655440095',
+        userId: userId.value,
+        fontSize: 14,
+        theme: 'default',
+        toolbarRows: 7,
+      },
+    });
+
+    const retrieved = await repo.findByUserId(userId);
+    expect(retrieved?.toolbarRows.value).toBe(2);
   });
 });

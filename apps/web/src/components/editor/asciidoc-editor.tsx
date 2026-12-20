@@ -33,7 +33,6 @@ import { categoryCounts, type PositionedGrammarDiagnostic } from '@/lib/codemirr
 import { applyGrammarSuggestion } from '@/lib/codemirror/harper/apply-suggestion';
 import type { EngineSuggestion } from '@/lib/codemirror/harper/harper-engine';
 import type { GrammarEngineStatus } from '@/lib/codemirror/harper/harper-worker-client';
-import { useTableContext } from '@/hooks/use-table-context';
 import { OFFLINE_QUEUE_KEY_PREFIX } from '@/lib/editor-config';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
@@ -404,7 +403,7 @@ export function AsciiDocEditor({
   const [externalChangeBanner, setExternalChangeBanner] = useState(false);
   const [draftContent, setDraftContent] = useState<string | null>(null);
 
-  const { fontSize, theme, softWrap: prefsSoftWrap, minimapEnabled: prefsMinimapEnabled, spellIgnore, spellcheckEnabled, setFontSize, setTheme, setSoftWrap, setMinimapEnabled } = useEditorPreferences();
+  const { fontSize, theme, softWrap: prefsSoftWrap, minimapEnabled: prefsMinimapEnabled, spellIgnore, spellcheckEnabled, setFontSize, setTheme, setSoftWrap, setMinimapEnabled, toolbarRows, setToolbarRows } = useEditorPreferences();
   const softWrap = softWrapProperty === undefined ? prefsSoftWrap : softWrapProperty;
   const minimapEnabled = minimapEnabledProperty === undefined ? prefsMinimapEnabled : minimapEnabledProperty;
 
@@ -695,8 +694,6 @@ export function AsciiDocEditor({
     [],
   );
 
-  const tableContext = useTableContext(viewReference.current);
-
   function handleRetry() {
     const currentContent = viewReference.current?.state.doc.toString() ?? '';
     if (projectId && fileNodeId) save(currentContent);
@@ -903,7 +900,8 @@ export function AsciiDocEditor({
         // Only offered when there is something to blame (connected repo + open file); otherwise the
         // toggle is hidden rather than shown disabled.
         setBlameEnabled={blameAvailable ? setBlameEnabled : undefined}
-        tableContext={tableContext}
+        toolbarRows={toolbarRows}
+        setToolbarRows={setToolbarRows}
         awareness={collab?.awareness}
         onGoToSymbol={onGoToSymbol}
         onRefactor={onRefactor}

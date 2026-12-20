@@ -1,20 +1,57 @@
-/* ─── High Contrast (dark) — WCAG AA ≥ 4.5:1 ────────────────────────────── */
+/* ─── High Contrast (dark) — every text colour at least 7:1, markup included ─── */
 
-.asciidoc-editor[data-theme="high-contrast"] {
-  --ad-heading:     #ffff00;
-  --ad-heading-dim: #ffff88;
-  --ad-mono-bg:     rgba(255, 255, 255, 0.15);
-  --ad-comment:     #7fc97f;
-  --ad-keyword:     #ff6666;
-  --ad-macro:       #7dffb3;   /* mint green — block/inline macros */
-  --ad-link:        #80d8ff;
-  --ad-string:      #a8d8a8;
-  --ad-meta:        #ffd700;
-  --ad-number:      #ffd700;
-  --ad-label:       #ffd700;
-  --ad-attr:        #ffd700;
-  --ad-type:        #80d8ff;
-  --ad-special:     #ffb347;
+/* The editor reads its colours from the app design tokens (`hsl(var(--…))` in asciidoc-theme.ts and the
+ * panel/widget themes), so a theme sets those tokens on its editor. Every token the editor reads must
+ * be here: one left out falls through to the app light/dark value, drawn on this theme background. */
+.asciidoc-editor[data-theme="high-contrast"] .cm-editor {
+  color-scheme: dark;
+  --background: 0 0% 0%;                /* #000000 */
+  --foreground: 0 0% 100%;              /* #ffffff */
+  --popover: 0 0% 0%;                   /* #000000 */
+  --popover-foreground: 0 0% 100%;      /* #ffffff */
+  --primary: 60 100% 50%;               /* #ffff00 */
+  --primary-foreground: 0 0% 0%;        /* #000000 */
+  --secondary: 0 0% 10%;                /* #1a1a1a */
+  --secondary-foreground: 0 0% 100%;    /* #ffffff */
+  --muted: 0 0% 10%;                    /* #1a1a1a */
+  --muted-foreground: 0 0% 82%;         /* #d0d0d0 */
+  --accent: 0 0% 20%;                   /* #333333 */
+  --accent-foreground: 60 100% 50%;     /* #ffff00 */
+  --border: 0 0% 60%;                   /* #9a9a9a */
+  --ring: 60 100% 50%;                  /* #ffff00 */
+  --destructive: 0 100% 70%;            /* #ff6666 */
+  --warning: 51 100% 50%;               /* #ffd700 */
+  --info: 198 100% 75%;                 /* #80d8ff */
+  --syntax-heading: 60 100% 50%;        /* #ffff00 */
+  --syntax-h1: 60 100% 50%;             /* #ffff00 */
+  --syntax-h2: 60 100% 77%;             /* #ffff88 */
+  --syntax-h3: 51 100% 50%;             /* #ffd700 */
+  --syntax-attr: 51 100% 50%;           /* #ffd700 */
+  --syntax-link: 198 100% 75%;          /* #80d8ff */
+  --syntax-string: 17 100% 74%;         /* #ffa07a */
+  --syntax-keyword: 0 100% 75%;         /* #ff8080 */
+  --syntax-comment: 120 41% 64%;        /* #7fc97f */
+  --syntax-punct: 0 0% 82%;             /* #d0d0d0 */
+  --markup: 0 0% 65%;                   /* #a6a6a6 */
+  --syntax-code-fg: 0 0% 100%;          /* #ffffff */
+  --syntax-code-bg: 0 0% 15%;           /* #262626 */
+  --attrref: 51 100% 50%;               /* #ffd700 */
+  --syntax-callout: 300 100% 75%;       /* #ff80ff */
+  --syntax-strong: 0 0% 100%;           /* #ffffff */
+  --syntax-emphasis: 0 0% 100%;         /* #ffffff */
+  --syntax-grammar-spelling: 0 100% 70%; /* #ff6666 */
+  --syntax-grammar-grammar: 198 100% 75%; /* #80d8ff */
+  --syntax-grammar-style: 35 100% 64%;  /* #ffb347 */
+  --admon-note-fg: 198 100% 75%;        /* #80d8ff */
+  --admon-note-bg: 197 33% 16%;         /* #1c3038 */
+  --admon-tip-fg: 145 100% 75%;         /* #7dffb3 */
+  --admon-tip-bg: 144 33% 16%;          /* #1c3827 */
+  --admon-warning-fg: 51 100% 50%;      /* #ffd700 */
+  --admon-warning-bg: 50 100% 11%;      /* #382f00 */
+  --admon-important-fg: 0 100% 75%;     /* #ff8080 */
+  --admon-important-bg: 0 33% 16%;      /* #381c1c */
+  --admon-caution-fg: 35 100% 64%;      /* #ffb347 */
+  --admon-caution-bg: 35 56% 14%;       /* #382710 */
 }
 
 .asciidoc-editor[data-theme="high-contrast"] .cm-editor {
@@ -44,4 +81,17 @@
 .asciidoc-editor[data-theme="high-contrast"] .cm-selectionBackground,
 .asciidoc-editor[data-theme="high-contrast"] .cm-editor .cm-selectionBackground {
   background: #005f87 !important;
+}
+
+.asciidoc-editor[data-theme="high-contrast"] .cm-cursor {
+  border-left-color: #ffffff;
+}
+
+.asciidoc-editor[data-theme="high-contrast"] .cm-searchMatch {
+  background: rgba(255, 215, 0, 0.3);
+  outline: 1px solid #ffd700;
+}
+
+.asciidoc-editor[data-theme="high-contrast"] .cm-searchMatch-selected {
+  background: rgba(255, 215, 0, 0.5);
 }

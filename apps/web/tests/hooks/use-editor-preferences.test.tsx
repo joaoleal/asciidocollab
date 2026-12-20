@@ -379,6 +379,53 @@ test('setMinimapEnabled updates state and includes minimapEnabled in PUT payload
   }
 });
 
+// ── toolbarRows (one or two lines of tools in the editor toolbar) ───────────
+
+test('toolbarRows defaults to two lines', () => {
+  const { result } = renderHook(() => useEditorPreferences());
+  expect(result.current.toolbarRows).toBe(2);
+});
+
+test('toolbarRows comes from the account', async () => {
+  mockFetch.mockResolvedValueOnce({
+    ok: true,
+    json: () => Promise.resolve({ fontSize: 14, theme: 'default', toolbarRows: 1 }),
+  });
+  const { result } = renderHook(() => useEditorPreferences());
+  await waitFor(() => expect(result.current.toolbarRows).toBe(1));
+});
+
+test.each([3, 0, '1', null])('a toolbarRows of %p from the account or the browser reads as two lines', async (bad) => {
+  mockLocalStorage.store[LS_KEY] = JSON.stringify({ toolbarRows: bad });
+  mockFetch.mockResolvedValueOnce({
+    ok: true,
+    json: () => Promise.resolve({ fontSize: 14, theme: 'default', toolbarRows: bad }),
+  });
+  const { result } = renderHook(() => useEditorPreferences());
+  await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+  expect(result.current.toolbarRows).toBe(2);
+});
+
+test('setToolbarRows updates state and includes toolbarRows in PUT payload', async () => {
+  const { result } = renderHook(() => useEditorPreferences());
+  await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+  mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({}) });
+  await act(async () => {
+    result.current.setToolbarRows(1);
+    jest.advanceTimersByTime(600);
+  });
+  await waitFor(() => expect(result.current.toolbarRows).toBe(1));
+  const putCall = mockFetch.mock.calls.find((c: unknown[]) => {
+    const options = c[1] as { method?: string };
+    return options?.method === 'PUT';
+  });
+  expect(putCall).toBeDefined();
+  if (putCall) {
+    const body = JSON.parse((putCall[1] as { body: string }).body);
+    expect(body).toHaveProperty('toolbarRows', 1);
+  }
+});
+
 // ── privateCommitEmail (privacy-preserving commit email opt-in) ─────────────
 
 test('privateCommitEmail defaults to false', () => {
@@ -1223,6 +1270,7 @@ test('every stored preference is read back, not only the ones with a default wor
     spellIgnore: ['codeblock'],
     spellcheckEnabled: false,
     minimapEnabled: true,
+    toolbarRows: 1,
     privateCommitEmail: true,
     leftPanelTab: 'outline',
     rightPanelTab: 'writing',
@@ -1242,6 +1290,7 @@ test('every stored preference is read back, not only the ones with a default wor
     spellIgnore: result.current.spellIgnore,
     spellcheckEnabled: result.current.spellcheckEnabled,
     minimapEnabled: result.current.minimapEnabled,
+    toolbarRows: result.current.toolbarRows,
     privateCommitEmail: result.current.privateCommitEmail,
     leftPanelTab: result.current.leftPanelTab,
     rightPanelTab: result.current.rightPanelTab,
@@ -1258,6 +1307,7 @@ test('every stored preference is read back, not only the ones with a default wor
     spellIgnore: ['codeblock'],
     spellcheckEnabled: false,
     minimapEnabled: true,
+    toolbarRows: 1,
     privateCommitEmail: true,
     leftPanelTab: 'outline',
     rightPanelTab: 'writing',

@@ -60,6 +60,11 @@ jest.mock('@codemirror/state', () => ({
 }));
 jest.mock('@codemirror/commands', () => ({ history: () => ({}), defaultKeymap: [], historyKeymap: [] }));
 jest.mock('@codemirror/language', () => ({ codeFolding: () => ({}), foldGutter: () => ({}), syntaxHighlighting: () => ({}), defaultHighlightStyle: {} }));
+// The language module is stubbed above, so the ribbon cannot read the cursor's heading or styles here; what it
+// reads is covered by the ribbon's own suites.
+jest.mock('@/hooks/use-ribbon-editor-state', () => ({
+  useRibbonEditorState: () => ({ tableContext: null, headingLevel: 0, activeFormats: [] }),
+}));
 jest.mock('@codemirror/search', () => ({ search: () => ({}), searchKeymap: [] }));
 jest.mock('@codemirror/autocomplete', () => ({ autocompletion: () => ({}), completionKeymap: [] }));
 jest.mock('@/lib/codemirror/asciidoc-language', () => ({ asciidoc: () => ({}) }));
@@ -100,13 +105,6 @@ jest.mock('@/hooks/use-editor-preferences', () => ({
 // Surface the collab presence bar so we can assert it renders on the collab path.
 jest.mock('@/components/editor/collab-presence-bar', () => ({
   CollabPresenceBar: () => <div data-testid="presence-bar" />,
-}));
-
-// Capture the table context so the context-toolbar branch can be exercised.
-let mockTableContext: { tableFrom: number; tableTo: number } | null = null;
-jest.mock('@/hooks/use-table-context', () => ({ useTableContext: () => mockTableContext }));
-jest.mock('@/components/editor/editor-table-context-toolbar', () => ({
-  EditorTableContextToolbar: () => <div data-testid="table-toolbar" />,
 }));
 
 // The two grammar hooks that would otherwise reach the network on every render of this suite. Their
@@ -216,7 +214,6 @@ beforeEach(() => {
   mockAddDictionaryTerm.mockClear();
   mockRemoveDictionaryTerm.mockClear();
   mockSetLintConfig.mockClear();
-  mockTableContext = null;
   capturedDraftRecovered = undefined;
   capturedExternalChange = undefined;
 });
@@ -299,17 +296,16 @@ describe('AsciiDocEditor — change handler branches', () => {
   });
 });
 
-describe('AsciiDocEditor — table context toolbar', () => {
-  test('renders the table toolbar when an editable table context is active', () => {
-    mockTableContext = { tableFrom: 0, tableTo: 3 };
+describe('AsciiDocEditor — the ribbon follows the effective edit permission', () => {
+  test('offers the writing tabs to an editor', () => {
     render(<AsciiDocEditor content="|===" canEdit projectId="p1" fileNodeId="f1" />);
-    expect(screen.getByTestId('table-toolbar')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Write' })).toBeInTheDocument();
   });
 
-  test('hides the table toolbar for a read-only (observer) editor', () => {
-    mockTableContext = { tableFrom: 0, tableTo: 3 };
+  test('offers no writing tab, and so no Table tab, to a read-only (observer) editor', () => {
     render(<AsciiDocEditor content="|===" canEdit collab={makeBinding('observer')} projectId="p1" fileNodeId="f1" />);
-    expect(screen.queryByTestId('table-toolbar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Editor settings' })).toBeInTheDocument();
   });
 });
 

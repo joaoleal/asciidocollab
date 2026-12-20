@@ -2,17 +2,16 @@
 import type { EditorView } from '@codemirror/view';
 import type { Awareness } from 'y-protocols/awareness';
 import type { EditorThemeValue } from '@/hooks/use-editor-preferences';
-import type { TableContext } from '@/lib/codemirror/asciidoc-table-context';
+import type { ToolbarRowsValue } from '@asciidocollab/primitives';
 import type { CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
-import { EditorToolbar } from './editor-toolbar';
+import { EditorRibbon } from './ribbon/editor-ribbon';
 import { EditorSettingsControl } from './editor-settings-control';
-import { EditorTableContextToolbar } from './editor-table-context-toolbar';
 import { CollabPresenceBar } from './collab-presence-bar';
 
 interface EditorChromeProperties {
   /** The live CodeMirror view, or null before mount; toolbars read/dispatch through it. */
   view: EditorView | null;
-  /** When false the AsciiDoc toolbar and table-context toolbar are hidden (e.g. For plain-text files). */
+  /** When false the AsciiDoc ribbon is replaced by the standalone settings control (e.g. for theme YAML). */
   isAsciiDoc: boolean;
   /** Effective edit permission after observer/collab-unavailable gating. */
   canEdit: boolean;
@@ -28,8 +27,10 @@ interface EditorChromeProperties {
   setMinimapEnabled: (enabled: boolean) => void;
   // Toggles the inline blame gutter; omitted when blame is unavailable (no repo / no open file).
   setBlameEnabled?: (enabled: boolean) => void;
-  /** Active table context, or null when the cursor is not in a table. */
-  tableContext: TableContext | null;
+  /** Lines of tools in the AsciiDoc ribbon; 2 when the host does not say. */
+  toolbarRows?: ToolbarRowsValue;
+  // Saves the ribbon's line count; omitted by hosts without an AsciiDoc ribbon, which hides the choice.
+  setToolbarRows?: (rows: ToolbarRowsValue) => void;
   /** Awareness for the collab presence bar; null/undefined on the non-collab path. */
   awareness?: Awareness | null;
   /**
@@ -47,8 +48,8 @@ interface EditorChromeProperties {
 }
 
 /**
- * The chrome rendered above the editor canvas: the AsciiDoc formatting toolbar, the contextual
- * table toolbar (only inside an editable table), and the collaboration presence bar. Purely
+ * The chrome rendered above the editor canvas: the AsciiDoc ribbon (its Table tab appears inside an
+ * editable table, so the text never moves), and the collaboration presence bar. Purely
  * presentational — it wires the live view and preference setters into the toolbars.
  */
 export function EditorChrome({
@@ -65,17 +66,17 @@ export function EditorChrome({
   setSoftWrap,
   setMinimapEnabled,
   setBlameEnabled,
-  tableContext,
+  toolbarRows,
+  setToolbarRows,
   awareness,
   trailing,
   onGoToSymbol,
   onRefactor,
 }: EditorChromeProperties) {
-  const showTableToolbar = isAsciiDoc && canEdit && tableContext !== null && view !== null;
   return (
     <>
       {isAsciiDoc && (
-        <EditorToolbar
+        <EditorRibbon
           view={view}
           canEdit={canEdit}
           fontSize={fontSize}
@@ -83,21 +84,15 @@ export function EditorChrome({
           softWrap={softWrap}
           minimapEnabled={minimapEnabled}
           blameEnabled={blameEnabled}
+          toolbarRows={toolbarRows}
           setFontSize={setFontSize}
           setTheme={setTheme}
           setSoftWrap={setSoftWrap}
           setMinimapEnabled={setMinimapEnabled}
           setBlameEnabled={setBlameEnabled}
+          setToolbarRows={setToolbarRows}
           onGoToSymbol={onGoToSymbol}
           onRefactor={onRefactor}
-        />
-      )}
-      {showTableToolbar && view !== null && tableContext !== null && (
-        <EditorTableContextToolbar
-          view={view}
-          context={tableContext}
-          tableText={view.state.doc.sliceString(tableContext.tableFrom, tableContext.tableTo)}
-          tableFrom={tableContext.tableFrom}
         />
       )}
       {/*

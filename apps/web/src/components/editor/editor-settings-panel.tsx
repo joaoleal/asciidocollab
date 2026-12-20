@@ -1,6 +1,6 @@
-import { IconButton } from '@/components/ui/button';
+import { Stepper, StepperValue } from '@/components/ui/stepper';
 import { Select } from '@/components/ui/select';
-import { ALargeSmall, Minus, Palette, Plus, WrapText, Map as MapIcon, UserRoundSearch } from 'lucide-react';
+import { ALargeSmall, Palette, WrapText, Map as MapIcon, UserRoundSearch } from 'lucide-react';
 import type { EditorThemeValue } from '@/hooks/use-editor-preferences';
 import { FONT_SIZE_MIN, FONT_SIZE_MAX } from '@/lib/editor-config';
 
@@ -17,13 +17,74 @@ interface EditorSettingsPanelProperties {
   setBlameEnabled?: (enabled: boolean) => void;
 }
 
-const THEME_OPTIONS: { value: EditorThemeValue; label: string }[] = [
+/** The editor themes, in the order the theme lists show them. */
+export const THEME_OPTIONS: { value: EditorThemeValue; label: string }[] = [
   { value: 'default',       label: 'Default' },
   { value: 'tomorrow',      label: 'Tomorrow' },
   { value: 'dracula',       label: 'Dracula' },
   { value: 'espresso',      label: 'Espresso' },
   { value: 'high-contrast', label: 'High Contrast' },
 ];
+
+/** One step of the font size: the size it sets, and why it is unavailable at the end of the range. */
+export interface FontSizeStep {
+  /** The font size the step sets, kept inside the allowed range. */
+  size: number;
+  /** Why the step is unavailable, or null when it can be taken. */
+  reason: string | null;
+}
+
+/**
+ * The two steps from a font size, shared by the stepper and the More menu so both stop at the same ends.
+ *
+ * @param fontSize - The current editor font size in px.
+ * @returns The step down and the step up.
+ */
+export function fontSizeSteps(fontSize: number): { smaller: FontSizeStep; larger: FontSizeStep } {
+  return {
+    smaller: { size: Math.max(FONT_SIZE_MIN, fontSize - 1), reason: fontSize <= FONT_SIZE_MIN ? 'Already the smallest size' : null },
+    larger: { size: Math.min(FONT_SIZE_MAX, fontSize + 1), reason: fontSize >= FONT_SIZE_MAX ? 'Already the largest size' : null },
+  };
+}
+
+/** How far Page Up and Page Down move the font size. */
+const FONT_SIZE_LARGE_STEP = 5;
+
+/**
+ * The font size control: a `Stepper` with the size between its two steps. Each step is unavailable, with its reason,
+ * at the smallest and largest size; on the size, ArrowUp/ArrowDown step by 1 and Page Up/Page Down by 5.
+ *
+ * @param props - The size, its setter and where the control sits.
+ * @param props.fontSize - Editor font size in px.
+ * @param props.setFontSize - Sets the font size; called only with a size inside the allowed range.
+ * @param props.size - The control's height, matching the controls beside it.
+ * @returns The decrease button, the size and the increase button in one frame.
+ */
+export function FontSizeStepper({ fontSize, setFontSize, size = 'compact' }: {
+  fontSize: number;
+  setFontSize: (size: number) => void;
+  size?: 'form' | 'toolbar' | 'compact';
+}) {
+  const { smaller, larger } = fontSizeSteps(fontSize);
+  return (
+    <Stepper
+      size={size}
+      decrease={{ label: 'Decrease font size', onStep: () => setFontSize(smaller.size), disabledReason: smaller.reason }}
+      increase={{ label: 'Increase font size', onStep: () => setFontSize(larger.size), disabledReason: larger.reason }}
+    >
+      <StepperValue
+        label="Font size"
+        value={fontSize}
+        min={FONT_SIZE_MIN}
+        max={FONT_SIZE_MAX}
+        text={`${fontSize} px`}
+        largeStep={FONT_SIZE_LARGE_STEP}
+        onChange={setFontSize}
+        size={size}
+      />
+    </Stepper>
+  );
+}
 
 /**
  * Compact editor-settings popover for the toolbar. Each option is marked with a leading icon and laid
@@ -48,36 +109,7 @@ export function EditorSettingsPanel({
         <ALargeSmall className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true">
           <title>Font size</title>
         </ALargeSmall>
-        <div className="flex items-center gap-1">
-          <IconButton
-            size="compact"
-            variant="outline"
-            label="Decrease font size"
-            icon={<Minus />}
-            onClick={() => setFontSize(Math.max(FONT_SIZE_MIN, fontSize - 1))}
-            disabledReason={fontSize <= FONT_SIZE_MIN && 'Already the smallest size'}
-          />
-          <input
-            type="number"
-            value={fontSize}
-            min={FONT_SIZE_MIN}
-            max={FONT_SIZE_MAX}
-            aria-label="Font size"
-            className="h-6 w-11 text-center text-sm border rounded"
-            onChange={(event) => {
-              const value = Number(event.target.value);
-              if (value >= FONT_SIZE_MIN && value <= FONT_SIZE_MAX) setFontSize(value);
-            }}
-          />
-          <IconButton
-            size="compact"
-            variant="outline"
-            label="Increase font size"
-            icon={<Plus />}
-            onClick={() => setFontSize(Math.min(FONT_SIZE_MAX, fontSize + 1))}
-            disabledReason={fontSize >= FONT_SIZE_MAX && 'Already the largest size'}
-          />
-        </div>
+        <FontSizeStepper fontSize={fontSize} setFontSize={setFontSize} />
       </div>
 
       <div className="flex items-center gap-2">

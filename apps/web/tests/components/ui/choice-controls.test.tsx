@@ -1,8 +1,17 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Pressable } from '@/components/ui/pressable';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { PRESSED_INDICATOR } from '@/components/ui/pressed-indicator';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Select } from '@/components/ui/select';
 import { chosenOption, openOptions, optionNames, pickOption } from '../../helpers/select';
@@ -12,6 +21,8 @@ const VIEWS = [
   { value: 'list', label: 'Flat list', icon: <svg />, iconOnly: true },
   { value: 'tree', label: 'Folder tree', tooltip: 'Show files under their folders' },
 ] as const;
+
+const OPTION_ROLE = { toggle: 'button', tabs: 'tab', radio: 'radio' } as const;
 
 /** Presses keys one after another and returns what is chosen after each. */
 function press(...keys: string[]) {
@@ -44,6 +55,31 @@ describe('SegmentedControl', () => {
     render(<SegmentedControl label="Show files as" options={VIEWS} value="list" onChange={jest.fn()} />);
     expect(tooltipOf(screen.getByRole('button', { name: 'Flat list' }))).toBe('Flat list');
     expect(tooltipOf(screen.getByRole('button', { name: 'Folder tree' }))).toBe('Show files under their folders');
+  });
+
+  test.each(['toggle', 'tabs', 'radio'] as const)(
+    'as %s it underlines the chosen option as well as filling it',
+    (kind) => {
+      render(<SegmentedControl label="Show files as" kind={kind} options={VIEWS} value="tree" onChange={jest.fn()} />);
+      const [list, tree] = screen.getAllByRole(OPTION_ROLE[kind]);
+      expect(tree).toHaveClass('bg-accent', PRESSED_INDICATOR);
+      expect(list).not.toHaveClass(PRESSED_INDICATOR);
+    },
+  );
+
+  test('links tabs to their panel only when the caller names the panels', () => {
+    const { rerender } = render(
+      <SegmentedControl label="View" kind="tabs" options={VIEWS} value="list" onChange={jest.fn()} />,
+    );
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab).not.toHaveAttribute('id');
+      expect(tab).not.toHaveAttribute('aria-controls');
+    }
+
+    const linked = VIEWS.map((option) => ({ ...option, id: `tab-${option.value}`, controls: 'view-panel' }));
+    rerender(<SegmentedControl label="View" kind="tabs" options={linked} value="list" onChange={jest.fn()} />);
+    expect(screen.getByRole('tab', { name: 'Flat list' })).toHaveAttribute('id', 'tab-list');
+    expect(screen.getByRole('tab', { name: 'Folder tree' })).toHaveAttribute('aria-controls', 'view-panel');
   });
 
   test.each([
@@ -179,6 +215,14 @@ describe('Select', () => {
       ]);
     });
 
+    test('inside a toolbar, only up and down change the value; left, right, Home and End are the toolbar\'s', () => {
+      const onChange = jest.fn();
+      render(<div role="toolbar" aria-label="Settings tools"><Cities start="lima" onChange={onChange} /></div>);
+      expect(press('ArrowRight', 'ArrowLeft', 'End', 'Home')).toEqual(['Lima', 'Lima', 'Lima', 'Lima']);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(press('ArrowDown')).toEqual(['Lisbon']);
+    });
+
     test('a step past either end changes nothing', () => {
       const onChange = jest.fn();
       render(<Cities start="bern" onChange={onChange} />);
@@ -276,6 +320,59 @@ describe('DropdownMenuItem', () => {
     expect(rename).toHaveAttribute('aria-haspopup', 'dialog');
     expect(screen.getByRole('menuitem', { name: 'Collapse all' })).toHaveTextContent(/^Collapse all$/);
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toHaveAttribute('href', '/settings');
+  });
+});
+
+describe('checkable DropdownMenu entries', () => {
+  test('mark the chosen entry of a single-choice list and show the markup beside each entry as text', () => {
+    const onValueChange = jest.fn();
+    render(
+      <DropdownMenu open>
+        <DropdownMenuTrigger>Heading</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuRadioGroup value="2" onValueChange={onValueChange}>
+            <DropdownMenuRadioItem value="1" hint="== ">Heading 1</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="2" hint="<b>=== </b>">Heading 2</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    expect(screen.getByRole('menuitemradio', { name: /Heading 2/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('menuitemradio', { name: /Heading 1/ })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('menuitemradio', { name: /Heading 2/ })).toHaveTextContent('<b>=== </b>');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Heading 1/ }));
+    expect(onValueChange).toHaveBeenCalledWith('1');
+  });
+
+  test('mark an on/off entry as checked and report the change', () => {
+    const onCheckedChange = jest.fn();
+    render(
+      <DropdownMenu open>
+        <DropdownMenuTrigger>More tools</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuCheckboxItem checked onCheckedChange={onCheckedChange}>
+            Soft Wrap
+          </DropdownMenuCheckboxItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    const entry = screen.getByRole('menuitemcheckbox', { name: 'Soft Wrap' });
+    expect(entry).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(entry);
+    expect(onCheckedChange).toHaveBeenCalledWith(false);
+  });
+
+  test('show an entry\'s hint beside it without changing its name', () => {
+    render(
+      <DropdownMenu open>
+        <DropdownMenuTrigger>More tools</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem hint="footnote:[]">Footnote</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    const entry = screen.getByRole('menuitem', { name: /^Footnote/ });
+    expect(entry).toHaveTextContent('Footnotefootnote:[]');
   });
 });
 

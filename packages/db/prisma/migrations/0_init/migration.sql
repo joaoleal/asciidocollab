@@ -410,6 +410,7 @@ CREATE TABLE "editor_preferences" (
     "spellcheckEnabled" BOOLEAN NOT NULL DEFAULT true,
     "minimapEnabled" BOOLEAN NOT NULL DEFAULT false,
     "privateCommitEmail" BOOLEAN NOT NULL DEFAULT false,
+    "toolbarRows" INTEGER NOT NULL DEFAULT 2,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 

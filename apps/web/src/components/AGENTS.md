@@ -13,6 +13,7 @@ component cannot do what you need, extend it there; never add an exception.
 | A choice between a few options, or tabs | `SegmentedControl` |
 | A whole row, card, tile or fold header that can be pressed | `Pressable` |
 | A drop-down choice, long lists included (typing finds an option) | `Select`, never a native `<select>` |
+| A value stepped down and up (font size, zoom) | `Stepper`: `StepperValue` between the steps, or a `Select` with `frame="joined"` when the values have names; never a number `<input>` |
 
 - **A list that a text field opens** (matches while typing) is an `AnchoredPopup`. It is drawn above the page; a list
   positioned inside a dialog gets cut off by it.
@@ -30,6 +31,14 @@ component cannot do what you need, extend it there; never add an exception.
   runs. It stays focusable, so the keyboard reaches the reason.
 - A button inside a form that submits it needs `type="submit"`; the default is `button`.
 - One `default` or `destructive` button per dialog or toolbar.
+- **A row of controls is a `Toolbar`**: one Tab stop for the whole row, the arrow keys (wrapping), Home and End
+  move inside it, and Tab leaves it. A text field keeps those keys for its caret, so the arrows cannot leave it: a
+  toolbar holds at most one, as its last control, and a number in a toolbar is a `Stepper`. It remembers the item last focused, starts on a selected tab, and skips items
+  under `[inert]`. Keys from a menu or popup it opened (a portal) are not its own, so a menu keeps its arrows. Never
+  give the items their own `tabIndex`; the toolbar manages it.
+- **On is fill plus an underline.** A pressed `Button`/`IconButton` and the chosen `SegmentedControl` option draw
+  `PRESSED_INDICATOR` (`ui/pressed-indicator.ts`) over the accent fill, so the state never rests on colour alone. An
+  open menu trigger (`aria-expanded`) gets the fill without the underline.
 
 ## Dialogs
 
