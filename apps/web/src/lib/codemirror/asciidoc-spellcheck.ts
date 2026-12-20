@@ -116,11 +116,19 @@ export function loadSpellChecker(language: string): Promise<SpellChecker | null>
  * "Add to dictionary" handled by the host via `getIgnore`. Spell-checks against `language`'s
  * dictionary; produces no diagnostics when `enabled` is false or `language` has no bundled
  * dictionary (so a language change / disable is applied by reconfiguring this source).
+ *
+ * @param getIgnore - Returns the words the user added to their dictionary.
+ * @param language - Document language for spell-check (ISO 639-1).
+ * @param enabled - When false, the source produces no diagnostics.
+ * @param getDefinedAttributeNames - Returns the lowercase attribute names the include tree defines, so a
+ *   built-in character attribute redefined in another file is not read as its built-in value.
+ * @returns The lint source.
  */
 export function asciidocSpellcheckSource(
   getIgnore: () => Iterable<string>,
   language: string,
   enabled: boolean,
+  getDefinedAttributeNames?: () => ReadonlySet<string>,
 ) {
   return async (view: EditorView): Promise<Diagnostic[]> => {
     if (!enabled) return [];
@@ -136,7 +144,7 @@ export function asciidocSpellcheckSource(
     // offsets back to document offsets (a word reconstructed across dropped markup spans those
     // delimiters, so the underline includes them).
     const ignore = getIgnore();
-    for (const segment of extractProseSegments(tree, text)) {
+    for (const segment of extractProseSegments(tree, text, getDefinedAttributeNames?.())) {
       // A placeholder noun stands for a construct, not a word the author wrote, and need not be in the
       // dictionary of the language being checked. A word that merely holds a built-in character
       // (`teh{apos}s`) is still the author's, so only a token lying wholly inside one is skipped.

@@ -104,6 +104,20 @@ describe('harperLintSource', () => {
     view.destroy();
   });
 
+  test('reads a built-in attribute the include tree redefines as a placeholder', async () => {
+    const view = makeView('We use {cpp} daily.\n');
+    const sent: string[] = [];
+    const client = fakeClient({
+      async lint(segments: SegmentInput[]): Promise<SegmentLints[] | null> {
+        sent.push(...segments.map((segment) => segment.text));
+        return segments.map((segment) => ({ id: segment.id, lints: [] }));
+      },
+    });
+    await harperLintSource({ client, getDefinedAttributeNames: () => new Set(['cpp']) })(view);
+    expect(sent).toEqual(['We use Code daily.']);
+    view.destroy();
+  });
+
   test('returns [] (no throw) when the engine is unavailable', async () => {
     const view = makeView('The wrold turns.\n');
     const client = fakeClient({ async lint() { return null; } });

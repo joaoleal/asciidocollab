@@ -788,7 +788,12 @@ export function useEditorMount({
     if (!viewReference.current) return;
     viewReference.current.dispatch({
       effects: spellcheckCompartment.current.reconfigure(
-        createSpellcheckLinter(() => spellIgnore ?? [], spellcheckLanguage, spellcheckEnabled && !grammarActive),
+        createSpellcheckLinter(
+          () => spellIgnore ?? [],
+          spellcheckLanguage,
+          spellcheckEnabled && !grammarActive,
+          () => crossDocumentNamesReference.current,
+        ),
       ),
     });
   }, [spellcheckLanguage, spellcheckEnabled, spellIgnore, grammarActive]);
@@ -858,6 +863,7 @@ export function useEditorMount({
           if (cancelled || !activeClient.isReady() || !viewReference.current) return;
           const deps: HarperLintSourceDeps = {
             client: activeClient,
+            getDefinedAttributeNames: () => crossDocumentNamesReference.current,
             // Only offered when the host can store the dismissal; otherwise the tooltip shows fixes alone.
             ...(onIgnoredLintsChangeReference.current === undefined ? {} : { onIgnore: ignoreGrammarIssue }),
           };
@@ -992,6 +998,7 @@ export function useEditorMount({
     let cancelled = false;
     const linter = (includedFileLinterReference.current ??= createIncludedFileLinter({
       parse: (text) => asciidocLanguage.parser.parse(text),
+      getDefinedAttributeNames: () => crossDocumentNamesReference.current,
     }));
     setDocumentScope({ state: 'scanning', fileCount: files.length, issues: [], reveal });
 

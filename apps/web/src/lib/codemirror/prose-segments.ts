@@ -67,6 +67,9 @@ const TABLE_BLOCK_NODE = 'TableBlock';
 /** The name an attribute entry line sets or unsets (`:name: value`, `:name!:`, `:!name:`). */
 const ATTRIBUTE_ENTRY_NAME_RE = /^:!?([A-Za-z0-9][\w-]*)!?:/gm;
 
+// No attribute names defined outside the text.
+const NO_NAMES: ReadonlySet<string> = new Set();
+
 /** Inline formatting whose delimiters are markup and whose text is prose. */
 const INLINE_FORMAT_MARKS: Readonly<Record<string, string>> = {
   Bold: '*', Italic: '_', Highlight: '#', Subscript: '~', Superscript: '^',
@@ -194,21 +197,21 @@ interface Classification {
 }
 
 /** Classify every document character as KEEP (prose), DROP (removed markup), or BOUNDARY (skipped). */
-function classify(tree: Tree | SyntaxNode, text: string): Classification {
+function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: ReadonlySet<string>): Classification {
   const cls = new Uint8Array(text.length); // 0 = KEEP by default
   const segmentStarts = new Map<number, boolean>();
   const placeholderEnds = new Map<number, number>();
   const blockPlaceholders = new Set<number>();
   const substitutions = new Map<number, { end: number; text: string }>();
-  const redefined = new Set(Array.from(text.matchAll(ATTRIBUTE_ENTRY_NAME_RE), (match) => match[1].toLowerCase()));
+  const redefined = new Set([...definedElsewhere, ...Array.from(text.matchAll(ATTRIBUTE_ENTRY_NAME_RE), (match) => match[1].toLowerCase())]);
   const startSegment = (offset: number, fragment: boolean): void => {
     segmentStarts.set(offset, (segmentStarts.get(offset) ?? false) || fragment);
   };
   tree.cursor().iterate((node) => {
     if (node.name === 'AttributeReference') {
       // A built-in character attribute reads as what it renders: `{nbsp}` a space, `{empty}` nothing,
-      // `{apos}` an apostrophe. One the document redefines, or any other value, is unknown here, so it
-      // stays a placeholder below.
+      // `{apos}` an apostrophe. One the document or its include tree redefines, or any other value, is
+      // unknown here, so it stays a placeholder below.
       const name = text.slice(node.from + 1, node.to - 1).toLowerCase();
       const value = redefined.has(name) ? undefined : builtInCharacterAttribute(name);
       if (value !== undefined) {
@@ -514,9 +517,19 @@ function isSpace(char: string): boolean {
 /**
  * Extract prose-only segments from a parsed AsciiDoc document. Markup/code/macros are removed; each
  * contiguous prose block (separated by a skipped block or a blank line) becomes its own segment.
+ *
+ * @param tree - The document's syntax tree, or the node to extract from.
+ * @param text - The full document text.
+ * @param definedElsewhere - Lowercase attribute names the include tree defines; a built-in one among
+ *   them no longer reads as its built-in value.
+ * @returns The segments in document order.
  */
-export function extractProseSegments(tree: Tree | SyntaxNode, text: string): ProseSegment[] {
-  const { cls, segmentStarts, placeholderEnds, blockPlaceholders, substitutions } = classify(tree, text);
+export function extractProseSegments(
+  tree: Tree | SyntaxNode,
+  text: string,
+  definedElsewhere: ReadonlySet<string> = NO_NAMES,
+): ProseSegment[] {
+  const { cls, segmentStarts, placeholderEnds, blockPlaceholders, substitutions } = classify(tree, text, definedElsewhere);
 
   // Materialise the visible prose + a per-char document-offset map. DROP chars vanish (so a role-span
   // body rejoins the prose around it); a BOUNDARY run collapses to a single space (a word separator

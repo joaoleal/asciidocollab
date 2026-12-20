@@ -10,12 +10,14 @@ import { asciidocSpellcheckSource } from '@/lib/codemirror/asciidoc-spellcheck';
  * @param getSpellIgnore - Returns the current per-user spell-check ignore list.
  * @param language - Document language for spell-check (ISO 639-1).
  * @param enabled - When false, spell-check produces no diagnostics regardless of language.
+ * @param getDefinedAttributeNames - Returns the lowercase attribute names the include tree defines.
  * @returns A CodeMirror lint extension for prose spell-check.
  */
 export function createSpellcheckLinter(
   getSpellIgnore: () => string[],
   language: string,
   enabled: boolean,
+  getDefinedAttributeNames?: () => ReadonlySet<string>,
 ): Extension {
-  return linter(asciidocSpellcheckSource(getSpellIgnore, language, enabled));
+  return linter(asciidocSpellcheckSource(getSpellIgnore, language, enabled, getDefinedAttributeNames));
 }

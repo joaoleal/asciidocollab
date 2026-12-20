@@ -705,6 +705,19 @@ describe('extractProseSegments', () => {
   });
 });
 
+describe('a built-in character attribute', () => {
+  test('reads as its built-in value', () => {
+    const text = 'We use {cpp} daily.\n';
+    expect(extractProseSegments(parse(text), text)[0].text).toBe('We use C++ daily.');
+  });
+
+  test('stands as a placeholder when an included file redefines it', () => {
+    const text = 'We use {cpp} daily.\n';
+    const [segment] = extractProseSegments(parse(text), text, new Set(['cpp']));
+    expect(segment.text).toBe('We use Code daily.');
+  });
+});
+
 describe('the markup a segment hides', () => {
   test('is marked where removed markup sits between two characters', () => {
     const text = '*The* the cat.\n';

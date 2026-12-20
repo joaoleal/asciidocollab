@@ -48,6 +48,13 @@ export interface HarperLintSourceDeps {
    * @param diagnostic - The issue the reader chose to dismiss.
    */
   onIgnore?: (diagnostic: GrammarDiagnostic) => void;
+  /**
+   * Lowercase attribute names the include tree defines, so a built-in character attribute redefined in
+   * another file is not read as its built-in value. Omitted when there is no include tree.
+   *
+   * @returns The names, read on each run.
+   */
+  getDefinedAttributeNames?: () => ReadonlySet<string>;
 }
 
 /**
@@ -91,7 +98,7 @@ export function harperLintSource(
   return async (view: EditorView): Promise<Diagnostic[]> => {
     const tree = syntaxTree(view.state);
     const text = view.state.doc.toString();
-    const segments = extractProseSegments(tree, text);
+    const segments = extractProseSegments(tree, text, deps.getDefinedAttributeNames?.());
     if (segments.length === 0) return [];
 
     // The lint id is the segment's index into the list; buildGrammarDiagnostics maps results back by

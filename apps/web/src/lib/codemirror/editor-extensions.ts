@@ -263,7 +263,7 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
     // each is its own lint source so they merge in the gutter/underlines.
     lintGutter(),
     compartments.spellcheck.of(
-      createSpellcheckLinter(getSpellIgnore, spellcheckLanguage, spellcheckEnabled),
+      createSpellcheckLinter(getSpellIgnore, spellcheckLanguage, spellcheckEnabled, getCrossDocumentAttributeNames),
     ),
     // Grammar check (Harper): empty until the engine loads, then reconfigured live by the mount hook,
     // which also empties the spell-check compartment while grammar is active (research R8).
