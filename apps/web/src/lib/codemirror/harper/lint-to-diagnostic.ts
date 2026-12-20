@@ -60,10 +60,13 @@ export function lintToDiagnostic(lint: EngineLint, segment: ProseSegment): Gramm
   const category = categoryForLintKind(lint.kind);
   // A fix that replaces or removes the span would overwrite the construct a placeholder stands for, and
   // one that inserts after a display formula would write onto its closing fence.
+  // The same goes for any span over markup the checker never saw (a dropped `*`): the range a fix
+  // rewrites would take the markup with it.
   const touched = touchedPlaceholders(lint.span, segment);
+  const insertOnly = touched.length > 0 || coversHiddenText(lint.span, segment);
   const suggestions = touched.some((placeholder) => placeholder.block === true)
     ? []
-    : (touched.length > 0 ? lint.suggestions.filter((suggestion) => suggestion.kind === 'insert-after') : lint.suggestions);
+    : (insertOnly ? lint.suggestions.filter((suggestion) => suggestion.kind === 'insert-after') : lint.suggestions);
   return {
     from,
     to,
@@ -118,6 +121,14 @@ function onlyPlaceholders(span: EngineLint['span'], segment: ProseSegment): bool
     if (!placeholders.some((placeholder) => index >= placeholder.start && index < placeholder.end)) return false;
   }
   return true;
+}
+
+/** True when the document range `span` maps to holds a character that no character of the span maps to. */
+function coversHiddenText(span: EngineLint['span'], segment: ProseSegment): boolean {
+  for (let index = span.start + 1; index < span.end; index++) {
+    if (segment.map[index] > segment.map[index - 1] + 1) return true;
+  }
+  return false;
 }
 
 /**
