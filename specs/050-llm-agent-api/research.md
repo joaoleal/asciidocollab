@@ -115,29 +115,28 @@ reader can check them.
   each revision, the text changes (as `TextEdit` lists in the coordinates of the previous revision), the author
   (`user` or `agent` with grant and user), and the time. Updates are coalesced: a revision closes on any read through
   the internal API, on an agent edit, or 1 s after its first change. The journal lives **in collab memory**, keyed by
-  `yjsStateId`, independent of the room's lifetime, pruned by time: revisions older than
-  `ASCIIDOCOLLAB_COLLAB_REVISION_JOURNAL_HOURS` (default 24) are dropped. Memory is bounded by size, not by tracking
-  who still needs a version: a per-document cap (default 4 MiB of journaled edits) and an instance cap (default 256
-  MiB) drop the oldest revisions first. The version is the strong validator `"<collabEpoch>.<seq>"`, where
-  `collabEpoch` is a random id chosen at collab start. A version from another epoch, or older than the journal, is
-  "too old": change reports say "re-read", conditional reads answer 200 with the content, and edits fall back to
-  matching their expected text (D7).
+  `yjsStateId`. A document's journal is kept while its room is loaded or an agent is using the file (a live edit
+  session on it, or an agent request about it in the last 5 minutes, which the API reports to collab with
+  `agent-presence`); after that it is dropped, and it is lost on restart. The version is a time-based number that only
+  increases: the first revision after a change takes `max(previous + 1, now in ms)`. The current version is written
+  with the Yjs state on the existing writeback (no extra write), so an unchanged file keeps its version across room
+  unloads and restarts, and every new version is higher than any issued before. A version older than the journal's
+  oldest revision is "too old": change reports say "re-read", conditional reads answer 200 with the content, and edits
+  are refused with `412` and the current version.
 - **Where it is exposed**: new internal endpoints `read-versioned`, `changes-since`, `apply-anchored-edits` (see
   [contracts/internal-collab.md](./contracts/internal-collab.md)). The browser routes keep their `contentId` ETag
   unchanged.
 - **Rationale**: Every content change goes through Yjs in collab (rooms load dormant documents on demand), so collab is
-  the only place that sees all changes with their authors. Memory is cheap next to a database write per typing burst,
-  and a long window means an agent working for hours still rebases exactly. A restart or an expired window never
-  produces a wrong edit: the edit carries its expected text, which is either found once (applied there) or not
-  (conflict with the current text). Versions stay the only identifier an agent holds; nothing records which versions
-  are still in use.
+  the only place that sees all changes with their authors. Memory only, and only for files in use, costs no database
+  writes and holds nothing for idle files. A too-old edit is refused, never guessed at, so it cannot land wrong.
 - **Alternatives considered**: Yjs state vector as the version (exact, but carrying an edit over requires the old
   text, which needs `gc: false` snapshots: unbounded document growth). A Postgres revision table (a write per
-  coalesced revision from every typing session; durable across restarts, which the fallback makes unnecessary).
-  Retaining revisions until no agent holds an older version (needs tracking of every held version; unbounded when an
-  agent never returns). A content hash
+  coalesced revision from every typing session; durable across restarts, which agents do not need: they re-read).
+  A fixed time window (keeps idle files' history for nothing, and still expires under an agent that is working). A content hash
   (detects change, cannot rebase or report who changed what).
 - **Multiple collab replicas**: today a room lives in one collab process; the journal follows the same placement.
+- **Clock**: collab assumes the host clock does not go backwards across a restart; `max(previous + 1, now)` keeps
+  versions increasing within a run whatever the clock does.
 
 ## D7. Direct edits: anchored, expected-text, all-or-nothing in one Yjs transaction
 
@@ -146,10 +145,7 @@ reader can check them.
   attribution. Inside one `connection.transact`: resolve each anchor in the base revision's text, carry the range over
   every journal revision since `baseVersion` (an anchor whose range was touched by a later revision is a conflict),
   compare the live text there with `expected`, then apply all (atomic) or the clean ones (partial) right to left.
-  When `baseVersion` is too old (D6), each edit is located instead by its `expected` text in the current text,
-  searched within its section when the anchor names one: exactly one occurrence → that range; none or several →
-  conflict with the current text. An empty `expected` (a pure insertion) cannot be located this way and is a
-  conflict.
+  When `baseVersion` is too old (D6), nothing is applied: the answer is `412` with the current version.
   Answer the new version, per-edit outcome and, for conflicts, the current text. The carry-over uses the existing
   first-party `carry-over.ts` edit algebra (Constitution IV: extend an in-repo asset).
 - **Deletion threshold** (FR-056) and quotas are checked in the API before dispatch, using the resolved sizes the

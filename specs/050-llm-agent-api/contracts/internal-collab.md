@@ -5,7 +5,7 @@ mTLS as the existing endpoints; called only by `apps/api` through new methods on
 behind new domain ports. Body caps as today (4 MiB). The API checks the git write lock (`writeProjectFiles`) before
 every write call, as for existing callers.
 
-Versions are `"<epoch>.<seq>"` from the revision journal (research D6).
+Versions are time-based numbers that only increase, stored with the Yjs state (research D6).
 
 ## `POST /internal/collab/read-versioned`
 
@@ -29,9 +29,7 @@ or `{ tooOld: true, version }`.
 Inside one `connection.transact`: resolve anchors at `baseVersion`, carry them over later revisions, compare
 `expected`, apply right to left (research D7). Response:
 `{ version, outcomes: [{ index, status: "applied" | "changed", current?, range? }], removedChars, documentChars }`.
-`baseVersion` too old → each edit is located by its `expected` text (once in the current text, or once in its
-section) and the response carries `rebased: "by-expected-text"`; an edit found zero or several times is a `changed`
-outcome with the current text. `dryRun` applies nothing (used for the deletion threshold). The
+`baseVersion` too old → `{ tooOld: true, version }`, nothing applied. `dryRun` applies nothing (used for the deletion threshold). The
 applied revision is journaled with the attribution, and the applied ranges are returned as relative position pairs
 for change markers (research D12).
 

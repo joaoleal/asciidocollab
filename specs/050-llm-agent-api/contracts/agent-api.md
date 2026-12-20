@@ -16,7 +16,7 @@ that document must state.
 - **Untrusted data**: every response carrying document or comment text sets `Agent-Content-Trust: untrusted` and wraps
   text in `{ "untrusted": true, "text": "…" }` objects in JSON bodies (FR-032, FR-092).
 - **People**: only `{ displayName, kind: "person" | "agent" }` (FR-033).
-- **Versions**: `ETag` on every file read (text `"<epoch>.<seq>"`, binary `"sha256:<hex>"`). `If-None-Match` → `304`.
+- **Versions**: `ETag` on every file read (text: a time-based version that only increases, binary `"sha256:<hex>"`). `If-None-Match` → `304`.
   Writes require `If-Match` or a `baseVersion` member → missing `428`, stale `412` with the current version.
 - **Retries**: `Idempotency-Key` required on every POST/PATCH/PUT/DELETE (research D8); missing → `400`.
 - **Limits**: `RateLimit-Policy`, `RateLimit` on every response; `429` + `Retry-After`; size limits checked before work

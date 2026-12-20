@@ -102,9 +102,10 @@ unanswered.
   binary files such as images, and replace existing ones. Uploads go through the same validation as people's uploads;
   replacing a binary destroys the old one, so it follows the project's delete-and-move choice (FR-098–FR-102).
 
-- Q: How long are a file's recent changes kept for carrying agent edits over? → A: In memory only, for a configurable
-  window (default 24 hours), lost on restart. Past it, an edit applies where its expected text occurs exactly once,
-  else it is a conflict; nothing tracks which versions agents still hold (FR-054).
+- Q: How are versions and a file's recent changes kept for carrying agent edits over? → A: Versions are time-based
+  numbers that only go up, so they are higher after a restart. Changes are kept in memory only, while the file is open
+  or an agent is using it. An edit based on a version older than the kept changes is refused with the current
+  version, and the agent re-reads (FR-030, FR-054).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -563,7 +564,8 @@ the task, and that every comment it reads carries its author and is marked untru
 
 - **FR-029**: Agents MUST be able to list granted projects (with the user's current role and effective permissions),
   the file tree, file content (whole or a line range), a file's section outline, and search results.
-- **FR-030**: Every file read MUST carry a version identifier that changes whenever the content changes.
+- **FR-030**: Every file read MUST carry a version identifier that changes whenever the content changes; versions
+  MUST be time-based and only increase, including across restarts.
 - **FR-031**: Agents MUST be able to ask whether a file changed since a version and get "not modified" without content.
 - **FR-032**: Document content returned to agents MUST be marked as untrusted data.
 - **FR-033**: Information about other people returned to agents MUST be limited to display names; email addresses and
@@ -668,10 +670,10 @@ the task, and that every comment it reads carries its author and is marked untru
   live document at the moment of applying; on mismatch, the answer MUST list each conflicting change and the current
   text. An agent MAY ask for the non-conflicting changes to be applied and the others reported.
 - **FR-054**: Edits made against an older version MUST be carried over the changes made since, as long as their
-  anchors are untouched. Each file's recent changes MUST be kept for this and for FR-062 for an instance-configurable
-  window (default 24 hours); they MAY be lost when the service restarts. An edit whose version is older than what is
-  kept MUST still be applied when its expected text occurs exactly once in the current text (within its section, when
-  anchored to one), and MUST otherwise be refused as a conflict with the current text.
+  anchors are untouched. A file's changes MUST be kept, in memory only, while the file is open or an agent is using it
+  (an edit session on it, or a request about it in the last 5 minutes); they are dropped after that and lost on
+  restart. An edit based on a version older than the kept changes MUST be refused with the current version, so the
+  agent re-reads.
 - **FR-055**: A request carrying a request key MUST have its effect at most once for 24 hours; the same key with a
   different body MUST be refused.
 - **FR-056**: A batch removing more than 20% of a document or more than 2,000 characters (instance-configurable) MUST
@@ -884,8 +886,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **Constitution amendment.** The security constitution names session-based authentication as the authentication
   standard; adding delegated agent credentials is an amendment, proposed with the plan.
 - **Roles** are the existing viewer, editor and owner; "editor" in this spec means editor or owner unless stated.
-- **Revision history** for rebasing and change reports is kept in memory for a configurable window (default 24
-  hours) and is not durable; past it, edits fall back to matching their expected text (FR-054).
+- **Revision history** for rebasing and change reports is kept in memory only, while a file is open or an agent is
+  using it (FR-054).
 - **Client approval**: instance administrators pre-approve agent clients; self-registration is an instance setting,
   off by default (FR-011).
 - **Review module** (comments, tasks, anchoring, rail, detached tray, project review list) is reused, not duplicated.
