@@ -23,6 +23,20 @@ Internet → Load Balancer (TLS) → Fastify API → Domain Use Cases → Infras
   duplicate a permission check that the domain already performs.
 - Session-based authentication with PostgreSQL-backed sessions (Prisma store).
 - In-memory or filesystem session stores are not permitted.
+- Sessions are the only browser authentication.
+- **Delegated agent credentials.** External agents authenticate only with OAuth 2.1
+  credentials a user granted in a signed-in browser session: authorization code with
+  PKCE (S256) or the device authorization grant; no implicit, password or long-lived
+  personal tokens. Access tokens are opaque, sender-constrained with DPoP, live at
+  most 10 minutes and are stored only as hashes. An agent renews its access token
+  with its refresh token, about once every 10 minutes and never per request; each
+  renewal replaces the refresh token, and presenting a replaced refresh token again
+  revokes the grant. Agent credentials are accepted only on the agent interface and
+  its MCP adapter, never on browser routes, and browser session cookies are refused
+  on the agent interface. An agent's effective permission is recomputed on every
+  request and before every write from the grant, the user's current project role,
+  the project agent policy and the instance setting; global administrator rights
+  never apply. Password change or reset and account deletion revoke every grant.
 
 ---
 
@@ -130,9 +144,15 @@ Internet → Load Balancer (TLS) → Fastify API → Domain Use Cases → Infras
 
 ---
 
-**Version**: 1.3.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-08-24
+**Version**: 1.4.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-12-20
 
 <!--
+AMENDMENT 1.3.0 → 1.4.0 (2026-12-20, MINOR): "Authentication & Authorization Standards" gains
+"Delegated agent credentials" (feature 050, LLM agent API). Session-based authentication named only
+browser sign-in; external agents need credentials of their own that can never exceed the granting
+user's current rights. Added beside sessions, which stay the only browser authentication. No principle
+removed.
+
 AMENDMENT 1.2.0 → 1.3.0 (2026-08-24, MINOR): "Git Sandbox Security" reconciled with the real git
 synchronization design (feature 048). The prior wording predated an actual sync feature (it derived from
 the dormant FR-011 scaffold) and mandated one short-lived container per operation with "no network

@@ -170,13 +170,13 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
   also means *Sync with latest* and a manual arrangement in every saved view the new elements reach, as the README's
   *Saved layouts* section describes.
 
-**Security constitution (v1.3.0)**
+**Security constitution (v1.3.0, amended here to 1.4.0)**
 
 - **RBAC in the domain**: PASS. `AgentAuthorizer` runs in use cases, and so does accept and approve authorization.
-- **Authentication standard**: AMENDMENT REQUIRED (SEC-013).
+- **Authentication standard**: AMENDED (SEC-013); security constitution 1.4.0, ratified 2026-12-20.
   - The constitution names session-based auth. Delegated agent credentials are added beside it; sessions stay the
     only browser authentication.
-  - Draft amendment (1.3.0 → 1.4.0), to ratify before any token is issued:
+  - Amendment (1.3.0 → 1.4.0), ratified 2026-12-20:
 
     > **Delegated agent credentials.** External agents authenticate only with OAuth 2.1 credentials a user granted in
     > a signed-in browser session: authorization code with PKCE (S256) or the device authorization grant; no implicit,
@@ -215,7 +215,7 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 - **Untrusted marking does not stop prompt injection.** The structural controls are the defence: live permission
   cap, review, threshold, quotas, and no agent-triggered requests.
 
-**Gate result**: PASS, with one constitution amendment to ratify (security 1.4.0) and the migration instruction noted.
+**Gate result**: PASS, with one constitution amendment (security 1.4.0, ratified) and the migration instruction noted.
 No NON-NEGOTIABLE principle is waived.
 
 ## Project Structure
@@ -380,7 +380,7 @@ where revision history lives is resolved in D6; the deferred latency targets are
 - The domain stays pure, with ports and fakes throughout.
 - Authorization runs in use cases.
 - Rendering stays client-side, and egress needs two-sided consent.
-- One reference-constitution amendment (security 1.4.0) is drafted above.
+- One reference-constitution amendment (security 1.4.0) was ratified on 2026-12-20.
 - The security constraints are all reflected:
   - SEC-007: `schema-agent.ts`.
   - SEC-008: research D8.
@@ -393,4 +393,3 @@ where revision history lives is resolved in D6; the deferred latency targets are
 ## Next
 
 - Run `/speckit-tasks` to generate the dependency-ordered `tasks.md`, grouped by the delivery phases above.
-- Ratify the security constitution amendment (1.4.0) before Phase 1's token issuance tasks.
