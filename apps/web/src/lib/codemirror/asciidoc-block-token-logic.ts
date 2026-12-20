@@ -23,7 +23,7 @@ import {
   scanInlineMark,
 } from './asciidoc-block-token-helpers';
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
-import { HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR } from './asciidoc-block-context-logic';
+import { HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFence } from './asciidoc-block-context-logic';
 
 /**
  * When the cursor sits on the opening `[` of a line, reports the diagram notation it declares — but
@@ -138,6 +138,29 @@ function acceptBlockToken(input: InputStream, stack: Stack, token: number): bool
 }
 
 /**
+ * Accept the fence line of a compound block (example, sidebar, quote, open) at the cursor: the closing
+ * fence of the innermost open block when the line repeats its opening fence exactly, else the opening
+ * fence of a new block, which nests when one is already open. Asciidoctor matches fences the same way,
+ * so `======` inside a `====` block opens a nested example block instead of closing the outer one.
+ *
+ * @param input - The token position, at the start of the fence line.
+ * @param stack - The parser stack, whose context names the innermost open fence.
+ * @param length - The number of fence characters on the line.
+ * @param open - The term id of the opening fence.
+ * @param close - The term id of the closing fence.
+ * @returns Whether a fence token was accepted.
+ */
+function acceptCompoundFence(input: InputStream, stack: Stack, length: number, open: number, close: number): boolean {
+  const fence = String.fromCodePoint(input.next).repeat(length);
+  consumeToEOL(input);
+  if (openFence(stack.context) === fence && stack.canShift(close)) {
+    input.acceptToken(close);
+    return true;
+  }
+  return acceptBlockToken(input, stack, open);
+}
+
+/**
  * Build the block-tokenizer read function bound to a term-id map. Term ids are destructured
  * once here; the returned closure (called per token position) reads only free locals.
  */
@@ -149,6 +172,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     commentBlockDelim, commentLineToken, blockMacroToken, descListToken,
     listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim,
     openDelim, tableDelim, csvTableDelim, dsvTableDelim,
+    exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim,
     stemAttrToken: stemAttributeToken,
     diagramDeclToken,
     admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken,
@@ -198,7 +222,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       while (input.peek(count) === EQUALS) count++;
       const afterEquals = input.peek(count);
 
-      if (afterEquals === SPACE || afterEquals === TAB) {
+      // Asciidoctor allows no section inside a delimited block: `== Inside` there is a paragraph.
+      if ((afterEquals === SPACE || afterEquals === TAB) && openFence(stack.context) === null) {
         const afterSpace = input.peek(count + 1);
         // The marker is separated from the title by a space OR a tab (Asciidoctor `[ \t]+`). A section
         // title must have actual title text: skip the run of spaces/tabs after the marker and require a
@@ -218,9 +243,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         // through to a paragraph), matching Asciidoctor: `=======  Not a Section` is plain text.
         if (hasTitle && count === 6) { consumeToEOL(input); return acceptBlockToken(input, stack, heading5Token); }
       }
-      if (count >= 4 && endsLine(input, count)) {
-        consumeToEOL(input); return acceptBlockToken(input, stack, exampleDelim);
-      }
+      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, exampleDelim, exampleEndDelim);
       return false;
     }
 
@@ -230,7 +253,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       while (input.peek(count) === DASH) count++;
       const afterDash = input.peek(count);
       if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, listingDelim); }
-      if (count === 2 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, openDelim); }
+      if (count === 2 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, openDelim, openEndDelim);
       if (count === 1 && afterDash === SPACE) {
         // Dash checklist `- [ ] ` — checked before the plain dash bullet (Asciidoctor allows
         // checkboxes on `-` as well as `*`); produces the existing ChecklistItem node.
@@ -254,7 +277,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       let count = 0;
       while (input.peek(count) === STAR) count++;
       const afterStar = input.peek(count);
-      if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, sidebarDelim); }
+      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, sidebarDelim, sidebarEndDelim);
       if (afterStar === SPACE && input.peek(count + 1) === LBRACK) {
         const boxChar = input.peek(count + 2);
         if ((boxChar === SPACE || boxChar === 120 || boxChar === 88 || boxChar === STAR) &&
@@ -275,7 +298,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (ch === UNDERSCORE) {
       let count = 0;
       while (input.peek(count) === UNDERSCORE) count++;
-      if (count >= 4 && endsLine(input, count)) { consumeToEOL(input); return acceptBlockToken(input, stack, quoteDelim); }
+      if (count >= 4 && endsLine(input, count)) return acceptCompoundFence(input, stack, count, quoteDelim, quoteEndDelim);
       return false;
     }
 

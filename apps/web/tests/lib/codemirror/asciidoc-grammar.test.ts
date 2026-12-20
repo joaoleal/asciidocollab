@@ -47,6 +47,16 @@ function collectNodes(tree: Tree, typeName: string): Array<{ from: number; to: n
   return results;
 }
 
+/** The names of the nodes inside the first `blockName` node, in document order. */
+function namesInside(tree: Tree, blockName: string): string[] {
+  const [block] = collectNodes(tree, blockName);
+  const names: string[] = [];
+  tree.iterate({ from: block.from, to: block.to, enter: (node) => {
+    if (node.from >= block.from && node.to <= block.to && node.name !== blockName) names.push(node.name);
+  } });
+  return names;
+}
+
 describe('AsciiDoc Lezer Grammar', () => {
   test('grammar compiles without error', () => {
     expect(parser).not.toBeNull();
@@ -247,6 +257,70 @@ describe('AsciiDoc Lezer Grammar', () => {
     test('recognises ==== delimited example block', () => {
       const tree = parseDocument('====\ncontent\n====\n');
       expect(hasNode(tree, 'ExampleBlock')).toBe(true);
+    });
+  });
+
+  // Example, sidebar, quote, open and admonition blocks hold ordinary blocks, as in Asciidoctor: their
+  // paragraphs and lists carry inline markup, a heading inside is a plain paragraph, and a fence closes
+  // only the block whose opening fence it repeats exactly.
+  describe('a compound block body', () => {
+    test.each([
+      ['ExampleBlock', '====\nThe *bold* and `code` here.\n====\n'],
+      ['SidebarBlock', '****\nThe *bold* and `code` here.\n****\n'],
+      ['QuoteBlock', '____\nThe *bold* and `code` here.\n____\n'],
+      ['OpenBlock', '--\nThe *bold* and `code` here.\n--\n'],
+      ['AdmonitionNoteBlock', '[NOTE]\n====\nThe *bold* and `code` here.\n====\n'],
+    ])('parses the inline markup of a paragraph in a %s', (blockName, text) => {
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(namesInside(tree, blockName)).toEqual(expect.arrayContaining(['Paragraph', 'Bold', 'Monospace']));
+    });
+
+    test('parses a list inside a sidebar', () => {
+      const tree = parseDocument('****\n* one\n* two\n****\n');
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(namesInside(tree, 'SidebarBlock').filter((name) => name === 'UnorderedListItem')).toHaveLength(2);
+    });
+
+    test('keeps a listing inside an example block verbatim', () => {
+      const tree = parseDocument('====\n----\n*not bold*\n----\n====\n');
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(namesInside(tree, 'ExampleBlock')).toContain('ListingBlock');
+      expect(hasNode(tree, 'Bold')).toBe(false);
+    });
+
+    test('reads a heading inside a block as a paragraph', () => {
+      const tree = parseDocument('====\n== Inside\n\nText.\n====\n');
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(hasNode(tree, 'Heading1')).toBe(false);
+      expect(namesInside(tree, 'ExampleBlock').filter((name) => name === 'Paragraph')).toHaveLength(2);
+    });
+
+    test('ends a paragraph at the closing fence', () => {
+      const text = '====\nA paragraph\nrunning into the fence\n====\n\nAfter.\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      const [block] = collectNodes(tree, 'ExampleBlock');
+      expect(block.to).toBeLessThanOrEqual(text.indexOf('After.'));
+      expect(collectNodes(tree, 'Paragraph').map((node) => text.slice(node.from, node.to).trim()))
+        .toEqual(['A paragraph\nrunning into the fence', 'After.']);
+    });
+
+    test('nests a block of another type', () => {
+      const tree = parseDocument('====\nOuter.\n\n****\nSide *bold*.\n****\n====\n');
+      expect(hasNode(tree, '⚠')).toBe(false);
+      expect(namesInside(tree, 'ExampleBlock')).toEqual(expect.arrayContaining(['SidebarBlock', 'Bold']));
+    });
+
+    test('nests a block of the same type under a fence of another length', () => {
+      const text = '====\nOuter.\n\n======\nInner.\n======\n\nStill outer.\n====\n\nAfter.\n';
+      const tree = parseDocument(text);
+      expect(hasNode(tree, '⚠')).toBe(false);
+      const blocks = collectNodes(tree, 'ExampleBlock');
+      expect(blocks).toHaveLength(2);
+      expect(blocks[0].to).toBe(text.indexOf('\nAfter.'));
+      expect(blocks[1].to).toBeLessThan(text.indexOf('Still outer.'));
+      expect(nodeAt(tree, 'ExampleBlock', text.indexOf('After.'))).toBe(false);
     });
   });
 
@@ -1521,10 +1595,14 @@ example block
     test('a quote-block fence directly under the title opens the block, not an author line', () => {
       // `____` satisfies Asciidoctor's author-NAME pattern (`_` is a word char); consuming it as a
       // byline would leave the quote block unclosed and swallow the rest of the document.
-      const tree = parseDocument('= Title\n____\nquoted\n____\n\nAfter.\n');
+      const text = '= Title\n____\nquoted\n____\n\nAfter.\n';
+      const tree = parseDocument(text);
       expect(hasNode(tree, 'AuthorLine')).toBe(false);
       expect(collectNodes(tree, 'QuoteBlock').length).toBe(1);
-      expect(collectNodes(tree, 'Paragraph').length).toBe(1);
+      // The quote's own text is a paragraph inside it; the one after it stands outside.
+      expect(collectNodes(tree, 'Paragraph').map((node) => text.slice(node.from, node.to).trim())).toEqual(['quoted', 'After.']);
+      expect(nodeAt(tree, 'QuoteBlock', text.indexOf('quoted'))).toBe(true);
+      expect(nodeAt(tree, 'QuoteBlock', text.indexOf('After.'))).toBe(false);
     });
 
     // ── Asciidoctor's header walk, which no grammar sequence could express ─────

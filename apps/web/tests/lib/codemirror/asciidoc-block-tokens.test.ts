@@ -8,7 +8,7 @@ import {
   isConstrainedOpenBoundary,
   scanInlineMark,
 } from '@/lib/codemirror/asciidoc-block-token-helpers';
-import { BODY, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR } from '@/lib/codemirror/asciidoc-block-context-logic';
+import { BODY, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, createBlockContextLogic } from '@/lib/codemirror/asciidoc-block-context-logic';
 
 /**
  * Wiring test for `asciidoc-block-tokens.ts`. The jest transform loads the generated
@@ -59,6 +59,7 @@ const TOKEN_NAMES = [
   'admonNoteAttrToken', 'admonTipAttrToken', 'admonWarningAttrToken', 'admonImportantAttrToken', 'admonCautionAttrToken',
   'listingDelim', 'literalDelim', 'exampleDelim', 'sidebarDelim', 'quoteDelim', 'passthroughDelim',
   'openDelim', 'tableDelim', 'csvTableDelim', 'dsvTableDelim',
+  'exampleEndDelim', 'sidebarEndDelim', 'quoteEndDelim', 'openEndDelim',
   'stemAttrToken', 'admonAttrToken',
   'conditionalToken', 'blockAttrToken', 'blockAnchorToken',
   'checkDoneMarker', 'checkTodoMarker', 'unorderedMarker', 'orderedMarker',
@@ -166,6 +167,40 @@ function runLogic(
 }
 
 describe('createBlockTokenLogic block detection', () => {
+  // ── Compound-block fences ────────────────────────────────────────────────────
+  describe('a compound-block fence', () => {
+    const tracker = createBlockContextLogic(TERMS) as unknown as {
+      shift: (context: number, term: number, stack: Stack, input: InputStream) => number;
+    };
+    /** The context with one block open under `fence`, opened by the `term` fence token. */
+    const openUnder = (term: string, fence: string): number => tracker.shift(BODY, TERMS[term], null as unknown as Stack, {
+      peek: (offset: number) => (offset < fence.length ? fence.codePointAt(offset) ?? -1 : 10),
+    } as unknown as InputStream);
+
+    test.each([
+      ['====', 'exampleDelim', 'exampleEndDelim'],
+      ['****', 'sidebarDelim', 'sidebarEndDelim'],
+      ['____', 'quoteDelim', 'quoteEndDelim'],
+      ['--', 'openDelim', 'openEndDelim'],
+    ])('%s closes the block it opened', (fence, open, close) => {
+      expect(runLogic(`${fence}\n`).token).toBe(open);
+      expect(runLogic(`${fence}\n`, { context: openUnder(open, fence) }).token).toBe(close);
+    });
+
+    test('a fence of another length opens a nested block of the same type', () => {
+      expect(runLogic('======\n', { context: openUnder('exampleDelim', '====') }).token).toBe('exampleDelim');
+    });
+
+    test('a fence of another type opens a nested block', () => {
+      expect(runLogic('****\n', { context: openUnder('exampleDelim', '====') }).token).toBe('sidebarDelim');
+    });
+
+    test('a heading inside a block is no heading', () => {
+      expect(runLogic('== Inside\n').token).toBe('heading1Token');
+      expect(runLogic('== Inside\n', { context: openUnder('exampleDelim', '====') }).token).toBeNull();
+    });
+  });
+
   // ── Hard line break ──────────────────────────────────────────────────────────
   test('hard break: space + `+` at end of line', () => {
     expect(runLogic('a +\n', { startPos: 2 }).token).toBe('hardBreakToken');

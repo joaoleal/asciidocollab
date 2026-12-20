@@ -2,7 +2,7 @@ import type { InputStream, Stack } from '@lezer/lr';
 import { blockContext } from '@/lib/codemirror/asciidoc-block-context';
 import {
   createBlockContextLogic,
-  HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, BODY,
+  HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, BODY, openFence,
 } from '@/lib/codemirror/asciidoc-block-context-logic';
 
 /**
@@ -16,6 +16,8 @@ const TERMS: Record<string, number> = {
   docTitleToken: 1, attrEntryToken: 2, commentLineToken: 3, blankLineToken: 4,
   authorLineToken: 5, revisionLineToken: 6,
   heading1Token: 7, paragraphLineToken: 8, listingDelim: 9, blockAttrToken: 10, blockTitleToken: 11,
+  exampleDelim: 12, exampleEndDelim: 13, sidebarDelim: 14, sidebarEndDelim: 15,
+  quoteDelim: 16, quoteEndDelim: 17, openDelim: 18, openEndDelim: 19,
 };
 
 const tracker = createBlockContextLogic(TERMS) as unknown as {
@@ -103,5 +105,40 @@ describe('createBlockContextLogic', () => {
     for (const context of [HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, BODY]) {
       expect(tracker.hash(context)).toBe(context);
     }
+  });
+});
+
+/** Shift one fence token whose line is `fence`, as lezer does: the input starts at the token. */
+function shiftFence(context: number, term: number, fence: string): number {
+  const input = { peek: (offset: number) => (offset < fence.length ? fence.codePointAt(offset) ?? -1 : 10) };
+  return tracker.shift(context, term, null as unknown as Stack, input as unknown as InputStream);
+}
+
+describe('the open compound-block fences', () => {
+  test('no block is open in the header states', () => {
+    for (const context of [HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, BODY]) expect(openFence(context)).toBeNull();
+  });
+
+  test('records each opening fence, innermost last, and drops it at its closing fence', () => {
+    const example = shiftFence(BODY, TERMS.exampleDelim, '====');
+    expect(openFence(example)).toBe('====');
+    const sidebar = shiftFence(example, TERMS.sidebarDelim, '****');
+    expect(openFence(sidebar)).toBe('****');
+    const nested = shiftFence(sidebar, TERMS.exampleDelim, '======');
+    expect(openFence(nested)).toBe('======');
+    expect(openFence(shiftFence(nested, TERMS.exampleEndDelim, '======'))).toBe('****');
+    expect(shiftFence(example, TERMS.exampleEndDelim, '====')).toBe(BODY);
+  });
+
+  test('keeps the open fences across ordinary blocks, and names the same stack with the same context', () => {
+    const open = shiftFence(BODY, TERMS.openDelim, '--');
+    expect(tracker.shift(open, TERMS.paragraphLineToken, null as unknown as Stack, null as unknown as InputStream)).toBe(open);
+    expect(shiftFence(BODY, TERMS.openDelim, '--')).toBe(open);
+    expect(tracker.hash(open)).toBe(open);
+  });
+
+  test('a fence opened in the header ends the header', () => {
+    expect(openFence(shiftFence(HEADER_AFTER_TITLE, TERMS.quoteDelim, '____'))).toBe('____');
+    expect(shiftFence(shiftFence(HEADER_AFTER_TITLE, TERMS.quoteDelim, '____'), TERMS.quoteEndDelim, '____')).toBe(BODY);
   });
 });

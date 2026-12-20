@@ -24,6 +24,7 @@
   blockMacroToken,
   descListToken,
   listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim, openDelim, tableDelim,
+  exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim,
   csvTableDelim, dsvTableDelim,
   stemAttrToken, admonAttrToken,
   diagramDeclToken,
@@ -143,16 +144,23 @@ DescriptionContinuation { continuationLineToken continuationText }
 // ── Delimited blocks ──────────────────────────────────────────────────────────
 ListingBlock     { ListingFence     blockBody ListingFence }
 LiteralBlock     { LiteralFence     blockBody LiteralFence }
-ExampleBlock     { ExampleFence     blockBody ExampleFence }
-SidebarBlock     { SidebarFence     blockBody SidebarFence }
-QuoteBlock       { QuoteFence       blockBody QuoteFence }
 PassthroughBlock { PassthroughFence blockBody PassthroughFence }
-OpenBlock        { OpenFence        blockBody OpenFence }
+
+// Compound blocks hold ordinary blocks, as in Asciidoctor: paragraphs, lists, tables and nested
+// delimited blocks, never a section heading. The tokenizer emits the CLOSING fence as its own token,
+// and only for a line that repeats the innermost open fence exactly (the parse context tracks the
+// open fences); any other fence line opens a nested block. One token for both would leave the parser
+// unable to tell a closing fence from the opening of a nested block of the same type.
+ExampleBlock     { ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+SidebarBlock     { SidebarFence<sidebarDelim> compoundBody SidebarFence<sidebarEndDelim> }
+QuoteBlock       { QuoteFence<quoteDelim>     compoundBody QuoteFence<quoteEndDelim> }
+OpenBlock        { OpenFence<openDelim>       compoundBody OpenFence<openEndDelim> }
+compoundBody     { block* }
 CommentBlock     { commentBlockDelim blockBody commentBlockDelim }
 
 StemBlock        { StemAnnotation   PassthroughFence blockBody PassthroughFence }
 // Legacy fallback: `admonAttrToken` is never emitted (per-severity tokens handle all [NOTE]/[TIP]/…).
-AdmonitionBlock  { AdmonAnnotation  ExampleFence     blockBody ExampleFence }
+AdmonitionBlock  { AdmonAnnotation  ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
 
 TableBlock       { TableFence tableBody TableFence }
 CsvTableBlock    { CsvTableFence blockBody CsvTableFence }
@@ -165,10 +173,11 @@ DsvTableBlock    { DsvTableFence blockBody DsvTableFence }
 // on each token range without requiring a heavier grammar refactor.
 
 // Block fence delimiters — shared across block types
-ExampleFence     { exampleDelim }
-SidebarFence     { sidebarDelim }
-QuoteFence       { quoteDelim }
-OpenFence        { openDelim }
+// The opening and closing fences of a compound block are one node type each, so both highlight alike.
+ExampleFence<delim> { delim }
+SidebarFence<delim> { delim }
+QuoteFence<delim>   { delim }
+OpenFence<delim>    { delim }
 ListingFence     { listingDelim }
 LiteralFence     { literalDelim }
 PassthroughFence { passthroughDelim }
@@ -198,11 +207,11 @@ OrderedMark   { orderedMarker }
 CheckDoneMark { checkDoneMarker }
 CheckTodoMark { checkTodoMarker }
 
-AdmonitionNoteBlock      { AdmonNoteAnnotation      ExampleFence blockBody ExampleFence }
-AdmonitionTipBlock       { AdmonTipAnnotation       ExampleFence blockBody ExampleFence }
-AdmonitionWarningBlock   { AdmonWarningAnnotation   ExampleFence blockBody ExampleFence }
-AdmonitionImportantBlock { AdmonImportantAnnotation ExampleFence blockBody ExampleFence }
-AdmonitionCautionBlock   { AdmonCautionAnnotation   ExampleFence blockBody ExampleFence }
+AdmonitionNoteBlock      { AdmonNoteAnnotation      ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionTipBlock       { AdmonTipAnnotation       ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionWarningBlock   { AdmonWarningAnnotation   ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionImportantBlock { AdmonImportantAnnotation ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionCautionBlock   { AdmonCautionAnnotation   ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
 
 CheckDoneItem  { CheckDoneMark inlineContent? nl Continuation* }
 CheckTodoItem  { CheckTodoMark inlineContent? nl Continuation* }

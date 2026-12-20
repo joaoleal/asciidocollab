@@ -705,6 +705,27 @@ describe('extractProseSegments', () => {
   });
 });
 
+describe('the prose of a compound block', () => {
+  test.each([
+    ['an example block', '====\nThe *bold* `make` teh cat.\n====\n'],
+    ['a sidebar', '****\nThe *bold* `make` teh cat.\n****\n'],
+    ['a quote block', '____\nThe *bold* `make` teh cat.\n____\n'],
+    ['an open block', '--\nThe *bold* `make` teh cat.\n--\n'],
+    ['an admonition block', '[NOTE]\n====\nThe *bold* `make` teh cat.\n====\n'],
+  ])('in %s reads without its markup', (_label, text) => {
+    expect(segmentTexts(text)).toEqual(['The bold Code teh cat.']);
+  });
+
+  test('in a list inside a sidebar is one fragment per item', () => {
+    const text = '****\n* administering servers;\n* patience.\n****\n';
+    const segments = extractProseSegments(parse(text), text);
+    expect(segments.map((segment) => [segment.text, segment.fragment === true])).toEqual([
+      ['administering servers;', true],
+      ['patience.', true],
+    ]);
+  });
+});
+
 describe('a built-in character attribute', () => {
   test('reads as its built-in value', () => {
     const text = 'We use {cpp} daily.\n';

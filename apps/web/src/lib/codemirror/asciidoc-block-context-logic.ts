@@ -1,4 +1,4 @@
-import { ContextTracker } from '@lezer/lr';
+import { ContextTracker, type InputStream } from '@lezer/lr';
 
 /**
  * Document-header position tracking for the block tokenizer — the parse context that decides where an
@@ -34,6 +34,48 @@ export const HEADER_AFTER_AUTHOR = 2;
 export const BODY = 3;
 
 /**
+ * The fence stacks of the compound blocks open at a position, interned so the context stays a number.
+ *
+ * Example, sidebar, quote and open blocks hold ordinary blocks, and Asciidoctor closes one only at a
+ * line that repeats its opening fence exactly: `======` inside a `====` block opens a nested example
+ * block, it does not close the outer one. The tokenizer therefore needs to know the innermost open
+ * fence. Contexts `0`–`3` are the header states with no block open; every other id names a stack of
+ * open fences (always past the header, since a fence ends it), innermost last.
+ */
+const fenceStacks: (readonly string[])[] = [[], [], [], []];
+const fenceStackIds = new Map<string, number>();
+
+/** The context id for a non-empty stack of open fences. */
+function internFences(fences: readonly string[]): number {
+  const key = fences.join('\n');
+  let id = fenceStackIds.get(key);
+  if (id === undefined) {
+    id = fenceStacks.length;
+    fenceStacks.push(fences);
+    fenceStackIds.set(key, id);
+  }
+  return id;
+}
+
+/**
+ * The fence of the innermost compound block open at a context.
+ *
+ * @param context - The parse context.
+ * @returns The fence line (`====`, `****`, `--`…), or `null` when no compound block is open.
+ */
+export function openFence(context: number): string | null {
+  return fenceStacks[context]?.at(-1) ?? null;
+}
+
+/** The fence line a fence token at the input's start spans: its run of one repeated character. */
+function readFence(input: InputStream): string {
+  const first = input.peek(0);
+  let length = 0;
+  while (input.peek(length) === first) length++;
+  return String.fromCodePoint(first).repeat(length);
+}
+
+/**
  * Build the block-context tracker bound to a term-id map, mirroring the tokenizer's own
  * `createBlockTokenLogic` split: the ids come from the generated parser, so the logic that reads them
  * stays free of the generated ESM and is shared verbatim with the grammar test harness.
@@ -45,53 +87,70 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
   const {
     docTitleToken, attrEntryToken, commentLineToken, blankLineToken, blockAttrToken, blockAnchorToken,
     authorLineToken, revisionLineToken,
+    exampleDelim, sidebarDelim, quoteDelim, openDelim,
+    exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim,
   } = T;
+  const opensBlock = new Set([exampleDelim, sidebarDelim, quoteDelim, openDelim]);
+  const closesBlock = new Set([exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim]);
+
+  /** The header state after a token, from the header state before it. */
+  function headerAfter(context: number, term: number): number {
+    // Attribute entries and comment lines are transparent wherever the header allows them, exactly
+    // as `process_attribute_entries` (which discards comment lines) is called at each step.
+    const isHeaderMetadata = term === attrEntryToken || term === commentLineToken;
+    switch (context) {
+      case HEADER_START: {
+        if (term === docTitleToken) return HEADER_AFTER_TITLE;
+        // A blank line before the title is not content, so the header is still ahead —
+        // `parse_document_header` opens with `reader.skip_blank_lines`. Both spellings of "blank"
+        // arrive as `blankLineToken`: the tokenizer claims a truly empty line for it while the
+        // context is HEADER_START precisely because the grammar's `nl` has no exported term id here.
+        //
+        // A block-attribute line (`[#custom-id]`, `[.lead]`, or the anchor `[[custom-id]]`) is likewise not content: Asciidoctor
+        // runs `parse_block_metadata_lines` BEFORE it looks for the doctitle and carries the
+        // attributes onto the document, so a byline still follows the title under one. A block TITLE
+        // is deliberately NOT in this set — `.Caption` above a doctitle makes Asciidoctor abandon
+        // header parsing outright (parser.rb, "block title is not allowed above document title"),
+        // which is exactly the BODY answer below.
+        //
+        // Anything else is body: a document whose first block is a paragraph or a section heading
+        // has no header.
+        const isPreTitleMetadata = isHeaderMetadata || term === blankLineToken || term === blockAttrToken ||
+          term === blockAnchorToken;
+        return isPreTitleMetadata ? HEADER_START : BODY;
+      }
+      case HEADER_AFTER_TITLE: {
+        if (term === authorLineToken) return HEADER_AFTER_AUTHOR;
+        // A blank line ENDS the header here (unlike above it): the title stands alone.
+        return isHeaderMetadata ? HEADER_AFTER_TITLE : BODY;
+      }
+      case HEADER_AFTER_AUTHOR: {
+        // The revision line is the last thing the header can offer, so it closes the byline window
+        // rather than opening another; the entries that may follow it are already ordinary entries.
+        if (term === revisionLineToken) return BODY;
+        return isHeaderMetadata ? HEADER_AFTER_AUTHOR : BODY;
+      }
+      default: {
+        return BODY;
+      }
+    }
+  }
 
   return new ContextTracker<number>({
     start: HEADER_START,
-    shift(context, term) {
-      // Attribute entries and comment lines are transparent wherever the header allows them, exactly
-      // as `process_attribute_entries` (which discards comment lines) is called at each step.
-      const isHeaderMetadata = term === attrEntryToken || term === commentLineToken;
-      switch (context) {
-        case HEADER_START: {
-          if (term === docTitleToken) return HEADER_AFTER_TITLE;
-          // A blank line before the title is not content, so the header is still ahead —
-          // `parse_document_header` opens with `reader.skip_blank_lines`. Both spellings of "blank"
-          // arrive as `blankLineToken`: the tokenizer claims a truly empty line for it while the
-          // context is HEADER_START precisely because the grammar's `nl` has no exported term id here.
-          //
-          // A block-attribute line (`[#custom-id]`, `[.lead]`, or the anchor `[[custom-id]]`) is likewise not content: Asciidoctor
-          // runs `parse_block_metadata_lines` BEFORE it looks for the doctitle and carries the
-          // attributes onto the document, so a byline still follows the title under one. A block TITLE
-          // is deliberately NOT in this set — `.Caption` above a doctitle makes Asciidoctor abandon
-          // header parsing outright (parser.rb, "block title is not allowed above document title"),
-          // which is exactly the BODY answer below.
-          //
-          // Anything else is body: a document whose first block is a paragraph or a section heading
-          // has no header.
-          const isPreTitleMetadata = isHeaderMetadata || term === blankLineToken || term === blockAttrToken ||
-            term === blockAnchorToken;
-          return isPreTitleMetadata ? HEADER_START : BODY;
-        }
-        case HEADER_AFTER_TITLE: {
-          if (term === authorLineToken) return HEADER_AFTER_AUTHOR;
-          // A blank line ENDS the header here (unlike above it): the title stands alone.
-          return isHeaderMetadata ? HEADER_AFTER_TITLE : BODY;
-        }
-        case HEADER_AFTER_AUTHOR: {
-          // The revision line is the last thing the header can offer, so it closes the byline window
-          // rather than opening another; the entries that may follow it are already ordinary entries.
-          if (term === revisionLineToken) return BODY;
-          return isHeaderMetadata ? HEADER_AFTER_AUTHOR : BODY;
-        }
-        default: {
-          return BODY;
-        }
+    shift(context, term, _stack, input) {
+      const header = headerAfter(Math.min(context, BODY), term);
+      const fences = fenceStacks[context] ?? [];
+      if (opensBlock.has(term)) return internFences([...fences, readFence(input)]);
+      if (closesBlock.has(term)) {
+        const outer = fences.slice(0, -1);
+        return outer.length === 0 ? BODY : internFences(outer);
       }
+      return fences.length === 0 ? header : context;
     },
-    // The context IS a small number, so it is its own hash. Kept strict (the default) so a cached tree
-    // node from a different header position is never reused during an incremental reparse.
+    // The context IS a small number (an interned fence stack past the header), so it is its own hash.
+    // Kept strict (the default) so a cached tree node from a different header position or block depth
+    // is never reused during an incremental reparse.
     hash: (context) => context,
   });
 }
