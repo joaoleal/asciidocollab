@@ -236,6 +236,20 @@ describe('ReviewAnchorHintExtension.onStoreDocument', () => {
     expect(reviewCommentRepo.saveLineHint).toHaveBeenCalledWith(drifted);
   });
 
+  it('re-measures the other hints when one anchor names no position at all', async () => {
+    const ydoc = makeDocument('first\nsecond\n');
+    const nowhere = new Uint8Array([9]);
+    const broken = rootItem('550e8400-e29b-41d4-a716-4466554400b1', packRelativePositionPair(nowhere, nowhere), 1);
+    const good = rootItem('550e8400-e29b-41d4-a716-4466554400b2', captureRelativePositions(ydoc, 6, 12), 1);
+    const reviewCommentRepo = makeReviewRepo([broken, good]);
+    const logger = makeLogger();
+    const extension = new ReviewAnchorHintExtension({ reviewCommentRepo, documentRepo: makeDocumentRepo(), logger });
+    await extension.onStoreDocument(storePayload(DOCUMENT_NAME, ydoc));
+    expect(reviewCommentRepo.saveLineHint.mock.calls.map(([item]) => item.id.value)).toEqual([good.id.value]);
+    expect(good.anchor?.lineHint).toBe(2);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it('writes nothing when no hint moved', async () => {
     const document = makeDocument('alpha\nbeta');
     const relativePos = captureRelativePositions(document, 0, 5);

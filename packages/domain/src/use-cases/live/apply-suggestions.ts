@@ -46,9 +46,12 @@ async function applyMatching(
   return gateway.exclusive(document, async () => {
     if (late()) return { success: false, error: new DeadlineExceededError() };
     // Loading a dormant document takes time, so the deadline is looked at again before anything changes.
-    const outcomes = await gateway.transact(document, attribution, (live) =>
-      late() ? null : items.map((item) => applyOne(live, item)),
-    );
+    const outcomes = await gateway.transact(document, attribution, (live) => {
+      if (late()) return null;
+      // A lookup that fails must fail before the first change: what a throw leaves behind stays in the document.
+      for (const { anchor } of items) live.resolve(anchor);
+      return items.map((item) => applyOne(live, item));
+    });
     if (outcomes === null) return { success: false, error: new DeadlineExceededError() };
     const version = await journal.current(document, clock.now());
     return { success: true, value: { version: version.value, outcomes } };

@@ -66,6 +66,24 @@ describe('ApplySuggestionsUseCase', () => {
     expect(result).toMatchObject({ success: true, value: { outcomes: [{ status: 'applied' }, { status: 'changed' }] } });
   });
 
+  it('looks up every anchor before it changes any text, so a lookup that fails leaves the document whole', async () => {
+    const { world, item, request, apply } = opened('one two');
+    const [first, second] = [await item('a', 'one', 'uno'), await item('b', 'two', 'dos')];
+    const { transact } = world.gateway;
+    world.gateway.transact = (document, attribution, work) =>
+      transact.call(world.gateway, document, attribution, (live) =>
+        work({
+          ...live,
+          resolve: (anchor) => {
+            if (anchor === second.anchor) throw new Error('no such position');
+            return live.resolve(anchor);
+          },
+        }),
+      );
+    await expect(apply.execute(request([first, second]))).rejects.toThrow('no such position');
+    expect(world.gateway.textOf(DOCUMENT)).toBe('one two');
+  });
+
   it('drops the work once its deadline has passed, also while the document was loading', async () => {
     const { world, item, request, apply } = opened('one');
     const items = [await item('a', 'one', 'uno')];

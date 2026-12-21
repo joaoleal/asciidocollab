@@ -5,6 +5,7 @@ import type { LiveDocumentKey } from '@asciidocollab/domain';
 import { packRelativePositionPair } from '@asciidocollab/shared';
 import { describeLiveDocumentGatewayContract } from '../../../packages/domain/tests/ports/live/live-document-gateway.contract';
 import { liveContractFixtures } from '../../../packages/domain/tests/ports/live/live-contract-fixtures';
+import { offsetOfPosition } from '../src/anchor-positions';
 import { LIVE_ATTRIBUTION_CONTEXT_KEY, YjsLiveDocumentGateway, roomNameOf } from '../src/yjs-live-document-gateway';
 
 /** A collab server whose saved states live in a map, with the gateway over it. */
@@ -136,6 +137,26 @@ describe('YjsLiveDocumentGateway', () => {
       await editor.disconnect();
       await world.server.destroy();
     }
+  });
+
+  it('resolves no position that names nothing at all, and never throws over one', async () => {
+    const world = gatewayWorld();
+    try {
+      world.seed(document, 'text');
+      // An unknown position kind decodes into one with neither a character, a part nor a name.
+      const nowhere = new Uint8Array([9]);
+      const inText = Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(new Y.Doc().getText('codemirror'), 0));
+      const crafted = [packRelativePositionPair(nowhere, nowhere), packRelativePositionPair(inText, nowhere), packRelativePositionPair(nowhere, inText)];
+      expect(await world.gateway.transact(document, null, (text) => crafted.map((anchor) => text.resolve(anchor)))).toEqual([null, null, null]);
+    } finally {
+      await world.server.destroy();
+    }
+  });
+
+  it('shows no cursor for a browser whose position names nothing at all', () => {
+    const live = new Y.Doc();
+    expect(offsetOfPosition(new Y.RelativePosition(null, null, null), live)).toBeNull();
+    expect(offsetOfPosition(Y.createRelativePositionFromJSON({ item: { client: 'who', clock: {} } }), live)).toBeNull();
   });
 
   it('passes on what the write throws', async () => {
