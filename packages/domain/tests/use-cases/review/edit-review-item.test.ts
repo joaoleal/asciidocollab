@@ -126,16 +126,17 @@ describe('an agent’s reply', () => {
   });
 });
 
-describe('a task an agent was asked to do', () => {
-  async function askedBy(requester: UserId) {
-    const world = await peopleWorld({ grant: { allowRequestsFromEditors: true } });
-    const task = await world.thread(800, 'task', EDITOR);
-    await world.addressees.askAssignee(task, GRANT, requester);
-    const edit = (body: string) =>
-      new EditReviewItemUseCase(world.reviews, world.members, world.audit, world.addressees).execute(EDITOR, AGENT_PROJECT, task.id, { body });
-    return { edit, asked: () => world.requests.listForComments([task.id]) };
-  }
+/** A task on the project's file that a member asked the agent to do; its author is an editor. */
+async function askedBy(requester: UserId) {
+  const world = await peopleWorld({ grant: { allowRequestsFromEditors: true } });
+  const task = await world.thread(800, 'task', EDITOR);
+  await world.addressees.askAssignee(task, GRANT, requester);
+  const edit = (body: string) =>
+    new EditReviewItemUseCase(world.reviews, world.members, world.audit, world.addressees).execute(EDITOR, AGENT_PROJECT, task.id, { body });
+  return { edit, asked: () => world.requests.listForComments([task.id]) };
+}
 
+describe('a task an agent was asked to do', () => {
   test('no longer counts as asked once somebody else than who asked changes its text', async () => {
     const { edit, asked } = await askedBy(USER);
     expect(await asked()).toMatchObject([{ delivered: true }]);

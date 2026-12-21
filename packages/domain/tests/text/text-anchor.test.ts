@@ -21,6 +21,8 @@ function apply(before: string, regions: ReturnType<typeof changedRegions>): stri
   return text;
 }
 
+const find = (text: string, passage: string, n: number) => new TextPlaces(text, noSections).resolve({ kind: 'occurrence', text: passage, n });
+
 describe('rangeOfLines', () => {
   it.each([
     [1, 1, 'one'],
@@ -58,7 +60,6 @@ describe('TextPlaces', () => {
   });
 
   it('counts occurrences that do not overlap, whatever the passage repeats', () => {
-    const find = (text: string, passage: string, n: number) => new TextPlaces(text, noSections).resolve({ kind: 'occurrence', text: passage, n });
     expect(find('aaaa', 'aa', 2)).toEqual({ from: 2, to: 4 });
     expect(find('aaaa', 'aa', 3)).toBeNull();
     expect(find('abcabdabcabcabd', 'abcabd', 2)).toEqual({ from: 9, to: 15 });
@@ -80,7 +81,7 @@ describe('TextPlaces', () => {
   });
 
   it('looks for an occurrence in time that grows with the text, not with the passage or the number asked for', () => {
-    const reads = jest.spyOn(String.prototype, 'charCodeAt');
+    const reads = jest.spyOn(String.prototype, 'codePointAt');
     try {
       const text = 'a'.repeat(20_000);
       const places = new TextPlaces(text, noSections);

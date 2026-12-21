@@ -35,6 +35,20 @@ async function storedSuggestions(world: ReviewWorld) {
   return world.reviews.findSuggestions(PROJECT, keys.map(({ id }) => id));
 }
 
+/** Three changes in two files that fit nowhere. */
+const misses = (world: { file: FileNodeId; notes: FileNodeId }) => [
+  change(world.file, { expected: 'x' }),
+  change(world.file, { anchor: { kind: 'lines', from: 7, to: 7 }, expected: 'y' }),
+  change(world.notes, { anchor: { kind: 'lines', from: 1, to: 1 }, expected: 'z' }),
+];
+
+/** Proposes them and tells what text comes back for each. */
+const currents = async (world: ReviewWorld & { file: FileNodeId; notes: FileNodeId }) => {
+  const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal(misses(world)));
+  if (result.success || !(result.error instanceof AnchorsChangedError)) throw new Error('expected the changed anchors');
+  return result.error.changes.map(({ current }) => current);
+};
+
 describe('CreateProposalUseCase', () => {
   it('stores the proposal with its suggestions, anchored where they belong and attributed to the agent’s user', async () => {
     const world = await chapterWorld();
@@ -93,17 +107,6 @@ describe('CreateProposalUseCase', () => {
   });
 
   describe('when a change no longer fits', () => {
-    const misses = (world: { file: FileNodeId; notes: FileNodeId }) => [
-      change(world.file, { expected: 'x' }),
-      change(world.file, { anchor: { kind: 'lines', from: 7, to: 7 }, expected: 'y' }),
-      change(world.notes, { anchor: { kind: 'lines', from: 1, to: 1 }, expected: 'z' }),
-    ];
-    const currents = async (world: ReviewWorld & { file: FileNodeId; notes: FileNodeId }) => {
-      const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal(misses(world)));
-      if (result.success || !(result.error instanceof AnchorsChangedError)) throw new Error('expected the changed anchors');
-      return result.error.changes.map(({ current }) => current);
-    };
-
     it('records the text it gives back as a read of each file', async () => {
       const world = await chapterWorld();
       expect(await currents(world)).toEqual(['The old text.', 'More of it.', 'Some notes.']);

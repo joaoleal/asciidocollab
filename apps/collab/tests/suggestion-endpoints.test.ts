@@ -175,6 +175,8 @@ describe('the suggestion endpoints', () => {
   });
 });
 
+const placesBody = (count: number) => JSON.stringify({ ...document, baseVersion: 1, places: Array.from({ length: count }, () => ({ from: 0, to: 3, expected: 'old' })) });
+
 describe('parsing suggestion requests', () => {
   const place = { from: 0, to: 3, expected: 'old' };
   const change = { anchor: { relPos: 'AAEC' }, expected: 'old', replacement: 'new' };
@@ -187,9 +189,8 @@ describe('parsing suggestion requests', () => {
   });
 
   it('refuses more places than one request may name', () => {
-    const body = (count: number) => JSON.stringify({ ...document, baseVersion: 1, places: Array.from({ length: count }, () => place) });
-    expect(parseAnchorPlacesBody(body(MAX_PLACES_TO_FOLLOW))?.places).toHaveLength(MAX_PLACES_TO_FOLLOW);
-    expect(parseAnchorPlacesBody(body(MAX_PLACES_TO_FOLLOW + 1))).toBeNull();
+    expect(parseAnchorPlacesBody(placesBody(MAX_PLACES_TO_FOLLOW))?.places).toHaveLength(MAX_PLACES_TO_FOLLOW);
+    expect(parseAnchorPlacesBody(placesBody(MAX_PLACES_TO_FOLLOW + 1))).toBeNull();
   });
 
   it.each([

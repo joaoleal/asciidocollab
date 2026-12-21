@@ -309,7 +309,8 @@ export async function discloseConflicts(
   conflicts: readonly ConflictText[],
 ): Promise<(string | null)[]> {
   if (!grant.scopes.includes('files:read')) return conflicts.map(() => null);
-  let left = (await dependencies.settings.defaults()).readMaxBytes;
+  const { readMaxBytes } = await dependencies.settings.defaults();
+  let left = readMaxBytes;
   const paths = new Set<string>();
   const texts = conflicts.map(({ path, current }) => {
     if (current === null) return null;

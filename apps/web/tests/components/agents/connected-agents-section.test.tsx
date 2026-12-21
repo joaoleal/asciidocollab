@@ -408,10 +408,12 @@ describe('taking access away from an agent', () => {
   });
 });
 
+/** Lists one agent that takes requests from other editors, or not. */
+const listed = (allowRequestsFromEditors: boolean, extra: object = {}) =>
+  async () => json({ data: [{ ...GRANT, allowRequestsFromEditors, ...extra }], total: 1, nextCursor: null });
+
 describe('who may ask an agent for work', () => {
   const PATH = '/auth/me/agents/g1/editor-requests';
-  const listed = (allowRequestsFromEditors: boolean, extra: object = {}) =>
-    async () => json({ data: [{ ...GRANT, allowRequestsFromEditors, ...extra }], total: 1, nextCursor: null });
 
   it('stops requests from other editors at once, and allows them again', async () => {
     let allowed = true;

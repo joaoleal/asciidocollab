@@ -10,9 +10,9 @@ function borders(passage: string): Int32Array {
   const table = new Int32Array(passage.length);
   let matched = 0;
   for (let at = 1; at < passage.length; at += 1) {
-    const code = passage.charCodeAt(at);
-    while (matched > 0 && passage.charCodeAt(matched) !== code) matched = table[matched - 1];
-    if (passage.charCodeAt(matched) === code) matched += 1;
+    const code = passage.codePointAt(at);
+    while (matched > 0 && passage.codePointAt(matched) !== code) matched = table[matched - 1];
+    if (passage.codePointAt(matched) === code) matched += 1;
     table[at] = matched;
   }
   return table;
@@ -29,9 +29,9 @@ function rangeOfOccurrence(text: string, passage: string, n: number): TextRange 
   let matched = 0;
   let found = 0;
   for (let at = 0; at < text.length; at += 1) {
-    const code = text.charCodeAt(at);
-    while (matched > 0 && passage.charCodeAt(matched) !== code) matched = table[matched - 1];
-    if (passage.charCodeAt(matched) === code) matched += 1;
+    const code = text.codePointAt(at);
+    while (matched > 0 && passage.codePointAt(matched) !== code) matched = table[matched - 1];
+    if (passage.codePointAt(matched) === code) matched += 1;
     if (matched < passage.length) continue;
     found += 1;
     if (found === n) return { from: at + 1 - passage.length, to: at + 1 };

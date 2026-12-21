@@ -85,7 +85,8 @@ describe('ReplaceSuggestionUseCase', () => {
     const change = correction(world.file, { expected: 'Something else.' });
     const result = await world.replace.execute(REQUEST, { projectId: PROJECT, suggestionId: outdated.id, change });
     expect(result).toMatchObject({ success: false, error: { changes: [{ index: 0, current }] } });
-    expect((await world.audit.findAll()).filter(({ action }) => action === AUDIT_AGENT_READ)).toHaveLength(reads);
+    const audits = await world.audit.findAll();
+    expect(audits.filter(({ action }) => action === AUDIT_AGENT_READ)).toHaveLength(reads);
   });
 
   it('stops before anchoring anything when the correction has more regions than a proposal may', async () => {

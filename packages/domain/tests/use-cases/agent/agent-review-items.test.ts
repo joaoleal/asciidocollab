@@ -58,6 +58,18 @@ function reply(world: ItemsWorld, input: Partial<ReplyAsAgentInput>) {
   });
 }
 
+/** A task somebody asked the agent to do, and whether the listing says it was asked. */
+const asked = async (requester: UserId, allowRequestsFromEditors = true) => {
+  const world = await itemsWorld({ grant: { allowRequestsFromEditors } });
+  const task = await item(world, 1, { kind: 'task' });
+  await world.addressees.askAssignee(task, GRANT, requester);
+  const asksYou = async () => {
+    const { items } = await list(world);
+    return items.map((listed) => listed.asksYou);
+  };
+  return { world, asksYou };
+};
+
 describe('ListAgentReviewItemsUseCase', () => {
   it('lists comments, tasks and suggestions with replies, where they are and who wrote them, as untrusted text', async () => {
     const world = await itemsWorld();
@@ -96,17 +108,6 @@ describe('ListAgentReviewItemsUseCase', () => {
   });
 
   describe('a request that reached the agent', () => {
-    const asked = async (requester: UserId, allowRequestsFromEditors = true) => {
-      const world = await itemsWorld({ grant: { allowRequestsFromEditors } });
-      const task = await item(world, 1, { kind: 'task' });
-      await world.addressees.askAssignee(task, GRANT, requester);
-      const asksYou = async () => {
-        const { items } = await list(world);
-        return items.map((listed) => listed.asksYou);
-      };
-      return { world, asksYou };
-    };
-
     it('counts as long as an editor who asked may still ask', async () => {
       const { world, asksYou } = await asked(EDITOR);
       expect(await asksYou()).toEqual([true]);
