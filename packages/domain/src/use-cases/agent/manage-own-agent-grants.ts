@@ -4,7 +4,7 @@ import type { AgentGrant } from '../../entities/agent/agent-grant';
 import { ProjectAgentPolicy } from '../../entities/agent/project-agent-policy';
 import { AgentGrantNotFoundError } from '../../errors/agent/agent-grant-not-found';
 import { AgentGrantsChangedError } from '../../errors/agent/agent-grants-changed';
-import { AgentStateTransitionError } from '../../errors/agent/agent-state-transition';
+import type { AgentStateTransitionError } from '../../errors/agent/agent-state-transition';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
@@ -15,6 +15,7 @@ import type { Logger } from '../../ports/observability/logger';
 import type { ProjectRepository } from '../../ports/project/project.repository';
 import type { Clock } from '../../ports/time/clock';
 import { announceAgentsChanged } from '../../services/announce-agents-changed';
+import { changeAgentGrant } from '../../services/change-agent-grant';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { RequestContext } from '../../types/request-context';
@@ -28,7 +29,7 @@ import { AGENT_PAGE_MAX } from './list-granted-projects';
 /** The stores a user's own agent grants are read and changed through. */
 export interface OwnAgentGrantsDependencies {
   /** The grants. */
-  readonly grants: Pick<AgentGrantRepository, 'findById' | 'listForUser' | 'save'>;
+  readonly grants: Pick<AgentGrantRepository, 'findById' | 'listForUser' | 'change'>;
   /** Agent names. */
   readonly clients: Pick<AgentClientRepository, 'findById'>;
   /** Project names. */
@@ -282,11 +283,10 @@ export class ChangeOwnAgentGrantUseCase {
   ): Promise<Result<AgentGrant, AgentGrantNotFoundError | AgentStateTransitionError>> {
     const found = await ownGrant(this.dependencies.grants, userId, grantId);
     if (!found.success) return found;
-    if (found.value.state !== 'PAUSED') {
-      return { success: false, error: new AgentStateTransitionError(`An agent grant that is ${found.value.state} cannot be ACTIVE`) };
-    }
-    const resumed = found.value.resume(this.dependencies.clock.now());
-    await this.dependencies.grants.save(resumed);
+    const now = this.dependencies.clock.now();
+    const changed = await changeAgentGrant(this.dependencies.grants, grantId, (stored) => stored.resume(now));
+    if (!changed.success) return changed;
+    const resumed = changed.value;
     announceAgentsChanged(this.dependencies.events, [resumed]);
     await recordAuditSuccess(
       this.dependencies.auditLogs,

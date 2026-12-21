@@ -47,8 +47,15 @@ export class InMemoryAuditLogRepository implements AuditLogRepository {
     if (filters.actionType) {
       items = items.filter((log) => log.action === filters.actionType);
     }
+    if (filters.agentGrantId) {
+      items = items.filter(
+        (log) =>
+          (log.resourceType === 'AgentGrant' && log.resourceId === filters.agentGrantId) ||
+          log.metadata.grantId === filters.agentGrantId,
+      );
+    }
 
-    items.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+    items.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime() || b.id.value.localeCompare(a.id.value));
 
     const total = items.length;
     const start = (pagination.page - 1) * pagination.limit;

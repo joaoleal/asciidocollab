@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { AgentClientId, AgentGrant, AgentGrantId, ProjectId, Timestamps, UserId } from '@asciidocollab/domain';
 import type { AgentGrantQuotas, AgentGrantRepository } from '@asciidocollab/domain';
 import type { AgentGrantProjectRemovedReason, AgentGrantRevokedReason } from '@asciidocollab/primitives';
+import { serializable } from '../serializable-transaction';
 import { fromScopeColumn, toScopeColumn } from './agent-scope-column';
 
 /** A grant row with its project rows in grant order. */
@@ -100,55 +101,27 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
    * @throws {Error} Only on a storage failure.
    */
   async save(grant: AgentGrant): Promise<void> {
-    const data = {
-      userId: grant.userId.value,
-      agentClientId: grant.agentClientId.value,
-      scopes: grant.scopes.map((scope) => toScopeColumn(scope)),
-      pathPatterns: grant.pathPatterns.map((pattern) => pattern.value),
-      allowRequestsFromEditors: grant.allowRequestsFromEditors,
-      expiresAt: grant.expiresAt,
-      lastUsedAt: grant.lastUsedAt,
-      state: grant.state,
-      pauseReason: grant.pauseReason,
-      revokedReason: grant.revokedReason,
-      quotas: { ...grant.quotas },
-      updatedAt: grant.updatedAt,
-    };
-    const createdAt = grant.createdAt;
-    await this.prisma.$transaction(async (tx) => {
-      // Revocation is final: nothing overwrites a revoked row, so a stale copy cannot revive it and
-      // a second revocation cannot replace the first reason.
-      const updated = await tx.agentGrant.updateMany({
-        where: { id: grant.id.value, state: { not: 'REVOKED' } },
-        data,
-      });
-      if (updated.count === 0) {
-        const exists = await tx.agentGrant.findUnique({ where: { id: grant.id.value }, select: { id: true } });
-        if (exists !== null) return;
-        await tx.agentGrant.create({ data: { id: grant.id.value, createdAt, ...data } });
-      }
-      for (const [index, row] of grant.projects.entries()) {
-        const rowData = { removedAt: row.removedAt, removedReason: row.removedReason };
-        // A removal is permanent: a copy loaded before it was stored must not clear it.
-        if (row.removedAt === null) {
-          await tx.agentGrantProject.createMany({
-            data: [{ grantId: grant.id.value, projectId: row.projectId.value, createdAt: new Date(createdAt.getTime() + index) }],
-            skipDuplicates: true,
-          });
-          continue;
-        }
-        await tx.agentGrantProject.upsert({
-          where: { grantId_projectId: { grantId: grant.id.value, projectId: row.projectId.value } },
-          // Rows keep the grant's order through their creation time: one millisecond apart.
-          create: {
-            grantId: grant.id.value,
-            projectId: row.projectId.value,
-            createdAt: new Date(createdAt.getTime() + index),
-            ...rowData,
-          },
-          update: rowData,
-        });
-      }
+    await this.prisma.$transaction((transaction) => this.store(transaction, grant, { lastUsedAt: grant.lastUsedAt }));
+  }
+
+  /**
+   * Reads, changes and stores the grant in one serializable transaction. Every other writer updates the
+   * grant's own row too, so the database refuses this transaction when one got there first, and it runs
+   * again on what that writer stored.
+   *
+   * @param id - The grant to change.
+   * @param apply - Computes the changed grant from the stored one.
+   * @returns The grant as now stored, or null.
+   * @throws {Error} What `apply` throws, or on a storage failure.
+   */
+  async change(id: AgentGrantId, apply: (stored: AgentGrant) => AgentGrant): Promise<AgentGrant | null> {
+    return serializable(this.prisma, async (transaction) => {
+      const row = await transaction.agentGrant.findUnique({ where: { id: id.value }, include: WITH_PROJECTS });
+      if (row === null) return null;
+      const stored = toDomain(row);
+      const changed = apply(stored);
+      if (changed !== stored) await this.store(transaction, changed, {});
+      return changed;
     });
   }
 
@@ -404,5 +377,56 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
       orderBy: { id: 'asc' },
     });
     return rows.map((row) => toDomain(row));
+  }
+
+  /** Writes a grant with its project rows; the last use is written only when given. */
+  private async store(transaction: Prisma.TransactionClient, grant: AgentGrant, use: { readonly lastUsedAt?: Date }): Promise<void> {
+    const data = {
+      userId: grant.userId.value,
+      agentClientId: grant.agentClientId.value,
+      scopes: grant.scopes.map((scope) => toScopeColumn(scope)),
+      pathPatterns: grant.pathPatterns.map((pattern) => pattern.value),
+      allowRequestsFromEditors: grant.allowRequestsFromEditors,
+      expiresAt: grant.expiresAt,
+      state: grant.state,
+      pauseReason: grant.pauseReason,
+      revokedReason: grant.revokedReason,
+      quotas: { ...grant.quotas },
+      updatedAt: grant.updatedAt,
+    };
+    const createdAt = grant.createdAt;
+    // Revocation is final: nothing overwrites a revoked row, so a stale copy cannot revive it and
+    // a second revocation cannot replace the first reason.
+    const updated = await transaction.agentGrant.updateMany({
+      where: { id: grant.id.value, state: { not: 'REVOKED' } },
+      data: { ...data, ...use },
+    });
+    if (updated.count === 0) {
+      const exists = await transaction.agentGrant.findUnique({ where: { id: grant.id.value }, select: { id: true } });
+      if (exists !== null) return;
+      await transaction.agentGrant.create({ data: { id: grant.id.value, createdAt, ...data, lastUsedAt: grant.lastUsedAt } });
+    }
+    for (const [index, row] of grant.projects.entries()) {
+      const rowData = { removedAt: row.removedAt, removedReason: row.removedReason };
+      // A removal is permanent: a copy loaded before it was stored must not clear it.
+      if (row.removedAt === null) {
+        await transaction.agentGrantProject.createMany({
+          data: [{ grantId: grant.id.value, projectId: row.projectId.value, createdAt: new Date(createdAt.getTime() + index) }],
+          skipDuplicates: true,
+        });
+        continue;
+      }
+      await transaction.agentGrantProject.upsert({
+        where: { grantId_projectId: { grantId: grant.id.value, projectId: row.projectId.value } },
+        // Rows keep the grant's order through their creation time: one millisecond apart.
+        create: {
+          grantId: grant.id.value,
+          projectId: row.projectId.value,
+          createdAt: new Date(createdAt.getTime() + index),
+          ...rowData,
+        },
+        update: rowData,
+      });
+    }
   }
 }

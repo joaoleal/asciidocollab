@@ -34,7 +34,7 @@ export interface ProjectAgentsDependencies {
   /** Memberships: who may see the list and who is an owner. */
   readonly members: Pick<ProjectMemberRepository, 'findByCompositeKey'>;
   /** Grants. */
-  readonly grants: Pick<AgentGrantRepository, 'findById' | 'listLiveForProject' | 'save'>;
+  readonly grants: Pick<AgentGrantRepository, 'findById' | 'listLiveForProject' | 'change'>;
   /** Agent names. */
   readonly clients: Pick<AgentClientRepository, 'findById'>;
   /** The names of the people who connected agents, and of the owner in a notice. */
@@ -214,8 +214,9 @@ export class DisconnectAgentFromProjectUseCase {
       return { success: false, error: new PermissionDeniedError('Permission denied', 'AgentGrant', grantId.value, 'not_owner') };
     }
     const reason = own ? 'USER_NARROWED' : 'OWNER_DISCONNECTED';
-    const changed = grant.removeProject(projectId, reason, clock.now());
-    await grants.save(changed);
+    const now = clock.now();
+    const changed = await grants.change(grantId, (stored) => stored.removeProject(projectId, reason, now));
+    if (changed === null) return { success: false, error: new AgentGrantNotFoundError() };
     this.dependencies.streams.close({ kind: 'grantInProject', grantId, projectId }, own ? 'grant_state' : 'role');
     this.dependencies.events.publish(projectId, { type: 'agents-changed' });
     await recordAuditSuccess(

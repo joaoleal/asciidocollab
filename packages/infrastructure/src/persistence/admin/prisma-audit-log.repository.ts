@@ -55,12 +55,19 @@ export class PrismaAuditLogRepository implements AuditLogRepository {
     if (filters.userId) where.userId = filters.userId;
     if (filters.actionType) where.action = filters.actionType;
 
+    if (filters.agentGrantId) {
+      where.OR = [
+        { resourceType: 'AgentGrant', resourceId: filters.agentGrantId },
+        { metadata: { path: ['grantId'], equals: filters.agentGrantId } },
+      ];
+    }
+
     const skip = paginationSkip(pagination.page, pagination.limit);
     const [total, records] = await this.prisma.$transaction([
       this.prisma.auditLog.count({ where }),
       this.prisma.auditLog.findMany({
         where,
-        orderBy: { timestamp: 'desc' },
+        orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
         skip,
         take: pagination.limit,
       }),

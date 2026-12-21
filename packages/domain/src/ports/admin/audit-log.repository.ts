@@ -12,6 +12,8 @@ export interface AuditLogFilters {
   userId?: string;
   /** Filter by action type string. */
   actionType?: string;
+  /** Only what one agent did or had done to it: entries recorded on this grant, or naming it as their origin. */
+  agentGrantId?: string;
 }
 
 /** Pagination options for paged queries. */

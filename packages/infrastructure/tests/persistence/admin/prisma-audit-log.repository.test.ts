@@ -163,6 +163,35 @@ describe('PrismaAuditLogRepository', () => {
       expect(result.items[0].action).toBe('USER_LOGIN');
     });
 
+    it('filters by agent: what is recorded on its grant and what names the grant as its origin', async () => {
+      const user = createTestUser();
+      await userRepo.save(user);
+      const grantId = '550e8400-e29b-41d4-a716-446655440901';
+      const another = '550e8400-e29b-41d4-a716-446655440902';
+      await repo.save(createTestAuditLog(user.id, { action: 'agent.read', resourceType: 'AgentGrant', resourceId: grantId }));
+      await repo.save(createTestAuditLog(user.id, { action: 'agent.proposed', metadata: { grantId } }));
+      await repo.save(createTestAuditLog(user.id, { action: 'agent.read', resourceType: 'AgentGrant', resourceId: another }));
+      await repo.save(createTestAuditLog(user.id, { action: 'agent.proposed', metadata: { grantId: another } }));
+      await repo.save(createTestAuditLog(user.id, { action: 'file.created', resourceId: grantId }));
+
+      const found = await repo.findWithFilters({ agentGrantId: grantId }, { page: 1, limit: 10 });
+      expect(found.total).toBe(2);
+      expect(found.items.map(({ action }) => action).toSorted()).toEqual(['agent.proposed', 'agent.read']);
+    });
+
+    it('pages entries of one instant without repeating or losing any', async () => {
+      const user = createTestUser();
+      await userRepo.save(user);
+      const timestamp = new Date('2027-01-01T00:00:00.000Z');
+      for (let index = 0; index < 6; index += 1) await repo.save(createTestAuditLog(user.id, { timestamp }));
+      const seen = new Set<string>();
+      for (const page of [1, 2, 3]) {
+        const { items } = await repo.findWithFilters({}, { page, limit: 2 });
+        for (const { id } of items) seen.add(id.value);
+      }
+      expect(seen.size).toBe(6);
+    });
+
     it('filters by date range', async () => {
       const user = createTestUser();
       await userRepo.save(user);

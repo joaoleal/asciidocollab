@@ -26,6 +26,19 @@ export interface AgentGrantRepository {
   save(grant: AgentGrant): Promise<void>;
 
   /**
+   * Changes a stored grant as one atomic step: the change is computed from the grant as it is stored
+   * now, so none of two changes made at once (a pause and a narrowing, say) undoes the other. `lastUsedAt`
+   * is left to `recordUse`.
+   *
+   * @param id - The grant.
+   * @param apply - Computes the changed grant from the stored one; it may run more than once, and what
+   *   it throws reaches the caller with nothing stored. Returning the same instance stores nothing.
+   * @returns The grant as now stored, or null when none has this id.
+   * @throws {Error} What `apply` throws, or on a storage failure.
+   */
+  change(id: AgentGrantId, apply: (stored: AgentGrant) => AgentGrant): Promise<AgentGrant | null>;
+
+  /**
    * Loads a grant with its project rows.
    *
    * @param id - The grant id a token carries.

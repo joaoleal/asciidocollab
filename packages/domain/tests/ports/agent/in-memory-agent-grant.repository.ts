@@ -24,6 +24,14 @@ export class InMemoryAgentGrantRepository implements AgentGrantRepository {
     this.storage.set(grant.id.value, kept);
   }
 
+  async change(id: AgentGrantId, apply: (stored: AgentGrant) => AgentGrant): Promise<AgentGrant | null> {
+    const stored = this.storage.get(id.value);
+    if (stored === undefined) return null;
+    const changed = apply(stored);
+    this.storage.set(id.value, changed);
+    return changed;
+  }
+
   async listForClient(agentClientId: AgentClientId): Promise<AgentGrant[]> {
     return [...this.storage.values()].filter((grant) => grant.agentClientId.equals(agentClientId) && grant.state !== 'REVOKED');
   }

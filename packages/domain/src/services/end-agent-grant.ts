@@ -13,6 +13,7 @@ import type { Logger } from '../ports/observability/logger';
 import type { Clock } from '../ports/time/clock';
 import type { Result } from '../types/result';
 import type { RequestContext } from '../types/request-context';
+import { changeAgentGrant } from './change-agent-grant';
 import { announceAgentsChanged } from './announce-agents-changed';
 import { recordAuditSuccess } from '../use-cases/audit-recording';
 import type { AgentQuotaKind, AgentRevokedCause, NotificationContent, NotifyUsersUseCase } from '../use-cases/notifications/notify-users';
@@ -227,13 +228,10 @@ export class EndAgentGrant {
     reason: AgentGrantPauseReason,
     options: EndAgentGrantOptions,
   ): Promise<Result<AgentGrant, AgentGrantNotFoundError | AgentStateTransitionError>> {
-    const grant = await this.deps.grants.findById(grantId);
-    if (grant === null) return { success: false, error: new AgentGrantNotFoundError() };
-    if (grant.state !== 'ACTIVE') {
-      return { success: false, error: new AgentStateTransitionError(`An agent grant that is ${grant.state} cannot be PAUSED`) };
-    }
-    const paused = grant.pause(reason, this.deps.clock.now());
-    await this.deps.grants.save(paused);
+    const now = this.deps.clock.now();
+    const changed = await changeAgentGrant(this.deps.grants, grantId, (stored) => stored.pause(reason, now));
+    if (!changed.success) return changed;
+    const paused = changed.value;
     this.deps.streams.close({ kind: 'grant', grantId }, reason === 'QUOTA' ? 'quota' : 'grant_state');
     announceAgentsChanged(this.deps.events, [paused]);
     if (reason === 'QUOTA') {

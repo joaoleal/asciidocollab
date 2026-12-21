@@ -64,6 +64,16 @@ export interface AgentGrantContractDriver {
    */
   change(id: string, change: 'pause' | 'narrow' | 'use', at: Date): Promise<void>;
   /**
+   * Calls `change` once per name, all at the same time.
+   *
+   * @param id - The grant id.
+   * @param changes - `pause` (reason USER), `narrow` (keep only the first live project), `scopes` (keep only
+   *   `files:read`), `none` (the stored grant itself) or `throw` (a refusal).
+   * @param at - When.
+   * @returns For each, `changed`, `missing` or `refused`.
+   */
+  changeAtomically(id: string, changes: ReadonlyArray<'pause' | 'narrow' | 'scopes' | 'none' | 'throw'>, at: Date): Promise<string[]>;
+  /**
    * Loads the grant, then calls `revokeAllForUser` for its user (reason `PASSWORD_CHANGED`), then saves
    * the copy loaded before the revocation with the named change applied: a request racing a revocation.
    *
@@ -264,6 +274,28 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
         { project: 'first', removedReason: null },
         { project: 'second', removedReason: 'USER_NARROWED' },
       ]);
+    });
+
+    it('keeps every one of several changes made at the same time, a recorded use and a removed project included', async () => {
+      for (let round = 0; round < 5; round += 1) {
+        const id = await issue('alice', ['first', 'second', 'third']);
+        const [answers] = await Promise.all([
+          driver.changeAtomically(id, ['pause', 'scopes', 'narrow'], at(1000)),
+          driver.recordUse(id, at(5 * 60_000)),
+          driver.markProjectRemoved('alice', 'third', at(1000)),
+        ]);
+        expect(answers).toEqual(['changed', 'changed', 'changed']);
+        const grant = await driver.find(id);
+        expect(grant).toMatchObject({ state: 'PAUSED', scopes: ['files:read'], lastUsedAt: at(5 * 60_000) });
+        expect(grant?.projects.map(({ removedReason }) => removedReason !== null)).toEqual([false, true, true]);
+      }
+    });
+
+    it('stores nothing for a refused change, an unchanged grant or one that does not exist', async () => {
+      const id = await issue('alice', ['first']);
+      expect(await driver.changeAtomically(id, ['throw', 'none'], at(1000))).toEqual(['refused', 'changed']);
+      expect(await driver.find(id)).toMatchObject({ state: 'ACTIVE', scopes: ['files:read', 'review:write'] });
+      expect(await driver.changeAtomically('550e8400-e29b-41d4-a716-446655449999', ['pause'], at(1000))).toEqual(['missing']);
     });
 
     it.each(['use', 'pause'] as const)('never brings a revoked grant back when a stale copy is saved (%s)', async (change) => {

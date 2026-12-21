@@ -60,8 +60,10 @@ export type ProjectEvent =
       readonly type: 'agent-policy-changed';
     }
   | {
-      /** An agent started or stopped working in the project, or used another file. */
+      /** An agent started or stopped working in the project, used another file, or lost access. */
       readonly type: 'agents-changed';
+      /** The grant whose access its user narrowed: its open streams check what they may still carry. */
+      readonly narrowedGrantId?: string;
     }
   | {
       /** Someone left the project or was removed from it; whoever listens there checks it still may. */

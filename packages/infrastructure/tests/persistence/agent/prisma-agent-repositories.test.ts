@@ -282,6 +282,24 @@ describe('Prisma agent repositories', () => {
         if (change === 'use') await repository.save(stored.recordUse(at));
         if (change === 'narrow') await repository.save(stored.narrow({ projectIds: stored.liveProjectIds().slice(0, 1) }, at));
       },
+      changeAtomically: (id, changes, at) =>
+        Promise.all(
+          changes.map(async (change) => {
+            try {
+              const changed = await repository.change(AgentGrantId.create(id), (stored) => {
+                if (change === 'pause') return stored.pause('USER', at);
+                if (change === 'scopes') return stored.narrow({ scopes: ['files:read'] }, at);
+                if (change === 'narrow') return stored.narrow({ projectIds: stored.liveProjectIds().slice(0, 1) }, at);
+                if (change === 'throw') throw new Error('refused');
+                return stored;
+              });
+              return changed === null ? 'missing' : 'changed';
+            } catch (error) {
+              if (error instanceof Error && error.message === 'refused') return 'refused';
+              throw error;
+            }
+          }),
+        ),
       async saveStaleAfterRevocation(id, user, change, at) {
         const stale = await load(id);
         await repository.revokeAllForUser(USERS[user], 'PASSWORD_CHANGED', at);
