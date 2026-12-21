@@ -1462,9 +1462,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       input.acceptTokenTo(listContinuationToken, lineStart + nextLineOffset(input, lineStart - input.pos));
       return;
     }
-    // One after a block the list item's `+` attached joins the next block to the same item.
+    // One the list item no longer holds (after a blank line, or after a block its `+` attached) joins
+    // the next block to the same item.
     if (firstChar === PLUS && isPlusLine(input, lineStart - input.pos) && stack.canShift(attachedContinuationToken) &&
-        followsAttachedBlock(input, lineStart - input.pos)) {
+        continuesListItem(input, lineStart - input.pos, 0)) {
       input.acceptTokenTo(attachedContinuationToken, lineStart + nextLineOffset(input, lineStart - input.pos));
       return;
     }

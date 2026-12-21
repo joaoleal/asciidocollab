@@ -1250,6 +1250,13 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(hasNode(tree, '⚠')).toBe(false);
   });
 
+  test('a `+` after a blank line under a list item still attaches the next block, as Asciidoctor reads it', () => {
+    const source = '* item\n\n+\n----\nx\n----\n+\nText\n';
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'AttachedContinuation')).toEqual([{ from: 8, to: 10 }, { from: 22, to: 24 }]);
+    expect(collectNodes(tree, 'Paragraph')).toEqual([{ from: 24, to: source.length }]);
+  });
+
   test.each([
     '----\ncode\n----\n+\nAttached.\n',
     'Para\n\n+\nAttached.\n',
