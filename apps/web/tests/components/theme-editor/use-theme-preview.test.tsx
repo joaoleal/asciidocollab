@@ -252,6 +252,18 @@ describe('useThemePreview — project fonts', () => {
     expect(ensureAssets).toHaveBeenCalledWith([BRAND_FONT]);
   });
 
+  it('applies a theme whose path is rooted at the project, as the file tree gives it', () => {
+    // The engine mounts themes under the project folder and falls back to its own theme, silently,
+    // when the named one is not there. The leading slash used to put every theme out of its reach.
+    const { cache, ensureAssets } = cacheWith([BRAND_FONT]);
+    renderHook(() => useThemePreview(THEME_TEXT, true, [], undefined, `/${THEME_PATH}`, cache));
+    expect(ensureAssets).toHaveBeenCalledWith([BRAND_FONT]);
+    const [snapshot] = snapshots();
+    expect(snapshot?.themePath).toBe(THEME_PATH);
+    expect(snapshot?.files[THEME_PATH]).toBe(THEME_TEXT);
+    expect(snapshot?.fontPaths).toEqual([BRAND_FONT]);
+  });
+
   it('mounts a fetched font as a binary asset the engine can embed', () => {
     const { cache } = cacheWith([BRAND_FONT]);
     renderHook(() => useThemePreview(THEME_TEXT, true, [], undefined, THEME_PATH, cache));

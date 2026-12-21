@@ -332,8 +332,8 @@ export function unavailableCalloutGlyphs(themeText: string): RenderDiagnostic[] 
  * @param enabledExtensions - Converter extensions to load, already with any held-out one removed by
  *   the comparison control. Defaults to none, which is what a theme opened outside a project gets.
  * @param extensions - The catalogue and Ruby source backing those ids.
- * @param themePath - The theme's project-relative path, which its font references resolve against.
- *   Defaults to a root-mounted stand-in for a theme opened outside a project.
+ * @param themePathInTree - The theme's path in the project, with or without the leading slash the
+ *   file tree gives it. Its font references resolve against it. Defaults to a root-mounted stand-in for a theme opened outside a project.
  * @param assets - The project's asset cache, so fonts the theme names are fetched and embedded.
  *   Omitted outside a project, where the preview falls back to built-in faces.
  * @returns The preview state, including the last good render when the current text does not parse.
@@ -343,9 +343,12 @@ export function useThemePreview(
   isEnabled: boolean,
   enabledExtensions: readonly string[] = NO_EXTENSIONS,
   extensions?: PdfExtensionBundle,
-  themePath: string = THEME_PREVIEW_THEME_PATH,
+  themePathInTree: string = THEME_PREVIEW_THEME_PATH,
   assets?: ProjectAssetCache,
 ): UseThemePreviewResult {
+  // The file tree roots its paths at the project (`/themes/house.yml`). A render snapshot names files
+  // without that slash, and the engine silently uses its own theme when it cannot find the named one.
+  const themePath = themePathInTree.replace(/^\/+/, '');
   const problem = themeParseProblem(themeText);
 
   // The last text that parsed. A ref rather than state: updating it must not itself cause a render,

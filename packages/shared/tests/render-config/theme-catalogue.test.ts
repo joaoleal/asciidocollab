@@ -221,6 +221,11 @@ describe('isPlausibleThemeKey', () => {
     expect(isPlausibleThemeKey('extends')).toBe(true);
   });
 
+  it('accepts `font.catalog.merge`, which adds to the inherited fonts instead of replacing them', () => {
+    expect(isPlausibleThemeKey('font.catalog.merge')).toBe(true);
+    expect(isPlausibleThemeKey('font.fallbacks.merge')).toBe(false);
+  });
+
   it('accepts a key an enabled extension declares, however unlike a theme property it looks', () => {
     // `gutter` ends in no word the vocabulary knows, so this passes only via the contributed set —
     // which is the point: the extension declaring the key is what reads it.
