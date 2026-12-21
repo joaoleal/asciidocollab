@@ -88,6 +88,8 @@ export const Toolbar = React.forwardRef<HTMLDivElement, ToolbarProperties>(
       if (element === null || !(event.target instanceof Node) || !element.contains(event.target)) return;
       // A field that takes text keeps these keys for its caret; Tab still leaves it, so nothing traps focus.
       if (event.target instanceof Element && event.target.matches(TEXT_ENTRY)) return;
+      // With a modifier the key is a shortcut of the browser or the system (Alt+Left goes back).
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
       const items = itemsOf(element);
       if (items.length === 0) return;
       const at = items.findIndex((item) => item.contains(event.target instanceof Node ? event.target : null));
