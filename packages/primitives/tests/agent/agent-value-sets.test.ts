@@ -182,7 +182,7 @@ describe('agent closed value sets', () => {
       'MENTIONED',
       'AGENT_FALLBACK_NO_GIT',
     ]);
-    expect([...AGENT_REQUEST_NOT_DELIVERED_REASONS]).toEqual(['NOT_ALLOWED', 'FROM_AGENT', 'GRANT_INACTIVE']);
+    expect([...AGENT_REQUEST_NOT_DELIVERED_REASONS]).toEqual(['NOT_ALLOWED', 'FROM_AGENT', 'GRANT_INACTIVE', 'TEXT_CHANGED']);
   });
 
   it('publishes exactly the refusal reasons an agent may be told, never the internal out-of-grant one', () => {

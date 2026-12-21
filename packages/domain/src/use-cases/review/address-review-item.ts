@@ -3,6 +3,7 @@ import type { ReviewComment } from '../../entities/review-comment';
 import { ReviewMention } from '../../entities/review-mention';
 import { ValidationError } from '../../errors/common/validation-error';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
+import type { AgentRequestRepository } from '../../ports/agent/agent-request.repository';
 import type { Logger } from '../../ports/observability/logger';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { ProjectRepository } from '../../ports/project/project.repository';
@@ -50,6 +51,8 @@ export interface AddressReviewItemDependencies {
   readonly projects: Pick<ProjectRepository, 'findById'>;
   /** Where mentions are kept. */
   readonly mentions: Pick<ReviewMentionRepository, 'saveMany'>;
+  /** What agents were asked before. */
+  readonly requests: Pick<AgentRequestRepository, 'withdrawAskedByOthers'>;
   /** Decides whether each named agent is told. */
   readonly decideAgentRequest: Pick<DecideAgentRequest, 'execute'>;
   /** Tells named members. */
@@ -155,6 +158,18 @@ export class AddressReviewItem {
   async askAssignee(task: ReviewComment, grantId: AgentGrantId, assignedBy: UserId, context?: RequestContext): Promise<void> {
     const author = await this.requester({ userId: assignedBy, agentName: null });
     await this.dependencies.decideAgentRequest.execute({ grantId, comment: task, author, context });
+  }
+
+  /**
+   * Ends what others asked an agent for in a comment or task, right before its text changes: they asked for
+   * something else than what it will say. What the editor asked for stands.
+   *
+   * @param item - The comment, task or reply about to be rewritten.
+   * @param editorId - Who rewrites it.
+   * @throws {Error} Only on a storage failure.
+   */
+  async beforeRewording(item: ReviewComment, editorId: UserId): Promise<void> {
+    await this.dependencies.requests.withdrawAskedByOthers(item.id, editorId);
   }
 
   /** Names the author: the agent when one wrote, the person otherwise. */

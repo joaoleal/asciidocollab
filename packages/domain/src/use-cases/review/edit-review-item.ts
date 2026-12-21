@@ -16,6 +16,7 @@ import { ReviewItemNotFoundError } from '../../errors/review/review-item-not-fou
 import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
 import { AUDIT_REVIEW_EDITED } from '../../audit-actions';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
+import type { AddressReviewItem } from './address-review-item';
 import { requireProjectEditor, REVIEW_RESOURCE_TYPE } from './review-authorization';
 
 /** Command to edit a review item's body. */
@@ -36,7 +37,8 @@ export interface EditReviewItemResult {
  * author — an editor may resolve, assign, or delete another person's item, but
  * rewriting the words attributed to someone else is disallowed (audited as
  * `not_author`). Validates a non-empty body within {@link REVIEW_BODY_MAX_LEN},
- * persists the change, and records a success audit entry.
+ * persists the change, and records a success audit entry. An agent that somebody else asked to act on the
+ * item no longer counts as asked, since the words are not the ones that member asked for.
  */
 export class EditReviewItemUseCase {
   /** Injects the repositories (and optional logger) this use case depends on. */
@@ -44,6 +46,7 @@ export class EditReviewItemUseCase {
     private readonly reviewCommentRepo: ReviewCommentRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly addressees: Pick<AddressReviewItem, 'beforeRewording'>,
     private readonly logger?: Logger,
   ) {}
 
@@ -99,6 +102,7 @@ export class EditReviewItemUseCase {
       return { success: false, error: new ValidationError(`review body exceeds ${REVIEW_BODY_MAX_LEN} characters`) };
     }
 
+    if (body !== item.body) await this.addressees.beforeRewording(item, actorId);
     item.editBody(body);
     await this.reviewCommentRepo.update(item);
     await recordAuditSuccess(

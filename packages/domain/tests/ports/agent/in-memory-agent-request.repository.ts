@@ -1,4 +1,4 @@
-import type { AgentGrantId, AgentRequest, AgentRequestRepository, ReviewCommentId } from '../../../src';
+import type { AgentGrantId, AgentRequest, AgentRequestRepository, ReviewCommentId, UserId } from '../../../src';
 import type { InMemoryReviewCommentRepository } from '../review/in-memory-review-comment.repository';
 
 /** In-memory `AgentRequestRepository` over the comments the requests were made in, with which they go. */
@@ -21,6 +21,13 @@ export class InMemoryAgentRequestRepository implements AgentRequestRepository {
       (request) => request.delivered && request.grantId.value === grantId.value && this.comments.threadOf(request.commentId)?.value === threadId.value,
     );
     return inThread.at(-1) ?? null;
+  }
+
+  async withdrawAskedByOthers(commentId: ReviewCommentId, editorId: UserId): Promise<void> {
+    for (const request of this.present()) {
+      const byOther = request.delivered && request.commentId.equals(commentId) && !request.requestedById.equals(editorId);
+      if (byOther) this.storage.set(request.id.value, request.afterTextChanged());
+    }
   }
 
   private present(): AgentRequest[] {

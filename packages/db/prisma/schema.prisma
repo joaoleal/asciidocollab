@@ -259,6 +259,7 @@ enum AgentRequestNotDeliveredReason {
   NOT_ALLOWED
   FROM_AGENT
   GRANT_INACTIVE
+  TEXT_CHANGED
 }
 
 model User {

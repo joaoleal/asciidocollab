@@ -14,12 +14,11 @@ import type { ProjectMemberRepository } from '../../ports/project/project-member
 import type { Clock } from '../../ports/time/clock';
 import type { AgentAuthorizer } from '../../services/agent-authorizer';
 import type { RequestContext } from '../../types/request-context';
-import { roleMeets } from '../../value-objects/agent/scope';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import { AgentRequestId } from '../../value-objects/ids/agent-request-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { agentPath } from '../agent/agent-read-support';
-import { reviewItemFile } from '../agent/agent-review-support';
+import { mayAskAgent, reviewItemFile } from '../agent/agent-review-support';
 import { recordAuditSuccess } from '../audit-recording';
 
 /** Who wrote the comment that addresses an agent. */
@@ -134,11 +133,7 @@ export class DecideAgentRequest {
     if (author.kind === 'agent') return 'FROM_AGENT';
     const grant = await grants.findById(grantId);
     if (grant === null) return 'GRANT_INACTIVE';
-    if (!grant.userId.equals(author.userId)) {
-      const member = await members.findByCompositeKey(comment.projectId, author.userId);
-      const mayEdit = member !== null && roleMeets(member.role.value, 'editor');
-      if (!mayEdit || !grant.allowRequestsFromEditors) return 'NOT_ALLOWED';
-    }
+    if (!(await mayAskAgent(members, grant, comment.projectId, author.userId))) return 'NOT_ALLOWED';
     const file = await reviewItemFile(this.dependencies, comment.projectId, comment);
     const reachable = file !== null && (await authorizer.canReadReview(grantId, comment.projectId, [agentPath(file)]));
     return reachable ? null : 'GRANT_INACTIVE';

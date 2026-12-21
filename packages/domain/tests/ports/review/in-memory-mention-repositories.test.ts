@@ -12,6 +12,6 @@ describeMentionRepositoriesContract(async () => {
   return mentionDriver(
     domain,
     { reviews, mentions: new InMemoryReviewMentionRepository(reviews), requests: new InMemoryAgentRequestRepository(reviews) },
-    { project: uuid(1), document: uuid(2), grants: { agent: uuid(5), 'other-agent': uuid(6) }, userId: uuid(7) },
+    { project: uuid(1), document: uuid(2), grants: { agent: uuid(5), 'other-agent': uuid(6) }, userId: uuid(7), otherUserId: uuid(8) },
   );
 });

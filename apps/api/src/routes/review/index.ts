@@ -420,6 +420,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
             request.server.repos.reviewComment,
             request.server.repos.projectMember,
             request.server.repos.auditLog,
+            request.server.agent.addressees,
           ).execute(actor, projectId, reviewItemId, { body }, context);
           break;
         }

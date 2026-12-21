@@ -185,7 +185,9 @@ connected to it, are valid targets (FR-093a).
 ### AgentRequest
 
 `(id, commentId, grantId, requestedById, delivered: bool, notDeliveredReason?: enum NOT_ALLOWED, FROM_AGENT,
-GRANT_INACTIVE, createdAt)`. Created for each agent mention or agent task assignment (FR-094, FR-095).
+GRANT_INACTIVE, TEXT_CHANGED, createdAt)`. Created for each agent mention or agent task assignment (FR-094, FR-095).
+When anyone but the requester rewrites the comment or task, its delivered requests become not delivered with
+`TEXT_CHANGED`: the agent was asked for other words.
 
 Task assignment to an agent: `ReviewComment.assigneeGrantId UUID?` beside `assigneeId`; exactly one of the two for an
 agent-assigned task. A task closes when every suggestion with `answersThreadId = task.id` is accepted (FR-096).

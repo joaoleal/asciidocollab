@@ -4,6 +4,7 @@ import type { AgentGrant } from '../../entities/agent/agent-grant';
 import type { FileNode } from '../../entities/file-node';
 import type { ReviewComment } from '../../entities/review-comment';
 import type { AgentRefusedError } from '../../errors/agent/agent-refused';
+import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { UserRepository } from '../../ports/user/user.repository';
 import type { Result } from '../../types/result';
 import { pathAllowedByPatterns } from '../../value-objects/agent/path-pattern';
@@ -11,10 +12,11 @@ import type { DocumentId } from '../../value-objects/ids/document-id';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
+import type { UserId } from '../../value-objects/ids/user-id';
 import { queueKey } from '../review/get-review-queue';
 import { remembered, reviewNames, type ReviewNames } from '../review/review-names';
 import { agentPath, authorizeRead, notFound, projectFile, settleRead, untrusted, type AgentReadRequest, type UntrustedText } from './agent-read-support';
-import { reviewItemFile, type AgentReviewDependencies } from './agent-review-support';
+import { mayAskAgent, reviewItemFile, type AgentReviewDependencies } from './agent-review-support';
 import { AGENT_PAGE_MAX } from './list-granted-projects';
 
 /** The states a review item can be in, over every kind: a suggestion is `open` or `outdated`. */
@@ -29,6 +31,8 @@ const LOAD_CHUNK = 25;
 export interface ListAgentReviewItemsDependencies extends AgentReviewDependencies {
   /** Names of people. */
   readonly users: Pick<UserRepository, 'findById'>;
+  /** Whether who asked may still ask. */
+  readonly members: Pick<ProjectMemberRepository, 'findByCompositeKey'>;
 }
 
 /** Which review items an agent asks for. */
@@ -65,7 +69,7 @@ export interface AgentReviewEntry {
   readonly author: AgentReviewPerson;
   /** Whether this agent wrote it. */
   readonly own: boolean;
-  /** Whether it is a request that reached this agent under the rules for requests. */
+  /** Whether it is a request that reached this agent and still counts: who asked may ask it now. */
   readonly asksYou: boolean;
   /** When. */
   readonly createdAt: Date;
@@ -165,7 +169,7 @@ export class ListAgentReviewItemsUseCase {
     const document = file === null ? null : await this.dependencies.documents.findByFileNodeId(file.id);
     const entries = file !== null && document === null ? [] : await this.entries(input, document?.id ?? null);
     const { found, next } = await this.fillPage(input, grant, entries);
-    const items = await this.describe(grant, found);
+    const items = await this.describe(grant, projectId, found);
     await settleRead(this.dependencies, request, grant, { projectId, file, operation: 'review-items', details: { count: items.length } });
     return { success: true, value: { items, next } };
   }
@@ -230,11 +234,15 @@ export class ListAgentReviewItemsUseCase {
   }
 
   /** Joins a page with its replies, names and requests. */
-  private async describe(grant: AgentGrant, found: readonly Found[]): Promise<AgentReviewItem[]> {
-    const { requests } = this.dependencies;
+  private async describe(grant: AgentGrant, projectId: ProjectId, found: readonly Found[]): Promise<AgentReviewItem[]> {
+    const { requests, members } = this.dependencies;
+    const mayAsk = remembered((userId: UserId) => mayAskAgent(members, grant, projectId, userId));
     const names = reviewNames(this.dependencies);
     const asked = await requests.listForComments(found.flatMap(({ item, replies }) => [item.id, ...replies.map(({ id }) => id)]));
-    const askedYou = new Set(asked.filter((request) => request.delivered && request.grantId.equals(grant.id)).map(({ commentId }) => commentId.value));
+    const askedYou = new Set<string>();
+    for (const { delivered, grantId, requestedById, commentId } of asked) {
+      if (delivered && grantId.equals(grant.id) && (await mayAsk(requestedById))) askedYou.add(commentId.value);
+    }
     const entry = (item: ReviewComment): Promise<AgentReviewEntry> => describeEntry(item, grant, names, askedYou);
 
     const items: AgentReviewItem[] = [];

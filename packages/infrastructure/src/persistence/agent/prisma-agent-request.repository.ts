@@ -78,4 +78,17 @@ export class PrismaAgentRequestRepository implements AgentRequestRepository {
     });
     return row === null ? null : toDomain(row);
   }
+
+  /**
+   * @param commentId - The comment, task or reply being rewritten.
+   * @param editorId - Who rewrites it.
+   * @returns Resolves once the requests of others there are ended.
+   * @throws {Error} Only on a storage failure.
+   */
+  async withdrawAskedByOthers(commentId: ReviewCommentId, editorId: UserId): Promise<void> {
+    await this.prisma.agentRequest.updateMany({
+      where: { commentId: commentId.value, delivered: true, requestedById: { not: editorId.value } },
+      data: { delivered: false, notDeliveredReason: 'TEXT_CHANGED' },
+    });
+  }
 }

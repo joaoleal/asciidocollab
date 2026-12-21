@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type * as Domain from '@asciidocollab/domain';
-import type { ContractGrant, MentionContractDriver } from '../../../domain/tests/ports/review/mention-repositories.contract';
+import type { ContractAsker, ContractGrant, MentionContractDriver } from '../../../domain/tests/ports/review/mention-repositories.contract';
 
 /** What the stores under test already hold. */
 export interface MentionWorld {
@@ -12,6 +12,8 @@ export interface MentionWorld {
   readonly grants: Record<ContractGrant, string>;
   /** A member. */
   readonly userId: string;
+  /** Another member. */
+  readonly otherUserId: string;
 }
 
 /**
@@ -49,6 +51,7 @@ export function mentionDriver(
   const { reviews, mentions, requests } = stores;
   const project = domain.ProjectId.create(world.project);
   const user = domain.UserId.create(world.userId);
+  const askers: Record<ContractAsker, Domain.UserId> = { member: user, 'other-member': domain.UserId.create(world.otherUserId) };
   const idOf = (id: string): Domain.ReviewCommentId => domain.ReviewCommentId.create(id);
   const grantOf = (grant: ContractGrant): Domain.AgentGrantId => domain.AgentGrantId.create(world.grants[grant]);
   const nameOf = (mention: Domain.ReviewMention): string => {
@@ -80,14 +83,14 @@ export function mentionDriver(
       const found = await mentions.listForComments(commentIds.map((id) => idOf(id)));
       return found.map((mention) => nameOf(mention)).toSorted((a, b) => a.localeCompare(b));
     },
-    request: async (commentId, grant, reason, createdAt) => {
+    request: async (commentId, grant, reason, createdAt, by = 'member') => {
       const id = randomUUID();
       await requests.save(
         domain.AgentRequest.create({
           id: domain.AgentRequestId.create(id),
           commentId: idOf(commentId),
           grantId: grantOf(grant),
-          requestedById: user,
+          requestedById: askers[by],
           delivered: reason === null,
           notDeliveredReason: reason,
           createdAt,
@@ -95,6 +98,7 @@ export function mentionDriver(
       );
       return id;
     },
+    textChanged: (commentId, editor) => requests.withdrawAskedByOthers(idOf(commentId), askers[editor]),
     requests: async (commentIds) => {
       const found = await requests.listForComments(commentIds.map((id) => idOf(id)));
       return found.map(({ id, notDeliveredReason }) => ({ id: id.value, reason: notDeliveredReason }));

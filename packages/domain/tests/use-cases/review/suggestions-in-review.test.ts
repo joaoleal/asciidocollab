@@ -50,7 +50,7 @@ describe('a suggestion among the other review items', () => {
   });
 
   it('is not reworded, which would change what others are about to accept', async () => {
-    const result = await new EditReviewItemUseCase(reviews, members, audit).execute(EDITOR, PROJECT, suggestion.id, { body: 'Other' });
+    const result = await new EditReviewItemUseCase(reviews, members, audit, addressesNobody()).execute(EDITOR, PROJECT, suggestion.id, { body: 'Other' });
     expect(result).toMatchObject({ success: false, error: expect.any(ReviewOperationInvalidError) });
   });
 });

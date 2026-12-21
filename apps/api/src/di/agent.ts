@@ -563,6 +563,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     users: input.users,
     projects: input.projects,
     mentions,
+    requests,
     decideAgentRequest: new DecideAgentRequest({
       authorizer,
       grants,
@@ -666,7 +667,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     createProposal: new CreateProposalUseCase(agentReview),
     replaceSuggestion: new ReplaceSuggestionUseCase(agentReview),
     withdrawSuggestions: new WithdrawSuggestionsUseCase(agentReview),
-    listReviewItems: new ListAgentReviewItemsUseCase({ ...agentReview, users: input.users }),
+    listReviewItems: new ListAgentReviewItemsUseCase({ ...agentReview, users: input.users, members }),
     replyAsAgent: new ReplyAsAgentUseCase({ ...agentReview, grants, users: input.users, members, addressees }),
     addressees,
     describeAddressees: (items) => describeAddressees({ ...names, mentions, requests }, items),

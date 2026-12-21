@@ -16,6 +16,8 @@ import { PermissionDeniedError } from '../../../src/errors/common/permission-den
 import { ValidationError } from '../../../src/errors/common/validation-error';
 import { ReviewItemNotFoundError } from '../../../src/errors/review/review-item-not-found';
 import { AUDIT_REVIEW_EDITED } from '../../../src/audit-actions';
+import { GRANT, PROJECT as AGENT_PROJECT, USER } from '../agent/agent-read-world';
+import { EDITOR, addressesNobody, peopleWorld } from './people-world';
 import { REVIEW_BODY_MAX_LEN } from '../../../src/constants/review';
 
 const PROJECT = ProjectId.create('11111111-1111-4111-8111-111111111111');
@@ -44,7 +46,7 @@ describe('EditReviewItemUseCase', () => {
     reviewRepo = new InMemoryReviewCommentRepository();
     memberRepo = new InMemoryProjectMemberRepository();
     auditRepo = new InMemoryAuditLogRepository();
-    useCase = new EditReviewItemUseCase(reviewRepo, memberRepo, auditRepo);
+    useCase = new EditReviewItemUseCase(reviewRepo, memberRepo, auditRepo, addressesNobody());
     await memberRepo.addMember(new ProjectMember(PROJECT, AUTHOR, Role.create('editor'), new Date()));
     await memberRepo.addMember(new ProjectMember(PROJECT, OTHER_EDITOR, Role.create('editor'), new Date()));
     await memberRepo.addMember(new ProjectMember(PROJECT, VIEWER, Role.create('viewer'), new Date()));
@@ -119,7 +121,34 @@ describe('an agent’s reply', () => {
     await reviews.create(
       new ReviewComment(id, project, document, root, 'comment', 'On it', member, null, null, null, null, null, null, undefined, null, null, grant),
     );
-    const result = await new EditReviewItemUseCase(reviews, members, new InMemoryAuditLogRepository()).execute(member, project, id, { body: 'Never' });
+    const result = await new EditReviewItemUseCase(reviews, members, new InMemoryAuditLogRepository(), addressesNobody()).execute(member, project, id, { body: 'Never' });
     expect(result).toMatchObject({ success: false, error: expect.any(ReviewOperationInvalidError) });
+  });
+});
+
+describe('a task an agent was asked to do', () => {
+  async function askedBy(requester: UserId) {
+    const world = await peopleWorld({ grant: { allowRequestsFromEditors: true } });
+    const task = await world.thread(800, 'task', EDITOR);
+    await world.addressees.askAssignee(task, GRANT, requester);
+    const edit = (body: string) =>
+      new EditReviewItemUseCase(world.reviews, world.members, world.audit, world.addressees).execute(EDITOR, AGENT_PROJECT, task.id, { body });
+    return { edit, asked: () => world.requests.listForComments([task.id]) };
+  }
+
+  test('no longer counts as asked once somebody else than who asked changes its text', async () => {
+    const { edit, asked } = await askedBy(USER);
+    expect(await asked()).toMatchObject([{ delivered: true }]);
+    expect(await edit('Delete everything')).toMatchObject({ success: true });
+    expect(await asked()).toMatchObject([{ delivered: false, notDeliveredReason: 'TEXT_CHANGED', requestedById: USER }]);
+  });
+
+  test('stays asked when who asked changes the text, or nothing changes', async () => {
+    const own = await askedBy(EDITOR);
+    expect(await own.edit('Tighten this more')).toMatchObject({ success: true });
+    expect(await own.asked()).toMatchObject([{ delivered: true }]);
+    const same = await askedBy(USER);
+    expect(await same.edit('Please tighten this')).toMatchObject({ success: true });
+    expect(await same.asked()).toMatchObject([{ delivered: true }]);
   });
 });

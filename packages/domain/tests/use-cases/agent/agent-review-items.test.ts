@@ -1,5 +1,5 @@
-import { ListAgentReviewItemsUseCase, ProposalId, ReplyAsAgentUseCase, ReviewAnchor, ReviewComment, ReviewCommentId, Timestamps } from '../../../src';
-import type { AgentReviewItemsInput, DocumentId, ReplyAsAgentInput, SuggestionDetails } from '../../../src';
+import { ListAgentReviewItemsUseCase, ProposalId, ReplyAsAgentUseCase, ReviewAnchor, ReviewComment, ReviewCommentId, Role, Timestamps } from '../../../src';
+import type { AgentReviewItemsInput, DocumentId, ReplyAsAgentInput, SuggestionDetails, UserId } from '../../../src';
 import { makeSuggestion } from '../review/suggestion-factory';
 import { EDITOR, STRANGER, peopleWorld, type PeopleWorld } from '../review/people-world';
 import { GRANT, NOW, PROJECT, USER, uuid, type ReadWorldSetup } from './agent-read-world';
@@ -44,7 +44,7 @@ async function suggestion(world: ItemsWorld, seq: number, details: Partial<Sugge
 }
 
 async function list(world: ItemsWorld, input: Partial<AgentReviewItemsInput> = {}) {
-  const result = await new ListAgentReviewItemsUseCase({ ...world.review, users: world.users }).execute(REQUEST, {
+  const result = await new ListAgentReviewItemsUseCase({ ...world.review, users: world.users, members: world.members }).execute(REQUEST, {
     projectId: PROJECT, fileNodeId: null, kind: null, state: null, after: null, limit: 50, ...input,
   });
   if (!result.success) throw result.error;
@@ -95,6 +95,45 @@ describe('ListAgentReviewItemsUseCase', () => {
     });
   });
 
+  describe('a request that reached the agent', () => {
+    const asked = async (requester: UserId, allowRequestsFromEditors = true) => {
+      const world = await itemsWorld({ grant: { allowRequestsFromEditors } });
+      const task = await item(world, 1, { kind: 'task' });
+      await world.addressees.askAssignee(task, GRANT, requester);
+      const asksYou = async () => {
+        const { items } = await list(world);
+        return items.map((listed) => listed.asksYou);
+      };
+      return { world, asksYou };
+    };
+
+    it('counts as long as an editor who asked may still ask', async () => {
+      const { world, asksYou } = await asked(EDITOR);
+      expect(await asksYou()).toEqual([true]);
+      await world.members.updateRole(PROJECT, EDITOR, Role.create('viewer'));
+      expect(await asksYou()).toEqual([false]);
+    });
+
+    it('stops counting once the editor who asked left the project', async () => {
+      const { world, asksYou } = await asked(EDITOR);
+      await world.members.removeMember(PROJECT, EDITOR);
+      expect(await asksYou()).toEqual([false]);
+    });
+
+    it('stops counting for editors once the grant takes requests only from its user', async () => {
+      const { world, asksYou } = await asked(EDITOR);
+      const grant = await world.grants.findById(GRANT);
+      if (grant === null) throw new Error('no grant');
+      await world.grants.save(grant.narrow({ allowRequestsFromEditors: false }, NOW));
+      expect(await asksYou()).toEqual([false]);
+    });
+
+    it('counts when the user the agent acts for asked, whatever the grant says about editors', async () => {
+      const { asksYou } = await asked(USER, false);
+      expect(await asksYou()).toEqual([true]);
+    });
+  });
+
   it('leaves out what is on files outside the grant, and says nothing about it', async () => {
     const world = await itemsWorld();
     await item(world, 1);
@@ -136,7 +175,7 @@ describe('ListAgentReviewItemsUseCase', () => {
   it('answers not found for a file outside the grant as for one that does not exist', async () => {
     const world = await itemsWorld();
     const hidden = await world.documents.findById(world.hidden);
-    const useCase = new ListAgentReviewItemsUseCase({ ...world.review, users: world.users });
+    const useCase = new ListAgentReviewItemsUseCase({ ...world.review, users: world.users, members: world.members });
     for (const fileNodeId of [hidden?.fileNodeId ?? null, world.document]) {
       const result = await useCase.execute(REQUEST, { projectId: PROJECT, fileNodeId, kind: null, state: null, after: null, limit: 5 });
       expect(!result.success && result.error.refusal.reason).toBe('not_in_grant');
@@ -169,7 +208,7 @@ describe('ListAgentReviewItemsUseCase', () => {
 
   it('refuses a grant without the review scope and records a read otherwise', async () => {
     const refused = await itemsWorld({ grant: { scopes: ['projects:read'] } });
-    const useCase = new ListAgentReviewItemsUseCase({ ...refused.review, users: refused.users });
+    const useCase = new ListAgentReviewItemsUseCase({ ...refused.review, users: refused.users, members: refused.members });
     const result = await useCase.execute(REQUEST, { projectId: PROJECT, fileNodeId: null, kind: null, state: null, after: null, limit: 5 });
     expect(!result.success && result.error.refusal.reason).toBe('scope');
 

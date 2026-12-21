@@ -2,6 +2,13 @@ import type { AgentRequestNotDeliveredReason } from '@asciidocollab/primitives';
 import type { AgentRequestStateDto } from '@asciidocollab/shared';
 import { AgentBadge } from '@/components/agents/agent-badge';
 
+/** Says what became of a request, after the agent's name. */
+function outcome({ agent, delivered, reason }: AgentRequestStateDto, asker: string): string {
+  if (delivered) return `was asked by ${asker}`;
+  if (reason === 'TEXT_CHANGED') return `was asked by ${asker}, but the text was changed since, so the request no longer counts`;
+  return `was not asked, because ${because(reason, agent.userName)} (asked by ${asker})`;
+}
+
 /** Finishes "it was not asked, because …" for each reason. */
 function because(reason: AgentRequestNotDeliveredReason | null, userName: string): string {
   if (reason === 'NOT_ALLOWED') return `it takes requests only from ${userName}`;
@@ -16,12 +23,12 @@ function because(reason: AgentRequestNotDeliveredReason | null, userName: string
  * @returns One line of plain text beside the agent's badge.
  */
 export function AgentRequestLine({ request }: { request: AgentRequestStateDto }) {
-  const { agent, delivered, reason, askedBy } = request;
+  const { agent, askedBy } = request;
   const asker = askedBy === '' ? 'a deleted user' : askedBy;
   return (
     <p data-testid="agent-request" className="flex flex-wrap items-center gap-1 break-words text-[11px] text-muted-foreground">
       <AgentBadge agentName={agent.agentName} userName={agent.userName} className="max-w-full" />{' '}
-      {delivered ? `was asked by ${asker}` : `was not asked, because ${because(reason, agent.userName)} (asked by ${asker})`}
+      {outcome(request, asker)}
     </p>
   );
 }

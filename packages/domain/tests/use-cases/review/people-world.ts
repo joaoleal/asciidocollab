@@ -13,6 +13,7 @@ import {
 } from '../../../src';
 import type { AddressReviewItemDependencies, FileNodeId } from '../../../src';
 import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
+import { InMemoryAgentRequestRepository } from '../../ports/agent/in-memory-agent-request.repository';
 import { InMemoryNotificationRepository } from '../../ports/notification/in-memory-notification.repository';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
@@ -79,6 +80,7 @@ export async function peopleWorld(setup: ReadWorldSetup = {}): Promise<PeopleWor
     members: world.members,
     users,
     mentions,
+    requests: world.requests,
     decideAgentRequest: decide,
   };
   const document = DocumentId.create(uuid(702));
@@ -121,6 +123,7 @@ export function addressesNobody(): AddressReviewItem {
     users: new InMemoryUserRepository(),
     projects: new InMemoryProjectRepository(),
     mentions: new InMemoryReviewMentionRepository(new InMemoryReviewCommentRepository()),
+    requests: new InMemoryAgentRequestRepository(new InMemoryReviewCommentRepository()),
     notifyUsers: new NotifyUsersUseCase(new InMemoryNotificationRepository(), clock),
     decideAgentRequest: {
       execute: () => {

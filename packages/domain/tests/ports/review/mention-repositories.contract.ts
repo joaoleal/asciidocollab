@@ -7,6 +7,9 @@
 /** One of the two grants a driver prepares. */
 export type ContractGrant = 'agent' | 'other-agent';
 
+/** One of the two members a driver prepares. */
+export type ContractAsker = 'member' | 'other-member';
+
 /** Drives the stores on behalf of the contract. */
 export interface MentionContractDriver {
   // Stores a comment, or a reply to one; returns its id.
@@ -17,8 +20,10 @@ export interface MentionContractDriver {
   mention(commentId: string, targets: readonly ('member' | ContractGrant)[]): Promise<void>;
   // Calls `listForComments`; returns whom each mention names, sorted.
   mentioned(commentIds: readonly string[]): Promise<string[]>;
-  // Calls `save`; a null reason means delivered. Returns the request's id.
-  request(commentId: string, grant: ContractGrant, reason: string | null, at: Date): Promise<string>;
+  // Calls `save`; a null reason means delivered, asked by the member unless told otherwise. Returns the request's id.
+  request(commentId: string, grant: ContractGrant, reason: string | null, at: Date, by?: ContractAsker): Promise<string>;
+  // Calls `withdrawAskedByOthers`, as if the member or another one had changed the comment's text.
+  textChanged(commentId: string, editor: ContractAsker): Promise<void>;
   // Calls `listForComments`; returns ids with their reasons, in the order returned.
   requests(commentIds: readonly string[]): Promise<{ id: string; reason: string | null }[]>;
   // Calls `findLastDelivered`; returns the request's id.
@@ -71,6 +76,23 @@ export function describeMentionRepositoriesContract(makeDriver: () => Promise<Me
       await driver.request(await driver.comment(null), 'agent', null, at(5));
       expect(await driver.lastDelivered(root, 'agent')).toBe(last);
       expect(await driver.lastDelivered(await driver.comment(null), 'agent')).toBeNull();
+    });
+
+    it('takes back the requests somebody else made in a comment whose text changed, and no others', async () => {
+      const root = await driver.comment(null);
+      const reply = await driver.comment(root);
+      const own = await driver.request(root, 'agent', null, at(1), 'member');
+      const others = await driver.request(root, 'other-agent', null, at(2), 'other-member');
+      const refused = await driver.request(root, 'agent', 'NOT_ALLOWED', at(3), 'other-member');
+      const elsewhere = await driver.request(reply, 'other-agent', null, at(4), 'other-member');
+      await driver.textChanged(root, 'member');
+      expect(await driver.requests([root, reply])).toEqual([
+        { id: own, reason: null },
+        { id: others, reason: 'TEXT_CHANGED' },
+        { id: refused, reason: 'NOT_ALLOWED' },
+        { id: elsewhere, reason: null },
+      ]);
+      expect(await driver.lastDelivered(root, 'other-agent')).toBe(elsewhere);
     });
 
     it('forgets the mentions and requests of a deleted thread', async () => {

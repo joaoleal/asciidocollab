@@ -20,8 +20,11 @@ export const NOTIFICATION_KINDS = [
 /** A notification's kind, as stored. */
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
-/** Why a member's mention or task assignment did not reach the agent it named. */
-export const AGENT_REQUEST_NOT_DELIVERED_REASONS = ['NOT_ALLOWED', 'FROM_AGENT', 'GRANT_INACTIVE'] as const;
+/**
+ * Why a member's mention or task assignment does not count as a request to the agent it named. `TEXT_CHANGED`
+ * is the one that ends a request the agent did get: somebody else rewrote what the member asked for.
+ */
+export const AGENT_REQUEST_NOT_DELIVERED_REASONS = ['NOT_ALLOWED', 'FROM_AGENT', 'GRANT_INACTIVE', 'TEXT_CHANGED'] as const;
 /** An agent request's not-delivered reason, as stored. */
 export type AgentRequestNotDeliveredReason = (typeof AGENT_REQUEST_NOT_DELIVERED_REASONS)[number];
 

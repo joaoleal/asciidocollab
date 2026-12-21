@@ -417,6 +417,12 @@ describe('ReviewThreadCard with agents', () => {
     expect(screen.getByTestId('agent-request')).toHaveTextContent('asked by Rui');
   });
 
+  test('says that a request no longer counts because the text was changed', () => {
+    render(<ReviewThreadCard projectId="p1" thread={thread({ agentRequests: [{ agent: writer, delivered: false, reason: 'TEXT_CHANGED', askedBy: 'Rui' }] })} />);
+    expect(screen.getByTestId('agent-request')).toHaveTextContent('Writer for Ana was asked by Rui, but the text was changed since, so the request no longer counts');
+    expect(screen.getByTestId('agent-request')).not.toHaveTextContent('was not asked');
+  });
+
   test('says it on a reply too', () => {
     const reply = item({ id: 'r2', agentRequests: [{ agent: writer, delivered: true, reason: null, askedBy: '' }] });
     render(<ReviewThreadCard projectId="p1" thread={thread({}, [reply])} />);

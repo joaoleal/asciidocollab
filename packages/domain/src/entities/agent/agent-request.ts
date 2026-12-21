@@ -25,7 +25,7 @@ export interface AgentRequestData {
 
 /**
  * One time an agent was addressed in a review thread, by mention or by task assignment, and whether that
- * counted as a request to it. Whoever reads the thread sees which, and why not.
+ * counts as a request to it. Whoever reads the thread sees which, and why not.
  *
  * @invariant `notDeliveredReason` is set exactly when `delivered` is false.
  */
@@ -66,6 +66,16 @@ export class AgentRequest {
       throw new ValidationError('A request to an agent has a reason exactly when the agent was not asked');
     }
     return new AgentRequest(data.id, data.commentId, data.grantId, data.requestedById, data.delivered, reason, data.createdAt);
+  }
+
+  /**
+   * Ends a request the agent got, because the text it was made in was rewritten by somebody else.
+   *
+   * @returns The request as no longer delivered.
+   * @throws {ValidationError} Never in practice; the fields were valid before.
+   */
+  afterTextChanged(): AgentRequest {
+    return AgentRequest.create({ ...this, createdAt: this._createdAt, delivered: false, notDeliveredReason: 'TEXT_CHANGED' });
   }
 
   /** @returns A defensive copy of when the agent was addressed. */

@@ -5,6 +5,7 @@ import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import { AnchorsChangedError } from '../../errors/review/anchors-changed';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentRequestRepository } from '../../ports/agent/agent-request.repository';
+import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { ProposalRepository } from '../../ports/review/proposal.repository';
 import type { ReviewCommentRepository } from '../../ports/review/review-comment.repository';
 import type { DocumentRepository } from '../../ports/file-tree/document.repository';
@@ -14,8 +15,10 @@ import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { RequestContext } from '../../types/request-context';
 import type { Result } from '../../types/result';
 import { AgentRefusal } from '../../value-objects/agent/agent-refusal';
+import { roleMeets } from '../../value-objects/agent/scope';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
+import type { UserId } from '../../value-objects/ids/user-id';
 import type { AgentQuotaKind, NotifyUsersUseCase } from '../notifications/notify-users';
 import { agentPath, discloseConflicts, projectFile, type AgentReadDependencies, type AgentReadRequest } from './agent-read-support';
 import type { DraftError, ProposedChange, TargetedChange } from './draft-suggestions';
@@ -132,6 +135,29 @@ export async function reviewItemFile(
 ): Promise<FileNode | null> {
   const document = item.documentId === null ? null : await dependencies.documents.findById(item.documentId);
   return document === null ? null : projectFile(dependencies, projectId, document.fileNodeId);
+}
+
+/**
+ * Tells whether a person may ask an agent for something: its own user always, and other editors while the
+ * grant takes their requests.
+ *
+ * @param members - The person's role.
+ * @param grant - The agent's grant.
+ * @param projectId - Where they ask.
+ * @param userId - Who asks.
+ * @returns True when what they ask for counts as a request.
+ * @throws {Error} Only on a storage failure.
+ */
+export async function mayAskAgent(
+  members: Pick<ProjectMemberRepository, 'findByCompositeKey'>,
+  grant: AgentGrant,
+  projectId: ProjectId,
+  userId: UserId,
+): Promise<boolean> {
+  if (grant.userId.equals(userId)) return true;
+  if (!grant.allowRequestsFromEditors) return false;
+  const member = await members.findByCompositeKey(projectId, userId);
+  return member !== null && roleMeets(member.role.value, 'editor');
 }
 
 /**
