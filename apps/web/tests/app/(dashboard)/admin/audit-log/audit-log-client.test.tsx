@@ -237,3 +237,39 @@ describe('AuditLogClient — loading, error, and empty states', () => {
     expect(screen.getByText('proj-1')).toBeInTheDocument();
   });
 });
+
+describe('AuditLogClient — one agent', () => {
+  const READ = { ...ENTRY_A, id: 'a1', action: 'agent.read', resourceType: 'AgentGrant', resourceId: 'grant-1', metadata: { operation: 'file' } };
+  const PROPOSED = { ...ENTRY_A, id: 'a2', action: 'agent.proposed', metadata: { grantId: 'grant-1', agentName: 'Writer' } };
+
+  test('keeps to the agent of an entry, and shows which one until reset', async () => {
+    mockGetAuditLogs.mockResolvedValue(makePageResult([ENTRY_A, READ, PROPOSED]));
+    render(<AuditLogClient />);
+    const buttons = await screen.findAllByRole('button', { name: /^Only this agent/ });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(mockGetAuditLogs).toHaveBeenLastCalledWith(expect.objectContaining({ agentGrantId: 'grant-1' })));
+    expect(screen.getByLabelText('Agent connection')).toHaveValue('grant-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    await waitFor(() => expect(mockGetAuditLogs).toHaveBeenLastCalledWith(expect.objectContaining({ agentGrantId: undefined })));
+  });
+
+  test('shows further entries on request, each once', async () => {
+    mockGetAuditLogs
+      .mockResolvedValueOnce({ items: [ENTRY_A, READ], total: 3, page: 1, limit: 2 })
+      .mockResolvedValueOnce({ items: [READ, PROPOSED], total: 4, page: 2, limit: 2 });
+    render(<AuditLogClient />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more entries' }));
+    expect(await screen.findByText('Agent Proposed Changes')).toBeInTheDocument();
+    expect(mockGetAuditLogs).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+    expect(screen.getAllByText('Agent Read')).toHaveLength(1);
+  });
+
+  test('says so when further entries cannot be read, keeping those shown', async () => {
+    mockGetAuditLogs.mockResolvedValueOnce({ items: [READ], total: 2, page: 1, limit: 1 }).mockRejectedValueOnce(new Error('offline'));
+    render(<AuditLogClient />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more entries' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load more entries.');
+    expect(screen.getByText('Agent Read')).toBeInTheDocument();
+  });
+});

@@ -53,6 +53,7 @@ const PAGE: ReviewQueuePageDto = {
         state: 'PENDING',
         summary: 'Deletes install.adoc',
         effects: ['Deletes install.adoc', 'Removes its 3 review comments'],
+        grantId: 'g1',
         agent: { displayName: 'Writer', kind: 'agent' },
         actsFor: 'Eddie',
         decidedBy: null,
@@ -211,6 +212,36 @@ describe('the project review list', () => {
     await screen.findByRole('group', { name: 'Suggestion of Third' });
     expect(screen.queryByRole('group', { name: 'Suggestion of Writer' })).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it('declines everything of the agent it is filtered to, after showing the complete list', async () => {
+    const waiting = {
+      agentName: 'Editor',
+      userName: 'Vera',
+      total: 1,
+      data: [{ id: 's2', kind: 'suggestion', updatedAt: SECOND.updatedAt, projectName: 'Book', filePath: 'docs/usage.adoc', line: 2, operation: 'REPLACE', before: 'a', after: 'b' }],
+    };
+    const fetchMock = await open(
+      page([FIRST, SECOND]),
+      page([SECOND]),
+      { ok: true, status: 200, json: async () => waiting },
+      { ok: true, status: 200, json: async () => ({ suggestions: 1, pendingActions: 0 }) },
+      page([]),
+    );
+    await screen.findByRole('group', { name: 'Suggestion of Writer' });
+    expect(screen.queryByRole('button', { name: /Decline all of this agent/ })).toBeNull();
+    pickOption(screen.getByRole('combobox', { name: 'Filter by agent' }), 'Editor for Vera');
+    fireEvent.click(await screen.findByRole('button', { name: /Decline all of this agent/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Decline 1' }));
+    expect(await screen.findByText('Nothing matches these filters.')).toBeInTheDocument();
+    expect(String(fetchMock.mock.calls[3]?.[0])).toContain('/auth/me/agents/g2/waiting?projectId=p1');
+    expect(JSON.parse(fetchMock.mock.calls[4]?.[1].body)).toEqual({ items: [{ id: 's2', kind: 'suggestion', updatedAt: SECOND.updatedAt }], projectId: 'p1' });
+  });
+
+  it('offers filtering to an agent that only asks for approvals', async () => {
+    await open(QUEUE);
+    await screen.findByRole('listitem', { name: /Deletes install.adoc/ });
+    pickOption(screen.getByRole('combobox', { name: 'Filter by agent' }), 'Writer for Eddie');
   });
 
   it('says so when a further page cannot be read', async () => {

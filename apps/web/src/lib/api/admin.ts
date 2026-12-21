@@ -64,6 +64,8 @@ interface AuditLogFilters {
   userId?: string;
   /** Filter by action type string. */
   actionType?: string;
+  /** Only what one agent did or had done to it, by its grant id. */
+  agentGrantId?: string;
   /** 1-based page number. */
   page?: number;
   /** Results per page. */
@@ -174,6 +176,7 @@ export const adminApi = {
     if (parameters?.toDate) query.set('toDate', parameters.toDate);
     if (parameters?.userId) query.set('userId', parameters.userId);
     if (parameters?.actionType) query.set('actionType', parameters.actionType);
+    if (parameters?.agentGrantId) query.set('agentGrantId', parameters.agentGrantId);
     if (parameters?.page) query.set('page', String(parameters.page));
     if (parameters?.limit) query.set('limit', String(parameters.limit));
     const qs = query.toString();

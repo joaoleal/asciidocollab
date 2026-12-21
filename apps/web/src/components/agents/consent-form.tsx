@@ -59,7 +59,7 @@ function failureMessage(error: unknown, what: string): string {
  * @param iso - The instant.
  * @returns The calendar date, in UTC.
  */
-function dateOnly(iso: string): string {
+export function dateOnly(iso: string): string {
   return iso.slice(0, 10);
 }
 

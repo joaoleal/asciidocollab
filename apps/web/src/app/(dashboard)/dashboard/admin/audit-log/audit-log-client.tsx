@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { adminApi, projectsApi, AuditLogItem, AdminUser } from '@/lib/api';
 import { formatAuditAction } from '@/lib/audit-log-format';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 
@@ -12,14 +13,32 @@ interface Filters {
   toDate: string;
   userId: string;
   actionType: string;
+  agentGrantId: string;
 }
 
-const EMPTY_FILTERS: Filters = { fromDate: '', toDate: '', userId: '', actionType: '' };
+const EMPTY_FILTERS: Filters = { fromDate: '', toDate: '', userId: '', actionType: '', agentGrantId: '' };
 
 type SortDirection = 'desc' | 'asc';
 
 const FIELD_CLASS =
   'flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
+
+/** The filters as the API takes them, empty ones left out. */
+function toQuery(filters: Filters) {
+  return {
+    fromDate: filters.fromDate || undefined,
+    toDate: filters.toDate || undefined,
+    userId: filters.userId || undefined,
+    actionType: filters.actionType || undefined,
+    agentGrantId: filters.agentGrantId || undefined,
+  };
+}
+
+/** The agent grant an entry is about or came from, or null for an entry of no agent. */
+function agentOf({ resourceType, resourceId, metadata }: AuditLogItem): string | null {
+  if (resourceType === 'AgentGrant') return resourceId;
+  return typeof metadata.grantId === 'string' ? metadata.grantId : null;
+}
 
 /** Fetches and renders the audit log table client-side with filter controls and sortable columns. */
 export function AuditLogClient() {
@@ -36,6 +55,11 @@ export function AuditLogClient() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [pages, setPages] = useState(1);
+  const [pageSize, setPageSize] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState(false);
+  const latestRequest = useRef(0);
 
   // Load filter option lists on mount
   useEffect(() => {
@@ -50,41 +74,72 @@ export function AuditLogClient() {
       .catch(() => {});
   }, []);
 
-  // Load audit log whenever applied filters change
+  /** Reads the names of the projects of new entries; an entry shows the id until its name is known. */
+  const nameProjects = useCallback((entries: AuditLogItem[]) => {
+    const ids = [...new Set(entries.map((item) => item.projectId).filter((id): id is string => id !== null && id !== undefined))];
+    const missing = ids.filter((id) => !(id in projectNamesCache.current));
+    if (missing.length === 0) return;
+    void Promise.allSettled(missing.map((id) => projectsApi.get(id))).then((results) => {
+      const newNames: Record<string, string> = {};
+      for (const [index, settled] of results.entries()) {
+        if (settled.status === 'fulfilled') {
+          newNames[missing[index]] = settled.value.data.name;
+          projectNamesCache.current[missing[index]] = settled.value.data.name;
+        }
+      }
+      if (Object.keys(newNames).length > 0) setProjectNames((previous) => ({ ...previous, ...newNames }));
+    });
+  }, []);
+
+  // Load audit log whenever applied filters change; an answer for earlier filters is dropped.
   useEffect(() => {
+    const request = ++latestRequest.current;
     setLoading(true);
     setError(false);
+    setMoreError(false);
     adminApi
-      .getAuditLogs({
-        fromDate: applied.fromDate || undefined,
-        toDate: applied.toDate || undefined,
-        userId: applied.userId || undefined,
-        actionType: applied.actionType || undefined,
-      })
+      .getAuditLogs(toQuery(applied))
       .then((result) => {
+        if (request !== latestRequest.current) return;
         setItems(result.items);
         setTotal(result.total);
-
-        const ids = [...new Set(result.items.map((item) => item.projectId).filter((id): id is string => id !== null && id !== undefined))];
-        const missing = ids.filter((id) => !(id in projectNamesCache.current));
-        if (missing.length > 0) {
-          Promise.allSettled(missing.map((id) => projectsApi.get(id))).then((results) => {
-            const newNames: Record<string, string> = {};
-            for (const [index, settled] of results.entries()) {
-              if (settled.status === 'fulfilled') {
-                newNames[missing[index]] = settled.value.data.name;
-                projectNamesCache.current[missing[index]] = settled.value.data.name;
-              }
-            }
-            if (Object.keys(newNames).length > 0) {
-              setProjectNames((previous) => ({ ...previous, ...newNames }));
-            }
-          });
-        }
+        setPages(1);
+        setPageSize(result.limit);
+        nameProjects(result.items);
       })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
-  }, [applied]);
+      .catch(() => {
+        if (request === latestRequest.current) setError(true);
+      })
+      .finally(() => {
+        if (request === latestRequest.current) setLoading(false);
+      });
+  }, [applied, nameProjects]);
+
+  // Entries recorded meanwhile push earlier ones onto the next page, so a repeated one is left out.
+  const loadMore = async () => {
+    const request = latestRequest.current;
+    setLoadingMore(true);
+    setMoreError(false);
+    try {
+      const result = await adminApi.getAuditLogs({ ...toQuery(applied), page: pages + 1 });
+      if (request !== latestRequest.current) return;
+      const shown = new Set(items.map(({ id }) => id));
+      setItems([...items, ...result.items.filter(({ id }) => !shown.has(id))]);
+      setTotal(result.total);
+      setPages(pages + 1);
+      nameProjects(result.items);
+    } catch {
+      if (request === latestRequest.current) setMoreError(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const keepToAgent = (agentGrantId: string) => {
+    const filters = { ...applied, agentGrantId };
+    setPending(filters);
+    setApplied(filters);
+  };
 
   const applyFilters = useCallback(() => setApplied({ ...pending }), [pending]);
 
@@ -128,32 +183,40 @@ export function AuditLogClient() {
             </tr>
           </thead>
           <tbody>
-            {sorted.map((entry) => (
-              <tr key={entry.id} className="border-b last:border-0">
-                <td className="px-4 py-2 font-mono text-xs">
-                  {new Date(entry.timestamp).toLocaleString()}
-                </td>
-                <td className="px-4 py-2">
-                  <span title={entry.userId ?? undefined}>
-                    {entry.actorDisplayName ?? entry.userId ?? '—'}
-                  </span>
-                </td>
-                <td className="px-4 py-2">
-                  <span title={entry.action}>{formatAuditAction(entry.action, entry.metadata)}</span>
-                </td>
-                <td className="px-4 py-2">{entry.resourceType}</td>
-                <td className="px-4 py-2 font-mono text-xs">{entry.resourceId}</td>
-                <td className="px-4 py-2">
-                  {entry.projectId ? (
-                    <span title={entry.projectId}>
-                      {projectNames[entry.projectId] ?? entry.projectId}
+            {sorted.map((entry) => {
+              const agent = agentOf(entry);
+              return (
+                <tr key={entry.id} className="border-b last:border-0">
+                  <td className="px-4 py-2 font-mono text-xs">
+                    {new Date(entry.timestamp).toLocaleString()}
+                  </td>
+                  <td className="px-4 py-2">
+                    <span title={entry.userId ?? undefined}>
+                      {entry.actorDisplayName ?? entry.userId ?? '—'}
                     </span>
-                  ) : (
-                    '—'
-                  )}
-                </td>
-              </tr>
-            ))}
+                  </td>
+                  <td className="px-4 py-2">
+                    <span title={entry.action}>{formatAuditAction(entry.action, entry.metadata)}</span>
+                    {agent !== null && agent !== applied.agentGrantId && (
+                      <Button size="compact" variant="ghost" tooltip="Show only what this agent did and what was done to it" onClick={() => keepToAgent(agent)}>
+                        Only this agent
+                      </Button>
+                    )}
+                  </td>
+                  <td className="px-4 py-2">{entry.resourceType}</td>
+                  <td className="px-4 py-2 font-mono text-xs">{entry.resourceId}</td>
+                  <td className="px-4 py-2">
+                    {entry.projectId ? (
+                      <span title={entry.projectId}>
+                        {projectNames[entry.projectId] ?? entry.projectId}
+                      </span>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -208,6 +271,15 @@ export function AuditLogClient() {
               onChange={(actionType) => setPending((f) => ({ ...f, actionType }))}
             />
           </div>
+          <div className="space-y-1 flex-1 min-w-[140px]">
+            <Label htmlFor="auditAgent">Agent connection</Label>
+            <Input
+              id="auditAgent"
+              value={pending.agentGrantId}
+              placeholder="ID, or pick an entry's agent"
+              onChange={(event) => setPending((f) => ({ ...f, agentGrantId: event.target.value.trim() }))}
+            />
+          </div>
           <div className="flex gap-2 items-end pb-[1px]">
             <Button onClick={applyFilters}>Apply</Button>
             <Button variant="outline" onClick={resetFilters}>Reset</Button>
@@ -221,6 +293,10 @@ export function AuditLogClient() {
         <p className="text-xs text-muted-foreground">
           Showing {items.length} of {total} entries
         </p>
+      )}
+      {moreError && <p role="alert" className="text-sm text-destructive">Failed to load more entries.</p>}
+      {!loading && !error && pages * pageSize < total && (
+        <Button variant="outline" busy={loadingMore} onClick={() => void loadMore()}>Show more entries</Button>
       )}
     </div>
   );

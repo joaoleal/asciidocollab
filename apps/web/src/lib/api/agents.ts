@@ -2,6 +2,13 @@
  * Agent consent and device-code API client: what a consent request asks for, the projects the user may
  * choose, the decision, and the device-code check.
  */
+import type {
+  AgentActivityPageDto,
+  AgentWaitingItemsDto,
+  DeclineAllForAgentBody,
+  DeclineAllForAgentResultDto,
+  NarrowAgentGrantInput,
+} from '@asciidocollab/shared';
 import { apiRequest } from '@/lib/api/transport';
 
 /** What a consent request asks for, as the consent page shows it. */
@@ -88,6 +95,8 @@ export interface OwnAgentGrant {
   allowRequestsFromEditors: boolean;
   /** Its last change, ISO 8601; sent back with revoke all. */
   updatedAt: string;
+  /** Its limits: edits a day, and suggestions waiting in one project and sent in one proposal. */
+  quotas: { editsPerDay: number; openSuggestionsPerProject: number; suggestionsPerProposal: number };
   /** How many projects it still covers. */
   projectCount: number;
   /** Edits made today, UTC. */
@@ -126,6 +135,9 @@ export interface OwnAgentGrantFilters {
   /** A project policy mode, or empty for any. */
   policy: string;
 }
+
+/** A grant as the server answers a change of it. */
+export type ChangedGrant = Omit<OwnAgentGrant, 'agentName' | 'projectCount' | 'editsToday'>;
 
 /** Calls behind the consent and device pages and the Connected agents section. */
 export const agentsApi = {
@@ -174,8 +186,54 @@ export const agentsApi = {
    * @param action - What to do.
    * @returns The grant as changed.
    */
-  async changeGrant(grantId: string, action: 'pause' | 'resume' | 'revoke'): Promise<{ data: Omit<OwnAgentGrant, 'agentName' | 'projectCount' | 'editsToday'> }> {
+  async changeGrant(grantId: string, action: 'pause' | 'resume' | 'revoke'): Promise<{ data: ChangedGrant }> {
     return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}/${action}`, { method: 'POST' });
+  },
+
+  /**
+   * Takes access away from one grant; the server refuses anything that would add some.
+   *
+   * @param grantId - Which of the user's grants to narrow.
+   * @param change - What is left; members not given stay.
+   * @returns The grant as changed.
+   */
+  async narrowGrant(grantId: string, change: NarrowAgentGrantInput): Promise<{ data: ChangedGrant }> {
+    return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}`, { method: 'PATCH', body: JSON.stringify(change) });
+  },
+
+  /**
+   * Lists one page of what an agent did, with what it is doing now on the first page.
+   *
+   * @param grantId - One of the user's grants.
+   * @param cursor - The next-page cursor, or null.
+   * @returns The page.
+   */
+  async activity(grantId: string, cursor: string | null): Promise<AgentActivityPageDto> {
+    const suffix = cursor === null ? '' : `?${new URLSearchParams({ cursor }).toString()}`;
+    return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}/activity${suffix}`);
+  },
+
+  /**
+   * Lists everything an agent has waiting for a decision, with versions.
+   *
+   * @param grantId - The agent.
+   * @param projectId - The project whose review list the person is in, or null for all of their own.
+   * @returns The complete list.
+   */
+  async waitingItems(grantId: string, projectId: string | null): Promise<AgentWaitingItemsDto> {
+    const suffix = projectId === null ? '' : `?${new URLSearchParams({ projectId }).toString()}`;
+    return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}/waiting${suffix}`);
+  },
+
+  /**
+   * Declines everything an agent proposed; refused as a whole when the list is not the current one.
+   *
+   * @param grantId - The agent.
+   * @param shown - Every item as shown, and the project looked at.
+   * @returns How much was declined.
+   */
+  async declineAll(grantId: string, shown: DeclineAllForAgentBody): Promise<DeclineAllForAgentResultDto> {
+    return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}/decline-all`, { method: 'POST', body: JSON.stringify(shown) });
   },
 
   /**

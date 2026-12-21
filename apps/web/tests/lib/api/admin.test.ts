@@ -209,12 +209,13 @@ describe('adminApi.getAuditLogs', () => {
       toDate: '2026-02-01',
       userId: 'u1',
       actionType: 'LOGIN',
+      agentGrantId: 'g1',
       page: 2,
       limit: 50,
     });
 
     expect(requestUrl()).toBe(
-      `${API_BASE_URL}/admin/audit-logs?fromDate=2026-01-01&toDate=2026-02-01&userId=u1&actionType=LOGIN&page=2&limit=50`,
+      `${API_BASE_URL}/admin/audit-logs?fromDate=2026-01-01&toDate=2026-02-01&userId=u1&actionType=LOGIN&agentGrantId=g1&page=2&limit=50`,
     );
   });
 

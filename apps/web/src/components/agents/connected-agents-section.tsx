@@ -8,7 +8,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
+import { AgentActivityPanel } from "@/components/agents/agent-activity-panel";
+import { agentFailureMessage } from "@/components/agents/agent-failure-message";
 import { SCOPE_WORDS } from "@/components/agents/consent-form";
+import { DeclineAllDialog } from "@/components/agents/decline-all-dialog";
+import { NarrowAgentDialog } from "@/components/agents/narrow-agent-dialog";
 import { agentsApi } from "@/lib/api/agents";
 import type { GrantProjectCoverage, OwnAgentGrant, OwnAgentGrantFilters, OwnGrantProject } from "@/lib/api/agents";
 
@@ -40,17 +44,6 @@ const STATE_WORDS: Readonly<Record<OwnAgentGrant["state"], string>> = {
   PAUSED: "Paused",
   REVOKED: "Revoked",
 };
-
-/**
- * Turns a failed request into a sentence for the section.
- *
- * @param error - What the request threw.
- * @param what - What was being done.
- * @returns A sentence naming what failed, with the reason when there is one.
- */
-function failureMessage(error: unknown, what: string): string {
-  return error instanceof Error && error.message !== "" ? `Could not ${what}: ${error.message}` : `Could not ${what}.`;
-}
 
 /**
  * Formats an ISO instant for a person in their own locale.
@@ -116,7 +109,7 @@ function GrantProjects({ grantId }: { grantId: string }) {
         setTotal(page.total);
         setNextCursor(page.nextCursor);
       } catch (error_) {
-        setError(failureMessage(error_, "load its projects"));
+        setError(agentFailureMessage(error_, "load its projects"));
       } finally {
         setLoading(false);
       }
@@ -188,14 +181,17 @@ interface GrantCardProperties {
 }
 
 /**
- * One grant: its agent, state, scopes in words, path patterns, expiry, last use, today's edits and
- * projects, with pause, resume and revoke.
+ * One grant: its agent, state, scopes in words, path patterns, expiry, last use, today's edits against
+ * their limit, projects and activity, with narrowing, pause, resume, revoke, and declining everything it
+ * proposed. That last one stays after a revocation, since what an agent proposed outlives its access.
  */
 function GrantCard({ grant, onChanged }: GrantCardProperties) {
-  const [busy, setBusy] = useState<"pause" | "resume" | "revoke" | null>(null);
+  const [busy, setBusy] = useState<"pause" | "resume" | "revoke" | "stop-requests" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [showProjects, setShowProjects] = useState(false);
+  const [showActivity, setShowActivity] = useState(false);
+  const [dialog, setDialog] = useState<"narrow" | "decline-all" | null>(null);
 
   async function change(action: "pause" | "resume" | "revoke") {
     setBusy(action);
@@ -205,7 +201,20 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
       onChanged({ ...grant, ...data });
       setConfirmRevoke(false);
     } catch (error_) {
-      setError(failureMessage(error_, `${action} this agent`));
+      setError(agentFailureMessage(error_, `${action} this agent`));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function stopRequests() {
+    setBusy("stop-requests");
+    setError(null);
+    try {
+      const { data } = await agentsApi.narrowGrant(grant.id, { allowRequestsFromEditors: false });
+      onChanged({ ...grant, ...data });
+    } catch (error_) {
+      setError(agentFailureMessage(error_, "stop requests from others"));
     } finally {
       setBusy(null);
     }
@@ -231,9 +240,11 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
         <dt className="text-muted-foreground">Last used</dt>
         <dd>{when(grant.lastUsedAt)}</dd>
         <dt className="text-muted-foreground">Edits today</dt>
-        <dd>{grant.editsToday}</dd>
+        <dd>{`${grant.editsToday} of ${grant.quotas.editsPerDay}`}</dd>
         <dt className="text-muted-foreground">Projects</dt>
         <dd>{grant.projectCount}</dd>
+        <dt className="text-muted-foreground">Requests from other editors</dt>
+        <dd>{grant.allowRequestsFromEditors ? "Allowed" : "Only from you"}</dd>
       </dl>
       {error !== null && (
         <p role="alert" className="text-sm text-destructive">
@@ -243,6 +254,28 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
       <div className="flex flex-wrap gap-2">
         <Button size="compact" variant="outline" onClick={() => setShowProjects((shown) => !shown)} aria-expanded={showProjects}>
           {showProjects ? "Hide its projects" : "Show its projects"}
+        </Button>
+        <Button size="compact" variant="outline" onClick={() => setShowActivity((shown) => !shown)} aria-expanded={showActivity}>
+          {showActivity ? "Hide its activity" : "Show its activity"}
+        </Button>
+        {grant.state !== "REVOKED" && (
+          <Button size="compact" variant="outline" opens="dialog" onClick={() => setDialog("narrow")}>
+            Narrow
+          </Button>
+        )}
+        {grant.state !== "REVOKED" && grant.allowRequestsFromEditors && (
+          <Button
+            size="compact"
+            variant="outline"
+            busy={busy === "stop-requests"}
+            tooltip="Only you can ask it for work; allowing others again needs a new consent"
+            onClick={() => void stopRequests()}
+          >
+            Stop requests from others
+          </Button>
+        )}
+        <Button size="compact" variant="outline" opens="dialog" onClick={() => setDialog("decline-all")}>
+          Decline all it proposed
         </Button>
         {grant.state === "ACTIVE" && (
           <Button size="compact" variant="outline" busy={busy === "pause"} onClick={() => void change("pause")}>
@@ -260,7 +293,27 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
           </Button>
         )}
       </div>
-      {showProjects && <GrantProjects grantId={grant.id} />}
+      {showProjects && <GrantProjects key={grant.updatedAt} grantId={grant.id} />}
+      {showActivity && <AgentActivityPanel grant={grant} />}
+      {dialog === "narrow" && (
+        <NarrowAgentDialog
+          grant={grant}
+          onClose={() => setDialog(null)}
+          onNarrowed={(changed, projectCount) => {
+            setDialog(null);
+            onChanged({ ...grant, ...changed, projectCount });
+          }}
+        />
+      )}
+      {dialog === "decline-all" && (
+        <DeclineAllDialog
+          grantId={grant.id}
+          agentName={grant.agentName}
+          projectId={null}
+          onClose={() => setDialog(null)}
+          onDeclined={() => setDialog(null)}
+        />
+      )}
       <ConfirmationDialog
         open={confirmRevoke}
         onOpenChange={setConfirmRevoke}
@@ -311,7 +364,7 @@ export function ConnectedAgentsSection({ origin }: ConnectedAgentsSectionPropert
         setTotal(page.total);
         setNextCursor(page.nextCursor);
       } catch (error_) {
-        setError(failureMessage(error_, "load your connected agents"));
+        setError(agentFailureMessage(error_, "load your connected agents"));
       } finally {
         setLoading(false);
       }
@@ -340,7 +393,7 @@ export function ConnectedAgentsSection({ origin }: ConnectedAgentsSectionPropert
       setConfirmAll(false);
       await load(null);
     } catch (error_) {
-      setRevokeAllError(failureMessage(error_, "revoke them; reload the list and check it again"));
+      setRevokeAllError(agentFailureMessage(error_, "revoke them; reload the list and check it again"));
     } finally {
       setRevokingAll(false);
     }

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConnectedAgentsSection } from '@/components/agents/connected-agents-section';
+import { tooltipOf } from '../../helpers/tooltip';
 
 const GRANT = {
   id: 'g1',
@@ -12,6 +13,7 @@ const GRANT = {
   lastUsedAt: '2027-01-02T10:00:00.000Z',
   allowRequestsFromEditors: false,
   updatedAt: '2027-01-02T10:00:00.000Z',
+  quotas: { editsPerDay: 2000, openSuggestionsPerProject: 500, suggestionsPerProposal: 200 },
   projectCount: 2,
   editsToday: 7,
 };
@@ -96,7 +98,7 @@ describe('ConnectedAgentsSection', () => {
     expect(within(writer).getByText('Active')).toBeInTheDocument();
     expect(within(writer).getByText('Read files; Suggest changes and comment')).toBeInTheDocument();
     expect(within(writer).getByText('docs/**')).toBeInTheDocument();
-    expect(within(writer).getByText('7')).toBeInTheDocument();
+    expect(within(writer).getByText('7 of 2000')).toBeInTheDocument();
     expect(within(screen.getByRole('listitem', { name: 'Checker' })).getByRole('button', { name: 'Resume' })).toBeInTheDocument();
     expect(screen.getByText('2 of 2 shown')).toBeInTheDocument();
   });
@@ -240,5 +242,251 @@ describe('ConnectedAgentsSection', () => {
     writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: 'Show its projects' }));
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/offline/);
+  });
+});
+
+/** What a request to a path carried. */
+function bodyTo(fetchMock: jest.Mock, path: string): unknown {
+  const call = fetchMock.mock.calls.find(([input, init]: [string, RequestInit?]) => input.includes(path) && init?.body !== undefined);
+  return JSON.parse(String(call?.[1].body));
+}
+
+/** Renders the section and finds the first agent's card. */
+async function writerCard(): Promise<HTMLElement> {
+  render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+  return screen.findByRole('listitem', { name: 'Writer' });
+}
+
+/** One recorded action, as the server lists it. */
+function entry(id: string, more: object = {}) {
+  return {
+  id,
+  action: 'agent.proposed',
+  at: '2027-01-02T10:00:00.000Z',
+  byAgent: true,
+  projectName: 'Book',
+  operation: null,
+  path: 'docs/intro.adoc',
+  reason: null,
+  ...more,
+  };
+}
+
+/** Two projects, one on each page. */
+const projects: Route = async (url) =>
+  url.searchParams.get('cursor') === 'p1'
+    ? json({ data: [{ id: 'p2', name: 'Articles', removedAt: null }], total: 2, nextCursor: null })
+    : json({ data: [{ id: 'p1', name: 'Book', removedAt: null }], total: 2, nextCursor: 'p1' });
+
+/** Opens the dialog that narrows the first agent, with its projects read. */
+async function openNarrowing(): Promise<HTMLElement> {
+  fireEvent.click(within(await writerCard()).getByRole('button', { name: /^Narrow/ }));
+  const dialog = await screen.findByRole('dialog');
+  await within(dialog).findByRole('checkbox', { name: 'Articles' });
+  return dialog;
+}
+
+/** Opens the dialog that declines everything the first agent proposed. */
+async function openDeclining(): Promise<HTMLElement> {
+  fireEvent.click(within(await writerCard()).getByRole('button', { name: /^Decline all it proposed/ }));
+  return screen.findByRole('dialog');
+}
+
+describe('an agent’s activity', () => {
+  const PATH = '/auth/me/agents/g1/activity';
+  const PAGE = {
+    data: [entry('e1'), entry('e2', { action: 'agent.grant_paused', byAgent: false, projectName: null, path: null, reason: 'USER' })],
+    total: 3,
+    nextCursor: '2_5',
+    now: [
+      {
+        projectName: 'Book',
+        agent: { grantId: 'g1', agentName: 'Writer', userName: 'Ada', own: true, state: 'ACTIVE', activity: 'READING', files: [{ fileNodeId: 'f1', path: 'docs/intro.adoc' }], lastActivityAt: '2027-01-02T10:00:00.000Z', activeUntil: null, allowedActions: [] },
+      },
+    ],
+    mostOpenSuggestions: { projectName: 'Book', count: 12 },
+  };
+
+  it('shows what it does now, its use of each limit and what it did, a page at a time', async () => {
+    serve({
+      [PATH]: async (url) =>
+        url.searchParams.get('cursor') === '2_5'
+          ? json({ data: [entry('e3', { action: 'agent.read', operation: 'search', path: null })], total: 3, nextCursor: null, now: [], mostOpenSuggestions: null })
+          : json(PAGE),
+    });
+    const writer = await writerCard();
+    fireEvent.click(within(writer).getByRole('button', { name: 'Show its activity' }));
+    expect(await within(writer).findByText('Now reading docs/intro.adoc in Book')).toBeInTheDocument();
+    expect(within(writer).getByText('12 of 500 (Book)')).toBeInTheDocument();
+    expect(within(writer).getByText('at most 200')).toBeInTheDocument();
+    const list = within(writer).getByRole('list', { name: 'What it did' });
+    expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent('Agent Proposed Changes');
+    expect(within(list).getAllByRole('listitem')[1]).toHaveTextContent('by you');
+    fireEvent.click(within(writer).getByRole('button', { name: 'Show more of its activity' }));
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(3));
+    expect(within(writer).getByText('Now reading docs/intro.adoc in Book')).toBeInTheDocument();
+  });
+
+  it.each<[string, Route]>([
+    ['the server answers an error', async () => json({ error: { code: 'NOT_FOUND', message: 'Agent not found' } }, 404)],
+    ['the network fails', async () => {
+        throw new Error('offline');
+      }],
+  ])('says so when %s, not stuck on loading', async (_case, route) => {
+    serve({ [PATH]: route });
+    const writer = await writerCard();
+    fireEvent.click(within(writer).getByRole('button', { name: 'Show its activity' }));
+    expect(await within(writer).findByRole('alert')).toHaveTextContent(/Could not load its activity/);
+    expect(within(writer).queryByText(/Loading its activity/)).toBeNull();
+  });
+});
+
+describe('taking access away from an agent', () => {
+  const PATH = '/auth/me/agents/g1';
+
+  it('sends only what changed and shows the grant as narrowed', async () => {
+    const fetchMock = serve({
+      '/auth/me/agents/g1/projects': projects,
+      [PATH]: async () => json({ data: { ...GRANT, scopes: ['files:read'], expiresAt: '2027-02-01T23:59:59.000Z' } }),
+    });
+    const dialog = await openNarrowing();
+    const save = within(dialog).getByRole('button', { name: 'Narrow' });
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Suggest changes and comment' }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Articles' }));
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(bodyTo(fetchMock, PATH)).toEqual({ scopes: ['files:read'], projects: ['p1'] });
+    expect(within(screen.getByRole('listitem', { name: 'Writer' })).getByText('Read files')).toBeInTheDocument();
+  });
+
+  it('limits a whole-project grant to paths, and lets a limited one only lose paths', async () => {
+    const fetchMock = serve({
+      '/auth/me/agents': async () => json({ data: [{ ...GRANT, pathPatterns: [] }], total: 1, nextCursor: null }),
+      '/auth/me/agents/g1/projects': projects,
+      [PATH]: async () => json({ data: GRANT }),
+    });
+    const dialog = await openNarrowing();
+    fireEvent.change(within(dialog).getByLabelText(/Only these paths/), { target: { value: 'docs/**\n\n images/** ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Narrow' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(bodyTo(fetchMock, PATH)).toEqual({ paths: ['docs/**', 'images/**'] });
+  });
+
+  it('does not let every permission, project or path go', async () => {
+    serve({ '/auth/me/agents/g1/projects': projects });
+    const dialog = await openNarrowing();
+    const save = within(dialog).getByRole('button', { name: 'Narrow' });
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'docs/**' }));
+    expect(tooltipOf(save)).toMatch(/Keep at least one path/);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'docs/**' }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Book' }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Articles' }));
+    expect(tooltipOf(save)).toMatch(/Keep at least one project/);
+  });
+
+  it.each<[string, Route]>([
+    ['the server refuses', async () => json({ error: { code: 'VALIDATION_ERROR', message: 'Narrowing cannot add a scope' } }, 400)],
+    ['the network fails', async () => {
+        throw new Error('offline');
+      }],
+  ])('keeps the dialog open and says why when %s', async (_case, route) => {
+    serve({ '/auth/me/agents/g1/projects': projects, [PATH]: route });
+    const dialog = await openNarrowing();
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Read files' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Narrow' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Could not narrow this agent/);
+  });
+
+  it('says its projects could not be read, and still narrows the rest', async () => {
+    serve({ '/auth/me/agents/g1/projects': async () => json({}, 500) });
+    fireEvent.click(within(await writerCard()).getByRole('button', { name: /^Narrow/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Could not load its projects/);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Read files' }));
+    expect(within(dialog).getByRole('button', { name: 'Narrow' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('stops requests from other editors at once', async () => {
+    const fetchMock = serve({
+      '/auth/me/agents': async () => json({ data: [{ ...GRANT, allowRequestsFromEditors: true }], total: 1, nextCursor: null }),
+      [PATH]: async () => json({ data: { ...GRANT, allowRequestsFromEditors: false } }),
+    });
+    const writer = await writerCard();
+    expect(within(writer).getByText('Allowed')).toBeInTheDocument();
+    fireEvent.click(within(writer).getByRole('button', { name: 'Stop requests from others' }));
+    expect(await within(writer).findByText('Only from you')).toBeInTheDocument();
+    expect(bodyTo(fetchMock, PATH)).toEqual({ allowRequestsFromEditors: false });
+    expect(within(writer).queryByRole('button', { name: 'Stop requests from others' })).toBeNull();
+  });
+});
+
+describe('declining everything an agent proposed', () => {
+  const WAITING = '/auth/me/agents/g1/waiting';
+  const DECLINE = '/auth/me/agents/g1/decline-all';
+  const ITEM = { id: 's1', kind: 'suggestion', updatedAt: '2027-01-02T10:00:00.000Z', projectName: 'Book', filePath: 'docs/intro.adoc', line: 4, operation: 'REPLACE', before: 'old', after: 'new' };
+  const ACTION = { id: 'a1', kind: 'pending-action', updatedAt: '2027-01-02T11:00:00.000Z', projectName: 'Articles', effects: ['Deletes old.adoc'] };
+  const LIST = { agentName: 'Writer', userName: 'Ada', data: [ITEM, ACTION], total: 2 };
+
+  it('stays disabled until the complete list is shown, then sends exactly that list', async () => {
+    const answers: Array<(response: Partial<Response>) => void> = [];
+    const fetchMock = serve({
+      [WAITING]: () => new Promise((resolve) => void answers.push(resolve)),
+      [DECLINE]: async () => json({ suggestions: 1, pendingActions: 1 }),
+    });
+    const dialog = await openDeclining();
+    expect(within(dialog).getByRole('button', { name: 'Decline all' })).toHaveAttribute('aria-disabled', 'true');
+    answers[0]?.(json(LIST));
+    expect(await within(dialog).findByText(/docs\/intro.adoc, line 4/)).toBeInTheDocument();
+    expect(within(dialog).getByText('Deletes old.adoc')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Decline 2' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(bodyTo(fetchMock, DECLINE)).toEqual({
+      items: [
+        { id: 's1', kind: 'suggestion', updatedAt: ITEM.updatedAt },
+        { id: 'a1', kind: 'pending-action', updatedAt: ACTION.updatedAt },
+      ],
+    });
+  });
+
+  it('after a refusal declines nothing until the current list is shown', async () => {
+    serve({
+      [WAITING]: async () => json(LIST),
+      [DECLINE]: async () => json({ error: { code: 'ITEMS_CHANGED', message: 'What this agent proposed changed' } }, 409),
+    });
+    const dialog = await openDeclining();
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Decline 2' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/changed/);
+    expect(tooltipOf(within(dialog).getByRole('button', { name: 'Decline 2' }))).toMatch(/Read the current list first/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Show the current list' }));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Decline 2' })).not.toHaveAttribute('aria-disabled', 'true'));
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
+  it('has nothing to decline when nothing waits', async () => {
+    serve({ [WAITING]: async () => json({ ...LIST, data: [], total: 0 }) });
+    const dialog = await openDeclining();
+    expect(await within(dialog).findByText('Nothing it proposed waits for a decision.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Decline all' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('refuses when more waits than can be declined at once', async () => {
+    serve({ [WAITING]: async () => json({ ...LIST, total: 5001 }) });
+    const dialog = await openDeclining();
+    expect(await within(dialog).findByText(/2 of 5001/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Decline all' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it.each<[string, Route]>([
+    ['the server answers an error', async () => json({}, 500)],
+    ['the network fails', async () => {
+        throw new Error('offline');
+      }],
+  ])('says so when %s, not stuck on loading', async (_case, route) => {
+    serve({ [WAITING]: route });
+    const dialog = await openDeclining();
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Could not load what it proposed/);
+    expect(within(dialog).queryByText(/Loading/)).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Decline all' })).toHaveAttribute('aria-disabled', 'true');
   });
 });

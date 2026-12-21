@@ -6,6 +6,47 @@ export function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
+/** What each recorded agent action is called. */
+const AGENT_ACTIONS: ReadonlyMap<string, string> = new Map([
+  ['agent.grant_created', 'Agent Connected'],
+  ['agent.grant_narrowed', 'Agent Access Narrowed'],
+  ['agent.grant_paused', 'Agent Paused'],
+  ['agent.grant_resumed', 'Agent Resumed'],
+  ['agent.grant_revoked', 'Agent Revoked'],
+  ['agent.token_issued', 'Agent Signed In'],
+  ['agent.token_refreshed', 'Agent Sign-in Renewed'],
+  ['agent.token_reuse_detected', 'Agent Token Reused'],
+  ['agent.token_revoked', 'Agent Token Revoked'],
+  ['agent.token_introspected', 'Agent Token Checked'],
+  ['agent.refused', 'Agent Refused'],
+  ['agent.read', 'Agent Read'],
+  ['agent.requested', 'Agent Asked'],
+  ['agent.proposed', 'Agent Proposed Changes'],
+  ['agent.suggestion_accepted', 'Suggestion Accepted'],
+  ['agent.suggestion_rejected', 'Suggestion Rejected'],
+  ['agent.suggestion_withdrawn', 'Suggestion Withdrawn'],
+  ['agent.suggestion_outdated', 'Suggestion Outdated'],
+  ['agent.accept_undone', 'Accepted Suggestions Undone'],
+  ['agent.edited', 'Agent Edited File'],
+  ['agent.file_created', 'Agent Created File'],
+  ['agent.file_uploaded', 'Agent Uploaded File'],
+  ['agent.file_deleted', 'Agent Deleted File'],
+  ['agent.file_moved', 'Agent Moved File'],
+  ['agent.committed', 'Agent Committed'],
+  ['agent.push_requested', 'Agent Asked to Push'],
+  ['agent.pending_action_approved', 'Agent Action Approved'],
+  ['agent.pending_action_rejected', 'Agent Action Rejected'],
+  ['agent.pending_action_expired', 'Agent Action Expired'],
+  ['agent.pending_action_cancelled', 'Agent Action Cancelled'],
+  ['agent.policy_changed', 'Agent Policy Changed'],
+  ['agent.client_registered', 'Agent Client Registered'],
+  ['agent.client_approved', 'Agent Client Approved'],
+  ['agent.client_suspended', 'Agent Client Suspended'],
+  ['agent.client_removed', 'Agent Client Removed'],
+  ['agent.instance_setting_changed', 'Instance Agent Setting Changed'],
+  ['agent.disconnected_by_owner', 'Agent Disconnected by Owner'],
+]);
+
 /**
  * Converts a raw audit-log action type string into a human-readable label.
  * Uses metadata where available to add context, for example the enabled/disabled state.
@@ -141,7 +182,7 @@ export function formatAuditAction(action: string, metadata: Record<string, unkno
     }
 
     default: {
-      return action;
+      return AGENT_ACTIONS.get(action) ?? action;
     }
   }
 }

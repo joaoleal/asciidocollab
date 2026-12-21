@@ -17,6 +17,8 @@ export interface PendingActionDto {
   summary: string;
   /** Every line naming exactly what the action removes or sends. */
   effects: string[];
+  /** The grant it was asked under, to filter by agent. */
+  grantId: string;
   /** The agent that asked. */
   agent: AgentPersonDto;
   /** The member the agent acts for. */

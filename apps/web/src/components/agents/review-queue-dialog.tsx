@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ClipboardCheck } from "lucide-react";
 import type { ReviewQueueEntryDto } from "@asciidocollab/shared";
 import { AgentBadge } from "@/components/agents/agent-badge";
+import { DeclineAllDialog } from "@/components/agents/decline-all-dialog";
 import { HostedSuggestionNotice, SuggestionBulkBar, SuggestionCard } from "@/components/review";
+import { useSuggestionDecisions } from "@/components/review/suggestion-decisions";
 import { AppDialog } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -29,7 +31,11 @@ function withChoices(known: FilterChoices, entries: readonly ReviewQueueEntryDto
   const agents = new Map(known.agents);
   const files = new Map(known.files);
   for (const entry of entries) {
-    if (entry.kind !== "suggestion") continue;
+    if (entry.kind === "pending-action") {
+      const { grantId, agent, actsFor } = entry.pendingAction;
+      agents.set(grantId, `${agent.displayName} for ${actsFor}`);
+      continue;
+    }
     const { grantId, author, actsFor, fileId, filePath } = entry.suggestion;
     if (grantId !== null) agents.set(grantId, actsFor === null ? author.displayName : `${author.displayName} for ${actsFor}`);
     if (fileId !== null && filePath !== null) files.set(fileId, filePath);
@@ -82,7 +88,8 @@ interface ReviewQueueDialogProperties {
 
 /**
  * Lists everything in a project that waits for a person's decision, across its files, filtered by agent
- * and file. Suggestions are accepted and rejected here with no file open. The list follows what others
+ * and file. Suggestions are accepted and rejected here with no file open,
+ * and under one agent's filter everything it proposed is declined together. The list follows what others
  * decide meanwhile and keeps the pages already shown.
  *
  * @param props - The project and what closes the list.
@@ -93,6 +100,8 @@ export function ReviewQueueDialog({ projectId, onClose }: ReviewQueueDialogPrope
   const [agent, setAgent] = useState(ANY);
   const [file, setFile] = useState(ANY);
   const [choices, setChoices] = useState(NO_CHOICES);
+  const [decliningAll, setDecliningAll] = useState(false);
+  const { canDecide } = useSuggestionDecisions();
   const [loadingMore, setLoadingMore] = useState(false);
   const latest = useRef(0);
   const shown = useRef(0);
@@ -182,6 +191,19 @@ export function ReviewQueueDialog({ projectId, onClose }: ReviewQueueDialogPrope
       {queue.kind === "ready" && queue.total === 0 && (
         <p className="text-sm text-muted-foreground">{filtered ? "Nothing matches these filters." : "Nothing waits for a decision."}</p>
       )}
+      {canDecide && agent !== ANY && queue.kind === "ready" && queue.total > 0 && (
+        <div className="flex">
+          <Button
+            size="toolbar"
+            variant="outline"
+            opens="dialog"
+            tooltip="Lists everything this agent proposed in the project, whatever the file, and declines it"
+            onClick={() => setDecliningAll(true)}
+          >
+            Decline all of this agent
+          </Button>
+        </div>
+      )}
       <SuggestionBulkBar suggestions={suggestions} />
       {queue.kind === "ready" && queue.total > 0 && (
         <ul className="flex flex-col gap-2">
@@ -194,6 +216,18 @@ export function ReviewQueueDialog({ projectId, onClose }: ReviewQueueDialogPrope
         <Button size="form" variant="outline" busy={loadingMore} onClick={() => void loadMore()}>
           {`Show more (${queue.entries.length} of ${queue.total})`}
         </Button>
+      )}
+      {decliningAll && (
+        <DeclineAllDialog
+          grantId={agent}
+          agentName={choices.agents.get(agent) ?? "this agent"}
+          projectId={projectId}
+          onClose={() => setDecliningAll(false)}
+          onDeclined={() => {
+            setDecliningAll(false);
+            void load();
+          }}
+        />
       )}
     </AppDialog>
   );

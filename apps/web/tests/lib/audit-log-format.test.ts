@@ -83,6 +83,11 @@ describe('formatAuditAction', () => {
   test('file.moved', () => expect(formatAuditAction('file.moved')).toBe('File Moved'));
   test('authz.denied', () => expect(formatAuditAction('authz.denied')).toBe('Authorization Denied'));
 
+  test('names what agents did and what was done to them', () => {
+    expect(formatAuditAction('agent.proposed')).toBe('Agent Proposed Changes');
+    expect(formatAuditAction('agent.grant_paused')).toBe('Agent Paused');
+  });
+
   test('unknown action type falls back to raw string', () =>
     expect(formatAuditAction('some.unknown_action')).toBe('some.unknown_action'));
 });

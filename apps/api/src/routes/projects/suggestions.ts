@@ -68,6 +68,7 @@ function entryOf(item: ReviewQueueItem): ReviewQueueEntryDto {
       state: action.state,
       summary: action.effects[0] ?? '',
       effects: [...action.effects],
+      grantId: action.grantId.value,
       agent: { displayName: item.agentName, kind: 'agent' },
       actsFor: item.userName,
       decidedBy: null,
