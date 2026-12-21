@@ -370,6 +370,12 @@ export function useEditorMount({
   // True once the engine has loaded and the grammar lint source is live; drives disabling nspell so the
   // two never double-flag a misspelling, and reverts to nspell if the engine never loads (degradation).
   const [grammarActive, setGrammarActive] = useState(false);
+  // Whether the engine failed to load. Until then a project that wants grammar checking waits for it:
+  // nspell's own dictionary knows one English, so running it meanwhile flags the project's correct
+  // spellings (`utilisation`) every time a file opens, and unflags them a moment later.
+  const [grammarFailed, setGrammarFailed] = useState(false);
+  const grammarWanted = grammarEnabled && grammarLanguageIsEnglish;
+  const nspellRuns = spellcheckEnabled && !grammarActive && (!grammarWanted || grammarFailed);
   const includePathsReference = useRef<string[]>(includePaths);
   useEffect(() => { includePathsReference.current = includePaths; }, [includePaths]);
   const imagePathsReference = useRef<string[]>(imagePaths);
@@ -553,7 +559,7 @@ export function useEditorMount({
         foldStorageKey: foldStorageKey ?? null,
         getSpellIgnore: () => spellIgnore ?? [],
         spellcheckLanguage,
-        spellcheckEnabled,
+        spellcheckEnabled: nspellRuns,
         // Grammar starts empty at mount: the WASM engine loads asynchronously, and the lifecycle effect
         // below reconfigures this compartment once it is ready (until then the nspell fallback is active).
         grammarLinterDeps: null,
@@ -814,7 +820,8 @@ export function useEditorMount({
 
   // Sync the spell-check language / enabled preference live via its Compartment — a fresh lint source
   // bound to the new language+enabled, so changes apply without a remount. While grammar checking is
-  // active, nspell is suppressed (Harper owns prose checking) so the two never double-flag a word.
+  // active or loading, nspell is suppressed (Harper owns prose checking) so the two never double-flag
+  // a word.
   useEffect(() => {
     if (!viewReference.current) return;
     viewReference.current.dispatch({
@@ -822,12 +829,12 @@ export function useEditorMount({
         createSpellcheckLinter(
           () => spellIgnore ?? [],
           spellcheckLanguage,
-          spellcheckEnabled && !grammarActive,
+          nspellRuns,
           () => crossDocumentNamesReference.current,
         ),
       ),
     });
-  }, [spellcheckLanguage, spellcheckEnabled, spellIgnore, grammarActive]);
+  }, [spellcheckLanguage, nspellRuns, spellIgnore]);
 
   /**
    * Dismiss one issue for this user: tell the engine to stop reporting that lint, persist the blob it
@@ -861,9 +868,7 @@ export function useEditorMount({
   useEffect(() => {
     const view = viewReference.current;
     if (!view) return;
-    const shouldActivate = grammarEnabled && grammarLanguageIsEnglish;
-
-    if (shouldActivate) {
+    if (grammarWanted) {
       let client = harperClientReference.current;
       // A reused client carries the PREVIOUS dialect, and applying the new one is asynchronous. The
       // lint source must not be installed until it has landed: reconfiguring first means the pass it
@@ -883,7 +888,11 @@ export function useEditorMount({
       // Surface the engine's real lifecycle to the panel: `loading` while the WASM warms up, `ready`
       // once it can lint, `failed` if init rejects — so the panel never shows an eternal "loading" for
       // an engine that has actually failed. Report the current status immediately, then on every change.
-      const reportStatus = () => onGrammarStatusChangeReference.current?.(toGrammarEngineStatus(activeClient.getStatus()));
+      const reportStatus = () => {
+        const status = toGrammarEngineStatus(activeClient.getStatus());
+        setGrammarFailed(status === 'failed');
+        onGrammarStatusChangeReference.current?.(status);
+      };
       const unsubscribe = activeClient.onStatusChange(() => {
         if (!cancelled) reportStatus();
       });
@@ -920,7 +929,7 @@ export function useEditorMount({
     setGrammarActive(false);
     onGrammarStatusChangeReference.current?.('disabled');
     return;
-  }, [grammarEnabled, grammarLanguageIsEnglish, grammarDialect, ignoreGrammarIssue]);
+  }, [grammarWanted, grammarDialect, ignoreGrammarIssue]);
 
   // Reconcile the whole project dictionary into the worker once grammar is active and whenever the
   // terms change, so accepted terms stop being flagged AND removed/cleared terms are flagged again —

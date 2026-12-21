@@ -1,0 +1,88 @@
+import { render, act } from '@testing-library/react';
+import { useEditorMount } from '@/hooks/use-editor-mount';
+
+jest.mock('@/lib/codemirror/asciidoc-language', () => ({ asciidoc: () => [] }));
+jest.mock('@/lib/create-harper-worker', () => ({ createHarperEngine: () => ({}) }));
+
+/** The engine as this suite drives it: it stays on `loading` until a test finishes its warm-up. */
+const engine = { status: 'loading', listeners: new Set<() => void>(), finish: (): void => undefined };
+jest.mock('@/lib/codemirror/harper/harper-worker-client', () => ({
+  ...(jest.requireActual('@/lib/codemirror/harper/harper-worker-client') as object),
+  createHarperWorkerClient: () => ({
+    getStatus: () => engine.status,
+    onStatusChange: (listener: () => void) => {
+      engine.listeners.add(listener);
+      return () => engine.listeners.delete(listener);
+    },
+    isReady: () => engine.status === 'ready',
+    setDialect: async () => undefined,
+    warmUp: () => new Promise<void>((resolve) => { engine.finish = resolve; }),
+    lint: async () => [],
+    resetWords: async () => undefined,
+    importIgnoredLints: async () => undefined,
+    dispose: async () => undefined,
+  }),
+}));
+
+/** Whether each spell-check source the editor installed was switched on, oldest first. */
+const spellcheckers: boolean[] = [];
+jest.mock('@/lib/codemirror/editor-spellcheck-linter', () => ({
+  ...(jest.requireActual('@/lib/codemirror/editor-spellcheck-linter') as object),
+  createSpellcheckLinter: (_ignored: unknown, _language: unknown, enabled: boolean) => {
+    spellcheckers.push(enabled);
+    return [];
+  },
+}));
+
+const noop = (): void => undefined;
+
+function Harness({ grammarEnabled }: { grammarEnabled: boolean }): React.JSX.Element {
+  const result = useEditorMount({
+    content: 'Plan the utilisation.\n',
+    canEdit: true,
+    includePaths: [],
+    onDocChange: noop,
+    onCursorChange: noop,
+    onOutlineChange: noop,
+    spellcheckEnabled: true,
+    grammarEnabled,
+    grammarLanguageIsEnglish: true,
+  });
+  return <div ref={result.containerReference} />;
+}
+
+/** Moves the engine to its final status, as the end of its warm-up does. */
+async function finishWarmUp(status: 'ready' | 'failed'): Promise<void> {
+  await act(async () => {
+    engine.status = status;
+    for (const listener of engine.listeners) listener();
+    engine.finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+describe('the fallback spell checker', () => {
+  beforeEach(() => {
+    engine.status = 'loading';
+    engine.listeners.clear();
+    spellcheckers.length = 0;
+  });
+
+  it('stays off while the grammar engine loads and once it runs', async () => {
+    await act(async () => { render(<Harness grammarEnabled />); });
+    expect(spellcheckers).not.toContain(true);
+    await finishWarmUp('ready');
+    expect(spellcheckers).not.toContain(true);
+  });
+
+  it('takes over when the grammar engine fails to load', async () => {
+    await act(async () => { render(<Harness grammarEnabled />); });
+    await finishWarmUp('failed');
+    expect(spellcheckers.at(-1)).toBe(true);
+  });
+
+  it('runs from the start when grammar checking is off', async () => {
+    await act(async () => { render(<Harness grammarEnabled={false} />); });
+    expect(spellcheckers.at(-1)).toBe(true);
+  });
+});
