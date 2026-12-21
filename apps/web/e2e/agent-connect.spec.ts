@@ -17,9 +17,9 @@ test.describe.configure({ mode: 'serial' });
  * @returns Each project's id.
  */
 function listedIds(body: unknown): string[] {
-  const data: unknown = body !== null && typeof body === 'object' ? Reflect.get(body, 'data') : undefined;
-  if (!Array.isArray(data)) throw new Error('expected a data array');
-  return data.map((item: unknown) => stringAt(item, 'id'));
+  const items: unknown = body !== null && typeof body === 'object' ? Reflect.get(body, 'items') : undefined;
+  if (!Array.isArray(items)) throw new Error('expected an items array');
+  return items.map((item: unknown) => stringAt(item, 'id'));
 }
 
 test('an agent connects by device code for one project, reads only it, and loses access when revoked', async ({ page }) => {

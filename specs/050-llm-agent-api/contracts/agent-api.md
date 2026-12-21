@@ -34,7 +34,7 @@ that document must state.
 - **Change notices**: when the agent has an open edit session, every response carries `Agent-Changes: files=<n>;
   overlapping=<n>` and JSON bodies carry `changes: [{ fileId, path, by, lines: [from,to], overlapsClaim }]`
   (FR-063).
-- **Paging**: `Link` (RFC 8288) `rel="next"` with an opaque cursor; `limit` ≤ 200.
+- **Paging**: a listing answers `{ items: [...] }`; `Link` (RFC 8288) `rel="next"` with an opaque cursor; `limit` ≤ 200.
 - **Audit**: every success and every refusal (research D5, FR-072).
 
 Rate-limit families (config `agent.api.<family>`): `read`, `search`, `write`, `upload`, `events`.

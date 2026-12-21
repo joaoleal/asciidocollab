@@ -93,7 +93,7 @@ test('a project starts with agents off; its owner allows suggestions, and turnin
       expect(project.status).toBe(200);
     });
 
-    await test.step('an editor cannot open the AI agents section or change the policy', async () => {
+    await test.step('an editor cannot open the project settings or change the policy', async () => {
       const editor = await addMemberToProject(page, bookId, 'editor');
       memberEmails.push(editor.email);
       const editorContext = await browser.newContext();
@@ -101,7 +101,8 @@ test('a project starts with agents off; its owner allows suggestions, and turnin
         const editorPage = await editorContext.newPage();
         await editorPage.request.post(`${API_URL}/auth/login`, { data: { email: editor.email, password: editor.password } });
         await editorPage.goto(`/dashboard/projects/${bookId}/settings?section=agents`);
-        await expect(editorPage.getByRole('heading', { name: 'Project Settings' })).toBeVisible();
+        // Project settings belong to the owner, so the whole page is refused, not just the section.
+        await expect(editorPage.getByRole('heading', { name: 'Not Authorised' })).toBeVisible();
         await expect(editorPage.getByText('AI Agents', { exact: true })).toHaveCount(0);
         await expect(editorPage.getByText('Save the agent policy')).toHaveCount(0);
         const refused = await editorPage.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'ALLOWED' } });
