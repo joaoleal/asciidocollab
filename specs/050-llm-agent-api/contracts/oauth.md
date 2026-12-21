@@ -60,14 +60,15 @@ Rate limit: `decision`.
 | `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` (an `MCP`-audience access token), `subject_token_type=…:access_token`, `resource=…/agent/v1`, `subject_dpop` (the DPoP proof the agent sent with its MCP request: `htu` = the MCP URL, at most 60 s old) | any caller: the result can never be broader. An `AGENT_API` access token for the same grant, user and permissions, bound to the key of the caller's own `DPoP` proof, lifetime ≤ 5 minutes, no refresh token, revoked with the subject token (`AgentToken.subjectTokenId`); audit records carry `via: 'mcp'` (research D16) |
 
 Success: `{ access_token, token_type: "DPoP", expires_in: 600, refresh_token, scope, authorization_details }`.
-`DPoP` nonce: a missing or stale nonce answers `400 use_dpop_nonce` with a `DPoP-Nonce` header.
+`DPoP` nonce: a missing or stale nonce answers `400 use_dpop_nonce` with a `DPoP-Nonce` header; every answer to a request
+whose proof was good, success or not, carries the nonce for the next one.
 
 ## Revocation and introspection
 
 | Route | Notes |
 |---|---|
 | `POST /oauth/revoke` (RFC 7009) | `token`, `token_type_hint`; revoking a refresh token revokes the grant; always `200`. Rate limit: `revoke`. |
-| `POST /oauth/introspect` (RFC 7662) | confidential clients and `apps/mcp` only; `{ active, scope, client_id, sub, exp, cnf: { jkt }, aud, authorization_details }` only for a token issued to the calling client (for `apps/mcp`: an `MCP`-audience token), otherwise `{ active: false }`. Rate limit: `introspect`, per client; every call audited. |
+| `POST /oauth/introspect` (RFC 7662) | confidential clients and `apps/mcp` only; `{ active, scope, client_id, sub, exp, cnf: { jkt }, aud, authorization_details }` only for a token issued to the calling client (for `apps/mcp`: an `MCP`-audience token), otherwise `{ active: false }`. Rate limit: `introspect`, per address before the caller is authenticated and per client after it; every call audited. |
 
 ## Dynamic registration (RFC 7591)
 

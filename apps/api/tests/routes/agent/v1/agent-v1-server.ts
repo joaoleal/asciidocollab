@@ -7,6 +7,8 @@ import {
   AgentGrantId,
   AgentRefusal,
   AgentRefusedError,
+  AgentRequestRefusedError,
+  DpopNonceRequiredError,
   ProjectId,
   Timestamps,
   InvalidAgentTokenError,
@@ -25,6 +27,12 @@ export const OTHER_PROJECT_ID = '550e8400-e29b-41d4-a716-446655440012';
 export const FILE_ID = '550e8400-e29b-41d4-a716-446655440051';
 export const GRANT_ID = '550e8400-e29b-41d4-a716-446655440031';
 export const VALID_TOKEN = 'good-token';
+/** A token whose proof lacks the server nonce. */
+export const NONCELESS_TOKEN = 'nonceless-token';
+/** A token of a paused grant. */
+export const PAUSED_TOKEN = 'paused-token';
+/** The nonce the stand-in server offers. */
+export const NEXT_NONCE = 'next-nonce';
 const MINUTE = 60_000;
 
 /** Headers an authenticated agent sends; the stand-in authentication accepts any proof. */
@@ -119,12 +127,21 @@ export function refusedForRole(): { success: false; error: AgentRefusedError } {
   return { success: false, error: new AgentRefusedError(AgentRefusal.create('role')) };
 }
 
+/** Allowances a test tightens; generous by default. */
+export interface AgentV1Limits {
+  /** Requests per family per grant in a minute. */
+  perGrant?: number;
+  /** Failed authentications per address in a minute. */
+  failedAuthentication?: number;
+}
+
 /**
  * Builds the agent interface with stand-in authentication and scripted read use cases.
  *
+ * @param limits - Allowances to tighten.
  * @returns The ready server and the stubs to script.
  */
-export async function buildAgentV1Server(): Promise<AgentV1Server> {
+export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<AgentV1Server> {
   const app = Fastify({ logger: false });
   const agent = authenticatedAgent();
   const stubs: ReadStubs = {
@@ -140,13 +157,13 @@ export async function buildAgentV1Server(): Promise<AgentV1Server> {
     unregisterStream: jest.fn(),
   };
   decorateApp(app, 'config', {
-    agent: { api: each(1000), apiPerClient: each(1000), streams: { perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 } },
+    agent: { api: each(limits.perGrant ?? 1000), apiPerClient: each(1000), streams: { perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 } },
     storage: { maxUploadSizeBytes: 10_485_760 },
   });
   decorateApp(app, 'agent', {
     addresses: { issuer: ISSUER, agentApiResource: `${ISSUER}/agent/v1`, mcpResource: `${ISSUER}/mcp`, verificationUri: `${ISSUER}/device` },
     clock: { now: () => new Date('2026-12-10T10:00:00Z') },
-    failedAuthentication: new FailedAuthenticationLimiter({ rateLimitMax: 1000, rateLimitWindow: MINUTE }),
+    failedAuthentication: new FailedAuthenticationLimiter({ rateLimitMax: limits.failedAuthentication ?? 1000, rateLimitWindow: MINUTE }),
     settings: {
       defaults: async () => ({
         readMaxBytes: 1_048_576,
@@ -164,11 +181,25 @@ export async function buildAgentV1Server(): Promise<AgentV1Server> {
     },
     usage: { usedOn: async () => 3 },
     authenticate: {
-      execute: async (command: { accessToken: string }): Promise<Result<AuthenticatedAgent, AgentAuthenticationError>> =>
-        command.accessToken === VALID_TOKEN
-          ? { success: true, value: agent }
-          : { success: false, error: new InvalidAgentTokenError() },
+      execute: async (command: { accessToken: string }): Promise<Result<AuthenticatedAgent, AgentAuthenticationError>> => {
+        switch (command.accessToken) {
+          case VALID_TOKEN: {
+            return { success: true, value: agent };
+          }
+          case NONCELESS_TOKEN: {
+            return { success: false, error: new DpopNonceRequiredError(NEXT_NONCE) };
+          }
+          case PAUSED_TOKEN: {
+            const refusal = AgentRefusal.create('grant_state');
+            return { success: false, error: new AgentRequestRefusedError(refusal, agent.grant.id, agent.client.id) };
+          }
+          default: {
+            return { success: false, error: new InvalidAgentTokenError() };
+          }
+        }
+      },
     },
+    dpop: { currentNonce: async () => NEXT_NONCE },
     listProjects: { execute: stubs.listProjects },
     getProject: { execute: stubs.getProject },
     listFiles: { execute: stubs.listFiles },

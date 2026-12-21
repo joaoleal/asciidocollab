@@ -1,6 +1,7 @@
 import {
   AgentOAuthError,
   AgentRefusedError,
+  AgentRequestRefusedError,
   AUDIT_AGENT_TOKEN_INTROSPECTED,
   AUDIT_AGENT_TOKEN_REFRESHED,
   AUDIT_AGENT_TOKEN_REUSE_DETECTED,
@@ -209,6 +210,15 @@ describe('revoking a token', () => {
 });
 
 describe('introspecting a token', () => {
+  it('names an authenticated confidential caller before it looks at any token', async () => {
+    const world = await oauthWorld();
+    const caller = await world.introspect.authenticateCaller(CONFIDENTIAL);
+    expect(caller.success && caller.value.clientId).toBe('confidential-agent');
+    expect(failure(await world.introspect.authenticateCaller({ ...CONFIDENTIAL, clientSecret: 'wrong' }))).toBe('invalid_client');
+    expect(failure(await world.introspect.authenticateCaller(PUBLIC))).toBe('invalid_client');
+    expect(await world.auditLogs.findAll()).toEqual([]);
+  });
+
   it('describes a live token issued to the calling client and audits every call', async () => {
     const world = await oauthWorld();
     const { tokens, grant } = await connectedAgent(world, { clientId: 'confidential-agent' });
@@ -320,6 +330,27 @@ describe('authenticating an agent request', () => {
     if (client === null) throw new Error('missing client');
     await world.clients.save(client.suspend(NOW));
     expect(failure(await call(world, tokens.accessToken, { jti: 'b' }))).toBe('refused:client_not_allowed');
+  });
+
+  it('refuses every request while agents are off on the instance', async () => {
+    const world = await oauthWorld();
+    const { tokens } = await connectedAgent(world);
+    await world.settings.setMode('off');
+    expect(failure(await call(world, tokens.accessToken, { jti: 'a' }))).toBe('refused:instance_setting');
+    await world.settings.setMode('on');
+    expect(succeeded(await call(world, tokens.accessToken, { jti: 'b' }))).toBe(true);
+  });
+
+  it('names the grant and client of a refused request, so it can still be counted', async () => {
+    const world = await oauthWorld();
+    const { tokens, grant } = await connectedAgent(world);
+    await world.endAgentGrant.pause(grant.id, 'USER', { actorId: USER });
+    const result = await call(world, tokens.accessToken, { jti: 'a' });
+    const error = result.success ? null : result.error;
+    expect(error).toBeInstanceOf(AgentRequestRefusedError);
+    if (!(error instanceof AgentRequestRefusedError)) return;
+    expect(error.grantId.equals(grant.id)).toBe(true);
+    expect(error.clientId.equals(grant.agentClientId)).toBe(true);
   });
 
   it('refuses a revoked grant’s token', async () => {

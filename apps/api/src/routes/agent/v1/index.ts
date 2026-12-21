@@ -55,6 +55,7 @@ export async function agentV1Routes(app: FastifyInstance): Promise<void> {
           // agent container, which exists only once a database does.
           failedAuthentication: (request) => request.server.agent.failedAuthentication,
           identify: agentIdentity,
+          nonceChallenged: (request) => request.agentNonceChallenged === true,
           limits: agentSizeLimits,
           quota: agentAllowance,
         });

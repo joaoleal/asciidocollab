@@ -13,7 +13,10 @@ import {
   AGENT_HEADERS,
   FILE_ID,
   GRANT_ID,
+  NEXT_NONCE,
+  NONCELESS_TOKEN,
   OTHER_PROJECT_ID,
+  PAUSED_TOKEN,
   PROJECT_ID,
   buildAgentV1Server,
   notInGrant,
@@ -151,6 +154,37 @@ describe('the agent interface', () => {
       });
       expect(response.statusCode).toBe(401);
       expect(server.stubs.getProject).not.toHaveBeenCalled();
+    });
+
+    it('gives the nonce for the next request with every answer to good credentials', async () => {
+      server.stubs.listProjects.mockResolvedValue({ success: true, value: { items: [], next: null } });
+      const answered = await get(server.app, PROJECTS_URL);
+      expect(answered.statusCode).toBe(200);
+      expect(answered.headers['dpop-nonce']).toBe(NEXT_NONCE);
+    });
+
+    it('never locks an address out for being asked for a nonce, but does for bad tokens', async () => {
+      const strict = await buildAgentV1Server({ failedAuthentication: 2 });
+      const statuses: number[] = [];
+      for (const token of [NONCELESS_TOKEN, NONCELESS_TOKEN, NONCELESS_TOKEN, 'wrong', 'wrong', 'wrong']) {
+        const response = await get(strict.app, PROJECTS_URL, { authorization: `DPoP ${token}` });
+        statuses.push(response.statusCode);
+      }
+      await strict.app.close();
+      expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+    });
+
+    it('counts a request of a paused grant against its limits', async () => {
+      const strict = await buildAgentV1Server({ perGrant: 2 });
+      const answers = [];
+      for (let index = 0; index < 3; index += 1) {
+        answers.push(await get(strict.app, PROJECTS_URL, { authorization: `DPoP ${PAUSED_TOKEN}` }));
+      }
+      await strict.app.close();
+      expect(answers.map((answer) => answer.statusCode)).toEqual([403, 403, 429]);
+      expect(answers[0]?.json()).toMatchObject({ refusal: { reason: 'grant_state' } });
+      expect(answers[0]?.headers['ratelimit']).toContain('"grant-read";r=1');
+      expect(strict.stubs.listProjects).not.toHaveBeenCalled();
     });
 
     it('refuses a browser session cookie even beside a valid token', async () => {

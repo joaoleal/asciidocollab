@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
-  AgentRefusedError,
+  AgentRequestRefusedError,
   DpopNonceRequiredError,
   InvalidDpopProofError,
   utcDay,
@@ -10,13 +10,17 @@ import type { AgentTokenAudience } from '@asciidocollab/primitives';
 import { agentProblemType } from '@asciidocollab/shared';
 import type { ProblemDetailsDto } from '@asciidocollab/shared';
 import { DPOP_ALGORITHMS } from '@asciidocollab/infrastructure';
-import { refusalProblem, sendAgentProblem } from './agent-problem-details';
+import { sendAgentProblem } from './agent-problem-details';
 import type { AgentAllowance, AgentRequestIdentity, AgentSizeLimits } from './agent-rate-limit';
 
 declare module 'fastify' {
   interface FastifyRequest {
     /** The authenticated agent, set by the agent authentication hook; absent on every other route. */
     agentAuth?: AuthenticatedAgent;
+    /** Set when the credentials were good but the grant, client or instance does not allow the request. */
+    agentRefusal?: AgentRequestRefusedError;
+    /** Set when the only thing missing was the server nonce, which is no failed authentication. */
+    agentNonceChallenged?: boolean;
   }
 }
 
@@ -90,7 +94,12 @@ export interface AgentAuthenticationOptions {
  * request carrying the browser session cookie is refused (401 `agent_credentials_required`, so a browser
  * session can never act as an agent) and so is any request with an `Origin` header (403, so no web page
  * can drive the agent interface); then the `DPoP` token and proof are checked against the configured
- * public URL. A stale or missing nonce answers 401 `use_dpop_nonce` with a fresh `DPoP-Nonce`.
+ * public URL. A stale or missing nonce answers 401 `use_dpop_nonce` with a fresh `DPoP-Nonce`, and every
+ * answer to a request that authenticated carries the nonce for the next one.
+ *
+ * A request that authenticated but is refused (paused grant, unapproved client, agents off) is answered
+ * from a `preParsing` hook, still before its body is read. Install the rate limit on the scope first:
+ * its hook then runs before that one and counts the refused request too.
  *
  * @param scope - The encapsulated agent scope.
  * @param options - The interface the scope serves.
@@ -118,30 +127,38 @@ export function installAgentAuthentication(scope: FastifyInstance, options: Agen
       url: expectedHtu(agent.addresses.issuer, request.url),
       audience: options.audience,
     });
-    if (result.success) {
-      request.agentAuth = result.value;
+    const error = result.success ? null : result.error;
+    if (result.success) request.agentAuth = result.value;
+    if (error instanceof AgentRequestRefusedError) request.agentRefusal = error;
+    if (error === null || error instanceof AgentRequestRefusedError) {
+      reply.header('dpop-nonce', await agent.dpop.currentNonce());
       return;
     }
-    const { error } = result;
     if (error instanceof DpopNonceRequiredError) {
+      request.agentNonceChallenged = true;
       reply.header('dpop-nonce', error.nonce);
       return unauthorized(reply, 'use_dpop_nonce', 'Retry with the nonce in the DPoP-Nonce header.');
     }
     if (error instanceof InvalidDpopProofError) return unauthorized(reply, 'invalid_dpop_proof', 'The DPoP proof is not valid for this request.');
-    if (error instanceof AgentRefusedError) return sendAgentProblem(reply, refusalProblem(error.refusal));
     return unauthorized(reply, 'invalid_token', 'The access token is not valid.');
+  });
+  scope.addHook('preParsing', async (request, _reply, payload) => {
+    if (request.agentRefusal !== undefined) throw request.agentRefusal;
+    return payload;
   });
 }
 
 /**
- * Reads the grant and client of an authenticated agent request, for the rate limiter.
+ * Reads the grant and client of an agent request whose credentials were good, for the rate limiter;
+ * a request refused for its grant, client or instance counts like any other.
  *
  * @param request - Agent request after the authentication hook ran.
  * @returns Its identity, or null before or without authentication.
  */
 export function agentIdentity(request: FastifyRequest): AgentRequestIdentity | null {
-  const auth = request.agentAuth;
-  return auth === undefined ? null : { grantId: auth.grant.id.value, clientId: auth.client.id.value };
+  const { agentAuth: auth, agentRefusal: refused } = request;
+  if (auth !== undefined) return { grantId: auth.grant.id.value, clientId: auth.client.id.value };
+  return refused === undefined ? null : { grantId: refused.grantId.value, clientId: refused.clientId.value };
 }
 
 /**

@@ -7,10 +7,13 @@ that document must state.
 ## Cross-cutting rules
 
 - **Auth**: `Authorization: DPoP <token>` + `DPoP` proof on every request; audience `AGENT_API`. A `sessionId` cookie or
-  an `Origin` header → `401` / `403` (research D4). `WWW-Authenticate: DPoP` with `error`, and `DPoP-Nonce` when a
-  fresh nonce is needed.
+  an `Origin` header → `401` / `403` (research D4). `WWW-Authenticate: DPoP` with `error`. A missing or stale
+  nonce answers `401 use_dpop_nonce` with `DPoP-Nonce`, which never counts as a failed authentication; every answer to
+  an authenticated request carries the nonce for the next one. While agents are off on the instance, every request is
+  refused with `instance_setting`, whatever the route.
 - **Permission**: `AgentAuthorizer` at the start of the use case and again before any write lands (research D5).
-  Outside the grant or missing → `404` identical bodies (FR-020).
+  Outside the grant or missing → `404` identical bodies (FR-020). Scope, role and policy are judged before paths, so a
+  refusal for one of them reads the same for a hidden file and a missing one.
 - **Errors**: `application/problem+json` (RFC 9457) with `type`, `title`, `status`, `detail` and, when relevant,
   `refusal: { reason: "role" | "scope" | "project_policy" | "project_switch" | "client_not_allowed" | "instance_setting" | "grant_state" | "claimed" | "quota" | "limit", detail }` (FR-016; this is the one list: the
   domain's internal `not_in_grant` is always answered as the 404 of a missing resource, and a suspended or removed
@@ -24,7 +27,8 @@ that document must state.
   whether its change landed.
 - **Limits**: `RateLimit-Policy`, `RateLimit` on every response, plus `Agent-Quota: edits=<left today>;
   open-suggestions=<left in this project>` and `Agent-Limits: read=<bytes>; batch=<changes>,<bytes>; upload=<bytes>`
-  (FR-071); `429` + `Retry-After`; size limits checked before work
+  (FR-071); `429` + `Retry-After`; a request refused for a paused grant, an unapproved client or the instance setting
+  counts too; size limits checked before work
   (FR-071) → `413` / `422` with the limit; an edit batch over 100 changes or 256 KiB is refused before any work. A
   grant paused by its quota resumes when the UTC day ends. Quota reached → `403 refusal.reason=quota` and the grant is paused.
 - **Change notices**: when the agent has an open edit session, every response carries `Agent-Changes: files=<n>;

@@ -46,6 +46,7 @@ export { ReviewCountConflictError } from './review/review-count-conflict';
 export { AgentStateTransitionError } from './agent/agent-state-transition';
 export { AgentPolicyNeedsGitError } from './agent/agent-policy-needs-git';
 export { AgentRefusedError } from './agent/agent-refused';
+export { AgentRequestRefusedError } from './agent/agent-request-refused';
 export { AgentGrantNotFoundError } from './agent/agent-grant-not-found';
 export { InvalidDpopProofError, type DpopProofFailure } from './agent/invalid-dpop-proof';
 export { DpopNonceRequiredError } from './agent/dpop-nonce-required';

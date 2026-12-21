@@ -85,8 +85,8 @@ async function issueFor(request: FastifyRequest, form: OAuthForm, jkt: string): 
 /**
  * Registers `POST /oauth/token` in a scope of its own, guarded by the failed-authentication counter it
  * shares with the agent interface. Every request needs a valid DPoP proof for this URL carrying a
- * current server nonce (`use_dpop_nonce` otherwise, with a fresh `DPoP-Nonce`); the tokens are bound to
- * the proof's key.
+ * current server nonce (`use_dpop_nonce` otherwise, with a fresh `DPoP-Nonce`), and every answer past that
+ * check carries the nonce for the next request; the tokens are bound to the proof's key.
  *
  * @param app - The OAuth scope.
  */
@@ -111,6 +111,8 @@ export async function oauthTokenRoute(app: FastifyInstance): Promise<void> {
         }
         return sendOAuthError(reply, 400, 'invalid_dpop_proof', 'A valid DPoP proof for this request is required.');
       }
+      // The nonce for the client's next request, so a renewal or the next poll needs no challenge first.
+      reply.header('dpop-nonce', await agent.dpop.currentNonce());
       const result = await issueFor(request, form, checked.value.jkt);
       if (result === null) return sendOAuthError(reply, 400, 'unsupported_grant_type');
       if (countsAsFailedAuthentication(grantType, result)) agent.failedAuthentication.recordFailure(request.ip);

@@ -463,7 +463,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     refresh: new RefreshAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, issueTokens, settings, auditLogs, clock, logger }),
     revoke: new RevokeAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, auditLogs, logger }),
     introspect: new IntrospectAgentTokenUseCase({ clients, tokens, grants, settings, auditLogs, clock, addresses, logger }),
-    authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, dpop, endAgentGrant, clock }),
+    authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, settings, dpop, endAgentGrant, clock }),
     registerClient: new RegisterAgentClientUseCase({ clients, settings, auditLogs, clock, logger }),
     approveClient: new ApproveAgentClientUseCase(manage),
     suspendClient: new SuspendAgentClientUseCase(manage),

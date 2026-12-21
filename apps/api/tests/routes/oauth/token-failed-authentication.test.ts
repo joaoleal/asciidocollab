@@ -23,7 +23,10 @@ async function tokenEndpoint(failure: AgentOAuthError | AgentRefusedError) {
   decorateApp(app, 'config', { agent: { oauth: { token: { rateLimitMax: 100, rateLimitWindow: 60_000 } } } });
   decorateApp(app, 'agent', {
     addresses: { issuer: 'https://docs.example.test', agentApiResource: '', mcpResource: '', verificationUri: '' },
-    dpop: { check: jest.fn().mockResolvedValue({ success: true, value: { jkt: 'thumbprint' } }) },
+    dpop: {
+      check: jest.fn().mockResolvedValue({ success: true, value: { jkt: 'thumbprint' } }),
+      currentNonce: async () => 'next-nonce',
+    },
     failedAuthentication,
     exchangeCode: { execute: answer },
     refresh: { execute: answer },
@@ -100,6 +103,13 @@ describe('POST /oauth/token failed-authentication accounting', () => {
     expect(response.statusCode).toBe(403);
     expect(response.json()).toMatchObject({ error: 'access_denied' });
     expect(failedAuthentication.retryAfterSeconds('127.0.0.1')).toBeNull();
+    await app.close();
+  });
+
+  it('gives a client the nonce for its next request with every answer to a good proof', async () => {
+    const { app } = await tokenEndpoint(oauth('authorization_pending'));
+    const response = await send(app, DEVICE_CODE_GRANT);
+    expect(response.headers['dpop-nonce']).toBe('next-nonce');
     await app.close();
   });
 

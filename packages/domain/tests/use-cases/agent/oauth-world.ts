@@ -249,7 +249,7 @@ export async function oauthWorld() {
     refresh: new RefreshAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, issueTokens, settings, auditLogs, clock }),
     revoke: new RevokeAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, auditLogs }),
     introspect: new IntrospectAgentTokenUseCase({ clients, tokens, grants, settings, auditLogs, clock, addresses: ADDRESSES }),
-    authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, dpop, endAgentGrant, clock }),
+    authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, settings, dpop, endAgentGrant, clock }),
   };
 }
 

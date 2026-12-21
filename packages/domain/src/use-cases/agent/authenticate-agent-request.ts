@@ -1,7 +1,7 @@
 import type { AgentTokenAudience } from '@asciidocollab/primitives';
 import type { AgentClient } from '../../entities/agent/agent-client';
 import type { AgentGrant } from '../../entities/agent/agent-grant';
-import { AgentRefusedError } from '../../errors/agent/agent-refused';
+import { AgentRequestRefusedError } from '../../errors/agent/agent-request-refused';
 import type { DpopNonceRequiredError } from '../../errors/agent/dpop-nonce-required';
 import { InvalidAgentTokenError } from '../../errors/agent/invalid-agent-token';
 import type { InvalidDpopProofError } from '../../errors/agent/invalid-dpop-proof';
@@ -13,6 +13,7 @@ import type { AgentPrincipal } from '../../services/agent-authorizer';
 import { constantTimeEquals, hashCredential } from '../../services/agent-credentials';
 import type { DpopProofCheck } from '../../services/dpop-proof-check';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
+import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { Result } from '../../types/result';
 import type { RequestContext } from '../../types/request-context';
 import { AgentRefusal } from '../../value-objects/agent/agent-refusal';
@@ -53,6 +54,8 @@ export interface AuthenticateAgentRequestDependencies {
   readonly grants: AgentGrantRepository;
   /** Registered clients. */
   readonly clients: AgentClientRepository;
+  /** The instance mode, which turns every agent away while agents are off. */
+  readonly settings: Pick<InstanceAgentSettings, 'mode'>;
   /** The DPoP proof rule, with its replay cache and nonces. */
   readonly dpop: DpopProofCheck;
   /** Revokes a grant whose token is presented with another key. */
@@ -66,18 +69,18 @@ export type AgentAuthenticationError =
   | InvalidAgentTokenError
   | InvalidDpopProofError
   | DpopNonceRequiredError
-  | AgentRefusedError;
+  | AgentRequestRefusedError;
 
 /**
  * Authenticates one agent request: the access token is looked up by its hash and must be a live access
  * token for this interface; the DPoP proof must be valid for this request, fresh, carry the current
  * nonce and never have been seen; the proof's key must be the token's (a valid token under another key
- * was stolen, so its grant is revoked with `KEY_MISMATCH`); the grant must be active and unexpired and
- * its client approved. The grant's last use is recorded at most once a minute.
+ * was stolen, so its grant is revoked with `KEY_MISMATCH`); the grant must be unexpired, agents allowed on
+ * the instance, the grant active and its client approved. A refusal of the last three names the grant and client. The grant's last use is recorded at most once a minute.
  */
 export class AuthenticateAgentRequestUseCase {
   /**
-   * @param deps - Tokens, grants, clients, the DPoP rule, revocation and clock.
+   * @param deps - Tokens, grants, clients, the instance mode, the DPoP rule, revocation and clock.
    */
   constructor(private readonly deps: AuthenticateAgentRequestDependencies) {}
 
@@ -111,16 +114,16 @@ export class AuthenticateAgentRequestUseCase {
     }
     const grant = await this.deps.grants.findById(token.grantId);
     if (grant === null || grant.state === 'REVOKED' || grant.expiresAt.getTime() <= now.getTime()) return invalid;
-    if (grant.state !== 'ACTIVE') {
-      return { success: false, error: new AgentRefusedError(AgentRefusal.create('grant_state', 'The grant is paused.')) };
-    }
+    const refused = (refusal: AgentRefusal): Result<AuthenticatedAgent, AgentAuthenticationError> => ({
+      success: false,
+      error: new AgentRequestRefusedError(refusal, grant.id, grant.agentClientId),
+    });
+    if ((await this.deps.settings.mode()) === 'off') return refused(AgentRefusal.create('instance_setting'));
+    if (grant.state !== 'ACTIVE') return refused(AgentRefusal.create('grant_state', 'The grant is paused.'));
     const client = await this.deps.clients.findById(grant.agentClientId);
     if (client === null) return invalid;
     if (!client.isUsable()) {
-      return {
-        success: false,
-        error: new AgentRefusedError(AgentRefusal.create('client_not_allowed', 'The agent client is not approved on this instance.')),
-      };
+      return refused(AgentRefusal.create('client_not_allowed', 'The agent client is not approved on this instance.'));
     }
     const used = grant.recordUse(now);
     if (used !== grant) await this.deps.grants.recordUse(grant.id, now);

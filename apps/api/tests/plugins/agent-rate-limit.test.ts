@@ -60,6 +60,7 @@ async function build(overrides: Partial<AgentRateLimitOptions> = {}): Promise<Bu
         ...limits(2),
         failedAuthentication,
         identify: identifyFromHeaders,
+        nonceChallenged: (request) => request.headers['x-test-nonce'] !== undefined,
         limits: async () => ({ readMaxBytes: 1_048_576, batchMaxChanges: 100, batchMaxBytes: 262_144, uploadMaxBytes: 10_485_760 }),
         quota: async (request) => (identifyFromHeaders(request) === null ? null : { editsLeft: 7, openSuggestionsLeft: 3 }),
         now: () => clock.now,
