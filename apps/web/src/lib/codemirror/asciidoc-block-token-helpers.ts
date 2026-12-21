@@ -762,6 +762,38 @@ export function endsTermLineText(input: PeekInput, offset: number): boolean {
 }
 
 /**
+ * The kind of list the item starting on the line at `offset` belongs to: items of one list share it, as
+ * Asciidoctor resolves their markers (`**`, `-`, `..`, `1.` for any number, `a.`, `I)`, `<1>`, `::`…).
+ *
+ * @param input - The look-ahead view over the input.
+ * @param offset - The first char of the line; the marker may be indented.
+ * @returns The kind, or `null` when the line starts no list item.
+ */
+export function listMarkerKey(input: PeekInput, offset: number): string | null {
+  if (startsCalloutMarker(input, offset)) return '<1>';
+  let at = offset;
+  while (isSpaceOrTab(input.peek(at))) at++;
+  const code = input.peek(at);
+  if (startsListMarker(input, at)) {
+    if (code >= 48 && code <= 57) return '1.';
+    if (code === STAR || code === DOT || code === DASH) {
+      let end = at;
+      while (input.peek(end) === code) end++;
+      return String.fromCodePoint(code).repeat(end - at);
+    }
+    const isUpper = code <= 90;
+    if (input.peek(at + 1) === DOT) return isUpper ? 'A.' : 'a.';
+    return isUpper ? 'I)' : 'i)';
+  }
+  const line: PeekInput = { peek: (ahead) => input.peek(offset + ahead) };
+  const term = findDescriptionTerm(line);
+  if (term === null) return null;
+  let end = term.termLength;
+  while (line.peek(end) === term.separator) end++;
+  return String.fromCodePoint(term.separator).repeat(end - term.termLength);
+}
+
+/**
  * Whether the line at `offset` starts a callout list item: `<1> text` or `<.> text`.
  *
  * @param input - The look-ahead view over the input.

@@ -1,4 +1,5 @@
 import { ContextTracker, type InputStream } from '@lezer/lr';
+import { listMarkerKey } from './asciidoc-block-token-helpers';
 
 /**
  * Document-header position tracking for the block tokenizer — the parse context that decides where an
@@ -53,6 +54,10 @@ export const LIST_ATTACHING = 2;
 export const LIST_AFTER_BLANK = 3;
 /** One blank line followed a `+`: the next block still attaches, but after a second one the item is over. */
 export const LIST_ATTACHING_AFTER_BLANK = 4;
+/** In a paragraph a `+` attached, which only the marker of a list still open ends. */
+export const LIST_ATTACHED = 5;
+/** After a term with no text on its line: the next line of text, past any blank lines, is its definition. */
+export const LIST_BARE_TERM = 6;
 
 /**
  * A table open at a position: its fence, cell separator and column styles, and where its next cell
@@ -85,6 +90,17 @@ export interface TableFrame {
   /** Per column, how many rows below the current one a row span still covers. */
   readonly below: readonly number[];
 }
+
+/** The lists open at a level and where the level stands to their items' continuation chain. */
+export interface ListChain {
+  /** The continuation state: {@link LIST_NONE} … {@link LIST_BARE_TERM}. */
+  readonly state: number;
+  /** The marker of each open list, outermost first, as {@link listMarkerKey} names it. */
+  readonly markers: readonly string[];
+}
+
+/** A level with no list open. */
+const NO_LIST: ListChain = { state: LIST_NONE, markers: [] };
 
 /** An open block: a compound block's fence line, or a table. */
 type Frame = string | TableFrame;
@@ -124,16 +140,16 @@ export interface BlockContext {
   readonly pending: PendingAttributes | null;
   /** The fence line of the open verbatim block (`------`), which only the same line closes; `null` outside one. */
   readonly verbatim: string | null;
-  /** The list continuation state at the current level: {@link LIST_NONE} … {@link LIST_ATTACHING_AFTER_BLANK}. */
-  readonly list: number;
-  /** The list continuation state of the level outside each open frame, saved when it opened. */
-  readonly outerLists: readonly number[];
+  /** The lists open at the current level. */
+  readonly list: ListChain;
+  /** The lists open at the level outside each open frame, saved when it opened. */
+  readonly outerLists: readonly ListChain[];
   /** The context's hash; the five plain header states hash to their own number. */
   readonly hash: number;
 }
 
 const HEADER_CONTEXTS: readonly BlockContext[] = [0, 1, 2, 3, 4].map((header) => ({
-  header, frames: [], pending: null, verbatim: null, list: LIST_NONE, outerLists: [], hash: header,
+  header, frames: [], pending: null, verbatim: null, list: NO_LIST, outerLists: [], hash: header,
 }));
 
 /**
@@ -149,8 +165,8 @@ export function headerContext(header: number): BlockContext {
 
 /** A context from its parts, hashed once (FNV-1a over its serialised form, kept clear of `0`–`4`). */
 function contextOf(header: number, frames: readonly Frame[], pending: PendingAttributes | null,
-  verbatim: string | null, list = LIST_NONE, outerLists: readonly number[] = []): BlockContext {
-  if (frames.length === 0 && pending === null && verbatim === null && list === LIST_NONE) return headerContext(header);
+  verbatim: string | null, list = NO_LIST, outerLists: readonly ListChain[] = []): BlockContext {
+  if (frames.length === 0 && pending === null && verbatim === null && list.state === LIST_NONE) return headerContext(header);
   const key = JSON.stringify([header, frames, pending, verbatim, list, outerLists]);
   let hash = 0x81_1C_9D_C5;
   for (let index = 0; index < key.length; index++) {
@@ -175,10 +191,35 @@ export function pendingStyle(context: BlockContext): string | null {
  * Where the current level stands to a list item's continuation chain.
  *
  * @param context - The parse context.
- * @returns One of {@link LIST_NONE} … {@link LIST_ATTACHING_AFTER_BLANK}.
+ * @returns One of {@link LIST_NONE} … {@link LIST_BARE_TERM}.
  */
 export function listState(context: BlockContext): number {
-  return context.list;
+  return context.list.state;
+}
+
+/**
+ * Whether a list marker ends the paragraph it stands in. Asciidoctor cuts an item's lines at the marker
+ * of any list still open, so that always ends a paragraph a `+` attached; one read straight after the
+ * item's text or a block ends at every marker, and one outside a list at none.
+ *
+ * @param context - The parse context.
+ * @param marker - The marker, as {@link listMarkerKey} names it.
+ * @returns `true` when a list item starts at the marker.
+ */
+export function markerEndsParagraph(context: BlockContext, marker: string): boolean {
+  return context.list.state === LIST_OPEN || continuesOpenList(context, marker);
+}
+
+/**
+ * Whether a list marker belongs to a list open at the current level, so its line starts the next item
+ * whatever stands above it.
+ *
+ * @param context - The parse context.
+ * @param marker - The marker, as {@link listMarkerKey} names it.
+ * @returns `true` when a list of that kind is open.
+ */
+export function continuesOpenList(context: BlockContext, marker: string): boolean {
+  return context.list.state !== LIST_NONE && context.list.markers.includes(marker);
 }
 
 /**
@@ -495,14 +536,29 @@ function readFence(input: InputStream, canonical: string): string {
   return canonical[0].repeat(length);
 }
 
-/** What a block opening at the current level keeps of the list state: whether a `+` attaches it. */
-function enteredList(list: number): number {
-  return list === LIST_ATTACHING || list === LIST_ATTACHING_AFTER_BLANK ? LIST_ATTACHING : LIST_NONE;
+/** What a block opening at the current level keeps of its lists: they stay open only when a `+` attaches it. */
+function enteredList(list: ListChain): ListChain {
+  return list.state === LIST_ATTACHING || list.state === LIST_ATTACHING_AFTER_BLANK ? { ...list, state: LIST_ATTACHING } : NO_LIST;
 }
 
-/** The list continuation state after a block closes, from the state it opened in. */
-function leftList(list: number): number {
-  return list === LIST_ATTACHING ? LIST_OPEN : LIST_NONE;
+/** The lists open after a block closes, from those kept when it opened. */
+function leftList(list: ListChain): ListChain {
+  return list.state === LIST_ATTACHING ? { ...list, state: LIST_OPEN } : NO_LIST;
+}
+
+/** Whether nothing follows the term separator (`::`, `;;`) at the input on its line. */
+function endsTermLine(input: InputStream): boolean {
+  let end = 0;
+  while (input.peek(end) === 58 || input.peek(end) === 59) end++;
+  while (input.peek(end) === 32 || input.peek(end) === 9) end++;
+  return input.peek(end) === 10 || input.peek(end) === -1;
+}
+
+/** The lists open after an item's marker: one of the same kind goes on, closing those inside it; else a new one opens. */
+function markedList(list: ListChain, marker: string | null): ListChain {
+  if (marker === null) return { ...list, state: LIST_OPEN };
+  const at = list.markers.indexOf(marker);
+  return { state: LIST_OPEN, markers: [...(at === -1 ? list.markers : list.markers.slice(0, at)), marker] };
 }
 
 /**
@@ -530,28 +586,46 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
   const leadsBlock = new Set([blockTitleToken, blockAttrToken, blockAnchorToken, stemAttrToken, blockColsToken, diagramDeclToken,
     admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken,
     attrEntryToken, itemAttributeToken, conditionalToken]);
+  const commentLines = new Set([commentLineToken, T.itemCommentToken]);
   const listMarkers = new Set([T.unorderedMarker, T.orderedMarker, T.checkDoneMarker, T.checkTodoMarker,
     T.calloutListMarker, T.descListToken]);
 
   /**
-   * The list continuation state after a token at the current level. It moves on tokens alone: lezer
-   * marks a cached node with the context its tokens left, but not with one a reduction leaves.
+   * The lists open after a token at the current level. They move on tokens alone: lezer marks a cached
+   * node with the context its tokens left, but not with one a reduction leaves.
    */
-  function listAfter(list: number, term: number, input: InputStream | null): number {
+  function listAfter(list: ListChain, term: number, input: InputStream | null): ListChain {
+    if (listMarkers.has(term)) return markedList(list, input === null ? null : listMarkerKey(input, 0));
+    if (term === T.descTermSeparator && input !== null && endsTermLine(input)) return { ...list, state: LIST_BARE_TERM };
+    const state = listStateAfter(list.state, term, input);
+    if (state === list.state) return list;
+    return state === LIST_NONE ? NO_LIST : { ...list, state };
+  }
+
+  /** The continuation state after a token that is no list marker. */
+  function listStateAfter(state: number, term: number, input: InputStream | null): number {
     if (continuations.has(term)) return LIST_ATTACHING;
-    if (listMarkers.has(term)) return LIST_OPEN;
-    if (list === LIST_NONE || input === null) return list;
+    if (state === LIST_NONE || input === null) return state;
     // A token inside a line belongs to the line's block.
-    if (input.pos > 0 && input.peek(-1) !== 10) return list;
+    if (input.pos > 0 && input.peek(-1) !== 10) return state;
     const isBlank = input.peek(0) === 10 || term === blankLineToken;
-    if (list === LIST_ATTACHING || list === LIST_ATTACHING_AFTER_BLANK) {
-      if (isBlank) return list === LIST_ATTACHING ? LIST_ATTACHING_AFTER_BLANK : LIST_NONE;
-      return leadsBlock.has(term) ? list : LIST_OPEN;
+    if (state === LIST_ATTACHING || state === LIST_ATTACHING_AFTER_BLANK) {
+      if (isBlank) return state === LIST_ATTACHING ? LIST_ATTACHING_AFTER_BLANK : LIST_NONE;
+      if (leadsBlock.has(term)) return state;
+      // Past a comment the item reads on as straight after its text.
+      return commentLines.has(term) ? LIST_OPEN : LIST_ATTACHED;
     }
+    if (state === LIST_BARE_TERM && (isBlank || term === commentLineToken || term === conditionalToken)) return state;
     if (isBlank) return LIST_AFTER_BLANK;
     // An indented literal paragraph below blank lines is the item's still.
     if (term === verbatimParagraphToken && (input.peek(0) === 32 || input.peek(0) === 9)) return LIST_OPEN;
-    return list === LIST_OPEN || term === conditionalToken ? list : LIST_NONE;
+    if (state === LIST_BARE_TERM) return listStateAfterBareTerm(term);
+    return state !== LIST_AFTER_BLANK || term === conditionalToken ? state : LIST_NONE;
+  }
+
+  /** The continuation state after the line below a term with no text: its definition, unless metadata ends the list. */
+  function listStateAfterBareTerm(term: number): number {
+    return leadsBlock.has(term) ? LIST_NONE : LIST_OPEN;
   }
 
   const verbatimFences = new Set([listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim]);
@@ -560,8 +634,9 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
   const cellMarks = new Set(['cellMark', 'literalCellMark', 'monoCellMark', 'strongCellMark', 'emphasisCellMark',
     'headerCellMark', 'headerStyleCellMark', 'asciidocCellMark'].map((name) => T[name]).filter((term) => term !== undefined));
   // Lines that leave pending block attributes in force: Asciidoctor collects every metadata line, and
-  // blank lines between them, before the block they describe.
-  const keepsPending = new Set([blankLineToken, commentLineToken, blockAnchorToken, blockTitleToken]);
+  // blank lines between them, before the block they describe, and resolves a directive before that.
+  const keepsPending = new Set([blankLineToken, commentLineToken, blockAnchorToken, blockTitleToken,
+    attrEntryToken, itemAttributeToken, conditionalToken]);
 
   /** The header state after a token, from the header state before it. */
   function headerAfter(context: number, term: number): number {
@@ -647,22 +722,22 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
       if (state.verbatim !== null) return state;
       const canonical = opensBlock.get(term);
       if (canonical !== undefined) {
-        return contextOf(BODY, [...frames, readFence(input, canonical)], null, null, LIST_NONE,
+        return contextOf(BODY, [...frames, readFence(input, canonical)], null, null, NO_LIST,
           [...state.outerLists, enteredList(state.list)]);
       }
       if (term === tableDelim) {
         const table = openTableFrame(input, readTableFence(input), state.pending,
           frames.some((frame) => typeof frame !== 'string'));
-        return contextOf(BODY, [...frames, table], null, null, LIST_NONE, [...state.outerLists, enteredList(state.list)]);
+        return contextOf(BODY, [...frames, table], null, null, NO_LIST, [...state.outerLists, enteredList(state.list)]);
       }
       if (closesBlock.has(term)) {
-        return contextOf(BODY, frames.slice(0, -1), null, null, leftList(state.outerLists.at(-1) ?? LIST_NONE),
+        return contextOf(BODY, frames.slice(0, -1), null, null, leftList(state.outerLists.at(-1) ?? NO_LIST),
           state.outerLists.slice(0, -1));
       }
       const innermost = frames.at(-1);
       if (cellMarks.has(term) && innermost !== undefined && typeof innermost !== 'string') {
         const spec = parseCellSpec(readCellSpecText(input, innermost.separator)) ?? { factor: 1, colspan: 1, rowspan: 1, style: null };
-        return contextOf(BODY, [...frames.slice(0, -1), placeCell(innermost, spec)], null, null, LIST_NONE, state.outerLists);
+        return contextOf(BODY, [...frames.slice(0, -1), placeCell(innermost, spec)], null, null, NO_LIST, state.outerLists);
       }
       const pending = pendingAfter(state, term, stream);
       const list = listAfter(state.list, term, stream);

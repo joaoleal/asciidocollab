@@ -1290,6 +1290,87 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(collectNodes(tree, 'AttachedContinuation')).toEqual([{ from: 14, to: 16 }]);
   });
 
+  test.each(['* a\n* bcd\n----\nq\n----\n', '* a\n\n* bcd\n----\nq\n----\n', 'x:: y\n. bcd\n----\nq\n----\n'])(
+    'an item over a fence of its length in %j is no two-line title', (source) => {
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'ListingBlock')).toEqual([{ from: source.indexOf('----'), to: source.length }]);
+      expect(hasNode(tree, 'Heading1')).toBe(false);
+    });
+
+  test('a two-line title after a list still is one', () => {
+    expect(hasNode(parseDocument('* a\n\nbcd\n----\n\nText\n'), 'Heading1')).toBe(true);
+  });
+
+  test.each(['quote', 'verse', 'abstract', 'example', 'sidebar'])('a label opens no admonition in a [%s] paragraph', (style) => {
+    const tree = parseDocument(`[${style}]\nNOTE: n\n`);
+    expect(hasNode(tree, 'AdmonitionNoteParagraph')).toBe(false);
+    expect(hasNode(tree, 'Paragraph')).toBe(true);
+  });
+
+  test('a verse keeps lines that look like list items', () => {
+    expect(hasNode(parseDocument('[verse, Me]\n- Hello\n- Goodbye\n'), 'UnorderedListItem')).toBe(false);
+    expect(hasNode(parseDocument('[quote, Me]\n- Hello\n- Goodbye\n'), 'UnorderedListItem')).toBe(true);
+  });
+
+  test('an indented paragraph is literal unless a style says otherwise', () => {
+    expect(hasNode(parseDocument('[quote]\n  text\n'), 'VerbatimParagraph')).toBe(false);
+    expect(hasNode(parseDocument('[.lead]\n  text\n'), 'VerbatimParagraph')).toBe(true);
+    expect(collectNodes(parseDocument('* a\n+\n  text\n* b\n'), 'VerbatimParagraph')).toEqual([{ from: 6, to: 17 }]);
+  });
+
+  test.each(['  text', 'NOTE: text', '.Text', 'text'])('the line %j below a bare term and a blank line is its definition', (line) => {
+    const source = `Term::\n\n${line}\n+\nmore\n`;
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'Paragraph')[0]).toEqual({ from: 8, to: 9 + line.length });
+    expect(hasNode(tree, 'VerbatimParagraph')).toBe(false);
+    expect(hasNode(tree, 'AttachedContinuation')).toBe(true);
+  });
+
+  // Each case: a document, and the text of the paragraph a list item holds, as Asciidoctor cuts it.
+  test.each([
+    ['* a\n+\nNOTE: hi\n* b\n* c\n', 'AdmonitionNoteParagraph', 'NOTE: hi\n', 3],
+    ['* a\n+\npara\n* b\n', 'Continuation', 'para\n', 2],
+    ['* a\n+\n\npara\n  * b\n', 'Paragraph', 'para\n', 2],
+    ['* a\n+\n.T\npara\n* b\n', 'Paragraph', 'para\n', 2],
+    ['* a\n** b\n+\npara\n* c\n', 'Continuation', 'para\n', 3],
+    ['* a\n+\n[source]\npara\n* b\n', 'VerbatimParagraph', 'para\n', 2],
+    ['* a\n+\n----\nx\n----\n+\npara\n* b\n', 'Paragraph', 'para\n', 2],
+    ['* a\n+\n----\nx\n----\ntext\n* b\n', 'Paragraph', 'text\n', 2],
+  ])('the next item of an open list ends the paragraph in %j', (source, node, text, items) => {
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, node).map(({ from, to }) => source.slice(from, to))).toEqual([text]);
+    expect(collectNodes(tree, 'UnorderedListItem')).toHaveLength(items);
+  });
+
+  test.each(['. c', '1. c', '** c', '- c', 'x:: c', '<1> c'])(
+    'a paragraph a `+` attached runs on over `%s`, whose list is not open', (line) => {
+      for (const [opening, node] of [['NOTE: para', 'AdmonitionNoteParagraph'], ['para', 'UnorderedListItem']]) {
+        const source = `* a\n+\n${opening}\n${line}\n`;
+        const from = node === 'UnorderedListItem' ? 0 : 6;
+        expect(collectNodes(parseDocument(source), node)).toEqual([{ from, to: source.length }]);
+      }
+    });
+
+  test('the marker of a list outside an attached block is text inside it', () => {
+    const source = '* a\n+\n====\n. x\n+\ny\n* z\n====\n';
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'OrderedListItem').map(({ from, to }) => source.slice(from, to))).toEqual(['. x\n+\ny\n* z\n']);
+    expect(collectNodes(tree, 'UnorderedListItem')).toHaveLength(1);
+  });
+
+  test.each([
+    ['1. a\n+\npara\n2. b\n', 'OrderedListItem', 2],
+    ['a. a\n+\npara\nb. b\n', 'OrderedListItem', 2],
+    ['i) a\n+\npara\nii) b\n', 'OrderedListItem', 2],
+    ['I) a\n+\npara\nii) b\n', 'OrderedListItem', 1],
+    ['<1> a\n+\npara\n<2> b\n', 'CalloutListItem', 2],
+    ['a:: b\n+\npara\nc:: d\n', 'DescriptionList', 2],
+    ['a:: b\n+\npara\nc;; d\n', 'DescriptionList', 1],
+    ['a:: b\nNOTE: hi\nc;; d\n', 'DescriptionList', 2],
+  ])('%j holds, of %s, %i', (source, node, count) => {
+    expect(collectNodes(parseDocument(source), node)).toHaveLength(count);
+  });
+
   test.each(['  * cost:: 5\nNOTE: x\n', '<1> foo:: bar\nNOTE: x\n', '  * cost:: 5\n:a: 1\nmore\n'])(
     'the text of the item %j is no definition, whatever `::` it holds', (source) => {
       const tree = parseDocument(source);
@@ -2039,11 +2120,26 @@ example block
       expect(hasNode(tree, 'CommentParagraph')).toBe(false);
     });
 
-    test('a styled paragraph ends at a block attribute line', () => {
-      const source = '[source]\ncode here\n[NOTE]\nA real note.\n';
+    test.each(['[NOTE]\n', '====\n', '----\n', '// c\n'])('a listing paragraph runs on over the line %j, up to a blank line', (line) => {
+      const source = `[source]\ncode here\n${line}more\n\nText\n`;
+      expect(collectNodes(parseDocument(source), 'VerbatimParagraph')).toEqual([{ from: 9, to: source.indexOf('\nText') }]);
+    });
+
+    test('a listing paragraph ends with the block around it', () => {
+      const source = '====\n[source]\ncode\n====\n\nText\n';
       const tree = parseDocument(source);
-      expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 9, to: source.indexOf('[NOTE]') }]);
+      expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 14, to: 19 }]);
+      expect(collectNodes(tree, 'ExampleBlock')).toEqual([{ from: 0, to: 24 }]);
+    });
+
+    test('a [stem] paragraph ends at a block attribute line', () => {
+      const tree = parseDocument('[stem]\nx^2\n[NOTE]\nA real note.\n');
+      expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 7, to: 11 }]);
       expect(hasNode(tree, 'BlockAttributeLine')).toBe(true);
+    });
+
+    test.each(['[source]\n:a: 1\n', '[source]\nifdef::x[]\n'])('the style of %j reaches the paragraph below', (source) => {
+      expect(collectNodes(parseDocument(`${source}code\n`), 'VerbatimParagraph')).toEqual([{ from: source.length, to: source.length + 5 }]);
     });
 
     test('a [source] listing fence keeps its listing block', () => {
