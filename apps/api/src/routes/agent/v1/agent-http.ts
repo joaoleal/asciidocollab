@@ -26,6 +26,19 @@ export const UNTRUSTED_TEXT_SCHEMA = {
 /** JSON schema of a uuid path parameter. */
 export const UUID = { type: 'string', format: 'uuid' } as const;
 
+/** JSON schema of a point in time. */
+export const DATE_TIME = { type: 'string', format: 'date-time' } as const;
+
+/** JSON schema of a line range, first and last line included. */
+export const LINE_RANGE = { type: 'array', items: { type: 'integer' }, minItems: 2, maxItems: 2 } as const;
+
+/** JSON schema of the agent that holds a region. */
+const HOLDER_SCHEMA = {
+  type: 'object',
+  description: 'The agent that works there, and whom it works for.',
+  properties: { displayName: { type: 'string' }, kind: { type: 'string', const: 'agent' }, onBehalfOf: { type: 'string' } },
+} as const;
+
 /** JSON schema of the changes of a batch that did not fit. */
 export const CONFLICTS_SCHEMA = {
   type: 'array',
@@ -40,6 +53,8 @@ export const CONFLICTS_SCHEMA = {
         anyOf: [UNTRUSTED_TEXT_SCHEMA, { type: 'null' }],
         description: 'The text now there; null when the place is gone, without `files:read`, or past the read limit.',
       },
+      holder: HOLDER_SCHEMA,
+      until: { ...DATE_TIME, description: 'When the claim of a claimed region lapses unless its agent goes on.' },
     },
   },
 } as const;
@@ -59,6 +74,9 @@ const PROBLEM_SCHEMA = {
     },
     conflicts: CONFLICTS_SCHEMA,
     currentVersion: { type: 'integer', description: 'On a `version_too_old`: the version the file is at now.' },
+    index: { type: 'integer', description: 'On a refused claim: position of the region in the request.' },
+    holder: HOLDER_SCHEMA,
+    until: { ...DATE_TIME, description: 'On a refused claim: when the other claim lapses unless its agent goes on.' },
   },
 } as const;
 

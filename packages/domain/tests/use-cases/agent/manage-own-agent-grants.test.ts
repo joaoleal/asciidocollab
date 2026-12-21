@@ -196,7 +196,7 @@ describe('the user’s own agent grants', () => {
       grants,
       clients: world.clients,
       tokens: world.tokens,
-      streams: world.streams,
+      work: world.work,
       events: world.events,
       notifyUsers: new NotifyUsersUseCase(world.notifications, world.clock),
       auditLogs: world.auditLogs,

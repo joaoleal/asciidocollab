@@ -71,6 +71,15 @@ describe('POST /agent/v1/projects/:projectId/files/:fileId/edits', () => {
     expect(response.json()).toEqual({ pendingActionId: ACTION_ID });
   });
 
+  it('names the holder of a region beside the changes that were made', async () => {
+    const conflicts = [{ index: 1, reason: 'claimed', current: null, heldBy: { agentName: 'Bot', onBehalfOf: 'Ana', until: AT } }];
+    server.stubs.editFile.mockResolvedValue({ success: true, value: { kind: 'applied', version: 5, applied: [0], conflicts } });
+    const response = await edit({ ...BATCH, mode: 'partial' });
+    expect(response.json().conflicts).toEqual([
+      { index: 1, reason: 'claimed', current: null, holder: { displayName: 'Bot', kind: 'agent', onBehalfOf: 'Ana' }, until: AT.toISOString() },
+    ]);
+  });
+
   it('reports what did not fit beside what was done, marked as data', async () => {
     const conflicts = [{ index: 1, reason: 'changed', current: 'theirs', heldBy: null }];
     server.stubs.editFile.mockResolvedValue({ success: true, value: { kind: 'applied', version: 5, applied: [0], conflicts } });
@@ -107,7 +116,7 @@ describe('POST /agent/v1/projects/:projectId/files/:fileId/edits', () => {
   it('answers 409 with each change that does not fit', async () => {
     const conflicts = [
       { index: 0, reason: 'changed' as const, current: 'theirs', heldBy: null },
-      { index: 1, reason: 'claimed' as const, current: null, heldBy: { agentName: 'Bot', onBehalfOf: 'Ana' } },
+      { index: 1, reason: 'claimed' as const, current: null, heldBy: { agentName: 'Bot', onBehalfOf: 'Ana', until: AT } },
     ];
     server.stubs.editFile.mockResolvedValue({ success: false, error: new EditConflictError(conflicts) });
     const response = await edit(BATCH);
@@ -115,7 +124,7 @@ describe('POST /agent/v1/projects/:projectId/files/:fileId/edits', () => {
     expect(response.headers['agent-content-trust']).toBe('untrusted');
     expect(response.json().conflicts).toEqual([
       { index: 0, reason: 'changed', current: { untrusted: true, text: 'theirs' } },
-      { index: 1, reason: 'claimed', current: null },
+      { index: 1, reason: 'claimed', current: null, holder: { displayName: 'Bot', kind: 'agent', onBehalfOf: 'Ana' }, until: AT.toISOString() },
     ]);
   });
 

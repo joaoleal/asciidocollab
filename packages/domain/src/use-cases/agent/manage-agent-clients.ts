@@ -7,13 +7,13 @@ import type { AuditLogRepository } from '../../ports/admin/audit-log.repository'
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
-import type { StreamRegistry } from '../../ports/events/stream-registry';
 import type { Logger } from '../../ports/observability/logger';
 import type { Clock } from '../../ports/time/clock';
 import { announceAgentsChanged } from '../../services/announce-agents-changed';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { Result } from '../../types/result';
 import type { RequestContext } from '../../types/request-context';
+import type { StopAgentWork } from '../../services/stop-agent-work';
 import type { AgentClientId } from '../../value-objects/ids/agent-client-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
@@ -26,8 +26,8 @@ export interface ManageAgentClientsDependencies {
   readonly grants: AgentGrantRepository;
   /** Ends every grant of a removed client. */
   readonly endAgentGrant: EndAgentGrant;
-  /** Open agent streams, closed when a client is suspended or removed. */
-  readonly streams: StreamRegistry;
+  /** What a client's agents have open, ended when it is suspended or removed. */
+  readonly work: Pick<StopAgentWork, 'stop'>;
   /** Tells the projects of the client's grants that their active agents changed. */
   readonly events: ProjectEventPublisher;
   /** The audit log. */
@@ -132,7 +132,7 @@ export class ApproveAgentClientUseCase {
  */
 export class SuspendAgentClientUseCase {
   /**
-   * @param deps - Clients, grants, streams, audit and clock.
+   * @param deps - Clients, grants, open work, audit and clock.
    */
   constructor(private readonly deps: ManageAgentClientsDependencies) {}
 
@@ -146,7 +146,7 @@ export class SuspendAgentClientUseCase {
   async execute(action: AgentClientAction): Promise<Result<AgentClient, ClientChangeError>> {
     const result = await changeClient(this.deps, action, (client, at) => client.suspend(at), AUDIT_AGENT_CLIENT_SUSPENDED);
     if (!result.success) return result;
-    this.deps.streams.close({ kind: 'client', agentClientId: action.agentClientId }, 'client_not_allowed');
+    await this.deps.work.stop({ kind: 'client', agentClientId: action.agentClientId }, 'client_not_allowed');
     announceAgentsChanged(this.deps.events, await this.deps.grants.listForClient(action.agentClientId));
     return result;
   }
@@ -159,7 +159,7 @@ export class SuspendAgentClientUseCase {
  */
 export class RemoveAgentClientUseCase {
   /**
-   * @param deps - Clients, grants, revocation, streams, audit and clock.
+   * @param deps - Clients, grants, revocation, open work, audit and clock.
    */
   constructor(private readonly deps: ManageAgentClientsDependencies) {}
 
@@ -179,7 +179,7 @@ export class RemoveAgentClientUseCase {
     }
     const removed = await changeClient(this.deps, command, (current, at) => current.remove(at), AUDIT_AGENT_CLIENT_REMOVED);
     if (!removed.success) return removed;
-    this.deps.streams.close({ kind: 'client', agentClientId: client.id }, 'client_not_allowed');
+    await this.deps.work.stop({ kind: 'client', agentClientId: client.id }, 'client_not_allowed');
     const options = { actorId: command.actorId, ...(command.context === undefined ? {} : { context: command.context }) };
     // Every grant, including one made between the count and the removal: none may outlive the client.
     for (const grant of await this.deps.grants.listForClient(client.id)) {

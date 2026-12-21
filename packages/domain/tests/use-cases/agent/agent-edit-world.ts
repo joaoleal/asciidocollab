@@ -7,6 +7,7 @@ import { InMemoryPendingActionRepository } from '../../ports/agent/in-memory-pen
 import { InMemoryStreamRegistry } from '../../ports/events/in-memory-stream-registry';
 import { decisionWorld, type DecisionWorld } from '../review/decision-world';
 import { PROJECT, type ReadWorldSetup } from './agent-read-world';
+import { agentWorkWorld } from '../../services/agent-work-world';
 
 export const OWNER = UserId.create('550e8400-e29b-41d4-a716-446655440004');
 
@@ -49,7 +50,7 @@ export async function editWorld(setup: ReadWorldSetup = {}): Promise<EditWorld> 
     grants,
     clients,
     tokens: new InMemoryAgentTokenRepository(),
-    streams: new InMemoryStreamRegistry(),
+    work: agentWorkWorld({ streams: new InMemoryStreamRegistry(), grants, clock }).work,
     events,
     notifyUsers,
     auditLogs: audit,

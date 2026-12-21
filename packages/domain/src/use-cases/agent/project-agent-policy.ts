@@ -8,7 +8,6 @@ import type { AuditLogRepository } from '../../ports/admin/audit-log.repository'
 import type { PendingActionRepository } from '../../ports/agent/pending-action.repository';
 import type { ProjectAgentPolicyRepository } from '../../ports/agent/project-agent-policy.repository';
 import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
-import type { StreamRegistry } from '../../ports/events/stream-registry';
 import type { Logger } from '../../ports/observability/logger';
 import type { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
@@ -18,6 +17,7 @@ import type { UserRepository } from '../../ports/user/user.repository';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { RequestContext } from '../../types/request-context';
 import type { Result } from '../../types/result';
+import type { StopAgentWork } from '../../services/stop-agent-work';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
@@ -49,8 +49,8 @@ export interface ProjectAgentPolicyDependencies {
   readonly settings: Pick<InstanceAgentSettings, 'defaults'>;
   /** Pending agent actions, cancelled when the project goes disabled. */
   readonly pendingActions: Pick<PendingActionRepository, 'cancelPendingForProject'>;
-  /** Open agent streams, closed when the project goes disabled. */
-  readonly streams: Pick<StreamRegistry, 'close'>;
+  /** What agents have open, ended when the project goes disabled. */
+  readonly work: Pick<StopAgentWork, 'stop'>;
   /** Tells the project's browsers and agents the policy changed. */
   readonly events: ProjectEventPublisher;
   /** The notification centre. */
@@ -197,7 +197,7 @@ export class UpdateAgentPolicyUseCase {
   }
 
   /**
-   * Closes the project's agent streams and cancels its waiting agent actions, auditing and announcing
+   * Ends the open streams and edit sessions of the project's agents and cancels its waiting agent actions, auditing and announcing
    * each cancellation.
    *
    * @param projectId - The project that went disabled.
@@ -205,7 +205,7 @@ export class UpdateAgentPolicyUseCase {
    * @param context - Request origin, for the audit.
    */
   private async stopAgents(projectId: ProjectId, actorId: UserId, context: RequestContext | undefined): Promise<void> {
-    this.dependencies.streams.close({ kind: 'project', projectId }, 'project_policy');
+    await this.dependencies.work.stop({ kind: 'project', projectId }, 'project_policy');
     const cancelled = await this.dependencies.pendingActions.cancelPendingForProject(projectId);
     for (const action of cancelled) {
       announcePendingAction(this.dependencies.events, action);

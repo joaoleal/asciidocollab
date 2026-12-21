@@ -32,7 +32,7 @@ function administration(world: OAuthWorld) {
     clients: world.clients,
     grants: world.grants,
     endAgentGrant: world.endAgentGrant,
-    streams: world.streams,
+    work: world.work,
     events: world.events,
     auditLogs: world.auditLogs,
     clock: world.clock,

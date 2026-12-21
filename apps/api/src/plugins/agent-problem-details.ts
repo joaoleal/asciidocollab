@@ -13,6 +13,7 @@ import {
   DomainError,
   EditConflictError,
   FileConflictError,
+  FileGoneError,
   FileNodeNotFoundError,
   GitConflictNotFoundError,
   GitOperationInProgressError,
@@ -20,6 +21,7 @@ import {
   MemberNotFoundError,
   PermissionDeniedError,
   ProjectNotFoundError,
+  RegionClaimedError,
   RepositoryNotConnectedError,
   ReviewItemNotFoundError,
   ReviewOperationInvalidError,
@@ -27,9 +29,9 @@ import {
   UserNotFoundError,
   ValidationError,
 } from '@asciidocollab/domain';
-import type { ChangedAnchor, EditConflict } from '@asciidocollab/domain';
+import type { ChangedAnchor, ClaimHolder, EditConflict } from '@asciidocollab/domain';
 import { agentProblemType, untrustedText } from '@asciidocollab/shared';
-import type { EditConflictDto, OAuthErrorCode, OAuthErrorDto, ProblemDetailsDto } from '@asciidocollab/shared';
+import type { ClaimHolderDto, EditConflictDto, OAuthErrorCode, OAuthErrorDto, ProblemDetailsDto } from '@asciidocollab/shared';
 import { extractRetryAfterSeconds } from './error-handler';
 
 /** Media type of every agent-interface error body (RFC 9457). */
@@ -82,6 +84,11 @@ export function refusalProblem(refusal: AgentRefusal, limitStatus: 413 | 422 = 4
   };
 }
 
+/** Maps who holds a region, by the names shown to everyone, and until when. */
+function holderDto({ agentName, onBehalfOf, until }: ClaimHolder): { holder: ClaimHolderDto; until: string } {
+  return { holder: { displayName: agentName, kind: 'agent', onBehalfOf }, until: until.toISOString() };
+}
+
 /**
  * Maps changes that did not fit, with the text now there marked as data.
  *
@@ -93,6 +100,7 @@ export function editConflictDtos(conflicts: readonly (EditConflict | ChangedAnch
     index: conflict.index,
     reason: 'reason' in conflict ? conflict.reason : 'changed',
     current: conflict.current === null ? null : untrustedText(conflict.current),
+    ...('heldBy' in conflict && conflict.heldBy !== null ? holderDto(conflict.heldBy) : {}),
   }));
 }
 
@@ -107,6 +115,17 @@ export function conflictProblem(conflicts: EditConflictDto[]): ProblemDetailsDto
     ...problem('edit_conflict', 409, 'Edit conflict', 'Some changes no longer match the document; re-read and retry them.'),
     conflicts,
   };
+}
+
+/**
+ * Builds the 410 for a question about a version nobody remembers any more.
+ *
+ * @param error - Carries the version the file is at now.
+ * @returns The problem to send.
+ */
+export function versionGoneProblem(error: StaleVersionError): ProblemDetailsDto {
+  const gone = problem('version_too_old', 410, 'Version too old', 'The file changed too long ago to tell how; read it again.');
+  return { ...gone, currentVersion: error.currentVersion };
 }
 
 /** Maps why an edit did not change a file, or null for another error. */
@@ -145,6 +164,10 @@ function stateProblem(error: DomainError): ProblemDetailsDto | null {
  */
 export function domainErrorProblem(error: DomainError): ProblemDetailsDto {
   if (error instanceof AgentRefusedError) return refusalProblem(error.refusal);
+  if (error instanceof RegionClaimedError) {
+    return { ...refusalProblem(AgentRefusal.create('claimed')), index: error.index, ...holderDto(error.heldBy) };
+  }
+  if (error instanceof FileGoneError) return problem('gone', 410, 'Gone', 'The file was deleted.');
   if (NOT_FOUND_ERRORS.some((type) => error instanceof type)) return NOT_FOUND;
   if (error instanceof PermissionDeniedError) return refusalProblem(AgentRefusal.create('role'));
   if (error instanceof ValidationError) {

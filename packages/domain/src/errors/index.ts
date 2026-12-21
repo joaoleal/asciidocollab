@@ -50,6 +50,8 @@ export { ReviewCountConflictError } from './review/review-count-conflict';
 export { AgentStateTransitionError } from './agent/agent-state-transition';
 export { AgentPolicyNeedsGitError } from './agent/agent-policy-needs-git';
 export { AgentRefusedError } from './agent/agent-refused';
+export { RegionClaimedError } from './agent/region-claimed';
+export { FileGoneError } from './agent/file-gone';
 export { AgentRequestRefusedError } from './agent/agent-request-refused';
 export { AgentGrantNotFoundError } from './agent/agent-grant-not-found';
 export { TooManyPendingActionsError } from './agent/too-many-pending-actions';

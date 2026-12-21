@@ -22,6 +22,7 @@ import { InMemoryProjectEventPublisher } from '../../ports/events/in-memory-proj
 import { InMemoryStreamRegistry } from '../../ports/events/in-memory-stream-registry';
 import { InMemoryNotificationRepository } from '../../ports/notification/in-memory-notification.repository';
 import { InMemoryClock } from '../../ports/time/in-memory-clock';
+import { agentWorkWorld } from '../../services/agent-work-world';
 
 const NOW = new Date('2026-12-10T23:59:00Z');
 const GRANTED = new Date('2026-12-01T10:00:00Z');
@@ -81,7 +82,7 @@ async function world(editsPerDay = 2) {
     grants,
     clients,
     tokens: new InMemoryAgentTokenRepository(),
-    streams,
+    work: agentWorkWorld({ streams, grants, clock }).work,
     events: new InMemoryProjectEventPublisher(),
     notifyUsers: new NotifyUsersUseCase(notifications, clock),
     auditLogs: new InMemoryAuditLogRepository(),

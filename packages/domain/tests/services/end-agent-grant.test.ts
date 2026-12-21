@@ -23,6 +23,7 @@ import { InMemoryProjectEventPublisher } from '../ports/events/in-memory-project
 import { InMemoryStreamRegistry } from '../ports/events/in-memory-stream-registry';
 import { InMemoryNotificationRepository } from '../ports/notification/in-memory-notification.repository';
 import { InMemoryClock } from '../ports/time/in-memory-clock';
+import { agentWorkWorld, sessionId } from './agent-work-world';
 
 const NOW = new Date('2026-12-10T10:00:00Z');
 const GRANTED = new Date('2026-12-01T10:00:00Z');
@@ -124,17 +125,18 @@ async function world() {
       4,
     );
   }
+  const { work, openSession, open } = agentWorkWorld({ streams, grants, clock });
   const service = new EndAgentGrant({
     grants,
     clients,
     tokens,
-    streams,
+    work,
     events,
     notifyUsers: new NotifyUsersUseCase(notifications, clock),
     auditLogs: audit,
     clock,
   });
-  return { service, grants, tokens, streams, notifications, audit, closed, events };
+  return { service, grants, tokens, streams, notifications, audit, closed, events, openSession, open };
 }
 
 describe('EndAgentGrant', () => {
@@ -216,6 +218,16 @@ describe('EndAgentGrant', () => {
     await service.pause(GRANT, 'USER', { actorId: USER });
     expect(notifications.all()).toEqual([]);
     expect(closed).toEqual([{ id: 'stream-1', reason: 'grant_state' }]);
+  });
+
+  it.each(['revoke', 'pause'] as const)('takes the agent out of the editor on %s and leaves the others there', async (end) => {
+    const { service, openSession, open } = await world();
+    const elsewhere = ProjectId.create('550e8400-e29b-41d4-a716-446655440099');
+    await openSession(GRANT, PROJECT, 1);
+    await openSession(SECOND_GRANT, elsewhere, 2);
+    if (end === 'revoke') await service.revoke(GRANT, 'USER', { actorId: USER });
+    if (end === 'pause') await service.pause(GRANT, 'USER', { actorId: USER });
+    expect(await open()).toEqual({ shown: [sessionId(2)], stored: [sessionId(2)] });
   });
 
   it('refuses to pause a grant that is not active', async () => {

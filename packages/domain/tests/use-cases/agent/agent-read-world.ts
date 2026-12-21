@@ -30,6 +30,7 @@ import {
 } from '../../../src';
 import type { AgentGrantData, AgentInstanceDefaults, AgentReadDependencies, ProjectAgentPolicyChange } from '../../../src';
 import { InMemoryAgentClientRepository } from '../../ports/agent/in-memory-agent-client.repository';
+import { InMemoryAgentEditSessionRepository } from '../../ports/agent/in-memory-agent-edit-session.repository';
 import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryProjectAgentPolicyRepository } from '../../ports/agent/in-memory-project-agent-policy.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
@@ -76,6 +77,7 @@ export const DEFAULTS: AgentInstanceDefaults = {
 /** Every in-memory store an agent read touches, plus helpers to seed files. */
 export interface ReadWorld {
   readonly dependencies: AgentReadDependencies;
+  readonly sessions: InMemoryAgentEditSessionRepository;
   readonly grants: InMemoryAgentGrantRepository;
   readonly clients: InMemoryAgentClientRepository;
   readonly members: InMemoryProjectMemberRepository;
@@ -227,6 +229,7 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
     );
   }
   const authorizer = new AgentAuthorizer({ grants, clients, members, policies, gitRepositories, settings, auditLog: audit, clock });
+  const sessions = new InMemoryAgentEditSessionRepository(grants);
   const dependencies: AgentReadDependencies = {
     authorizer,
     grants,
@@ -236,6 +239,7 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
     assets,
     fileStore,
     collaboration,
+    sessions,
     events,
     activityNews: new AgentActivityNews(),
     settings,
@@ -259,6 +263,7 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
 
   return {
     dependencies,
+    sessions,
     grants,
     clients,
     members,

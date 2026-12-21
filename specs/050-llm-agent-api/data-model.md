@@ -239,6 +239,9 @@ file create) and computed and saved on the next read when empty (research D15).
 |---|---|
 | AgentEditSession | id, grantId, projectId, fileNodeIds[], lastSeen Json (fileNodeId → version), activity enum (`READING`, `EDITING`, `PROPOSING`, `WAITING_APPROVAL`), expiresAt (10 minutes after the agent's last request; every request renews it), closedAt? |
 
+A session names 1 to 10 text files; a grant has at most 5 sessions open. `lastSeen` only moves forward: when the agent
+reads a whole file or asks for its changes. Ended rows are deleted by the sweep.
+
 Region claims are not stored in Postgres: they live in collab memory (see Live state below, research D11).
 
 ### AgentChangeMarker

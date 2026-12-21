@@ -29,6 +29,10 @@ const SWEEPS: readonly Sweep[] = [
     const deleted = await agent.sweepChangeMarkers.execute();
     return deleted > 0 ? { deleted } : null;
   }],
+  ['edit sessions', async ({ agent }) => {
+    const deleted = await agent.sweepEditSessions.execute();
+    return deleted > 0 ? { deleted } : null;
+  }],
 ];
 
 /**

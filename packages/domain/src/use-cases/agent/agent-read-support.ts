@@ -4,6 +4,7 @@ import type { Document } from '../../entities/document';
 import type { FileNode } from '../../entities/file-node';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import { AUDIT_AGENT_READ } from '../../audit-actions';
+import type { AgentEditSessionRepository } from '../../ports/agent/agent-edit-session.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AssetRepository } from '../../ports/file-tree/asset.repository';
@@ -77,6 +78,8 @@ export interface AgentReadDependencies {
   readonly fileStore: Pick<ProjectFileStore, 'read'>;
   /** The live text and its version, and where agents work. */
   readonly collaboration: CollaborativeDocumentService;
+  /** What agents saw of the files they work on. */
+  readonly sessions: Pick<AgentEditSessionRepository, 'markSeen'>;
   /** Tells the people in a project an agent is working there, so their lists of active agents refresh. */
   readonly events: ProjectEventPublisher;
   /** Tells which requests change what those people see. */

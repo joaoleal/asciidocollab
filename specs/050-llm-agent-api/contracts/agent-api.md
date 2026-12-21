@@ -33,9 +33,14 @@ that document must state.
   counts too; size limits checked before work
   (FR-071) → `413` / `422` with the limit; an edit batch over 100 changes or 256 KiB is refused before any work. A
   grant paused by its quota resumes when the UTC day ends. Quota reached → `403 refusal.reason=quota` and the grant is paused.
-- **Change notices**: when the agent has an open edit session, every response carries `Agent-Changes: files=<n>;
-  overlapping=<n>` and JSON bodies carry `changes: [{ fileId, path, by, lines: [from,to], overlapsClaim }]`
-  (FR-063).
+- **Change notices**: when the agent has an open edit session, every response except the event stream and a `429`
+  carries `Agent-Changes: files=<n>; overlapping=<n>` (files others changed since the agent last saw them, and those of
+  them with a change inside a claimed region), and JSON object bodies, problems included, carry `changes: [{ projectId,
+  fileId, path, gone, by, at, lines: [from,to], overlapsClaim }]`, at most 100 (FR-063). `by`, `at` and `lines` are `null`
+  when the file changed too long ago to tell how: read it again. A file that was deleted or left the agent's paths is
+  `gone: true, path: null`. The agent has seen a file once it reads all of it (also as a `304`) or asks for its changes;
+  its own writes do not count. The notice is left out when the live side does not answer in time, and never fails the
+  response it goes with.
 - **Paging**: a listing answers `{ items: [...] }`; `Link` (RFC 8288) `rel="next"` with an opaque cursor; `limit` ≤ 200.
 - **Audit**: every success and every refusal (research D5, FR-072).
 
@@ -50,9 +55,9 @@ Rate-limit families (config `agent.api.<family>`): `read`, `search`, `write`, `u
 | `GET /agent/v1/projects/{p}/files` | `files:read` | tree filtered by path patterns; `{ id, path, kind: text|binary, mediaType, size, version }`; a text file's `size` and `version` are `null` (they come with a read, so a listing never reads every document), as is a binary's `version` until its digest is first computed |
 | `GET /agent/v1/projects/{p}/files/{f}` | `files:read` | text: body is the source (`text/plain`), `?lines=10-40`, `Agent-Lines: <from>-<to>/<total>`; binary: bytes with stored type, `nosniff`, `attachment` for SVG/HTML, and for SVG `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'` (FR-098, FR-099) |
 | `GET /agent/v1/projects/{p}/files/{f}/outline` | `files:read` | sections with ids and line ranges |
-| `GET /agent/v1/projects/{p}/files/{f}/changes?since=<version>` | `files:read` | `{ from, to, revisions: [{ by, at, lines, text }] }` or `410 version_too_old` → re-read (FR-062) |
+| `GET /agent/v1/projects/{p}/files/{f}/changes?since=<version>` | `files:read` | `{ from, to, revisions: [{ by, at, lines, text }] }`, without the agent's own changes and without the text that was there before; changes that touch are joined, `lines` are those of the file now and `text` is what they say now. `304` when the file is still at `since`; `410 version_too_old { currentVersion }` → re-read; `400` for a version the file has not reached or a file that is no text; `422 limit` past the read limit (FR-062) |
 | `GET /agent/v1/projects/{p}/search?q=` | `files:read` | ≤ 200 results; include resolution and results never cross path patterns (FR-021) |
-| `GET /agent/v1/projects/{p}/files/{f}/presence` | `files:read` | who is in the file and where (display names) |
+| `GET /agent/v1/projects/{p}/files/{f}/presence` | `files:read` | `{ people: [{ displayName, kind, line }], agents: [{ displayName, kind, onBehalfOf, activity, claims: [{ lines, until }] }] }`. For this route and `changes`, a missing file and one outside the grant are both `404`; an agent with an open edit session on the file, which knows of it, gets `410 gone` once it is deleted (FR-068) |
 
 ## Review
 
@@ -78,7 +83,8 @@ connected.
 
 - `mode` is `atomic` unless the request says `partial`. The version may be sent as `If-Match` instead of `baseVersion`.
 - `200 { version, applied: [i…], conflicts? }`; `conflicts` only in `partial` mode, when some changes did not fit.
-- `409 edit_conflict { conflicts: [{ index, reason: "changed" | "claimed", current }] }` (FR-053) when nothing was made:
+- `409 edit_conflict { conflicts: [{ index, reason: "changed" | "claimed", current, holder?, until? }] }`, with `holder:
+  { displayName, kind: "agent", onBehalfOf }` and `until` for a claimed one (FR-053, FR-065), when nothing was made:
   one change does not fit in `atomic` mode, or none does in `partial` mode.
 - `202 { pendingActionId, conflicts? }` when over the deletion threshold or the instance requires approval (FR-056,
   FR-028). In `partial` mode the changes that fit wait together and the others are listed. Each waiting change keeps an
@@ -119,8 +125,8 @@ connected.
 
 | Method & path | Scope | Notes |
 |---|---|---|
-| `POST /agent/v1/projects/{p}/edit-sessions` | `files:read` | `{ files[], regions?: [{ fileId, lines | section }], activity }` → `201 { id, expiresAt }` or `409 claimed { holder, until }` (FR-065); `expiresAt` is 10 minutes after the agent's last request and every request renews it |
-| `PATCH /agent/v1/projects/{p}/edit-sessions/{id}` | | change regions / activity |
-| `DELETE /agent/v1/projects/{p}/edit-sessions/{id}` | | releases claims |
+| `POST /agent/v1/projects/{p}/edit-sessions` | `files:read` | `{ files[], regions?: [{ fileId, lines | section }], activity: READING | EDITING | PROPOSING | WAITING_APPROVAL }` → `201 { id, expiresAt, files: [{ fileId, version }] }` (changes after `version` are reported) or `409` with `refusal.reason: "claimed"` and `{ index, holder, until }` of the first region another agent holds, nothing claimed (FR-065). At most 10 text files and 20 regions (`400`), 5 open sessions per grant (`422 limit`). `expiresAt` is 10 minutes after the agent's last request and every request renews it |
+| `PATCH /agent/v1/projects/{p}/edit-sessions/{id}` | `files:read` | `{ regions?, activity? }` → `200 { id, activity, expiresAt }`; `regions` replaces those the session has, all or none; `409` as above, and then the session is as it was |
+| `DELETE /agent/v1/projects/{p}/edit-sessions/{id}` | `files:read` | `204`; releases claims |
 | `GET /agent/v1/projects/{p}/events` | `projects:read` | SSE: `file-changed`, `review-changed`, `proposal-changed`, `pending-action-changed`, `request` (FR-094), `access-revoked` (then close, FR-010a); closed after 2 hours at most (FR-067), the client reconnects; per-grant stream cap; when the periodic re-check of the grant cannot be read it is tried again at the next interval, and the third failure in a row closes the stream |
 | `GET /agent/v1/me` | — | grant: scopes, projects, expiry, quotas and today's usage |

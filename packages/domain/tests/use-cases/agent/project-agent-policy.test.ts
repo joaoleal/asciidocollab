@@ -60,6 +60,7 @@ import { InMemoryProjectRepository } from '../../ports/project/in-memory-project
 import { InMemoryClock } from '../../ports/time/in-memory-clock';
 import { InMemoryUserRepository } from '../../ports/user/in-memory-user.repository';
 import { DEFAULTS } from './agent-read-world';
+import { agentWorkWorld } from '../../services/agent-work-world';
 
 const NOW = new Date('2026-12-10T10:00:00Z');
 const PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440011');
@@ -108,7 +109,8 @@ async function policyWorld() {
   const grants = new InMemoryAgentGrantRepository();
   const clients = new InMemoryAgentClientRepository();
   const tokens = new InMemoryAgentTokenRepository();
-  const endAgentGrant = new EndAgentGrant({ grants, clients, tokens, streams, events, notifyUsers, auditLogs, clock });
+  const { work, openSession, open } = agentWorkWorld({ streams, grants, clock });
+  const endAgentGrant = new EndAgentGrant({ grants, clients, tokens, work, events, notifyUsers, auditLogs, clock });
   await projects.save(new Project(PROJECT, ProjectName.create('Book'), null, [], FileNodeId.create('550e8400-e29b-41d4-a716-446655440101')));
   await projects.save(
     new Project(OTHER_PROJECT, ProjectName.create('Articles'), null, [], FileNodeId.create('550e8400-e29b-41d4-a716-446655440102')),
@@ -143,7 +145,7 @@ async function policyWorld() {
     gitRepositories,
     settings,
     pendingActions,
-    streams,
+    work,
     events,
     notifyUsers,
     users,
@@ -156,14 +158,14 @@ async function policyWorld() {
     grants,
     clients,
     users,
-    streams,
+    work,
     events,
     endAgentGrant,
     notifyUsers,
     auditLogs,
     clock,
   };
-  return { clock, projects, members, policies, gitRepositories, settings, pendingActions, streams, events, notifications, users, auditLogs, grants, policy, agents };
+  return { clock, projects, members, policies, gitRepositories, settings, pendingActions, streams, work, openSession, open, events, notifications, users, auditLogs, grants, policy, agents };
 }
 
 type PolicyWorld = Awaited<ReturnType<typeof policyWorld>>;
@@ -523,7 +525,7 @@ describe('DisconnectAgentFromProjectUseCase', () => {
  * @returns The read and the update.
  */
 function settingsUseCases(world: PolicyWorld) {
-  const dependencies = { settings: world.settings, users: world.users, streams: world.streams, auditLogs: world.auditLogs };
+  const dependencies = { settings: world.settings, users: world.users, work: world.work, auditLogs: world.auditLogs };
   return { get: new GetInstanceAgentSettingsUseCase(dependencies), update: new UpdateInstanceAgentSettingsUseCase(dependencies) };
 }
 

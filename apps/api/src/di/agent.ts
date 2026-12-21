@@ -40,6 +40,7 @@ import {
   SummarizeProjectAgentsUseCase,
   GetReviewQueueUseCase,
   CountReviewQueueUseCase,
+  CloseEditSession,
   CreateHumanSuggestionUseCase,
   CreateProposalUseCase,
   ConsumeAgentQuotaUseCase,
@@ -67,7 +68,14 @@ import {
   ListNotificationsUseCase,
   MarkNotificationsReadUseCase,
   NotifyUsersUseCase,
+  ListFilePresence,
   OpenAgentStreamUseCase,
+  OpenEditSession,
+  ReadFileChanges,
+  ReportConcurrentChanges,
+  StopAgentWork,
+  SweepAgentEditSessionsUseCase,
+  UpdateEditSession,
   PollDeviceTokenUseCase,
   ReadAgentFileUseCase,
   RecheckStreamUseCase,
@@ -92,6 +100,7 @@ import type {
   AgentGrantId,
   AgentReadDependencies,
   AgentReviewDependencies,
+  AgentSessionDependencies,
   DescribedAddressees,
   DescribedSuggestion,
   GitOperationRepository,
@@ -130,6 +139,7 @@ import {
   PrismaAgentChangeMarkerRepository,
   PrismaAgentClientRepository,
   PrismaAgentDeviceAuthorizationRepository,
+  PrismaAgentEditSessionRepository,
   PrismaAgentGrantRepository,
   PrismaAgentRequestRepository,
   PrismaAgentWaitingItemsRepository,
@@ -314,6 +324,20 @@ export interface AgentContainer {
   readonly sweepPendingActions: SweepPendingActionsUseCase;
   /** Lists the text agents changed directly in a file. */
   readonly listAgentChanges: ListAgentChangeMarkers;
+  /** Lets an agent say which files it works on. */
+  readonly openEditSession: OpenEditSession;
+  /** Changes an agent's claimed regions or what it does. */
+  readonly updateEditSession: UpdateEditSession;
+  /** Ends an edit session at its agent's request. */
+  readonly closeEditSession: CloseEditSession;
+  /** Tells an agent what others changed in the files it works on. */
+  readonly reportChanges: ReportConcurrentChanges;
+  /** Lists what others changed in one file. */
+  readonly readFileChanges: ReadFileChanges;
+  /** Lists who is in a file. */
+  readonly listFilePresence: ListFilePresence;
+  /** Deletes ended edit sessions. */
+  readonly sweepEditSessions: SweepAgentEditSessionsUseCase;
   /** Deletes old marks on text agents changed. */
   readonly sweepChangeMarkers: SweepAgentChangeMarkersUseCase;
   /** Outdates unfinished accepts and old suggestions. */
@@ -447,11 +471,14 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const settings = new InstanceAgentSettings(input.systemSettings, config.agent.defaults);
   const notifications = new PrismaNotificationRepository(prisma);
   const notifyUsers = new NotifyUsersUseCase(notifications, clock);
+  const collaboration = new HttpCollaborativeContentEditor(collabClientConfig(config));
+  const sessions = new PrismaAgentEditSessionRepository(prisma);
+  const work = new StopAgentWork({ streams, sessions, collaboration, clock, logger });
   const endAgentGrant = new EndAgentGrant({
     grants,
     clients,
     tokens,
-    streams,
+    work,
     events: input.events,
     notifyUsers,
     auditLogs,
@@ -466,7 +493,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   });
   const issueTokens = new IssueAgentTokensUseCase(tokens, auditLogs, clock, lifetimes, addresses, logger);
   const startAuthorization = new StartAuthorizationUseCase({ clients, settings, clock, addresses, consentRequests });
-  const manage = { clients, grants, endAgentGrant, streams, events: input.events, auditLogs, clock, logger };
+  const manage = { clients, grants, endAgentGrant, work, events: input.events, auditLogs, clock, logger };
   const decideConsent = new DecideConsentUseCase({
     startAuthorization,
     consentRequests,
@@ -495,7 +522,6 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     clock,
     logger,
   });
-  const collaboration = new HttpCollaborativeContentEditor(collabClientConfig(config));
   const reads: AgentReadDependencies = {
     authorizer,
     grants,
@@ -505,6 +531,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     assets: input.assets,
     fileStore: input.fileStore,
     collaboration,
+    sessions,
     events: input.events,
     activityNews: new AgentActivityNews(),
     settings,
@@ -543,7 +570,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     gitRepositories: input.gitRepositories,
     settings,
     pendingActions,
-    streams,
+    work,
     events: input.events,
     notifyUsers,
     users: input.users,
@@ -551,7 +578,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     clock,
     logger,
   };
-  const projectAgents = { projects: input.projects, members, grants, clients, users: input.users, streams, events: input.events, endAgentGrant, notifyUsers, auditLogs, clock, logger };
+  const projectAgents = { projects: input.projects, members, grants, clients, users: input.users, work, events: input.events, endAgentGrant, notifyUsers, auditLogs, clock, logger };
   const activeAgents = {
     projects: input.projects,
     members,
@@ -634,7 +661,15 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   };
   const heldEdits = new HeldEditExecutor(directEdits);
   const approvals = { pendingActions, members, grants, events: input.events, auditLog: auditLogs, clock, logger };
-  const instanceSettings = { settings, users: input.users, streams, auditLogs, logger };
+  const editSessions: AgentSessionDependencies = {
+    ...reads,
+    documents: input.documents,
+    sessions,
+    clients,
+    users: input.users,
+    collabDeadlineMs: config.agent.collabCallDeadlineMs,
+  };
+  const instanceSettings = { settings, users: input.users, work, auditLogs, logger };
   return {
     addresses,
     lifetimes,
@@ -691,7 +726,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
       clock,
       activeAgents: listActiveProjectAgents,
     }),
-    narrowGrant: new NarrowAgentGrantUseCase({ grants, streams, events: input.events, auditLogs, clock, logger }),
+    narrowGrant: new NarrowAgentGrantUseCase({ grants, work, events: input.events, auditLogs, clock, logger }),
     setEditorRequests: new SetEditorRequestsUseCase({ grants, events: input.events, auditLogs, clock, logger }),
     listWaitingItems: new ListAgentWaitingItemsUseCase(waitingItems),
     declineAllForAgent: new DeclineAllForAgentUseCase(waitingItems),
@@ -738,6 +773,13 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     rejectPendingAction: new RejectPendingAction(approvals),
     sweepPendingActions: new SweepPendingActionsUseCase({ ...approvals, collabDeadlineMs: decisions.collabDeadlineMs }),
     listAgentChanges: new ListAgentChangeMarkers({ projects: input.projects, members, fileNodes: input.fileNodes, documents: input.documents, markers, users: input.users }),
+    openEditSession: new OpenEditSession(editSessions),
+    updateEditSession: new UpdateEditSession(editSessions),
+    closeEditSession: new CloseEditSession(editSessions),
+    reportChanges: new ReportConcurrentChanges(editSessions),
+    readFileChanges: new ReadFileChanges(editSessions),
+    listFilePresence: new ListFilePresence(editSessions),
+    sweepEditSessions: new SweepAgentEditSessionsUseCase({ sessions, clock }),
     sweepChangeMarkers: new SweepAgentChangeMarkersUseCase({ markers, clock }),
     describeSuggestions: (projectId, suggestions) => describeSuggestions(described, projectId, suggestions),
     countOpenSuggestions: (projectId, grantId) => input.reviews.countOpenSuggestions(projectId, grantId),

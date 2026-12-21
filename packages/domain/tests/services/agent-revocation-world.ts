@@ -21,6 +21,7 @@ import { InMemoryProjectEventPublisher } from '../ports/events/in-memory-project
 import { InMemoryStreamRegistry } from '../ports/events/in-memory-stream-registry';
 import { InMemoryNotificationRepository } from '../ports/notification/in-memory-notification.repository';
 import { InMemoryClock } from '../ports/time/in-memory-clock';
+import { agentWorkWorld } from './agent-work-world';
 
 export const AGENT_CLIENT = AgentClientId.create('550e8400-e29b-41d4-a716-446655440f21');
 
@@ -50,11 +51,12 @@ export async function agentRevocationWorld() {
       createdVia: 'ADMIN',
     }),
   );
+  const { work, openSession, open } = agentWorkWorld({ streams, grants, clock });
   const endAgentGrant = new EndAgentGrant({
     grants,
     clients,
     tokens,
-    streams,
+    work,
     events: new InMemoryProjectEventPublisher(),
     notifyUsers: new NotifyUsersUseCase(notifications, clock),
     auditLogs,
@@ -66,6 +68,8 @@ export async function agentRevocationWorld() {
     grants,
     tokens,
     streams,
+    openSession,
+    open,
     notifications,
     closed,
     /**

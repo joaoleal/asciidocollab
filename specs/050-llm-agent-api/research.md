@@ -253,14 +253,15 @@ reader can check them.
   `LiveDocumentGateway.exclusive` and `RegionClaimStore.tryClaim` is atomic by contract (D23), so of two agents asking
   for the same section at once, one gets it and the other is refused with the holder (FR-065). Collab also refuses, inside `apply-anchored-edits`,
   another agent's edit inside a live claim; humans are never checked. Claims expire 5 minutes after the agent's last
-  request (the API refreshes them through `agent-presence`), are released when the session closes, and are lost on a
+  request (the API refreshes them with the change report below), are released when the session closes, and are lost on a
   collab restart, after which agents claim again. A session expires 10 minutes after the agent's last request (every
   request renews it); a lapsed claim leaves the presence entry's `claimedRanges` at once, so presence never shows it.
 - **Alternatives considered**: Claim rows in Postgres (check-then-insert races between requests and needs an extra
   per-file row to serialize them).
 - **Change reports** (FR-063): the agent hook calls the `ReportConcurrentChanges` use case (D23), which loads the
-  agent's open sessions after the handler runs and asks collab
-  `changes-since` for each file at the session's last-seen version, excluding the agent's own revisions; the summary
+  agent's open sessions after the handler runs, checks its access, and makes one call to collab (`session-changes`)
+  that renews the sessions and tells what changed in each file since the session's last-seen version, excluding the
+  agent's own revisions; access is checked again before anything is told; the summary
   goes into an `Agent-Changes` response header (counts) and a `changes` member of JSON bodies; MCP prefixes tool
   results with it.
 - **Presence**: collab gains `agent-presence` (internal). For each live edit session collab publishes a **synthetic
@@ -268,6 +269,9 @@ reader can check them.
   with its own client id, whose updates are applied to the room's awareness; fields
   `user = { kind: 'agent', agentName, onBehalfOf, color: <agent token> }`, `claimedRanges` (relative position pairs) and
   `openFileNodeId`. Removing the session (close or expiry) sets the state to null, which clients see as a leave.
+  Every end of access (revoke, pause, narrowing, a client suspended or removed, a project that disables agents, the
+  instance switch) goes through `StopAgentWork`, which closes the agent's event streams and edit sessions and removes
+  the entries. A client cannot publish an agent entry: collab strips one it did not make itself.
 - **Alternatives considered**: Presence through the API's SSE bus only (the editor's participant list and cursors are
   built from Yjs awareness; a second channel would need a second renderer). Letting agents connect as Yjs clients
   (needs a service identity in collab's cookie-only auth and gives agents an unbounded write channel).

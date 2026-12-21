@@ -49,6 +49,7 @@ import { InMemoryStreamRegistry } from '../../ports/events/in-memory-stream-regi
 import { InMemoryNotificationRepository } from '../../ports/notification/in-memory-notification.repository';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryClock } from '../../ports/time/in-memory-clock';
+import { agentWorkWorld } from '../../services/agent-work-world';
 
 export const NOW = new Date('2026-12-20T12:00:00.000Z');
 export const USER = UserId.create('550e8400-e29b-41d4-a716-446655440001');
@@ -188,11 +189,12 @@ export async function oauthWorld() {
     );
   }
   const events = new InMemoryProjectEventPublisher();
+  const { work, openSession, open } = agentWorkWorld({ streams, grants, clock });
   const endAgentGrant = new EndAgentGrant({
     grants,
     clients,
     tokens,
-    streams,
+    work,
     events,
     notifyUsers: new NotifyUsersUseCase(notifications, clock),
     auditLogs,
@@ -218,6 +220,9 @@ export async function oauthWorld() {
     policies,
     members,
     streams,
+    work,
+    openSession,
+    open,
     events,
     notifications,
     auditLogs,

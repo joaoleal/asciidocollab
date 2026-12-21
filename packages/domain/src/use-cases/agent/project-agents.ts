@@ -8,7 +8,6 @@ import type { AuditLogRepository } from '../../ports/admin/audit-log.repository'
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
-import type { StreamRegistry } from '../../ports/events/stream-registry';
 import type { Logger } from '../../ports/observability/logger';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { ProjectRepository } from '../../ports/project/project.repository';
@@ -17,6 +16,7 @@ import type { UserRepository } from '../../ports/user/user.repository';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { RequestContext } from '../../types/request-context';
 import type { Result } from '../../types/result';
+import type { StopAgentWork } from '../../services/stop-agent-work';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
@@ -39,8 +39,8 @@ export interface ProjectAgentsDependencies {
   readonly clients: Pick<AgentClientRepository, 'findById'>;
   /** The names of the people who connected agents, and of the owner in a notice. */
   readonly users: Pick<UserRepository, 'findById'>;
-  /** Open agent streams, closed on the project when an agent is disconnected from it. */
-  readonly streams: Pick<StreamRegistry, 'close'>;
+  /** What an agent has open on the project, ended when it is disconnected from it. */
+  readonly work: Pick<StopAgentWork, 'stop'>;
   /** Tells the people in the project that an agent left it. */
   readonly events: ProjectEventPublisher;
   /** Finishes a grant left with no project: tokens, streams, notice and audit. */
@@ -217,7 +217,7 @@ export class DisconnectAgentFromProjectUseCase {
     const now = clock.now();
     const changed = await grants.change(grantId, (stored) => stored.removeProject(projectId, reason, now));
     if (changed === null) return { success: false, error: new AgentGrantNotFoundError() };
-    this.dependencies.streams.close({ kind: 'grantInProject', grantId, projectId }, own ? 'grant_state' : 'role');
+    await this.dependencies.work.stop({ kind: 'grantInProject', grantId, projectId }, own ? 'grant_state' : 'role');
     this.dependencies.events.publish(projectId, { type: 'agents-changed' });
     await recordAuditSuccess(
       auditLogs,

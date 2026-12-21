@@ -57,6 +57,12 @@ export interface ReadStubs {
   replyAsAgent: jest.Mock;
   editFile: jest.Mock;
   getPendingAction: jest.Mock;
+  openEditSession: jest.Mock;
+  updateEditSession: jest.Mock;
+  closeEditSession: jest.Mock;
+  reportChanges: jest.Mock;
+  readFileChanges: jest.Mock;
+  listFilePresence: jest.Mock;
 }
 
 /** A built server and the stubs behind it. */
@@ -169,6 +175,12 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     replyAsAgent: jest.fn(),
     editFile: jest.fn(),
     getPendingAction: jest.fn(),
+    openEditSession: jest.fn(),
+    updateEditSession: jest.fn(),
+    closeEditSession: jest.fn(),
+    reportChanges: jest.fn().mockResolvedValue(null),
+    readFileChanges: jest.fn(),
+    listFilePresence: jest.fn(),
   };
   decorateApp(app, 'config', {
     agent: { api: each(limits.perGrant ?? 1000), apiPerClient: each(1000), streams: { perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 } },
@@ -230,6 +242,12 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     replyAsAgent: { execute: stubs.replyAsAgent },
     editFile: { execute: stubs.editFile },
     getPendingAction: { execute: stubs.getPendingAction },
+    openEditSession: { execute: stubs.openEditSession },
+    updateEditSession: { execute: stubs.updateEditSession },
+    closeEditSession: { execute: stubs.closeEditSession },
+    reportChanges: { execute: stubs.reportChanges },
+    readFileChanges: { execute: stubs.readFileChanges },
+    listFilePresence: { execute: stubs.listFilePresence },
     countOpenSuggestions: async () => 4,
     streams: { unregister: stubs.unregisterStream },
   });

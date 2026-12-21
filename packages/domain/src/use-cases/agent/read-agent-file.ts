@@ -183,6 +183,9 @@ export class ReadAgentFileUseCase {
         lines: { from: selected.value.from, to: selected.value.to, total: selected.value.total },
       };
     }
+    if (result.kind === 'text' && result.lines.from === 1 && result.lines.to === result.lines.total) {
+      await this.dependencies.sessions.markSeen(grant.id, file.id, result.version, this.dependencies.clock.now());
+    }
     await settleRead(this.dependencies, request, grant, {
       projectId: input.projectId,
       file,

@@ -11,7 +11,7 @@ import { recordAuditSuccess } from '../audit-recording';
 import type { NarrowAgentGrantDependencies } from './narrow-agent-grant';
 
 /** The stores and services the switch touches. */
-export type SetEditorRequestsDependencies = Omit<NarrowAgentGrantDependencies, 'streams'>;
+export type SetEditorRequestsDependencies = Omit<NarrowAgentGrantDependencies, 'work'>;
 
 /** Who may ask one of the user's agents for work. */
 export interface SetEditorRequestsInput {

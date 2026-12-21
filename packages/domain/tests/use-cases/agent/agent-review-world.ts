@@ -7,6 +7,7 @@ import { InMemoryNotificationRepository } from '../../ports/notification/in-memo
 import { InMemoryProposalRepository } from '../../ports/review/in-memory-proposal.repository';
 import { InMemoryReviewCommentRepository } from '../../ports/review/in-memory-review-comment.repository';
 import { readWorld, type ReadWorld, type ReadWorldSetup } from './agent-read-world';
+import { agentWorkWorld } from '../../services/agent-work-world';
 
 /** The read world with everything an agent's review writes touch. */
 export interface ReviewWorld extends ReadWorld {
@@ -34,7 +35,7 @@ export async function reviewWorld(setup: ReadWorldSetup = {}): Promise<ReviewWor
     grants: world.grants,
     clients: world.clients,
     tokens: new InMemoryAgentTokenRepository(),
-    streams: new InMemoryStreamRegistry(),
+    work: agentWorkWorld({ streams: new InMemoryStreamRegistry(), grants: world.grants, clock: world.clock }).work,
     events: world.events,
     notifyUsers,
     auditLogs: world.audit,

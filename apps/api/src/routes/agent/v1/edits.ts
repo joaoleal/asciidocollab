@@ -4,7 +4,7 @@ import type { DomainError } from '@asciidocollab/domain';
 import { directEditBatchSchema, directEditBodySchema } from '@asciidocollab/shared';
 import type { AgentPendingActionDto, DirectEditResultDto, PendingEditResultDto } from '@asciidocollab/shared';
 import { editConflictDtos, refusalProblem, sendAgentProblem } from '../../../plugins/agent-problem-details';
-import { CONFLICTS_SCHEMA, PROBLEM_RESPONSES, UUID, agentReadRequest, markUntrusted, problemResponse, sendAgentError } from './agent-http';
+import { CONFLICTS_SCHEMA, DATE_TIME, PROBLEM_RESPONSES, UUID, agentReadRequest, markUntrusted, problemResponse, sendAgentError } from './agent-http';
 import { toEditAnchor } from './edit-anchor';
 
 /** Most bytes a batch may take as JSON; the instance limits the texts in it further. */
@@ -12,8 +12,6 @@ const EDIT_BODY_MAX_BYTES = 3 * 1024 * 1024;
 
 /** A file version as a strong entity tag, the form a read sends it in. */
 const VERSION_TAG = /^"(\d{1,16})"$/;
-
-const DATE_TIME = { type: 'string', format: 'date-time' } as const;
 
 /** Reads the body with the version it names, there or in `If-Match`. */
 function readBatch(request: FastifyRequest) {

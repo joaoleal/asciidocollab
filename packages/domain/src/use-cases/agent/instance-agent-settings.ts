@@ -2,12 +2,12 @@ import type { AgentInstanceMode } from '@asciidocollab/primitives';
 import { AUDIT_AGENT_INSTANCE_SETTING_CHANGED } from '../../audit-actions';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
-import type { StreamRegistry } from '../../ports/events/stream-registry';
 import type { Logger } from '../../ports/observability/logger';
 import type { UserRepository } from '../../ports/user/user.repository';
 import type { AgentInstanceDefaults, InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { RequestContext } from '../../types/request-context';
 import type { Result } from '../../types/result';
+import type { StopAgentWork } from '../../services/stop-agent-work';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
 
@@ -40,8 +40,8 @@ export interface InstanceAgentSettingsDependencies {
   readonly settings: InstanceAgentSettings;
   /** Users, for the administrator flag. */
   readonly users: Pick<UserRepository, 'findById'>;
-  /** Open agent streams, all closed when agents are turned off. */
-  readonly streams: Pick<StreamRegistry, 'close'>;
+  /** What agents have open, all ended when agents are turned off. */
+  readonly work: Pick<StopAgentWork, 'stop'>;
   /** The audit log. */
   readonly auditLogs: AuditLogRepository;
   /** Sink for an audit that could not be written. */
@@ -113,7 +113,7 @@ export class GetInstanceAgentSettingsUseCase {
  */
 export class UpdateInstanceAgentSettingsUseCase {
   /**
-   * @param dependencies - The settings, the administrator check, the streams and the audit log.
+   * @param dependencies - The settings, the administrator check, what agents have open and the audit log.
    */
   constructor(private readonly dependencies: InstanceAgentSettingsDependencies) {}
 
@@ -132,7 +132,7 @@ export class UpdateInstanceAgentSettingsUseCase {
     change: InstanceAgentSettingsChange,
     context?: RequestContext,
   ): Promise<Result<InstanceAgentSettingsView, PermissionDeniedError>> {
-    const { settings, streams, auditLogs, logger } = this.dependencies;
+    const { settings, work, auditLogs, logger } = this.dependencies;
     const denied = await requireAdministrator(this.dependencies, actorId, context);
     if (denied !== null) return { success: false, error: denied };
     const before = await settings.mode();
@@ -140,7 +140,7 @@ export class UpdateInstanceAgentSettingsUseCase {
     if (change.defaults !== undefined) await settings.setDefaults(change.defaults);
     if (change.clientSelfRegistration !== undefined) await settings.setClientSelfRegistration(change.clientSelfRegistration);
     if (change.mode !== undefined) await settings.setMode(change.mode);
-    if (change.mode === 'off') streams.close({ kind: 'all' }, 'instance_setting');
+    if (change.mode === 'off') await work.stop({ kind: 'all' }, 'instance_setting');
     await recordAuditSuccess(
       auditLogs,
       {

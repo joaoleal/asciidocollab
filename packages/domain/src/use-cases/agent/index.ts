@@ -52,3 +52,8 @@ export * from './decide-pending-action';
 export * from './held-edit-executor';
 export * from './get-agent-pending-action';
 export * from './list-agent-change-markers';
+export * from './agent-session-support';
+export * from './edit-sessions';
+export * from './report-concurrent-changes';
+export * from './read-file-changes';
+export * from './list-file-presence';

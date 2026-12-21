@@ -42,6 +42,7 @@ export {
   type EndAgentGrantDependencies,
   type EndAgentGrantOptions,
 } from './end-agent-grant';
+export { StopAgentWork, type StopAgentWorkDependencies } from './stop-agent-work';
 export {
   DpopProofCheck,
   DPOP_PROOF_MAX_AGE_MS,

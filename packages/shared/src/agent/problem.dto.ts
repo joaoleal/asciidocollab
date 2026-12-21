@@ -1,6 +1,7 @@
 /** @file Error bodies of the agent interface (RFC 9457) and of the authorization server (RFC 6749). */
 import type { AgentRefusalReason } from '@asciidocollab/primitives';
 import type { UntrustedTextDto } from './common.dto';
+import type { ClaimHolderDto } from './edit-session.dto';
 
 /** Every problem `type` URI of the agent interface starts with this base, followed by `/<code>`. */
 export const AGENT_PROBLEM_TYPE_BASE = 'https://asciidocollab.dev/problems';
@@ -37,6 +38,10 @@ export interface EditConflictDto {
    * read files, or when the texts together would exceed the read limit.
    */
   current: UntrustedTextDto | null;
+  /** For a claimed region: the agent that holds it. */
+  holder?: ClaimHolderDto;
+  /** For a claimed region: ISO time its claim lapses unless that agent goes on. */
+  until?: string;
 }
 
 /** RFC 9457 body every agent-interface error answers with (`application/problem+json`). */
@@ -53,8 +58,14 @@ export interface ProblemDetailsDto {
   refusal?: AgentRefusalDto;
   /** Present on a 409 for an edit batch whose changes could not all land. */
   conflicts?: EditConflictDto[];
-  /** Present on a 412: the version the file is at now. */
+  /** Present when a version is too old: the version the file is at now. */
   currentVersion?: number;
+  /** Present on a 409 for a claim: position of the refused region in the request's `regions`. */
+  index?: number;
+  /** Present on a 409 for a claim: the agent that holds the region. */
+  holder?: ClaimHolderDto;
+  /** Present on a 409 for a claim: ISO time that claim lapses unless the agent goes on. */
+  until?: string;
 }
 
 /** The RFC 6749 §5.2 error codes plus the device-grant and DPoP extensions the authorization server sends. */

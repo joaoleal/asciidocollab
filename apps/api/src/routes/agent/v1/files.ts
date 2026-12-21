@@ -1,9 +1,15 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { FileNodeId, ProjectId } from '@asciidocollab/domain';
+import { FileNodeId, ProjectId, StaleVersionError } from '@asciidocollab/domain';
 import type { AgentBinaryFile, AgentTextFile, LineRange } from '@asciidocollab/domain';
+import type { FilePresenceDto, FileRevisionsDto } from '@asciidocollab/shared';
+import { AGENT_ACTIVITIES } from '@asciidocollab/primitives';
+import { sendAgentProblem, versionGoneProblem } from '../../../plugins/agent-problem-details';
 import {
+  DATE_TIME,
+  LINE_RANGE,
   PAGING_QUERY,
   PROBLEM_RESPONSES,
+  UNTRUSTED_TEXT_SCHEMA,
   UUID,
   agentReadRequest,
   decodeCursor,
@@ -37,6 +43,13 @@ const FILE_SCHEMA = {
       description: 'A binary’s `sha256:<hex>`, or null for text (read it for its version) and for a binary not yet read.',
     },
   },
+} as const;
+
+/** JSON schema of a person or an agent, by display name. */
+const AUTHOR_SCHEMA = {
+  type: 'object',
+  required: ['displayName', 'kind'],
+  properties: { displayName: { type: 'string' }, kind: { type: 'string', enum: ['person', 'agent'] } },
 } as const;
 
 /** Path parameters of a file route. */
@@ -104,7 +117,7 @@ function sendBinary(reply: FastifyReply, file: AgentBinaryFile, fresh: boolean):
 }
 
 /**
- * A project's files within the grant's paths, one file's content, and its outline.
+ * A project's files within the grant's paths, one file's content, what others changed in it and who is in it.
  *
  * @param app - The agent scope the routes join.
  */
@@ -178,6 +191,138 @@ export async function agentFilesRoutes(app: FastifyInstance): Promise<void> {
       const file = result.value;
       if (file.kind === 'text') return sendText(reply, file, notModified(request, `"${file.version}"`));
       return sendBinary(reply, file, notModified(request, `"sha256:${file.sha256}"`));
+    },
+  );
+
+  app.get<{ Params: FileRouteParameters; Querystring: { since: number } }>(
+    '/projects/:projectId/files/:fileId/changes',
+    {
+      schema: {
+        summary: 'List what others changed in a text file since a version you read',
+        description:
+          'Your own changes are left out. Lines are counted in the file as it is now, and `text` is what they say now. You then ' +
+          'count as having read the file at `to`.',
+        params: FILE_PARAMS,
+        querystring: {
+          type: 'object',
+          required: ['since'],
+          properties: { since: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'The version you have, as in the `ETag` of your read.' } },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['from', 'to', 'revisions'],
+            properties: {
+              from: { type: 'integer' },
+              to: { type: 'integer', description: 'The file’s version now.' },
+              revisions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['by', 'at', 'lines', 'text'],
+                  properties: { by: AUTHOR_SCHEMA, at: DATE_TIME, lines: LINE_RANGE, text: UNTRUSTED_TEXT_SCHEMA },
+                },
+              },
+            },
+          },
+          304: { description: 'The file is still at that version.', type: 'null' },
+          ...PROBLEM_RESPONSES,
+          400: problemResponse('No version, one the file has not reached, or a file that is no text.'),
+          410: problemResponse('`version_too_old`: read the file again, `currentVersion` is the version now. `gone`: the file was deleted.'),
+          422: problemResponse('The changed lines are larger than the read limit (`Agent-Limits: read=`); read the file by lines.'),
+          503: problemResponse('The live document cannot be read right now; retry shortly.'),
+        },
+      },
+    },
+    async (request, reply): Promise<FileRevisionsDto | FastifyReply> => {
+      const { since } = request.query;
+      const result = await request.server.agent.readFileChanges.execute(agentReadRequest(request), {
+        projectId: ProjectId.create(request.params.projectId),
+        fileNodeId: FileNodeId.create(request.params.fileId),
+        since,
+      });
+      if (!result.success) {
+        const { error } = result;
+        return error instanceof StaleVersionError ? sendAgentProblem(reply, versionGoneProblem(error)) : sendAgentError(reply, error);
+      }
+      const { from, to, changes } = result.value;
+      markUntrusted(reply).header('etag', `"${to}"`).header('cache-control', 'no-store');
+      if (from === to) return reply.status(304).send();
+      return {
+        from,
+        to,
+        revisions: changes.map(({ by, at, lines, text }) => ({
+          by: { displayName: by.displayName, kind: by.kind },
+          at: at.toISOString(),
+          lines: [lines.from, lines.to],
+          text,
+        })),
+      };
+    },
+  );
+
+  app.get<{ Params: FileRouteParameters }>(
+    '/projects/:projectId/files/:fileId/presence',
+    {
+      schema: {
+        summary: 'See who is in a file, and where',
+        description: 'People by display name with the line their cursor is in, and agents with the regions they claimed.',
+        params: FILE_PARAMS,
+        response: {
+          200: {
+            type: 'object',
+            required: ['people', 'agents'],
+            properties: {
+              people: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['displayName', 'kind', 'line'],
+                  properties: { ...AUTHOR_SCHEMA.properties, line: { type: ['integer', 'null'] } },
+                },
+              },
+              agents: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['displayName', 'kind', 'onBehalfOf', 'activity', 'claims'],
+                  properties: {
+                    ...AUTHOR_SCHEMA.properties,
+                    onBehalfOf: { type: 'string' },
+                    activity: { type: 'string', enum: AGENT_ACTIVITIES },
+                    claims: {
+                      type: 'array',
+                      items: { type: 'object', required: ['lines', 'until'], properties: { lines: LINE_RANGE, until: DATE_TIME } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          ...PROBLEM_RESPONSES,
+          410: problemResponse('`gone`: the file was deleted.'),
+          503: problemResponse('The live document cannot be read right now; retry shortly.'),
+        },
+      },
+    },
+    async (request, reply): Promise<FilePresenceDto | FastifyReply> => {
+      const result = await request.server.agent.listFilePresence.execute(agentReadRequest(request), {
+        projectId: ProjectId.create(request.params.projectId),
+        fileNodeId: FileNodeId.create(request.params.fileId),
+      });
+      if (!result.success) return sendAgentError(reply, result.error);
+      const { people, agents } = result.value;
+      reply.header('cache-control', 'no-store');
+      return {
+        people: people.map(({ displayName, line }) => ({ displayName, kind: 'person', line })),
+        agents: agents.map(({ agentName, onBehalfOf, activity, claims }) => ({
+          displayName: agentName,
+          kind: 'agent',
+          onBehalfOf,
+          activity,
+          claims: claims.map(({ lines, until }) => ({ lines: [lines.from, lines.to], until: until.toISOString() })),
+        })),
+      };
     },
   );
 }

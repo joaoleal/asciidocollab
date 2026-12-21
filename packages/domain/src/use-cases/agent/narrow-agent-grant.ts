@@ -6,12 +6,12 @@ import { ValidationError } from '../../errors/common/validation-error';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
-import type { StreamRegistry } from '../../ports/events/stream-registry';
 import type { Logger } from '../../ports/observability/logger';
 import type { Clock } from '../../ports/time/clock';
 import { changeAgentGrant } from '../../services/change-agent-grant';
 import type { RequestContext } from '../../types/request-context';
 import type { Result } from '../../types/result';
+import type { StopAgentWork } from '../../services/stop-agent-work';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
@@ -21,8 +21,8 @@ import { recordAuditSuccess } from '../audit-recording';
 export interface NarrowAgentGrantDependencies {
   /** The grants. */
   readonly grants: Pick<AgentGrantRepository, 'findById' | 'change'>;
-  /** Open agent streams: those on a project the grant loses close at once. */
-  readonly streams: Pick<StreamRegistry, 'close'>;
+  /** What the agent has open on a project the grant loses, ended at once. */
+  readonly work: Pick<StopAgentWork, 'stop'>;
   /** Tells the projects' people, and the agent's remaining streams, that its access changed. */
   readonly events: ProjectEventPublisher;
   /** Where the change is recorded. */
@@ -70,7 +70,7 @@ export class NarrowAgentGrantUseCase {
     change,
     context,
   }: NarrowAgentGrantInput): Promise<Result<AgentGrant, AgentGrantNotFoundError | AgentStateTransitionError | ValidationError>> {
-    const { grants, streams, events, auditLogs, clock, logger } = this.dependencies;
+    const { grants, work, events, auditLogs, clock, logger } = this.dependencies;
     const found = await grants.findById(grantId);
     if (found === null || !found.userId.equals(userId)) return { success: false, error: new AgentGrantNotFoundError() };
     const now = clock.now();
@@ -94,7 +94,7 @@ export class NarrowAgentGrantUseCase {
     if (!narrowed.success) return narrowed;
 
     const grant = narrowed.value;
-    for (const projectId of lost) streams.close({ kind: 'grantInProject', grantId, projectId }, 'grant_state');
+    for (const projectId of lost) await work.stop({ kind: 'grantInProject', grantId, projectId }, 'grant_state');
     for (const projectId of [...grant.liveProjectIds(), ...lost]) {
       events.publish(projectId, { type: 'agents-changed', narrowedGrantId: grantId.value });
     }
