@@ -212,6 +212,8 @@ export interface ConnectedAgent {
  * @param clientName - The new client's unique name.
  * @param projectName - The project to allow, by its unique name.
  * @param scope - The scopes to ask for, separated by spaces.
+ * @param options - Choices on the consent page that differ from its defaults.
+ * @param options.allowEditors - Lets other editors of the project ask the agent for work.
  * @returns The agent and its access token.
  */
 export async function connectAgent(
@@ -220,6 +222,7 @@ export async function connectAgent(
   clientName: string,
   projectName: string,
   scope: string,
+  { allowEditors = false }: { allowEditors?: boolean } = {},
 ): Promise<ConnectedAgent> {
   const registered = await required(
     'register the client',
@@ -246,6 +249,7 @@ export async function connectAgent(
   await expect(page.getByText(`${clientName} wants to work in your projects`)).toBeVisible({ timeout: 15_000 });
   await page.getByLabel('Search projects').fill(projectName);
   await page.getByLabel(projectName, { exact: true }).check();
+  if (allowEditors) await page.getByLabel('Allow requests from other editors of these projects').check();
   await page.getByRole('button', { name: 'Allow' }).click();
   await expect(page).toHaveURL(/\/device\?status=approved/);
   const tokens = await pollForTokens(agentContext, agent, clientId, stringAt(started, 'device_code'));
