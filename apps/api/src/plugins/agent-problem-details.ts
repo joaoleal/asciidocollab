@@ -22,7 +22,7 @@ import {
   UserNotFoundError,
   ValidationError,
 } from '@asciidocollab/domain';
-import { agentProblemType } from '@asciidocollab/shared';
+import { agentProblemType, untrustedText } from '@asciidocollab/shared';
 import type { EditConflictDto, OAuthErrorCode, OAuthErrorDto, ProblemDetailsDto } from '@asciidocollab/shared';
 import { extractRetryAfterSeconds } from './error-handler';
 
@@ -117,7 +117,7 @@ export function domainErrorProblem(error: DomainError): ProblemDetailsDto {
   }
   if (error instanceof AnchorsChangedError) {
     return conflictProblem(
-      error.changes.map(({ index, current }) => ({ index, reason: 'changed', current })),
+      error.changes.map(({ index, current }) => ({ index, reason: 'changed', current: current === null ? null : untrustedText(current) })),
     );
   }
   if (error instanceof AgentStateTransitionError || error instanceof ReviewOperationInvalidError) {
@@ -127,13 +127,14 @@ export function domainErrorProblem(error: DomainError): ProblemDetailsDto {
 }
 
 /**
- * Sends a problem with the RFC 9457 media type.
+ * Sends a problem with the RFC 9457 media type, marked when it carries project text.
  *
  * @param reply - Reply of the agent-interface request.
  * @param body - The problem; its `status` is also the HTTP status.
  * @returns The reply, sent.
  */
 export function sendAgentProblem(reply: FastifyReply, body: ProblemDetailsDto): FastifyReply {
+  if (body.conflicts?.some(({ current }) => current !== null) === true) reply.header('agent-content-trust', 'untrusted');
   return reply.status(body.status).header('content-type', PROBLEM_JSON).send(JSON.stringify(body));
 }
 

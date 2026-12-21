@@ -4,7 +4,7 @@ import { DomainError } from '../domain-error';
 export interface ChangedAnchor {
   /** Its position in the request. */
   readonly index: number;
-  /** The text that is there now, or null when the place itself is gone. */
+  /** The text that is there now, or null when the place itself is gone or the caller may not have the text. */
   readonly current: string | null;
 }
 

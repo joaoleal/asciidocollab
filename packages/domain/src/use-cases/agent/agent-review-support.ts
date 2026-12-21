@@ -2,6 +2,7 @@ import type { AgentGrant } from '../../entities/agent/agent-grant';
 import type { FileNode } from '../../entities/file-node';
 import type { ReviewComment } from '../../entities/review-comment';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
+import { AnchorsChangedError } from '../../errors/review/anchors-changed';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentRequestRepository } from '../../ports/agent/agent-request.repository';
 import type { ProposalRepository } from '../../ports/review/proposal.repository';
@@ -16,8 +17,8 @@ import { AgentRefusal } from '../../value-objects/agent/agent-refusal';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { AgentQuotaKind, NotifyUsersUseCase } from '../notifications/notify-users';
-import { agentPath, projectFile, type AgentReadDependencies, type AgentReadRequest } from './agent-read-support';
-import type { ProposedChange, TargetedChange } from './draft-suggestions';
+import { agentPath, discloseConflicts, projectFile, type AgentReadDependencies, type AgentReadRequest } from './agent-read-support';
+import type { DraftError, ProposedChange, TargetedChange } from './draft-suggestions';
 
 /** The stores and services every agent review write uses; one object so the composition wires them once. */
 export interface AgentReviewDependencies extends AgentReadDependencies {
@@ -180,6 +181,30 @@ export async function refuseForQuota(
       ? `This agent may have ${openSuggestionsPerProject} open suggestions in a project; it was paused.`
       : `This agent may send ${suggestionsPerProposal} suggestions in one proposal; it was paused.`;
   return { success: false, error: new AgentRefusedError(AgentRefusal.create('quota', detail)) };
+}
+
+/**
+ * Turns down changes that could not be drafted. The text now at a place that moved on goes to the agent
+ * only as far as it may read it.
+ *
+ * @param dependencies - The instance's read limit and the audit log.
+ * @param request - The request origin.
+ * @param grant - The grant that proposed.
+ * @param targets - The changes with their files.
+ * @param error - Why they could not be drafted.
+ * @returns The error to answer.
+ */
+export async function refuseDraft(
+  dependencies: Pick<AgentReviewDependencies, 'settings' | 'auditLog' | 'logger'>,
+  request: AgentReadRequest,
+  grant: AgentGrant,
+  targets: readonly TargetedChange[],
+  error: DraftError,
+): Promise<{ readonly success: false; readonly error: DraftError }> {
+  if (!(error instanceof AnchorsChangedError)) return { success: false, error };
+  const conflicts = error.changes.map(({ index, current }) => ({ path: agentPath(targets[index].file), current }));
+  const texts = await discloseConflicts(dependencies, request, grant, targets[0].file.projectId, conflicts);
+  return { success: false, error: new AnchorsChangedError(error.changes.map(({ index }, position) => ({ index, current: texts[position] }))) };
 }
 
 /** Who acted for whom, as every audit entry about an agent's suggestion records it. */

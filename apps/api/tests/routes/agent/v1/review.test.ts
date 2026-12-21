@@ -188,7 +188,8 @@ describe.each(WRITES)('%s', (_name, useCase, url, body) => {
     server.stubs[useCase].mockResolvedValue({ success: false, error });
     const response = await post(url, body);
     expect(response.statusCode).toBe(409);
-    expect(response.json().conflicts).toEqual([{ index: 1, reason: 'changed', current: 'odd' }, { index: 2, reason: 'changed', current: null }]);
+    expect(response.headers['agent-content-trust']).toBe('untrusted');
+    expect(response.json().conflicts).toEqual([{ index: 1, reason: 'changed', current: { untrusted: true, text: 'odd' } }, { index: 2, reason: 'changed', current: null }]);
   });
 
   it('answers 401 without a token and 400 for a value the domain refuses', async () => {

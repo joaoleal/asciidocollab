@@ -39,6 +39,22 @@ const PROBLEM_SCHEMA = {
       type: 'object',
       properties: { reason: { type: 'string' }, detail: { type: 'string' } },
     },
+    conflicts: {
+      type: 'array',
+      description: 'On an `edit_conflict`: each change that does not fit, by its position in the request.',
+      items: {
+        type: 'object',
+        required: ['index', 'reason', 'current'],
+        properties: {
+          index: { type: 'integer' },
+          reason: { type: 'string', enum: ['changed', 'claimed'] },
+          current: {
+            anyOf: [UNTRUSTED_TEXT_SCHEMA, { type: 'null' }],
+            description: 'The text now there; null when the place is gone, without `files:read`, or past the read limit.',
+          },
+        },
+      },
+    },
   },
 } as const;
 

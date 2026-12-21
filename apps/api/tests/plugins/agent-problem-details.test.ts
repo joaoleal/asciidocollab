@@ -11,7 +11,7 @@ import {
   ProjectNotFoundError,
   ValidationError,
 } from '@asciidocollab/domain';
-import { AGENT_PROBLEM_TYPE_BASE } from '@asciidocollab/shared';
+import { AGENT_PROBLEM_TYPE_BASE, untrustedText } from '@asciidocollab/shared';
 import {
   conflictProblem,
   domainErrorProblem,
@@ -97,9 +97,9 @@ describe('agent problem details', () => {
   });
 
   it('lists edit conflicts on a 409', () => {
-    const problem = conflictProblem([{ index: 1, reason: 'changed', current: 'now' }]);
+    const problem = conflictProblem([{ index: 1, reason: 'changed', current: untrustedText('now') }]);
     expect(problem).toMatchObject({ status: 409, type: `${AGENT_PROBLEM_TYPE_BASE}/edit_conflict` });
-    expect(problem.conflicts).toEqual([{ index: 1, reason: 'changed', current: 'now' }]);
+    expect(problem.conflicts).toEqual([{ index: 1, reason: 'changed', current: { untrusted: true, text: 'now' } }]);
   });
 
   it('maps domain errors to statuses without their messages', () => {

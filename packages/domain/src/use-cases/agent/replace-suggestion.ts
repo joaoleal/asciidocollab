@@ -8,7 +8,7 @@ import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id'
 import { auditSuggestions } from '../review/suggestion-decisions';
 import { announceSuggestions } from '../review/suggestion-events';
 import { agentPath, notFound, reportActivity, type AgentReadRequest } from './agent-read-support';
-import { authorizeReview, refuseForQuota, suggestionPaths, targetChanges, type AgentReviewDependencies } from './agent-review-support';
+import { authorizeReview, refuseDraft, refuseForQuota, suggestionPaths, targetChanges, type AgentReviewDependencies } from './agent-review-support';
 import type { CreateProposalError } from './create-proposal';
 import { draftSuggestions, proposedChangeProblem, type ProposedChange } from './draft-suggestions';
 
@@ -73,7 +73,7 @@ export class ReplaceSuggestionUseCase {
         limit: grant.quotas.suggestionsPerProposal,
       },
     );
-    if (!drafted.success) return drafted;
+    if (!drafted.success) return refuseDraft(this.dependencies, request, grant, targets, drafted.error);
     if (drafted.value.kind === 'too_many') return refuseForQuota(this.dependencies, grant, 'suggestions_per_proposal', request.context);
     const { suggestions } = drafted.value;
 

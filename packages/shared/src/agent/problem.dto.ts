@@ -1,5 +1,6 @@
 /** @file Error bodies of the agent interface (RFC 9457) and of the authorization server (RFC 6749). */
 import type { AgentRefusalReason } from '@asciidocollab/primitives';
+import type { UntrustedTextDto } from './common.dto';
 
 /** Every problem `type` URI of the agent interface starts with this base, followed by `/<code>`. */
 export const AGENT_PROBLEM_TYPE_BASE = 'https://asciidocollab.dev/problems';
@@ -31,8 +32,11 @@ export interface EditConflictDto {
   index: number;
   /** `changed`: the expected text no longer matches; `claimed`: another session holds the region. */
   reason: EditConflictReason;
-  /** The live text at the change's anchor, or null when the anchor no longer resolves. */
-  current: string | null;
+  /**
+   * The live text at the change's anchor. Null when the anchor no longer resolves, when the grant may not
+   * read files, or when the texts together would exceed the read limit.
+   */
+  current: UntrustedTextDto | null;
 }
 
 /** RFC 9457 body every agent-interface error answers with (`application/problem+json`). */

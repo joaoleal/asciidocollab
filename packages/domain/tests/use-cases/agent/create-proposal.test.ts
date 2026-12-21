@@ -1,7 +1,7 @@
 import { AgentRequest, AgentRequestId, AnchorsChangedError, CreateProposalUseCase, FileNodeId, MAX_PLACES_TO_FOLLOW, ReviewCommentId, ReviewAnchor, ReviewComment, Role, UserId } from '../../../src';
 import type { CreateProposalInput, ProposedChange } from '../../../src';
-import { AUDIT_AGENT_PROPOSED } from '../../../src/audit-actions';
-import { GRANT, NOW, OTHER_PROJECT, PROJECT, USER, uuid } from './agent-read-world';
+import { AUDIT_AGENT_PROPOSED, AUDIT_AGENT_READ } from '../../../src/audit-actions';
+import { DEFAULTS, GRANT, NOW, OTHER_PROJECT, PROJECT, USER, uuid } from './agent-read-world';
 import { reviewWorld, type ReviewWorld } from './agent-review-world';
 
 const REQUEST = { principal: { grantId: GRANT } };
@@ -90,6 +90,42 @@ describe('CreateProposalUseCase', () => {
     expect(error.changes).toEqual([{ index: 1, current: 'More of it.' }, { index: 2, current: null }]);
     expect(await storedSuggestions(world)).toEqual([]);
     expect(world.events.published).toEqual([]);
+  });
+
+  describe('when a change no longer fits', () => {
+    const misses = (world: { file: FileNodeId; notes: FileNodeId }) => [
+      change(world.file, { expected: 'x' }),
+      change(world.file, { anchor: { kind: 'lines', from: 7, to: 7 }, expected: 'y' }),
+      change(world.notes, { anchor: { kind: 'lines', from: 1, to: 1 }, expected: 'z' }),
+    ];
+    const currents = async (world: ReviewWorld & { file: FileNodeId; notes: FileNodeId }) => {
+      const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal(misses(world)));
+      if (result.success || !(result.error instanceof AnchorsChangedError)) throw new Error('expected the changed anchors');
+      return result.error.changes.map(({ current }) => current);
+    };
+
+    it('records the text it gives back as a read of each file', async () => {
+      const world = await chapterWorld();
+      expect(await currents(world)).toEqual(['The old text.', 'More of it.', 'Some notes.']);
+      expect(await world.audit.findAll()).toMatchObject([
+        { userId: USER, action: AUDIT_AGENT_READ, metadata: { operation: 'conflict', path: 'chapters/one.adoc' } },
+        { userId: USER, action: AUDIT_AGENT_READ, metadata: { operation: 'conflict', path: 'notes.adoc' } },
+      ]);
+    });
+
+    it('gives no text to an agent that may not read files', async () => {
+      const world = await chapterWorld({ grant: { scopes: ['projects:read', 'review:write'] } });
+      expect(await currents(world)).toEqual([null, null, null]);
+      expect(await world.audit.findAll()).toEqual([]);
+    });
+
+    it('gives back no more text than one read may return', async () => {
+      const world = await chapterWorld();
+      const review = { ...world.review, settings: { defaults: async () => ({ ...DEFAULTS, readMaxBytes: 24 }) } };
+      const result = await new CreateProposalUseCase(review).execute(REQUEST, proposal(misses(world)));
+      expect(result).toMatchObject({ success: false, error: { changes: [{ current: 'The old text.' }, { current: 'More of it.' }, { current: null }] } });
+      expect(await world.audit.findAll()).toHaveLength(1);
+    });
   });
 
   it('audits, tells the agent’s user and the project, and shows the agent at work', async () => {

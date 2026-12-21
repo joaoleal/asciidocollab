@@ -1,6 +1,6 @@
 import { AgentGrantId, ProposalId, ReplaceSuggestionUseCase, ReviewCommentId, WithdrawSuggestionsUseCase } from '../../../src';
 import type { FileNodeId, ProposedChange } from '../../../src';
-import { AUDIT_AGENT_PROPOSED, AUDIT_AGENT_SUGGESTION_WITHDRAWN } from '../../../src/audit-actions';
+import { AUDIT_AGENT_PROPOSED, AUDIT_AGENT_READ, AUDIT_AGENT_SUGGESTION_WITHDRAWN } from '../../../src/audit-actions';
 import { decisionWorld } from '../review/decision-world';
 import { GRANT, PROJECT, USER, uuid, type ReadWorldSetup } from './agent-read-world';
 
@@ -74,6 +74,18 @@ describe('ReplaceSuggestionUseCase', () => {
     const result = await world.replace.execute(REQUEST, { projectId: PROJECT, suggestionId: outdated.id, change });
     expect(result).toMatchObject({ success: false, error: { changes: [{ index: 0, current: 'The old text.' }] } });
     expect(await world.reviews.findSuggestions(PROJECT, [outdated.id])).toHaveLength(1);
+  });
+
+  it.each([
+    ['gives the text now there, as a recorded read, to an agent that may read files', ['review:write', 'files:read'] as const, 'The old text.', 1],
+    ['gives no text to an agent that may not read files', ['review:write'] as const, null, 0],
+  ])('%s', async (_case, scopes, current, reads) => {
+    const world = await setUp({ grant: { scopes: [...scopes] } });
+    const outdated = await world.suggest(world.file, 'old', 'new', { outcome: 'OUTDATED' });
+    const change = correction(world.file, { expected: 'Something else.' });
+    const result = await world.replace.execute(REQUEST, { projectId: PROJECT, suggestionId: outdated.id, change });
+    expect(result).toMatchObject({ success: false, error: { changes: [{ index: 0, current }] } });
+    expect((await world.audit.findAll()).filter(({ action }) => action === AUDIT_AGENT_READ)).toHaveLength(reads);
   });
 
   it('stops before anchoring anything when the correction has more regions than a proposal may', async () => {

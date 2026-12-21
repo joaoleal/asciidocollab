@@ -280,3 +280,45 @@ export async function auditRead(
     dependencies.logger,
   );
 }
+
+/** One place an agent's write did not fit, with the text now there. */
+export interface ConflictText {
+  /** Path of the file it is in. */
+  readonly path: string;
+  /** The text now there, or null when the place is gone. */
+  readonly current: string | null;
+}
+
+/**
+ * Settles what an agent learns when its write does not fit: the text now there, which is a read like any
+ * other. Without the scope to read files it gets none; together the texts are no longer than one read may
+ * return, and one that does not fit is left out. Each file whose text is given back is audited as read.
+ *
+ * @param dependencies - The instance's read limit and the audit log.
+ * @param request - The request origin.
+ * @param grant - The grant that wrote.
+ * @param projectId - The project it wrote in.
+ * @param conflicts - The places in the order of the request.
+ * @returns The text to give back for each place, in the same order; null for none.
+ */
+export async function discloseConflicts(
+  dependencies: Pick<AgentReadDependencies, 'settings' | 'auditLog' | 'logger'>,
+  request: AgentReadRequest,
+  grant: AgentGrant,
+  projectId: ProjectId,
+  conflicts: readonly ConflictText[],
+): Promise<(string | null)[]> {
+  if (!grant.scopes.includes('files:read')) return conflicts.map(() => null);
+  let left = (await dependencies.settings.defaults()).readMaxBytes;
+  const paths = new Set<string>();
+  const texts = conflicts.map(({ path, current }) => {
+    if (current === null) return null;
+    const size = Buffer.byteLength(current, 'utf8');
+    if (size > left) return null;
+    left -= size;
+    paths.add(path);
+    return current;
+  });
+  for (const path of paths) await auditRead(dependencies, request, grant, projectId, 'conflict', { path });
+  return texts;
+}

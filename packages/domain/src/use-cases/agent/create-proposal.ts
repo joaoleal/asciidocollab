@@ -15,6 +15,7 @@ import { agentPath, notFound, reportActivity, type AgentReadRequest } from './ag
 import {
   agentAuditOrigin,
   authorizeReview,
+  refuseDraft,
   refuseForQuota,
   targetChanges,
   threadPath,
@@ -100,7 +101,7 @@ export class CreateProposalUseCase {
       throw error;
     }
     const drafted = await draftSuggestions(this.dependencies.collaboration, targets, { origin, now, limit: suggestionsPerProposal });
-    if (!drafted.success) return drafted;
+    if (!drafted.success) return refuseDraft(this.dependencies, request, grant, targets, drafted.error);
     if (drafted.value.kind === 'too_many') return refuseForQuota(this.dependencies, grant, 'suggestions_per_proposal', request.context);
     const { suggestions } = drafted.value;
 
