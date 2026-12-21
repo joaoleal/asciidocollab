@@ -14,7 +14,7 @@ make -C docs/architecture                      # list the targets
 
 Output lands in `build/` beside these sources and is ignored by git. The single-file page opens straight from the filesystem: no server, no network.
 
-The renderer runs through `npx` at a version pinned in the `Makefile`, so nothing is installed into the workspace and the page does not change under you. The `likec4-dsl` skill in `.agents/skills` is from the same version.
+The renderer runs through `npx` at a version pinned in the `Makefile`, so nothing is installed into the workspace and the page does not change under you. The `likec4-dsl` skill, which `scripts/ai/sync.sh` installs into `.agents/skills`, is from the same version.
 
 ## Files
 

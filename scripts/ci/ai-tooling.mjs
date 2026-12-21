@@ -13,7 +13,8 @@
  *  - Claude Code and OpenCode do not have the same Spec Kit commands;
  *  - a skill in `.agents/skills` (the only place authored skills live) is not linked into `.claude/skills`,
  *    a link there is broken, or an authored skill sits in `.claude/skills` itself;
- *  - a skill named in `skills-lock.json` is missing;
+ *  - a third-party skill named in `skills-lock.json` is committed, or `.gitignore` does not cover it (it is
+ *    installed by `sync.sh`, so a checkout without it is fine);
  *  - the agent-context extension would write anything but `AGENTS.md`, or any `CLAUDE.md` exists.
  *
  * It reads files only: no network and no Spec Kit CLI, so it runs anywhere the gate runs.
@@ -319,9 +320,20 @@ function checkSkills(errors) {
     } catch {
       errors.push('skills-lock.json is not valid JSON.');
     }
+    // Outside a git checkout (the test fixtures) nothing can be committed.
+    if (!existsSync(path.join(ROOT, '.git'))) return;
     for (const name of Object.keys(skills)) {
-      if (!existsSync(path.join(authoredDirectory, name, 'SKILL.md'))) {
-        errors.push(`skills-lock.json pins ${name}, but .agents/skills/${name}/SKILL.md is missing.`);
+      for (const location of [`.agents/skills/${name}`, `.claude/skills/${name}`]) {
+        const kept = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '--', location], {
+          cwd: ROOT,
+          encoding: 'utf8',
+        });
+        if (kept !== '') {
+          errors.push(
+            `${location} is installed from skills-lock.json, so it must not be committed. Add /${location} to ` +
+              `.gitignore and, if it is tracked, run git rm -r --cached ${location}.`,
+          );
+        }
       }
     }
   }

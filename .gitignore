@@ -102,3 +102,14 @@ test-results/
 
 # State the superpowers agent plugin keeps in the checkout
 .superpowers/
+
+# Third-party agent skills and their links, installed by scripts/ai/sync.sh from skills-lock.json. The links have
+# no trailing slash because a pattern with one never matches a symbolic link.
+/.agents/skills/hyperframes
+/.agents/skills/hyperframes-cli
+/.agents/skills/likec4-dsl
+/.agents/skills/tdd
+/.claude/skills/hyperframes
+/.claude/skills/hyperframes-cli
+/.claude/skills/likec4-dsl
+/.claude/skills/tdd
