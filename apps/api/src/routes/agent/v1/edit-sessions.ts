@@ -54,7 +54,7 @@ export async function agentEditSessionsRoutes(app: FastifyInstance): Promise<voi
         summary: 'Say which files you work on, and claim regions of them',
         description:
           `Names 1 to ${EDIT_SESSION_FILES_MAX} text files, the one you are in first, and up to ${EDIT_SESSION_REGIONS_MAX} regions, all claimed or none. ` +
-          `You have at most ${OPEN_EDIT_SESSIONS_MAX} sessions open. A claim keeps other agents out, never a person, and lapses five minutes after your last ` +
+          `You have at most ${OPEN_EDIT_SESSIONS_MAX} sessions open. Claiming needs the right to edit or to suggest. A claim keeps other agents out, never a person, and lapses five minutes after your last ` +
           'request. While a session is open every answer carries `Agent-Changes`, and JSON answers `changes`: what others changed in its files since you last read them.',
         params: { type: 'object', required: ['projectId'], properties: { projectId: UUID } },
         body: { type: 'object' },

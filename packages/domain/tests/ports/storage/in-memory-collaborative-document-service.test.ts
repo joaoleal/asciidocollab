@@ -35,6 +35,7 @@ function setup() {
     mode: 'atomic',
     deletionThreshold: null,
     hold: false,
+    approved: false,
     attribution: { userId: USER, grantId: GRANT, agentName: 'Helper' },
     edits: [{ anchor: { kind: 'lines', from: 2, to: 2 }, expected: 'beta', replacement: 'BETA' }],
     deadline: new Date(clock.now().getTime() + 5000),

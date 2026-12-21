@@ -11,6 +11,7 @@ async function world() {
     projectId: PROJECT,
     sessionId,
     presence: WRITER,
+    mayClaim: true,
     seen: [...live.starts].map(([{ yjsStateId }, version]) => ({ yjsStateId, version })),
   });
   return { ...live, session, report: new ReportAgentSessionsUseCase(live), soon: () => new Date(live.clock.now().getTime() + 1000) };
@@ -32,6 +33,16 @@ describe('ReportAgentSessionsUseCase', () => {
     });
     live.clock.advance(4 * MINUTE);
     expect(await live.claims.liveFor(DOCUMENT, live.clock.now())).toHaveLength(1);
+  });
+
+  it('gives up the claims of a session whose agent may not claim any more', async () => {
+    const live = await world();
+    await live.show('s1', WRITER, [live.lines(2, 2)]);
+    await live.write(ALICE, 5, 5, 'x');
+    const result = await live.report.execute([{ ...live.session('s1'), mayClaim: false }], live.soon());
+    expect(result).toMatchObject({ success: true, value: [{ changes: { changes: [{ overlapsClaim: false }] } }, {}] });
+    expect(await live.claims.liveFor(DOCUMENT, live.clock.now())).toEqual([]);
+    expect(await live.publisher.entries()).toMatchObject([{ sessionId: 's1', claims: [] }]);
   });
 
   it('shows a session again that was lost with a restart', async () => {

@@ -60,28 +60,31 @@ export class UpdateAgentPresenceUseCase {
     if (sessionId === null || remove || upsert === null) return { success: true, value: { refused: [] } };
     const { claims, ...presence } = upsert;
     if (claims === null) {
-      await this.renew(projectId, sessionId, presence);
+      await this.renew(projectId, sessionId, presence, true);
       return { success: true, value: { refused: [] } };
     }
     const { grantId, agentName, onBehalfOf } = presence;
     const asked = await this.deps.takeRegionClaims.execute({ projectId, sessionId, grantId, holder: { agentName, onBehalfOf }, claims });
     if (!asked.success) return asked;
-    if (asked.value.length === 0) await this.renew(projectId, sessionId, presence);
+    if (asked.value.length === 0) await this.renew(projectId, sessionId, presence, true);
     return { success: true, value: { refused: asked.value } };
   }
 
   /**
-   * Shows a session after a request of its agent, with the claims it holds, which start their time again.
+   * Shows a session after a request of its agent, with the claims it holds, which start their time again;
+   * an agent that may not claim any more gives them up.
    *
    * @param projectId - The project the session is in.
    * @param sessionId - Which one of the agent's.
    * @param presence - What it shows.
+   * @param mayClaim - Whether its agent may still claim regions.
    * @returns Once shown.
    * @throws {Error} Only on a storage failure.
    */
-  async renew(projectId: ProjectId, sessionId: string, presence: AgentSessionPresence): Promise<void> {
+  async renew(projectId: ProjectId, sessionId: string, presence: AgentSessionPresence, mayClaim: boolean): Promise<void> {
     const { publisher, claims, clock } = this.deps;
     const now = clock.now();
+    if (!mayClaim) await claims.release(sessionId);
     for (const { yjsStateId } of presence.files) {
       const document = { projectId, yjsStateId };
       for (const claim of await claims.liveFor(document, now)) {

@@ -129,6 +129,25 @@ describe('EditAgentFile', () => {
     });
   });
 
+  it('neither marks nor counts a change whose text was there already', async () => {
+    const world = await chapterWorld();
+    const same = { ...LAST, replacement: LAST.expected };
+    expect(await world.edit([OLD, same])).toMatchObject({ success: true, value: { kind: 'applied', applied: [0, 1], conflicts: [] } });
+    const document = await world.documents.findByFileNodeId(world.file);
+    expect(document === null ? [] : await world.markers.listForDocument(document.id, 10)).toHaveLength(1);
+    const entry = await editRecord(world);
+    expect(entry?.metadata).toMatchObject({ changes: 1, outcome: 'applied' });
+  });
+
+  it('records an edit that changed nothing as such, and leaves no mark', async () => {
+    const world = await chapterWorld();
+    await world.edit([{ ...LAST, replacement: LAST.expected }]);
+    const document = await world.documents.findByFileNodeId(world.file);
+    expect(document === null ? [] : await world.markers.listForDocument(document.id, 10)).toEqual([]);
+    const entry = await editRecord(world);
+    expect(entry?.metadata).toMatchObject({ changes: 0, outcome: 'unchanged' });
+  });
+
   it('lets the change stand when its mark cannot be stored', async () => {
     const world = await chapterWorld();
     world.markers.saveAll = async () => {

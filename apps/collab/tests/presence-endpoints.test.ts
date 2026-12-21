@@ -172,7 +172,7 @@ describe('the presence endpoints', () => {
   });
 
   describe('session-changes', () => {
-    const session = (sessionId: string, presence: object, since: number) => ({ projectId, sessionId, presence, seen: [{ yjsStateId, version: since }] });
+    const session = (sessionId: string, presence: object, since: number) => ({ projectId, sessionId, presence, mayClaim: true, seen: [{ yjsStateId, version: since }] });
 
     it('renews the sessions and says what others changed, without any text, and where it reaches into a claim', async () => {
       const read = await version();
@@ -203,6 +203,14 @@ describe('the presence endpoints', () => {
       expect(refused.body.refused).toHaveLength(1);
     });
 
+    it('gives up what a session holds once its agent may not claim any more', async () => {
+      const read = await version();
+      await show(SESSION, PRESENCE, [lines(read, 2, 2)]);
+      await world.post(SESSION_CHANGES_PATH, { sessions: [{ ...session(SESSION, PRESENCE, read), mayClaim: false }], deadline: soon() });
+      const taken = await show(OTHER_SESSION, OTHER_PRESENCE, [lines(read, 2, 2)]);
+      expect(taken.body.refused).toEqual([]);
+    });
+
     it('does nothing past the deadline', async () => {
       const answer = await world.post(SESSION_CHANGES_PATH, { sessions: [session(SESSION, PRESENCE, 1)], deadline: world.now() - 1 });
       expect(answer.body).toEqual({ deadlineExceeded: true });
@@ -213,9 +221,10 @@ describe('the presence endpoints', () => {
       ['no sessions list', { deadline: 1 }],
       ['no deadline', { sessions: [] }],
       ['more sessions than an agent may have open', { sessions: Array.from({ length: OPEN_EDIT_SESSIONS_MAX + 1 }, () => session(SESSION, PRESENCE, 1)), deadline: 1 }],
-      ['a session without what it shows', { sessions: [{ projectId, sessionId: SESSION, seen: [] }], deadline: 1 }],
-      ['a session that names no versions', { sessions: [{ projectId, sessionId: SESSION, presence: PRESENCE }], deadline: 1 }],
+      ['a session without what it shows', { sessions: [{ projectId, sessionId: SESSION, mayClaim: true, seen: [] }], deadline: 1 }],
+      ['a session that names no versions', { sessions: [{ projectId, sessionId: SESSION, presence: PRESENCE, mayClaim: true }], deadline: 1 }],
       ['a version that is none', { sessions: [{ ...session(SESSION, PRESENCE, 1), seen: [{ yjsStateId, version: 'x' }] }], deadline: 1 }],
+      ['a session that does not say whether it may claim', { sessions: [{ projectId, sessionId: SESSION, presence: PRESENCE, seen: [] }], deadline: 1 }],
       ['no JSON', 'x'],
     ])('refuses %s', async (_name, body) => {
       const answer = await world.post(SESSION_CHANGES_PATH, body);

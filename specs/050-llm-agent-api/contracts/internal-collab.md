@@ -25,23 +25,24 @@ long enough to read, answer `tooOld` and `503`. `overlapsClaim` is always false 
 
 ## `POST /internal/collab/session-changes`
 
-`{ sessions: [{ projectId, sessionId, presence: { grantId, files: [{ yjsStateId, fileNodeId }], agentName, onBehalfOf, activity }, seen: [{ yjsStateId, version }] }], deadline }`
+`{ sessions: [{ projectId, sessionId, presence: { grantId, files: [{ yjsStateId, fileNodeId }], agentName, onBehalfOf, activity }, mayClaim, seen: [{ yjsStateId, version }] }], deadline }`
 → `{ documents: [{ sessionId, yjsStateId, …as changes-since, with text null }] }`. The one call the API makes after an
 agent's request, whatever the number of its sessions (at most 5, of at most 10 files each): it renews each session's
 entry and claims, and tells what others changed in each document since the version the agent last saw, with
-`overlapsClaim` for the lines of that session's own claims.
+`overlapsClaim` for the lines of that session's own claims. With `mayClaim: false` (the grant may no longer edit or
+suggest in that project) the session's claims are released instead of renewed.
 
 ## `POST /internal/collab/apply-anchored-edits`
 
 ```json
-{ "projectId": "…", "yjsStateId": "…", "baseVersion": 1797800000412, "mode": "atomic", "deletionThreshold": { "percent": 20, "chars": 2000 },
+{ "projectId": "…", "yjsStateId": "…", "baseVersion": 1797800000412, "mode": "atomic", "approved": false, "deletionThreshold": { "percent": 20, "chars": 2000 },
   "attribution": { "userId": "…", "grantId": "…", "agentName": "…" },
   "edits": [{ "anchor": { "lines": [12, 18] }, "expected": "…", "replacement": "…" }] }
 ```
 
 Inside `exclusive`: read the journal and claims, resolve anchors at `baseVersion` and carry them over later
 revisions; then in one `transact`, compare `expected` and apply right to left (research D7, D23). Response:
-`{ version, outcomes: [{ index, status: "applied" | "changed" | "claimed", current?, heldBy?: { agentName, onBehalfOf, until }, range? }], removedChars, documentChars }`.
+`{ version, outcomes: [{ index, status: "applied" | "changed" | "claimed", current?, heldBy?: { agentName, onBehalfOf, until }, range?: string | null }], removedChars, documentChars }`.
 `baseVersion` too old → `{ tooOld: true, version }`, nothing applied. A batch that removes more than the
 `deletionThreshold`, or any batch sent with `hold: true` (a person must approve it), is held: nothing is applied and the
 answer is `{ overThreshold, held: [{ index, relPos, line }], refused: [outcome…], removedChars, documentChars }` (research D7).
@@ -51,7 +52,9 @@ characters of the document that disappear, however much is added; lines that onl
 reach into the same text → `{ overlapping: [i, j] }`, nothing applied. In `atomic` mode with a change that cannot land,
 only the changes that failed are listed. `503` when people typed during every attempt to find the places. The
 applied revision is journaled with the attribution, and the applied ranges are returned as relative position pairs
-for change markers (research D12).
+for change markers (research D12): the text put in, a point where text was only removed, and `null` for a change whose
+text was already as wanted, which touches nothing. With `approved: true` a person decided on the batch, so other agents'
+claims do not refuse it.
 
 ## `POST /internal/collab/anchor-places`
 

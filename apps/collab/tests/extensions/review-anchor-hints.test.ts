@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import pino from 'pino';
 import type { onStoreDocumentPayload } from '@hocuspocus/server';
 import {
   ReviewAnchorHintExtension,
@@ -242,12 +243,13 @@ describe('ReviewAnchorHintExtension.onStoreDocument', () => {
     const broken = rootItem('550e8400-e29b-41d4-a716-4466554400b1', packRelativePositionPair(nowhere, nowhere), 1);
     const good = rootItem('550e8400-e29b-41d4-a716-4466554400b2', captureRelativePositions(ydoc, 6, 12), 1);
     const reviewCommentRepo = makeReviewRepo([broken, good]);
-    const logger = makeLogger();
+    const logger = pino({ level: 'silent' });
+    const warn = jest.spyOn(logger, 'warn');
     const extension = new ReviewAnchorHintExtension({ reviewCommentRepo, documentRepo: makeDocumentRepo(), logger });
     await extension.onStoreDocument(storePayload(DOCUMENT_NAME, ydoc));
     expect(reviewCommentRepo.saveLineHint.mock.calls.map(([item]) => item.id.value)).toEqual([good.id.value]);
     expect(good.anchor?.lineHint).toBe(2);
-    expect(logger.warn).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('writes nothing when no hint moved', async () => {

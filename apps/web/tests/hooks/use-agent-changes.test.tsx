@@ -63,6 +63,19 @@ describe('useAgentChanges', () => {
     await waitFor(() => expect(result.current[0]).toMatchObject({ from: 9, to: 12 }));
   });
 
+  it('leaves out what a person types where an agent only removed something', async () => {
+    const doc = shared('One three.');
+    const text = doc.getText(COLLAB_YTEXT_KEY);
+    // The way the server anchors a stretch: neither end takes in what is typed beside it.
+    const passage = encodeRelativePositions(Y.createRelativePositionFromTypeIndex(text, 4), Y.createRelativePositionFromTypeIndex(text, 4, -1));
+    serve({ ...record(doc, 4, 4), relPos: passage });
+    const { result } = run(doc);
+    await waitFor(() => expect(result.current).toMatchObject([{ from: 4, to: 4 }]));
+    act(() => text.insert(4, 'two '));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+    expect(result.current).toMatchObject([{ from: 4, to: 4 }]);
+  });
+
   it('shows a change once the text it names has arrived', async () => {
     const source = shared('One two three.');
     const fetchMock = serve(record(source, 4, 7));

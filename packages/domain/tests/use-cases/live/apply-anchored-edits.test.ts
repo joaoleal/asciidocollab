@@ -61,6 +61,7 @@ async function opened(text: string) {
       mode: 'atomic',
       deletionThreshold: null,
       hold: false,
+      approved: false,
       attribution: ATTRIBUTION,
       edits,
       deadline: new Date(world.clock.now().getTime() + 10_000),
@@ -150,6 +151,13 @@ describe('ApplyAnchoredEditsUseCase', () => {
     await claim('two');
     const person = { userId: ALICE.userId, grantId: null, agentName: null };
     expect(statuses(await apply([lines(2, 2, 'two', 'dos')], { attribution: person }))).toEqual(['0 applied']);
+  });
+
+  it('lets a change a person approved into a region another agent claimed', async () => {
+    const { claim, apply, text } = await opened('one\ntwo\n');
+    await claim('two');
+    expect(statuses(await apply([lines(2, 2, 'two', 'dos')], { approved: true }))).toEqual(['0 applied']);
+    expect(text()).toBe('one\ndos\n');
   });
 
   it('lets an agent edit its own claim, and lets a claim lapse', async () => {
@@ -302,12 +310,48 @@ describe('ApplyAnchoredEditsUseCase', () => {
     const comment = await world.gateway.transact(DOCUMENT, null, (live) => live.anchorFor({ from: 8, to: 11 }));
     const result = await apply([lines(1, 1, 'the cat sat', 'the bigger dog sat'), lines(3, 3, 'last', ''), lines(2, 2, 'bye', 'bye')]);
     if (result.kind !== 'evaluated') throw new Error(result.kind);
-    const places = await Promise.all(result.outcomes.map((outcome) => (outcome.status === 'applied' ? textAt(outcome.range) : null)));
+    const places = await Promise.all(result.outcomes.map((outcome) => (outcome.status === 'applied' && outcome.range !== null ? textAt(outcome.range) : null)));
     expect(places[0]).toBe('bigger dog');
-    expect(places[2]).toBe('bye');
     expect(text()).toBe('the bigger dog sat\nbye\n\n');
     expect(await textAt(comment)).toBe('sat');
     expect(world.gateway.changes).toEqual([expect.objectContaining({ replaces: 2 })]);
+  });
+
+  it('points at nothing for a change whose text is as wanted already, and changes nothing', async () => {
+    const { world, version, apply, text } = await opened('one\ntwo\n');
+    await world.publisher.publish({
+      sessionId: 'own',
+      projectId: DOCUMENT.projectId,
+      grantId: GRANT,
+      files: [{ yjsStateId: DOCUMENT.yjsStateId, fileNodeId: FileNodeId.create('550e8400-e29b-41d4-a716-446655440058') }],
+      agentName: 'Claude',
+      onBehalfOf: 'Alice',
+      activity: 'EDITING',
+      claims: [],
+      cursor: null,
+      lastRequestAt: new Date(0),
+    });
+    expect(await apply([lines(1, 1, 'one', 'one')])).toEqual({
+      kind: 'evaluated',
+      version,
+      outcomes: [{ index: 0, status: 'applied', range: null }],
+      removedChars: 0,
+      documentChars: 8,
+    });
+    expect(text()).toBe('one\ntwo\n');
+    expect(world.gateway.changes).toEqual([]);
+    const cursors = await cursorsOf(world);
+    expect(cursors.get('own')).toBeNull();
+  });
+
+  it('points a removal at its place, not at the text people wrote around it', async () => {
+    const { world, apply, text } = await opened('keep this, drop that, keep this too\n');
+    const result = await apply([lines(1, 1, 'keep this, drop that, keep this too', 'keep this, keep this too')]);
+    if (result.kind !== 'evaluated' || result.outcomes[0].status !== 'applied' || result.outcomes[0].range === null) throw new Error('not applied');
+    const { range } = result.outcomes[0];
+    expect(text()).toBe('keep this, keep this too\n');
+    const place = await world.gateway.transact(DOCUMENT, null, (live) => live.resolve(range));
+    expect(place).toEqual({ from: 11, to: 11 });
   });
 
   it('reads and writes line breaks the way the live text has them', async () => {

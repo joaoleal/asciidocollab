@@ -61,9 +61,15 @@ export async function agentNameOf(clients: Pick<AgentClientRepository, 'findById
   return client?.name ?? 'An agent';
 }
 
-/** The ranges of the changes that landed. */
+/** Where the changes that landed really changed text; one whose text was there already is nowhere. */
 export function appliedRanges(outcomes: readonly AnchoredEditOutcome[]): FollowingRange[] {
-  return outcomes.flatMap((outcome) => (outcome.status === 'applied' ? [outcome.range] : []));
+  return outcomes.flatMap((outcome) => (outcome.status === 'applied' && outcome.range !== null ? [outcome.range] : []));
+}
+
+/** Names how an edit ended, for its record. */
+function outcomeOf(landed: LandedEdit['landed']): 'unknown' | 'unchanged' | 'applied' {
+  if (landed === null) return 'unknown';
+  return landed.ranges.length === 0 ? 'unchanged' : 'applied';
 }
 
 /**
@@ -104,7 +110,8 @@ export async function settleAgentEdit(dependencies: AgentEditSettlement, edit: L
       metadata: {
         ...agentAuditOrigin(grant, agentName),
         path: agentPath(file),
-        ...(landed === null ? { outcome: 'unknown' } : { outcome: 'applied', changes: landed.ranges.length, removedChars: landed.removedChars }),
+        outcome: outcomeOf(landed),
+        ...(landed === null ? {} : { changes: landed.ranges.length, removedChars: landed.removedChars }),
         ...(approval === null ? {} : { pendingActionId: approval.actionId.value, approvedById: approval.approvedById.value }),
         ...(approval?.requestedById == null ? {} : { requestedById: approval.requestedById.value }),
       },

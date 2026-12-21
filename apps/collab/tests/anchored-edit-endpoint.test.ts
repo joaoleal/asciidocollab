@@ -152,6 +152,17 @@ describe('the anchored edit endpoint', () => {
         body: { outcomes: [{ index: 0, status: 'changed', current: 'new' }, { index: 1, status: 'claimed', heldBy: { agentName: 'Codex', onBehalfOf: 'Bob' } }] },
       });
       expect(await world.text()).toBe('The new text.\nAnother line.\nLast line.\n');
+
+      const approved = await world.post(APPLY_ANCHORED_EDITS_PATH, {
+        ...batch,
+        approved: true,
+        edits: [
+          { anchor: { lines: [2, 2] }, expected: 'Another line.', replacement: 'Another line.' },
+          { anchor: { lines: [3, 3] }, expected: 'Last line.', replacement: 'The end.' },
+        ],
+      });
+      expect(approved.body.outcomes).toMatchObject([{ index: 0, status: 'applied', range: null }, { index: 1, status: 'applied', range: expect.any(String) }]);
+      expect(await world.text()).toBe('The new text.\nAnother line.\nThe end.\n');
     } finally {
       await world.close();
     }
@@ -194,6 +205,7 @@ describe('parsing anchored edit requests', () => {
     ['no JSON', '{'],
     ['another document id', JSON.stringify({ ...body, yjsStateId: 'y' })],
     ['no version', JSON.stringify({ ...body, baseVersion: undefined })],
+    ['an approval that is no flag', JSON.stringify({ ...body, approved: 'yes' })],
     ['a hold that is no flag', JSON.stringify({ ...body, hold: 'yes' })],
     ['an anchor that is not base64', JSON.stringify({ ...body, edits: [{ ...body.edits[0], anchor: { relPos: '%' } }] })],
     ['another mode', JSON.stringify({ ...body, mode: 'force' })],

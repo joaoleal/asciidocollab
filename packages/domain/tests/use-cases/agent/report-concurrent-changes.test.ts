@@ -61,6 +61,16 @@ describe('ReportConcurrentChanges', () => {
     expect(await world.report.execute(REQUEST)).not.toBeNull();
   });
 
+  it('gives up the claims of an agent that lost the right to change text, and goes on telling it what changes', async () => {
+    const world = await sessionWorld();
+    await openedOn(world, { regions: [{ fileNodeId: world.chapter, place: { kind: 'section', id: '_two' } }] });
+    await world.grants.change(GRANT, (stored) => stored.narrow({ scopes: ['files:read'] }, world.clock.now()));
+    retype(world, 'Second');
+    expect(await world.report.execute(REQUEST)).toMatchObject({ files: 1, overlapping: 0 });
+    const present = await world.collaboration.presence(PROJECT, world.chapter);
+    expect(present).toMatchObject({ success: true, value: { agents: [{ claims: [] }] } });
+  });
+
   it('says that a file changed too long ago to tell how', async () => {
     const world = await sessionWorld();
     await openedOn(world);

@@ -164,8 +164,8 @@ changed it, for whom and when. To get an old text back, use
 === Seeing agents at work
 
 Before a longer piece of work an agent can open an *edit session*: it names the
-files it works on and, if it likes, claims the lines or sections it is about to
-change. You then see it in several places:
+files it works on. An agent that may edit or suggest can also claim the lines or
+sections it is about to change. You then see it in several places:
 
 In the editor:: A badge such as "Writer for Ana" stands among the people in the
 file and says what the agent does. A claimed region has a coloured band with the
@@ -177,8 +177,9 @@ one is doing.
 In the review panel:: Suggestions, comments and requests carry the badge of the
 agent that made them.
 
-A claim keeps other agents out of the region. You can type inside it as anywhere
-else, and the agent is told what you changed with the next answer it gets.
+A claim keeps other agents out of the region, except for a change you approve
+yourself. You can type inside it as anywhere else, and the agent is told what you
+changed with the next answer it gets.
 
 The band goes away when the agent closes its session, or five minutes after its last
 request. The session itself ends ten minutes after that request. Pausing or revoking

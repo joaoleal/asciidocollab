@@ -17,7 +17,7 @@ export interface ReportAgentSessionsDependencies {
 }
 
 /**
- * Answers an agent's request in one go for all its open edit sessions: each is renewed with its claims, and
+ * Answers an agent's request in one go for all its open edit sessions: each is renewed, with its claims while its agent may claim, and
  * for each of its documents the agent hears what others changed since it last saw it.
  */
 export class ReportAgentSessionsUseCase {
@@ -39,7 +39,9 @@ export class ReportAgentSessionsUseCase {
     deadline: Date,
   ): Promise<Result<readonly SessionDocumentChanges[], DeadlineExceededError | CollaborativeDocumentUnavailableError>> {
     if (this.deps.clock.now().getTime() > deadline.getTime()) return { success: false, error: new DeadlineExceededError() };
-    for (const { projectId, sessionId, presence } of sessions) await this.deps.updatePresence.renew(projectId, sessionId, presence);
+    for (const { projectId, sessionId, presence, mayClaim } of sessions) {
+      await this.deps.updatePresence.renew(projectId, sessionId, presence, mayClaim);
+    }
     const reported: SessionDocumentChanges[] = [];
     for (const { projectId, sessionId, presence, seen } of sessions) {
       for (const { yjsStateId, version } of seen) {

@@ -65,7 +65,7 @@ export async function sessionWorld(setup: ReadWorldSetup = {}): Promise<SessionW
         id: OTHER_GRANT,
         userId,
         agentClientId,
-        scopes: ['files:read', 'files:write'],
+        scopes: ['files:read', 'files:write', 'review:write'],
         pathPatterns: [],
         allowRequestsFromEditors: false,
         expiresAt,

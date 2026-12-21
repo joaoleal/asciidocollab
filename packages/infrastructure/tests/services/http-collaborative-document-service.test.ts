@@ -73,6 +73,7 @@ const request = () => ({
   mode: 'atomic' as const,
   deletionThreshold: { percent: 20, chars: 2000 },
   hold: false,
+  approved: false,
   attribution: { userId, grantId, agentName: 'Helper' },
   edits: [
     { anchor: { kind: 'lines' as const, from: 2, to: 3 }, expected: 'a', replacement: 'b' },
@@ -169,14 +170,14 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
 
   describe('reportSessions', () => {
     const presence = { grantId, files: [{ yjsStateId: document.yjsStateId, fileNodeId }], agentName: 'Helper', onBehalfOf: 'Alice', activity: 'EDITING' as const };
-    const session = { projectId: document.projectId, sessionId: 'session-1', presence, seen: [{ yjsStateId: document.yjsStateId, version: 7 }] };
+    const session = { projectId: document.projectId, sessionId: 'session-1', presence, mayClaim: true, seen: [{ yjsStateId: document.yjsStateId, version: 7 }] };
 
     it('sends every session in one call and reads the changes of each document', async () => {
       const { adapter, sent } = adapterAnswering(() =>
         Response.json({ documents: [{ sessionId: 'session-1', yjsStateId: document.yjsStateId.value, tooOld: true, version: 12, overlapsClaim: false }] }),
       );
       const sentDeadline = deadline();
-      const result = await adapter.reportSessions([session, { ...session, sessionId: 'session-2' }], sentDeadline);
+      const result = await adapter.reportSessions([session, { ...session, sessionId: 'session-2', mayClaim: false }], sentDeadline);
       expect(sent).toHaveLength(1);
       expect(sent[0]?.url).toBe(`http://collab:4003${COLLAB_SESSION_CHANGES_PATH}`);
       const shown = {
@@ -188,7 +189,7 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
       };
       const seen = [{ yjsStateId: document.yjsStateId.value, version: 7 }];
       expect(sent[0]?.body).toEqual({
-        sessions: ['session-1', 'session-2'].map((sessionId) => ({ projectId: document.projectId.value, sessionId, presence: shown, seen })),
+        sessions: [['session-1', true], ['session-2', false]].map(([sessionId, mayClaim]) => ({ projectId: document.projectId.value, sessionId, presence: shown, mayClaim, seen })),
         deadline: sentDeadline.getTime(),
       });
       expect(result).toEqual({
@@ -248,6 +249,7 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
             { index: 0, status: 'applied', range: rangeOnWire },
             { index: 1, status: 'changed', current: 'C' },
             { index: 2, status: 'claimed', heldBy: { agentName: 'Other', onBehalfOf: 'Bob', until: AT } },
+            { index: 3, status: 'applied', range: null },
           ],
           removedChars: 3,
           documentChars: 100,
@@ -279,11 +281,18 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
             { index: 0, status: 'applied', range },
             { index: 1, status: 'changed', current: 'C' },
             { index: 2, status: 'claimed', heldBy: { agentName: 'Other', onBehalfOf: 'Bob', until: new Date(AT) } },
+            { index: 3, status: 'applied', range: null },
           ],
           removedChars: 3,
           documentChars: 100,
         },
       });
+    });
+
+    it('says that a person approved the batch', async () => {
+      const { adapter, sent } = adapterAnswering(() => Response.json({ tooOld: true, version: 50 }));
+      await adapter.applyAnchoredEdits({ ...request(), approved: true });
+      expect(sent[0]?.body).toMatchObject({ approved: true });
     });
 
     it('sends a person-attributed batch without a threshold', async () => {

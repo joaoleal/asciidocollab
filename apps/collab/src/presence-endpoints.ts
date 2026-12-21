@@ -174,8 +174,8 @@ function parseSession(value: unknown): SessionToReport | null {
   if (!isRecord(value) || !isId(value.projectId) || !isId(value.sessionId)) return null;
   const presence = parsePresence(value.presence);
   const seen = parseShortList(value.seen, EDIT_SESSION_FILES_MAX, parseSeen);
-  if (presence === null || seen === null) return null;
-  return { projectId: ProjectId.create(value.projectId), sessionId: value.sessionId, presence, seen };
+  if (presence === null || seen === null || typeof value.mayClaim !== 'boolean') return null;
+  return { projectId: ProjectId.create(value.projectId), sessionId: value.sessionId, presence, mayClaim: value.mayClaim, seen };
 }
 
 async function answerSessionChanges(raw: string, { reportSessions }: PresenceUseCases): Promise<EndpointAnswer> {

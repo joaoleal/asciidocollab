@@ -69,18 +69,19 @@ export function parseApplyAnchoredEditsBody(raw: string): ApplyAnchoredEditsRequ
   const attribution = parseAttribution(json.attribution);
   const edits = parseList(json.edits, parseEdit);
   const deletionThreshold = parseThreshold(json.deletionThreshold);
-  const { baseVersion = null, hold = false, mode, deadline } = json;
+  const { baseVersion = null, hold = false, approved = false, mode, deadline } = json;
   if (document === null || attribution === null || edits === null) return null;
   if (json.deletionThreshold !== undefined && deletionThreshold === null) return null;
   // Only an anchor that followed the text can be found without a version.
   if (baseVersion !== null && !isCount(baseVersion)) return null;
   if (baseVersion === null && edits.some(({ anchor }) => anchor.kind !== 'followed')) return null;
-  if (typeof hold !== 'boolean' || !isCount(deadline) || (mode !== 'atomic' && mode !== 'partial')) return null;
-  return { document, baseVersion, mode, deletionThreshold, hold, attribution, edits, deadline: new Date(deadline) };
+  if (typeof hold !== 'boolean' || typeof approved !== 'boolean') return null;
+  if (!isCount(deadline) || (mode !== 'atomic' && mode !== 'partial')) return null;
+  return { document, baseVersion, mode, deletionThreshold, hold, approved, attribution, edits, deadline: new Date(deadline) };
 }
 
 function outcomeToWire(outcome: AnchoredEditOutcome): Record<string, unknown> {
-  return outcome.status === 'applied' ? { ...outcome, range: toBase64(outcome.range) } : { ...outcome };
+  return outcome.status === 'applied' && outcome.range !== null ? { ...outcome, range: toBase64(outcome.range) } : { ...outcome };
 }
 
 /**

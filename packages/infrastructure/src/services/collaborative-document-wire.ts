@@ -222,6 +222,7 @@ export function anchoredEditsToWire(request: ApplyAnchoredEditsRequest): JsonRec
     ...(request.baseVersion === null ? {} : { baseVersion: request.baseVersion }),
     mode: request.mode,
     ...(request.hold ? { hold: true } : {}),
+    ...(request.approved ? { approved: true } : {}),
     ...(request.deletionThreshold === null ? {} : { deletionThreshold: request.deletionThreshold }),
     attribution: {
       userId: request.attribution.userId.value,
@@ -254,6 +255,8 @@ function holderFromWire(value: unknown): ClaimHolder | null {
 function anchoredOutcomeFromWire(value: unknown): AnchoredEditOutcome | null {
   if (!isRecord(value) || !isCount(value.index)) return null;
   if (value.status === 'applied') {
+    // The text was as wanted already.
+    if (value.range === null) return { index: value.index, status: 'applied', range: null };
     const range = rangeFromWire(value.range);
     return range === null ? null : { index: value.index, status: 'applied', range };
   }
@@ -464,10 +467,11 @@ export function presenceResultFromWire(body: unknown): { refused: RefusedClaim[]
  */
 export function sessionsToWire(sessions: readonly SessionToReport[], deadline: Date): JsonRecord {
   return {
-    sessions: sessions.map(({ projectId, sessionId, presence, seen }) => ({
+    sessions: sessions.map(({ projectId, sessionId, presence, mayClaim, seen }) => ({
       projectId: projectId.value,
       sessionId,
       presence: sessionPresenceToWire(presence),
+      mayClaim,
       seen: seen.map(({ yjsStateId, version }) => ({ yjsStateId: yjsStateId.value, version })),
     })),
     deadline: deadline.getTime(),

@@ -1,15 +1,18 @@
+import type { AgentCapability } from '@asciidocollab/primitives';
 import type { AgentEditSession } from '../../entities/agent/agent-edit-session';
 import type { AgentGrant } from '../../entities/agent/agent-grant';
 import type { FileNode } from '../../entities/file-node';
+import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentEditSessionRepository } from '../../ports/agent/agent-edit-session.repository';
 import type { DocumentRepository } from '../../ports/file-tree/document.repository';
 import type { AgentSessionPresence, CollaborativeWriteError } from '../../ports/storage/collaborative-document-service';
 import type { UserRepository } from '../../ports/user/user.repository';
 import type { Result } from '../../types/result';
+import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { YjsStateId } from '../../value-objects/ids/yjs-state-id';
 import { agentNameOf } from './agent-edit-support';
-import type { AgentReadDependencies } from './agent-read-support';
+import type { AgentReadDependencies, AgentReadRequest, AllowedRead } from './agent-read-support';
 
 /** The stores and services agents' edit sessions touch. */
 export interface AgentSessionDependencies extends AgentReadDependencies {
@@ -65,6 +68,49 @@ export async function agentLabel(
 ): Promise<{ readonly agentName: string; readonly onBehalfOf: string }> {
   const [agentName, user] = await Promise.all([agentNameOf(dependencies.clients, grant), dependencies.users.findById(grant.userId)]);
   return { agentName, onBehalfOf: user?.displayName ?? 'a member' };
+}
+
+/** What claiming a region takes: any right to change text, directly or by suggesting it. */
+const CLAIMING_CAPABILITIES: readonly AgentCapability[] = ['edit', 'review.write'];
+
+/**
+ * Tells whether an agent may claim regions, which keep other agents out: only one that may change the text
+ * itself. Records nothing.
+ *
+ * @param dependencies - Holds the authorizer to ask.
+ * @param allowed - What the authorizer read when it let the agent read the files.
+ * @param projectId - Where the regions are.
+ * @returns True when it may edit or suggest there now.
+ * @throws {Error} Only on a storage failure.
+ */
+export async function mayClaim(dependencies: Pick<AgentSessionDependencies, 'authorizer'>, allowed: AllowedRead, projectId: ProjectId): Promise<boolean> {
+  const capabilities = await dependencies.authorizer.effectiveCapabilities(allowed, projectId);
+  return CLAIMING_CAPABILITIES.some((capability) => capabilities.includes(capability));
+}
+
+/**
+ * Refuses an agent that may only read the regions it wants to claim, and records the refusal.
+ *
+ * @param dependencies - Holds the authorizer to ask.
+ * @param request - The grant and request origin.
+ * @param projectId - Where the regions are.
+ * @param allowed - What the authorizer read when it let the agent read the files.
+ * @returns Success, or why it may neither edit nor suggest.
+ * @throws {Error} Only on a storage failure.
+ */
+export async function authorizeClaims(
+  dependencies: Pick<AgentSessionDependencies, 'authorizer'>,
+  request: AgentReadRequest,
+  projectId: ProjectId,
+  allowed: AllowedRead,
+): Promise<Result<void, AgentRefusedError>> {
+  if (await mayClaim(dependencies, allowed, projectId)) return { success: true, value: undefined };
+  // Suggesting takes less than editing, so what stands in its way is what to tell the agent.
+  const decision = await dependencies.authorizer.evaluate(request.principal, projectId, 'review.write', [], {
+    scope: 'review:write',
+    ...(request.context === undefined ? {} : { context: request.context }),
+  });
+  return decision.allowed ? { success: true, value: undefined } : { success: false, error: new AgentRefusedError(decision.refusal) };
 }
 
 /**

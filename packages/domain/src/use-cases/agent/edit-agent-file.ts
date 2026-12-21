@@ -82,7 +82,7 @@ export type AgentEditResult =
       readonly kind: 'applied';
       /** The file's version now. */
       readonly version: number;
-      /** Positions of the changes that were made. */
+      /** Positions of the changes that were made, or whose text was there already. */
       readonly applied: readonly number[];
       /** The changes that did not fit; empty unless the agent asked for those that do. */
       readonly conflicts: readonly EditConflict[];
@@ -223,6 +223,7 @@ export class EditAgentFile {
       mode: input.mode,
       deletionThreshold: { percent: policy.deletionThresholdPercent, chars: policy.deletionThresholdChars },
       hold: needsApproval,
+      approved: false,
       attribution: { userId: grant.userId, grantId: grant.id, agentName },
       edits: input.edits,
       deadline: new Date(clock.now().getTime() + collabDeadlineMs),

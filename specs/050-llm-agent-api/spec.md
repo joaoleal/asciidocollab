@@ -727,12 +727,12 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-062**: An agent MUST be able to ask for the changes to a file since a version (who, which lines, the changed
   text); when that version is older than the kept history it MUST be told to re-read the file.
 - **FR-063**: An agent MUST be able to open an edit session naming files and, optionally, regions (sections or line
-  ranges) it intends to change; every later response to that agent, whatever its purpose, MUST report files of the
+  ranges) it intends to change. Naming regions needs the right to edit or to suggest; every later response to that agent, whatever its purpose, MUST report files of the
   session changed by others since the agent last saw them: author, lines, and whether they overlap its regions.
 - **FR-064**: Claimed regions MUST expire 5 minutes after the agent's last request unless renewed, and MUST be released
   when the session closes.
 - **FR-065**: A region claimed by one agent MUST refuse other agents' claims and edits inside it, naming the holder and
-  expiry; it MUST NEVER block a human.
+  expiry; it MUST NEVER block a human, nor a change a person has approved.
 - **FR-066**: People in the editor MUST see an agent at work as "<agent> for <user>", with its claimed region
   highlighted; agents MUST be able to list who is in a file and where.
 - **FR-067**: Agents MUST be able to subscribe to live events for a granted project: file changed, review item and

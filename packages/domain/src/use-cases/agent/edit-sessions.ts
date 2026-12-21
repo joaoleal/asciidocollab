@@ -33,6 +33,8 @@ import { agentPath, authorizeRead, notFound, projectFile, reportActivity, type A
 import { agentAuditOrigin } from './agent-review-support';
 import {
   agentLabel,
+  authorizeClaims,
+  mayClaim,
   removeFromEditor,
   sessionPresence,
   textFilesOf,
@@ -146,7 +148,8 @@ interface SessionToShow {
 }
 
 /**
- * Asks once more whether the agent may read the files, then claims the regions and shows the agent there.
+ * Asks once more whether the agent may read the files and claim regions, then claims them and shows the
+ * agent there; an agent that may not claim any more gives up those it has.
  * When a region is held by another agent the session is as it was.
  */
 async function show(
@@ -157,11 +160,17 @@ async function show(
   const label = await agentLabel(dependencies, grant);
   const allowed = await authorizeRead(dependencies, request, projectId, 'files:read', files.map(({ file }) => agentPath(file)));
   if (!allowed.success) return allowed;
+  if (claims !== null && claims.length > 0) {
+    const claiming = await authorizeClaims(dependencies, request, projectId, allowed.value);
+    if (!claiming.success) return claiming;
+  }
+  // Claims are renewed only for an agent that could still take them.
+  const kept = claims ?? ((await mayClaim(dependencies, allowed.value, projectId)) ? null : []);
   const shown = await dependencies.collaboration.updateAgentPresence({
     projectId,
     sessionId: sessionId.value,
     touch: null,
-    upsert: { ...sessionPresence(label, grant, files, activity), claims },
+    upsert: { ...sessionPresence(label, grant, files, activity), claims: kept },
     remove: false,
     deadline: new Date(dependencies.clock.now().getTime() + dependencies.collabDeadlineMs),
   });
@@ -208,7 +217,7 @@ export class OpenEditSession {
   constructor(private readonly dependencies: AgentSessionDependencies) {}
 
   /**
-   * Opens it, with every region claimed or none.
+   * Opens it, with every region claimed or none. Only an agent that may edit or suggest claims any.
    *
    * @param request - The grant and request origin.
    * @param input - The files, the regions and what the agent does.
@@ -224,6 +233,10 @@ export class OpenEditSession {
     if (!allowed.success) return allowed;
     const problem = this.problemOf(input);
     if (problem !== null) return { success: false, error: problem };
+    if (regions.length > 0) {
+      const claiming = await authorizeClaims(this.dependencies, request, projectId, allowed.value);
+      if (!claiming.success) return claiming;
+    }
     const present = files.filter((file) => file !== null);
     if (present.length < files.length) return notFound();
     const { grant } = allowed.value;
@@ -332,6 +345,10 @@ export class UpdateEditSession {
     if (!isAgentActivity(activity)) return { success: false, error: new ValidationError('An edit session says what the agent does') };
     const problem = regions === null && input.activity === null ? new ValidationError('The request changes nothing') : regionProblem(regions ?? []);
     if (problem !== null) return { success: false, error: problem };
+    if (regions !== null && regions.length > 0) {
+      const claiming = await authorizeClaims(this.dependencies, request, projectId, allowed.value);
+      if (!claiming.success) return claiming;
+    }
 
     const { grant } = allowed.value;
     const texts = await textFilesOf(this.dependencies, files);

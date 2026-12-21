@@ -82,13 +82,15 @@ connected.
 ```
 
 - `mode` is `atomic` unless the request says `partial`. The version may be sent as `If-Match` instead of `baseVersion`.
-- `200 { version, applied: [i…], conflicts? }`; `conflicts` only in `partial` mode, when some changes did not fit.
+- `200 { version, applied: [i…], conflicts? }`; `conflicts` only in `partial` mode, when some changes did not fit. A
+  change whose text is already as wanted is in `applied`, leaves no mark and is not counted as a change.
 - `409 edit_conflict { conflicts: [{ index, reason: "changed" | "claimed", current, holder?, until? }] }`, with `holder:
   { displayName, kind: "agent", onBehalfOf }` and `until` for a claimed one (FR-053, FR-065), when nothing was made:
   one change does not fit in `atomic` mode, or none does in `partial` mode.
 - `202 { pendingActionId, conflicts? }` when over the deletion threshold or the instance requires approval (FR-056,
   FR-028). In `partial` mode the changes that fit wait together and the others are listed. Each waiting change keeps an
-  anchor that follows its text, so approval does not depend on how long the live side remembers. `422` with
+  anchor that follows its text, so approval does not depend on how long the live side remembers. An approved batch goes
+  in even where another agent has claimed the region, because a person decided. `422` with
   `refusal.reason: "limit"` and nothing kept when 100 of the grant's requests wait already.
 - `409 git_operation_in_progress` while git holds the project, as the existing routes answer (FR-057). The grant check
   runs first, so an agent outside the grant gets `404` and never learns of git activity.
@@ -125,8 +127,8 @@ connected.
 
 | Method & path | Scope | Notes |
 |---|---|---|
-| `POST /agent/v1/projects/{p}/edit-sessions` | `files:read` | `{ files[], regions?: [{ fileId, lines | section }], activity: READING | EDITING | PROPOSING | WAITING_APPROVAL }` → `201 { id, expiresAt, files: [{ fileId, version }] }` (changes after `version` are reported) or `409` with `refusal.reason: "claimed"` and `{ index, holder, until }` of the first region another agent holds, nothing claimed (FR-065). At most 10 text files and 20 regions (`400`), 5 open sessions per grant (`422 limit`). `expiresAt` is 10 minutes after the agent's last request and every request renews it |
-| `PATCH /agent/v1/projects/{p}/edit-sessions/{id}` | `files:read` | `{ regions?, activity? }` → `200 { id, activity, expiresAt }`; `regions` replaces those the session has, all or none; `409` as above, and then the session is as it was |
+| `POST /agent/v1/projects/{p}/edit-sessions` | `files:read` | `{ files[], regions?: [{ fileId, lines | section }], activity: READING | EDITING | PROPOSING | WAITING_APPROVAL }` → `201 { id, expiresAt, files: [{ fileId, version }] }` (changes after `version` are reported) or `409` with `refusal.reason: "claimed"` and `{ index, holder, until }` of the first region another agent holds, nothing claimed (FR-065). Naming regions needs `files:write` or `review:write` as well, and a project and role that let the agent edit or suggest: otherwise `403` with the reason. At most 10 text files and 20 regions (`400`), 5 open sessions per grant (`422 limit`). `expiresAt` is 10 minutes after the agent's last request and every request renews it |
+| `PATCH /agent/v1/projects/{p}/edit-sessions/{id}` | `files:read` | `{ regions?, activity? }` → `200 { id, activity, expiresAt }`; `regions` replaces those the session has, all or none; `403` and `409` as above, and then the session is as it was. When the grant is narrowed so that it may neither edit nor suggest, its regions are given up at its next request |
 | `DELETE /agent/v1/projects/{p}/edit-sessions/{id}` | `files:read` | `204`; releases claims |
 | `GET /agent/v1/projects/{p}/events` | `projects:read` | SSE: `file-changed`, `review-changed`, `proposal-changed`, `pending-action-changed`, `request` (FR-094), `access-revoked` (then close, FR-010a); closed after 2 hours at most (FR-067), the client reconnects; per-grant stream cap; when the periodic re-check of the grant cannot be read it is tried again at the next interval, and the third failure in a row closes the stream |
 | `GET /agent/v1/me` | — | grant: scopes, projects, expiry, quotas and today's usage |

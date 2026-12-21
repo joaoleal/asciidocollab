@@ -1,11 +1,25 @@
 import { ApplySuggestionsUseCase, DeadlineExceededError, UndoAcceptedChangesUseCase } from '../../../src';
-import type { ApplySuggestionsRequest, FollowingRange, SuggestionApplication } from '../../../src';
+import type { ApplySuggestionsRequest, ChangeAttribution, FollowingRange, LiveDocumentKey, LiveTextDocument, SuggestionApplication } from '../../../src';
+import { InMemoryLiveDocumentGateway } from '../../ports/live/in-memory-live-document-gateway';
 import { ALICE, DOCUMENT, liveWorld } from './live-world';
 
 const ATTRIBUTION = { userId: ALICE.userId, grantId: null, agentName: null };
 
-function opened(text: string) {
-  const world = liveWorld();
+/** A live side that fails while it looks one anchor up. */
+class FailingLookupGateway extends InMemoryLiveDocumentGateway {
+  failing: FollowingRange | null = null;
+
+  override async transact<T>(document: LiveDocumentKey, attribution: ChangeAttribution | null, work: (live: LiveTextDocument) => T): Promise<T> {
+    const resolveIn = (live: LiveTextDocument) => (anchor: FollowingRange) => {
+      if (anchor === this.failing) throw new Error('no such position');
+      return live.resolve(anchor);
+    };
+    return super.transact(document, attribution, (live) => work({ ...live, resolve: resolveIn(live) }));
+  }
+}
+
+function opened(text: string, gateway = new InMemoryLiveDocumentGateway()) {
+  const world = { ...liveWorld(), gateway };
   world.gateway.seed(DOCUMENT, text);
   const anchor = (passage: string): Promise<FollowingRange> =>
     world.gateway.transact(DOCUMENT, null, (live) => {
@@ -67,21 +81,12 @@ describe('ApplySuggestionsUseCase', () => {
   });
 
   it('looks up every anchor before it changes any text, so a lookup that fails leaves the document whole', async () => {
-    const { world, item, request, apply } = opened('one two');
+    const gateway = new FailingLookupGateway();
+    const { item, request, apply } = opened('one two', gateway);
     const [first, second] = [await item('a', 'one', 'uno'), await item('b', 'two', 'dos')];
-    const { transact } = world.gateway;
-    world.gateway.transact = (document, attribution, work) =>
-      transact.call(world.gateway, document, attribution, (live) =>
-        work({
-          ...live,
-          resolve: (anchor) => {
-            if (anchor === second.anchor) throw new Error('no such position');
-            return live.resolve(anchor);
-          },
-        }),
-      );
+    gateway.failing = second.anchor;
     await expect(apply.execute(request([first, second]))).rejects.toThrow('no such position');
-    expect(world.gateway.textOf(DOCUMENT)).toBe('one two');
+    expect(gateway.textOf(DOCUMENT)).toBe('one two');
   });
 
   it('drops the work once its deadline has passed, also while the document was loading', async () => {

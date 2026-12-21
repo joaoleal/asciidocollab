@@ -183,12 +183,31 @@ export function resolveSuggestionRange(anchor: AnchorDto, ydoc: Y.Doc, insertion
  *   the document.
  */
 export function resolveRelativeRange(encoded: string, ydoc: Y.Doc): { from: number; to: number } | null {
+  const ends = resolveEnds(encoded, ydoc);
+  return ends === null ? null : { from: Math.min(ends.start, ends.end), to: Math.max(ends.start, ends.end) };
+}
+
+/**
+ * Finds what still stands of a stretch whose ends take in nothing typed beside them. Once all of it is
+ * gone, text typed in its place comes between the two ends; that text belongs to whoever typed it.
+ *
+ * @param encoded - The pair as stored.
+ * @param ydoc - The shared document.
+ * @returns The range, a point when nothing of the stretch is left; null when the pair names no place in
+ *   the document.
+ */
+export function resolveWrittenRange(encoded: string, ydoc: Y.Doc): { from: number; to: number } | null {
+  const ends = resolveEnds(encoded, ydoc);
+  return ends === null ? null : { from: Math.min(ends.start, ends.end), to: ends.end };
+}
+
+function resolveEnds(encoded: string, ydoc: Y.Doc): { start: number; end: number } | null {
   const decoded = decodeRelativePositions(encoded);
   if (decoded === null) return null;
   const start = Y.createAbsolutePositionFromRelativePosition(decoded.start, ydoc);
   const end = Y.createAbsolutePositionFromRelativePosition(decoded.end, ydoc);
   if (start === null || end === null) return null;
-  return { from: Math.min(start.index, end.index), to: Math.max(start.index, end.index) };
+  return { start: start.index, end: end.index };
 }
 
 /**

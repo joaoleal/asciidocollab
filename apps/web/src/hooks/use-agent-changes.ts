@@ -7,7 +7,7 @@ import { COLLAB_YTEXT_KEY } from '@/components/editor/editor-collab-extensions';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 import { agentChangesApi } from '@/lib/api/agent-changes';
 import type { PlacedAgentChange } from '@/lib/codemirror/agent-change-markers';
-import { resolveRelativeRange } from '@/lib/review/anchor';
+import { resolveWrittenRange } from '@/lib/review/anchor';
 
 /**
  * How long the text rests before the places are worked out again. The editor moves the marks along with
@@ -23,7 +23,7 @@ function samePlaces(a: readonly PlacedAgentChange[], b: readonly PlacedAgentChan
 
 function placeAll(changes: readonly AgentChangeDto[], ydoc: Y.Doc): PlacedAgentChange[] {
   return changes.flatMap(({ relPos, ...change }) => {
-    const range = resolveRelativeRange(relPos, ydoc);
+    const range = resolveWrittenRange(relPos, ydoc);
     return range === null ? [] : [{ ...change, ...range }];
   });
 }

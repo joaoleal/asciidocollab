@@ -143,13 +143,12 @@ function putIn(live: LiveTextDocument, clean: readonly CleanChange[]): AnchoredE
     if (to > from || insert !== '') live.replace({ from, to }, insert);
   }
   let shift = 0;
-  return ordered.map(({ index, range, replacement }, position) => {
+  return ordered.map(({ index }, position) => {
     const { from, to, insert } = middles[position];
-    const start = range.from + shift;
     const added = { from: from + shift, to: from + shift + insert.length };
     shift += insert.length - (to - from);
-    // A pure removal leaves nothing to point at, so it is shown on the text it was made in.
-    return { index, status: 'applied', range: live.anchorFor(insert === '' ? { from: start, to: start + replacement.length } : added) };
+    // The text around a removal is not the agent's, so a removal is a point.
+    return { index, status: 'applied', range: to > from || insert !== '' ? live.anchorFor(added) : null };
   });
 }
 
@@ -169,7 +168,7 @@ export class ApplyAnchoredEditsUseCase {
    * Applies the batch.
    *
    * @param request - The document, the version the agent read, the changes, how much they may remove,
-   *   whether to hold them, who they are attributed to and the deadline.
+   *   whether to hold them, whether a person approved them, who they are attributed to and the deadline.
    * @returns What became of each change; or, with nothing applied, that the version is older than the
    *   journal, that the batch is held for a person, that two changes overlap, that the deadline passed, or
    *   "unavailable" when typing never paused long enough to find the places.
@@ -179,15 +178,17 @@ export class ApplyAnchoredEditsUseCase {
     request: ApplyAnchoredEditsRequest,
   ): Promise<Result<ApplyAnchoredEditsResult, DeadlineExceededError | CollaborativeDocumentUnavailableError>> {
     const { journal, gateway, claims, clock } = this.deps;
-    const { document, attribution, mode, deletionThreshold, hold, deadline } = request;
+    const { document, attribution, mode, deletionThreshold, hold, approved, deadline } = request;
     const late = (): boolean => clock.now().getTime() > deadline.getTime();
     return gateway.exclusive(document, async () => {
       if (late()) return { success: false, error: new DeadlineExceededError() };
       const search = await this.find(request);
       if (search === null) return { success: false, error: new CollaborativeDocumentUnavailableError() };
       if (search.kind !== 'found') return { success: true, value: search };
-      const held = await claims.liveFor(document, clock.now());
-      const inTheWay = held.filter((claim) => attribution.grantId !== null && !claim.isHeldBy(attribution.grantId));
+      const { grantId } = attribution;
+      // Claims keep agents apart; a person, who may have approved the change, is never held up by one.
+      const held = grantId === null || approved ? [] : await claims.liveFor(document, clock.now());
+      const inTheWay = held.filter((claim) => grantId !== null && !claim.isHeldBy(grantId));
 
       // Loading a dormant document takes time, so the deadline is looked at again before anything changes.
       const landed = await gateway.transact(document, attribution, (live) => {
@@ -209,9 +210,9 @@ export class ApplyAnchoredEditsUseCase {
       });
       if (landed === null) return { success: false, error: new DeadlineExceededError() };
       if (landed.kind === 'held') return { success: true, value: landed };
-      const last = landed.outcomes.findLast((outcome) => outcome.status === 'applied');
+      const last = landed.outcomes.findLast((outcome) => outcome.status === 'applied' && outcome.range !== null);
       // The changes are in the document whether or not anyone can be shown where the agent is.
-      if (last?.status === 'applied') await this.showAt(request, last.range).catch(() => undefined);
+      if (last?.status === 'applied' && last.range !== null) await this.showAt(request, last.range).catch(() => undefined);
       const version = await journal.current(document, clock.now());
       return { success: true, value: { ...landed, version: version.value } };
     });

@@ -5,8 +5,8 @@ import type { DocumentChange, LineSpan, RevisionAuthor, SessionDocumentChanges, 
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import { agentNameOf } from './agent-edit-support';
-import { agentPath, authorizeRead, projectFile, type AgentReadRequest } from './agent-read-support';
-import { agentLabel, removeFromEditor, sessionPresence, textFilesOf, type AgentSessionDependencies, type SessionFile } from './agent-session-support';
+import { agentPath, authorizeRead, projectFile, type AgentReadRequest, type AllowedRead } from './agent-read-support';
+import { agentLabel, mayClaim, removeFromEditor, sessionPresence, textFilesOf, type AgentSessionDependencies, type SessionFile } from './agent-session-support';
 
 /** How long the live side gets to tell what others changed before the answer goes out without it. */
 const REPORT_DEADLINE_MS = 2000;
@@ -102,14 +102,16 @@ export class ReportConcurrentChanges {
     const readable = await Promise.all(kept.map(({ session, grant }) => this.readableFiles(session, grant)));
 
     const working = readable.filter(({ files }) => files.length > 0);
-    const [grant] = granted.values();
+    const [grant] = [...granted.values()].map((allowed) => allowed.grant);
     let answers: readonly SessionDocumentChanges[] | null = [];
     if (working.length > 0 && grant !== undefined) {
       const label = await agentLabel(this.dependencies, grant);
+      const claiming = await this.projectsToClaimIn(working, granted);
       const toReport = working.map(({ session, files }): SessionToReport => ({
         projectId: session.projectId,
         sessionId: session.id.value,
         presence: sessionPresence(label, grant, files, session.activity),
+        mayClaim: claiming.has(session.projectId.value),
         seen: files.flatMap(({ file, yjsStateId }) => {
           const version = session.lastSeenOf(file.id);
           return version === null ? [] : [{ yjsStateId, version }];
@@ -127,24 +129,35 @@ export class ReportConcurrentChanges {
   }
 
   /** Asks for each project of the sessions whether the agent may read there. */
-  private async grantsOf(request: AgentReadRequest, sessions: readonly AgentEditSession[]): Promise<Map<string, AgentGrant>> {
-    const granted = new Map<string, AgentGrant>();
+  private async grantsOf(request: AgentReadRequest, sessions: readonly AgentEditSession[]): Promise<Map<string, AllowedRead>> {
+    const granted = new Map<string, AllowedRead>();
     const projects = new Map(sessions.map(({ projectId }) => [projectId.value, projectId]));
     for (const projectId of projects.values()) {
       const allowed = await authorizeRead(this.dependencies, request, projectId, 'files:read', []);
-      if (allowed.success) granted.set(projectId.value, allowed.value.grant);
+      if (allowed.success) granted.set(projectId.value, allowed.value);
     }
     return granted;
+  }
+
+  /** Finds the projects where the agent may still claim regions; elsewhere it gives up those it has. */
+  private async projectsToClaimIn(sessions: readonly ReadableSession[], granted: ReadonlyMap<string, AllowedRead>): Promise<Set<string>> {
+    const projects = new Map(sessions.map(({ session: { projectId } }) => [projectId.value, projectId]));
+    const claiming = new Set<string>();
+    for (const projectId of projects.values()) {
+      const allowed = granted.get(projectId.value);
+      if (allowed !== undefined && (await mayClaim(this.dependencies, allowed, projectId))) claiming.add(projectId.value);
+    }
+    return claiming;
   }
 
   /** Ends the sessions in projects the agent may no longer read. */
   private async closeUnlessGranted(
     sessions: readonly AgentEditSession[],
-    granted: ReadonlyMap<string, AgentGrant>,
+    granted: ReadonlyMap<string, AllowedRead>,
   ): Promise<{ session: AgentEditSession; grant: AgentGrant }[]> {
     const kept: { session: AgentEditSession; grant: AgentGrant }[] = [];
     for (const session of sessions) {
-      const grant = granted.get(session.projectId.value);
+      const grant = granted.get(session.projectId.value)?.grant;
       if (grant === undefined) await this.end(session);
       else kept.push({ session, grant });
     }
@@ -163,12 +176,12 @@ export class ReportConcurrentChanges {
   }
 
   /** Leaves out what the agent may no longer hear of, and takes it out of the editor there. */
-  private async stillOpen(readable: readonly ReadableSession[], granted: ReadonlyMap<string, AgentGrant>): Promise<ReadableSession[]> {
+  private async stillOpen(readable: readonly ReadableSession[], granted: ReadonlyMap<string, AllowedRead>): Promise<ReadableSession[]> {
     const { sessions, clock } = this.dependencies;
     const still: ReadableSession[] = [];
     for (const entry of readable) {
       const { session, files, gone } = entry;
-      const grant = granted.get(session.projectId.value);
+      const grant = granted.get(session.projectId.value)?.grant;
       const ended = files.length > 0 && (await sessions.findOpen(session.grantId, session.id, clock.now())) === null;
       if (grant === undefined || ended) {
         await this.end(session);

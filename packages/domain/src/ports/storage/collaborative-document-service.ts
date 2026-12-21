@@ -173,6 +173,8 @@ export interface ApplyAnchoredEditsRequest {
   readonly deletionThreshold: DeletionThreshold | null;
   /** Whether to hold the batch whatever it removes, because a person must approve it. */
   readonly hold: boolean;
+  /** Whether a person approved exactly these changes, so that regions other agents claimed do not stand in their way. */
+  readonly approved: boolean;
   /** Who the changes are attributed to. */
   readonly attribution: ChangeAttribution;
   /** The changes, in request order. */
@@ -189,10 +191,13 @@ export type AnchoredEditOutcome =
   | {
       /** Position in the request. */
       readonly index: number;
-      /** The change landed. */
+      /** The change landed, or its text was there already. */
       readonly status: 'applied';
-      /** Where it landed, for change markers. */
-      readonly range: FollowingRange;
+      /**
+       * Where the text it really changed is, for change markers: a point where it only removed something,
+       * null where the text was as wanted already.
+       */
+      readonly range: FollowingRange | null;
     }
   | {
       /** Position in the request. */
@@ -447,8 +452,10 @@ export interface SessionToReport {
   readonly projectId: ProjectId;
   /** The session. */
   readonly sessionId: string;
-  /** What it shows; the request renews it, with its claims. */
+  /** What it shows; the request renews it. */
   readonly presence: AgentSessionPresence;
+  /** Whether its agent may still claim regions: its claims are renewed then, and given up otherwise. */
+  readonly mayClaim: boolean;
   /** The documents to look at, with the version the agent last saw of each. */
   readonly seen: readonly { readonly yjsStateId: YjsStateId; readonly version: ContentVersionNumber }[];
 }

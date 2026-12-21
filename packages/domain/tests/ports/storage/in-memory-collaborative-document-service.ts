@@ -289,7 +289,7 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
         outcomes.push({ index, status: 'changed', current: check.actual });
         continue;
       }
-      const holder = this.claimHolderOver(request.document.yjsStateId.value, check.range, request.attribution.grantId);
+      const holder = request.approved ? null : this.claimHolderOver(request.document.yjsStateId.value, check.range, request.attribution.grantId);
       if (holder !== null) {
         outcomes.push({ index, status: 'claimed', heldBy: holder });
         continue;
@@ -318,7 +318,8 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
       };
       version = this.record(live, by, applying.map(({ edit }) => edit));
       for (const { index, edit } of applying) {
-        outcomes.push({ index, status: 'applied', range: fakeFollowingRange(edit.from, edit.from + edit.insert.length) });
+        const changed = text.slice(edit.from, edit.to) !== edit.insert;
+        outcomes.push({ index, status: 'applied', range: changed ? fakeFollowingRange(edit.from, edit.from + edit.insert.length) : null });
       }
     }
     if (scripted === 'apply_then_lose') return { success: false, error: new ApplyOutcomeUnknownError() };
@@ -427,7 +428,8 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     const scripted = this.beforeWrite(deadline);
     if (scripted !== null && scripted !== 'apply_then_lose') return { success: false, error: scripted };
     const reported: SessionDocumentChanges[] = [];
-    for (const { projectId, sessionId, presence, seen } of sessions) {
+    for (const { projectId, sessionId, presence, seen, mayClaim } of sessions) {
+      if (!mayClaim) this.claims = this.claims.filter((held) => held.sessionId !== sessionId);
       this.renew({ ...presence, sessionId, projectId });
       for (const { yjsStateId, version } of seen) {
         const live = this.require({ projectId, yjsStateId });

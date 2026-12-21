@@ -176,7 +176,7 @@ describe('ApprovePendingAction', () => {
     expect(await world.text(world.file)).toBe('= Book\n\nThe old text, quite long.\n\nThe last word.');
   });
 
-  it('changes nothing in a place another agent has claimed meanwhile, and says so', async () => {
+  it('is made although another agent claimed the place meanwhile, because a person decided', async () => {
     const world = await waitingWorld();
     const { live } = await key(world);
     const read = await world.collaboration.readVersioned(live);
@@ -196,8 +196,8 @@ describe('ApprovePendingAction', () => {
       remove: false,
       deadline: new Date(world.clock.now().getTime() + 5000),
     });
-    expect(await world.approve()).toMatchObject({ value: { state: 'FAILED', failureReason: expect.stringContaining('Another agent') } });
-    expect(await world.text(world.file)).toBe(CHAPTER);
+    expect(await world.approve()).toMatchObject({ value: { state: 'APPLIED', failureReason: null } });
+    expect(await world.text(world.file)).not.toBe(CHAPTER);
   });
 
   it('is for nobody outside the project, whatever the grant says', () => {

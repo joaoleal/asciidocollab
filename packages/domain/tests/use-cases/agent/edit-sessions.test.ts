@@ -11,6 +11,7 @@ import {
   AUDIT_AGENT_EDIT_SESSION_CHANGED,
   AUDIT_AGENT_EDIT_SESSION_CLOSED,
   AUDIT_AGENT_EDIT_SESSION_OPENED,
+  AUDIT_AUTHZ_DENIED,
 } from '../../../src/audit-actions';
 import { GRANT, NOW, OTHER_PROJECT, PROJECT, UNGRANTED_PROJECT, USER } from './agent-read-world';
 import { OTHER_GRANT, OTHER_REQUEST, REQUEST, sessionWorld, type SessionWorld } from './agent-session-world';
@@ -119,6 +120,56 @@ describe('OpenEditSession', () => {
     expect(reasonOf(await world.open.execute(REQUEST, opening(world)))).toBe('scope');
   });
 
+  describe('claiming regions', () => {
+    const READER = { grant: { scopes: ['projects:read', 'files:read'] as const } };
+
+    it('is refused to an agent that may neither edit nor suggest, which leaves no session', async () => {
+      const world = await sessionWorld(READER);
+      const result = await world.open.execute(REQUEST, opening(world, { regions: [section(world.chapter, '_two')] }));
+      expect(reasonOf(result)).toBe('scope');
+      expect(world.collaboration.sessions()).toEqual([]);
+      const recorded = await world.audit.findAll();
+      expect(recorded.filter(({ action }) => action === AUDIT_AUTHZ_DENIED)).toHaveLength(1);
+    });
+
+    it('is refused when the project or the role leaves the agent only reading', async () => {
+      const viewer = await sessionWorld({ role: 'viewer' });
+      expect(reasonOf(await viewer.open.execute(REQUEST, opening(viewer, { regions: [section(viewer.chapter, '_two')] })))).toBe('role');
+      const editsOff = await sessionWorld({ grant: { scopes: ['files:read', 'files:write'] } });
+      expect(reasonOf(await editsOff.open.execute(REQUEST, opening(editsOff, { regions: [section(editsOff.chapter, '_two')] })))).toBe('scope');
+    });
+
+    it('needs only one of the two rights, and records no refusal for the other', async () => {
+      const world = await sessionWorld({ grant: { scopes: ['files:read', 'review:write'] } });
+      await opened(world, { regions: [section(world.chapter, '_two')] });
+      const recorded = await world.audit.findAll();
+      expect(recorded.filter(({ action }) => action === AUDIT_AUTHZ_DENIED)).toEqual([]);
+    });
+
+    it('leaves a session without regions to every agent that may read', async () => {
+      const world = await sessionWorld(READER);
+      await opened(world);
+      expect(world.collaboration.sessions()).toHaveLength(1);
+    });
+
+    it('is refused to a session that goes on after its agent lost both rights', async () => {
+      const world = await sessionWorld();
+      const sessionId = await opened(world);
+      await world.grants.change(GRANT, (stored) => stored.narrow({ scopes: ['files:read'] }, world.clock.now()));
+      const change = { projectId: PROJECT, sessionId, activity: null };
+      expect(reasonOf(await world.update.execute(REQUEST, { ...change, regions: [section(world.chapter, '_two')] }))).toBe('scope');
+      expect(await world.update.execute(REQUEST, { ...change, regions: [] })).toMatchObject({ success: true });
+    });
+
+    it('ends for an agent that lost both rights as soon as its session changes', async () => {
+      const world = await sessionWorld();
+      const sessionId = await opened(world, { regions: [section(world.chapter, '_two')] });
+      await world.grants.change(GRANT, (stored) => stored.narrow({ scopes: ['files:read'] }, world.clock.now()));
+      await world.update.execute(REQUEST, { projectId: PROJECT, sessionId, regions: null, activity: 'READING' });
+      expect(await claimsShown(world)).toEqual([{ activity: 'READING', lines: [] }]);
+    });
+  });
+
   it('keeps an agent to five open sessions', async () => {
     const world = await sessionWorld();
     for (let open = 0; open < 5; open += 1) await opened(world);
@@ -171,6 +222,7 @@ describe('OpenEditSession', () => {
         mode: 'atomic',
         deletionThreshold: null,
         hold: false,
+        approved: false,
         attribution: { userId: USER, grantId, agentName: 'Writer' },
         edits: [{ anchor: { kind: 'lines', from: 9, to: 9 }, expected: 'Second text.', replacement: 'New.' }],
         deadline: new Date(NOW.getTime() + 1000),

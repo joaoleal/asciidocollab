@@ -32,14 +32,14 @@ export interface HeldEditExecutorDependencies extends AgentEditSettlement {
 /** Says why nothing changed, or null when the change was made. */
 function failureOf(result: ApplyAnchoredEditsResult): ExecutionFailure {
   if (result.kind !== 'evaluated') return 'The change does not fit the file any more. Nothing was changed.';
-  const missed = result.outcomes.filter(({ status }) => status !== 'applied');
-  if (missed.some(({ status }) => status === 'claimed')) return 'Another agent is working on this part of the file. Nothing was changed.';
-  return missed.length === 0 ? null : 'The text was changed after the agent asked. Nothing was changed.';
+  const all = result.outcomes.every(({ status }) => status === 'applied');
+  return all ? null : 'The text was changed after the agent asked. Nothing was changed.';
 }
 
 /**
  * Makes a change to a file that a person approved: all of it or nothing, and only where the text the
- * agent wanted to replace still is. The agent must still be allowed to edit the file.
+ * agent wanted to replace still is. The agent must still be allowed to edit the file; that another agent
+ * claimed the place does not matter, because a person decided.
  */
 export class HeldEditExecutor implements PendingActionExecutor {
   /**
@@ -72,6 +72,7 @@ export class HeldEditExecutor implements PendingActionExecutor {
       // The person approved exactly this removal.
       deletionThreshold: null,
       hold: false,
+      approved: true,
       attribution: { userId: decision.grant.userId, grantId, agentName },
       edits: held.edits.map(({ anchor, expected, replacement }) => ({ anchor: { kind: 'followed', anchor }, expected, replacement })),
       deadline: new Date(clock.now().getTime() + collabDeadlineMs),
