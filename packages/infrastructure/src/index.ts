@@ -72,6 +72,7 @@ export { PrismaAgentClientRepository } from './persistence/agent/prisma-agent-cl
 export { PrismaAgentGrantRepository } from './persistence/agent/prisma-agent-grant.repository';
 export { PrismaProjectAgentPolicyRepository } from './persistence/agent/prisma-project-agent-policy.repository';
 export { PrismaPendingActionRepository } from './persistence/agent/prisma-pending-action.repository';
+export { PrismaAgentChangeMarkerRepository } from './persistence/agent/prisma-agent-change-marker.repository';
 export { PrismaAgentRequestRepository } from './persistence/agent/prisma-agent-request.repository';
 export { PrismaAgentUsageRepository } from './persistence/agent/prisma-agent-usage.repository';
 export { PrismaAgentTokenRepository } from './persistence/agent/prisma-agent-token.repository';

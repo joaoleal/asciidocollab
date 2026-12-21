@@ -15,7 +15,6 @@ import {
   SearchGrantedProjectUseCase,
   SearchProjectContentUseCase,
   ValidationError,
-  outlineOf,
 } from '../../../src';
 import type { AgentReadRequest, SearchQuery } from '../../../src';
 import { InMemoryRegexEngine } from '../../ports/text/in-memory-regex-engine';

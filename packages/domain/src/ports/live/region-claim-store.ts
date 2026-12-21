@@ -26,7 +26,7 @@ export interface RegionClaimStore {
    * of two overlapping claims asked for at once, exactly one is taken. Claims of one grant may overlap.
    *
    * @param document - The live document.
-   * @param claim - The claim.
+   * @param claim - The region asked for, and who asks.
    * @param now - The current time.
    * @returns Whether it was taken, or which claim is in the way.
    * @throws {Error} Only on a storage failure.
@@ -47,7 +47,7 @@ export interface RegionClaimStore {
   /**
    * Gives up every claim of an edit session, in all documents.
    *
-   * @param sessionId - The session.
+   * @param sessionId - Whose claims are given up.
    * @returns Once they are gone.
    * @throws {Error} Only on a storage failure.
    */

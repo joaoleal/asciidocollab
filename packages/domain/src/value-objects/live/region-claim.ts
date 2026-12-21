@@ -53,7 +53,7 @@ export class RegionClaim {
     return new RegionClaim({ ...properties, range: { from, to }, lastRequestAt: new Date(properties.lastRequestAt) });
   }
 
-  /** @returns Tells the claims of one session apart. */
+  /** @returns What tells the claims of one session apart. */
   get id(): string {
     return this.properties.id;
   }

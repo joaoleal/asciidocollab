@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AgentChangeMarker,
+  AgentChangeMarkerId,
   AgentClient,
   AgentClientId,
   AgentGrant,
   AgentGrantId,
+  DocumentId,
   PendingAction,
   PendingActionId,
   ProjectAgentPolicy,
@@ -11,11 +14,13 @@ import {
   Timestamps,
   UserId,
 } from '../../../src';
+import { InMemoryAgentChangeMarkerRepository } from './in-memory-agent-change-marker.repository';
 import { InMemoryAgentClientRepository } from './in-memory-agent-client.repository';
 import { InMemoryAgentGrantRepository } from './in-memory-agent-grant.repository';
 import { InMemoryAgentUsageRepository } from './in-memory-agent-usage.repository';
 import { InMemoryPendingActionRepository } from './in-memory-pending-action.repository';
 import { InMemoryProjectAgentPolicyRepository } from './in-memory-project-agent-policy.repository';
+import { describeAgentChangeMarkerRepositoryContract } from './agent-change-marker-repository.contract';
 import { describeAgentClientRepositoryContract } from './agent-client-repository.contract';
 import type { ClientSnapshot } from './agent-client-repository.contract';
 import { describeAgentGrantRepositoryContract } from './agent-grant-repository.contract';
@@ -315,5 +320,31 @@ describeAgentUsageRepositoryContract(async () => {
   return {
     consume: (grant, day, limit) => repository.consume(GRANTS[grant], day, limit),
     usedOn: (grant, day) => repository.usedOn(GRANTS[grant], day),
+  };
+});
+
+describeAgentChangeMarkerRepositoryContract(async () => {
+  const repository = new InMemoryAgentChangeMarkerRepository();
+  const documents = { first: DocumentId.create(randomUUID()), second: DocumentId.create(randomUUID()) };
+  return {
+    save: (name, marks) =>
+      repository.saveAll(
+        marks.map(({ agentName, anchor, appliedAt }) =>
+          AgentChangeMarker.create({
+            id: AgentChangeMarkerId.create(randomUUID()),
+            documentId: documents[name],
+            anchorRelPos: new Uint8Array(anchor),
+            grantId: GRANTS.first,
+            agentName,
+            userId: USERS.alice,
+            appliedAt,
+          }),
+        ),
+      ),
+    list: async (name, limit) => {
+      const found = await repository.listForDocument(documents[name], limit);
+      return found.map((marker) => ({ agentName: marker.agentName, anchor: [...marker.anchorRelPos], appliedAt: marker.appliedAt }));
+    },
+    expireBefore: (cutoff) => repository.expireBefore(cutoff),
   };
 });

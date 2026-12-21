@@ -162,14 +162,14 @@ export class ApplyAnchoredEditsUseCase {
       const search = await this.find(request);
       if (search === null) return { success: false, error: new CollaborativeDocumentUnavailableError() };
       if (search.kind !== 'found') return { success: true, value: search };
-      const live = await claims.liveFor(document, clock.now());
-      const inTheWay = live.filter((claim) => attribution.grantId !== null && !claim.isHeldBy(attribution.grantId));
+      const held = await claims.liveFor(document, clock.now());
+      const inTheWay = held.filter((claim) => attribution.grantId !== null && !claim.isHeldBy(attribution.grantId));
 
       // Loading a dormant document takes time, so the deadline is looked at again before anything changes.
-      const landed = await gateway.transact(document, attribution, (doc) => {
+      const landed = await gateway.transact(document, attribution, (live) => {
         if (late()) return null;
-        const text = doc.text();
-        const { clean, refused } = sortOut(doc, text, search.found, inTheWay);
+        const text = live.text();
+        const { clean, refused } = sortOut(live, text, search.found, inTheWay);
         const failed = [...search.lost, ...refused];
         const applying = mode === 'atomic' && failed.length > 0 ? [] : clean;
         const size = {
@@ -179,7 +179,7 @@ export class ApplyAnchoredEditsUseCase {
         if (deletionThreshold !== null && exceeds(deletionThreshold, size.removedChars, size.documentChars)) {
           return { kind: 'over_threshold' as const, ...size };
         }
-        const outcomes = [...failed, ...putIn(doc, applying)].toSorted((a, b) => a.index - b.index);
+        const outcomes = [...failed, ...putIn(live, applying)].toSorted((a, b) => a.index - b.index);
         return { kind: 'evaluated' as const, outcomes, ...size };
       });
       if (landed === null) return { success: false, error: new DeadlineExceededError() };

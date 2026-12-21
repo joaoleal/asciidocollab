@@ -103,7 +103,8 @@ export function describeRegionClaimStoreContract<P, Y, U, G, F, C extends ClaimO
 
     it('frees a region five minutes after its holder\'s last request', async () => {
       await store.tryClaim(document, claim('a', 10, 20), T0);
-      expect((await store.tryClaim(document, others('b', 10, 20, { lastRequestAt: at(5 * MINUTE - 1) }), at(5 * MINUTE - 1))).kind).toBe('refused');
+      const early = await store.tryClaim(document, others('b', 10, 20, { lastRequestAt: at(5 * MINUTE - 1) }), at(5 * MINUTE - 1));
+      expect(early.kind).toBe('refused');
       expect(await store.liveFor(document, at(5 * MINUTE))).toEqual([]);
       expect(await store.tryClaim(document, others('b', 10, 20, { lastRequestAt: at(5 * MINUTE) }), at(5 * MINUTE))).toEqual({ kind: 'taken' });
     });
@@ -120,8 +121,9 @@ export function describeRegionClaimStoreContract<P, Y, U, G, F, C extends ClaimO
       const held = claim('a', 10, 20);
       await store.tryClaim(document, held, T0);
       await store.refresh(document, held.movedTo({ from: 110, to: 120 }), T0);
-      expect((await store.tryClaim(document, others('b', 10, 20), T0)).kind).toBe('taken');
-      expect((await store.tryClaim(document, others('c', 110, 120), T0)).kind).toBe('refused');
+      const before = await store.tryClaim(document, others('b', 10, 20), T0);
+      const now = await store.tryClaim(document, others('c', 110, 120), T0);
+      expect([before.kind, now.kind]).toEqual(['taken', 'refused']);
     });
 
     it('never brings back a claim that lapsed or was released', async () => {

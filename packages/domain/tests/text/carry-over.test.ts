@@ -176,7 +176,8 @@ describe('the expected text is still at its anchor', () => {
       ['several edits, one before it', [[insertAt(0, '>>'), { from: 5, to: 6, insert: 'E' }], [insertAt(7, '!')]], 'd!Ef'],
       ['typing right beside it, then inside', [[insertAt(4, 'a'), insertAt(7, 'z')], [insertAt(6, '+')]], 'd+ef'],
     ])('shows what is there now after %s', (_case, revisions, actual) => {
-      const live = revisions.reduce(applyAll, 'abc def ghi');
+      let live = 'abc def ghi';
+      for (const edits of revisions) live = applyAll(live, edits);
       const result = expectedTextAtAnchor({ range: { from: 4, to: 7 }, revisions, live, expected: 'def' });
       expect(result).toMatchObject({ kind: 'touched', actual });
     });

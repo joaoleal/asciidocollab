@@ -52,4 +52,5 @@ export {
   type ProjectAgentPolicyData,
 } from './agent/project-agent-policy';
 export { PendingAction, PENDING_ACTION_LIFETIME_MS, type PendingActionData } from './agent/pending-action';
+export { AgentChangeMarker, AGENT_CHANGE_MARKER_DAYS, type AgentChangeMarkerData } from './agent/agent-change-marker';
 export { Notification, NOTIFICATION_TEXT_MAX_LENGTH, type NotificationData } from './notification';

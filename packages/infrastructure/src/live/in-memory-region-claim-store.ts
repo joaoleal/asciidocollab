@@ -22,7 +22,7 @@ export class InMemoryRegionClaimStore implements RegionClaimStore {
    * in any document, so that agents that went away leave nothing behind.
    *
    * @param document - The live document.
-   * @param claim - The claim.
+   * @param claim - The region asked for, and who asks.
    * @param now - The current time.
    * @returns Whether it was taken, or which claim is in the way.
    * @throws {Error} Never in practice.
@@ -58,7 +58,7 @@ export class InMemoryRegionClaimStore implements RegionClaimStore {
   /**
    * Gives up every claim of an edit session.
    *
-   * @param sessionId - The session.
+   * @param sessionId - Whose claims are given up.
    * @throws {Error} Never in practice.
    */
   async release(sessionId: string): Promise<void> {
@@ -68,7 +68,7 @@ export class InMemoryRegionClaimStore implements RegionClaimStore {
   /**
    * Lists the live claims in a document.
    *
-   * @param document - The live document.
+   * @param document - Which document's claims are listed.
    * @param now - The current time.
    * @returns The claims in the order they were taken.
    * @throws {Error} Never in practice.

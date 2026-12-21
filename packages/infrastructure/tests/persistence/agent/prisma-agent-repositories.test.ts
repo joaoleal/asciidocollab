@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import {
+  AgentChangeMarker,
+  AgentChangeMarkerId,
   AgentClient,
   AgentClientId,
   AgentGrant,
   AgentGrantId,
+  FileNodeType,
+  FilePath,
   PendingAction,
   PendingActionId,
   ProjectAgentPolicy,
@@ -12,15 +16,19 @@ import {
   Timestamps,
   UserId,
 } from '@asciidocollab/domain';
+import { PrismaAgentChangeMarkerRepository } from '../../../src/persistence/agent/prisma-agent-change-marker.repository';
 import { PrismaAgentClientRepository } from '../../../src/persistence/agent/prisma-agent-client.repository';
 import { PrismaAgentGrantRepository } from '../../../src/persistence/agent/prisma-agent-grant.repository';
 import { PrismaAgentUsageRepository } from '../../../src/persistence/agent/prisma-agent-usage.repository';
 import { PrismaPendingActionRepository } from '../../../src/persistence/agent/prisma-pending-action.repository';
 import { PrismaProjectAgentPolicyRepository } from '../../../src/persistence/agent/prisma-project-agent-policy.repository';
+import { PrismaDocumentRepository } from '../../../src/persistence/file-tree/prisma-document.repository';
+import { PrismaFileNodeRepository } from '../../../src/persistence/file-tree/prisma-file-node.repository';
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
-import { createTestProject, createTestUser } from '../../helpers/test-data';
+import { createTestDocument, createTestFileNode, createTestProject, createTestUser } from '../../helpers/test-data';
+import { describeAgentChangeMarkerRepositoryContract } from '../../../../domain/tests/ports/agent/agent-change-marker-repository.contract';
 import { describeAgentClientRepositoryContract } from '../../../../domain/tests/ports/agent/agent-client-repository.contract';
 import type { ClientSnapshot } from '../../../../domain/tests/ports/agent/agent-client-repository.contract';
 import { describeAgentGrantRepositoryContract } from '../../../../domain/tests/ports/agent/agent-grant-repository.contract';
@@ -485,4 +493,41 @@ describe('Prisma agent repositories', () => {
     expect(stored?.payload).toEqual(payload);
     expect(stored?.requestedById?.equals(USERS.bob)).toBe(true);
   });
+});
+
+describeAgentChangeMarkerRepositoryContract(async () => {
+  await reset();
+  const repository = new PrismaAgentChangeMarkerRepository(prisma);
+  const root = createTestFileNode(PROJECTS.first, { name: 'root', type: FileNodeType.create('folder'), path: FilePath.create('/') });
+  await new PrismaFileNodeRepository(prisma).save(root);
+  const [first, second] = ['one.adoc', 'two.adoc'].map((name) => {
+    const file = createTestFileNode(PROJECTS.first, { name, parentId: root.id, path: FilePath.create(`/${name}`) });
+    return { file, document: createTestDocument(file.id) };
+  });
+  for (const { file, document } of [first, second]) {
+    await new PrismaFileNodeRepository(prisma).save(file);
+    await new PrismaDocumentRepository(prisma).save(document);
+  }
+  const documents = { first: first.document.id, second: second.document.id };
+  return {
+    save: (name, marks) =>
+      repository.saveAll(
+        marks.map(({ agentName, anchor, appliedAt }) =>
+          AgentChangeMarker.create({
+            id: AgentChangeMarkerId.create(randomUUID()),
+            documentId: documents[name],
+            anchorRelPos: new Uint8Array(anchor),
+            grantId: GRANTS.first,
+            agentName,
+            userId: USERS.alice,
+            appliedAt,
+          }),
+        ),
+      ),
+    list: async (name, limit) => {
+      const found = await repository.listForDocument(documents[name], limit);
+      return found.map((marker) => ({ agentName: marker.agentName, anchor: [...marker.anchorRelPos], appliedAt: marker.appliedAt }));
+    },
+    expireBefore: (cutoff) => repository.expireBefore(cutoff),
+  };
 });

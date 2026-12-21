@@ -277,6 +277,13 @@ export function carryRange(range: TextRange, revisions: readonly (readonly TextE
   return current;
 }
 
+/** How much longer edits make a text. */
+function growth(edits: readonly TextEdit[]): number {
+  let sum = 0;
+  for (const { from, to, insert } of edits) sum += insert.length - (to - from);
+  return sum;
+}
+
 /**
  * Finds what is where an anchored range was, after revisions that may have touched it: the range grows
  * over every edit that reached into it, so that whoever wrote there finds their text in it.
@@ -288,7 +295,6 @@ function rangeNow(range: TextRange, revisions: readonly (readonly TextEdit[])[])
     const touching = edits.filter((edit) => touches(edit, before));
     const from = Math.min(current.from, ...touching.slice(0, 1).map((edit) => edit.from));
     const to = Math.max(current.to, ...touching.slice(-1).map((edit) => edit.to));
-    const growth = (list: readonly TextEdit[]): number => list.reduce((sum, edit) => sum + edit.insert.length - (edit.to - edit.from), 0);
     const shift = growth(edits.filter((edit) => edit.to <= from && !touches(edit, before)));
     current = { from: from + shift, to: to + shift + growth(touching) };
   }
@@ -335,6 +341,12 @@ function linesLeft(lines: readonly string[], others: readonly string[]): string[
   });
 }
 
+/** How long the stretch of a text is that another one replaces. */
+function lost(before: string, after: string): number {
+  const { from, to } = changedMiddle(before, after);
+  return to - from;
+}
+
 /**
  * Counts the characters a replacement makes disappear, however much it adds. Lines that only move are
  * not lost; a line rewritten in place loses the stretch that changed; when lines come and go the lost
@@ -349,10 +361,6 @@ export function removedCharacters(before: string, after: string): number {
   const fresh = after.match(LINES) ?? [];
   const gone = linesLeft(old, fresh);
   const come = linesLeft(fresh, old);
-  const lost = (one: string, other: string): number => {
-    const { from, to } = changedMiddle(one, other);
-    return to - from;
-  };
   const byLine = gone.length === come.length
     ? gone.reduce((sum, line, index) => sum + lost(line, come[index]), 0)
     : gone.reduce((sum, line) => sum + line.length, 0);

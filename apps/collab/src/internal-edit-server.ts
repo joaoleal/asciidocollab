@@ -65,8 +65,11 @@ export const AGENT_ACTIVITY_PATH = '/internal/collab/agent-activity';
 /** The use cases behind the endpoints that change or anchor live text for agents and accepted suggestions. */
 type LiveEditUseCases = SuggestionUseCases & AnchoredEditUseCases;
 
+/** One of those endpoints: reads the raw body and answers. */
+type LiveEditEndpoint = (raw: string, useCases: LiveEditUseCases) => Promise<EndpointAnswer>;
+
 /** Those endpoints by path; each only translates between the wire and one use case. */
-const LIVE_EDIT_ENDPOINTS: ReadonlyMap<string, (raw: string, useCases: LiveEditUseCases) => Promise<EndpointAnswer>> = new Map([
+const LIVE_EDIT_ENDPOINTS: ReadonlyMap<string, LiveEditEndpoint> = new Map<string, LiveEditEndpoint>([
   ...SUGGESTION_ENDPOINTS,
   [APPLY_ANCHORED_EDITS_PATH, answerApplyAnchoredEdits],
 ]);

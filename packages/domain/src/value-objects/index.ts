@@ -22,6 +22,7 @@ export { DocumentId } from './ids/document-id';
 export { AgentClientId } from './ids/agent-client-id';
 export { AgentGrantId } from './ids/agent-grant-id';
 export { PendingActionId } from './ids/pending-action-id';
+export { AgentChangeMarkerId } from './ids/agent-change-marker-id';
 export { ProposalId } from './ids/proposal-id';
 export { NotificationId } from './ids/notification-id';
 export { GitRepositoryId } from './ids/git-repository-id';
