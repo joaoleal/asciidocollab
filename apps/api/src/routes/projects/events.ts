@@ -14,6 +14,7 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
 
   app.get<{ Params: { projectId: string } }>(
     '/projects/:projectId/events',
+    { schema: { params: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'string', format: 'uuid' } } } } },
     async (request, reply) => {
       const actorId = UserId.create(getAuthenticatedUserId(request));
       const projectId = ProjectId.create(request.params.projectId);

@@ -15,6 +15,7 @@ jest.mock('@/hooks/use-file-tree-events', () => ({
 let pathname = '/dashboard';
 jest.mock('next/navigation', () => ({ usePathname: () => pathname }));
 
+const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440001';
 const POLICY_NOTICE: NotificationDto = {
   id: 'n1',
   kind: 'PROJECT_AGENT_POLICY_CHANGED',
@@ -153,15 +154,23 @@ describe('NotificationCentre', () => {
   });
 
   it('follows the open project’s event stream and reads the centre again on agent work', async () => {
-    pathname = '/dashboard/projects/p1/settings';
+    pathname = `/dashboard/projects/${PROJECT_ID}/settings`;
     const fetchMock = serve();
     render(<NotificationCentre />);
     await screen.findByRole('button', { name: 'Notifications, 1 unread' });
-    expect(subscribedProjects).toContain('p1');
+    expect(subscribedProjects).toContain(PROJECT_ID);
     act(() => eventHandlers.onAgentWorkChanged?.());
     await waitFor(() => expect(bodiesTo(fetchMock, 'GET', '/auth/me/notifications').length).toBe(2));
     act(() => eventHandlers.onAgentPolicyChanged?.());
     await waitFor(() => expect(bodiesTo(fetchMock, 'GET', '/auth/me/notifications').length).toBe(3));
+  });
+
+  it('opens no project stream on a page that belongs to no project, such as the new project form', async () => {
+    serve();
+    pathname = '/dashboard/projects/new';
+    render(<NotificationCentre />);
+    await screen.findByRole('button', { name: 'Notifications, 1 unread' });
+    expect(subscribedProjects).toEqual([]);
   });
 
   it('subscribes to no project stream outside a project', async () => {

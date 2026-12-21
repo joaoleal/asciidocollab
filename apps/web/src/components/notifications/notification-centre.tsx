@@ -13,8 +13,8 @@ import { notificationsApi } from "@/lib/api/notifications";
 /** The kinds about one of the person's own agents, acted on in the account's Connected agents section. */
 const OWN_AGENT_KINDS = new Set<NotificationDto["kind"]>(["AGENT_PAUSED_QUOTA", "AGENT_DISCONNECTED_BY_OWNER", "AGENT_REVOKED", "AGENT_IDLE_REVOKED"]);
 
-/** Matches a project page's path and captures the project id. */
-const PROJECT_PATH = /^\/dashboard\/projects\/([^/]+)/;
+/** Matches a project page's path and captures the project id; `/dashboard/projects/new` names no project. */
+const PROJECT_PATH = /^\/dashboard\/projects\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})(?:\/|$)/i;
 
 /**
  * Says where a notice is acted on.

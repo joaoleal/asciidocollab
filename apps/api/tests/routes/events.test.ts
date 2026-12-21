@@ -44,6 +44,14 @@ async function buildTestServer(isMember: boolean) {
 }
 
 describe('GET /projects/:projectId/events', () => {
+  it('answers 400 for an id that names no project, without asking for a membership', async () => {
+    const app = await buildTestServer(true);
+    const response = await app.inject({ method: 'GET', url: '/projects/new/events' });
+    expect(response.statusCode).toBe(400);
+    expect(app.repos.projectMember.findByCompositeKey).not.toHaveBeenCalled();
+    await app.close();
+  });
+
   it('returns 403 for non-member', async () => {
     const app = await buildTestServer(false);
     const response = await app.inject({
