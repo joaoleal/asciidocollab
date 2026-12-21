@@ -7,6 +7,8 @@ import { DragDropZone } from './drag-drop-zone';
 import { FileTreeActions } from './file-tree-actions';
 import { useTreeFlash } from './tree-flash';
 import { OpenByOthersMarker } from './open-by-others-marker';
+import { AgentActivityMarker } from './agent-activity-marker';
+import type { ActiveProjectAgentDto } from '@asciidocollab/shared';
 import { GitStatusBadge, gitStatusStyle, rollUpFolderStatus } from './git-status-badge';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
 import type { FileTreeNode as FileTreeNodeType, NodeActionRequest } from './types';
@@ -40,6 +42,8 @@ interface Properties {
   onFolderDrop?: (targetFolderId: string, sourceNodeId: string) => void;
   /** Feature 024: other users currently editing each file, keyed by file node id. */
   presenceByFile?: ReadonlyMap<string, ParticipantPresence[]>;
+  /** AI agents working in each file now, keyed by file node id, for the marker beside the avatars. */
+  agentsByFile?: ReadonlyMap<string, ActiveProjectAgentDto[]>;
   /**
    * Current git status per file, keyed by file node id. A file shows its own entry; a folder shows a
    * roll-up of its descendants' statuses (see {@link rollUpFolderStatus}), or its own entry when git
@@ -64,7 +68,7 @@ const ROW_ACTION_SLOT =
   'shrink-0 w-0 overflow-hidden opacity-0 group-hover:w-auto group-hover:overflow-visible group-hover:opacity-100 group-focus-within:w-auto group-focus-within:overflow-visible group-focus-within:opacity-100 has-[[data-state=open]]:w-auto has-[[data-state=open]]:overflow-visible has-[[data-state=open]]:opacity-100 [@media(hover:none)]:w-auto [@media(hover:none)]:overflow-visible [@media(hover:none)]:opacity-100';
 
 /** Renders a single file or folder node in the file tree, with expand/collapse and drag-drop support. */
-export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, onSelect, onContextMenu, onUpdate, onError, isExpanded = false, onToggle, expandedState, isProjectRoot = false, onFolderDrop, presenceByFile, statusByFileNodeId, actionRequest }: Properties) {
+export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, onSelect, onContextMenu, onUpdate, onError, isExpanded = false, onToggle, expandedState, isProjectRoot = false, onFolderDrop, presenceByFile, agentsByFile, statusByFileNodeId, actionRequest }: Properties) {
   const [zipDownloading, setZipDownloading] = useState(false);
   const { flashing, leaving, settle } = useTreeFlash();
   const flashes = flashing.has(node.id);
@@ -159,6 +163,7 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
       </span>
       <GitStatusBadge status={gitStatus} rollup={folderRollupStatus !== null} />
       {node.type === 'file' && <OpenByOthersMarker participants={presenceByFile?.get(node.id) ?? []} />}
+      {node.type === 'file' && <AgentActivityMarker agents={agentsByFile?.get(node.id) ?? []} />}
       {deleting && (
         <span role="status" className="flex shrink-0 items-center gap-1 text-xs">
           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -235,6 +240,7 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
             expandedState={expandedState}
             onFolderDrop={onFolderDrop}
             presenceByFile={presenceByFile}
+            agentsByFile={agentsByFile}
             statusByFileNodeId={statusByFileNodeId}
             actionRequest={actionRequest}
           />

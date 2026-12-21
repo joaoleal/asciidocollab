@@ -30,7 +30,7 @@ export class InMemoryAgentStreamRegistry implements StreamRegistry {
   /**
    * Tells the listener a project's streams changed; a failing listener is logged and never fails the change.
    *
-   * @param projectId - The project.
+   * @param projectId - Where a stream opened or closed.
    */
   private changed(projectId: ProjectId): void {
     try {

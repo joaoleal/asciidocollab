@@ -1,4 +1,4 @@
-import type { CloneProjectDto, ProjectDto } from '@asciidocollab/shared';
+import type { CloneProjectDto, ProjectAgentsSummaryDto, ProjectDto } from '@asciidocollab/shared';
 import { apiRequest } from '@/lib/api/transport';
 import type { PaginatedResponse, PaginationParameters } from '@/lib/api/transport';
 import { API_BASE_URL } from './base-url';
@@ -30,6 +30,8 @@ export interface Project {
   memberCount?: number;
   /** Number of files (excluding folders) in the project, included in list responses. */
   fileCount?: number;
+  /** The project's agent policy and how many agents are active now, included in list responses. */
+  agents?: ProjectAgentsSummaryDto;
   /** The calling user's role in this project, included when fetching as an authenticated member. */
   role?: ProjectMemberRole;
   /** ISO timestamp when the project was created. */

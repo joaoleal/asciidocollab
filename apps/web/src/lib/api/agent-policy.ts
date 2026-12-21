@@ -3,6 +3,7 @@
  * header and the AI agents sections read and change.
  */
 import type {
+  ActiveProjectAgentsDto,
   InstanceAgentSettingsDto,
   ProjectAgentDto,
   ProjectAgentPolicyDto,
@@ -92,6 +93,16 @@ export const agentPolicyApi = {
     if (filters.state !== '') parameters.set('state', filters.state);
     if (cursor !== null) parameters.set('cursor', cursor);
     return apiRequest(`/projects/${encodeURIComponent(projectId)}/agents?${parameters.toString()}`);
+  },
+
+  /**
+   * Lists the agents active in a project now, which every member may.
+   *
+   * @param projectId - Whose active agents are listed.
+   * @returns The agents with their member, activity and files, and whether the list is complete.
+   */
+  async activeAgents(projectId: string): Promise<ActiveProjectAgentsDto> {
+    return apiRequest(`/projects/${encodeURIComponent(projectId)}/agents?active=true`);
   },
 
   /**

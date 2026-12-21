@@ -4,6 +4,7 @@ import type * as Y from 'yjs';
 import type { CollabAuthRole, CreateAnchorInput, ReviewItemDto } from '@asciidocollab/shared';
 import { IconButton } from '@/components/ui/button';
 import { CommentRail, TaskPanel, type TaskMember } from '@/components/review';
+import { ReviewQueueCount } from '@/components/agents/review-queue-count';
 import { PanelViewHeader } from './panel-view-header';
 import { PanelViewTabs, type PanelViewTab } from './panel-view-tabs';
 
@@ -128,6 +129,7 @@ export function CommentsPanelView({
             <IconButton size="compact" label="Next comment" icon={<ChevronDown />} onClick={() => onStepThread(1)} />
           </>
         )}
+        <ReviewQueueCount projectId={projectId} size="compact" />
       </PanelViewHeader>
 
       <PanelViewTabs label="Comments view" tabs={TABS} active={view} onChange={onViewChange} />

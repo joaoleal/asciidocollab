@@ -81,6 +81,21 @@ describe('useFileTreeEvents', () => {
     expect(onFileTreeEvent).not.toHaveBeenCalled();
   });
 
+  it('ignores what the worker says of another project the page also listens to', () => {
+    const onAgentsChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentsChanged }));
+    act(() => {
+      triggerMessage({ type: 'project-event', projectId: 'project-other', event: { type: 'agents-changed' } });
+      triggerMessage({ type: 'reconnect', projectId: 'project-other' });
+      triggerMessage({ type: 'sse-connected', projectId: 'project-other' });
+    });
+    expect(onAgentsChanged).not.toHaveBeenCalled();
+    expect(onReconnect).not.toHaveBeenCalled();
+    expect(onConnected).not.toHaveBeenCalled();
+    act(() => triggerMessage({ type: 'project-event', projectId, event: { type: 'agents-changed' } }));
+    expect(onAgentsChanged).toHaveBeenCalledTimes(1);
+  });
+
   it('calls onReconnect when reconnect message received', () => {
     renderHook(() => useFileTreeEvents(projectId, handlers));
     act(() => triggerMessage({ type: 'reconnect' }));
@@ -128,6 +143,16 @@ describe('useFileTreeEvents', () => {
     renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentPolicyChanged, onAgentWorkChanged }));
     act(() => triggerMessage({ type: 'project-event', event: { type: 'agent-policy-changed' } }));
     expect(onAgentPolicyChanged).toHaveBeenCalledTimes(1);
+    expect(onAgentWorkChanged).not.toHaveBeenCalled();
+    expect(onFileTreeEvent).not.toHaveBeenCalled();
+  });
+
+  it('routes an agents-changed event to onAgentsChanged only', () => {
+    const onAgentsChanged = jest.fn();
+    const onAgentWorkChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentsChanged, onAgentWorkChanged }));
+    act(() => triggerMessage({ type: 'project-event', event: { type: 'agents-changed' } }));
+    expect(onAgentsChanged).toHaveBeenCalledTimes(1);
     expect(onAgentWorkChanged).not.toHaveBeenCalled();
     expect(onFileTreeEvent).not.toHaveBeenCalled();
   });

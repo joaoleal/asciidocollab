@@ -137,7 +137,7 @@ function candidatesOf(recorded: readonly ActiveAgent[], streaming: readonly Agen
  * leaves only the streams, and says so.
  *
  * @param dependencies - Collab, the stream registry and the logger.
- * @param projectId - The project.
+ * @param projectId - Whose active agents are read.
  * @returns The candidates and whether collab answered.
  */
 async function readCandidates(
@@ -154,8 +154,8 @@ async function readCandidates(
  * Reads a candidate's grant when it is still live and connected to the project.
  *
  * @param dependencies - The grants.
- * @param candidate - The candidate.
- * @param projectId - The project.
+ * @param candidate - An agent seen active, by its grant.
+ * @param projectId - Where it must still be connected.
  * @returns The grant, or null for a missing, revoked or disconnected one.
  */
 async function liveGrant(
@@ -210,10 +210,12 @@ export class ListActiveProjectAgentsUseCase {
       const own = grant.userId.equals(input.actorId);
       const state = grant.state === 'PAUSED' ? 'PAUSED' : 'ACTIVE';
       const lastActivityAt = candidate.recorded?.lastActivityAt ?? null;
+      const client = await this.dependencies.clients.findById(grant.agentClientId);
+      const user = await this.dependencies.users.findById(grant.userId);
       items.push({
         grantId: grant.id,
-        agentName: (await this.dependencies.clients.findById(grant.agentClientId))?.name ?? '',
-        userName: (await this.dependencies.users.findById(grant.userId))?.displayName ?? '',
+        agentName: client?.name ?? '',
+        userName: user?.displayName ?? '',
         own,
         state,
         activity: waiting.some((action) => action.grantId.equals(grant.id)) ? 'WAITING_APPROVAL' : 'READING',
@@ -230,8 +232,8 @@ export class ListActiveProjectAgentsUseCase {
   /**
    * Names the project files a candidate used, leaving out anything that is not a file of the project.
    *
-   * @param candidate - The candidate.
-   * @param projectId - The project.
+   * @param candidate - The agent whose recent files are named.
+   * @param projectId - Files outside it are left out.
    * @returns The files, most recent first.
    */
   private async filesOf(candidate: Candidate, projectId: ProjectId): Promise<ActiveAgentFile[]> {

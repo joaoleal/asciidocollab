@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { ProjectEditorLayout } from '@/app/(dashboard)/dashboard/projects/[id]/project-editor-layout';
+import type { ActiveProjectAgentDto } from '@asciidocollab/shared';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
 import type { FileTreeNode } from '@/components/file-tree/types';
 
@@ -24,6 +25,15 @@ jest.mock('@/hooks/use-project-render-config', () => ({
 // with a file-tree shape, which isn't a valid GitStatusDto, so stub the hook to stay not-connected.
 jest.mock('@/hooks/use-git-status', () => ({
   useGitStatus: () => ({ status: null, connected: false, loading: false, error: null, refetch: jest.fn() }),
+}));
+
+// The blanket fetch mock's shape is no list of active agents either; a test puts the agents here.
+let mockActiveAgents: ActiveProjectAgentDto[] = [];
+jest.mock('@/hooks/use-active-agents', () => ({
+  useActiveAgents: () => ({ agents: mockActiveAgents, status: 'ready', complete: true, reload: jest.fn() }),
+}));
+jest.mock('@/lib/api/review-queue', () => ({
+  reviewQueueApi: { count: async () => ({ suggestions: 0, pendingActions: 2, total: 2 }), queue: jest.fn() },
 }));
 
 // Stub the live PDF preview hook AND its panel: both pull in the PDF worker/pdf.js, whose
@@ -62,12 +72,14 @@ jest.mock('@/components/editor/asciidoc-editor', () => ({
 
 // Mock file-tree-node so rendered nodes are simple divs; clicking a file invokes onSelect.
 jest.mock('@/components/file-tree/file-tree-node', () => ({
-  FileTreeNode: ({ node, onSelect }: {
+  FileTreeNode: ({ node, onSelect, agentsByFile }: {
+    agentsByFile?: ReadonlyMap<string, { agentName: string }[]>;
     node: { name: string; id: string; path: string; type: 'file' | 'folder' };
     onSelect?: (nodeId: string, nodeName: string, nodePath: string, nodeType: 'file' | 'folder') => void;
   }) => (
     <div
       data-testid={`node-${node.name}`}
+      data-agents={agentsByFile?.get(node.id)?.map((agent) => agent.agentName).join(',')}
       onClick={() => node.type === 'file' && onSelect?.(node.id, node.name, node.path, node.type)}
     >{node.name}</div>
   ),
@@ -194,6 +206,7 @@ const defaultProps = {
 
 describe('ProjectEditorLayout', () => {
   beforeEach(() => {
+    mockActiveAgents = [];
     mockFetch();
     sessionStorage.clear();
     mockUseFileTreeEvents.mockReset();
@@ -212,6 +225,25 @@ describe('ProjectEditorLayout', () => {
     mockClearLastSelection.mockReset();
     mockUseProjectSymbolIndex.mockReturnValue({ index: null, getIndex: () => null });
     pdfPreviewCalls.length = 0;
+  });
+
+  it('shows who the active agents are in the header and marks the files they work in', async () => {
+    mockActiveAgents = [{
+      grantId: 'g1', agentName: 'Writer', userName: 'Eddie', own: false, state: 'ACTIVE', activity: 'READING',
+      files: [{ fileNodeId: 'f1', path: '/install.adoc' }], lastActivityAt: null, activeUntil: null, allowedActions: [],
+    }];
+    mockFetch({
+      ...emptyRoot,
+      children: [
+        { id: 'f1', name: 'install.adoc', type: 'file', path: '/install.adoc', parentId: 'root-1', children: [] },
+        { id: 'f2', name: 'other.adoc', type: 'file', path: '/other.adoc', parentId: 'root-1', children: [] },
+      ],
+    });
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByRole('button', { name: '1 agent active' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Waiting for review: 2' })).toBeInTheDocument();
+    expect(await screen.findByTestId('node-install.adoc')).toHaveAttribute('data-agents', 'Writer');
+    expect(screen.getByTestId('node-other.adoc')).not.toHaveAttribute('data-agents');
   });
 
   describe('the document preview only renders documents', () => {

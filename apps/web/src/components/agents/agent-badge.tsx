@@ -16,7 +16,7 @@ interface AgentBadgeProperties {
  * so the colour is never the only signal. Screen readers hear "AI agent <agent> for <user>".
  *
  * @param props - The agent's and the member's names.
- * @returns The badge.
+ * @returns An icon beside the two names.
  */
 export function AgentBadge({ agentName, userName, className }: AgentBadgeProperties) {
   const label = `${agentName} for ${userName}`;

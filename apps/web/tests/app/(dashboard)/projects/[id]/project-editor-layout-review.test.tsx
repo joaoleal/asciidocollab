@@ -22,6 +22,10 @@ jest.mock('@/hooks/use-pdf-preview', () => ({
 jest.mock('@/components/pdf-preview-panel', () => ({
   PdfPreviewPanel: () => <div data-testid="pdf-preview-panel-mock" />,
 }));
+// The agents active now are read from the server; their list has its own suite.
+jest.mock('@/hooks/use-active-agents', () => ({
+  useActiveAgents: () => ({ agents: [], status: 'ready', complete: true, reload: jest.fn() }),
+}));
 jest.mock('@/hooks/use-project-render-config', () => ({
   useProjectRenderConfig: () => ({ config: {}, loading: false, saving: false, error: null, save: jest.fn() }),
 }));

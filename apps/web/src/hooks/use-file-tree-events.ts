@@ -90,6 +90,8 @@ export interface ProjectEventHandlers {
   onGitStateChanged?: (event: GitStateChangedEventDto) => void;
   /** A project owner changed the agent policy; the consumer re-reads it. */
   onAgentPolicyChanged?: () => void;
+  /** An agent started or stopped working in the project, or used another file; the consumer re-reads the active agents. */
+  onAgentsChanged?: () => void;
   /**
    * An agent's proposal or pending action changed state, or a member asked an agent something; the
    * consumer re-reads what it shows of agent work, such as the notification centre.
@@ -120,6 +122,9 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
 
     const handleMessage = (message: MessageEvent) => {
       const data = message.data;
+      // One port carries every project this page listens to. A worker still running from before an
+      // update names no project; its page listened to one.
+      if (data?.projectId !== undefined && data.projectId !== projectId) return;
       if (data?.type === 'reconnect') {
         handlersReference.current.onReconnect?.();
         return;
@@ -154,6 +159,10 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
         }
         case 'agent-policy-changed': {
           current.onAgentPolicyChanged?.();
+          break;
+        }
+        case 'agents-changed': {
+          current.onAgentsChanged?.();
           break;
         }
         case 'proposal-changed':

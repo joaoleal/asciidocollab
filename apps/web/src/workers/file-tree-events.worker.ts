@@ -33,7 +33,7 @@ function getOrOpenSource(projectId: string, apiBase: string): EventSource {
     // Forward the full ProjectEventDto union (file-tree, content-changed, main-file-changed)
     // verbatim; the subscribing hook discriminates on the event's own `type`.
     for (const port of projectPorts) {
-      port.postMessage({ type: 'project-event', event: JSON.parse(event.data) });
+      port.postMessage({ type: 'project-event', projectId, event: JSON.parse(event.data) });
     }
   });
 
@@ -43,14 +43,14 @@ function getOrOpenSource(projectId: string, apiBase: string): EventSource {
   source.addEventListener('open', () => {
     const projectPorts = ports.get(projectId) ?? [];
     for (const port of projectPorts) {
-      port.postMessage({ type: 'sse-connected' });
+      port.postMessage({ type: 'sse-connected', projectId });
     }
   });
 
   source.addEventListener('error', () => {
     const projectPorts = ports.get(projectId) ?? [];
     for (const port of projectPorts) {
-      port.postMessage({ type: 'reconnect' });
+      port.postMessage({ type: 'reconnect', projectId });
     }
   });
 

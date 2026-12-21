@@ -75,7 +75,7 @@ export interface ReviewQueuePage {
  * Checks that the project exists and the actor is a member of it.
  *
  * @param dependencies - Projects and memberships.
- * @param projectId - The project.
+ * @param projectId - Whose queue is asked for.
  * @param actorId - The signed-in user.
  * @returns Null when the actor may read the queue, or the error to answer.
  */
@@ -92,8 +92,8 @@ export async function reviewQueueRefusal(
 /**
  * Tells whether a pending action names a file, through the file ids its request carries.
  *
- * @param action - The action.
- * @param fileNodeId - The file.
+ * @param action - What waits for approval.
+ * @param fileNodeId - The one looked for in its request.
  * @returns True when the request's `fileNodeId` or one of its `fileNodeIds` is the file.
  */
 function namesFile(action: PendingAction, fileNodeId: FileNodeId): boolean {
@@ -105,7 +105,7 @@ function namesFile(action: PendingAction, fileNodeId: FileNodeId): boolean {
 /**
  * Lists the project's open pending actions that pass the filters, oldest first.
  *
- * @param dependencies - The pending actions.
+ * @param dependencies - Where the pending actions are stored.
  * @param input - The project and the filters.
  * @returns The matching actions.
  */
@@ -156,8 +156,8 @@ export class GetReviewQueueUseCase {
   /**
    * Joins an action with the names a person reads it by.
    *
-   * @param action - The action.
-   * @returns The queue item.
+   * @param action - What waits for approval.
+   * @returns The action with the names of its agent and member.
    */
   private async itemOf(action: PendingAction): Promise<ReviewQueueItem> {
     const grant = await this.dependencies.grants.findById(action.grantId);

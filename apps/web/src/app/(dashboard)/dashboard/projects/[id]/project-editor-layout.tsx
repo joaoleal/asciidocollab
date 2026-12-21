@@ -7,6 +7,10 @@ import { PanelGroup, Panel, PanelResizeHandle } from 'react-resizable-panels';
 import { Button, IconButton } from '@/components/ui/button';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { AgentPolicyChip } from '@/components/agents/agent-policy-chip';
+import { ProjectAgentList } from '@/components/agents/project-agent-list';
+import { ReviewQueueCount } from '@/components/agents/review-queue-count';
+import { agentsByFile } from '@/components/file-tree/agent-activity-marker';
+import { useActiveAgents } from '@/hooks/use-active-agents';
 import { BackButton } from '@/components/back-button';
 import { LogoMark } from '@/components/logo';
 import { FileTree } from '@/components/file-tree/file-tree';
@@ -192,6 +196,9 @@ export function ProjectEditorLayout({
   const [cmOutlineEntries, setOutlineEntries] = useState<SectionOutlineEntry[]>([]);
   const [currentLine, setCurrentLine] = useState<number | null>(null);
 
+  // The agents active on this project now: the header list and the file tree's marks read one state.
+  const activeAgents = useActiveAgents(projectId);
+  const agentsInFiles = useMemo(() => agentsByFile(activeAgents.agents), [activeAgents.agents]);
   // All git-sync wiring: read-model subscriptions, mutation hooks and dialog state.
   const git = useProjectGit({ projectId, canEdit });
   const { statusByFileNodeId } = git;
@@ -512,6 +519,8 @@ export function ProjectEditorLayout({
         </div>
         <div className="flex min-w-0 items-center gap-2">
           <AgentPolicyChip projectId={projectId} />
+          <ProjectAgentList projectId={projectId} state={activeAgents} />
+          <ReviewQueueCount projectId={projectId} size="toolbar" />
           <NonLiveIndicator active={nonLive} />
           <GitToolbar git={git} canEdit={canEdit} />
           <div className="flex items-center gap-1 shrink-0 border-l pl-2">
@@ -580,6 +589,7 @@ export function ProjectEditorLayout({
                 onSelectFile={handleSelectFile}
                 selectedNodeId={selectedFile?.nodeId ?? null}
                 presenceByFile={presenceByFile}
+                agentsByFile={agentsInFiles}
                 statusByFileNodeId={statusByFileNodeId}
                 openPathRequest={openPathRequest}
                 // Only on a genuine first open (nothing remembered) — never override a restored selection.

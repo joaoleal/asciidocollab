@@ -44,7 +44,8 @@ export class CountReviewQueueUseCase {
   async execute(input: CountReviewQueueInput): Promise<Result<ReviewQueueCount, ProjectNotFoundError | PermissionDeniedError>> {
     const refusal = await reviewQueueRefusal(this.dependencies, input.projectId, input.actorId);
     if (refusal !== null) return { success: false, error: refusal };
-    const pendingActions = (await openPendingActions(this.dependencies, { projectId: input.projectId, grantId: null, fileNodeId: null })).length;
+    const open = await openPendingActions(this.dependencies, { projectId: input.projectId, grantId: null, fileNodeId: null });
+    const pendingActions = open.length;
     return { success: true, value: { suggestions: 0, pendingActions, total: pendingActions } };
   }
 }

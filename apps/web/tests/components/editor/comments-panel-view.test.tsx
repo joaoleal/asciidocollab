@@ -7,6 +7,10 @@ jest.mock('@/components/review', () => ({
   TaskPanel: () => require('react').createElement('div', { 'data-testid': 'task-panel-stub' }),
 }));
 
+jest.mock('@/lib/api/review-queue', () => ({
+  reviewQueueApi: { count: async () => ({ suggestions: 0, pendingActions: 3, total: 3 }), queue: jest.fn() },
+}));
+
 const noop = jest.fn();
 
 /** Renders the view with the wiring every test shares, plus the per-test overrides. */
@@ -42,6 +46,11 @@ describe('CommentsPanelView', () => {
   test('announces itself with a "Comments" header, exactly once', () => {
     renderView();
     expect(screen.getAllByText('Comments')).toHaveLength(1);
+  });
+
+  test('counts what the agents wait on in the header', async () => {
+    renderView();
+    expect(await screen.findByRole('button', { name: 'Waiting for review: 3' })).toBeInTheDocument();
   });
 
   test('renders the view tabs under the header with their pinned test ids', () => {

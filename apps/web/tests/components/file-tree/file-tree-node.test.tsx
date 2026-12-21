@@ -553,6 +553,35 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
     expect(onFolderDrop).not.toHaveBeenCalled();
   });
 
+  it('marks a file an AI agent is working in, also when the file is inside a folder', () => {
+    const working = {
+      grantId: 'g1',
+      agentName: 'Writer',
+      userName: 'Eddie',
+      own: false,
+      state: 'ACTIVE' as const,
+      activity: 'READING' as const,
+      files: [{ fileNodeId: 'file-1', path: 'document.adoc' }],
+      lastActivityAt: '2026-12-20T12:00:00.000Z',
+      activeUntil: '2026-12-20T12:10:00.000Z',
+      allowedActions: [],
+    };
+    render(
+      <FileTreeNode
+        node={folderNode}
+        depth={0}
+        projectId="proj-1"
+        canEdit={false}
+        selectedNodeId={null}
+        onSelect={jest.fn()}
+        onContextMenu={jest.fn()}
+        isExpanded
+        agentsByFile={new Map([['file-1', [working]]])}
+      />,
+    );
+    expect(screen.getByRole('img', { name: 'AI agent working here: Writer for Eddie (reading)' })).toBeInTheDocument();
+  });
+
   it('renders the open-by-others marker for a file other users have open', () => {
     const presenceByFile = new Map([
       ['file-1', [{ clientId: 1, userId: 'u1', name: 'Ada', color: '#f00', colorLight: '#fcc' }]],

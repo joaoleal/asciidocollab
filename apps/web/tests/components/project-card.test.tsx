@@ -192,6 +192,11 @@ describe('ProjectCard', () => {
     expect(container.querySelector('.border-t > div')).toBeEmptyDOMElement();
   });
 
+  test('says what agents may do in the project, from the project list', () => {
+    render(<ProjectCard project={makeProject({ agents: { policyMode: 'DISABLED', activeNow: 0 } })} />);
+    expect(screen.getByText('Agents: off')).toBeInTheDocument();
+  });
+
   test('renders the navigating stretched link to the project', () => {
     const { container } = render(<ProjectCard project={makeProject({ id: '42', name: 'Alpha' })} />);
     expect(container.querySelector('a[href="/dashboard/projects/42"]')).toBeInTheDocument();
