@@ -470,6 +470,8 @@ export function toDomainReviewComment(record: ReviewCommentRecord): ReviewCommen
     anchor,
     new Timestamps(record.createdAt, record.updatedAt),
     toSuggestionDetails(record),
+    record.assigneeGrantId ? AgentGrantId.create(record.assigneeGrantId) : null,
+    record.parentId !== null && record.grantId !== null ? AgentGrantId.create(record.grantId) : null,
   );
 }
 
@@ -547,5 +549,8 @@ export function toPersistenceReviewComment(comment: ReviewComment): Prisma.Revie
     createdAt: comment.createdAt,
     updatedAt: comment.updatedAt,
     ...suggestionColumns(comment.suggestion),
+    assigneeGrantId: comment.assigneeGrantId?.value ?? null,
+    // One column names the originating agent, of a suggestion as of a reply.
+    grantId: (comment.authorGrantId ?? comment.suggestion?.grantId)?.value ?? null,
   };
 }

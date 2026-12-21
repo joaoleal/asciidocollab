@@ -210,6 +210,8 @@ export type {
 } from './review/review-comment.repository';
 export type { ProposalRepository, ProposalWrite, SuggestionReplacement } from './review/proposal.repository';
 export type { ReviewReactionRepository } from './review/review-reaction.repository';
+export type { ReviewMentionRepository } from './review/review-mention.repository';
+export type { AgentRequestRepository } from './agent/agent-request.repository';
 
 // pdf-extensions/
 export type {

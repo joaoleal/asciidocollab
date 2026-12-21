@@ -67,6 +67,8 @@ export { ToolbarRows } from './editor/toolbar-rows';
 export type { ToolbarRowsValue } from './editor/toolbar-rows';
 export { ReviewCommentId } from './ids/review-comment-id';
 export { ReviewReactionId } from './ids/review-reaction-id';
+export { ReviewMentionId } from './ids/review-mention-id';
+export { AgentRequestId } from './ids/agent-request-id';
 export { ReviewAnchor } from './review/review-anchor';
 export type { AnchorQuote } from './review/review-anchor';
 export {

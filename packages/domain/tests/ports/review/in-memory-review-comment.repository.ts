@@ -176,6 +176,17 @@ export class InMemoryReviewCommentRepository implements ReviewCommentRepository 
   }
 
   /**
+   * Finds the thread an item is in, whichever project that is.
+   *
+   * @param id - The first item of a thread, or a reply.
+   * @returns The id of the thread's first item, or null when the item is gone.
+   */
+  threadOf(id: ReviewCommentId): ReviewCommentId | null {
+    const item = this.storage.get(id.value);
+    return item === undefined ? null : (item.parentId ?? item.id);
+  }
+
+  /**
    * Does to the items of a document what deleting its file does to them.
    *
    * @param documentId - The deleted document.

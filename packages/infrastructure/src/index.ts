@@ -64,12 +64,14 @@ export { PrismaAssetRepository } from './persistence/file-tree/prisma-asset.repo
 export { PrismaReviewCommentRepository } from './persistence/review/prisma-review-comment.repository';
 export { PrismaReviewReactionRepository } from './persistence/review/prisma-review-reaction.repository';
 export { PrismaProposalRepository } from './persistence/review/prisma-proposal.repository';
+export { PrismaReviewMentionRepository } from './persistence/review/prisma-review-mention.repository';
 
 // persistence/agent/
 export { PrismaAgentClientRepository } from './persistence/agent/prisma-agent-client.repository';
 export { PrismaAgentGrantRepository } from './persistence/agent/prisma-agent-grant.repository';
 export { PrismaProjectAgentPolicyRepository } from './persistence/agent/prisma-project-agent-policy.repository';
 export { PrismaPendingActionRepository } from './persistence/agent/prisma-pending-action.repository';
+export { PrismaAgentRequestRepository } from './persistence/agent/prisma-agent-request.repository';
 export { PrismaAgentUsageRepository } from './persistence/agent/prisma-agent-usage.repository';
 export { PrismaAgentTokenRepository } from './persistence/agent/prisma-agent-token.repository';
 export { PrismaAgentAuthorizationCodeRepository } from './persistence/agent/prisma-agent-authorization-code.repository';

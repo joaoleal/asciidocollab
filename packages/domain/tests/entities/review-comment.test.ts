@@ -3,6 +3,7 @@ import { ReviewCommentId } from '../../src/value-objects/ids/review-comment-id';
 import { ProjectId } from '../../src/value-objects/ids/project-id';
 import { DocumentId } from '../../src/value-objects/ids/document-id';
 import { UserId } from '../../src/value-objects/ids/user-id';
+import { AgentGrantId } from '../../src/value-objects/ids/agent-grant-id';
 import { ReviewAnchor } from '../../src/value-objects/review/review-anchor';
 import { ReviewOperationInvalidError } from '../../src/errors/review/review-operation-invalid';
 import { Timestamps } from '../../src/value-objects/common/timestamps';
@@ -422,5 +423,40 @@ describe('ReviewComment suggestions', () => {
   test('is neither edited nor moved to other text', () => {
     expect(() => suggestionWith({}).editBody('other')).toThrow(ReviewOperationInvalidError);
     expect(() => suggestionWith({}).reanchor(anchor())).toThrow(ReviewOperationInvalidError);
+  });
+});
+
+describe('ReviewComment and agents', () => {
+  const GRANT = AgentGrantId.create('99999999-9999-4999-8999-999999999999');
+  const build = (parentId: ReviewCommentId | null, kind: 'comment' | 'task', assignee: UserId | null, assigneeGrant: AgentGrantId | null, authorGrant: AgentGrantId | null) =>
+    new ReviewComment(ROOT, PROJECT, DOCUMENT, parentId, kind, 'b', AUTHOR, kind === 'task' ? 'open' : null, assignee, null, null, null, parentId === null ? anchor() : null, new Timestamps(), null, assigneeGrant, authorGrant);
+
+  test('a task is assigned to a member or to an agent, and reassigning replaces either', () => {
+    const task = rootTask();
+    task.assign(null, null, GRANT);
+    expect([task.assigneeId, task.assigneeGrantId]).toEqual([null, GRANT]);
+    task.assign(ASSIGNEE, null);
+    expect([task.assigneeId, task.assigneeGrantId]).toEqual([ASSIGNEE, null]);
+    task.assign(null, null, GRANT);
+    task.convertToComment();
+    expect(task.assigneeGrantId).toBeNull();
+  });
+
+  test('a task has at most one assignee', () => {
+    expect(() => rootTask().assign(ASSIGNEE, null, GRANT)).toThrow(ReviewOperationInvalidError);
+    expect(() => build(null, 'task', ASSIGNEE, GRANT, null)).toThrow('one assignee');
+  });
+
+  test('only a task is assigned to an agent', () => {
+    expect(() => build(null, 'comment', null, GRANT, null)).toThrow('assignee');
+    expect(() => build(ROOT, 'comment', null, GRANT, null)).toThrow('assignee');
+  });
+
+  test('an agent writes replies, never comments or tasks, and nobody edits what it wrote', () => {
+    const reply = build(ROOT, 'comment', null, null, GRANT);
+    expect(reply.authorGrantId).toBe(GRANT);
+    expect(() => reply.editBody('other words')).toThrow(ReviewOperationInvalidError);
+    expect(() => build(null, 'comment', null, null, GRANT)).toThrow('reply');
+    expect(() => build(null, 'task', null, null, GRANT)).toThrow('reply');
   });
 });

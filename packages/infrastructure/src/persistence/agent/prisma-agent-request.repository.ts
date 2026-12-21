@@ -1,0 +1,81 @@
+import type { AgentRequest as AgentRequestRow, PrismaClient } from '@prisma/client';
+import { AgentGrantId, AgentRequest, AgentRequestId, ReviewCommentId, UserId } from '@asciidocollab/domain';
+import type { AgentRequestRepository } from '@asciidocollab/domain';
+
+/**
+ * Rebuilds a request from its row, through the entity's own validation.
+ *
+ * @param row - The stored row.
+ * @returns The request.
+ */
+function toDomain(row: AgentRequestRow): AgentRequest {
+  return AgentRequest.create({
+    id: AgentRequestId.create(row.id),
+    commentId: ReviewCommentId.create(row.commentId),
+    grantId: AgentGrantId.create(row.grantId),
+    requestedById: UserId.create(row.requestedById),
+    delivered: row.delivered,
+    notDeliveredReason: row.notDeliveredReason,
+    createdAt: row.createdAt,
+  });
+}
+
+/** Stores in `agent_requests` when agents were addressed; the database deletes a request with its comment. */
+export class PrismaAgentRequestRepository implements AgentRequestRepository {
+  /** Wraps the shared Prisma client. */
+  constructor(
+    /** Client for the instance database. */
+    private readonly prisma: PrismaClient,
+  ) {}
+
+  /**
+   * @param request - Who addressed which agent, and whether it was asked.
+   * @returns Resolves once stored.
+   * @throws {Error} Only on a storage failure.
+   */
+  async save(request: AgentRequest): Promise<void> {
+    await this.prisma.agentRequest.create({
+      data: {
+        id: request.id.value,
+        commentId: request.commentId.value,
+        grantId: request.grantId.value,
+        requestedById: request.requestedById.value,
+        delivered: request.delivered,
+        notDeliveredReason: request.notDeliveredReason,
+        createdAt: request.createdAt,
+      },
+    });
+  }
+
+  /**
+   * @param commentIds - Comments, tasks and replies.
+   * @returns Their requests, oldest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  async listForComments(commentIds: readonly ReviewCommentId[]): Promise<AgentRequest[]> {
+    if (commentIds.length === 0) return [];
+    const rows = await this.prisma.agentRequest.findMany({
+      where: { commentId: { in: commentIds.map((id) => id.value) } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => toDomain(row));
+  }
+
+  /**
+   * @param threadId - The first item of the thread.
+   * @param grantId - The agent's grant.
+   * @returns The last request that reached the agent there, or null.
+   * @throws {Error} Only on a storage failure.
+   */
+  async findLastDelivered(threadId: ReviewCommentId, grantId: AgentGrantId): Promise<AgentRequest | null> {
+    const row = await this.prisma.agentRequest.findFirst({
+      where: {
+        grantId: grantId.value,
+        delivered: true,
+        OR: [{ commentId: threadId.value }, { comment: { parentId: threadId.value } }],
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    return row === null ? null : toDomain(row);
+  }
+}

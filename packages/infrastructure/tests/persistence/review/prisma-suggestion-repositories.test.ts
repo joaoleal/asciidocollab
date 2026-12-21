@@ -6,9 +6,13 @@ import { PrismaDocumentRepository } from '../../../src/persistence/file-tree/pri
 import { PrismaFileNodeRepository } from '../../../src/persistence/file-tree/prisma-file-node.repository';
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
 import { PrismaProposalRepository } from '../../../src/persistence/review/prisma-proposal.repository';
+import { PrismaAgentRequestRepository } from '../../../src/persistence/agent/prisma-agent-request.repository';
+import { PrismaReviewMentionRepository } from '../../../src/persistence/review/prisma-review-mention.repository';
 import { PrismaReviewCommentRepository } from '../../../src/persistence/review/prisma-review-comment.repository';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
 import { describeSuggestionRepositoriesContract } from '../../../../domain/tests/ports/review/suggestion-repositories.contract';
+import { describeMentionRepositoriesContract } from '../../../../domain/tests/ports/review/mention-repositories.contract';
+import { mentionDriver } from '../../helpers/mention-driver';
 import { suggestionDriver } from '../../helpers/suggestion-driver';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
 import { createTestDocument, createTestFileNode, createTestProject, createTestUser } from '../../helpers/test-data';
@@ -114,5 +118,44 @@ describe('Prisma suggestion stores', () => {
         await prisma.document.delete({ where: { id } });
       },
     });
+  });
+});
+
+describe('Prisma mention and agent request stores', () => {
+  describeMentionRepositoriesContract(async () => {
+    const documents = await seed();
+    return mentionDriver(
+      domain,
+      {
+        reviews: new PrismaReviewCommentRepository(prisma),
+        mentions: new PrismaReviewMentionRepository(prisma),
+        requests: new PrismaAgentRequestRepository(prisma),
+      },
+      { project: PROJECTS.first, document: documents.first, grants: GRANTS, userId: USER.value },
+    );
+  });
+});
+
+describe('agents in stored review items', () => {
+  it('keeps which agent a task is assigned to and which one wrote a reply', async () => {
+    const documents = await seed();
+    const reviews = new PrismaReviewCommentRepository(prisma);
+    const projectId = domain.ProjectId.create(PROJECTS.first);
+    const documentId = domain.DocumentId.create(documents.first);
+    const taskId = domain.ReviewCommentId.create(uuid(40));
+    const replyId = domain.ReviewCommentId.create(uuid(41));
+    const agent = domain.AgentGrantId.create(GRANTS.agent);
+    const task = new domain.ReviewComment(taskId, projectId, documentId, null, 'task', 'Fix it', USER, 'open');
+    await reviews.create(task);
+    task.assign(null, null, agent);
+    await reviews.update(task);
+    await reviews.create(
+      new domain.ReviewComment(replyId, projectId, documentId, taskId, 'comment', 'On it', USER, null, null, null, null, null, null, undefined, null, null, agent),
+    );
+
+    const stored = await reviews.findById(projectId, taskId);
+    expect([stored?.assigneeId, stored?.assigneeGrantId?.value, stored?.authorGrantId]).toEqual([null, GRANTS.agent, null]);
+    const reply = await reviews.findById(projectId, replyId);
+    expect([reply?.authorGrantId?.value, reply?.suggestion]).toEqual([GRANTS.agent, null]);
   });
 });

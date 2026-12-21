@@ -87,6 +87,9 @@ export class EditReviewItemUseCase {
     if (item.isSuggestion()) {
       return { success: false, error: new ReviewOperationInvalidError('a suggestion is replaced, not edited') };
     }
+    if (item.authorGrantId !== null) {
+      return { success: false, error: new ReviewOperationInvalidError("an agent's reply is not edited") };
+    }
 
     const body = command.body.trim();
     if (body.length === 0) {

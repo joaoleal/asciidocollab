@@ -10,6 +10,8 @@ import { ReviewCommentId } from '../../../src/value-objects/ids/review-comment-i
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { DocumentId } from '../../../src/value-objects/ids/document-id';
 import { UserId } from '../../../src/value-objects/ids/user-id';
+import { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
+import { ReviewOperationInvalidError } from '../../../src/errors/review/review-operation-invalid';
 import { PermissionDeniedError } from '../../../src/errors/common/permission-denied';
 import { ValidationError } from '../../../src/errors/common/validation-error';
 import { ReviewItemNotFoundError } from '../../../src/errors/review/review-item-not-found';
@@ -100,5 +102,24 @@ describe('EditReviewItemUseCase', () => {
     const result = await useCase.execute(AUTHOR, PROJECT, ROOT, { body: 'x'.repeat(REVIEW_BODY_MAX_LEN + 1) });
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+  });
+});
+
+describe('an agent’s reply', () => {
+  test('is not rewritten, not even by the member the agent acts for', async () => {
+    const reviews = new InMemoryReviewCommentRepository();
+    const members = new InMemoryProjectMemberRepository();
+    const project = ProjectId.create('11111111-1111-4111-8111-111111111111');
+    const member = UserId.create('55555555-5555-4555-8555-555555555555');
+    const root = ReviewCommentId.create('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    const id = ReviewCommentId.create('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    const document = DocumentId.create('22222222-2222-4222-8222-222222222222');
+    const grant = AgentGrantId.create('99999999-9999-4999-8999-999999999999');
+    await members.addMember(new ProjectMember(project, member, Role.create('editor')));
+    await reviews.create(
+      new ReviewComment(id, project, document, root, 'comment', 'On it', member, null, null, null, null, null, null, undefined, null, null, grant),
+    );
+    const result = await new EditReviewItemUseCase(reviews, members, new InMemoryAuditLogRepository()).execute(member, project, id, { body: 'Never' });
+    expect(result).toMatchObject({ success: false, error: expect.any(ReviewOperationInvalidError) });
   });
 });

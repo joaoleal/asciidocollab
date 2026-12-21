@@ -3,6 +3,7 @@ import { ReviewCommentId } from '../value-objects/ids/review-comment-id';
 import { ProjectId } from '../value-objects/ids/project-id';
 import { DocumentId } from '../value-objects/ids/document-id';
 import { UserId } from '../value-objects/ids/user-id';
+import type { AgentGrantId } from '../value-objects/ids/agent-grant-id';
 import { Timestamps } from '../value-objects/common/timestamps';
 import { ReviewAnchor } from '../value-objects/review/review-anchor';
 import { REJECT_REASON_MAX_LENGTH, SUGGESTION_TEXT_MAX_BYTES, type SuggestionDetails } from '../value-objects/review/suggestion-details';
@@ -60,6 +61,8 @@ function checkSuggestion(details: SuggestionDetails | null, anchor: ReviewAnchor
  * @invariant `body` is non-empty, except on a suggestion, whose proposal may explain it instead.
  * @invariant A reply carries no anchor, status, assignee, or due date and is a comment.
  * @invariant `status`/`assignee`/`dueDate` are non-null only on task-kind items.
+ * @invariant A task has at most one assignee: a member or an agent.
+ * @invariant Only a reply is written by an agent as `authorGrantId` says; a suggestion names its agent in its details.
  * @invariant A suggestion is a root item and is never resolved or converted: it is accepted or rejected.
  * @invariant Anchor fields exist only on root items, and only an insertion is anchored to an empty passage.
  * @invariant Comments, tasks and replies have a document. A text suggestion loses its document when the file is
@@ -72,6 +75,7 @@ export class ReviewComment {
   private _body: string;
   private _status: ReviewItemStatus | null;
   private _assigneeId: UserId | null;
+  private _assigneeGrantId: AgentGrantId | null;
   private _dueDate: Date | null;
   private _resolvedAt: Date | null;
   private _resolvedById: UserId | null;
@@ -103,6 +107,9 @@ export class ReviewComment {
     anchor: ReviewAnchor | null = null,
     timestamps: Timestamps = new Timestamps(),
     suggestion: SuggestionDetails | null = null,
+    assigneeGrantId: AgentGrantId | null = null,
+    /** The grant of the agent that wrote this reply for its author; null for a person's own words. */
+    public readonly authorGrantId: AgentGrantId | null = null,
   ) {
     if (kind === 'suggestion') {
       if (parentId === null) checkSuggestion(suggestion, anchor, documentId);
@@ -118,21 +125,23 @@ export class ReviewComment {
       if (kind !== 'comment') throw new Error('a reply must be a comment');
       if (anchor !== null) throw new Error('a reply must not carry an anchor');
       if (status !== null) throw new Error('a reply must not carry a status');
-      if (assigneeId !== null) throw new Error('a reply must not carry an assignee');
+      if (assigneeId !== null || assigneeGrantId !== null) throw new Error('a reply must not carry an assignee');
       if (dueDate !== null) throw new Error('a reply must not carry a due date');
     } else if (kind === 'comment') {
       if (status !== null) throw new Error('a comment must not carry a status');
-      if (assigneeId !== null) throw new Error('a comment must not carry an assignee');
+      if (assigneeId !== null || assigneeGrantId !== null) throw new Error('a comment must not carry an assignee');
       if (dueDate !== null) throw new Error('a comment must not carry a due date');
     } else if (kind === 'suggestion') {
       if (status !== null) throw new Error('a suggestion must not carry a status');
-      if (assigneeId !== null) throw new Error('a suggestion must not carry an assignee');
+      if (assigneeId !== null || assigneeGrantId !== null) throw new Error('a suggestion must not carry an assignee');
       if (dueDate !== null) throw new Error('a suggestion must not carry a due date');
       if (resolvedAt !== null) throw new Error('a suggestion is never resolved');
     } else {
       // root task
       if (status === null) throw new Error('a task must carry a status');
+      if (assigneeId !== null && assigneeGrantId !== null) throw new Error('a task has one assignee, a member or an agent');
     }
+    if (authorGrantId !== null && !isReply) throw new Error('an agent writes a reply, never a comment or task');
 
     if (resolvedById !== null && resolvedAt === null) {
       throw new Error('resolvedById requires resolvedAt');
@@ -142,6 +151,7 @@ export class ReviewComment {
     this._body = body;
     this._status = status;
     this._assigneeId = assigneeId;
+    this._assigneeGrantId = assigneeGrantId;
     this._dueDate = dueDate === null ? null : new Date(dueDate);
     this._resolvedAt = resolvedAt === null ? null : new Date(resolvedAt);
     this._resolvedById = resolvedById;
@@ -218,6 +228,11 @@ export class ReviewComment {
     return this._assigneeId;
   }
 
+  /** @returns The grant of the agent a task is assigned to, or null. */
+  get assigneeGrantId(): AgentGrantId | null {
+    return this._assigneeGrantId;
+  }
+
   /** @returns A defensive copy of the due date, or null. */
   get dueDate(): Date | null {
     return this._dueDate === null ? null : new Date(this._dueDate);
@@ -253,9 +268,10 @@ export class ReviewComment {
    *
    * @param body - The new, non-empty body.
    * @throws {Error} If `body` is empty.
-   * @throws {ReviewOperationInvalidError} If this item is a suggestion.
+   * @throws {ReviewOperationInvalidError} If this item is a suggestion or an agent's reply.
    */
   editBody(body: string): void {
+    if (this.authorGrantId !== null) throw new ReviewOperationInvalidError("an agent's reply is not edited");
     if (this.isSuggestion()) throw new ReviewOperationInvalidError('a suggestion is replaced, not edited');
     if (body.trim().length === 0) {
       throw new Error('review body must be non-empty');
@@ -293,6 +309,7 @@ export class ReviewComment {
     this._kind = 'comment';
     this._status = null;
     this._assigneeId = null;
+    this._assigneeGrantId = null;
     this._dueDate = null;
     this._clearResolved();
     this._touch();
@@ -303,11 +320,16 @@ export class ReviewComment {
    *
    * @param assigneeId - The assignee, or null to clear.
    * @param dueDate - The due date, or null to clear.
-   * @throws {ReviewOperationInvalidError} If this item is not a task.
+   * @param assigneeGrantId - The grant of the agent to assign it to instead of a member.
+   * @throws {ReviewOperationInvalidError} If this item is not a task, or both a member and an agent are named.
    */
-  assign(assigneeId: UserId | null, dueDate: Date | null): void {
+  assign(assigneeId: UserId | null, dueDate: Date | null, assigneeGrantId: AgentGrantId | null = null): void {
     if (!this.isTask()) throw new ReviewOperationInvalidError('only a task can be assigned');
+    if (assigneeId !== null && assigneeGrantId !== null) {
+      throw new ReviewOperationInvalidError('a task is assigned to a member or to an agent, not both');
+    }
     this._assigneeId = assigneeId;
+    this._assigneeGrantId = assigneeGrantId;
     this._dueDate = dueDate === null ? null : new Date(dueDate);
     this._touch();
   }
