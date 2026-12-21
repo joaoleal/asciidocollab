@@ -24,6 +24,7 @@ import { InMemoryActiveCloneRegistry } from '@asciidocollab/infrastructure';
 import { cloneRoutes } from '../../../src/routes/projects/clone';
 import { projectRoutes } from '../../../src/routes/projects';
 import { errorHandler } from '../../../src/plugins/error-handler';
+import { decorateApp } from '../../helpers/decorate-app';
 
 jest.mock('../../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _reply: unknown, done: () => void) => done()),
@@ -40,6 +41,8 @@ const DOCUMENT_ID = '550e8400-e29b-41d4-a716-446655440005';
 const DOCUMENT_PATH = '/chapters/intro.adoc';
 
 interface HarnessOptions {
+  /** Makes the copy's agent policy unreadable. */
+  agentsUnreadable?: boolean;
   /** The actor's role in the source project, or null when they are not a member. */
   role?: string | null;
   /** Registry the route shares across requests; a fresh one per harness by default. */
@@ -162,6 +165,14 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
   app.decorate('config', {
     project: { clone: { rateLimitMax, rateLimitWindow } },
   } as never);
+  decorateApp(app, 'agent', {
+    summarizeProjectAgents: {
+      execute: async () => {
+        if (options.agentsUnreadable) throw new Error('the policy store is unreachable');
+        return { policyMode: 'SUGGEST_ONLY' as const, activeNow: 0 };
+      },
+    },
+  });
   app.decorate('services', { activeCloneRegistry: registry } as never);
   app.decorate('repos', {
     project: {
@@ -491,6 +502,18 @@ describe('the created copy as the dashboard receives it', () => {
     await app.close();
   });
 
+  it('answers without the agent policy when only that cannot be read, keeping the counts', async () => {
+    const { app } = await buildHarness({ agentsUnreadable: true });
+
+    const created = await clone(app, { name: 'Handbook 2027' });
+
+    expect(created.statusCode).toBe(201);
+    expect(created.json().data).not.toHaveProperty('agents');
+    expect(created.json().data.fileCount).toBe(1);
+
+    await app.close();
+  });
+
   it('describes the copy as an active project the caller alone owns', async () => {
     const { app } = await buildHarness({ role: 'viewer' });
 
@@ -515,6 +538,7 @@ describe('the created copy as the dashboard receives it', () => {
       // The source's one file, counted from the copy's own tree.
       fileCount: 1,
       role: 'owner',
+      agents: { policyMode: 'SUGGEST_ONLY', activeNow: 0 },
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
@@ -555,6 +579,7 @@ describe('the created copy as the dashboard receives it', () => {
       memberCount: 1,
       fileCount: 1,
       role: 'owner',
+      agents: { policyMode: 'SUGGEST_ONLY', activeNow: 0 },
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
@@ -595,6 +620,7 @@ describe('the created copy as the dashboard receives it', () => {
       // commits a clone, so a copy that got this far has exactly one member and the caller owns it.
       memberCount: 1,
       role: 'owner',
+      agents: { policyMode: 'SUGGEST_ONLY', activeNow: 0 },
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
