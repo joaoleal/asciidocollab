@@ -82,10 +82,13 @@ export function setHeadingLevel(state: EditorState, level: number): TransactionS
       ...(same ? [] : [{ from: line.from, insert: `${marker} ` }]),
       { from: underline.from, to: underline.to },
     ]);
+    // A cursor on the underline goes to the end of the title, where the next choice still finds the heading.
+    const placed = (position: number): number =>
+      changes.mapPos(position > line.to && position <= underline.to ? line.to : position, 1);
     const { anchor, head } = state.selection.main;
     return {
       changes,
-      selection: { anchor: changes.mapPos(anchor, 1), head: changes.mapPos(head, 1) },
+      selection: { anchor: placed(anchor), head: placed(head) },
       userEvent: same ? 'delete' : 'input',
     };
   }

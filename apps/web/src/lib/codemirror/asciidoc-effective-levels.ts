@@ -51,14 +51,14 @@ export interface HeadingLevelInfo {
 }
 
 /**
- * The title text of a heading line, without its `=` or `#` marker.
+ * The title text of a heading line, without its `=` or `#` marker or the one repeated after it.
  *
  * @param line - The heading's first line.
  * @param info - The heading, as {@link computeHeadingLevels} reports it.
  * @returns The text; the whole line for a two-line title.
  */
 export function headingTitle(line: string, info: Pick<HeadingLevelInfo, 'underlined'>): string {
-  return info.underlined ? line : line.replace(/^(?:={1,6}|#{1,6})\s+/, '');
+  return (info.underlined ? undefined : sectionTitleAt(line, undefined)?.text) ?? line;
 }
 
 /** A parsed `:leveloffset:` operation. */

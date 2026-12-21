@@ -64,7 +64,14 @@ const MARKED_TITLE_RE = /^(={1,6}|#{1,6})\s+(\S.*)$/;
  */
 export function sectionTitleAt(line: string, nextLine: string | undefined): SectionTitle | null {
   const marked = MARKED_TITLE_RE.exec(line);
-  if (marked !== null) return { level: marked[1].length - 1, text: marked[2], underlined: false };
+  if (marked !== null) {
+    const [, marker, written] = marked;
+    // The marker may be repeated after the title (`== Title ==`).
+    const text = written.trimEnd();
+    const inner = text.endsWith(marker) ? text.slice(0, -marker.length) : '';
+    const closed = /[ \t]$/.test(inner) && inner.trim() !== '';
+    return { level: marker.length - 1, text: closed ? inner.trimEnd() : text, underlined: false };
+  }
   const level = nextLine === undefined ? null : setextTitleLevel(line, nextLine);
   return level === null ? null : { level, text: line.trimEnd(), underlined: true };
 }

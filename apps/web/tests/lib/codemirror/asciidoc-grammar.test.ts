@@ -2849,3 +2849,23 @@ test('a quote fence right over a listing is no two-line title', () => {
   expect(hasNode(tree, '⚠')).toBe(false);
   expect(collectNodes(tree, 'Paragraph')).toHaveLength(2);
 });
+
+describe('a table and what stands above it', () => {
+  test('has no implicit header under a blank line', () => {
+    expect(hasNode(parseDocument('[cols="1,m"]\n|===\n\n|Name |code\n\n|a |b\n|===\n'), 'HeaderTableCell')).toBe(false);
+  });
+
+  test('takes no columns from an attribute line that is an item\'s text', () => {
+    const table = '[cols="1,m"]\n|===\n|a |b\n|===\n';
+    expect(hasNode(parseDocument(`- one\n${table}`), 'MonospaceTableCell')).toBe(false);
+    expect(hasNode(parseDocument(`x:: one\n${table}`), 'MonospaceTableCell')).toBe(true);
+    expect(hasNode(parseDocument(`- one\n\n${table}`), 'MonospaceTableCell')).toBe(true);
+    expect(hasNode(parseDocument(`- one\n+\n${table}`), 'MonospaceTableCell')).toBe(true);
+  });
+});
+
+test.each(['- one\n[.role]\n    two\n- three\n', '- one\n// note\n[.role]\n    two\n- three\n'])('an indented line under an item\'s attribute line is its text in %j', (source) => {
+  const tree = parseDocument(source);
+  expect(hasNode(tree, 'VerbatimParagraph')).toBe(false);
+  expect(collectNodes(tree, 'UnorderedListItem')).toHaveLength(2);
+});

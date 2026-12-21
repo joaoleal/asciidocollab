@@ -520,7 +520,7 @@ function countCells(line: string, separator: string): number {
 /**
  * Open a table at its `|===` line: its columns come from the pending `cols` attribute, else from the
  * cells on its first line, and its header row from `%header`/`%noheader`, else from Asciidoctor's
- * implicit rule: a first line followed by a blank line and then a new cell. A `!===` table nested in a
+ * implicit rule: a line right under the fence, followed by a blank line and then a new cell. A `!===` table nested in a
  * cell (`nested`) separates its cells with `!`.
  */
 function openTableFrame(input: InputStream, fence: string, attributes: PendingAttributes | null, nested: boolean): TableFrame {
@@ -529,12 +529,14 @@ function openTableFrame(input: InputStream, fence: string, attributes: PendingAt
   let { end } = readLine(input);
   let first: string | null = null;
   let afterFirst: string | null = null;
+  let blankBeforeFirst = false;
   let blankAfterFirst = false;
   for (let lines = 0; lines < 200 && input.peek(end) !== -1; lines++) {
     const line = readLine(input, end + 1);
     end = line.end;
     if (first === null) {
-      if (line.text.trim() !== '') first = line.text;
+      if (line.text.trim() === '') blankBeforeFirst = true;
+      else first = line.text;
       continue;
     }
     if (line.text.trim() === '') { blankAfterFirst ||= afterFirst === null; continue; }
@@ -545,7 +547,7 @@ function openTableFrame(input: InputStream, fence: string, attributes: PendingAt
   const declared = cols === null ? [] : columnStyles(cols);
   const columns = declared.length > 0 ? declared.length : Math.min(MAX_COLUMNS, Math.max(1, first === null ? 1 : countCells(first, separator)));
   const styles = declared.length > 0 ? declared : Array.from({ length: columns }, () => 'd');
-  const implicit = first !== null && blankAfterFirst && afterFirst !== null && startsCell(afterFirst, separator) &&
+  const implicit = first !== null && !blankBeforeFirst && blankAfterFirst && afterFirst !== null && startsCell(afterFirst, separator) &&
     afterFirst.trim() !== fence;
   return {
     fence, separator, styles,
@@ -796,7 +798,10 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
           [...state.outerLists, enteredList(state.list)]);
       }
       if (term === tableDelim) {
-        const table = openTableFrame(input, readTableFence(input), state.pending,
+        // An attribute line right under a bulleted or numbered item's text is read as that text.
+        const { list } = state;
+        const attributes = list.state === LIST_METADATA && !isTermSeparator(list.markers.at(-1) ?? '::') ? null : state.pending;
+        const table = openTableFrame(input, readTableFence(input), attributes,
           frames.some((frame) => typeof frame !== 'string'));
         return contextOf(BODY, [...frames, table], null, null, NO_LIST, [...state.outerLists, enteredList(state.list)]);
       }

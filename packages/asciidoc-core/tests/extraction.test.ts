@@ -1504,3 +1504,7 @@ test.each([
 ])('the sections around fences and terms of %j', (content, expected) => {
   expect(sections(content)).toEqual(expected);
 });
+
+test('a plus in an item pairs with none in the block attached to it', () => {
+  expect(targets('* Use C++ and {wa} or <<wb>>\n+\nThen C++ again.\n')).toEqual(['wb', 'wa']);
+});

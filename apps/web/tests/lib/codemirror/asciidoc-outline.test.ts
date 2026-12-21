@@ -400,3 +400,7 @@ test('the outline lists Markdown and two-line titles', () => {
     [1, 'Md', 1], [1, 'Two words', 3],
   ]);
 });
+
+test('the outline leaves out a marker repeated after the title', () => {
+  expect(getOutline('## Setup ##\n\n== In C# ==\n\n## C#\n').map(({ title }) => title)).toEqual(['Setup', 'In C#', 'C#']);
+});

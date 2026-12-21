@@ -209,7 +209,7 @@ export function literalInlineRanges(content: string, excluded: readonly TextSpan
 /**
  * Zero-width boundaries between blocks that no blank line separates, following Asciidoctor: around a
  * delimiter line anywhere, and a block attribute line anywhere but in a list; around a heading or block
- * title, and before a list item, where a block may start; before each further item of a list; before each table cell. Lines inside
+ * title, and before a list item, where a block may start; around the `+` that joins a block to an item; before each further item of a list; before each table cell. Lines inside
  * `excluded` (a listing showing `|===`, say) are code, not structure, and are passed over.
  */
 function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSpan[] {
@@ -242,6 +242,9 @@ function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSp
       around();
       blockStart = true;
       inList = false;
+    } else if (inList && line.trimEnd() === '+') {
+      around(); // joins the next block to the item
+      blockStart = true;
     } else if (isListItemLine(line) && (blockStart || inList)) {
       boundaries.push({ from: lineStart, to: lineStart });
       blockStart = false;

@@ -1553,8 +1553,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       return;
     }
     // An indented line that starts a block is a literal paragraph (an indented line inside a paragraph
-    // or a list item's text was absorbed above); under a style it is a paragraph of that style.
-    if ((firstChar === SPACE || firstChar === TAB) && pendingStyle(stack.context) === null && stack.canShift(verbatimParagraphToken)) {
+    // or a list item's text was absorbed above); under a style it is a paragraph of that style. One under an
+    // attribute line with no blank line between it and an item's text is that text too.
+    const isItemText = listState(stack.context) === LIST_METADATA && standsInList(stack.context);
+    if (!isItemText && (firstChar === SPACE || firstChar === TAB) && pendingStyle(stack.context) === null && stack.canShift(verbatimParagraphToken)) {
       input.acceptTokenTo(verbatimParagraphToken, lineStart + paragraphLength(input, lineStart - input.pos, cellStopsAt(stack),
         (line) => endsLiteral(input, stack, line)));
     }

@@ -128,3 +128,10 @@ describe('setHeadingLevel on a Markdown-style heading', () => {
     expect(choose('= Doc\n\n## Se‸tup', level)).toBe(`= Doc\n\n${title}`);
   });
 });
+
+it('keeps the cursor on the heading when its underline goes', () => {
+  const state = asciidocState('Setup it\n---‸-----\nBody.');
+  const next = state.update(setHeadingLevel(state, 3)).state;
+  expect(next.doc.toString()).toBe('=== Setup it\nBody.');
+  expect(next.selection.main.head).toBe('=== Setup it'.length);
+});
