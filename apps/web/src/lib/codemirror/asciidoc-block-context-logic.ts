@@ -1,3 +1,4 @@
+import { MAX_COLUMNS, columnEntries } from './table-columns';
 import { ContextTracker, type InputStream } from '@lezer/lr';
 import { isLineStart, listMarkerKey } from './asciidoc-block-token-helpers';
 
@@ -429,27 +430,15 @@ export function cellStyle(table: TableFrame, spec: CellSpec): string {
 
 const STYLE_LETTERS = new Set(['a', 'd', 'e', 'h', 'l', 'm', 's', 'v']);
 
-/** More columns than any table has; a number an author mistypes must not size the parser's work. */
-const MAX_COLUMNS = 200;
-
 /** The most copies of a cell (`3*|`) that are placed one by one. */
 const MAX_COPIES = 500;
 
 /** The column styles a `cols` value declares (`1,l`, `3*`, `2*>m,1`, `3`). */
 function columnStyles(cols: string): string[] {
-  const trimmed = cols.trim();
-  if (/^\d+$/.test(trimmed)) return Array.from({ length: Math.min(MAX_COLUMNS, Number.parseInt(trimmed, 10)) }, () => 'd');
-  const styles: string[] = [];
-  for (const entry of trimmed.split(/[,;]/)) {
-    const spec = entry.trim();
-    if (spec.length === 0) continue;
-    const multiplier = /^(\d+)\*/.exec(spec);
-    const copies = multiplier === null ? 1 : Number.parseInt(multiplier[1], 10);
-    const last = spec.at(-1) ?? '';
-    const style = STYLE_LETTERS.has(last) ? last : 'd';
-    for (let copy = 0; copy < copies && styles.length < MAX_COLUMNS; copy++) styles.push(style);
-  }
-  return styles;
+  return columnEntries(cols).map((entry) => {
+    const last = entry.at(-1) ?? '';
+    return STYLE_LETTERS.has(last) ? last : 'd';
+  });
 }
 
 /** The named attributes of an attribute line (`cols="1,l"`), read in order, so a name inside a quoted value is none. */
@@ -595,6 +584,11 @@ function listBelowMetadata(list: ListChain, style: string | null): ListChain {
   if (markers.length === 0) return NO_LIST;
   const isBlock = markers.length < list.markers.length || (style !== null && BLOCK_STYLES.has(style));
   return { state: isBlock ? LIST_ATTACHED : LIST_OPEN, markers };
+}
+
+/** Whether the attribute lines above stand right under a bulleted or numbered item, which takes them in as text. */
+function isItemMetadata(list: ListChain): boolean {
+  return list.state === LIST_METADATA && !isTermSeparator(list.markers.at(-1) ?? '::');
 }
 
 /** What a block opening at the current level keeps of its lists: they stay open only when a `+` attaches it. */
@@ -761,10 +755,12 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     if (input === null) return term === blockAttrToken || term === stemAttrToken || keepsPending.has(term) ? state.pending : null;
     if (term === blockAttrToken || term === blockColsToken) return readBlockAttributes(readLine(input).text, state.pending);
     if (term === stemAttrToken) return { style: 'stem', cols: null, header: null, separator: null, format: null };
-    if (keepsPending.has(term)) return state.pending;
+    if (keepsPending.has(term) && !(term === blankLineToken && isItemMetadata(state.list))) return state.pending;
     // A token inside a line (a block title's inline markup) leaves them; a line starting anything
     // else, or an empty line's newline, is the block they describe or a blank line between.
     const atLineStart = input.pos === 0 || input.peek(-1) === 10;
+    // A blank line ends the item that took the lines in as its text, and they describe nothing after it.
+    if (atLineStart && input.peek(0) === 10 && isItemMetadata(state.list)) return null;
     if (!atLineStart || input.peek(0) === 10) return state.pending;
     return null;
   }
@@ -800,7 +796,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
       if (term === tableDelim) {
         // An attribute line right under a bulleted or numbered item's text is read as that text.
         const { list } = state;
-        const attributes = list.state === LIST_METADATA && !isTermSeparator(list.markers.at(-1) ?? '::') ? null : state.pending;
+        const attributes = isItemMetadata(list) ? null : state.pending;
         const table = openTableFrame(input, readTableFence(input), attributes,
           frames.some((frame) => typeof frame !== 'string'));
         return contextOf(BODY, [...frames, table], null, null, NO_LIST, [...state.outerLists, enteredList(state.list)]);

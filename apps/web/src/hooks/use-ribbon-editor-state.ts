@@ -3,7 +3,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { EditorView } from '@codemirror/view';
 import { StateEffect, type EditorState } from '@codemirror/state';
 import { syntaxTree, syntaxTreeAvailable } from '@codemirror/language';
-import { tableContextField, type TableContext } from '@/lib/codemirror/asciidoc-table-context';
+import { tableContextField, tableSource, type TableContext } from '@/lib/codemirror/asciidoc-table-context';
 import { headingLevelAt } from '@/lib/codemirror/asciidoc-heading-toggle';
 import { activeInlineFormats, type InlineFormat } from '@/lib/codemirror/asciidoc-inline-format';
 
@@ -32,7 +32,7 @@ const EMPTY: RibbonEditorState = { tableContext: null, tableText: null, headingL
  */
 export function ribbonEditorState(state: EditorState): RibbonEditorState {
   const tableContext = state.field(tableContextField, false) ?? null;
-  const tableText = tableContext === null ? null : state.sliceDoc(tableContext.tableFrom, tableContext.tableTo);
+  const tableText = tableContext === null ? null : tableSource(state, tableContext);
   if (!syntaxTreeAvailable(state, state.doc.lineAt(state.selection.main.head).to)) return { ...EMPTY, tableContext, tableText };
   return {
     tableContext,
@@ -52,7 +52,10 @@ function sameTable(a: TableContext | null, b: TableContext | null): boolean {
     a.rowCount === b.rowCount &&
     a.columnCount === b.columnCount &&
     a.hasColSpec === b.hasColSpec &&
-    a.isInHeader === b.isInHeader
+    a.colsLine?.from === b.colsLine?.from &&
+    a.colsLine?.to === b.colsLine?.to &&
+    a.isInHeader === b.isInHeader &&
+    a.hasHeader === b.hasHeader
   );
 }
 

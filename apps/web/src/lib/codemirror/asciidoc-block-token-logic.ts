@@ -732,6 +732,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
    * both before it reads any inline markup, so this runs before the inline branches too.
    */
   function acceptStyledBodyOrTitle(input: InputStream, stack: Stack): boolean {
+    if (isBlankLine(input, 0)) return false; // a line of spaces under a style is no body yet
     const style = pendingStyle(stack.context) ?? '';
     // A section stands in no block and in no list, which goes on past blank lines when a marker follows.
     const list = listState(stack.context);

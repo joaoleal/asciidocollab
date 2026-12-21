@@ -2869,3 +2869,20 @@ test.each(['- one\n[.role]\n    two\n- three\n', '- one\n// note\n[.role]\n    t
   expect(hasNode(tree, 'VerbatimParagraph')).toBe(false);
   expect(collectNodes(tree, 'UnorderedListItem')).toHaveLength(2);
 });
+
+describe('columns and styles that a line above declares', () => {
+  test.each([
+    ['[%header,cols=",,"]\n|===\n|A\n|B\n|C\n|d\n|e\n|f\n|===\n', 'HeaderTableCell', 3],
+    ['[cols=",l"]\n|===\n|a\n|b\n|===\n', 'LiteralTableCell', 1],
+    ['[cols="3*;m"]\n|===\n|a\n|b\n|c\n|d\n|===\n', 'MonospaceTableCell', 1],
+  ])('%j', (source, node, count) => {
+    expect(collectNodes(parseDocument(source), node)).toHaveLength(count);
+  });
+
+  test('a style right under an item describes nothing past the blank line', () => {
+    expect(hasNode(parseDocument('* one\n[source]\n\nprose\n'), 'VerbatimParagraph')).toBe(false);
+    expect(hasNode(parseDocument('* one\n[source]\n  \nprose\n'), 'VerbatimParagraph')).toBe(false);
+    expect(hasNode(parseDocument('x:: one\n[source]\n\nprose\n'), 'VerbatimParagraph')).toBe(true);
+    expect(hasNode(parseDocument('* one\n\n[source]\n\nprose\n'), 'VerbatimParagraph')).toBe(true);
+  });
+});

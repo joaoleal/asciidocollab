@@ -1,5 +1,7 @@
-import { StateField } from '@codemirror/state';
+import { StateField, type EditorState } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
+import type { SyntaxNode } from '@lezer/common';
+import { COLS_ATTRIBUTE_RE } from './table-columns';
 import { CELL_SEPARATOR_RE } from './asciidoc-table-operations';
 
 /** Table position and shape context derived from the syntax tree at the cursor. */
@@ -16,6 +18,8 @@ export interface TableContext {
   rowCount: number;
   /** Total number of columns in the table. */
   columnCount: number;
+  /** The `[cols=…]` line that describes the table, without its newline; `null` when none does. */
+  colsLine: { from: number; to: number } | null;
   /** Whether the table has a leading `[cols=...]` attribute line. */
   hasColSpec: boolean;
   /** True when the cursor is inside a header row (before the blank-line separator). */
@@ -49,7 +53,7 @@ export function parseTableContext(
   text: string,
   cursorOffset: number,
   header?: boolean,
-): Omit<TableContext, 'tableFrom' | 'tableTo'> | null {
+): Omit<TableContext, 'tableFrom' | 'tableTo' | 'colsLine'> | null {
   const lines = text.split('\n');
   let hasColSpec = false;
   let startLineIndex = 0;
@@ -163,6 +167,30 @@ export function parseTableContext(
   return { cursorRowIndex, cursorColumnIndex, rowCount, columnCount, hasColSpec, isInHeader, hasHeader: effectiveHeaderLineIndices.length > 0 };
 }
 
+/** The lines that may stand between a table's `[cols=…]` line and its fence. */
+const TABLE_METADATA_NODES = new Set(['TableCols', 'BlockAttributeLine', 'BlockAnchor', 'BlockTitle', 'CommentLine']);
+
+/** The `[cols=…]` line among the metadata right above `table`, if there is one. */
+function colsLineAbove(state: EditorState, table: SyntaxNode): { from: number; to: number } | null {
+  for (let node = table.prevSibling; node !== null && TABLE_METADATA_NODES.has(node.name); node = node.prevSibling) {
+    const line = state.doc.lineAt(node.from);
+    if (COLS_ATTRIBUTE_RE.test(line.text) && line.text.startsWith('[')) return { from: line.from, to: line.to };
+  }
+  return null;
+}
+
+/**
+ * The table's text as the table operations read it: its `[cols=…]` line, when it has one, then the block.
+ *
+ * @param state - Editor state asked.
+ * @param context - Where the table stands.
+ * @returns The text.
+ */
+export function tableSource(state: EditorState, context: Pick<TableContext, 'tableFrom' | 'tableTo' | 'colsLine'>): string {
+  const cols = context.colsLine === null ? '' : `${state.sliceDoc(context.colsLine.from, context.colsLine.to)}\n`;
+  return cols + state.sliceDoc(context.tableFrom, context.tableTo);
+}
+
 export const tableContextField = StateField.define<TableContext | null>({
   create() {
     return null;
@@ -193,7 +221,7 @@ export const tableContextField = StateField.define<TableContext | null>({
       const context = parseTableContext(tableText, cursorOffset, header);
 
       if (context) {
-        found = { tableFrom: node.from, tableTo: node.to, ...context };
+        found = { tableFrom: node.from, tableTo: node.to, colsLine: colsLineAbove(tr.state, node.node), ...context };
       }
       return false; // don't descend into tableBody/tableRow children
     });

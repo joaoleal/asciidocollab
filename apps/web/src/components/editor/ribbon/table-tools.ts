@@ -3,7 +3,7 @@ import {
   AlignJustify, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine,
   FoldHorizontal, FoldVertical,
 } from 'lucide-react';
-import { tableContextField, type TableContext } from '@/lib/codemirror/asciidoc-table-context';
+import { tableContextField, tableSource, type TableContext } from '@/lib/codemirror/asciidoc-table-context';
 import {
   addColumn, addRow, checkSpanConflict, formatTable, moveColumn, removeColumn, removeRow, rowsRunOverLines, ROWS_OVER_LINES_REASON, type TableOpResult,
 } from '@/lib/codemirror/asciidoc-table-operations';
@@ -48,13 +48,20 @@ function runLive(view: EditorView, context: TableContext, id: string): void {
   const tracked = view.state.field(tableContextField, false);
   const live = tracked === undefined ? context : tracked;
   if (live === null) return;
-  const text = view.state.sliceDoc(live.tableFrom, live.tableTo);
+  const text = tableSource(view.state, live);
   const action = tableActions(live, text).find((candidate) => candidate.id === id);
   if (action === undefined || action.reason !== null) return;
   const result = action.op(text);
   const rewritten = typeof result === 'string' ? result : (result.ok ? result.value : null);
   if (rewritten === null) return;
-  view.dispatch({ changes: { from: live.tableFrom, to: live.tableTo, insert: rewritten } });
+  const table = { from: live.tableFrom, to: live.tableTo };
+  if (live.colsLine === null) {
+    view.dispatch({ changes: { ...table, insert: rewritten } });
+    return;
+  }
+  // Lines may stand between the `[cols=…]` line and the table, so each is written where it was.
+  const end = rewritten.indexOf('\n');
+  view.dispatch({ changes: [{ ...live.colsLine, insert: rewritten.slice(0, end) }, { ...table, insert: rewritten.slice(end + 1) }] });
 }
 
 /** The Table tab's actions with what each does to a table text, computed for `context`. */

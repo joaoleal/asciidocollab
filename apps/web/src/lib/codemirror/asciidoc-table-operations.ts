@@ -1,3 +1,5 @@
+import { COLS_ATTRIBUTE_RE, columnEntries, columnsValue } from './table-columns';
+
 /** Discriminated union result for table mutations that may be blocked by spans or constraints. */
 export type TableOpResult<T> =
   | { /** Indicates the operation succeeded. */
@@ -82,9 +84,8 @@ function writeCells(lead: string, cells: SpecifiedCell[]): string {
 }
 
 function parseColSpecEntries(line: string): string[] | null {
-  const match = line.match(/cols="([^"]*)"/);
-  if (!match) return null;
-  return match[1].split(',').map((s) => s.trim());
+  const found = COLS_ATTRIBUTE_RE.exec(line);
+  return found === null ? null : columnEntries(found[1] ?? found[2] ?? found[3]);
 }
 
 function colCount(table: ParsedTable): number {
@@ -188,11 +189,11 @@ export function serializeTable(table: ParsedTable): string {
   const parts: string[] = [];
 
   if (table.colSpecLine !== null) {
-    if (table.colSpecEntries === null) {
-      parts.push(table.colSpecLine);
-    } else {
-      parts.push(`[cols="${table.colSpecEntries.join(',')}"]`);
-    }
+    // The line keeps its other attributes, and its own spelling of `cols` while the columns stay the same.
+    const value = table.colSpecEntries === null ? null : columnsValue(table.colSpecEntries);
+    const written = parseColSpecEntries(table.colSpecLine);
+    const same = value === null || (written !== null && columnsValue(written) === value);
+    parts.push(same ? table.colSpecLine : table.colSpecLine.replace(COLS_ATTRIBUTE_RE, () => `cols="${value}"`));
   }
 
   parts.push(table.openDelim);
