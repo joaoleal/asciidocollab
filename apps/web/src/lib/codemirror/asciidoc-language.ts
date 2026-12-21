@@ -1,10 +1,10 @@
 import { defineLanguageFacet, languageDataProp, LRLanguage, LanguageSupport } from '@codemirror/language';
-import { parseMixed, type Parser } from '@lezer/common';
+import { parseMixed, type Parser, type SyntaxNodeRef } from '@lezer/common';
 import { styleTags } from '@lezer/highlight';
 import type { LRParser } from '@lezer/lr';
 import { parser } from './asciidoc-parser.js';
 import { createNestedContext } from './asciidoc-block-context-logic';
-import { asciidocHighlightTags, SPAN_TAGS } from './asciidoc-highlight-tags';
+import { asciidocHighlightTags, SPAN_TAGS, TITLE_TAGS } from './asciidoc-highlight-tags';
 import { nestInlineMarkup } from './asciidoc-inline-nesting';
 import { nestSourceBody } from './asciidoc-source-highlight';
 
@@ -20,7 +20,7 @@ const italicContext = createNestedContext('_'.codePointAt(0) ?? -1);
 const nestedParsers = new Map<string, Parser>();
 
 /**
- * The AsciiDoc parser for the text inside `spans`, `innermost` the one right around it. The highlighter starts a nested tree unstyled, so the
+ * The AsciiDoc parser for the text inside `spans` (and the title they stand in, if any), `innermost` the one right around it. The highlighter starts a nested tree unstyled, so the
  * parser styles its whole text as the spans around it do.
  */
 function nestedParser(spans: ReadonlySet<string>, innermost: string): Parser {
@@ -29,7 +29,7 @@ function nestedParser(spans: ReadonlySet<string>, innermost: string): Parser {
   const key = `${[...spans].toSorted().join(' ')} ${inItalic}`;
   const known = nestedParsers.get(key);
   if (known !== undefined) return known;
-  const tags = [...spans].flatMap((span) => SPAN_TAGS[span] ?? []);
+  const tags = [...spans].flatMap((span) => SPAN_TAGS[span] ?? TITLE_TAGS[span] ?? []);
   const built = withNestedParsers(spans).configure({
     top: 'InlineText',
     contextTracker: inItalic ? italicContext : plainContext,
@@ -37,6 +37,14 @@ function nestedParser(spans: ReadonlySet<string>, innermost: string): Parser {
   });
   nestedParsers.set(key, built);
   return built;
+}
+
+/** The name of the title or term `node` stands in, as a list of one, or an empty list. */
+function titleAround(node: SyntaxNodeRef): string[] {
+  for (let around = node.node.parent; around !== null; around = around.parent) {
+    if (TITLE_TAGS[around.name] !== undefined) return [around.name];
+  }
+  return [];
 }
 
 /**
@@ -48,7 +56,7 @@ function withNestedParsers(spans: ReadonlySet<string>): LRParser {
   return parser.configure({
     props: [asciidocHighlightTags],
     wrap: parseMixed((node, input) => nestSourceBody(node, input) ??
-      nestInlineMarkup(node, input, (span) => nestedParser(new Set([...spans, span]), span))),
+      nestInlineMarkup(node, input, (span) => nestedParser(new Set([...spans, ...titleAround(node), span]), span))),
   });
 }
 

@@ -34,6 +34,18 @@ export const SPAN_TAGS: Readonly<Record<string, Tag>> = {
   XrefLabel:   ad.xrefLabel,
 };
 
+/** The tag of each node whose style carries on into the spans in it, by its name: titles and description-list terms. */
+export const TITLE_TAGS: Readonly<Record<string, Tag>> = {
+  DocumentTitle: t.heading1,
+  Heading1:      t.heading2,
+  Heading2:      t.heading3,
+  Heading3:      t.heading4,
+  Heading4:      t.heading5,
+  Heading5:      t.heading6,
+  BlockTitle:    ad.blockTitle,
+  DescTerm:      ad.descTerm,
+};
+
 /**
  * Maps AsciiDoc Lezer node types to highlight tags.
  *
@@ -48,13 +60,12 @@ export const SPAN_TAGS: Readonly<Record<string, Tag>> = {
  * and the highlight-consistency tests.
  */
 export const asciidocHighlightTags = styleTags({
-  // ── Headings ────────────────────────────────────────────────────────────────
-  DocumentTitle:      t.heading1,
-  Heading1:           t.heading2,
-  Heading2:           t.heading3,
-  Heading3:           t.heading4,
-  Heading4:           t.heading5,
-  Heading5:           t.heading6,
+  // ── Titles and terms ────────────────────────────────────────────────────────
+  // `/...` carries the title's style on into the spans in it, whose own style is added to it.
+  ...Object.fromEntries(Object.entries(TITLE_TAGS).map(([name, tag]) => [`${name}/...`, tag])),
+
+  // The underline of a two-line title
+  SetextUnderline:     ad.markup,
 
   // ── Inline emphasis ──────────────────────────────────────────────────────
   ...SPAN_TAGS,
@@ -137,7 +148,8 @@ export const asciidocHighlightTags = styleTags({
   // Named marker wrappers carry the chip/muted color independently.
   UnorderedMark:      ad.markup,
   OrderedMark:        ad.markup,
-  CalloutListMark:    ad.markup,
+  // The numbers of a callout list match the callouts they explain
+  CalloutListMark:    ad.callout,
   ListContinuation:   ad.markup,
   AttachedContinuation: ad.markup,
   CheckDoneMark:      ad.checkDone,
@@ -152,7 +164,6 @@ export const asciidocHighlightTags = styleTags({
   // carries the term colour, so the DEFINITION text and any wrapped continuation line read as
   // ordinary foreground body — the same colour, first line and continuation alike.
   DescriptionList:    t.content,
-  DescTerm:           ad.descTerm,
   DescriptionContinuation: t.content,
 
   // ── Inline references & special constructs ────────────────────────────────
@@ -174,7 +185,6 @@ export const asciidocHighlightTags = styleTags({
   CommentBlock:       t.blockComment,
   CommentParagraph:   t.blockComment,
   BlockMacro:         t.macroName,
-  BlockTitle:         ad.blockTitle,
   BlockAttributeLine: t.meta,
   // A diagram block declaration line (`[mermaid]` etc.) — its own tag so it reads distinctly from a
   // generic `[source,ruby]` block-attribute line (which stays `t.meta`).

@@ -23,6 +23,14 @@ function classesAt(source: string, needle: string): string[] {
   return found.split(' ');
 }
 
+/** The value `property` ends up with on the first char of `needle`: the last matching rule of the style sheet wins. */
+function drawnAt(source: string, needle: string, property: string): string | undefined {
+  const classes = classesAt(source, needle);
+  const rules = (asciidocHighlightStyle.module?.getRules() ?? '').split('\n').filter((rule) => classes.some((name) => rule.includes(`.${name} `)));
+  return rules.flatMap((rule) => [...rule.matchAll(/([a-z-]+): ([^;]+);/g)])
+    .findLast(([, name]) => name === property)?.[2];
+}
+
 /** What the spell and grammar checkers read in `source`. */
 function prose(source: string): string[] {
   return extractProseSegments(asciidocLanguage.parser.parse(source), source).map(({ text }) => text);
@@ -147,4 +155,48 @@ describe('a link whose target is wrapped in a passthrough', () => {
   test('is none under another macro', () => {
     expect(nodesAt('See foo:++a b++[z] now.\n', 'foo:')).not.toContain('InlineMacro');
   });
+});
+
+describe('markup in a title', () => {
+  test.each([
+    ['= Go *bold* on\n', 'Go', '*bold*'],
+    ['== Go *bold* on\n', 'Go', 'bold'],
+    ['== Go _all_ on\n', 'Go', '_all_'],
+    ['== Go _all *bold*_ on\n', 'Go', '*bold*'],
+    ['Go _all_ on\n-----------\n', 'Go', 'all'],
+    ['== Go _all_ on\n', '== ', 'all'],
+  ])('%j keeps the colour and weight of the title in its spans', (source, title, span) => {
+    expect(drawnAt(source, title, 'color')).toContain('--syntax-h');
+    expect(drawnAt(source, span, 'color')).toBe(drawnAt(source, title, 'color'));
+    expect(drawnAt(source, span, 'font-weight')).toBe('700');
+  });
+
+  test('an italic span in a title is italic', () => {
+    expect(drawnAt('== Go _all_ on\n', 'all', 'font-style')).toBe('italic');
+  });
+
+  test('a code span and a link in a title keep their own colour', () => {
+    expect(drawnAt('== Go `run` on\n', 'run', 'color')).toContain('--syntax-code-fg');
+    expect(drawnAt('== Go <<a,there>> on\n', 'there', 'color')).toContain('--syntax-link');
+  });
+
+  test('the underline of a two-line title recedes like other markup', () => {
+    expect(drawnAt('Go there\n--------\n', '-----', 'color')).toContain('--markup');
+  });
+
+  test('a bold span in a block title stays italic, and is bold', () => {
+    expect(drawnAt('.Go *bold* on\ntext\n', 'bold', 'font-style')).toBe('italic');
+    expect(drawnAt('.Go *bold* on\ntext\n', 'bold', 'font-weight')).toBe('700');
+  });
+
+  test('an italic span in a description-list term is bold, as the term is', () => {
+    expect(drawnAt('Go _all_:: text\n', 'all', 'font-weight')).toBe('700');
+    expect(drawnAt('Go _all_:: text\n', 'all', 'font-style')).toBe('italic');
+  });
+});
+
+test('every number of a callout list has the colour of the callouts in the code', () => {
+  const source = '----\nrun <1>\n----\n<1> Runs\n<2> Ends\n';
+  expect(drawnAt(source, '<1> Runs', 'color')).toContain('--syntax-callout');
+  expect(drawnAt(source, '<2>', 'color')).toContain('--syntax-callout');
 });

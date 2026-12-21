@@ -249,6 +249,15 @@ export const asciidocEditorTheme = EditorView.theme({
 
 /** Token colours — AsciiDoc markup + fenced source blocks. */
 export const asciidocHighlightStyle = HighlightStyle.define([
+  // A later rule wins over an earlier one on the same text. A span in a title has both styles, so the
+  // order here is: block title, then bold and italic, then headings, which keep their colour.
+  // Block title text reads as a foreground caption (italic); its leading `.` recedes via the
+  // cm-ad-block-title-marker decoration so the words lead, not the marker.
+  { tag: ad.blockTitle, color: c("--foreground"), fontStyle: "italic", fontWeight: "600" },
+  // ── Bold / italic content ────────────────────────────────────────────────
+  { tag: t.strong,    color: cOr("--syntax-strong", "--foreground"), fontWeight: "700" },
+  { tag: t.emphasis,  color: cOr("--syntax-emphasis", "--foreground"), fontStyle: "italic" },
+
   // ── Headings: four-level ramp (deep→light), NO underline, ALWAYS bold ─────
   // `textDecoration: none` is load-bearing: the shared `defaultHighlightStyle` (mounted in
   // editor-extensions for embedded source blocks) underlines every heading, and this style — at
@@ -263,9 +272,7 @@ export const asciidocHighlightStyle = HighlightStyle.define([
   { tag: [t.punctuation, t.separator, t.operator, t.bracket, t.character, t.escape, t.contentSeparator],
     color: c("--markup") },
 
-  // ── Bold / italic / monospace content (delimiters handled by ad.markup) ──
-  { tag: t.strong,    color: cOr("--syntax-strong", "--foreground"), fontWeight: "700" },
-  { tag: t.emphasis,  color: cOr("--syntax-emphasis", "--foreground"), fontStyle: "italic" },
+  // ── Struck and monospace content ─────────────────────────────────────────
   { tag: t.strikethrough, textDecoration: "line-through" },
   // Inline code chip: fg on bg
   { tag: t.monospace, color: c("--syntax-code-fg"), backgroundColor: c("--syntax-code-bg"),
@@ -278,9 +285,6 @@ export const asciidocHighlightStyle = HighlightStyle.define([
 
   // ── Document attributes & block metadata ─────────────────────────────────
   { tag: [t.meta, t.attributeName, t.docComment, t.macroName], color: c("--syntax-attr") },
-  // Block title text reads as a foreground caption (italic); its leading `.` recedes via the
-  // cm-ad-block-title-marker decoration so the words lead, not the marker.
-  { tag: ad.blockTitle, color: c("--foreground"), fontStyle: "italic", fontWeight: "600" },
 
   // ── Admonition severity label chips ──────────────────────────────────────
   { tag: ad.admonNote,      color: c("--admon-note-fg"),      backgroundColor: c("--admon-note-bg"),      borderRadius: "3px", padding: "0 3px" },
