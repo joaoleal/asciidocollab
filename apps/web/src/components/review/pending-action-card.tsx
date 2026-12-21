@@ -41,14 +41,14 @@ function noticeOf({ state, failureReason }: PendingActionDecisionDto): PendingAc
 
 /**
  * What an agent asks a person to approve, in the project's review list: who asks and for whom, every
- * effect with its whole text, and a tick and a cross for the agent's user and project owners. Names and
- * text come from agents and are shown as plain text.
+ * effect with its whole text, a tick for the agent's user and project owners, and a cross for every editor.
+ * Names and text come from agents and are shown as plain text.
  *
  * @param props - The request and what to do once it was decided.
  * @returns The request with the decisions its reader may take.
  */
 export function PendingActionCard({ action, onDecided }: PendingActionCardProperties) {
-  const { id, projectId, agent, actsFor, askedBy, effects, createdAt, expiresAt, mayDecide } = action;
+  const { id, projectId, agent, actsFor, askedBy, effects, createdAt, expiresAt, mayApprove, mayReject } = action;
   const [sending, setSending] = useState<'approve' | 'reject' | null>(null);
   const card = useRef<HTMLDivElement>(null);
 
@@ -93,18 +93,20 @@ export function PendingActionCard({ action, onDecided }: PendingActionCardProper
         ))}
       </ul>
       <span className="text-xs text-muted-foreground">Expires {new Date(expiresAt).toLocaleString()}</span>
-      {mayDecide ? (
+      {mayReject && (
         <div className="flex items-center gap-1">
-          <IconButton
-            size="compact"
-            variant="outline"
-            label="Approve request"
-            icon={<Check />}
-            busy={sending === 'approve'}
-            disabledReason={sending === 'approve' ? false : wait}
-            data-testid="pending-action-approve"
-            onClick={() => void decide('approve')}
-          />
+          {mayApprove && (
+            <IconButton
+              size="compact"
+              variant="outline"
+              label="Approve request"
+              icon={<Check />}
+              busy={sending === 'approve'}
+              disabledReason={sending === 'approve' ? false : wait}
+              data-testid="pending-action-approve"
+              onClick={() => void decide('approve')}
+            />
+          )}
           <IconButton
             size="compact"
             variant="outline"
@@ -116,8 +118,11 @@ export function PendingActionCard({ action, onDecided }: PendingActionCardProper
             onClick={() => void decide('reject')}
           />
         </div>
-      ) : (
-        <span className="text-xs text-muted-foreground">{actsFor} or a project owner decides this.</span>
+      )}
+      {!mayApprove && (
+        <span className="text-xs text-muted-foreground">
+          {actsFor} or a project owner {mayReject ? 'can approve' : 'decides'} this.
+        </span>
       )}
     </div>
   );

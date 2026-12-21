@@ -736,7 +736,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
       executors: { OVERSIZE_EDIT: heldEdits, DIRECT_WRITE: heldEdits },
     }),
     rejectPendingAction: new RejectPendingAction(approvals),
-    sweepPendingActions: new SweepPendingActionsUseCase(approvals),
+    sweepPendingActions: new SweepPendingActionsUseCase({ ...approvals, collabDeadlineMs: decisions.collabDeadlineMs }),
     listAgentChanges: new ListAgentChangeMarkers({ projects: input.projects, members, fileNodes: input.fileNodes, documents: input.documents, markers, users: input.users }),
     sweepChangeMarkers: new SweepAgentChangeMarkersUseCase({ markers, clock }),
     describeSuggestions: (projectId, suggestions) => describeSuggestions(described, projectId, suggestions),

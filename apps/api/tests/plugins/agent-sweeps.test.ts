@@ -41,7 +41,7 @@ describe('agent sweeps plugin', () => {
     const app = Fastify();
     const others = {
       sweepSuggestions: { execute: jest.fn().mockResolvedValue({ outdated: 0, removedComments: 0 }) },
-      sweepPendingActions: { execute: jest.fn().mockResolvedValue(1) },
+      sweepPendingActions: { execute: jest.fn().mockResolvedValue({ expired: 1, unsettled: 1 }) },
       sweepChangeMarkers: { execute: jest.fn().mockResolvedValue(0) },
     };
     const failing = { execute: jest.fn().mockRejectedValue(new Error('database away')) };

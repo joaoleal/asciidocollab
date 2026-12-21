@@ -12,7 +12,7 @@ import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
-import { mayDecidePendingAction } from '../agent/decide-pending-action';
+import { mayApprovePendingAction, mayRejectPendingAction } from '../agent/decide-pending-action';
 import { pendingActionFiles } from '../agent/pending-action-files';
 import { describeSuggestions, type DescribedSuggestion, type DescribeSuggestionsDependencies } from './describe-suggestions';
 import { REVIEW_RESOURCE_TYPE } from './review-authorization';
@@ -46,8 +46,10 @@ export interface ReviewQueueActionItem {
   readonly userName: string;
   /** The display name of the member who asked the agent for it, or null. */
   readonly requestedByName: string | null;
-  /** Whether the person reading the queue may approve and reject it. */
-  readonly mayDecide: boolean;
+  /** Whether the person reading the queue may approve it. */
+  readonly mayApprove: boolean;
+  /** Whether the person reading the queue may turn it down. */
+  readonly mayReject: boolean;
 }
 
 /** A suggestion waiting for a decision, open or outdated. */
@@ -243,7 +245,8 @@ export class GetReviewQueueUseCase {
       agentName: client?.name ?? '',
       userName: user?.displayName ?? '',
       requestedByName: asker?.displayName ?? null,
-      mayDecide: mayDecidePendingAction(actorId, member, grant),
+      mayApprove: mayApprovePendingAction(actorId, member, grant),
+      mayReject: mayRejectPendingAction(actorId, member, grant),
     };
   }
 }

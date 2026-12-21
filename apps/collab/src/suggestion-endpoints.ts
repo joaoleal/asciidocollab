@@ -1,4 +1,5 @@
 import { MAX_PLACES_TO_FOLLOW, UserId } from '@asciidocollab/domain';
+import { DECIDED_SUGGESTIONS_MAX } from '@asciidocollab/shared';
 import type {
   AnchoredPlace,
   AnchorPlacesRequest,
@@ -75,7 +76,8 @@ export interface ParsedApplySuggestions {
 }
 
 /**
- * Validates an apply-suggestions request body. Accepted suggestions and undos never travel together.
+ * Validates an apply-suggestions request body. Accepted suggestions and undos never travel together, and
+ * there are no more of them than one decision may name.
  *
  * @param raw - The raw JSON request body.
  * @returns The parsed request, or null if invalid.
@@ -83,6 +85,7 @@ export interface ParsedApplySuggestions {
 export function parseApplySuggestionsBody(raw: string): ParsedApplySuggestions | null {
   const json = parseJson(raw);
   if (json === null) return null;
+  if (Array.isArray(json.items) && json.items.length > DECIDED_SUGGESTIONS_MAX) return null;
   const document = parseDocument(json);
   const items = parseList(json.items, parseItem);
   if (document === null || items === null || !isCount(json.deadline) || !isRecord(json.attribution)) return null;

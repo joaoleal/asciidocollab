@@ -13,6 +13,7 @@ import {
   UndoAcceptedChangesUseCase,
   YjsStateId,
 } from '@asciidocollab/domain';
+import { DECIDED_SUGGESTIONS_MAX } from '@asciidocollab/shared';
 import { InMemoryRevisionJournalStore, Re2RegexEngine, SystemClock } from '@asciidocollab/infrastructure';
 import pino from 'pino';
 import { RevisionRecorderExtension } from '../src/extensions/revision-recorder';
@@ -187,6 +188,14 @@ describe('parsing suggestion requests', () => {
     expect(parseAnchorPlacesBody(JSON.stringify({ ...document, baseVersion: 1, places: [place] }))).toMatchObject({ baseVersion: 1, places: [place] });
     expect(parseApplySuggestionsBody(JSON.stringify(apply))).toMatchObject({ undo: false, request: { items: [{ id: SUGGESTION_ID, expected: 'old' }] } });
     expect(parseApplySuggestionsBody(JSON.stringify({ ...apply, items: [{ undo: change }] }))).toMatchObject({ undo: true, request: { items: [{ id: null }] } });
+  });
+
+  it('refuses more suggestions than one decision may name', () => {
+    for (const item of [apply.items[0], { undo: change }]) {
+      const most = Array.from({ length: DECIDED_SUGGESTIONS_MAX }, () => item);
+      expect(parseApplySuggestionsBody(JSON.stringify({ ...apply, items: most }))?.request.items).toHaveLength(DECIDED_SUGGESTIONS_MAX);
+      expect(parseApplySuggestionsBody(JSON.stringify({ ...apply, items: [...most, item] }))).toBeNull();
+    }
   });
 
   it('refuses more places than one request may name', () => {

@@ -10,6 +10,7 @@ import {
   ProjectMember,
   Role,
   StaleVersionError,
+  TooManyPendingActionsError,
   UserId,
   ValidationError,
 } from '../../../src';
@@ -300,6 +301,15 @@ describe('EditAgentFile', () => {
       const recorded = await actions(world);
       expect(recorded).toContain(AUDIT_AGENT_PENDING_ACTION_REQUESTED);
       expect(recorded).not.toContain(AUDIT_AGENT_EDITED);
+    });
+
+    it('changes and keeps nothing when the agent has too much waiting already', async () => {
+      const world = await chapterWorld();
+      world.pendingActions.create = async () => false;
+      const result = await world.edit([BIG]);
+      expect(result.success ? null : result.error).toBeInstanceOf(TooManyPendingActionsError);
+      expect(result).toMatchObject({ error: { refusal: { reason: 'limit' } } });
+      expect(await world.text(world.file)).toBe(CHAPTER);
     });
 
     it('holds every change while the instance requires approval', async () => {

@@ -1,5 +1,5 @@
-import { AUDIT_AGENT_PENDING_ACTION_REQUESTED } from '../../../src/audit-actions';
-import type { CreatePendingActionInput } from '../../../src';
+import { AUDIT_AGENT_PENDING_ACTION_REQUESTED, AUDIT_AUTHZ_DENIED } from '../../../src/audit-actions';
+import { AgentRefusedError, WAITING_PENDING_ACTIONS_MAX, type CreatePendingActionInput } from '../../../src';
 import { GRANT, NOW, PROJECT, USER } from './agent-read-world';
 import { editWorld, type EditWorld } from './agent-edit-world';
 import { EDITOR } from '../review/decision-world';
@@ -7,7 +7,7 @@ import { EDITOR } from '../review/decision-world';
 const PAYLOAD = { fileNodeId: 'f1', edits: [{ expected: 'a', replacement: 'b' }] };
 const EFFECTS = ['Changes docs/a.adoc in 1 place.', 'Line 3: replaces “a” with “b”'];
 
-async function request(world: EditWorld, overrides: Partial<CreatePendingActionInput> = {}) {
+async function attempt(world: EditWorld, overrides: Partial<CreatePendingActionInput> = {}) {
   const grant = await world.grants.findById(GRANT);
   if (grant === null) throw new Error('no grant');
   return world.createPendingAction.execute({
@@ -22,7 +22,28 @@ async function request(world: EditWorld, overrides: Partial<CreatePendingActionI
   });
 }
 
+async function request(world: EditWorld, overrides: Partial<CreatePendingActionInput> = {}) {
+  const created = await attempt(world, overrides);
+  if (!created.success) throw created.error;
+  return created.value;
+}
+
 describe('CreatePendingAction', () => {
+  it('turns an agent down that has as much waiting as one agent may, and tells nobody', async () => {
+    const world = await editWorld();
+    for (let index = 0; index < WAITING_PENDING_ACTIONS_MAX; index += 1) await request(world);
+    world.events.published.length = 0;
+
+    const refused = await attempt(world, { context: { ipAddress: '203.0.113.5' } });
+
+    expect(refused.success ? null : refused.error).toBeInstanceOf(AgentRefusedError);
+    expect(refused).toMatchObject({ error: { refusal: { reason: 'limit', detail: expect.stringContaining(String(WAITING_PENDING_ACTIONS_MAX)) } } });
+    expect(await world.pendingActions.listOpenForProject(PROJECT)).toHaveLength(WAITING_PENDING_ACTIONS_MAX);
+    expect(world.events.published).toEqual([]);
+    const recorded = await world.audit.findAll();
+    expect(recorded.filter(({ action }) => action === AUDIT_AUTHZ_DENIED)).toMatchObject([{ resourceId: GRANT.value, metadata: { reason: 'limit', origin: { ipAddress: '203.0.113.5' } } }]);
+  });
+
   it('stores exactly what was asked with its effects, waiting for a day', async () => {
     const world = await editWorld();
     const { id } = await request(world, { requestedById: EDITOR });

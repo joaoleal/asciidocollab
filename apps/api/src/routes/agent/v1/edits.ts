@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { AgentRefusedError, FileNodeId, PendingActionId, ProjectId, ValidationError } from '@asciidocollab/domain';
+import { AgentRefusedError, FileNodeId, PendingActionId, ProjectId, TooManyPendingActionsError, ValidationError } from '@asciidocollab/domain';
 import type { DomainError } from '@asciidocollab/domain';
 import { directEditBatchSchema, directEditBodySchema } from '@asciidocollab/shared';
 import type { AgentPendingActionDto, DirectEditResultDto, PendingEditResultDto } from '@asciidocollab/shared';
@@ -26,9 +26,9 @@ function readBatch(request: FastifyRequest) {
   return { ...parsed.data, baseVersion: named || tag !== undefined ? parsed.data.baseVersion : null };
 }
 
-/** Sends why nothing changed; a batch over the limit is a body that is too large. */
+/** Sends why nothing changed; a batch over the limit is a body that is too large, unlike too much that waits. */
 function sendEditFailure(reply: FastifyReply, error: DomainError): FastifyReply {
-  const tooLarge = error instanceof AgentRefusedError && error.refusal.reason === 'limit';
+  const tooLarge = error instanceof AgentRefusedError && error.refusal.reason === 'limit' && !(error instanceof TooManyPendingActionsError);
   return tooLarge ? sendAgentProblem(reply, refusalProblem(error.refusal, 413)) : sendAgentError(reply, error);
 }
 
@@ -74,6 +74,7 @@ export async function agentEditsRoutes(app: FastifyInstance): Promise<void> {
           409: problemResponse('`edit_conflict`: `conflicts` names each change that does not fit; or `git_operation_in_progress`. Nothing changed.'),
           412: problemResponse('`version_too_old`: `currentVersion` is the version now. Read the file again; nothing changed.'),
           413: problemResponse('More changes or text than `Agent-Limits: batch=` allows.'),
+          422: problemResponse('The batch needs approval and as many of your requests wait for one as you may have (`refusal.reason` `limit`). Nothing changed.'),
           428: problemResponse('`base_version_required`: say which version the changes were made against.'),
           503: problemResponse('The live document did not answer in time; nothing changed.'),
           504: problemResponse('`outcome_unknown`: the answer was lost and the edit may have landed. Read the file again.'),

@@ -211,9 +211,11 @@ agent-assigned task. A task closes when every suggestion with `answersThreadId =
 | decidedById, decidedAt, failureReason | | |
 | expiresAt | DateTime | +24 h (FR-060) |
 
-Only the grant's user and project owners decide. The decision is claimed atomically; while git holds the project the
-action stays `PENDING`. `CANCELLED` when the project goes disabled (FR-023). On approve: re-authorize, re-check preconditions, then `APPLIED` or
-`FAILED` with the reason.
+Only the grant's user and project owners approve; any editor may also reject, as declining everything of an agent does
+(FR-042a). The decision is claimed atomically; while git holds the project the
+action stays `PENDING`. One grant has at most 100 `PENDING` actions, counted and inserted atomically. `CANCELLED` when the project goes disabled (FR-023). On approve: re-authorize, re-check preconditions, then `APPLIED` or
+`FAILED` with the reason. An action still `APPROVED` once the collab deadline and a minute have passed belongs to a process
+that died: the sweep ends it as `FAILED` with a reason saying the change may have been made, and never runs it again.
 
 ### StagedAsset
 

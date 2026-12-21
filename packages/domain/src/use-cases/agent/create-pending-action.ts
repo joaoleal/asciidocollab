@@ -3,6 +3,7 @@ import type { PendingActionKind } from '@asciidocollab/primitives';
 import { AUDIT_AGENT_PENDING_ACTION_REQUESTED } from '../../audit-actions';
 import type { AgentGrant } from '../../entities/agent/agent-grant';
 import { PENDING_ACTION_LIFETIME_MS, PendingAction } from '../../entities/agent/pending-action';
+import { TooManyPendingActionsError } from '../../errors/agent/too-many-pending-actions';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { PendingActionRepository } from '../../ports/agent/pending-action.repository';
 import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
@@ -12,17 +13,24 @@ import type { Clock } from '../../ports/time/clock';
 import type { JsonObject } from '../../types/json';
 import type { RequestContext } from '../../types/request-context';
 import type { ProjectId } from '../../value-objects/ids/project-id';
+import type { Result } from '../../types/result';
 import { PendingActionId } from '../../value-objects/ids/pending-action-id';
 import type { UserId } from '../../value-objects/ids/user-id';
-import { recordAuditSuccess } from '../audit-recording';
+import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
 import type { NotifyUsersUseCase } from '../notifications/notify-users';
 import { agentAuditOrigin } from './agent-review-support';
 import { announcePendingAction } from './pending-action-events';
 
+/**
+ * How many of one agent's requests may wait for a decision at once, in all its projects together. Each
+ * keeps its whole text for up to a day and a person has to read it.
+ */
+export const WAITING_PENDING_ACTIONS_MAX = 100;
+
 /** What the agent's user and the project learn from, and where the action is kept. */
 export interface CreatePendingActionDependencies {
   /** Where the action waits. */
-  readonly pendingActions: Pick<PendingActionRepository, 'save'>;
+  readonly pendingActions: Pick<PendingActionRepository, 'create'>;
   /** Project names, for the notice. */
   readonly projects: Pick<ProjectRepository, 'findById'>;
   /** Tells the agent's user that a decision waits. */
@@ -72,11 +80,12 @@ export class CreatePendingAction {
    * Stores the action and announces it.
    *
    * @param input - What the agent asked for and what it would do.
-   * @returns The action, waiting for a decision.
+   * @returns The action, waiting for a decision; or a refusal when as many of the agent's requests wait
+   *   as it may have, with nothing stored.
    * @throws {ValidationError} If the effects are empty; the caller built them wrong.
    * @throws {Error} Only on a storage failure of the action itself.
    */
-  async execute(input: CreatePendingActionInput): Promise<PendingAction> {
+  async execute(input: CreatePendingActionInput): Promise<Result<PendingAction, TooManyPendingActionsError>> {
     const { pendingActions, clock, events } = this.dependencies;
     const { grant, projectId, kind, requestedById, payload, effects } = input;
     const now = clock.now();
@@ -95,11 +104,18 @@ export class CreatePendingAction {
       expiresAt: new Date(now.getTime() + PENDING_ACTION_LIFETIME_MS),
       createdAt: now,
     });
-    await pendingActions.save(action);
+    if (!(await pendingActions.create(action, WAITING_PENDING_ACTIONS_MAX))) {
+      await recordAuthorizationDenial(
+        this.dependencies.auditLog,
+        { actorId: grant.userId, projectId, resourceType: 'AgentGrant', resourceId: grant.id.value, reason: 'limit', context: input.context },
+        this.dependencies.logger,
+      );
+      return { success: false, error: new TooManyPendingActionsError(WAITING_PENDING_ACTIONS_MAX) };
+    }
     announcePendingAction(events, action);
     await this.record(input, action);
     await this.notify(input, action);
-    return action;
+    return { success: true, value: action };
   }
 
   /** Records the request; the text itself stays in the action. */

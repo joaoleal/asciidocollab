@@ -69,7 +69,7 @@ suggestion is never partly applied. Response: `{ version, outcomes: [{ id, statu
 { id, status: "changed", current }] }`, where `range` (packed like `relPos`) and `replaced` (the old text) let the
 accept notice offer Undo. Undo uses the `undo` item shape, which has no suggestion id (the suggestions are deleted):
 `{ "undo": { "anchor": { "relPos": "<range>" }, "expected": "<accepted text>", "replacement": "<replaced>" } }`; its
-outcomes come in request order without an id. One request holds either accepts or undos: a mix answers `400`. The API
+outcomes come in request order without an id. One request holds either accepts or undos: a mix answers `400`, and so do more than 200 `items`, the most one decision names. The API
 has already checked that the document belongs to the project. An accept whose text would not fit the 4 MiB body cap
 reaches a document in several calls of at most 1.5 MB of text each.
 

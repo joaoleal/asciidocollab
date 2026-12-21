@@ -19,6 +19,12 @@ export class InMemoryPendingActionRepository implements PendingActionRepository 
     this.storage.set(action.id.value, action);
   }
 
+  async create(action: PendingAction, openLimit: number): Promise<boolean> {
+    if (this.waitingOf(action.grantId, action.createdAt).length >= openLimit) return false;
+    this.storage.set(action.id.value, action);
+    return true;
+  }
+
   async findById(projectId: ProjectId, id: PendingActionId): Promise<PendingAction | null> {
     const action = this.storage.get(id.value);
     return action?.projectId.equals(projectId) === true ? action : null;
@@ -55,6 +61,13 @@ export class InMemoryPendingActionRepository implements PendingActionRepository 
     return this.changeEach(
       (action) => action.isOpen() && action.expiresAt.getTime() <= at.getTime(),
       (action) => action.expire(at),
+    );
+  }
+
+  async failUnsettled(approvedBefore: Date, reason: string): Promise<PendingAction[]> {
+    return this.changeEach(
+      ({ state, decidedAt }) => state === 'APPROVED' && decidedAt !== null && decidedAt.getTime() <= approvedBefore.getTime(),
+      (action) => action.markFailed(reason),
     );
   }
 

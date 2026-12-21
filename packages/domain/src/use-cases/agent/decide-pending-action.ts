@@ -96,37 +96,53 @@ export interface ApprovePendingActionDependencies extends PendingActionDecisionD
 export type DecidePendingActionError = PendingActionNotFoundError | PermissionDeniedError | AgentStateTransitionError;
 
 /**
- * Tells whether a person may decide about what an agent asked for: its own user, and owners of the project.
+ * Tells whether a person may approve what an agent asked for: its own user, and owners of the project.
  *
  * @param actorId - The person.
  * @param member - Their membership of the action's project, or null.
  * @param grant - The agent's grant, or null once it is gone.
  * @returns True when they may; never for somebody outside the project.
  */
-export function mayDecidePendingAction(actorId: UserId, member: Pick<ProjectMember, 'role'> | null, grant: Pick<AgentGrant, 'userId'> | null): boolean {
+export function mayApprovePendingAction(actorId: UserId, member: Pick<ProjectMember, 'role'> | null, grant: Pick<AgentGrant, 'userId'> | null): boolean {
   if (member === null) return false;
   return member.role.value === 'owner' || grant?.userId.equals(actorId) === true;
 }
 
 /**
- * Finds the action and checks that the person may decide about it: the agent's own user, or an owner of
- * the project.
+ * Tells whether a person may turn down what an agent asked for: whoever may approve it, and every editor,
+ * who may also decline everything an agent has waiting at once. Turning down changes nothing.
+ *
+ * @param actorId - The person.
+ * @param member - Their membership of the action's project, or null.
+ * @param grant - The agent's grant, or null once it is gone.
+ * @returns True when they may; never for somebody outside the project.
+ */
+export function mayRejectPendingAction(actorId: UserId, member: Pick<ProjectMember, 'role'> | null, grant: Pick<AgentGrant, 'userId'> | null): boolean {
+  return member !== null && (member.role.value !== 'viewer' || mayApprovePendingAction(actorId, member, grant));
+}
+
+/**
+ * Finds the action and checks that the person may decide about it.
  *
  * @param dependencies - The actions, the members and the grants.
  * @param input - Who decides about what.
+ * @param decision - The rule for the decision and what a refusal is recorded as.
+ * @param decision.may - Tells whether the person may take it.
+ * @param decision.reason - Why a member may not.
  * @returns The action, or why the person may not decide.
  */
 async function decidable(
   dependencies: PendingActionDecisionDependencies,
   { actorId, projectId, actionId, context }: DecidePendingActionInput,
+  decision: { readonly may: typeof mayApprovePendingAction; readonly reason: string },
 ): Promise<Result<PendingAction, PendingActionNotFoundError | PermissionDeniedError>> {
   const { pendingActions, members, grants, auditLog, logger } = dependencies;
   const member = await members.findByCompositeKey(projectId, actorId);
   const action = member === null ? null : await pendingActions.findById(projectId, actionId);
   if (member !== null && action === null) return { success: false, error: new PendingActionNotFoundError() };
   const grant = action === null ? null : await grants.findById(action.grantId);
-  if (action !== null && mayDecidePendingAction(actorId, member, grant)) return { success: true, value: action };
-  const reason = member === null ? 'not_a_member' : 'not_the_agents_user_or_owner';
+  if (action !== null && decision.may(actorId, member, grant)) return { success: true, value: action };
+  const reason = member === null ? 'not_a_member' : decision.reason;
   await recordAuthorizationDenial(auditLog, { actorId, projectId, resourceType: RESOURCE, resourceId: actionId.value, reason, context }, logger);
   return { success: false, error: new PermissionDeniedError('Permission denied', RESOURCE, actionId.value, reason) };
 }
@@ -186,7 +202,7 @@ export class ApprovePendingAction {
    */
   async execute(input: DecidePendingActionInput): Promise<Result<PendingAction, DecidePendingActionError | GitOperationInProgressError>> {
     const { gitWriteGuard, executors } = this.dependencies;
-    const found = await decidable(this.dependencies, input);
+    const found = await decidable(this.dependencies, input, { may: mayApprovePendingAction, reason: 'not_the_agents_user_or_owner' });
     if (!found.success) return found;
     const executor = executors[found.value.kind];
     if (executor === undefined) return { success: false, error: new AgentStateTransitionError(`Nothing runs a ${found.value.kind} action`) };
@@ -224,7 +240,7 @@ export class ApprovePendingAction {
   }
 }
 
-/** Lets the agent's user or a project owner turn down what an agent asked for. Nothing in the project changes. */
+/** Lets every editor, and the agent's user, turn down what an agent asked for. Nothing in the project changes. */
 export class RejectPendingAction {
   /**
    * @param dependencies - The stores the decision touches.
@@ -241,7 +257,7 @@ export class RejectPendingAction {
   async execute(input: DecidePendingActionInput): Promise<Result<PendingAction, DecidePendingActionError>> {
     const { pendingActions, events, clock } = this.dependencies;
     const { actorId, projectId, actionId, context } = input;
-    const found = await decidable(this.dependencies, input);
+    const found = await decidable(this.dependencies, input, { may: mayRejectPendingAction, reason: 'not_an_editor' });
     if (!found.success) return found;
     const rejected = await pendingActions.claimForDecision(projectId, actionId, { state: 'REJECTED', by: actorId, at: clock.now() });
     if (rejected === null) return { success: false, error: new AgentStateTransitionError('The action does not wait for a decision any more') };

@@ -20,8 +20,19 @@ export interface PendingActionDecision {
  */
 export interface PendingActionRepository {
   /**
-   * Inserts the action, or replaces the stored one; used for a new request and for recording the
-   * outcome (`APPLIED` or `FAILED`) of an action this caller claimed.
+   * Inserts a new action unless its agent has as many waiting as it may. Counting and inserting are one
+   * atomic step, so requests made at the same moment never get past the limit together.
+   *
+   * @param action - A new, undecided action; its creation time is when the others are counted.
+   * @param openLimit - How many `PENDING`, unexpired actions its grant may have, in all projects together.
+   * @returns True when it was stored; false when the limit stands in the way.
+   * @throws {Error} Only on a storage failure.
+   */
+  create(action: PendingAction, openLimit: number): Promise<boolean>;
+
+  /**
+   * Replaces the stored action; used for recording the outcome (`APPLIED` or `FAILED`) of an action this
+   * caller claimed. An outcome that arrives after `failUnsettled` gave up on it replaces the guess.
    *
    * @param action - The action as it should now be stored.
    * @returns Resolves once stored.
@@ -80,4 +91,15 @@ export interface PendingActionRepository {
    * @throws {Error} Only on a storage failure.
    */
   expireBefore(at: Date): Promise<PendingAction[]>;
+
+  /**
+   * Ends every `APPROVED` action decided at or before a time as `FAILED`: the process that ran it is gone,
+   * and nobody can tell whether the change was made. Each action is ended by one call only.
+   *
+   * @param approvedBefore - The latest decision time of an action that is given up on.
+   * @param reason - What each action says about its end.
+   * @returns The actions this call ended.
+   * @throws {Error} Only on a storage failure.
+   */
+  failUnsettled(approvedBefore: Date, reason: string): Promise<PendingAction[]>;
 }

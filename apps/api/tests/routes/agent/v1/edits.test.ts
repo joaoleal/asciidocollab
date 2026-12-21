@@ -12,6 +12,7 @@ import {
   PendingActionId,
   ProjectId,
   StaleVersionError,
+  TooManyPendingActionsError,
   ValidationError,
 } from '@asciidocollab/domain';
 import { AGENT_HEADERS, FILE_ID, GRANT_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
@@ -120,6 +121,7 @@ describe('POST /agent/v1/projects/:projectId/files/:fileId/edits', () => {
 
   it.each([
     ['a batch over the limit', new AgentRefusedError(AgentRefusal.create('limit')), 413, 'refused'],
+    ['too much waiting for approval', new TooManyPendingActionsError(100), 422, 'refused'],
     ['a quota used up', new AgentRefusedError(AgentRefusal.create('quota')), 403, 'refused'],
     ['git at work', new GitOperationInProgressError(), 409, 'git_operation_in_progress'],
     ['the live side away', new CollaborativeDocumentUnavailableError(), 503, 'collaboration_unavailable'],

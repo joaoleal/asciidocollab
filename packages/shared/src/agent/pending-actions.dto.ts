@@ -25,8 +25,10 @@ export interface PendingActionDto {
   actsFor: string;
   /** The member who asked the agent for it, or null. */
   askedBy: string | null;
-  /** Whether the signed-in person may approve and reject it: the agent's user and project owners may. */
-  mayDecide: boolean;
+  /** Whether the signed-in person may approve it: the agent's user and project owners may. */
+  mayApprove: boolean;
+  /** Whether the signed-in person may reject it: every editor may too. */
+  mayReject: boolean;
   /** Who decided it, once decided. */
   decidedBy: AgentPersonDto | null;
   /** Why the approved action failed to run, when it did. */

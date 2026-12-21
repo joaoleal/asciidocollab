@@ -28,6 +28,22 @@ export interface PendingActionContractDriver {
    */
   createPending(input: PendingInput): Promise<string>;
   /**
+   * Calls `create` for a new action of the same agent, with a limit on how many of its actions may wait.
+   *
+   * @param input - Its project, creation time and expiry.
+   * @param openLimit - How many may wait.
+   * @returns The new action's id, or null when the limit stood in the way.
+   */
+  createWithin(input: PendingInput, openLimit: number): Promise<string | null>;
+  /**
+   * Calls `failUnsettled`.
+   *
+   * @param approvedBefore - Up to which decision time.
+   * @param reason - What the actions say afterwards.
+   * @returns The ids of the actions it ended.
+   */
+  failUnsettled(approvedBefore: Date, reason: string): Promise<string[]>;
+  /**
    * Calls `claimForDecision`.
    *
    * @param project - The project the decider acts in.
@@ -174,6 +190,50 @@ export function describePendingActionRepositoryContract(makeDriver: () => Promis
       const winners = results.filter((result) => result !== null);
       expect(winners).toHaveLength(1);
       expect(await driver.stateOf('first', id)).toBe(winners[0]);
+    });
+
+    it('holds no more waiting actions of one agent than allowed, in all its projects together', async () => {
+      const input = { project: 'first' as const, createdAt: T0, expiresAt: at(DAY) };
+      const first = await driver.createWithin(input, 2);
+      const second = await driver.createWithin({ ...input, project: 'second' }, 2);
+      expect(first).not.toBeNull();
+      expect(second).not.toBeNull();
+      expect(await driver.createWithin(input, 2)).toBeNull();
+      await driver.claim('first', first ?? '', 'REJECTED', at(1000));
+      expect(await driver.createWithin(input, 2)).not.toBeNull();
+    });
+
+    it('does not count an action that expired, even before a sweep noticed', async () => {
+      await driver.createWithin({ project: 'first', createdAt: T0, expiresAt: at(DAY) }, 1);
+      const later = { project: 'first' as const, createdAt: at(DAY), expiresAt: at(2 * DAY) };
+      expect(await driver.createWithin(later, 1)).not.toBeNull();
+      expect(await driver.createWithin(later, 1)).toBeNull();
+    });
+
+    it('lets no more than allowed in when many are asked for at once', async () => {
+      const input = { project: 'first' as const, createdAt: T0, expiresAt: at(DAY) };
+      const created = await Promise.all(Array.from({ length: 6 }, () => driver.createWithin(input, 3)));
+      expect(created.filter((id) => id !== null)).toHaveLength(3);
+      expect(await driver.listOpen('first')).toHaveLength(3);
+    });
+
+    it('ends only approved actions nobody settled in time, and says why', async () => {
+      const [stuck, recent, open, applied] = await Promise.all([pending(), pending(), pending(), pending()]);
+      await driver.claim('first', stuck, 'APPROVED', at(1000));
+      await driver.claim('first', applied, 'APPROVED', at(1000));
+      await driver.applyAndSave('first', applied);
+      await driver.claim('first', recent, 'APPROVED', at(5000));
+      expect(await driver.failUnsettled(at(1000), 'Nobody knows.')).toEqual([stuck]);
+      expect(await driver.failUnsettled(at(1000), 'Nobody knows.')).toEqual([]);
+      const states = await Promise.all([stuck, recent, open, applied].map((id) => driver.stateOf('first', id)));
+      expect(states).toEqual(['FAILED', 'APPROVED', 'PENDING', 'APPLIED']);
+    });
+
+    it('ends an unsettled action once when two sweeps run together', async () => {
+      const id = await pending();
+      await driver.claim('first', id, 'APPROVED', at(1000));
+      const ended = await Promise.all([driver.failUnsettled(at(2000), 'Nobody knows.'), driver.failUnsettled(at(2000), 'Nobody knows.')]);
+      expect(ended.flat()).toEqual([id]);
     });
   });
 }

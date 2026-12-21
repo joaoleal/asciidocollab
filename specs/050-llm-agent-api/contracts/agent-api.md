@@ -82,7 +82,8 @@ connected.
   one change does not fit in `atomic` mode, or none does in `partial` mode.
 - `202 { pendingActionId, conflicts? }` when over the deletion threshold or the instance requires approval (FR-056,
   FR-028). In `partial` mode the changes that fit wait together and the others are listed. Each waiting change keeps an
-  anchor that follows its text, so approval does not depend on how long the live side remembers.
+  anchor that follows its text, so approval does not depend on how long the live side remembers. `422` with
+  `refusal.reason: "limit"` and nothing kept when 100 of the grant's requests wait already.
 - `409 git_operation_in_progress` while git holds the project, as the existing routes answer (FR-057). The grant check
   runs first, so an agent outside the grant gets `404` and never learns of git activity.
 - `428 base_version_required` without a version; `412 version_too_old { currentVersion }` when the version is older than

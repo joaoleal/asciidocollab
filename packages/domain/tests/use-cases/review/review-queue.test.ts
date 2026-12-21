@@ -194,7 +194,7 @@ describe('GetReviewQueueUseCase', () => {
     ]);
   });
 
-  it('names who asked for an action and tells the agent’s user and owners that they may decide it', async () => {
+  it('names who asked for an action and tells each reader what they may decide about it', async () => {
     const world = await queueWorld();
     await world.members.addMember(new ProjectMember(PROJECT, OWNER, Role.create('owner')));
     await pending(world, { requestedById: VIEWER });
@@ -204,9 +204,11 @@ describe('GetReviewQueueUseCase', () => {
       return page.success ? page.value.items[0] : null;
     };
 
-    expect(await seen(EDITOR)).toMatchObject({ requestedByName: 'Vera', mayDecide: true });
-    expect(await seen(OWNER)).toMatchObject({ mayDecide: true });
-    expect(await seen(VIEWER)).toMatchObject({ mayDecide: false });
+    expect(await seen(EDITOR)).toMatchObject({ requestedByName: 'Vera', mayApprove: true, mayReject: true });
+    expect(await seen(OWNER)).toMatchObject({ mayApprove: true, mayReject: true });
+    expect(await seen(VIEWER)).toMatchObject({ mayApprove: false, mayReject: false });
+    await world.members.addMember(new ProjectMember(PROJECT, VIEWER, Role.create('editor')));
+    expect(await seen(VIEWER)).toMatchObject({ mayApprove: false, mayReject: true });
   });
 
   it('filters by agent and by the file an action names, and pages', async () => {

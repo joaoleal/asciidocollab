@@ -27,6 +27,7 @@ import { describeAgentGrantRepositoryContract } from './agent-grant-repository.c
 import type { GrantContractProject, GrantContractUser, GrantSnapshot } from './agent-grant-repository.contract';
 import { describeAgentUsageRepositoryContract } from './agent-usage-repository.contract';
 import { describePendingActionRepositoryContract } from './pending-action-repository.contract';
+import type { PendingInput } from './pending-action-repository.contract';
 import { describeProjectAgentPolicyRepositoryContract } from './project-agent-policy-repository.contract';
 
 const PROJECTS: Record<GrantContractProject, ProjectId> = {
@@ -272,28 +273,37 @@ describeProjectAgentPolicyRepositoryContract(async () => {
   };
 });
 
+/** Builds the action the contract asks for. */
+const actionOf = (input: PendingInput) =>
+  PendingAction.create({
+    id: PendingActionId.create(randomUUID()),
+    projectId: PROJECTS[input.project],
+    grantId: GRANTS.first,
+    requestedById: null,
+    kind: 'DELETE',
+    payload: { fileNodeId: '550e8400-e29b-41d4-a716-446655440061' },
+    effects: ['Deletes docs/a.adoc'],
+    state: 'PENDING',
+    decidedById: null,
+    decidedAt: null,
+    failureReason: null,
+    expiresAt: input.expiresAt,
+    createdAt: input.createdAt,
+  });
+
 describePendingActionRepositoryContract(async () => {
   const repository = new InMemoryPendingActionRepository();
   return {
     async createPending(input) {
-      const action = PendingAction.create({
-        id: PendingActionId.create(randomUUID()),
-        projectId: PROJECTS[input.project],
-        grantId: GRANTS.first,
-        requestedById: null,
-        kind: 'DELETE',
-        payload: { fileNodeId: '550e8400-e29b-41d4-a716-446655440061' },
-        effects: ['Deletes docs/a.adoc'],
-        state: 'PENDING',
-        decidedById: null,
-        decidedAt: null,
-        failureReason: null,
-        expiresAt: input.expiresAt,
-        createdAt: input.createdAt,
-      });
+      const action = actionOf(input);
       await repository.save(action);
       return action.id.value;
     },
+    async createWithin(input, openLimit) {
+      const action = actionOf(input);
+      return (await repository.create(action, openLimit)) ? action.id.value : null;
+    },
+    failUnsettled: async (approvedBefore, reason) => idsInOrder(await repository.failUnsettled(approvedBefore, reason)),
     async claim(name, id, state, at) {
       const decided = await repository.claimForDecision(PROJECTS[name], PendingActionId.create(id), {
         state,

@@ -95,7 +95,7 @@ describe('GET /projects/:projectId/review-queue', () => {
   it('pages what waits for a decision, each pending action with the agent and the member it acts for', async () => {
     getReviewQueue.mockResolvedValue({
       success: true,
-      value: { items: [{ kind: 'pending-action', action: deletion(), agentName: 'Writer', userName: 'Eddie', requestedByName: 'Vera', mayDecide: true }], total: 1, next: null },
+      value: { items: [{ kind: 'pending-action', action: deletion(), agentName: 'Writer', userName: 'Eddie', requestedByName: 'Vera', mayApprove: false, mayReject: true }], total: 1, next: null },
     });
     const app = await buildTestServer();
     const response = await app.inject({ method: 'GET', url: `${QUEUE_URL}?agent=${GRANT_ID}&file=${FILE_ID}&limit=10` });
@@ -116,7 +116,8 @@ describe('GET /projects/:projectId/review-queue', () => {
             agent: { displayName: 'Writer', kind: 'agent' },
             actsFor: 'Eddie',
             askedBy: 'Vera',
-            mayDecide: true,
+            mayApprove: false,
+            mayReject: true,
             decidedBy: null,
             failureReason: null,
             createdAt: CREATED.toISOString(),

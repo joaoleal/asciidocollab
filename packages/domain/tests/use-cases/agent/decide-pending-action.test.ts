@@ -246,26 +246,79 @@ describe('RejectPendingAction', () => {
     expect(late.success ? null : late.error).toBeInstanceOf(AgentStateTransitionError);
   });
 
-  it('is not for other editors', async () => {
+  it('is for every editor, who may turn down everything an agent asked for as well', async () => {
     const world = await waitingWorld();
-    const refused = await world.reject(EDITOR);
-    expect(refused.success ? null : refused.error).toBeInstanceOf(PermissionDeniedError);
+    expect(await world.reject(EDITOR)).toMatchObject({ success: true, value: { state: 'REJECTED' } });
+  });
+
+  it('is for the agent’s user even as a viewer, and for no other viewer or stranger', async () => {
+    const world = await waitingWorld();
+    for (const actorId of [VIEWER, STRANGER]) {
+      const refused = await world.reject(actorId);
+      expect(refused.success ? null : refused.error).toBeInstanceOf(PermissionDeniedError);
+    }
+    expect(await world.stored()).toMatchObject({ state: 'PENDING' });
+    await world.members.addMember(new ProjectMember(PROJECT, USER, Role.create('viewer')));
+    expect(await world.reject(USER)).toMatchObject({ success: true, value: { state: 'REJECTED' } });
   });
 });
 
 describe('SweepPendingActionsUseCase', () => {
   it('expires what nobody decided within a day, once', async () => {
     const world = await waitingWorld();
-    const sweep = new SweepPendingActionsUseCase(world.approvals);
-    expect(await sweep.execute()).toBe(0);
+    const sweep = new SweepPendingActionsUseCase({ ...world.approvals, collabDeadlineMs: 5000 });
+    expect(await sweep.execute()).toEqual({ expired: 0, unsettled: 0 });
     world.clock.advance(24 * 60 * 60 * 1000);
 
-    expect(await sweep.execute()).toBe(1);
-    expect(await sweep.execute()).toBe(0);
+    expect(await sweep.execute()).toEqual({ expired: 1, unsettled: 0 });
+    expect(await sweep.execute()).toEqual({ expired: 0, unsettled: 0 });
     expect(await world.stored()).toMatchObject({ state: 'EXPIRED' });
     expect(states(world)).toEqual(['EXPIRED']);
     const entry = await entryOf(world, AUDIT_AGENT_PENDING_ACTION_EXPIRED);
     expect(entry).toMatchObject({ userId: null, resourceId: world.actionId.value });
+  });
+});
+
+/** Approves, and loses everything after the live side was asked: nothing is stored about how it ended. */
+async function crashed(landed: boolean) {
+  const world = await waitingWorld();
+  const apply = world.collaboration.applyAnchoredEdits.bind(world.collaboration);
+  let calls = 0;
+  const asked = new Promise<void>((reached) => {
+    world.collaboration.applyAnchoredEdits = async (request) => {
+      calls += 1;
+      if (landed) await apply(request);
+      reached();
+      return new Promise(() => {});
+    };
+  });
+  void world.approve(OWNER);
+  await asked;
+  const sweep = new SweepPendingActionsUseCase({ ...world.approvals, collabDeadlineMs: 5000 });
+  return { world, sweep, calls: () => calls };
+}
+
+describe('an approval whose process ended before the change was confirmed', () => {
+  it.each([[true], [false]])('ends as not confirmed, without making the change again (it had landed: %s)', async (landed) => {
+    const { world, sweep, calls } = await crashed(landed);
+    const text = await world.text(world.file);
+    world.clock.advance(5000 + 60_000 - 1);
+    expect(await sweep.execute()).toEqual({ expired: 0, unsettled: 0 });
+    expect(await world.stored()).toMatchObject({ state: 'APPROVED' });
+
+    world.clock.advance(1);
+    expect(await sweep.execute()).toEqual({ expired: 0, unsettled: 1 });
+    expect(await sweep.execute()).toEqual({ expired: 0, unsettled: 0 });
+
+    expect(await world.stored()).toMatchObject({ state: 'FAILED', failureReason: expect.stringContaining('may have been made') });
+    expect(calls()).toBe(1);
+    expect(await world.text(world.file)).toBe(text);
+    expect(states(world)).toEqual(['FAILED']);
+    const entry = await entryOf(world, AUDIT_AGENT_PENDING_ACTION_APPROVED);
+    expect(entry?.userId?.equals(OWNER)).toBe(true);
+    expect(entry?.metadata).toMatchObject({ outcome: 'FAILED', grantId: GRANT.value, reason: expect.stringContaining('may have been made') });
+    const late = await world.approve();
+    expect(late.success ? null : late.error).toBeInstanceOf(AgentStateTransitionError);
   });
 });
 

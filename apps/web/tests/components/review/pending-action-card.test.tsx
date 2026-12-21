@@ -14,7 +14,8 @@ function action(overrides: Partial<PendingActionDto> = {}): PendingActionDto {
     agent: { displayName: 'Writer', kind: 'agent' },
     actsFor: 'Eddie',
     askedBy: 'Vera',
-    mayDecide: true,
+    mayApprove: true,
+    mayReject: true,
     decidedBy: null,
     failureReason: null,
     createdAt: '2026-12-20T12:00:00.000Z',
@@ -96,8 +97,17 @@ describe('PendingActionCard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('lets another editor turn it down only, and says who can approve', async () => {
+    const fetchMock = renderCard({ mayApprove: false }, answered('REJECTED'));
+    expect(screen.queryByRole('button', { name: 'Approve request' })).not.toBeInTheDocument();
+    expect(screen.getByText('Eddie or a project owner can approve this.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reject request' }));
+    await waitFor(() => expect(onDecided).toHaveBeenCalledWith({ text: 'Rejected. Nothing was changed.', failed: false }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('tells everybody else who decides', () => {
-    renderCard({ mayDecide: false, askedBy: null });
+    renderCard({ mayApprove: false, mayReject: false, askedBy: null });
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByText('Eddie or a project owner decides this.')).toBeInTheDocument();
     expect(screen.queryByText(/asked by/)).not.toBeInTheDocument();

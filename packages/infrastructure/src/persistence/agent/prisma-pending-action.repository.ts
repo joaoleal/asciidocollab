@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import type { PendingAction as PendingActionRow } from '@prisma/client';
 import { AgentGrantId, PendingAction, PendingActionId, ProjectId, UserId } from '@asciidocollab/domain';
 import type { PendingActionDecision, PendingActionRepository } from '@asciidocollab/domain';
+import { serializable } from '../serializable-transaction';
 import { fromJsonColumn, fromJsonObjectColumn } from './json-column';
 
 /**
@@ -45,6 +46,26 @@ export function toDomainPendingAction(row: PendingActionRow): PendingAction {
 }
 
 /**
+ * Lists the columns of an action that may change after it was inserted, and those it is inserted with.
+ *
+ * @param action - What waits, or waited, for a decision.
+ * @returns The column values.
+ */
+function toColumns(action: PendingAction) {
+  return {
+    requestedById: action.requestedById?.value ?? null,
+    kind: action.kind,
+    payload: action.payload,
+    effects: [...action.effects],
+    state: action.state,
+    decidedById: action.decidedById?.value ?? null,
+    decidedAt: action.decidedAt,
+    failureReason: action.failureReason,
+    expiresAt: action.expiresAt,
+  };
+}
+
+/**
  * Stores pending actions in `pending_actions`. Every racing state change is one conditional
  * `UPDATE … WHERE state = 'PENDING'`, which Postgres serialises on the row, so of a decision racing a
  * cancellation, an expiry or another decision exactly one matches.
@@ -57,22 +78,40 @@ export class PrismaPendingActionRepository implements PendingActionRepository {
   ) {}
 
   /**
+   * The count and the insert run in one serializable transaction: of two that would pass the limit
+   * together the database refuses one, which then runs again and sees the other's row.
+   *
+   * @param action - A new, undecided action.
+   * @param openLimit - How many undecided, unexpired actions its grant may have.
+   * @returns Whether it was stored.
+   * @throws {Error} Only on a storage failure.
+   */
+  async create(action: PendingAction, openLimit: number): Promise<boolean> {
+    return serializable(this.prisma, async (transaction) => {
+      const open = await transaction.pendingAction.count({
+        where: { grantId: action.grantId.value, state: 'PENDING', expiresAt: { gt: action.createdAt } },
+      });
+      if (open >= openLimit) return false;
+      await transaction.pendingAction.create({
+        data: {
+          id: action.id.value,
+          projectId: action.projectId.value,
+          grantId: action.grantId.value,
+          createdAt: action.createdAt,
+          ...toColumns(action),
+        },
+      });
+      return true;
+    });
+  }
+
+  /**
    * @param action - The action as it should now be stored.
    * @returns Resolves once stored.
    * @throws {Error} Only on a storage failure.
    */
   async save(action: PendingAction): Promise<void> {
-    const data = {
-      requestedById: action.requestedById?.value ?? null,
-      kind: action.kind,
-      payload: action.payload,
-      effects: [...action.effects],
-      state: action.state,
-      decidedById: action.decidedById?.value ?? null,
-      decidedAt: action.decidedAt,
-      failureReason: action.failureReason,
-      expiresAt: action.expiresAt,
-    };
+    const data = toColumns(action);
     await this.prisma.pendingAction.upsert({
       where: { id: action.id.value },
       create: {
@@ -152,6 +191,20 @@ export class PrismaPendingActionRepository implements PendingActionRepository {
     const rows = await this.prisma.pendingAction.updateManyAndReturn({
       where: { state: 'PENDING', expiresAt: { lte: at } },
       data: { state: 'EXPIRED' },
+    });
+    return rows.map((row) => toDomainPendingAction(row));
+  }
+
+  /**
+   * @param approvedBefore - The latest decision time of an action that is given up on.
+   * @param reason - What each action says about its end.
+   * @returns The actions this call ended.
+   * @throws {Error} Only on a storage failure.
+   */
+  async failUnsettled(approvedBefore: Date, reason: string): Promise<PendingAction[]> {
+    const rows = await this.prisma.pendingAction.updateManyAndReturn({
+      where: { state: 'APPROVED', decidedAt: { lte: approvedBefore } },
+      data: { state: 'FAILED', failureReason: reason },
     });
     return rows.map((row) => toDomainPendingAction(row));
   }

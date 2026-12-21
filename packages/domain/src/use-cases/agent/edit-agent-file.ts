@@ -146,7 +146,7 @@ export class EditAgentFile {
    *
    * @param request - The grant and request origin.
    * @param input - The file, the version the agent read and the changes.
-   * @returns What was done; a refusal, also when a limit or the day's quota is reached; that the version is
+   * @returns What was done; a refusal, also when a limit or the day's quota is reached or too much waits; that the version is
    *   missing or too old; every change that does not fit; that git holds the project; or that the live
    *   side did not answer, with whether the changes may have been made.
    * @throws {Error} Only on a storage failure.
@@ -255,7 +255,7 @@ export class EditAgentFile {
           const { expected, replacement } = input.edits[index];
           return { anchor, line, expected, replacement };
         });
-        const action = await this.dependencies.createPendingAction.execute({
+        const kept = await this.dependencies.createPendingAction.execute({
           grant,
           agentName,
           projectId: input.projectId,
@@ -265,7 +265,8 @@ export class EditAgentFile {
           effects: editEffects({ path: agentPath(file), changes: held, removedChars: result.removedChars, documentChars: result.documentChars }),
           context: request.context,
         });
-        return { success: true, value: { kind: 'pending', pendingActionId: action.id, conflicts: await this.conflictsOf(request, grant, file, result.refused) } };
+        if (!kept.success) return kept;
+        return { success: true, value: { kind: 'pending', pendingActionId: kept.value.id, conflicts: await this.conflictsOf(request, grant, file, result.refused) } };
       }
       case 'evaluated': {
         const applied = result.outcomes.flatMap(({ index, status }) => (status === 'applied' ? [index] : []));
