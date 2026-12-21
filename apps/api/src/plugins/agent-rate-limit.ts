@@ -3,6 +3,12 @@ import type { AgentApiFamily, AgentConfig, AgentRateLimit } from '../config/sche
 
 declare module 'fastify' {
   interface FastifyContextConfig {
+    /**
+     * The JSON Schema of an agent route's body, for the OpenAPI document. The route itself checks the body
+     * with the shared schema, since the server's validator would strip fields of one alternative while
+     * trying another.
+     */
+    agentBody?: Record<string, unknown>;
     /** The rate-limit family of an agent route; a route that declares none counts as a read. */
     agentFamily?: AgentApiFamily;
   }

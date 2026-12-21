@@ -58,9 +58,9 @@ Rate-limit families (config `agent.api.<family>`): `read`, `search`, `write`, `u
 |---|---|---|
 | `GET /agent/v1/projects/{p}/review-items?file=&kind=&state=` | `review:read` | comments, replies, tasks, suggestions; untrusted text, author kind (FR-092) |
 | `POST /agent/v1/projects/{p}/review-items/{id}/replies` | `review:write` | `{ body, mentions[] }`; agent mentions never create requests (FR-095) |
-| `POST /agent/v1/projects/{p}/proposals` | `review:write` | `{ title, rationale, answersThreadId?, suggestions: [{ fileId, anchor, expected, op, text?, stagedAssetId?, rationale? }] }`; anchors checked first, nothing stored on mismatch (`409` + current text, FR-037); split per region (FR-038b) |
-| `POST /agent/v1/projects/{p}/suggestions/{id}/replace` | `review:write` | replaces an outdated suggestion (FR-046) |
-| `POST /agent/v1/projects/{p}/suggestions/withdraw` | `review:write` | `{ ids[] }` own open suggestions only |
+| `POST /agent/v1/projects/{p}/proposals` | `review:write` | `{ title, rationale, answersThreadId?, suggestions: [{ fileId, anchor, expected, op, text?, stagedAssetId?, rationale? }] }`; anchors checked first, nothing stored on mismatch (`409 edit_conflict`, `conflicts: [{ index, reason: "changed", current }]`, FR-037); split per region (FR-038b). `201 { proposalId, suggestions: [{ id, op, line, expected, updatedAt }] }`. `op` is `REPLACE`, `INSERT` or `DELETE`; an `INSERT` anchors on existing text, repeats it in `expected`, and puts `text` right behind it. A `lines` anchor ends before the line break of its last line. More suggestions than a proposal or the project may hold → `403` with reason `quota`, and the grant is paused. Whole-file and binary changes come with staged assets (FR-101) |
+| `POST /agent/v1/projects/{p}/suggestions/{id}/replace` | `review:write` | replaces an outdated suggestion of the grant (FR-046) with one change in the shape above: `201 { suggestions }`; `409 state_conflict` when it is not outdated; `404` for any other suggestion |
+| `POST /agent/v1/projects/{p}/suggestions/withdraw` | `review:write` | `{ ids[] }` (≤ 200) own open and outdated suggestions only: `200 { withdrawn: [id], skipped: [id] }` |
 | — | — | no accept or reject route exists for agents (FR-044) |
 
 ## Direct edits

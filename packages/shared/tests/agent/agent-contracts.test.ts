@@ -6,11 +6,14 @@ import {
   agentProposalSchema,
   decideSuggestionsSchema,
   directEditBatchSchema,
+  agentReviewBodySchemas,
+  createSuggestionSchema,
   narrowAgentGrantSchema,
   rejectSuggestionsSchema,
   revokeAllAgentGrantsSchema,
   undoAcceptSuggestionsSchema,
   untrustedText,
+  withdrawSuggestionsSchema,
   updateInstanceAgentSettingsSchema,
   updateProjectAgentPolicySchema,
 } from '../../src/agent';
@@ -158,8 +161,32 @@ describe('suggestion decisions', () => {
 
   it('undoes an accept from the changes it reported', () => {
     expect(undoAcceptSuggestionsSchema.safeParse({
-      changes: [{ fileId: FILE, range: { from: 0, to: 3 }, expected: 'new', replacement: 'old' }],
+      changes: [{ fileId: FILE, range: 'AAEC', expected: 'new', replacement: 'old' }],
     }).success).toBe(true);
     expect(undoAcceptSuggestionsSchema.safeParse({ changes: [{ fileId: PROJECT }] }).success).toBe(false);
+    expect(undoAcceptSuggestionsSchema.safeParse({
+      changes: [{ fileId: FILE, range: 'not base64!', expected: 'new', replacement: 'old' }],
+    }).success).toBe(false);
+  });
+
+  it('takes a person’s suggestion for a passage or, with an empty passage, an insertion', () => {
+    const anchor = { relPos: 'AAEC', quote: { prefix: 'The ', exact: 'old', suffix: ' text' }, lineHint: 3 };
+    expect(createSuggestionSchema.safeParse({ fileId: FILE, anchor, text: 'new', rationale: 'Clearer.' }).success).toBe(true);
+    expect(createSuggestionSchema.safeParse({ fileId: FILE, anchor: { ...anchor, quote: { ...anchor.quote, exact: '' } }, text: 'new' }).success).toBe(true);
+    expect(createSuggestionSchema.safeParse({ fileId: FILE, anchor: { quote: anchor.quote }, text: 'new' }).success).toBe(false);
+    expect(createSuggestionSchema.safeParse({ fileId: FILE, anchor, text: 'x'.repeat(262_145) }).success).toBe(false);
+  });
+
+  it('withdraws at least one and at most 200 suggestions', () => {
+    expect(withdrawSuggestionsSchema.safeParse({ ids: [ITEM] }).success).toBe(true);
+    expect(withdrawSuggestionsSchema.safeParse({ ids: [] }).success).toBe(false);
+    expect(withdrawSuggestionsSchema.safeParse({ ids: Array.from({ length: 201 }, () => ITEM) }).success).toBe(false);
+  });
+
+  it('describes the agent’s review bodies as JSON Schema', () => {
+    const { proposal, replacement, withdrawal } = agentReviewBodySchemas();
+    expect(proposal).toMatchObject({ type: 'object', required: ['title', 'rationale', 'suggestions'], additionalProperties: false });
+    expect(replacement).toMatchObject({ type: 'object', required: ['fileId', 'anchor', 'expected', 'op'] });
+    expect(withdrawal).toMatchObject({ type: 'object', required: ['ids'] });
   });
 });

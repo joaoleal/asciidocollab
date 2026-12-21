@@ -3,6 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import pino from 'pino';
 import {
   AgentActivityNews,
+  AcceptSuggestionsUseCase,
   AgentAuthorizer,
   AgentPolicyGitFallback,
   ApproveAgentClientUseCase,
@@ -31,6 +32,15 @@ import {
   SummarizeProjectAgentsUseCase,
   GetReviewQueueUseCase,
   CountReviewQueueUseCase,
+  CreateHumanSuggestionUseCase,
+  CreateProposalUseCase,
+  describeSuggestions,
+  GitWriteGuard,
+  RejectSuggestionsUseCase,
+  ReplaceSuggestionUseCase,
+  SweepSuggestionsUseCase,
+  UndoAcceptedChangesForUserUseCase,
+  WithdrawSuggestionsUseCase,
   ListGrantedFilesUseCase,
   ListGrantedProjectsUseCase,
   ListNotificationsUseCase,
@@ -56,7 +66,16 @@ import {
   VerifyUserCodeUseCase,
 } from '@asciidocollab/domain';
 import type {
+  AcceptSuggestionsDependencies,
+  AgentGrantId,
   AgentReadDependencies,
+  AgentReviewDependencies,
+  DescribedSuggestion,
+  GitOperationRepository,
+  ProjectContentWrites,
+  ProjectId,
+  ReviewComment,
+  ReviewCommentRepository,
   OwnAgentGrantsDependencies,
   AgentClientRepository,
   AssetRepository,
@@ -95,6 +114,7 @@ import {
   PrismaNotificationRepository,
   PrismaPendingActionRepository,
   PrismaProjectAgentPolicyRepository,
+  PrismaProposalRepository,
   SignedAgentConsentRequests,
   SystemClock,
 } from '@asciidocollab/infrastructure';
@@ -216,6 +236,38 @@ export interface AgentContainer {
   readonly getReviewQueue: GetReviewQueueUseCase;
   /** Counts what waits for a person's decision in a project. */
   readonly countReviewQueue: CountReviewQueueUseCase;
+  /** Stores an agent's proposal. */
+  readonly createProposal: CreateProposalUseCase;
+  /** Puts an agent's corrected change in place of its outdated suggestion. */
+  readonly replaceSuggestion: ReplaceSuggestionUseCase;
+  /** Takes back an agent's own suggestions. */
+  readonly withdrawSuggestions: WithdrawSuggestionsUseCase;
+  /** Stores a person's suggestion. */
+  readonly createSuggestion: CreateHumanSuggestionUseCase;
+  /** Applies suggestions a person accepts. */
+  readonly acceptSuggestions: AcceptSuggestionsUseCase;
+  /** Takes back changes a person just accepted. */
+  readonly undoAcceptedChanges: UndoAcceptedChangesForUserUseCase;
+  /** Rejects suggestions for a person. */
+  readonly rejectSuggestions: RejectSuggestionsUseCase;
+  /** Outdates unfinished accepts and old suggestions. */
+  readonly sweepSuggestions: SweepSuggestionsUseCase;
+  /**
+   * Joins suggestions with their file, proposal and names.
+   *
+   * @param projectId - The project all of them are in.
+   * @param suggestions - What reviewers are about to read.
+   * @returns One description per suggestion, in the same order.
+   */
+  readonly describeSuggestions: (projectId: ProjectId, suggestions: readonly ReviewComment[]) => Promise<DescribedSuggestion[]>;
+  /**
+   * Counts a grant's open suggestions in a project, for the `Agent-Quota` header.
+   *
+   * @param projectId - Where they are.
+   * @param grantId - The grant that made them.
+   * @returns How many can still be accepted.
+   */
+  readonly countOpenSuggestions: (projectId: ProjectId, grantId: AgentGrantId) => Promise<number>;
   /** Takes one project out of an agent's grant. */
   readonly disconnectProjectAgent: DisconnectAgentFromProjectUseCase;
   /** Reads the instance agent settings for an administrator. */
@@ -260,6 +312,12 @@ export interface CreateAgentContainerInput {
   readonly regexEngine: RegexEngine;
   /** Tells the project's browsers and agents what changed. */
   readonly events: ProjectEventPublisher;
+  /** Review items, suggestions among them. */
+  readonly reviews: ReviewCommentRepository;
+  /** Where writes to project files are announced for git to wait on. */
+  readonly contentWrites: ProjectContentWrites;
+  /** The projects' git operations. */
+  readonly gitOperations: GitOperationRepository;
   /** Accounts: names in notices, the administrator flag. */
   readonly users: UserRepository;
 }
@@ -438,10 +496,29 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     collaboration,
     streams,
     pendingActions,
+    reviews: input.reviews,
+    clock,
     fileNodes: input.fileNodes,
     logger,
   };
-  const reviewQueue = { projects: input.projects, members, pendingActions, grants, clients, users: input.users };
+  const proposals = new PrismaProposalRepository(prisma);
+  const described = { documents: input.documents, fileNodes: input.fileNodes, proposals, grants, clients, users: input.users };
+  const reviewQueue = { ...described, projects: input.projects, members, pendingActions, reviews: input.reviews };
+  const agentReview: AgentReviewDependencies = { ...reads, documents: input.documents, reviews: input.reviews, proposals, clients, notifyUsers, endAgentGrant };
+  const decisions: AcceptSuggestionsDependencies = {
+    members,
+    reviews: input.reviews,
+    documents: input.documents,
+    collaboration,
+    gitWriteGuard: new GitWriteGuard(input.contentWrites, input.gitOperations),
+    grants,
+    clients,
+    events: input.events,
+    auditLog: auditLogs,
+    clock,
+    collabDeadlineMs: config.agent.collabCallDeadlineMs,
+    logger,
+  };
   const instanceSettings = { settings, users: input.users, streams, auditLogs, logger };
   return {
     addresses,
@@ -501,6 +578,25 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     summarizeForMembers: new SummarizeProjectAgentsForMembersUseCase(activeAgents, members),
     getReviewQueue: new GetReviewQueueUseCase(reviewQueue),
     countReviewQueue: new CountReviewQueueUseCase(reviewQueue),
+    createProposal: new CreateProposalUseCase(agentReview),
+    replaceSuggestion: new ReplaceSuggestionUseCase(agentReview),
+    withdrawSuggestions: new WithdrawSuggestionsUseCase(agentReview),
+    createSuggestion: new CreateHumanSuggestionUseCase({
+      reviews: input.reviews,
+      members,
+      fileNodes: input.fileNodes,
+      documents: input.documents,
+      events: input.events,
+      auditLog: auditLogs,
+      clock,
+      logger,
+    }),
+    acceptSuggestions: new AcceptSuggestionsUseCase(decisions),
+    undoAcceptedChanges: new UndoAcceptedChangesForUserUseCase({ ...decisions, documents: input.documents, fileNodes: input.fileNodes }),
+    rejectSuggestions: new RejectSuggestionsUseCase({ ...decisions, reviews: input.reviews }),
+    sweepSuggestions: new SweepSuggestionsUseCase({ ...decisions, reviews: input.reviews }),
+    describeSuggestions: (projectId, suggestions) => describeSuggestions(described, projectId, suggestions),
+    countOpenSuggestions: (projectId, grantId) => input.reviews.countOpenSuggestions(projectId, grantId),
     getInstanceSettings: new GetInstanceAgentSettingsUseCase(instanceSettings),
     updateInstanceSettings: new UpdateInstanceAgentSettingsUseCase(instanceSettings),
     policyGitFallback: new AgentPolicyGitFallback({ policies, grants, projects: input.projects, events: input.events, notifyUsers, clock, logger }),

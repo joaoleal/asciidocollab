@@ -4,6 +4,7 @@ import {
   AgentRefusal,
   AgentRefusedError,
   AgentStateTransitionError,
+  AnchorsChangedError,
   CollaborativeDocumentUnavailableError,
   ContentNotFoundError,
   DomainError,
@@ -17,6 +18,7 @@ import {
   ProjectNotFoundError,
   RepositoryNotConnectedError,
   ReviewItemNotFoundError,
+  ReviewOperationInvalidError,
   UserNotFoundError,
   ValidationError,
 } from '@asciidocollab/domain';
@@ -113,7 +115,12 @@ export function domainErrorProblem(error: DomainError): ProblemDetailsDto {
   if (error instanceof CollaborativeDocumentUnavailableError) {
     return problem('collaboration_unavailable', 503, 'Collaboration unavailable', 'The live document cannot be read right now; retry shortly.');
   }
-  if (error instanceof AgentStateTransitionError) {
+  if (error instanceof AnchorsChangedError) {
+    return conflictProblem(
+      error.changes.map(({ index, current }) => ({ index, reason: 'changed', current })),
+    );
+  }
+  if (error instanceof AgentStateTransitionError || error instanceof ReviewOperationInvalidError) {
     return problem('state_conflict', 409, 'State conflict', 'The resource is no longer in a state that allows this.');
   }
   return INTERNAL_ERROR;

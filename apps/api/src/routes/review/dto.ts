@@ -5,6 +5,7 @@ import type {
   AnchorDto,
   ReactionSummaryDto,
   ReviewUserDto,
+  SuggestionDto,
 } from '@asciidocollab/shared';
 
 /** Resolves a user id to its wire reference, or null when the user was deleted. */
@@ -104,12 +105,14 @@ export function toReviewItemDto(
  * @param reactions - All reactions for those items.
  * @param users - Resolver for author/assignee/resolver display names.
  * @param callerId - The requesting user's id.
+ * @param suggestions - What each suggestion among the items proposes, by item id.
  */
 export function toThreads(
   items: ReviewComment[],
   reactions: ReviewReaction[],
   users: UserLookup,
   callerId: string,
+  suggestions: ReadonlyMap<string, SuggestionDto> = new Map(),
 ): ThreadDto[] {
   const reactionsByItem = new Map<string, ReviewReaction[]>();
   for (const reaction of reactions) {
@@ -118,8 +121,11 @@ export function toThreads(
     list.push(reaction);
     reactionsByItem.set(key, list);
   }
-  const dto = (item: ReviewComment): ReviewItemDto =>
-    toReviewItemDto(item, reactionsByItem.get(item.id.value) ?? [], users, callerId);
+  const dto = (item: ReviewComment): ReviewItemDto => {
+    const mapped = toReviewItemDto(item, reactionsByItem.get(item.id.value) ?? [], users, callerId);
+    const suggestion = suggestions.get(item.id.value);
+    return suggestion === undefined ? mapped : { ...mapped, suggestion };
+  };
 
   const roots = items.filter((item) => item.isRoot());
   const repliesByRoot = new Map<string, ReviewComment[]>();

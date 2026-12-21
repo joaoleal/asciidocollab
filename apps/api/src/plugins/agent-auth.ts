@@ -3,6 +3,7 @@ import {
   AgentRequestRefusedError,
   DpopNonceRequiredError,
   InvalidDpopProofError,
+  ProjectId,
   utcDay,
 } from '@asciidocollab/domain';
 import type { AuthenticatedAgent } from '@asciidocollab/domain';
@@ -177,9 +178,19 @@ export async function agentSizeLimits(request: FastifyRequest): Promise<AgentSiz
   };
 }
 
+/** A UUID v4, the only form a project id takes. */
+const PROJECT_ID = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
+
+/** Reads the project a route's path names, or null for another path. */
+function projectOf(parameters: unknown): ProjectId | null {
+  if (typeof parameters !== 'object' || parameters === null || !('projectId' in parameters)) return null;
+  const { projectId } = parameters;
+  return typeof projectId === 'string' && PROJECT_ID.test(projectId) ? ProjectId.create(projectId) : null;
+}
+
 /**
- * Reads what the request's grant may still do today, as `Agent-Quota` announces it. The open-suggestion
- * allowance depends on the project, so it is left to the routes that know it.
+ * Reads what the request's grant may still do, as `Agent-Quota` announces it: applied changes today and,
+ * on a request about one project, open suggestions there.
  *
  * @param request - Agent request whose grant's daily usage is read.
  * @returns The allowance, or null for an unauthenticated request.
@@ -189,5 +200,11 @@ export async function agentAllowance(request: FastifyRequest): Promise<AgentAllo
   if (auth === undefined) return null;
   const { agent } = request.server;
   const used = await agent.usage.usedOn(auth.grant.id, utcDay(agent.clock.now()));
-  return { editsLeft: Math.max(0, auth.grant.quotas.editsPerDay - used), openSuggestionsLeft: null };
+  const { editsPerDay, openSuggestionsPerProject } = auth.grant.quotas;
+  const projectId = projectOf(request.params);
+  const open = projectId === null ? null : await agent.countOpenSuggestions(projectId, auth.grant.id);
+  return {
+    editsLeft: Math.max(0, editsPerDay - used),
+    openSuggestionsLeft: open === null ? null : Math.max(0, openSuggestionsPerProject - open),
+  };
 }

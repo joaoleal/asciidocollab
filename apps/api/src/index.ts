@@ -292,6 +292,9 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
         regexEngine: app.stores.regexEngine,
         events: app.projectEvents,
         users: app.repos.user,
+        reviews: app.repos.reviewComment,
+        contentWrites: app.repos.contentWrites,
+        gitOperations: app.repos.gitOperation,
       }),
     );
     await app.register(agentSweepsPlugin);

@@ -1,16 +1,26 @@
 import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
-import type { InjectOptions } from 'fastify';
+import type { FastifyInstance, InjectOptions } from 'fastify';
 import {
+  AcceptSuggestionsUseCase,
   CreateFileUseCase,
   DeleteFileUseCase,
+  DocumentId,
+  FileNodeId,
+  GitWriteGuard,
   RenameFileUseCase,
   RenameSymbolUseCase,
   ReplaceProjectContentUseCase,
+  ReviewAnchor,
+  ReviewComment,
+  ReviewCommentId,
   SaveDocumentContentUseCase,
+  Timestamps,
+  UndoAcceptedChangesForUserUseCase,
   UploadAssetUseCase,
   type GitOperationKind,
-  type ProjectId,
+  ProjectId,
+  YjsStateId,
 } from '@asciidocollab/domain';
 import { assetsRoutes } from '../../../src/routes/projects/assets';
 import { fileContentRoutes } from '../../../src/routes/projects/file-content';
@@ -19,6 +29,7 @@ import { fileTreeDeleteRoutes } from '../../../src/routes/projects/file-tree-del
 import { fileTreePatchRoutes } from '../../../src/routes/projects/file-tree-patch';
 import { projectRefactoringRoutes } from '../../../src/routes/projects/refactoring';
 import { projectSearchRoutes } from '../../../src/routes/projects/search';
+import { suggestionRoutes } from '../../../src/routes/projects/suggestions';
 import { decorateApp } from '../../helpers/decorate-app';
 
 jest.mock('../../../src/plugins/require-auth', () => ({
@@ -29,6 +40,13 @@ jest.mock('../../../src/plugins/require-auth', () => ({
 const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440002';
 const FILE_ID = '550e8400-e29b-41d4-a716-446655440003';
 const FOLDER_ID = '550e8400-e29b-41d4-a716-446655440004';
+
+const DOCUMENT_ID = '550e8400-e29b-41d4-a716-446655440005';
+const SUGGESTION_ID = '550e8400-e29b-41d4-a716-446655440006';
+const SUGGESTED_AT = new Date('2026-12-20T12:00:00.000Z');
+
+/** What applies accepted suggestions and undos to the live documents: the writing of both. */
+const liveSide = { execute: async () => ({ success: false as const, error: new Error('unused') }) };
 
 const boundary = '----write-during-git';
 const upload: InjectOptions = {
@@ -57,6 +75,16 @@ const WRITES: ReadonlyArray<[string, { execute: unknown }, InjectOptions]> = [
     url: `/projects/${PROJECT_ID}/files/${FILE_ID}`,
     payload: { name: 'renamed.adoc' },
   }],
+  ['an accepted suggestion', liveSide, {
+    method: 'POST',
+    url: `/projects/${PROJECT_ID}/suggestions/accept`,
+    payload: { items: [{ id: SUGGESTION_ID, updatedAt: SUGGESTED_AT.toISOString() }] },
+  }],
+  ['an undone accept', liveSide, {
+    method: 'POST',
+    url: `/projects/${PROJECT_ID}/suggestions/undo-accept`,
+    payload: { changes: [{ fileId: FILE_ID, range: 'AAEC', expected: 'new', replacement: 'old' }] },
+  }],
   ['a deletion', DeleteFileUseCase.prototype, { method: 'DELETE', url: `/projects/${PROJECT_ID}/files/${FILE_ID}` }],
   ['a symbol rename', RenameSymbolUseCase.prototype, {
     method: 'POST',
@@ -77,12 +105,83 @@ const WRITES: ReadonlyArray<[string, { execute: unknown }, InjectOptions]> = [
 
 const LIMITS = { rateLimitMax: 60, rateLimitWindow: 60_000 };
 
+/** An open suggestion as the store returns it. */
+function openSuggestion(): ReviewComment {
+  return new ReviewComment(
+    ReviewCommentId.create(SUGGESTION_ID),
+    ProjectId.create(PROJECT_ID),
+    DocumentId.create(DOCUMENT_ID),
+    null,
+    'suggestion',
+    '',
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    new ReviewAnchor(new Uint8Array([1]), { prefix: '', exact: 'old', suffix: '' }, 1, null),
+    new Timestamps(SUGGESTED_AT, SUGGESTED_AT),
+    {
+      operation: 'REPLACE',
+      text: 'new',
+      assetId: null,
+      targetPath: null,
+      targetFileNodeId: null,
+      baseAssetSha256: null,
+      outcome: 'OPEN',
+      rejectReason: null,
+      proposalId: null,
+      grantId: null,
+      answersThreadId: null,
+      requestedById: null,
+    },
+  );
+}
+
+/** The accept and undo use cases as the container builds them, over the server's own stores. */
+function suggestionDecisions(app: FastifyInstance) {
+  const { projectMember, contentWrites, gitOperation, auditLog } = app.repos;
+  const document = { id: DocumentId.create(DOCUMENT_ID), fileNodeId: FileNodeId.create(FILE_ID), yjsStateId: YjsStateId.create(DOCUMENT_ID) };
+  const shared = {
+    members: projectMember,
+    auditLog,
+    documents: { findById: async () => document, findByFileNodeId: async () => document },
+    fileNodes: { findById: async () => ({ id: FileNodeId.create(FILE_ID), projectId: ProjectId.create(PROJECT_ID) }) },
+    collaboration: { applySuggestions: () => liveSide.execute() },
+    gitWriteGuard: new GitWriteGuard(contentWrites, gitOperation),
+    grants: { findById: async () => null },
+    clients: { findById: async () => null },
+    events: { publish: jest.fn() },
+    clock: { now: () => SUGGESTED_AT },
+    collabDeadlineMs: 1000,
+    reviews: {
+      findSuggestions: async () => [openSuggestion()],
+      claimForAccept: async () => [openSuggestion()],
+      deleteAccepted: async () => {},
+      markAcceptOutdated: async () => {},
+    },
+  };
+  return {
+    acceptSuggestions: new AcceptSuggestionsUseCase(shared as never),
+    undoAcceptedChanges: new UndoAcceptedChangesForUserUseCase(shared as never),
+  };
+}
+
 async function buildServer(kind: GitOperationKind | null, role: string | null = 'owner') {
   const steps: string[] = [];
   const app = Fastify();
   await app.register(rateLimit, { global: false });
   app.addContentTypeParser('text/plain', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
   decorateApp(app, 'config', {
+    agent: {
+      browser: {
+        suggestionCreate: LIMITS,
+        suggestionAccept: LIMITS,
+        suggestionUndoAccept: LIMITS,
+        suggestionReject: LIMITS,
+      },
+    },
     storage: { maxUploadSizeBytes: 1000 },
     project: {
       fileContent: LIMITS,
@@ -117,6 +216,7 @@ async function buildServer(kind: GitOperationKind | null, role: string | null = 
       },
     },
   });
+  decorateApp(app, 'agent', suggestionDecisions(app));
   decorateApp(app, 'stores', { fileStore: {} });
   decorateApp(app, 'fileTreeEventBus', { emit: jest.fn() });
   for (const routes of [
@@ -127,6 +227,7 @@ async function buildServer(kind: GitOperationKind | null, role: string | null = 
     fileTreePatchRoutes,
     projectRefactoringRoutes,
     projectSearchRoutes,
+    suggestionRoutes,
   ]) {
     await app.register(routes);
   }

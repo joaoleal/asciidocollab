@@ -83,59 +83,96 @@ export const directEditBatchSchema = z
 /** A parsed edit batch. */
 export type DirectEditBatchInput = z.infer<typeof directEditBatchSchema>;
 
-/** One suggestion as reviewers and its agent see it. */
+/** The proposal a suggestion came with, as its reviewers read it: untrusted plain text. */
+export interface SuggestionProposalDto {
+  /** Proposal id. */
+  id: string;
+  /** What it is about. */
+  title: UntrustedTextDto;
+  /** Why the agent proposes it. */
+  rationale: UntrustedTextDto;
+}
+
+/** One suggestion as reviewers see it. */
 export interface SuggestionDto {
   /** Suggestion id (a review item). */
   id: string;
-  /** The proposal it belongs to. */
-  proposalId: string;
-  /** File it changes. */
-  fileId: string;
+  /** The proposal it belongs to; null for a person's own suggestion. */
+  proposal: SuggestionProposalDto | null;
+  /** The grant of the agent that made it, to filter by; null for a person's own. */
+  grantId: string | null;
+  /** File it changes; null once that file is gone. */
+  fileId: string | null;
+  /** The file's project path; null once that file is gone. */
+  filePath: string | null;
+  /** The 1-based line it was last seen at, or null. */
+  line: number | null;
   /** What it does. */
   op: SuggestionOperation;
   /** Whether it can still be accepted. */
   outcome: SuggestionOutcome;
-  /** The text it expects at its place. */
+  /** The text it expects at its place; empty for an insertion. */
   expected: UntrustedTextDto;
-  /** The text it puts there, absent for a deletion or a binary change. */
+  /** The text it puts there, null for a deletion or a binary change. */
   text: UntrustedTextDto | null;
-  /** Why the agent suggests it. */
+  /** Why it is suggested, or null when only the proposal says so. */
   rationale: UntrustedTextDto | null;
-  /** Who proposed it. */
+  /** Who made it. */
   author: AgentPersonDto;
+  /** The member the agent acts for; null for a person's own suggestion. */
+  actsFor: string | null;
+  /** The member who asked the agent for it, or null. */
+  askedBy: string | null;
   /** ISO creation time. */
   createdAt: string;
   /** ISO version stamp the reviewer sends back with a decision. */
   updatedAt: string;
 }
 
+/** Longest packed position of a passage, in base64 characters. */
+const PACKED_POSITION_MAX_LEN = 4096;
+
+/** A packed position pair in a shared document, opaque to everyone but the live side. */
+const packedPositionSchema = z.base64().min(1).max(PACKED_POSITION_MAX_LEN);
+
+/** Body of `POST /projects/:projectId/suggestions`: a change a person suggests to a passage they selected. */
+export const createSuggestionSchema = z
+  .object({
+    fileId: uuidSchema,
+    anchor: z
+      .object({
+        relPos: packedPositionSchema,
+        quote: z
+          .object({ prefix: z.string().max(256), exact: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN), suffix: z.string().max(256) })
+          .strict(),
+        lineHint: z.number().int().min(1).optional(),
+        sectionId: z.string().max(256).optional(),
+      })
+      .strict(),
+    text: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN),
+    rationale: z.string().max(4000).optional(),
+  })
+  .strict();
+/** A parsed suggestion of a person. */
+export type CreateSuggestionInput = z.infer<typeof createSuggestionSchema>;
+
+/** Most suggestions one decision may name. */
+export const DECIDED_SUGGESTIONS_MAX = 200;
+
 /** One reviewed item and the version the reviewer saw. */
 const decidedItemSchema = z.object({ id: uuidSchema, updatedAt: isoTimeSchema }).strict();
 
 /** Body of `POST /projects/:projectId/suggestions/accept`: exactly the suggestions the reviewer saw. */
-export const decideSuggestionsSchema = z.object({ items: z.array(decidedItemSchema).min(1).max(200) }).strict();
+export const decideSuggestionsSchema = z.object({ items: z.array(decidedItemSchema).min(1).max(DECIDED_SUGGESTIONS_MAX) }).strict();
 /** A parsed accept request. */
 export type DecideSuggestionsInput = z.infer<typeof decideSuggestionsSchema>;
 
 /** Body of `POST /projects/:projectId/suggestions/reject`; the reason reaches the agent. */
 export const rejectSuggestionsSchema = z
-  .object({ items: z.array(decidedItemSchema).min(1).max(200), reason: z.string().max(1000).optional() })
+  .object({ items: z.array(decidedItemSchema).min(1).max(DECIDED_SUGGESTIONS_MAX), reason: z.string().max(1000).optional() })
   .strict();
 /** A parsed reject request. */
 export type RejectSuggestionsInput = z.infer<typeof rejectSuggestionsSchema>;
-
-/** A half-open character range in a document. */
-export interface CharacterRangeDto {
-  /** First character offset. */
-  from: number;
-  /** Offset just past the last character. */
-  to: number;
-}
-
-const characterRangeSchema = z
-  .object({ from: z.number().int().nonnegative(), to: z.number().int().nonnegative() })
-  .strict()
-  .refine(({ from, to }) => from <= to, { error: 'The range ends before it starts.' });
 
 /** Body of `POST /projects/:projectId/suggestions/undo-accept`: the changes the accept notice reported. */
 export const undoAcceptSuggestionsSchema = z
@@ -145,25 +182,93 @@ export const undoAcceptSuggestionsSchema = z
         z
           .object({
             fileId: uuidSchema,
-            range: characterRangeSchema,
+            range: packedPositionSchema,
             expected: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN),
             replacement: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN),
           })
           .strict(),
       )
       .min(1)
-      .max(200),
+      .max(DECIDED_SUGGESTIONS_MAX),
   })
   .strict();
 /** A parsed undo request. */
 export type UndoAcceptSuggestionsInput = z.infer<typeof undoAcceptSuggestionsSchema>;
 
+/** A listed suggestion a decision left alone. */
+export interface SkippedSuggestionDto {
+  /** The suggestion. */
+  id: string;
+  /** Whether it is another version or being accepted by now, or gone. */
+  reason: 'changed' | 'missing';
+}
+
 /** Result of an accept: what landed (kept in the browser for Undo), what was outdated, what was skipped. */
 export interface AcceptSuggestionsResultDto {
-  /** Suggestions applied, with where they landed and the text they replaced. */
-  accepted: { id: string; fileId: string; range: CharacterRangeDto; replaced: string }[];
-  /** Suggestions whose expected text no longer matched, with the text now there. */
+  /** Suggestions applied: where the text is now (opaque, sent back to undo), the text put there and the text it replaced. */
+  accepted: { id: string; fileId: string; range: string; text: string; replaced: string }[];
+  /** Suggestions not applied, with the text now there; null when that is not known. */
   outdated: { id: string; current: string | null }[];
   /** Suggestions not attempted because they changed since the reviewer saw them or are gone. */
-  skipped: { id: string; reason: 'changed' | 'missing' }[];
+  skipped: SkippedSuggestionDto[];
+}
+
+/** Result of an undo. */
+export interface UndoAcceptSuggestionsResultDto {
+  /** How many changes were taken back. */
+  undone: number;
+  /** The others, by their position in the request: edited since, or with an unknown end. */
+  left: { index: number; reason: 'changed' | 'unknown' }[];
+}
+
+/** Result of a rejection. */
+export interface RejectSuggestionsResultDto {
+  /** Suggestions rejected and gone. */
+  rejected: string[];
+  /** Suggestions left alone. */
+  skipped: SkippedSuggestionDto[];
+}
+
+/** Body of `POST /agent/v1/projects/{p}/suggestions/withdraw`. */
+export const withdrawSuggestionsSchema = z.object({ ids: z.array(uuidSchema).min(1).max(DECIDED_SUGGESTIONS_MAX) }).strict();
+/** A parsed withdrawal. */
+export type WithdrawSuggestionsInput = z.infer<typeof withdrawSuggestionsSchema>;
+
+/** Result of a withdrawal. */
+export interface WithdrawSuggestionsResultDto {
+  /** Suggestions taken back. */
+  withdrawn: string[];
+  /** Suggestions that are decided, being accepted or not this agent's. */
+  skipped: string[];
+}
+
+/** A stored suggestion as the agent that made it is told: one for each separate region its change touches. */
+export interface StoredSuggestionDto {
+  /** Suggestion id. */
+  id: string;
+  /** What it does. */
+  op: SuggestionOperation;
+  /** Its first line, 1-based. */
+  line: number | null;
+  /** The text it changes, empty for an insertion. */
+  expected: UntrustedTextDto;
+  /** ISO version stamp. */
+  updatedAt: string;
+}
+
+/** Answer to a stored proposal. */
+export interface AgentProposalResultDto {
+  /** The proposal. */
+  proposalId: string;
+  /** Its suggestions. */
+  suggestions: StoredSuggestionDto[];
+}
+
+/** The bodies of the agent interface's review writes as JSON Schema, for its OpenAPI document. */
+export function agentReviewBodySchemas(): Record<'proposal' | 'replacement' | 'withdrawal', Record<string, unknown>> {
+  return {
+    proposal: { ...z.toJSONSchema(agentProposalSchema) },
+    replacement: { ...z.toJSONSchema(proposedSuggestionSchema) },
+    withdrawal: { ...z.toJSONSchema(withdrawSuggestionsSchema) },
+  };
 }

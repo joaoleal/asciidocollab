@@ -1,5 +1,6 @@
 /** @file Wire DTOs describing review items, anchors, reactions, and threads. */
 
+import type { SuggestionDto } from '../agent/suggestions.dto';
 import type { AnchorState, ReviewItemKind, ReviewItemStatus } from './enums';
 
 /** The text-quote selector captured at anchor creation, used for durable re-anchoring. */
@@ -71,7 +72,7 @@ export interface ReviewItemDto {
   projectId: string;
   /** The root item id when this is a reply; absent/undefined for roots. */
   parentId?: string;
-  /** Whether this item is a comment or a task. */
+  /** Whether this item is a comment, a task or a suggested change. */
   kind: ReviewItemKind;
   /** The (sanitized-on-render) body text; may contain emoji. */
   body: string;
@@ -97,6 +98,8 @@ export interface ReviewItemDto {
   fileNodeId?: string;
   /** A display name for {@link fileNodeId}'s file, populated alongside it by the project-wide list. */
   fileName?: string;
+  /** The suggested change, on a suggestion only. */
+  suggestion?: SuggestionDto;
   /** Aggregated reaction summaries. */
   reactions: ReactionSummaryDto[];
   /** Creation timestamp, ISO-8601. */

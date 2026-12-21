@@ -31,6 +31,7 @@ import { isAllowedReactionEmoji } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { sendReviewError } from './errors';
+import { toSuggestionDto } from './suggestion-dto';
 import { toReviewItemDto, toThreads, toReactionSummaries, type ReviewItemFileReference } from './dto';
 import { buildUserLookup, collectUserIds } from './user-lookup';
 
@@ -226,7 +227,10 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       if (!result.success) return sendReviewError(reply, result.error);
       const { items, reactions } = result.value;
       const lookup = await buildUserLookup(request.server.repos.user, collectUserIds(items, reactions));
-      return reply.status(200).send({ data: { threads: toThreads(items, reactions, lookup, actorOf(request).value) } });
+      const suggested = items.filter((item) => item.isSuggestion());
+      const described = suggested.length === 0 ? [] : await request.server.agent.describeSuggestions(projectId, suggested);
+      const suggestions = new Map(described.map((item) => [item.suggestion.id.value, toSuggestionDto(item)]));
+      return reply.status(200).send({ data: { threads: toThreads(items, reactions, lookup, actorOf(request).value, suggestions) } });
     },
   );
 

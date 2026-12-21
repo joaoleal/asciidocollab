@@ -38,7 +38,7 @@ const MINUTE = 60_000;
 /** Headers an authenticated agent sends; the stand-in authentication accepts any proof. */
 export const AGENT_HEADERS = { authorization: `DPoP ${VALID_TOKEN}`, dpop: 'proof' };
 
-/** The read use cases a route test scripts. */
+/** The use cases a route test scripts. */
 export interface ReadStubs {
   listProjects: jest.Mock;
   getProject: jest.Mock;
@@ -50,6 +50,9 @@ export interface ReadStubs {
   recheckStream: jest.Mock;
   authorizeStreamEvent: jest.Mock;
   unregisterStream: jest.Mock;
+  createProposal: jest.Mock;
+  replaceSuggestion: jest.Mock;
+  withdrawSuggestions: jest.Mock;
 }
 
 /** A built server and the stubs behind it. */
@@ -136,7 +139,7 @@ export interface AgentV1Limits {
 }
 
 /**
- * Builds the agent interface with stand-in authentication and scripted read use cases.
+ * Builds the agent interface with stand-in authentication and scripted use cases.
  *
  * @param limits - Allowances to tighten.
  * @returns The ready server and the stubs to script.
@@ -155,6 +158,9 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     recheckStream: jest.fn(),
     authorizeStreamEvent: jest.fn(),
     unregisterStream: jest.fn(),
+    createProposal: jest.fn(),
+    replaceSuggestion: jest.fn(),
+    withdrawSuggestions: jest.fn(),
   };
   decorateApp(app, 'config', {
     agent: { api: each(limits.perGrant ?? 1000), apiPerClient: each(1000), streams: { perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 } },
@@ -209,6 +215,10 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     openStream: { execute: stubs.openStream },
     recheckStream: { execute: stubs.recheckStream },
     authorizeStreamEvent: { execute: stubs.authorizeStreamEvent },
+    createProposal: { execute: stubs.createProposal },
+    replaceSuggestion: { execute: stubs.replaceSuggestion },
+    withdrawSuggestions: { execute: stubs.withdrawSuggestions },
+    countOpenSuggestions: async () => 4,
     streams: { unregister: stubs.unregisterStream },
   });
   await app.register(fileTreeEventBusPlugin);

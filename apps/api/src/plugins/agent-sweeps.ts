@@ -5,15 +5,17 @@ import type { FastifyInstance } from 'fastify';
 export const AGENT_SWEEP_INTERVAL_MS = 60_000;
 
 /**
- * Runs one pass of both agent sweeps: expired credential rows, then expired, idle and quota-paused
- * grants. Each sweep is atomic in the store, so concurrent passes on several API processes are safe.
+ * Runs one pass of the agent sweeps: expired credential rows, then expired, idle and quota-paused
+ * grants, then unfinished accepts and old suggestions. Each sweep is atomic in the store, so concurrent passes on several API processes are safe.
  *
  * @param app - The Fastify instance carrying the agent container.
- * @returns Resolves once both sweeps ran.
+ * @returns Resolves once every sweep ran.
  */
 export async function runAgentSweeps(app: FastifyInstance): Promise<void> {
   const credentials = await app.agent.sweepCredentials.execute();
   const grants = await app.agent.sweepGrants.execute();
+  const suggestions = await app.agent.sweepSuggestions.execute();
+  if (suggestions.outdated + suggestions.removedComments > 0) app.log.info({ suggestions }, 'agent sweep changed review items');
   if (grants.expired + grants.idle + grants.resumed > 0) app.log.info({ credentials, grants }, 'agent sweep changed grants');
 }
 
@@ -34,5 +36,5 @@ async function plugin(app: FastifyInstance): Promise<void> {
   });
 }
 
-/** Fastify plugin running the agent credential and grant sweeps. */
+/** Fastify plugin running the agent credential, grant and suggestion sweeps. */
 export const agentSweepsPlugin = fp(plugin, { name: 'agent-sweeps' });

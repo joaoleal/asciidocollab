@@ -8,6 +8,7 @@ import { agentFilesRoutes } from './files';
 import { agentMeRoutes } from './me';
 import { agentOutlineRoutes } from './outline';
 import { agentProjectsRoutes } from './projects';
+import { agentReviewRoutes } from './review';
 import { agentSearchRoutes } from './search';
 
 /** Where the agent interface lives. */
@@ -44,7 +45,10 @@ export async function agentV1Routes(app: FastifyInstance): Promise<void> {
           },
           security: [{ dpop: [] }],
         },
-        transform: ({ schema, url }) => ({ schema, url: url.startsWith(AGENT_API_PREFIX) ? url.slice(AGENT_API_PREFIX.length) : url }),
+        transform: ({ schema, url, route }) => ({
+          schema: route.config?.agentBody === undefined ? schema : { ...schema, body: route.config.agentBody },
+          url: url.startsWith(AGENT_API_PREFIX) ? url.slice(AGENT_API_PREFIX.length) : url,
+        }),
       });
 
       await outer.register(async (scope) => {
@@ -65,6 +69,7 @@ export async function agentV1Routes(app: FastifyInstance): Promise<void> {
         await scope.register(agentFilesRoutes);
         await scope.register(agentOutlineRoutes);
         await scope.register(agentSearchRoutes);
+        await scope.register(agentReviewRoutes);
         await scope.register(agentEventsRoutes);
       });
 

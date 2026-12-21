@@ -1,13 +1,22 @@
 import Fastify from 'fastify';
 import {
   AgentGrantId,
+  DocumentId,
+  FileNodeId,
+  FileNodeNotFoundError,
+  GitOperationInProgressError,
   PendingAction,
   PendingActionId,
   PermissionDeniedError,
   ProjectId,
   ProjectNotFoundError,
+  ReviewAnchor,
+  ReviewComment,
+  ReviewCommentId,
+  Timestamps,
+  ValidationError,
 } from '@asciidocollab/domain';
-import { reviewQueueRoutes } from '../../../src/routes/projects/suggestions';
+import { reviewQueueRoutes, suggestionRoutes } from '../../../src/routes/projects/suggestions';
 import { decorateApp } from '../../helpers/decorate-app';
 
 jest.mock('../../../src/plugins/require-auth', () => ({
@@ -25,6 +34,11 @@ const COUNT_URL = `/projects/${PROJECT_ID}/review-queue/count`;
 const CREATED = new Date('2026-12-20T12:00:00.000Z');
 const getReviewQueue = jest.fn();
 const countReviewQueue = jest.fn();
+const createSuggestion = jest.fn();
+const acceptSuggestions = jest.fn();
+const undoAcceptedChanges = jest.fn();
+const rejectSuggestions = jest.fn();
+const LIMIT = { rateLimitMax: 60, rateLimitWindow: 60_000 };
 
 /**
  * Builds the review queue routes with scripted use cases.
@@ -33,11 +47,19 @@ const countReviewQueue = jest.fn();
  */
 async function buildTestServer() {
   const app = Fastify();
+  decorateApp(app, 'config', {
+    agent: { browser: { suggestionCreate: LIMIT, suggestionAccept: LIMIT, suggestionUndoAccept: LIMIT, suggestionReject: LIMIT } },
+  });
   decorateApp(app, 'agent', {
+    createSuggestion: { execute: createSuggestion },
+    acceptSuggestions: { execute: acceptSuggestions },
+    undoAcceptedChanges: { execute: undoAcceptedChanges },
+    rejectSuggestions: { execute: rejectSuggestions },
     getReviewQueue: { execute: getReviewQueue },
     countReviewQueue: { execute: countReviewQueue },
   });
   await app.register(reviewQueueRoutes);
+  await app.register(suggestionRoutes);
   await app.ready();
   return app;
 }
@@ -112,6 +134,81 @@ describe('GET /projects/:projectId/review-queue', () => {
     ]);
   });
 
+  it('lists suggestions with their change, file, proposal and who asked for them', async () => {
+    const suggestion = new ReviewComment(
+      ReviewCommentId.create(ACTION_ID),
+      ProjectId.create(PROJECT_ID),
+      DocumentId.create(FILE_ID),
+      null,
+      'suggestion',
+      '',
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      new ReviewAnchor(null, { prefix: '', exact: 'old', suffix: '' }, 7, null),
+      new Timestamps(CREATED, CREATED),
+      {
+        operation: 'REPLACE',
+        text: 'new',
+        assetId: null,
+        targetPath: null,
+        targetFileNodeId: null,
+        baseAssetSha256: null,
+        outcome: 'OPEN',
+        rejectReason: null,
+        proposalId: null,
+        grantId: AgentGrantId.create(GRANT_ID),
+        answersThreadId: null,
+        requestedById: null,
+      },
+    );
+    const item = {
+      kind: 'suggestion',
+      suggestion,
+      file: { fileNodeId: FileNodeId.create(FILE_ID), path: 'docs/install.adoc' },
+      proposal: null,
+      agentName: 'Writer',
+      userName: 'Eddie',
+      requestedByName: 'Vera',
+    };
+    const cursor = `001797768000000_${ACTION_ID}`;
+    getReviewQueue.mockResolvedValue({ success: true, value: { items: [item], total: 2, next: cursor } });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `${QUEUE_URL}?cursor=${cursor}` });
+    expect(response.statusCode).toBe(200);
+    expect(getReviewQueue.mock.calls[0]?.[0]).toMatchObject({ after: cursor });
+    expect(response.json()).toEqual({
+      entries: [
+        {
+          kind: 'suggestion',
+          suggestion: {
+            id: ACTION_ID,
+            proposal: null,
+            grantId: GRANT_ID,
+            fileId: FILE_ID,
+            filePath: 'docs/install.adoc',
+            line: 7,
+            op: 'REPLACE',
+            outcome: 'OPEN',
+            expected: { untrusted: true, text: 'old' },
+            text: { untrusted: true, text: 'new' },
+            rationale: null,
+            author: { displayName: 'Writer', kind: 'agent' },
+            actsFor: 'Eddie',
+            askedBy: 'Vera',
+            createdAt: CREATED.toISOString(),
+            updatedAt: CREATED.toISOString(),
+          },
+        },
+      ],
+      total: 2,
+      nextCursor: cursor,
+    });
+  });
+
   it('reads no filter as every agent and every file, from the first page', async () => {
     getReviewQueue.mockResolvedValue({ success: true, value: { items: [], total: 0, next: null } });
     const app = await buildTestServer();
@@ -151,5 +248,102 @@ describe('GET /projects/:projectId/review-queue/count', () => {
     const malformed = await app.inject({ method: 'GET', url: '/projects/nope/review-queue/count' });
     expect([refused.statusCode, missing.statusCode, malformed.statusCode]).toEqual([403, 404, 400]);
     expect(countReviewQueue).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('deciding suggestions', () => {
+  const SUGGESTION_ID = '550e8400-e29b-41d4-a716-446655440006';
+  const OTHER_ID = '550e8400-e29b-41d4-a716-446655440007';
+  const BASE = `/projects/${PROJECT_ID}/suggestions`;
+  const items = [{ id: SUGGESTION_ID, updatedAt: CREATED.toISOString() }];
+  const anchor = { relPos: 'AAEC', quote: { prefix: 'The ', exact: 'old', suffix: ' text' }, lineHint: 3, sectionId: '_one' };
+  const change = { fileId: FILE_ID, range: 'AAEC', expected: 'new', replacement: 'old' };
+
+  const REQUESTS = [
+    ['making a suggestion', createSuggestion, BASE, { fileId: FILE_ID, anchor, text: 'new', rationale: 'Clearer.' }],
+    ['accepting', acceptSuggestions, `${BASE}/accept`, { items }],
+    ['undoing an accept', undoAcceptedChanges, `${BASE}/undo-accept`, { changes: [change] }],
+    ['rejecting', rejectSuggestions, `${BASE}/reject`, { items, reason: 'Too short.' }],
+  ] as const;
+
+  it('stores a person’s suggestion', async () => {
+    createSuggestion.mockResolvedValue({ success: true, value: { id: ReviewCommentId.create(SUGGESTION_ID) } });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'POST', url: BASE, payload: REQUESTS[0][3] });
+    expect([response.statusCode, response.json()]).toEqual([201, { id: SUGGESTION_ID }]);
+    const input = createSuggestion.mock.calls[0]?.[0];
+    expect(input).toMatchObject({
+      text: 'new',
+      rationale: 'Clearer.',
+      anchor: { relPos: new Uint8Array([0, 1, 2]), quote: anchor.quote, lineHint: 3, sectionId: '_one' },
+    });
+    expect([input.actorId.value, input.projectId.value, input.fileNodeId.value]).toEqual([ACTOR_ID, PROJECT_ID, FILE_ID]);
+  });
+
+  it('accepts exactly the listed versions and answers what undoing needs', async () => {
+    acceptSuggestions.mockResolvedValue({
+      success: true,
+      value: {
+        accepted: [{ id: ReviewCommentId.create(SUGGESTION_ID), fileNodeId: FileNodeId.create(FILE_ID), range: new Uint8Array([0, 1, 2]), text: 'new', replaced: 'old' }],
+        outdated: [{ id: ReviewCommentId.create(OTHER_ID), current: 'odd' }],
+        skipped: [{ id: ReviewCommentId.create(ACTION_ID), reason: 'missing' }],
+      },
+    });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'POST', url: `${BASE}/accept`, payload: { items } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      accepted: [{ id: SUGGESTION_ID, fileId: FILE_ID, range: 'AAEC', text: 'new', replaced: 'old' }],
+      outdated: [{ id: OTHER_ID, current: 'odd' }],
+      skipped: [{ id: ACTION_ID, reason: 'missing' }],
+    });
+    expect(acceptSuggestions.mock.calls[0]?.[0].items).toEqual([{ id: ReviewCommentId.create(SUGGESTION_ID), updatedAt: CREATED }]);
+  });
+
+  it('takes accepted changes back', async () => {
+    undoAcceptedChanges.mockResolvedValue({ success: true, value: { undone: 0, left: [{ index: 0, reason: 'changed' }] } });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'POST', url: `${BASE}/undo-accept`, payload: { changes: [change] } });
+    expect([response.statusCode, response.json()]).toEqual([200, { undone: 0, left: [{ index: 0, reason: 'changed' }] }]);
+    expect(undoAcceptedChanges.mock.calls[0]?.[0].changes).toEqual([
+      { fileNodeId: FileNodeId.create(FILE_ID), range: new Uint8Array([0, 1, 2]), expected: 'new', replacement: 'old' },
+    ]);
+  });
+
+  it('rejects with the reason for the agent', async () => {
+    rejectSuggestions.mockResolvedValue({ success: true, value: { rejected: [ReviewCommentId.create(SUGGESTION_ID)], skipped: [] } });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'POST', url: `${BASE}/reject`, payload: { items, reason: 'Too short.' } });
+    expect([response.statusCode, response.json()]).toEqual([200, { rejected: [SUGGESTION_ID], skipped: [] }]);
+    expect(rejectSuggestions.mock.calls[0]?.[0]).toMatchObject({ reason: 'Too short.' });
+  });
+
+  it.each(REQUESTS)('%s answers 403 for who may not edit, 404 for a missing file, 409 while git works, 400 and 500', async (_name, useCase, url, payload) => {
+    useCase
+      .mockResolvedValueOnce({ success: false, error: new PermissionDeniedError('Permission denied') })
+      .mockResolvedValueOnce({ success: false, error: new FileNodeNotFoundError(FILE_ID) })
+      .mockResolvedValueOnce({ success: false, error: new GitOperationInProgressError() })
+      .mockResolvedValueOnce({ success: false, error: new ValidationError('no') })
+      .mockResolvedValueOnce({ success: false, error: new ProjectNotFoundError(PROJECT_ID) });
+    const app = await buildTestServer();
+    const statuses: number[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      const response = await app.inject({ method: 'POST', url, payload });
+      statuses.push(response.statusCode);
+    }
+    expect(statuses).toEqual([403, 404, 409, 400, 500]);
+  });
+
+  it.each([
+    ['a suggestion without a position', BASE, { fileId: FILE_ID, anchor: { quote: anchor.quote }, text: 'new' }],
+    ['a suggestion for a malformed file id', BASE, { fileId: '550e8400-e29b-11d4-a716-446655440001', anchor, text: 'new' }],
+    ['an accept of nothing', `${BASE}/accept`, { items: [] }],
+    ['an accept without a version', `${BASE}/accept`, { items: [{ id: SUGGESTION_ID }] }],
+    ['an undo with an unreadable range', `${BASE}/undo-accept`, { changes: [{ ...change, range: '!' }] }],
+    ['a reason over 1000 characters', `${BASE}/reject`, { items, reason: 'x'.repeat(1001) }],
+  ])('refuses %s', async (_name, url, payload) => {
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'POST', url, payload });
+    expect([response.statusCode, response.json().error.code]).toEqual([400, 'VALIDATION_ERROR']);
   });
 });
