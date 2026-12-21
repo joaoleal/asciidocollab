@@ -150,6 +150,17 @@ describe('OpenEditSession', () => {
     expect(await world.sessions.renewOpen(GRANT, world.clock.now())).toEqual([]);
   });
 
+  it('shows nobody when the session is closed while it opens', async () => {
+    const world = await sessionWorld();
+    const show = world.collaboration.updateAgentPresence.bind(world.collaboration);
+    world.collaboration.updateAgentPresence = async (request) => {
+      if (request.upsert !== null) await world.sessions.closeAll({ kind: 'grant', grantId: GRANT }, world.clock.now());
+      return show(request);
+    };
+    expect(reasonOf(await world.open.execute(REQUEST, opening(world)))).toBe('not_in_grant');
+    expect(world.collaboration.sessions()).toEqual([]);
+  });
+
   it('refuses another agent’s edit in a claimed region with its holder, and lets the claiming one edit', async () => {
     const world = await sessionWorld({ policy: { mode: 'ALLOWED', allowDirectEdits: true, allowNewFiles: true, allowGitCommits: false, allowPushRequests: false, deleteMove: 'NEVER' }, gitConnected: true });
     await opened(world, { regions: [section(world.chapter, '_two')] });

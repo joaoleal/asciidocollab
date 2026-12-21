@@ -9,7 +9,7 @@
  */
 import { Decoration, EditorView, hoverTooltip, WidgetType, type DecorationSet, type Tooltip } from '@codemirror/view';
 import { StateEffect, StateField, type ChangeDesc, type Extension, type Range } from '@codemirror/state';
-import { appendVisibleText, splitInvisible } from '@/lib/codemirror/invisible-char-marks';
+import { appendVisibleText, nameInvisibleChars } from '@/lib/codemirror/invisible-char-marks';
 
 /** Class of the text an agent changed. */
 export const AGENT_CHANGE_CLASS = 'cm-agent-change';
@@ -48,13 +48,6 @@ function timeOf({ appliedAt }: PlacedAgentChange): string {
 
 function countEarlier(count: number): string {
   return `and ${count} earlier ${count === 1 ? 'change' : 'changes'}`;
-}
-
-/** The text with the characters nobody sees replaced by their names, for where only a string fits. */
-function withNamedChars(text: string): string {
-  return splitInvisible(text)
-    .map((run) => (run.mark === null ? run.text : `[${run.mark.label}]`))
-    .join('');
 }
 
 /** The flag at the start of changed text. */
@@ -112,7 +105,7 @@ function draw(changes: readonly PlacedAgentChange[]): DecorationSet {
   }
   const drawn: Range<Decoration>[] = [];
   for (const [position, [latest, ...earlier]] of starts) {
-    const name = `Changed by ${withNamedChars(authorOf(latest))}, ${timeOf(latest)}`;
+    const name = `Changed by ${nameInvisibleChars(authorOf(latest))}, ${timeOf(latest)}`;
     const widget = new ChangeFlag(earlier.length === 0 ? name : `${name}, ${countEarlier(earlier.length)}`);
     drawn.push(Decoration.widget({ widget, side: -1 }).range(position));
     // One underline is enough however many changes start here: the longest covers the others.

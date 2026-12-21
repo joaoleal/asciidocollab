@@ -196,7 +196,7 @@ function binding(text: string) {
   const doc = new Y.Doc();
   // The same shared text key `collabExtensions` binds to, so yCollab actually populates the view.
   if (text !== '') doc.getText(COLLAB_YTEXT_KEY).insert(0, text);
-  return { doc, awareness: new Awareness(doc) };
+  return { doc, awareness: new Awareness(doc), yjsStateId: 'document-1' };
 }
 
 describe('ThemeEditor — collaboration is passed through', () => {
@@ -315,7 +315,7 @@ describe('ThemeEditor — content survives the collab lifecycle', () => {
     // looking at a blank editor until the new binding finished syncing.
     const doc = new Y.Doc();
     doc.getText(COLLAB_YTEXT_KEY).insert(0, 'page:\n  layout: landscape\n');
-    const first = { doc, awareness: new Awareness(doc) };
+    const first = { doc, awareness: new Awareness(doc), yjsStateId: 'document-1' };
     const { container, rerender } = render(
       <ThemeEditor content="" canEdit path="t-theme.yml" collab={first} />,
     );
@@ -327,7 +327,7 @@ describe('ThemeEditor — content survives the collab lifecycle', () => {
         content=""
         canEdit
         path="t-theme.yml"
-        collab={{ doc, awareness: new Awareness(doc) }}
+        collab={{ doc, awareness: new Awareness(doc), yjsStateId: 'document-1' }}
       />,
     );
     expect(container.querySelector('.cm-editor')).toBe(view);
@@ -342,7 +342,7 @@ describe('ThemeEditor — content survives the collab lifecycle', () => {
     // (which cannot duplicate — it IS what Yjs holds) makes the recreation lossless.
     const doc = new Y.Doc();
     doc.getText(COLLAB_YTEXT_KEY).insert(0, 'page:\n  layout: landscape\n');
-    const collab = { doc, awareness: new Awareness(doc) };
+    const collab = { doc, awareness: new Awareness(doc), yjsStateId: 'document-1' };
 
     const { container, rerender } = render(
       <ThemeEditor content="" canEdit path="t-theme.yml" collab={collab} connectionState="synced" />,

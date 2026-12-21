@@ -617,7 +617,7 @@ describe('useEditorMount getProjectIndex accessor', () => {
 function collabOptions(doc: Y.Doc, awareness: Awareness, overrides: Partial<MountOptions> = {}): MountOptions {
   return baseOptions({
     content: 'rest content that must be ignored\n',
-    collabExtension: collabExtensions(doc, awareness),
+    collabExtension: collabExtensions(doc, awareness, 'document-1'),
     ...overrides,
   });
 }

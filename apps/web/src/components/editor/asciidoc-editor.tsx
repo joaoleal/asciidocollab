@@ -509,8 +509,8 @@ export function AsciiDocEditor({
   // yCollab binding for the collab path; memoized on the doc/awareness identity so it is rebuilt
   // only when the room changes (the editor remounts via remountKey at the same time).
   const collabExtension = useMemo(
-    () => (collab ? collabExtensions(collab.doc, collab.awareness) : undefined),
-    [collab?.doc, collab?.awareness],
+    () => (collab ? collabExtensions(collab.doc, collab.awareness, collab.yjsStateId) : undefined),
+    [collab?.doc, collab?.awareness, collab?.yjsStateId],
   );
 
   // In-editor symbol rename-suggestion (feature 033). Built once with ref-based getters so it never
@@ -935,6 +935,7 @@ export function AsciiDocEditor({
         toolbarRows={toolbarRows}
         setToolbarRows={setToolbarRows}
         awareness={collab?.awareness}
+        yjsStateId={collab?.yjsStateId}
         onGoToSymbol={onGoToSymbol}
         onRefactor={onRefactor}
       />

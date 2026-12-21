@@ -19,7 +19,7 @@ describe('preview continuity on collab path', () => {
       state: EditorState.create({
         doc: '',
         extensions: [
-          collabExtensions(doc, awareness),
+          collabExtensions(doc, awareness, 'document-1'),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) changes.push(update.state.doc.toString());
           }),

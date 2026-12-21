@@ -66,7 +66,7 @@ describe('grammar checking never mutates shared content (except an accepted fix)
     const parent = document.createElement('div');
     document.body.append(parent);
     const view = new EditorView({
-      state: EditorState.create({ extensions: [langExtension, collabExtensions(ydoc, awareness)] }),
+      state: EditorState.create({ extensions: [langExtension, collabExtensions(ydoc, awareness, 'document-1')] }),
       parent,
     });
     const ytext = ydoc.getText(COLLAB_YTEXT_KEY);
@@ -92,7 +92,7 @@ describe('grammar checking never mutates shared content (except an accepted fix)
     const parent = document.createElement('div');
     document.body.append(parent);
     const view = new EditorView({
-      state: EditorState.create({ extensions: [collabExtensions(ydoc, awareness)] }),
+      state: EditorState.create({ extensions: [collabExtensions(ydoc, awareness, 'document-1')] }),
       parent,
     });
     const ytext = ydoc.getText(COLLAB_YTEXT_KEY);

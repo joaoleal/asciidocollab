@@ -337,4 +337,11 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
     unmount();
     expect(handlers.get('stateless')?.size ?? 0).toBe(0);
   });
+
+  test('leaves agents out: they are nobody with a file open, and have their own marks', () => {
+    const agent = { user: { kind: 'agent', agentName: 'Writer', onBehalfOf: 'Ann', color: 'red' }, openFileNodeId: 'file-a' };
+    const states = new Map<number, FakeState>([[2, agent], [3, { user: fakeUser('u-bea', 'Bea'), openFileNodeId: 'file-a' }]]);
+    const { result } = render({ states, localClientId: 1, openFileNodeId: null });
+    expect(result.current.get('file-a')?.map(({ name }) => name)).toEqual(['Bea']);
+  });
 });

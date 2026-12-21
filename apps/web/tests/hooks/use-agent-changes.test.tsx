@@ -78,7 +78,7 @@ describe('useAgentChanges', () => {
   it('shows the latest read when an earlier one is answered after it', async () => {
     const doc = shared('One two three.');
     const answers: ((changes: AgentChangeDto[]) => void)[] = [];
-    globalThis.fetch = jest.fn(() => new Promise((resolve) => {
+    globalThis.fetch = jest.fn().mockImplementation(() => new Promise((resolve) => {
       answers.push((changes) => resolve({ ok: true, status: 200, json: async () => ({ changes }) }));
     }));
     const { result, rerender } = run(doc);

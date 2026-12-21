@@ -202,7 +202,7 @@ const mockUseAutoSave = useAutoSave as jest.Mock;
 function makeBinding(role: 'editor' | 'observer'): CollabBinding {
   return {
     doc: {} as unknown as Y.Doc,
-    awareness: {} as unknown as Awareness,
+    awareness: { clientID: 1, getStates: () => new Map(), on: jest.fn(), off: jest.fn() } as unknown as Awareness,
     documentId: 'doc-1',
     connectionState: 'synced',
     role,

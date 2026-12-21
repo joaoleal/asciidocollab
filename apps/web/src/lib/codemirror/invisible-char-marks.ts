@@ -139,6 +139,18 @@ function createMark({ label, title }: InvisibleMark): HTMLElement {
 }
 
 /**
+ * Replaces the characters nobody sees by their names, for where only a string fits.
+ *
+ * @param text - Text other people wrote.
+ * @returns It with each such character named in brackets.
+ */
+export function nameInvisibleChars(text: string): string {
+  return splitInvisible(text)
+    .map((run) => (run.mark === null ? run.text : `[${run.mark.label}]`))
+    .join('');
+}
+
+/**
  * Appends a text to an element as plain text, with its invisible characters named.
  *
  * @param parent - Where the text goes.

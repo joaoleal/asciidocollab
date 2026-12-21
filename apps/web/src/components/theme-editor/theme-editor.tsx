@@ -58,6 +58,8 @@ export interface ThemeEditorCollab {
   readonly doc: Y.Doc;
   /** The awareness channel carrying presence and remote cursors. */
   readonly awareness: Awareness;
+  /** The document's id, by which agents name the places they work at. */
+  readonly yjsStateId: string;
 }
 
 interface ThemeEditorProperties {
@@ -233,8 +235,8 @@ export function ThemeEditor({
 
   // Memoised on the doc/awareness identity so a parent re-render does not remount the view.
   const collabExtension = useMemo(
-    () => (collab ? collabExtensions(collab.doc, collab.awareness) : undefined),
-    [collab?.doc, collab?.awareness],
+    () => (collab ? collabExtensions(collab.doc, collab.awareness, collab.yjsStateId) : undefined),
+    [collab?.doc, collab?.awareness, collab?.yjsStateId],
   );
 
   // Mount ONCE per Y.Doc, not per binding object.

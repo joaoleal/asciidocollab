@@ -235,7 +235,7 @@ export function ContentArea({
         projectId={projectId}
         fileNodeId={selectedFile.nodeId}
         initialEtag={contentState.etag}
-        collab={collab ? { doc: collab.doc, awareness: collab.awareness } : null}
+        collab={collab ? { doc: collab.doc, awareness: collab.awareness, yjsStateId: collab.yjsStateId } : null}
         connectionState={connectionState}
         refusalNotice={refusalNotice}
         collabUnavailable={collabUnavailable}
