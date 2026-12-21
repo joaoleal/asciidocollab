@@ -1,0 +1,50 @@
+= A Practical Guide to AsciiDoc
+Ana Rita; Peter
+:doctype: book
+:revdate: 2026-11-30
+:description: How to write, organise, and publish documents in AsciiDoc, from a first page to a whole book.
+:title-logo-image: image:logo.svg[pdfwidth=1.3in,align=center]
+:toc:
+:toclevels: 2
+:sectnums:
+:sectnumlevels: 3
+:sectanchors:
+include::_attributes.adoc[]
+
+[preface]
+== About this guide
+
+This guide is for people who write documentation, books, and reports in {markup}.
+It starts with a single page and ends with a book in many files.
+
+The guide is written in {markup} too, so its source is an example of everything it describes.
+You can read that source at {repo-url}.
+
+include::chapters/01-introduction.adoc[]
+
+include::chapters/02-first-document.adoc[]
+
+include::chapters/03-from-source-to-page.adoc[]
+
+include::chapters/04-building-blocks.adoc[]
+
+include::chapters/05-formulas.adoc[]
+
+include::chapters/06-long-documents.adoc[]
+
+include::chapters/appendix-a-quick-reference.adoc[]
+
+:sectnums!:
+
+[bibliography]
+== References
+
+* [[[knuth1984,1]]] Donald Knuth.
+_The TeXbook_.
+Addison-Wesley, 1984.
+* [[[lamport1994,2]]] Leslie Lamport.
+_LaTeX: A Document Preparation System_.
+Second edition. Addison-Wesley, 1994.
+* [[[walsh1999,3]]] Norman Walsh and Leonard Muellner.
+_DocBook: The Definitive Guide_.
+O'Reilly, 1999.

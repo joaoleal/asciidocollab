@@ -5,13 +5,13 @@ import { CAST, addMember, backstage, clearProjects, prepareCast, publishSamplePr
 import { Clip, type Area, type Layout } from './recorder';
 import { caretAfter, dressPreview, edgeOf, lineWith, openFile, scrollToLine } from './stage';
 
-const FILE = '05-capacity-planning.adoc';
+const FILE = '05-formulas.adoc';
 const MESSAGE = 'Point readers to the checklist';
 /** The address typed on screen. The request goes to the repository on this machine instead. */
-const SHOWN_URL = 'https://git.example.org/tidewater/guide.git';
+const SHOWN_URL = 'https://git.example.org/docs/guide.git';
 
 /** What Peter adds to the chapter from another computer. */
-const PETERS_LINE = { after: 'The method uses a few simple formulas.', text: 'Plan again whenever the workload changes.' };
+const PETERS_LINE = { after: 'Every formula here is written in LaTeX.', text: 'AsciiMath works too.' };
 
 /** The header's git controls, to zoom on. */
 const GIT_BAR: Area = { x: 560, y: 60, width: 700, height: 130 };
@@ -66,7 +66,7 @@ test('git', async ({ browser }) => {
       await settleProject(page, projectId);
       await addMember(page, projectId, CAST.peter, 'editor');
       await page.reload();
-      await openFile(page, FILE, 'Capacity planning');
+      await openFile(page, FILE, 'Writing formulas');
       await dressPreview(page);
       await page.waitForTimeout(2500);
     });
@@ -74,8 +74,8 @@ test('git', async ({ browser }) => {
   });
 
   await clip.step('s2', only, async () => {
-    await caretAfter(ana, 'They give a starting point');
-    await ana.type(' The checklist at the end sums it up.');
+    await caretAfter(ana, 'The examples are short enough');
+    await ana.type(' The checklist at the end sums them up.');
     const commit = page.getByRole('button', { name: 'Commit', exact: true });
     await clip.cut(async () => {
       await expect(commit).toBeEnabled({ timeout: 30_000 });
@@ -98,12 +98,12 @@ test('git', async ({ browser }) => {
 
   const pull = page.getByRole('button', { name: /pull available/i });
   await clip.cut(async () => {
-    pushChangesTo(authed.href, 'main', 'Say when to plan again', (files) => {
+    pushChangesTo(authed.href, 'main', 'Mention AsciiMath', (files) => {
       const file = `chapters/${FILE}`;
       files.write(file, files.read(file).replace(PETERS_LINE.after, `${PETERS_LINE.after}\n${PETERS_LINE.text}`));
     }, CAST.peter);
-    pushChangesTo(authed.href, 'main', 'Start a chapter on monitoring', (files) => {
-      files.write('chapters/07-monitoring.adoc', '[[monitoring]]\n== Monitoring\n\nThis chapter shows which figures to watch.\n');
+    pushChangesTo(authed.href, 'main', 'Start a chapter on slides', (files) => {
+      files.write('chapters/07-slides.adoc', '[[slides]]\n== Slides\n\nThis chapter turns a document into a talk.\n');
     }, CAST.peter);
     await expect(pull).toBeVisible({ timeout: 90_000 });
     await page.waitForTimeout(800);
@@ -112,13 +112,13 @@ test('git', async ({ browser }) => {
   await clip.step('s3', only, async () => {
     await ana.click(pull);
     const dialog = dialogTitled(page, 'Pull from remote');
-    await expect(dialog.getByText('Start a chapter on monitoring')).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.getByText('Start a chapter on slides')).toBeVisible({ timeout: 15_000 });
     await ana.focusOn({ x: 430, y: 280, width: 420, height: 340 }, async () => {
-      await ana.moveTo(dialog.getByText('Start a chapter on monitoring'));
+      await ana.moveTo(dialog.getByText('Start a chapter on slides'));
     }, 1300);
     await ana.click(dialog.getByRole('button', { name: 'Pull', exact: true }));
     await expect(lineWith(page, PETERS_LINE.text)).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId('tree-node-07-monitoring.adoc')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('tree-node-07-slides.adoc')).toBeVisible({ timeout: 30_000 });
     await ana.glide(await edgeOf(lineWith(page, PETERS_LINE.text), 'end'));
     await page.waitForTimeout(1200);
   });
@@ -129,7 +129,7 @@ test('git', async ({ browser }) => {
     await page.waitForTimeout(500);
     await ana.click(undo);
     await expect(lineWith(page, PETERS_LINE.text)).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.getByTestId('tree-node-07-monitoring.adoc')).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId('tree-node-07-slides.adoc')).toHaveCount(0, { timeout: 30_000 });
     await page.waitForTimeout(1500);
   });
 
@@ -145,11 +145,11 @@ test('git', async ({ browser }) => {
     await expect(history).toBeHidden();
     // The main file has lines by both of them.
     await ana.click(page.getByTestId('tree-node-guide.adoc'));
-    await expect(lineWith(page, "= Tidewater Operator's Guide")).toBeVisible();
+    await expect(lineWith(page, "= A Practical Guide to AsciiDoc")).toBeVisible();
     await ana.click(page.getByRole('tab', { name: 'Settings' }));
     await ana.click(page.getByRole('button', { name: 'Blame' }));
     await expect(page.locator('.cm-blame-gutter .cm-blame-avatar').first()).toBeVisible({ timeout: 30_000 });
-    await scrollToLine(ana, 'include::chapters/04-configuration.adoc');
+    await scrollToLine(ana, 'include::chapters/04-building-blocks.adoc');
     await ana.focusOn({ x: 260, y: 230, width: 480, height: 330 }, async () => {
       await ana.moveTo(page.locator('.cm-blame-gutter [aria-label*="by Peter"]').first());
     }, 1800);

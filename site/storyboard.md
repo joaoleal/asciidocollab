@@ -26,11 +26,11 @@ Each has a chosen avatar, never the default initials.
 
 ## The sample project
 
-An operator's guide for a fictional software product, written for the videos so it raises no licence questions. It is
-a book of about 40 pages in eight files: a main file that includes the chapters, a shared attributes file, six chapters
-and an appendix. Between them they use tables, code listings with callouts, admonitions, diagrams, formulas, footnotes,
-cross-references, citations, images drawn for the project, and a PDF theme with its own colours and fonts. The project
-is a Git repository with a few weeks of history from Ana Rita and Peter.
+A guide to AsciiDoc, written in AsciiDoc and made for the videos, so it raises no licence questions. It is a book of
+about 30 pages: a main file that includes the chapters, a shared attributes file, six chapters and an appendix. Between
+them they use tables, code listings with callouts, admonitions, diagrams, formulas, footnotes, cross-references,
+citations, images drawn for the project, and a PDF theme with its own colours and fonts. The project is a Git repository
+with four weeks of history from Ana Rita and Peter.
 
 ## 1. Hero (home page, about 15 s, loops, music only)
 

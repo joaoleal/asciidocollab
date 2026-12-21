@@ -7,10 +7,10 @@ import { readerFor } from './pdf-reader';
 import { Clip, VIDEO_ROOT, type Area, type Layout } from './recorder';
 import { dressPreview, lineWith, openFile, scrollToLine, select, selectOn } from './stage';
 
-const CHAPTER = '05-capacity-planning.adoc';
-const HEADING = 'Capacity planning';
-const NEW_HEADING = 'Planning for growth';
-const THEME = 'tidewater-theme.yml';
+const CHAPTER = '05-formulas.adoc';
+const HEADING = 'Writing formulas';
+const NEW_HEADING = 'Formulas in your text';
+const THEME = 'guide-theme.yml';
 
 /** Waits until the PDF preview has drawn the current text. */
 async function previewSettled(page: Page): Promise<void> {
@@ -73,7 +73,7 @@ test('export', async ({ browser }) => {
       await page.waitForTimeout(800);
     });
     await page.waitForTimeout(700);
-    for (const number of [5, 17, 29]) {
+    for (const number of [5, 12, 22]) {
       const thumbnail = page.getByRole('link', { name: `Page ${number}`, exact: true });
       await thumbnail.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'smooth' }));
       await page.waitForTimeout(700);
@@ -105,7 +105,7 @@ test('export', async ({ browser }) => {
       await page.waitForTimeout(800);
     });
     await page.waitForTimeout(1500);
-    await ana.click(page.getByRole('link', { name: /How an event moves/ }).first());
+    await ana.click(page.getByRole('link', { name: /How a document is converted/ }).first());
     await page.waitForTimeout(700);
     await ana.glide({ x: 760, y: 480 });
     for (let turn = 0; turn < 60; turn++) {
@@ -120,7 +120,7 @@ test('export', async ({ browser }) => {
     // The preview stays on the chapter's first page while its title is typed.
     await page.getByRole('button', { name: 'disable scroll sync' }).click();
     await previewSettled(page);
-    await turnTo(page, 29);
+    await turnTo(page, 21);
   });
 
   await clip.step('s3', only, async () => {
@@ -167,7 +167,8 @@ test('export', async ({ browser }) => {
       await openChapter(NEW_HEADING);
       await page.getByTestId('preview-mode-pdf').click();
       await previewSettled(page);
-      await turnTo(page, 29);
+      // The numbers take room, so the chapter starts one page later.
+      await turnTo(page, 22);
     });
     await ana.focusOn(await pdfArea(page), () => page.waitForTimeout(2600));
   });

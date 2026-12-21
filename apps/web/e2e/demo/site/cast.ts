@@ -17,7 +17,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 const REMOTE_PORT = process.env.ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT ?? '4020';
 const REMOTE_TOKEN = process.env.ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN ?? 'dev-git-token';
 const STATE_ROOT = path.join(VIDEO_ROOT, 'build/state');
-const PASSWORD = 'Tidewater-Demo-2026!';
+const PASSWORD = 'Guide-Demo-2026!';
 
 /** One person on screen. */
 export interface Person {
@@ -35,10 +35,10 @@ export const CAST = {
 } satisfies Record<string, Person>;
 
 /** The project's name, as the dashboard shows it. */
-export const PROJECT_NAME = "Tidewater Operator's Guide";
+export const PROJECT_NAME = 'A Practical Guide to AsciiDoc';
 
 /** Names and product terms in the guide, which the project's dictionary accepts. */
-const DICTIONARY = ['Chidinma', 'Okafor', 'Lindqvist', 'Northgate', 'Tomás', 'Vásquez', 'Fernhill', 'RHEL', 'chrony', 'tcp', 'S3', 'Mats', 'Haldane', 'Tidewater'];
+const DICTIONARY = ['AsciiDoc', 'Asciidoctor', 'AsciiMath', 'DocBook', 'EPUB3', 'H2O', 'EPUB', 'Knuth', 'Lamport', 'LaTeX', 'Leonard', 'macOS', 'MathML', 'Muellner', 'Plex', 'Rackham', 'TeXbook', 'Tidmarsh', 'YAML'];
 
 /**
  * Path of a person's saved session, for opening their recorded window already signed in.
@@ -157,8 +157,8 @@ export async function backstage(browser: Browser, person: Person): Promise<Page>
  * @returns The repository's URL, without credentials.
  */
 export function publishSampleProject(): string {
-  const name = `tidewater-guide-${Date.now().toString(36)}`;
-  const work = mkdtempSync(path.join(tmpdir(), 'tidewater-'));
+  const name = `asciidoc-guide-${Date.now().toString(36)}`;
+  const work = mkdtempSync(path.join(tmpdir(), 'asciidoc-guide-'));
   const target = path.join(work, 'repo');
   try {
     execFileSync(path.join(VIDEO_ROOT, 'sample-project/make-history.sh'), [target], { stdio: 'pipe' });

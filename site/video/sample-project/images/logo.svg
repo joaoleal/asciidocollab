@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+  <title>A Practical Guide</title>
+  <!-- Mark: a page with a heading, a list and a paragraph -->
+  <rect x="24" y="14" width="104" height="132" rx="10" fill="#0E5A6B"/>
+  <text x="38" y="56" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" font-size="32" font-weight="bold" fill="#F4ECDD">==</text>
+  <rect x="82" y="40" width="32" height="8" rx="4" fill="#F4ECDD"/>
+  <circle cx="44" cy="78" r="5" fill="#D9643A"/><rect x="58" y="74" width="56" height="8" rx="4" fill="#1C8C9E"/>
+  <circle cx="44" cy="98" r="5" fill="#D9643A"/><rect x="58" y="94" width="44" height="8" rx="4" fill="#1C8C9E"/>
+  <rect x="39" y="116" width="75" height="8" rx="4" fill="#F4ECDD"/>
+</svg>

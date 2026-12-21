@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="440" viewBox="0 0 830 440" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <title>The files of this guide</title>
+  <rect x="30" y="198" width="200" height="42" rx="6" fill="#0E5A6B" stroke="#9FB8BF"/><text x="48" y="225" font-size="17" fill="#FFFFFF" font-weight="bold">guide.adoc</text>
+  <rect x="440" y="18" width="372" height="42" rx="6" fill="#F4ECDD" stroke="#9FB8BF"/><text x="458" y="45" font-size="17" fill="#0E5A6B">_attributes.adoc</text>
+  <path d="M230 219 C330 219 340 39 432 39" fill="none" stroke="#1C8C9E" stroke-width="2" stroke-dasharray="6 5"/>
+  <rect x="440" y="76" width="372" height="42" rx="6" fill="#E6F1F3" stroke="#9FB8BF"/><text x="458" y="103" font-size="17" fill="#0E5A6B">chapters/01-introduction.adoc</text>
+  <path d="M230 219 C330 219 340 97 432 97" fill="none" stroke="#1C8C9E" stroke-width="2"/>
+  <rect x="440" y="127" width="372" height="42" rx="6" fill="#E6F1F3" stroke="#9FB8BF"/><text x="458" y="154" font-size="17" fill="#0E5A6B">chapters/02-first-document.adoc</text>
+  <path d="M230 219 C330 219 340 148 432 148" fill="none" stroke="#1C8C9E" stroke-width="2"/>
+  <rect x="440" y="178" width="372" height="42" rx="6" fill="#E6F1F3" stroke="#9FB8BF"/><text x="458" y="205" font-size="17" fill="#0E5A6B">chapters/03-from-source-to-page.adoc</text>
+  <path d="M230 219 C330 219 340 199 432 199" fill="none" stroke="#1C8C9E" stroke-width="2"/>
+  <rect x="440" y="229" width="372" height="42" rx="6" fill="#E6F1F3" stroke="#9FB8BF"/><text x="458" y="256" font-size="17" fill="#0E5A6B">chapters/04-building-blocks.adoc</text>
+  <path d="M230 219 C330 219 340 250 432 250" fill="none" stroke="#1C8C9E" stroke-width="2"/>
+  <rect x="440" y="280" width="372" height="42" rx="6" fill="#E6F1F3" stroke="#9FB8BF"/><text x="458" y="307" font-size="17" fill="#0E5A6B">chapters/05-formulas.adoc</text>
+  <path d="M230 219 C330 219 340 301 432 301" fill="none" stroke="#1C8C9E" stroke-width="2"/>
+  <rect x="440" y="331" width="372" height="42" rx="6" fill="#E6F1F3" stroke="#9FB8BF"/><text x="458" y="358" font-size="17" fill="#0E5A6B">chapters/06-long-documents.adoc</text>
+  <path d="M230 219 C330 219 340 352 432 352" fill="none" stroke="#1C8C9E" stroke-width="2"/>
+  <rect x="440" y="382" width="372" height="42" rx="6" fill="#E6F1F3" stroke="#9FB8BF"/><text x="458" y="409" font-size="17" fill="#0E5A6B">chapters/appendix-a-quick-reference.adoc</text>
+  <path d="M230 219 C330 219 340 403 432 403" fill="none" stroke="#1C8C9E" stroke-width="2"/>
+</svg>

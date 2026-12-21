@@ -1,0 +1,229 @@
+[[from-source-to-page]]
+== From source to page
+
+This chapter describes what happens between the file you write and the page people read.
+Knowing this helps you choose a format, change the design, and find the cause of a surprise.
+
+[[conversion]]
+=== How a document is converted
+
+Every document takes the same path.
+A parser reads the source and builds a model of it, and a converter writes the result to a file.
+
+[[conversion-diagram]]
+.The path of one document
+[mermaid]
+....
+graph LR
+  S[Source] --> P[Parser]
+  P --> M[Model]
+  M --> C[Converter]
+  C --> H[Web page]
+....
+
+The model sits in the middle on purpose.
+A converter turns the model into one output format.
+The parser does not know which one, so a new format needs a new converter and nothing else.
+
+Your source never mentions the format either.
+This is why the same file can become a web page today and a PDF tomorrow.
+
+[[steps]]
+=== The steps in detail
+
+[[parser]]
+==== The parser
+
+The parser reads the main file from top to bottom.
+Whenever it meets an `include` line, it reads that file at that point, as if you had typed its text there.
+
+It then does the following:
+
+. reads the header and stores each setting;
+. splits the text into sections and blocks;
+. replaces each attribute, such as `+{markup}+`, with its value;
+. finds the target of each cross-reference;
+. numbers the sections, figures, and tables.
+
+[[model]]
+==== The model
+
+The model is the document as a tree.
+The document holds sections, a section holds blocks, and a block holds text.
+
+.The model of a short document
+[graphviz]
+....
+digraph model {
+  rankdir=TB;
+  node [shape=box, style="rounded,filled", fillcolor="#E6F1F3", color="#0E5A6B", fontname="Helvetica", fontsize=11];
+  edge [color="#3B4A52", arrowhead=none];
+
+  document [label="Document\nField Notes", fillcolor="#F4ECDD"];
+  river [label="Section\nThe river"];
+  forest [label="Section\nThe forest"];
+  text [label="Paragraph"];
+  birds [label="Section\nBirds"];
+  list [label="List"];
+  path [label="Paragraph"];
+
+  document -> {river forest};
+  river -> {text birds};
+  birds -> list;
+  forest -> path;
+}
+....
+
+Tools that check or change documents work on this tree, not on the text.
+
+[[converters]]
+==== The converter
+
+A converter walks through the tree and writes each part in its own format.
+These are the ones most people use:
+
+[[formats-table]]
+.Output formats
+[cols="1,2,3",options="header"]
+|===
+|Format |Made by |Good for
+
+|HTML
+|{processor}
+|Web sites, and pages to read on a screen.
+
+|PDF
+|{processor} PDF
+|Printing, sending by email, and records that must not change.
+
+|EPUB
+|{processor} EPUB3
+|E-book readers.
+
+|DocBook
+|{processor}
+|Passing the document to other publishing tools.
+
+|Man page
+|{processor}
+|Help for commands on Linux and macOS.
+|===
+
+[[running-converter]]
+=== Run a converter yourself
+
+An editor with a preview runs the converter for you.
+To run it in a terminal, install {processor} and name the file:
+
+[source,console]
+----
+$ asciidoctor guide.adoc
+$ asciidoctor-pdf guide.adoc
+----
+
+The first command writes `guide.html`.
+The second one writes `guide.pdf`.
+
+You can set an attribute for one run, without a change to the file:
+
+[source,console]
+----
+$ asciidoctor -a toc=left -a sectnums guide.adoc
+----
+
+NOTE: A value given on the command line wins over the value in the document.
+Add an `@` after the value to let the document win.
+
+[[design]]
+=== Change how it looks
+
+The design of a document is not in its source.
+A web page takes it from a stylesheet, and a PDF takes it from a theme.
+
+A theme is a file in YAML.
+This one changes the headings and leaves the rest as it was:
+
+[source,yaml]
+----
+extends: default          # <1>
+
+heading:
+  font-family: IBM Plex Sans
+  font-color: 0E5A6B      # <2>
+
+page:
+  size: A4
+  margin: [0.8in, 0.75in] # <3>
+----
+<1> Start from the default theme, so you write only what differs.
+<2> Colours are written as six hexadecimal digits.
+<3> The first value is for top and bottom, the second for the sides.
+
+The theme of this guide is in `themes/guide-theme.yml`.
+All settings are listed at {pdf-docs-url}.
+
+.Why the source says nothing about design
+****
+It is tempting to ask for red text or a larger font in the middle of a page.
+The request works in one format and looks wrong in the next.
+
+Say what the text is instead.
+Call it a warning, and the theme draws every warning the same way, in every format, now and after the next redesign.
+****
+
+[[extensions]]
+=== Extensions
+
+An _extension_ teaches the parser or the converter something new.
+Diagrams are the best-known example.
+You write the diagram as text, and the extension draws it.
+
+[source,asciidoc]
+----
+[mermaid]
+....
+graph LR
+  Draft --> Review --> Published
+....
+----
+
+The result is a picture:
+
+[mermaid]
+....
+graph LR
+  Draft --> Review --> Published
+....
+
+Extensions run at one of these points:
+
+Before parsing::
+Changes the source text, for example to add a notice to every file.
+
+While parsing::
+Adds a new kind of block or a new inline mark.
+
+After parsing::
+Changes the tree, for example to number each paragraph.
+
+After converting::
+Changes the finished file.
+
+[[surprises]]
+=== When the page is not what you expected
+
+Look at the steps in order, because each one has its own kind of mistake.
+
+[cols="2,3",options="header"]
+|===
+|What you see |Where to look
+
+|The marks appear as plain text
+|A blank line is missing above the block, or a mark is not closed.
+
+|`+{name}+` appears as it is
+|The attribute has no value at that point. Define it higher up.
+
+|A picture is missing
+|The path is wrong. Paths start from the folder in `imagesdir`.
+|===

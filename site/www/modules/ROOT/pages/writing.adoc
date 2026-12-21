@@ -45,7 +45,7 @@ image::writing-table.webp["The Table tab with the cursor in a table. Its buttons
 
 Rename a section's ID or an attribute, and every reference to it changes across the project. You see where it is used before you decide. Renaming or moving a file updates the references to it as well.
 
-image::writing-rename.webp["The Refactor symbol dialog listing every place in the project where a section's ID is used.",576,530]
+image::writing-rename.webp["The Refactor symbol dialog listing every place in the project where a section's ID is used.",576,434]
 
 == Also in the editor
 

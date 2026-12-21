@@ -1,0 +1,242 @@
+[[formulas]]
+== Writing formulas
+
+This chapter shows how to write formulas inside a sentence, on a line of their own, and over several lines.
+Every formula here is written in LaTeX.
+The examples are short enough to copy.
+
+[[formula-setup]]
+=== Turn formulas on
+
+One line in the header is enough:
+
+[source,asciidoc]
+----
+:stem: latexmath
+----
+
+The name _stem_ stands for science, technology, engineering, and mathematics.
+The value says which notation you use.
+
+LaTeX is the usual choice for books and papers <<lamport1994>>.
+You need only its formulas, not the rest of it.
+
+[[inline-and-block]]
+=== Inline and block formulas
+
+A formula inside a sentence goes in brackets after the word `stem`.
+A formula on its own line goes between two lines of four plus signs.
+
+How long does a page take to read?
+A text of stem:[w] words, read at stem:[v] words per minute, takes
+
+[latexmath]
+++++
+t = \frac{w}{v}
+++++
+
+minutes.
+This guide assumes {reading-speed} words per minute.
+An image holds the reader for about {image-seconds} seconds, so stem:[n] images add stem:[0.2 n] minutes.
+
+The source of that sentence and its formula is:
+
+[source,asciidoc]
+----
+A text of stem:[w] words, read at stem:[v] words per minute, takes
+
+[latexmath]
+++++
+t = \frac{w}{v}
+++++
+----
+
+Use the inline form for a symbol or a short expression.
+A long formula is hard to read in the middle of a line.
+
+LaTeX has commands for hundreds of symbols <<knuth1984>>.
+Most documents need about twenty of them, and the next section lists those.
+
+Because formulas are stored as text, two people can edit the same one and compare their versions.
+
+[[formula-parts]]
+=== The parts of a formula
+
+A formula is built from a few kinds of parts.
+Each part is typed in the order you would read it aloud.
+
+[[symbols-table]]
+.Common parts of a formula
+[cols="2,3,2",options="header"]
+|===
+|Part |You type |You get
+
+|Power
+|`x^2`
+|stem:[x^2]
+
+|Index
+|`x_1`
+|stem:[x_1]
+
+|Fraction
+|`+\frac{a}{b}+`
+|stem:[\frac{a}{b}]
+
+|Square root
+|`+\sqrt{x}+`
+|stem:[\sqrt{x}]
+
+|Sum
+|`+\sum_{i=1}^{n} x_i+`
+|stem:[\sum_{i=1}^{n} x_i]
+
+|Integral
+|`+\int_0^1 f(x)\,dx+`
+|stem:[\int_0^1 f(x)\,dx]
+
+|Greek letter
+|`+\alpha, \beta, \pi+`
+|stem:[\alpha, \beta, \pi]
+
+|Comparison
+|`a \le b \ne c`
+|stem:[a \le b \ne c]
+
+|Mean value
+|`+\bar{x}+`
+|stem:[\bar{x}]
+|===
+
+Braces hold together what belongs together.
+Without them, a command takes only the next character, so `x^10` gives stem:[x^10] and `+x^{10}+` gives stem:[x^{10}].
+
+Parts can go inside other parts.
+The mean and the standard deviation of a set of readings are
+
+[latexmath]
+++++
+\bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i
+\qquad
+s = \sqrt{\frac{1}{n-1} \sum_{i=1}^{n} \left( x_i - \bar{x} \right)^2}
+++++
+
+The commands `\left` and `\right` make the brackets as tall as what is between them.
+
+[[words-in-formulas]]
+=== Words and units
+
+Letters in a formula are read as variables, and spaces are ignored.
+Put words in `\text`:
+
+[latexmath]
+++++
+\text{speed} = \frac{\text{distance}}{\text{time}}
+++++
+
+A small space, written `\,`, separates a number from its unit, as in stem:[9.81\,\text{m/s}^2].
+
+[[aligned-formulas]]
+=== Several lines
+
+To show the steps of a calculation, line them up on the equals sign.
+An ampersand marks the place, and two backslashes end the line.
+
+[source,asciidoc]
+----
+[latexmath]
+++++
+\begin{aligned}
+(a + b)^2 &= (a + b)(a + b) \\
+          &= a^2 + 2ab + b^2
+\end{aligned}
+++++
+----
+
+This gives:
+
+[latexmath]
+++++
+\begin{aligned}
+(a + b)^2 &= (a + b)(a + b) \\
+          &= a^2 + 2ab + b^2
+\end{aligned}
+++++
+
+[[cases-and-matrices]]
+=== Cases and matrices
+
+A value that depends on a condition uses `cases`:
+
+[latexmath]
+++++
+|x| =
+\begin{cases}
+x  & \text{if } x \ge 0 \\
+-x & \text{if } x < 0
+\end{cases}
+++++
+
+A matrix uses `pmatrix`, with the same marks between columns and rows:
+
+[latexmath]
+++++
+\begin{pmatrix}
+\cos\theta & -\sin\theta \\
+\sin\theta & \cos\theta
+\end{pmatrix}
+\begin{pmatrix} x \\ y \end{pmatrix}
+++++
+
+[[formula-example]]
+=== A worked example
+
+How long does it take to read a guide of 12,000 words with 15 images?
+
+[cols="2,1,2",options="header"]
+|===
+|Quantity |Symbol |Value
+
+|Words
+|stem:[w]
+|12,000
+
+|Reading speed
+|stem:[v]
+|{reading-speed} words per minute
+
+|Images
+|stem:[n]
+|15
+
+|Words on a page
+|stem:[k]
+|{words-per-page}
+|===
+
+*Time.*
+The words and the images add up to a little over an hour:
+
+[latexmath]
+++++
+t = \frac{12\,000}{200} + 0.2 \cdot 15 = 60 + 3 = 63 \text{ minutes}
+++++
+
+*Pages.*
+Without its images, the guide fills
+
+[latexmath]
+++++
+p = \frac{w}{k} = \frac{12\,000}{400} = 30 \text{ pages}
+++++
+
+[[formula-checklist]]
+=== Checklist
+
+Before you publish a document with formulas, check each item.
+
+* [ ] Every symbol is explained where it first appears.
+* [ ] The same symbol means the same thing in the whole document.
+* [ ] Words and units are in `\text`.
+* [ ] Long formulas are on their own line.
+* [ ] The formulas look right in every format you publish.

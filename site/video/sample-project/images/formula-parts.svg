@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <title>The parts of a formula</title>
+  <rect width="760" height="300" rx="10" fill="#F3F6F7"/>
+  <g font-family="Georgia, 'Times New Roman', serif" fill="#1F2A30">
+    <text x="190" y="172" font-size="64" font-style="italic">t</text>
+    <text x="240" y="172" font-size="56">=</text>
+    <text x="324" y="138" font-size="56" font-style="italic">w</text>
+    <text x="330" y="208" font-size="56" font-style="italic">v</text>
+    <text x="400" y="172" font-size="56">+</text>
+    <text x="462" y="172" font-size="56">0.2</text>
+    <text x="552" y="172" font-size="56" font-style="italic">n</text>
+  </g>
+  <line x1="312" y1="154" x2="378" y2="154" stroke="#1F2A30" stroke-width="3"/>
+  <g stroke="#1C8C9E" stroke-width="2" fill="none">
+    <path d="M200 108 V72"/><path d="M345 92 V66"/><path d="M345 222 V246"/><path d="M500 116 V72"/><path d="M566 188 V246"/>
+  </g>
+  <g font-size="17" font-weight="bold" fill="#0E5A6B" text-anchor="middle">
+    <text x="200" y="60">Minutes</text><text x="345" y="54">Words</text><text x="345" y="268">Words per minute</text>
+    <text x="500" y="60">Minutes per image</text><text x="566" y="268">Images</text>
+  </g>
+</svg>

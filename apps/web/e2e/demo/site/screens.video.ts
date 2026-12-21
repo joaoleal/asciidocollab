@@ -12,19 +12,19 @@ import { VIDEO_ROOT } from './recorder';
 import { around, publish, shot, windowOf } from './screens';
 import { dressPreview, edgeOf, lineWith, openFile } from './stage';
 
-const CAPACITY = '05-capacity-planning.adoc';
-const ARCHITECTURE = '03-architecture.adoc';
+const FORMULAS = '05-formulas.adoc';
+const CONVERSION = '03-from-source-to-page.adoc';
 
 /** The repository address on screen. */
-const SHOWN_URL = 'https://git.example.org/tidewater/guide.git';
+const SHOWN_URL = 'https://git.example.org/docs/guide.git';
 
 /** A small table with a row on each line, for the Table tab. */
 const TABLE = `|===
-|What to watch |Where |How often
+|Notation |Where it is used |Good for
 
-|Intake rate |Console, Flows tab |Every day
-|Disk used |Console, Hosts tab |Every week
-|Worker lag |Metrics dashboard |After a release
+|LaTeX |Books and papers |Long formulas
+|AsciiMath |Course notes |Short formulas
+|MathML |Web pages |Other programs
 |===`;
 
 /** Imports the sample project as Ana Rita, with everyone else in it. */
@@ -89,8 +89,8 @@ test.setTimeout(400_000);
 
 test('writing', async ({ browser }) => {
   const url = await staged(browser);
-  const page = await open(browser, CAST.anaRita, url, CAPACITY, 'Capacity planning');
-  await caretAtEnd(page, 'The method uses a few simple formulas', 90);
+  const page = await open(browser, CAST.anaRita, url, FORMULAS, 'Writing formulas');
+  await caretAtEnd(page, 'Every formula here is written', 90);
   await page.waitForTimeout(3000);
   await shot(page, 'writing-overview');
 
@@ -105,7 +105,7 @@ test('writing', async ({ browser }) => {
   await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Write' }).click();
 
-  await caretAtEnd(page, 'They give a starting point', 150);
+  await caretAtEnd(page, 'The examples are short enough', 150);
   await page.keyboard.type('\n\nimage::', { delay: 60 });
   await expect(page.locator('.cm-tooltip-autocomplete')).toBeVisible();
   const editor = await around([page.locator('.cm-editor').first()], 0);
@@ -113,7 +113,7 @@ test('writing', async ({ browser }) => {
   await page.keyboard.press('Escape');
   for (let key = 0; key < 9; key++) await page.keyboard.press('Backspace');
   await page.keyboard.insertText(`\n\n${TABLE}`);
-  const cell = await edgeOf(lineWith(page, '|Disk used'), 'end', 'Hosts tab');
+  const cell = await edgeOf(lineWith(page, '|AsciiMath'), 'end', 'Course notes');
   await page.mouse.click(cell.x, cell.y);
   await page.getByRole('tab', { name: 'Table' }).click();
   await page.mouse.move(5, 5);
@@ -121,9 +121,9 @@ test('writing', async ({ browser }) => {
   await page.getByRole('tab', { name: 'Write' }).click();
   await page.getByRole('button', { name: 'expand preview' }).click();
 
-  await openFile(page, ARCHITECTURE, 'Architecture');
-  await caretAtEnd(page, '.The path of one event', 60);
-  await expect(page.locator('svg').filter({ hasText: /intake/i }).first()).toBeVisible({ timeout: 30_000 });
+  await openFile(page, CONVERSION, 'From source to page');
+  await caretAtEnd(page, '.The path of one document', 60);
+  await expect(page.locator('svg').filter({ hasText: /parser/i }).first()).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(2500);
   const style = await page.getByRole('combobox', { name: 'Preview style' }).boundingBox();
   if (!style) throw new Error('No preview is open.');
@@ -134,10 +134,10 @@ test('writing', async ({ browser }) => {
 
   await page.getByRole('button', { name: /refactor/i }).click();
   const dialog = page.getByRole('dialog', { name: /refactor symbol/i });
-  await dialog.getByLabel('Symbol name').fill('capacity-planning');
+  await dialog.getByLabel('Symbol name').fill('formulas');
   await dialog.getByRole('button', { name: /find usages/i }).click();
   await expect(dialog.getByRole('list', { name: /usages/i })).toBeVisible({ timeout: 15_000 });
-  await dialog.getByLabel('New name').fill('sizing');
+  await dialog.getByLabel('New name').fill('mathematics');
   // The dialog grows with the list and moves back to the middle.
   await page.waitForTimeout(800);
   await shot(page, 'writing-rename', await around([dialog], 0));
@@ -147,16 +147,16 @@ test('collaboration', async ({ browser }) => {
   const url = await staged(browser);
   const peter = await open(browser, CAST.peter, url, '01-introduction.adoc', 'Introduction');
   const wendy = await open(browser, CAST.wendy, url, '01-introduction.adoc', 'Introduction');
-  await open(browser, CAST.joao, url, CAPACITY, 'Capacity planning');
+  await open(browser, CAST.joao, url, FORMULAS, 'Writing formulas');
   const ana = await open(browser, CAST.anaRita, url, '01-introduction.adoc', 'Introduction');
-  await caretAtEnd(peter, 'There is no external database', 200);
+  await caretAtEnd(peter, 'You need no special software', 200);
   const start = await edgeOf(await bring(wendy, 'This chapter explains who', 200), 'start');
   const end = await edgeOf(lineWith(wendy, 'This chapter explains who'), 'end');
   await wendy.mouse.move(start.x, start.y);
   await wendy.mouse.down();
   await wendy.mouse.move(end.x, end.y, { steps: 8 });
   await wendy.mouse.up();
-  await bring(ana, 'There is no external database', 230);
+  await bring(ana, 'You need no special software', 230);
   await expect(ana.locator('.cm-remoteCaret')).toHaveCount(2, { timeout: 15_000 });
   await ana.locator('.cm-remoteCaret').first().hover();
   await ana.waitForTimeout(1500);
@@ -171,37 +171,36 @@ test('collaboration', async ({ browser }) => {
 
 test('review', async ({ browser }) => {
   const url = await staged(browser);
-  const wendy = await open(browser, CAST.wendy, url, CAPACITY, 'Capacity planning');
+  const wendy = await open(browser, CAST.wendy, url, FORMULAS, 'Writing formulas');
   await ensureCommentsPanelOpen(wendy);
-  await bring(wendy, 'Our own load tests', 200);
-  await commentOnPassage(wendy, 'Our own load tests', 'Can we say which version was tested?');
-  await bring(wendy, 'Workers only read from the journal', 200).catch(() => undefined);
-  await bring(wendy, 'Lag grows at the first burst', 200);
-  await commentOnPassage(wendy, 'Lag grows at the first burst', 'How long is a normal burst?');
-  await expect(card(wendy, 'normal burst')).toBeVisible();
+  await bring(wendy, 'LaTeX has commands for hundreds', 200);
+  await commentOnPassage(wendy, 'LaTeX has commands for hundreds', 'Can we link a list of them here?');
+  await bring(wendy, 'A long formula is hard to read', 200);
+  await commentOnPassage(wendy, 'A long formula is hard to read', 'How long is too long?');
+  await expect(card(wendy, 'too long')).toBeVisible();
 
-  const peter = await open(browser, CAST.peter, url, ARCHITECTURE, 'Architecture');
+  const peter = await open(browser, CAST.peter, url, CONVERSION, 'From source to page');
   await ensureCommentsPanelOpen(peter);
-  await commentOnPassage(peter, 'Intake answers a producer', 'Should we say how many hosts?');
-  await expect(card(peter, 'how many hosts')).toBeVisible();
+  await commentOnPassage(peter, 'A converter turns the model', 'Should we name the formats here?');
+  await expect(card(peter, 'name the formats')).toBeVisible();
   await peter.context().close();
 
-  const ana = await open(browser, CAST.anaRita, url, CAPACITY, 'Capacity planning');
+  const ana = await open(browser, CAST.anaRita, url, FORMULAS, 'Writing formulas');
   await ensureCommentsPanelOpen(ana);
-  await bring(ana, 'Lag grows at the first burst', 200);
-  const thread = card(ana, 'normal burst');
-  await thread.getByText('How long is a normal burst?').click();
+  await bring(ana, 'A long formula is hard to read', 200);
+  const thread = card(ana, 'too long');
+  await thread.getByText('How long is too long?').click();
   await thread.getByTestId('review-reply').click();
-  await ana.keyboard.type('About ten minutes. I will add it here.');
+  await ana.keyboard.type('More than half a line. I will add it here.');
   await thread.getByTestId('review-composer-submit').click();
-  await expect(thread.getByText('About ten minutes')).toBeVisible();
+  await expect(thread.getByText('More than half a line')).toBeVisible();
   await ana.getByRole('button', { name: 'collapse sidebar' }).click();
   await ana.getByRole('button', { name: 'collapse preview' }).click();
-  await bring(ana, 'Lag grows at the first burst', 200);
+  await bring(ana, 'A long formula is hard to read', 200);
   await shot(ana, 'review-thread', { x: 0, y: 118, width: 1280, height: 480 });
 
-  const task = card(ana, 'which version');
-  await task.getByText('Can we say which version').click();
+  const task = card(ana, 'link a list');
+  await task.getByText('Can we link a list').click();
   await task.getByTestId('task-controls-convert').click();
   await task.getByTestId('task-controls-assignee').click();
   await ana.getByRole('menuitem', { name: 'Peter' }).click();
@@ -219,7 +218,7 @@ test('review', async ({ browser }) => {
 
 test('export', async ({ browser }) => {
   const url = await staged(browser);
-  const page = await open(browser, CAST.anaRita, url, CAPACITY, 'Capacity planning');
+  const page = await open(browser, CAST.anaRita, url, FORMULAS, 'Writing formulas');
   await page.waitForTimeout(2500);
 
   const html = path.join(VIDEO_ROOT, 'build/guide.html');
@@ -235,7 +234,7 @@ test('export', async ({ browser }) => {
 
   const reader = await windowOf(browser, CAST.anaRita, { width: 1000, height: 620 });
   await reader.goto(pathToFileURL(html).href);
-  await reader.getByRole('link', { name: /How an event moves/ }).first().click();
+  await reader.getByRole('link', { name: /How a document is converted/ }).first().click();
   await reader.waitForTimeout(500);
   await reader.mouse.move(500, 300);
   await reader.mouse.wheel(0, -90);
@@ -248,7 +247,7 @@ test('export', async ({ browser }) => {
   mkdirSync(pages, { recursive: true });
   execFileSync('pdftoppm', ['-r', '110', '-png', pdf, path.join(pages, 'page')]);
   const files = readdirSync(pages).toSorted();
-  const sheets = [1, 17, 30].flatMap((number) => ['-i', path.join(pages, files[number - 1] ?? '')]);
+  const sheets = [1, 12, 22].flatMap((number) => ['-i', path.join(pages, files[number - 1] ?? '')]);
   const frame = 'scale=700:-1,pad=iw+2:ih+2:1:1:color=0xc9d3d6,pad=iw+40:ih+40:20:20:color=0xeef4f5';
   const spread = path.join(VIDEO_ROOT, 'build/screens/export-pdf.png');
   mkdirSync(path.dirname(spread), { recursive: true });
@@ -265,10 +264,10 @@ test('export', async ({ browser }) => {
   const preview = page.getByRole('region', { name: 'PDF preview' });
   await expect(preview.locator('canvas').first()).toBeVisible({ timeout: 90_000 });
   await page.waitForTimeout(6000);
-  await turnTo(29);
+  await turnTo(21);
   await shot(page, 'export-preview');
 
-  await page.getByTestId('tree-node-tidewater-theme.yml').click();
+  await page.getByTestId('tree-node-guide-theme.yml').click();
   await expect(lineWith(page, 'PDF theme for')).toBeVisible();
   await page.waitForTimeout(8000);
   await caretAtEnd(page, 'font-family: IBM Plex Sans', 200);
@@ -315,34 +314,34 @@ test('git', async ({ browser }) => {
   await settleProject(page, projectId);
   await addMember(page, projectId, CAST.peter, 'editor');
   await page.reload();
-  await openFile(page, CAPACITY, 'Capacity planning');
+  await openFile(page, FORMULAS, 'Writing formulas');
   await dressPreview(page);
 
-  await caretAtEnd(page, 'They give a starting point', 150);
-  await page.keyboard.type(' The checklist at the end sums it up.');
+  await caretAtEnd(page, 'The examples are short enough', 150);
+  await page.keyboard.type(' The checklist at the end sums them up.');
   await page.waitForTimeout(4000);
   await page.getByRole('button', { name: 'Commit', exact: true }).click();
   const committing = dialogTitled(page, 'Commit changes');
-  await expect(committing.getByText(CAPACITY)).toBeVisible({ timeout: 15_000 });
+  await expect(committing.getByText(FORMULAS)).toBeVisible({ timeout: 15_000 });
   await committing.getByLabel('Commit message').fill('Point readers to the checklist');
   await page.waitForTimeout(1500);
   await shot(page, 'git-commit', await around([committing], 0));
   await committing.getByRole('button', { name: 'Commit', exact: true }).click();
   await expect(committing).toBeHidden({ timeout: 15_000 });
 
-  pushChangesTo(authed.href, 'main', 'Say when to plan again', (files) => {
-    const file = `chapters/${CAPACITY}`;
-    files.write(file, files.read(file).replace(/^They give a starting point.*$/m, 'They give a starting point. Plan again whenever the workload changes.'));
+  pushChangesTo(authed.href, 'main', 'Mention AsciiMath', (files) => {
+    const file = `chapters/${FORMULAS}`;
+    files.write(file, files.read(file).replace(/^The examples are short enough.*$/m, 'The examples are short enough. AsciiMath works too.'));
   }, CAST.peter);
-  pushChangesTo(authed.href, 'main', 'Start a chapter on monitoring', (files) => {
-    files.write('chapters/07-monitoring.adoc', '[[monitoring]]\n== Monitoring\n\nThis chapter shows which figures to watch.\n');
+  pushChangesTo(authed.href, 'main', 'Start a chapter on slides', (files) => {
+    files.write('chapters/07-slides.adoc', '[[slides]]\n== Slides\n\nThis chapter turns a document into a talk.\n');
   }, CAST.peter);
   await clickGitAction(page, 'Check for updates');
   const pull = page.getByRole('button', { name: /pull available/i });
   await expect(pull).toBeVisible({ timeout: 90_000 });
   await pull.click();
   const pulling = dialogTitled(page, 'Pull from remote');
-  await expect(pulling.getByText('Start a chapter on monitoring')).toBeVisible({ timeout: 15_000 });
+  await expect(pulling.getByText('Start a chapter on slides')).toBeVisible({ timeout: 15_000 });
   await shot(page, 'git-pull', await around([pulling], 0));
   await pulling.getByRole('button', { name: 'Pull', exact: true }).click();
 
@@ -357,7 +356,7 @@ test('git', async ({ browser }) => {
 
 test('git history', async ({ browser }) => {
   const url = await staged(browser);
-  const page = await open(browser, CAST.anaRita, url, 'guide.adoc', "= Tidewater Operator's Guide");
+  const page = await open(browser, CAST.anaRita, url, 'guide.adoc', "= A Practical Guide to AsciiDoc");
   await clickGitAction(page, 'History');
   const history = dialogTitled(page, 'Commit history');
   await expect(history).toBeVisible();
@@ -368,7 +367,7 @@ test('git history', async ({ browser }) => {
   await page.getByRole('tab', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Blame' }).click();
   await expect(page.locator('.cm-blame-gutter .cm-blame-avatar').first()).toBeVisible({ timeout: 30_000 });
-  await bring(page, 'include::chapters/04-configuration.adoc', 260);
+  await bring(page, 'include::chapters/04-building-blocks.adoc', 260);
   const editor = await around([page.locator('.cm-editor').first()], 0);
   await shot(page, 'git-blame', { ...editor, height: 420 });
 });

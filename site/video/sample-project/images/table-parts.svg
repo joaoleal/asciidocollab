@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="330" viewBox="0 0 820 330" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <title>The parts of a table</title>
+  <text x="40" y="52" font-size="17" font-style="italic" fill="#0E5A6B">Water level, first week</text>
+  <rect x="40" y="68" width="540" height="46" fill="#F4ECDD"/>
+  <g fill="none" stroke="#C5D3D7" stroke-width="2"><rect x="40" y="68" width="540" height="190"/><path d="M40 114 H580 M40 162 H580 M40 210 H580 M200 68 V258 M300 68 V258"/></g>
+  <rect x="201" y="163" width="98" height="46" fill="#DCEBEE"/>
+  <g font-size="17" fill="#1F2A30">
+    <g font-weight="bold" fill="#0E5A6B"><text x="56" y="97">Day</text><text x="216" y="97">Level</text><text x="316" y="97">Remarks</text></g>
+    <text x="56" y="144">Monday</text><text x="216" y="144">1.42 m</text><text x="316" y="144">Clear morning.</text>
+    <text x="56" y="192">Tuesday</text><text x="216" y="192">1.56 m</text><text x="316" y="192">Rain during the night.</text>
+    <text x="56" y="240">Wednesday</text><text x="216" y="240">1.51 m</text><text x="316" y="240">Fog until ten.</text>
+  </g>
+  <g stroke="#1C8C9E" stroke-width="2" fill="none"><path d="M230 46 H620 M584 91 H620 M584 234 H620 M284 204 V290"/></g>
+  <g font-size="17" font-weight="bold" fill="#0E5A6B"><text x="632" y="52">Title</text><text x="632" y="97">Header row</text><text x="632" y="240">Row</text><text x="268" y="312">Cell</text></g>
+</svg>

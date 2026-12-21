@@ -1,0 +1,27 @@
+// Shared attributes for the guide.
+// Every chapter reads these through guide.adoc. Change a value here, not in a chapter.
+// No blank lines in this file: it is included in the document header, and a blank line ends the header.
+//
+// Names
+:markup: AsciiDoc
+:processor: Asciidoctor
+:guide-version: 1.4
+:revnumber: {guide-version}
+//
+// Addresses
+:language-url: https://docs.asciidoctor.org/asciidoc/latest/
+:pdf-docs-url: https://docs.asciidoctor.org/pdf-converter/latest/
+:repo-url: https://git.example.org/docs/guide
+:issues-url: https://git.example.org/docs/guide/issues
+//
+// Figures that more than one chapter quotes
+:reading-speed: 200
+:image-seconds: 12
+:words-per-page: 400
+//
+// Rendering
+:imagesdir: images
+:stem: latexmath
+:source-highlighter: rouge
+:icons: font
+:xrefstyle: short

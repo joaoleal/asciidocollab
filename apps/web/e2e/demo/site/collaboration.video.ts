@@ -5,7 +5,7 @@ import { Clip, type Actor, type Area, type Layout } from './recorder';
 import { caretAfter, dressPreview, edgeOf, lineWith, openFile } from './stage';
 
 const FILE = '01-introduction.adoc';
-const NEW_FILE = '07-monitoring.adoc';
+const NEW_FILE = '07-slides.adoc';
 
 /** The members page's lists, and the part of the editor page shown when two windows share the frame. */
 const MEMBERS: Area = { x: 305, y: 100, width: 690, height: 400 };
@@ -73,7 +73,7 @@ test('collaboration', async ({ browser }) => {
   await clip.step('s2', both, async () => {
     await Promise.all([
       editLine(ana, 'This chapter explains who', ' Read it first.'),
-      ana.page.waitForTimeout(900).then(() => editLine(peter, 'There is no external database', ' It needs no cloud account.')),
+      ana.page.waitForTimeout(900).then(() => editLine(peter, 'You need no special software', ' Any text editor will do.')),
     ]);
     // The name shows while the pointer is on the caret.
     const [peters, anas] = await Promise.all([ana, peter].map((actor) => actor.page.locator('.cm-remoteCaret').first().boundingBox()));

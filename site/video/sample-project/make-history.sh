@@ -30,9 +30,9 @@ if [[ "$TARGET" == "$SOURCE_DIR" || "$TARGET" == "$SOURCE_DIR"/* ]]; then
   exit 2
 fi
 
-# Accept an empty directory, or one a previous run produced (marked by .git/tidewater-sample).
+# Accept an empty directory, or one a previous run produced (marked by .git/sample-project).
 if [[ -n "$(ls -A "$TARGET")" ]]; then
-  if [[ -f "$TARGET/.git/tidewater-sample" ]]; then
+  if [[ -f "$TARGET/.git/sample-project" ]]; then
     find "$TARGET" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
   else
     echo "$SCRIPT_NAME: $TARGET is not empty and was not made by this script" >&2
@@ -92,20 +92,6 @@ reword() {
     || { echo "reword: text not found in $path: $2" >&2; exit 1; }
 }
 
-# drop_sidebar <path> <title line>: delete a titled sidebar block (title, `****` ... `****`) and the blank line after it.
-drop_sidebar() {
-  local path="$1"
-  grep -qxF -- "$2" "$TARGET/$path" || { echo "drop_sidebar: '$2' not in $path" >&2; exit 1; }
-  TITLE="$2" awk '
-    state == 0 && $0 == ENVIRON["TITLE"] { state = 1; next }
-    state == 1 { if ($0 == "****") state = 2; next }
-    state == 2 { if ($0 == "****") state = 3; next }
-    state == 3 { state = 4; if ($0 == "") next }
-    { print }
-  ' "$TARGET/$path" > "$TARGET/$path.tmp"
-  mv "$TARGET/$path.tmp" "$TARGET/$path"
-}
-
 # put_guide: the main file, including only the chapters that exist so far,
 # and the reference list only once references.bib exists.
 put_guide() {
@@ -124,138 +110,123 @@ put_guide() {
 }
 
 git_in init --quiet --initial-branch=main
-touch "$TARGET/.git/tidewater-sample"
+touch "$TARGET/.git/sample-project"
 
 # --- Week 1 -----------------------------------------------------------------------------------------
 
 put _attributes.adoc
-reword _attributes.adoc ":retention-days: 14" ":retention-days: 7"
+reword _attributes.adoc ":reading-speed: 200" ":reading-speed: 230"
 put images/logo.svg
 put_until chapters/01-introduction.adoc "[[conventions]]"
 put_guide
 reword guide.adoc ":revdate: 2026-11-30" ":revdate: 2026-11-02"
-commit ana "2026-11-02T09:14:00+00:00" "Start the operator's guide: main file, attributes and introduction"
+commit ana "2026-11-02T09:14:00+00:00" "Start the guide: main file, attributes and introduction"
 
 put_until chapters/01-introduction.adoc "[[getting-help]]"
-commit ana "2026-11-03T10:02:00+00:00" "Introduction: typographic conventions and the five admonitions"
+commit ana "2026-11-03T10:02:00+00:00" "Introduction: conventions and the five kinds of note"
 
-put_until chapters/02-installation.adoc "[[certificates]]"
+put images/document-parts.svg
+put_until chapters/02-first-document.adoc "[[emphasis]]"
 put_guide
 reword guide.adoc ":revdate: 2026-11-30" ":revdate: 2026-11-02"
-commit ana "2026-11-04T14:37:00+00:00" "Installation: requirements, ports and package install"
+commit ana "2026-11-04T14:37:00+00:00" "First document: header, sections and paragraphs"
 
-put images/journal-segments.svg
-put_until chapters/03-architecture.adoc "[[flows]]"
-drop_sidebar chapters/03-architecture.adoc ".Delivery guarantees"
-reword chapters/03-architecture.adoc \
-  $'After a sink confirms a batch, the worker records how far that sink has got in the partition.\nThis record is the sink\'s _checkpoint_.\nEach sink has its own, so a slow archive does not hold back a fast database.\nIf a worker stops, another worker picks up the partition from the last checkpoints.' \
-  $'After a sink confirms a batch, the worker records its position in the journal.\nThis record is the flow\'s _checkpoint_.\nIf a worker stops, another worker picks up the partition from the last checkpoint.'
-reword chapters/03-architecture.adoc "the worker does not move that sink's checkpoint, so" "the worker does not move the checkpoint, so"
-reword chapters/03-architecture.adoc "and every sink of the flow has moved past it." "and every flow that reads the partition has moved past it."
-reword chapters/03-architecture.adoc \
-  "This is how a {product} cluster absorbs a slow database or an hour-long outage of an object store without dropping events." \
-  "This is how {product} survives a slow database or an object store outage without losing events."
+put_until chapters/03-from-source-to-page.adoc "[[running-converter]]"
+reword chapters/03-from-source-to-page.adoc \
+  "The parser does not know which one, so a new format needs a new converter and nothing else." \
+  "The parser does not know which one."
 put_guide
 reword guide.adoc ":revdate: 2026-11-30" ":revdate: 2026-11-02"
-commit ana "2026-11-05T16:20:00+00:00" "Architecture: data flow diagram and the four roles"
+commit ana "2026-11-05T16:20:00+00:00" "From source to page: the path of a document, and each step"
 
-put images/console-overview.svg
-put_until chapters/02-installation.adoc "[[single-host]]"
-commit ana "2026-11-06T11:45:00+00:00" "Installation: certificates, first configuration, start-up checks and the console"
+put_until chapters/02-first-document.adoc "[[comments]]"
+commit ana "2026-11-06T11:45:00+00:00" "First document: emphasis, links and lists"
 
 # --- Week 2 -----------------------------------------------------------------------------------------
 
-put_until chapters/03-architecture.adoc "[[observability]]"
-drop_sidebar chapters/03-architecture.adoc ".Delivery guarantees"
-reword chapters/03-architecture.adoc \
-  $'After a sink confirms a batch, the worker records how far that sink has got in the partition.\nThis record is the sink\'s _checkpoint_.\nEach sink has its own, so a slow archive does not hold back a fast database.\nIf a worker stops, another worker picks up the partition from the last checkpoints.' \
-  $'After a sink confirms a batch, the worker records its position in the journal.\nThis record is the flow\'s _checkpoint_.\nIf a worker stops, another worker picks up the partition from the last checkpoint.'
-reword chapters/03-architecture.adoc "the worker does not move that sink's checkpoint, so" "the worker does not move the checkpoint, so"
-reword chapters/03-architecture.adoc "and every sink of the flow has moved past it." "and every flow that reads the partition has moved past it."
-reword chapters/03-architecture.adoc \
-  "This is how a {product} cluster absorbs a slow database or an hour-long outage of an object store without dropping events." \
-  "This is how {product} survives a slow database or an object store outage without losing events."
-reword chapters/03-architecture.adoc \
-  $'Workers are interchangeable.\nPut them wherever there is spare CPU close to the journal hosts.' \
-  $'Workers are interchangeable.\nPut them wherever there is spare CPU.'
-commit peter "2026-11-09T09:31:00+00:00" "Architecture: flows, deployment layout and host failures"
+put_until chapters/03-from-source-to-page.adoc "[[extensions]]"
+reword chapters/03-from-source-to-page.adoc \
+  "The parser does not know which one, so a new format needs a new converter and nothing else." \
+  "The parser does not know which one."
+commit peter "2026-11-09T09:31:00+00:00" "From source to page: running a converter, and themes"
 
-put_until chapters/04-configuration.adoc "[[secrets]]"
+put images/table-parts.svg
+put_until chapters/04-building-blocks.adoc "[[code]]"
 put_guide
 reword guide.adoc ":revdate: 2026-11-30" ":revdate: 2026-11-02"
-commit peter "2026-11-10T13:08:00+00:00" "Configuration: where settings come from, the file, and the settings table"
+commit peter "2026-11-10T13:08:00+00:00" "Building blocks: lists and tables"
 
 put chapters/01-introduction.adoc
-commit ana "2026-11-11T09:12:00+00:00" "Introduction: getting help and reporting errors in the guide"
+commit ana "2026-11-11T09:12:00+00:00" "Introduction: where to find more"
 
-put themes/tidewater-theme.yml
+put themes/guide-theme.yml
 put themes/IBMPlexSans-Regular.ttf
 put themes/IBMPlexSans-Bold.ttf
 put themes/IBMPlexSans-Italic.ttf
 put themes/IBMPlexSans-BoldItalic.ttf
 put themes/OFL.txt
-commit ana "2026-11-11T15:52:00+00:00" "PDF theme with the brand colours and IBM Plex Sans headings"
+commit ana "2026-11-11T15:52:00+00:00" "PDF theme with IBM Plex Sans headings"
 
-put chapters/03-architecture.adoc
-reword chapters/03-architecture.adoc \
-  "This is how a {product} cluster absorbs a slow database or an hour-long outage of an object store without dropping events." \
-  "This is how {product} survives a slow database or an object store outage without losing events."
-reword chapters/03-architecture.adoc \
-  $'Workers are interchangeable.\nPut them wherever there is spare CPU close to the journal hosts.' \
-  $'Workers are interchangeable.\nPut them wherever there is spare CPU.'
-commit peter "2026-11-12T10:15:00+00:00" "Architecture: delivery guarantees, one checkpoint per sink, and the metrics to watch"
+put chapters/03-from-source-to-page.adoc
+reword chapters/03-from-source-to-page.adoc \
+  "The parser does not know which one, so a new format needs a new converter and nothing else." \
+  "The parser does not know which one."
+commit peter "2026-11-12T10:15:00+00:00" "From source to page: extensions, and what to check when a page looks wrong"
 
-put_until chapters/04-configuration.adoc "[[applying-changes]]"
-commit peter "2026-11-13T17:40:00+00:00" "Configuration: worker threads and secrets"
+put_until chapters/04-building-blocks.adoc "[[footnotes]]"
+reword chapters/04-building-blocks.adoc \
+  "Use it for icons and small symbols." \
+  "Use it for icons."
+commit peter "2026-11-13T17:40:00+00:00" "Building blocks: code, images, notes and quotes"
 
 # --- Week 3 -----------------------------------------------------------------------------------------
 
-put chapters/02-installation.adoc
-commit ana "2026-11-16T09:05:00+00:00" "Installation: single-host setup, upgrades and removal"
+put chapters/02-first-document.adoc
+commit ana "2026-11-16T09:05:00+00:00" "First document: comments, and the whole page"
 
 put _attributes.adoc
-put chapters/04-configuration.adoc
-reword chapters/04-configuration.adoc \
-  $'Settings that need a restart are the ones that change the identity of a host or the ports it listens on.footnote:[In {product} {product-previous-version}, `worker.threads` also needed a restart. That changed in {product-version}.]' \
-  $'Settings that need a restart are the ones that change the identity of a host or the ports it listens on.'
-commit peter "2026-11-17T11:22:00+00:00" "Configuration: applying changes; retention default raised to 14 days"
+put chapters/04-building-blocks.adoc
+reword chapters/04-building-blocks.adoc \
+  "Use it for icons and small symbols." \
+  "Use it for icons."
+commit peter "2026-11-17T11:22:00+00:00" "Building blocks: footnotes; reading speed lowered to 200 words"
 
 put references.bib
-put_until chapters/05-capacity-planning.adoc "[[headroom]]"
+put_until chapters/05-formulas.adoc "[[formula-example]]"
 put_guide
 reword guide.adoc ":revdate: 2026-11-30" ":revdate: 2026-11-02"
-commit ana "2026-11-18T14:10:00+00:00" "Capacity planning: formulas, bursts, disk sizing and a worked example"
+commit ana "2026-11-18T14:10:00+00:00" "Formulas: inline, block, and the parts of a formula"
 
-put_until chapters/06-troubleshooting.adoc "[[after-incident]]"
+put images/file-layout.svg
+put_until chapters/06-long-documents.adoc "[[working-in-a-team]]"
 put_guide
 reword guide.adoc ":revdate: 2026-11-30" ":revdate: 2026-11-02"
-commit ana "2026-11-19T16:33:00+00:00" "Troubleshooting: first steps, reading logs and common problems"
+commit ana "2026-11-19T16:33:00+00:00" "Long documents: splitting files, attributes and references"
 
-put chapters/05-capacity-planning.adoc
-commit ana "2026-11-20T10:48:00+00:00" "Capacity planning: headroom, growth and a checklist"
+put chapters/05-formulas.adoc
+commit ana "2026-11-20T10:48:00+00:00" "Formulas: a worked example and a checklist"
 
 # --- Week 4 -----------------------------------------------------------------------------------------
 
-put chapters/appendix-a-glossary.adoc
+put chapters/appendix-a-quick-reference.adoc
 put_guide
 reword guide.adoc ":revdate: 2026-11-30" ":revdate: 2026-11-02"
-commit ana "2026-11-23T09:27:00+00:00" "Glossary appendix"
+commit ana "2026-11-23T09:27:00+00:00" "Quick reference appendix"
 
-put chapters/06-troubleshooting.adoc
-commit ana "2026-11-24T15:02:00+00:00" "Troubleshooting: after an incident and reporting a bug"
+put chapters/06-long-documents.adoc
+commit ana "2026-11-24T15:02:00+00:00" "Long documents: working in a team and publishing"
 
-put chapters/03-architecture.adoc
-commit ana "2026-11-25T11:18:00+00:00" "Architecture: copy edits"
+put chapters/03-from-source-to-page.adoc
+commit ana "2026-11-25T11:18:00+00:00" "From source to page: say what a new format needs"
 
-put images/backpressure.svg
-put images/scaling-workers.svg
-commit ana "2026-11-26T14:44:00+00:00" "Add illustrations of a burst and of workers scaling out"
+put images/formula-parts.svg
+commit ana "2026-11-26T14:44:00+00:00" "Add an illustration of a formula"
 
-put chapters/04-configuration.adoc
-commit peter "2026-11-27T10:03:00+00:00" "Configuration: note that worker.threads no longer needs a restart"
+put chapters/04-building-blocks.adoc
+commit peter "2026-11-27T10:03:00+00:00" "Building blocks: inline images suit small symbols"
 
 put guide.adoc
-commit ana "2026-11-30T09:00:00+00:00" "Set the revision date for the 3.2 guide"
+commit ana "2026-11-30T09:00:00+00:00" "Set the revision date for version 1.4"
 
 # The last commit must leave exactly the files in this directory.
 if ! diff -r --exclude=.git --exclude="$SCRIPT_NAME" "$SOURCE_DIR" "$TARGET" > /dev/null; then

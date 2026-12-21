@@ -1,4 +1,4 @@
-# PDF theme for the Tidewater Operator's Guide.
+# PDF theme for the guide to AsciiDoc.
 #
 # Brand colours:
 #   deep teal  0E5A6B  headings, rules, header and footer text
@@ -173,11 +173,11 @@ footer:
   font-color: 3B4A52
   recto:
     left:
-      content: '{product} {product-version}'
+      content: 'Version {guide-version}'
     right:
       content: '{page-number}'
   verso:
     left:
       content: '{page-number}'
     right:
-      content: '{product} {product-version}'
+      content: 'Version {guide-version}'

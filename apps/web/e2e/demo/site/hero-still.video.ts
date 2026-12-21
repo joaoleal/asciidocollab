@@ -8,19 +8,19 @@ import { CAST, type Person, prepareCast, sessionOf, stageProject, backstage } fr
 
 /** The passage the home page's still shows: plain prose, so the checker has nothing to flag. */
 const PASSAGE = [
-  '== Worker capacity',
+  '== Write one sentence on each line',
   '',
-  'Plan for a utilisation of 0.7 at the peak rate.',
-  'That leaves room for bursts and for the loss of a worker.',
+  'A line break in the source does not make a break on the page.',
+  'Put each sentence on a line of its own.',
   '',
-  'Workers only read from the journal and never write to it.',
-  'Disk speed on the journal hosts has no effect on worker throughput.',
+  'When a sentence changes, only that line changes in Git.',
+  'Reviewers see the words that changed and nothing else.',
   '',
-  'NOTE: Measure the real cluster once it runs, and adjust.',
+  'NOTE: A blank line ends a paragraph.',
   '',
 ].join('\n');
 
-const FILE = 'worker-capacity.adoc';
+const FILE = 'sentences.adoc';
 /** The still is converted to `site/ui/img/hero-still.webp` for the home page. */
 const OUT = path.resolve(__dirname, '../../../../../site/video/build');
 
@@ -37,7 +37,7 @@ async function openAs(browser: Browser, person: Person, projectId: string): Prom
   const page = await context.newPage();
   await page.goto(`/dashboard/projects/${projectId}`);
   await page.getByTestId(`tree-node-${FILE}`).click();
-  await expect(page.locator('.cm-editor .cm-line').filter({ hasText: 'Worker capacity' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.cm-editor .cm-line').filter({ hasText: 'Write one sentence' })).toBeVisible({ timeout: 30_000 });
   return page;
 }
 
@@ -92,13 +92,13 @@ test('home page still', async ({ browser }) => {
   const wendy = await openAs(browser, CAST.wendy, projectId);
 
   await ensureCommentsPanelOpen(wendy);
-  await commentOnPassage(wendy, 'Disk speed on the journal hosts', 'Is this still true when replication is on?');
-  await expect(wendy.getByTestId('comment-rail').getByText('Is this still true when replication is on?')).toBeVisible();
+  await commentOnPassage(wendy, 'Reviewers see the words', 'Can we show an example of this?');
+  await expect(wendy.getByTestId('comment-rail').getByText('Can we show an example of this?')).toBeVisible();
 
   // Peter's caret opens a line with a blank line above it, so his name flag covers no text.
-  await caretAtStartOf(peter, 'Workers only read');
-  await caretAtEndOf(ana, 'NOTE: Measure');
-  await caretAtEndOf(wendy, 'Worker capacity');
+  await caretAtStartOf(peter, 'When a sentence changes');
+  await caretAtEndOf(ana, 'NOTE: A blank');
+  await caretAtEndOf(wendy, 'Write one sentence');
   await wendy.getByRole('button', { name: 'collapse sidebar' }).click().catch(() => undefined);
   await wendy.getByRole('combobox', { name: 'Preview style' }).click();
   await wendy.getByRole('option', { name: 'Asciidocollab' }).click();

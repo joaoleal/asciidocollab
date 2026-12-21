@@ -4,9 +4,9 @@ import { CAST, backstage, prepareCast, sessionOf, stageProject } from './cast';
 import { Clip, type Layout } from './recorder';
 import { caretAfter, comment, commentsArea, dressPreview, lineWith, openFile, select } from './stage';
 
-const SENTENCE = 'Because workers only read';
+const SENTENCE = 'Because formulas are stored';
 const REMARK = 'This is a long sentence. Can we split it?';
-const TASK = 'Please link the benchmark report here.';
+const TASK = 'Please link a list of the symbols here.';
 
 test('review', async ({ browser }) => {
   test.setTimeout(400_000);
@@ -19,17 +19,17 @@ test('review', async ({ browser }) => {
   // Comments already in the guide when the clip starts: one more here, and one in another chapter.
   const wendyBefore = await backstage(browser, CAST.wendy);
   await wendyBefore.goto(url);
-  await openFile(wendyBefore, '05-capacity-planning.adoc', 'Capacity planning');
+  await openFile(wendyBefore, '05-formulas.adoc', 'Writing formulas');
   await ensureCommentsPanelOpen(wendyBefore);
   await wendyBefore.locator('.cm-scroller').first().evaluate((element) => { element.scrollTop = 1100; });
-  await commentOnPassage(wendyBefore, 'Our own load tests', TASK);
+  await commentOnPassage(wendyBefore, 'LaTeX has commands for hundreds', TASK);
   await expect(wendyBefore.getByTestId('review-thread-card').filter({ hasText: TASK })).toBeVisible();
   const peterBefore = await backstage(browser, CAST.peter);
   await peterBefore.goto(url);
-  await openFile(peterBefore, '03-architecture.adoc', 'Architecture');
+  await openFile(peterBefore, '03-from-source-to-page.adoc', 'From source to page');
   await ensureCommentsPanelOpen(peterBefore);
-  await commentOnPassage(peterBefore, 'Intake answers a producer', 'Should we say how many hosts?');
-  await expect(peterBefore.getByTestId('review-thread-card').filter({ hasText: 'how many hosts' })).toBeVisible();
+  await commentOnPassage(peterBefore, 'A converter turns the model', 'Should we name the formats here?');
+  await expect(peterBefore.getByTestId('review-thread-card').filter({ hasText: 'name the formats' })).toBeVisible();
   await wendyBefore.context().close();
   await peterBefore.context().close();
 
@@ -37,7 +37,7 @@ test('review', async ({ browser }) => {
   const wendy = await clip.addActor(browser, 'Wendy', sessionOf(CAST.wendy), url);
   const ana = await clip.addActor(browser, 'Ana Rita', sessionOf(CAST.anaRita), url);
   for (const { page } of [wendy, ana]) {
-    await openFile(page, '05-capacity-planning.adoc', 'Capacity planning');
+    await openFile(page, '05-formulas.adoc', 'Writing formulas');
     await ensureCommentsPanelOpen(page);
     await page.getByRole('button', { name: 'collapse sidebar' }).click();
     await dressPreview(page);
@@ -51,14 +51,14 @@ test('review', async ({ browser }) => {
   await clip.start();
 
   await clip.step('s1', asWendy, async () => {
-    await comment(wendy, SENTENCE, 'Because workers only read from the journal', REMARK);
+    await comment(wendy, SENTENCE, 'Because formulas are stored as text', REMARK);
     await wendy.page.waitForTimeout(600);
   });
 
   await clip.step('s2', asWendy, async () => {
     await wendy.click(cardIn(wendy.page, REMARK).getByText(REMARK));
-    await caretAfter(wendy, 'Lag grows at the first burst');
-    await wendy.type('\nLeave room for that.');
+    await caretAfter(wendy, 'A long formula is hard to read');
+    await wendy.type('\nGive it a line of its own.');
     await wendy.page.waitForTimeout(900);
   });
 
@@ -68,10 +68,10 @@ test('review', async ({ browser }) => {
     await ana.click(card.getByTestId('review-reply'));
     await ana.type('Good idea, it is two sentences now.');
     await ana.click(card.getByTestId('review-composer-submit'));
-    await select(ana, SENTENCE, 'Because w');
-    await ana.type('W');
-    await select(ana, 'Workers only read', ', d');
-    await ana.type('. D');
+    await select(ana, SENTENCE, 'Because f');
+    await ana.type('F');
+    await select(ana, 'Formulas are stored', ', t');
+    await ana.type('. T');
     await ana.page.waitForTimeout(500);
     await ana.click(card.getByTestId('review-resolve'));
     await ana.page.waitForTimeout(1200);
@@ -100,8 +100,8 @@ test('review', async ({ browser }) => {
     await wendy.click(page.getByRole('radio', { name: 'All comments & tasks' }).or(page.getByRole('tab', { name: 'All comments & tasks' })).or(page.getByRole('button', { name: 'All comments & tasks' })).first());
     await expect(page.getByTestId('task-panel')).toBeVisible({ timeout: 15_000 });
     await wendy.focusOn(await commentsArea(page), () => page.waitForTimeout(1200), 300);
-    await wendy.click(page.getByTestId('task-panel-row').filter({ hasText: 'how many hosts' }).getByTestId('task-panel-row-open'));
-    await expect(lineWith(page, 'Intake answers a producer')).toBeVisible({ timeout: 20_000 });
+    await wendy.click(page.getByTestId('task-panel-row').filter({ hasText: 'name the formats' }).getByTestId('task-panel-row-open'));
+    await expect(lineWith(page, 'A converter turns the model')).toBeVisible({ timeout: 20_000 });
     await page.waitForTimeout(1800);
   });
   await clip.finish();
