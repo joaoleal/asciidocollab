@@ -25,7 +25,7 @@ import { randomUUID } from 'crypto';
  * @param logger - Optional observability sink for the swallowed failure.
  */
 export async function saveAuditBestEffort(
-  repo: AuditLogRepository,
+  repo: Pick<AuditLogRepository, 'save'>,
   build: () => AuditLog,
   logger?: Logger,
 ): Promise<void> {
@@ -55,6 +55,26 @@ export interface AuditSuccessRecord {
 }
 
 /**
+ * Shapes the audit entry of a governance action: its id, its time and the merged origin.
+ *
+ * @param record - The action to record.
+ * @param at - When it happened.
+ * @returns The entry, not stored yet.
+ */
+export function auditEntryOf(record: AuditSuccessRecord, at = new Date()): AuditLog {
+  return new AuditLog(
+    AuditLogId.create(randomUUID()),
+    record.actorId,
+    record.projectId,
+    record.action,
+    record.resourceType,
+    record.resourceId,
+    at,
+    withOrigin(record.metadata ?? {}, record.context),
+  );
+}
+
+/**
  * Best-effort record of a successful governance action. Centralizes the
  * success-record shape — id generation, timestamp, and origin-metadata merge —
  * so the use cases that audit a completed mutation don't each hand-roll it, and
@@ -66,24 +86,11 @@ export interface AuditSuccessRecord {
  * @param logger - Optional observability sink for a swallowed failure.
  */
 export async function recordAuditSuccess(
-  repo: AuditLogRepository,
+  repo: Pick<AuditLogRepository, 'save'>,
   record: AuditSuccessRecord,
   logger?: Logger,
 ): Promise<void> {
-  await saveAuditBestEffort(
-    repo,
-    () => new AuditLog(
-      AuditLogId.create(randomUUID()),
-      record.actorId,
-      record.projectId,
-      record.action,
-      record.resourceType,
-      record.resourceId,
-      new Date(),
-      withOrigin(record.metadata ?? {}, record.context),
-    ),
-    logger,
-  );
+  await saveAuditBestEffort(repo, () => auditEntryOf(record), logger);
 }
 
 /** Describes an authorization denial to record (`authz.denied`). */

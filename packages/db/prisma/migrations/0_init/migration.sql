@@ -795,6 +795,20 @@ CREATE TABLE "agent_edit_sessions" (
 );
 
 -- CreateTable
+CREATE TABLE "agent_edit_intents" (
+    "id" UUID NOT NULL,
+    "projectId" UUID,
+    "userId" UUID,
+    "action" TEXT NOT NULL,
+    "resourceType" TEXT NOT NULL,
+    "resourceId" TEXT NOT NULL,
+    "startedAt" TIMESTAMP(3) NOT NULL,
+    "metadata" JSONB NOT NULL,
+
+    CONSTRAINT "agent_edit_intents_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "agent_change_markers" (
     "id" UUID NOT NULL,
     "documentId" UUID NOT NULL,
@@ -1120,6 +1134,9 @@ CREATE INDEX "agent_edit_sessions_projectId_idx" ON "agent_edit_sessions"("proje
 CREATE INDEX "agent_edit_sessions_expiresAt_idx" ON "agent_edit_sessions"("expiresAt");
 
 -- CreateIndex
+CREATE INDEX "agent_edit_intents_startedAt_idx" ON "agent_edit_intents"("startedAt");
+
+-- CreateIndex
 CREATE INDEX "agent_change_markers_documentId_idx" ON "agent_change_markers"("documentId");
 
 -- CreateIndex
@@ -1361,6 +1378,12 @@ ALTER TABLE "agent_edit_sessions" ADD CONSTRAINT "agent_edit_sessions_grantId_fk
 
 -- AddForeignKey
 ALTER TABLE "agent_edit_sessions" ADD CONSTRAINT "agent_edit_sessions_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "agent_edit_intents" ADD CONSTRAINT "agent_edit_intents_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "agent_edit_intents" ADD CONSTRAINT "agent_edit_intents_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "agent_change_markers" ADD CONSTRAINT "agent_change_markers_documentId_fkey" FOREIGN KEY ("documentId") REFERENCES "Document"("id") ON DELETE CASCADE ON UPDATE CASCADE;

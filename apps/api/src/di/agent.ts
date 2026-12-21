@@ -51,6 +51,7 @@ import {
   ListAgentChangeMarkers,
   RejectPendingAction,
   SweepAgentChangeMarkersUseCase,
+  SweepAgentEditsUseCase,
   SweepPendingActionsUseCase,
   describeAddressees,
   describeSuggestions,
@@ -137,6 +138,7 @@ import {
   JoseDpopProofVerifier,
   PrismaAgentAuthorizationCodeRepository,
   PrismaAgentChangeMarkerRepository,
+  PrismaAgentEditIntentRepository,
   PrismaAgentClientRepository,
   PrismaAgentDeviceAuthorizationRepository,
   PrismaAgentEditSessionRepository,
@@ -322,6 +324,8 @@ export interface AgentContainer {
   readonly rejectPendingAction: RejectPendingAction;
   /** Expires requests nobody decided about in time. */
   readonly sweepPendingActions: SweepPendingActionsUseCase;
+  /** Records direct edits whose process died while it made them. */
+  readonly sweepEdits: SweepAgentEditsUseCase;
   /** Lists the text agents changed directly in a file. */
   readonly listAgentChanges: ListAgentChangeMarkers;
   /** Lets an agent say which files it works on. */
@@ -650,10 +654,12 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     logger,
   };
   const markers = new PrismaAgentChangeMarkerRepository(prisma);
+  const intents = new PrismaAgentEditIntentRepository(prisma);
   const directEdits: AgentEditDependencies = {
     ...reads,
     clients,
     markers,
+    intents,
     consumeQuota: new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock),
     createPendingAction: new CreatePendingAction({ pendingActions, projects: input.projects, notifyUsers, events: input.events, auditLog: auditLogs, clock, logger }),
     gitWriteGuard: decisions.gitWriteGuard,
@@ -771,6 +777,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
       executors: { OVERSIZE_EDIT: heldEdits, DIRECT_WRITE: heldEdits },
     }),
     rejectPendingAction: new RejectPendingAction(approvals),
+    sweepEdits: new SweepAgentEditsUseCase({ intents, clock, collabDeadlineMs: decisions.collabDeadlineMs }),
     sweepPendingActions: new SweepPendingActionsUseCase({ ...approvals, collabDeadlineMs: decisions.collabDeadlineMs }),
     listAgentChanges: new ListAgentChangeMarkers({ projects: input.projects, members, fileNodes: input.fileNodes, documents: input.documents, markers, users: input.users }),
     openEditSession: new OpenEditSession(editSessions),

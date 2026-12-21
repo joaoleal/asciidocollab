@@ -1,4 +1,5 @@
 import type { AgentGrant } from '../../entities/agent/agent-grant';
+import type { AuditLog } from '../../entities/audit-log';
 import type { Document } from '../../entities/document';
 import type { FileNode } from '../../entities/file-node';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
@@ -8,6 +9,7 @@ import { BaseVersionRequiredError } from '../../errors/content/base-version-requ
 import { EditConflictError, type EditConflict } from '../../errors/content/edit-conflict';
 import { StaleVersionError } from '../../errors/content/stale-version';
 import type { GitOperationInProgressError } from '../../errors/git/git-operation-in-progress';
+import type { AgentEditIntentRepository } from '../../ports/agent/agent-edit-intent.repository';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type {
   AnchoredEditOutcome,
@@ -19,10 +21,12 @@ import type { AgentAuthorizationAllowed } from '../../services/agent-authorizer'
 import type { GitWriteGuard } from '../../services/git-write-guard';
 import type { Result } from '../../types/result';
 import { AgentRefusal } from '../../value-objects/agent/agent-refusal';
+import type { AuditLogId } from '../../value-objects/ids/audit-log-id';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { PendingActionId } from '../../value-objects/ids/pending-action-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
-import { agentNameOf, appliedRanges, settleAgentEdit, type AgentEditSettlement } from './agent-edit-support';
+import { auditEntryOf } from '../audit-recording';
+import { agentEditRecord, agentNameOf, appliedRanges, settleAgentEdit, type AgentEditSettlement } from './agent-edit-support';
 import {
   agentPath,
   discloseConflicts,
@@ -45,6 +49,8 @@ export interface AgentEditDependencies extends AgentReadDependencies, Pick<Agent
   readonly consumeQuota: Pick<ConsumeAgentQuotaUseCase, 'execute'>;
   /** Keeps a batch a person must approve. */
   readonly createPendingAction: Pick<CreatePendingAction, 'execute'>;
+  /** Keeps what to record of an edit that nobody comes back to settle. */
+  readonly intents: Pick<AgentEditIntentRepository, 'begin' | 'settle'>;
   /** Keeps the edit and git's own changes to the files apart. */
   readonly gitWriteGuard: Pick<GitWriteGuard, 'during'>;
   /** How long the live side may take, in milliseconds. */
@@ -114,6 +120,8 @@ interface TextFile {
 
 /** What the live side answered, and the access it was asked with. */
 interface Attempt {
+  /** Names the edit until it is settled. */
+  readonly intent: AuditLogId;
   readonly allowed: AgentAuthorizationAllowed;
   readonly agentName: string;
   readonly answer: Result<ApplyAnchoredEditsResult, CollaborativeWriteError>;
@@ -213,9 +221,15 @@ export class EditAgentFile {
     const quota = await consumeQuota.execute({ grant: charged, ...(request.context === undefined ? {} : { context: request.context }) });
     if (!quota.success) return quota;
     const agentName = await agentNameOf(clients, charged);
+    // Kept before the document changes, so that an edit is on record even when this process never hears its outcome.
+    const kept = auditEntryOf(agentEditRecord({ ...target, grant: charged, agentName, landed: null, approval: null, context: request.context }), clock.now());
+    await this.dependencies.intents.begin(kept);
     // Nothing is awaited between this answer and the request below: access that ended until now stops the edit.
     const allowed = await this.authorize(request, input.projectId, target);
-    if (!allowed.success) return allowed;
+    if (!allowed.success) {
+      await this.forget(kept.id);
+      return allowed;
+    }
     const { grant, policy, needsApproval } = allowed.value;
     const answer = await collaboration.applyAnchoredEdits({
       document: { projectId: input.projectId, yjsStateId: target.document.yjsStateId },
@@ -228,7 +242,16 @@ export class EditAgentFile {
       edits: input.edits,
       deadline: new Date(clock.now().getTime() + collabDeadlineMs),
     });
-    return { success: true, value: { allowed: allowed.value, agentName, answer } };
+    return { success: true, value: { intent: kept.id, allowed: allowed.value, agentName, answer } };
+  }
+
+  /** Drops what was kept of an edit that changed nothing. The answer stands when that fails; the sweep then says it may have been made. */
+  private async forget(intent: AuditLogId): Promise<void> {
+    try {
+      await this.dependencies.intents.settle(intent, null);
+    } catch (error) {
+      this.dependencies.logger?.warn('could not settle an agent edit that changed nothing', { error });
+    }
   }
 
   /** Records what the live side did and turns it into the agent's answer. */
@@ -236,14 +259,18 @@ export class EditAgentFile {
     request: AgentReadRequest,
     input: AgentEditInput,
     { file, document }: TextFile,
-    { allowed: { grant, needsApproval }, agentName, answer }: Attempt,
+    { intent, allowed: { grant, needsApproval }, agentName, answer }: Attempt,
   ): Promise<Result<AgentEditResult, AgentEditError>> {
     const landed = { grant, agentName, file, document, approval: null, context: request.context };
+    // The record takes the place of what was kept, in one step; when that fails the sweep records the edit.
+    const settlement = { ...this.dependencies, auditLog: { save: (record: AuditLog) => this.dependencies.intents.settle(intent, record) } };
     if (!answer.success) {
-      if (answer.error instanceof ApplyOutcomeUnknownError) await settleAgentEdit(this.dependencies, { ...landed, landed: null });
+      const lost = answer.error instanceof ApplyOutcomeUnknownError;
+      await (lost ? settleAgentEdit(settlement, { ...landed, landed: null }) : this.forget(intent));
       return answer;
     }
     const result = answer.value;
+    if (result.kind !== 'evaluated' || !result.outcomes.some(({ status }) => status === 'applied')) await this.forget(intent);
     switch (result.kind) {
       case 'too_old': {
         return { success: false, error: new StaleVersionError(result.version) };
@@ -274,7 +301,7 @@ export class EditAgentFile {
         const conflicts = await this.conflictsOf(request, grant, file, result.outcomes);
         if (applied.length === 0) return { success: false, error: new EditConflictError(conflicts) };
         const ranges = appliedRanges(result.outcomes);
-        await settleAgentEdit(this.dependencies, { ...landed, landed: { ranges, removedChars: result.removedChars } });
+        await settleAgentEdit(settlement, { ...landed, landed: { ranges, removedChars: result.removedChars } });
         return { success: true, value: { kind: 'applied', version: result.version, applied, conflicts } };
       }
     }

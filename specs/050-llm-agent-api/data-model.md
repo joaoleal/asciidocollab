@@ -270,6 +270,12 @@ it within 5 minutes (research D10).
 ### AuditLog (existing)
 
 No schema change: `metadata` gains `{ via: 'agent' | 'mcp', grantId, agentClientId, agentName, requestedById? }` for agent actions.
+A direct edit is known before it is made: `AgentEditIntent` (`agent_edit_intents`) holds the audit record the edit gets
+if nobody settles it, `agent.edited` with `outcome: "unknown"`, and no text. It is stored before the call to collab and
+replaced by the real record in one transaction, or dropped when nothing changed. One still there once the collab
+deadline and a minute have passed belongs to a process that died: the sweep moves it to the audit log, once, and never
+makes the edit again.
+
 New action constants in `packages/domain/src/audit-actions.ts` (`AUDIT_AGENT_*`). A `(metadata->>'grantId')` index is
 added through Prisma's `@@index` on a generated column only if the "everything one agent did in a day" view (SC-008)
 measures slow; the existing `(timestamp, userId, action)` index is the first try.

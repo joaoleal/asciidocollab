@@ -14,7 +14,7 @@ import type { RequestContext } from '../../types/request-context';
 import { AgentChangeMarkerId } from '../../value-objects/ids/agent-change-marker-id';
 import type { PendingActionId } from '../../value-objects/ids/pending-action-id';
 import type { UserId } from '../../value-objects/ids/user-id';
-import { recordAuditSuccess } from '../audit-recording';
+import { recordAuditSuccess, type AuditSuccessRecord } from '../audit-recording';
 import { agentPath } from './agent-read-support';
 import { agentAuditOrigin } from './agent-review-support';
 
@@ -23,7 +23,7 @@ export interface AgentEditSettlement {
   /** The marks on changed text. */
   readonly markers: Pick<AgentChangeMarkerRepository, 'saveAll'>;
   /** Where the change is recorded. */
-  readonly auditLog: AuditLogRepository;
+  readonly auditLog: Pick<AuditLogRepository, 'save'>;
   /** When it landed. */
   readonly clock: Clock;
   /** Sink for a mark or record that failed. */
@@ -73,6 +73,31 @@ function outcomeOf(landed: LandedEdit['landed']): 'unknown' | 'unchanged' | 'app
 }
 
 /**
+ * Says what the audit log keeps of an agent's change to a file.
+ *
+ * @param edit - What changed, by whom, as far as it is known.
+ * @returns The entry to store, naming the file, the agent and how the edit ended.
+ */
+export function agentEditRecord({ grant, agentName, file, landed, approval, context }: LandedEdit): AuditSuccessRecord {
+  return {
+    actorId: grant.userId,
+    projectId: file.projectId,
+    action: AUDIT_AGENT_EDITED,
+    resourceType: 'FileNode',
+    resourceId: file.id.value,
+    metadata: {
+      ...agentAuditOrigin(grant, agentName),
+      path: agentPath(file),
+      outcome: outcomeOf(landed),
+      ...(landed === null ? {} : { changes: landed.ranges.length, removedChars: landed.removedChars }),
+      ...(approval === null ? {} : { pendingActionId: approval.actionId.value, approvedById: approval.approvedById.value }),
+      ...(approval?.requestedById == null ? {} : { requestedById: approval.requestedById.value }),
+    },
+    context,
+  };
+}
+
+/**
  * Marks the text an agent changed and records the change. The text is in the document already, so a mark
  * or record that fails is logged and nothing more. A change whose answer was lost is recorded as such.
  *
@@ -81,7 +106,7 @@ function outcomeOf(landed: LandedEdit['landed']): 'unknown' | 'unchanged' | 'app
  */
 export async function settleAgentEdit(dependencies: AgentEditSettlement, edit: LandedEdit): Promise<void> {
   const { markers, auditLog, clock, logger } = dependencies;
-  const { grant, agentName, file, document, landed, approval, context } = edit;
+  const { grant, agentName, file, document, landed } = edit;
   const appliedAt = clock.now();
   try {
     const marks = (landed?.ranges ?? []).map((range) =>
@@ -99,24 +124,5 @@ export async function settleAgentEdit(dependencies: AgentEditSettlement, edit: L
   } catch (error) {
     logger?.warn('could not mark the text an agent changed', { error, fileNodeId: file.id.value });
   }
-  await recordAuditSuccess(
-    auditLog,
-    {
-      actorId: grant.userId,
-      projectId: file.projectId,
-      action: AUDIT_AGENT_EDITED,
-      resourceType: 'FileNode',
-      resourceId: file.id.value,
-      metadata: {
-        ...agentAuditOrigin(grant, agentName),
-        path: agentPath(file),
-        outcome: outcomeOf(landed),
-        ...(landed === null ? {} : { changes: landed.ranges.length, removedChars: landed.removedChars }),
-        ...(approval === null ? {} : { pendingActionId: approval.actionId.value, approvedById: approval.approvedById.value }),
-        ...(approval?.requestedById == null ? {} : { requestedById: approval.requestedById.value }),
-      },
-      context,
-    },
-    logger,
-  );
+  await recordAuditSuccess(auditLog, agentEditRecord(edit), logger);
 }

@@ -304,6 +304,7 @@ model User {
   requestedPendingActions PendingAction[]          @relation("PendingActionRequestedBy")
   decidedPendingActions   PendingAction[]          @relation("PendingActionDecidedBy")
   agentChangeMarkers      AgentChangeMarker[]
+  agentEditIntents        AgentEditIntent[]
   notifications           Notification[]
 }
 
@@ -319,6 +320,7 @@ model Project {
   updatedAt      DateTime  @updatedAt
 
   members               ProjectMember[]
+  agentEditIntents      AgentEditIntent[]
   fileNodes             FileNode[]
   mainFile              FileNode?               @relation("ProjectMainFile", fields: [mainFileNodeId], references: [id], onDelete: SetNull)
   gitRepository         GitRepository?
@@ -1270,6 +1272,24 @@ model AgentEditSession {
   @@index([projectId])
   @@index([expiresAt])
   @@map("agent_edit_sessions")
+}
+
+// A direct edit being made right now, as the audit record it gets when the process dies before settling it.
+model AgentEditIntent {
+  id           String   @id @db.Uuid
+  projectId    String?  @db.Uuid
+  userId       String?  @db.Uuid
+  action       String
+  resourceType String
+  resourceId   String
+  startedAt    DateTime
+  metadata     Json
+
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([startedAt])
+  @@map("agent_edit_intents")
 }
 
 // Attribution of an applied direct agent edit; swept after 30 days, the audit record keeps it after that.

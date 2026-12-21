@@ -21,6 +21,10 @@ const SWEEPS: readonly Sweep[] = [
     const suggestions = await agent.sweepSuggestions.execute();
     return suggestions.outdated + suggestions.removedComments > 0 ? suggestions : null;
   }],
+  ['direct edits', async ({ agent }) => {
+    const recorded = await agent.sweepEdits.execute();
+    return recorded > 0 ? { recorded } : null;
+  }],
   ['pending actions', async ({ agent }) => {
     const actions = await agent.sweepPendingActions.execute();
     return actions.expired + actions.unsettled > 0 ? actions : null;

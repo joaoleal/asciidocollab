@@ -8,6 +8,8 @@ import {
   AgentClientId,
   AgentGrant,
   AgentGrantId,
+  AuditLog,
+  AuditLogId,
   FileNodeId,
   FileNodeType,
   FilePath,
@@ -31,6 +33,9 @@ import { PrismaProjectRepository } from '../../../src/persistence/project/prisma
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
 import { createTestDocument, createTestFileNode, createTestProject, createTestUser } from '../../helpers/test-data';
+import { PrismaAuditLogRepository } from '../../../src/persistence/admin/prisma-audit-log.repository';
+import { PrismaAgentEditIntentRepository } from '../../../src/persistence/agent/prisma-agent-edit-intent.repository';
+import { describeAgentEditIntentRepositoryContract } from '../../../../domain/tests/ports/agent/agent-edit-intent-repository.contract';
 import { describeAgentChangeMarkerRepositoryContract } from '../../../../domain/tests/ports/agent/agent-change-marker-repository.contract';
 import { agentEditSessionDriver } from '../../helpers/agent-edit-session-driver';
 import { describeAgentEditSessionRepositoryContract } from '../../../../domain/tests/ports/agent/agent-edit-session-repository.contract';
@@ -519,6 +524,33 @@ describe('Prisma agent repositories', () => {
     expect(stored?.payload).toEqual(payload);
     expect(stored?.requestedById?.equals(USERS.bob)).toBe(true);
   });
+});
+
+/** An audit entry of an edit that ended in a certain way. */
+const editEntry = (outcome: string, at?: Date): AuditLog =>
+  new AuditLog(AuditLogId.create(randomUUID()), USERS.alice, PROJECTS.first, 'agent.edited', 'FileNode', 'f1', at, { outcome });
+
+describeAgentEditIntentRepositoryContract(async () => {
+  await reset();
+  await prisma.auditLog.deleteMany();
+  await prisma.agentEditIntent.deleteMany();
+  const auditLog = new PrismaAuditLogRepository(prisma);
+  const repository = new PrismaAgentEditIntentRepository(prisma);
+  return {
+    async begin(startedAt) {
+      const kept = editEntry('unknown', startedAt);
+      await repository.begin(kept);
+      return kept.id.value;
+    },
+    settle: (id, outcome) => repository.settle(AuditLogId.create(id), outcome === null ? null : editEntry(outcome)),
+    recordAbandoned: (startedBefore) => repository.recordAbandoned(startedBefore),
+    async recorded() {
+      const entries = await auditLog.findAll();
+      return entries
+        .map(({ id, metadata, timestamp }) => ({ id: id.value, outcome: String(metadata.outcome), timestamp }))
+        .toSorted((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    },
+  };
 });
 
 describeAgentChangeMarkerRepositoryContract(async () => {

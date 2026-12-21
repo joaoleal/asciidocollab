@@ -252,6 +252,7 @@ export type {
   WaitingLimits,
 } from './agent/pending-action.repository';
 export type { AgentChangeMarkerRepository } from './agent/agent-change-marker.repository';
+export type { AgentEditIntentRepository } from './agent/agent-edit-intent.repository';
 export type { AgentEditSessionRepository } from './agent/agent-edit-session.repository';
 export type { AgentUsageRepository, AgentUsageConsumption } from './agent/agent-usage.repository';
 export type { AgentTokenRepository, AgentTokenRecord, RefreshRotation } from './agent/agent-token.repository';

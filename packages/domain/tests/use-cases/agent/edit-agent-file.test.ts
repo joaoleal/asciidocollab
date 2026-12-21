@@ -10,6 +10,7 @@ import {
   ProjectMember,
   Role,
   StaleVersionError,
+  SweepAgentEditsUseCase,
   TooManyPendingActionsError,
   UserId,
   ValidationError,
@@ -94,6 +95,10 @@ async function reasonOf(result: ReturnType<EditAgentFile['execute']>): Promise<s
   if (!(error instanceof AgentRefusedError)) throw error;
   return error.refusal.reason;
 }
+
+/** Runs the sweep that records abandoned edits. */
+const sweep = ({ intents, clock, direct }: ChapterWorld): Promise<number> =>
+  new SweepAgentEditsUseCase({ intents, clock, collabDeadlineMs: direct.collabDeadlineMs }).execute();
 
 const policy = (change: Partial<ProjectAgentPolicyChange>) => ({ policy: { ...DIRECT_EDITS, ...change } });
 
@@ -268,6 +273,84 @@ describe('EditAgentFile', () => {
       expect(await reasonOf(world.edit([OLD]))).toBe('role');
       expect(world.sent).toEqual([]);
       expect(await world.text(world.file)).toBe(CHAPTER);
+      expect(world.intents.storage.size).toBe(0);
+    });
+  });
+
+  describe('when the server stops while an edit is made', () => {
+    it('knows of the edit before the document changes, and only until it is recorded', async () => {
+      const world = await chapterWorld();
+      const kept: number[] = [];
+      const apply = world.collaboration.applyAnchoredEdits.bind(world.collaboration);
+      world.collaboration.applyAnchoredEdits = async (request) => {
+        kept.push(world.intents.storage.size);
+        return apply(request);
+      };
+      await world.edit([OLD]);
+      expect(kept).toEqual([1]);
+      expect(world.intents.storage.size).toBe(0);
+      world.clock.advance(120_000);
+      expect(await sweep(world)).toBe(0);
+      const recorded = await actions(world);
+      expect(recorded.filter((action) => action === AUDIT_AGENT_EDITED)).toHaveLength(1);
+    });
+
+    it('records the edit as one that may have been made, a minute after it could last have been', async () => {
+      const world = await chapterWorld();
+      const apply = world.collaboration.applyAnchoredEdits.bind(world.collaboration);
+      world.collaboration.applyAnchoredEdits = async (request) => {
+        await apply(request);
+        throw new Error('the process died');
+      };
+      await expect(world.edit([OLD])).rejects.toThrow('the process died');
+      world.clock.advance(64_999);
+      expect(await sweep(world)).toBe(0);
+      expect(await editRecord(world)).toBeUndefined();
+      world.clock.advance(1);
+      expect(await sweep(world)).toBe(1);
+      const text = await world.text(world.file);
+      expect(await editRecord(world)).toMatchObject({
+        userId: USER,
+        projectId: PROJECT,
+        resourceId: world.file.value,
+        timestamp: NOW,
+        metadata: { outcome: 'unknown', path: 'chapters/one.adoc', grantId: GRANT.value, agentName: 'Writer' },
+      });
+      expect(await sweep(world)).toBe(0);
+      expect(await world.text(world.file)).toBe(text);
+    });
+
+    it('leaves the edit to the sweep when its record cannot be stored', async () => {
+      const world = await chapterWorld();
+      const save = world.audit.save.bind(world.audit);
+      world.audit.save = async (entry) => {
+        if (entry.action === AUDIT_AGENT_EDITED) throw new Error('database away');
+        return save(entry);
+      };
+      expect(await world.edit([OLD])).toMatchObject({ success: true });
+      world.audit.save = save;
+      world.clock.advance(65_000);
+      expect(await sweep(world)).toBe(1);
+    });
+
+    it('keeps nothing of an edit that changed nothing', async () => {
+      const world = await chapterWorld();
+      await personRewrites(world, 'The old text.', 'My text.');
+      expect(await errorOf(world.edit([OLD]))).toBeInstanceOf(EditConflictError);
+      world.collaboration.failNext('unavailable');
+      await world.edit([LAST]);
+      expect(await world.edit([OLD], { baseVersion: 1 })).toMatchObject({ success: false });
+      expect(world.sent).toHaveLength(3);
+      expect(world.intents.storage.size).toBe(0);
+    });
+
+    it('makes no edit it cannot keep that record of', async () => {
+      const world = await chapterWorld();
+      world.intents.begin = async () => {
+        throw new Error('database away');
+      };
+      await expect(world.edit([OLD])).rejects.toThrow('database away');
+      expect(world.sent).toEqual([]);
     });
   });
 

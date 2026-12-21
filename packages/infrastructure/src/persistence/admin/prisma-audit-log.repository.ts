@@ -128,7 +128,13 @@ function extractMetadata(value: Prisma.JsonValue): Record<string, unknown> {
   return {};
 }
 
-function toPersistenceAuditLog(auditLog: AuditLog): Prisma.AuditLogCreateInput {
+/**
+ * Maps an audit entry to the row it is stored as.
+ *
+ * @param auditLog - What happened.
+ * @returns The create input.
+ */
+export function toPersistenceAuditLog(auditLog: AuditLog): Prisma.AuditLogCreateInput {
   return {
     id: auditLog.id.value,
     user: auditLog.userId ? { connect: { id: auditLog.userId.value } } : undefined,
@@ -144,8 +150,11 @@ function toPersistenceAuditLog(auditLog: AuditLog): Prisma.AuditLogCreateInput {
 /**
  * Deep-clones a `Record<string, unknown>` into a `Prisma.InputJsonValue`.
  * Uses round-trip JSON serialization to ensure a fully frozen, JSON-safe copy.
+ *
+ * @param value - The metadata of an audit entry.
+ * @returns The copy.
  */
-function deepCloneAsJsonValue(value: Record<string, unknown>): Prisma.InputJsonValue {
+export function deepCloneAsJsonValue(value: Record<string, unknown>): Prisma.InputJsonValue {
   return metadataToInputJsonValue(structuredClone(value));
 }
 

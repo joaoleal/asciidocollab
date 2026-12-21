@@ -6,6 +6,8 @@ import {
   AgentClientId,
   AgentGrant,
   AgentGrantId,
+  AuditLog,
+  AuditLogId,
   FileNodeId,
   DocumentId,
   PendingAction,
@@ -21,6 +23,9 @@ import { InMemoryAgentGrantRepository } from './in-memory-agent-grant.repository
 import { InMemoryAgentUsageRepository } from './in-memory-agent-usage.repository';
 import { InMemoryPendingActionRepository } from './in-memory-pending-action.repository';
 import { InMemoryProjectAgentPolicyRepository } from './in-memory-project-agent-policy.repository';
+import { describeAgentEditIntentRepositoryContract } from './agent-edit-intent-repository.contract';
+import { InMemoryAgentEditIntentRepository } from './in-memory-agent-edit-intent.repository';
+import { InMemoryAuditLogRepository } from '../admin/in-memory-audit-log.repository';
 import { describeAgentChangeMarkerRepositoryContract } from './agent-change-marker-repository.contract';
 import { describeAgentClientRepositoryContract } from './agent-client-repository.contract';
 import type { ClientSnapshot } from './agent-client-repository.contract';
@@ -342,6 +347,30 @@ describeAgentUsageRepositoryContract(async () => {
   return {
     consume: (grant, day, limit) => repository.consume(GRANTS[grant], day, limit),
     usedOn: (grant, day) => repository.usedOn(GRANTS[grant], day),
+  };
+});
+
+/** An audit entry of an edit that ended in a certain way. */
+const editEntry = (outcome: string, at?: Date): AuditLog =>
+  new AuditLog(AuditLogId.create(randomUUID()), USERS.alice, PROJECTS.first, 'agent.edited', 'FileNode', 'f1', at, { outcome });
+
+describeAgentEditIntentRepositoryContract(async () => {
+  const auditLog = new InMemoryAuditLogRepository();
+  const repository = new InMemoryAgentEditIntentRepository(auditLog);
+  return {
+    async begin(startedAt) {
+      const kept = editEntry('unknown', startedAt);
+      await repository.begin(kept);
+      return kept.id.value;
+    },
+    settle: (id, outcome) => repository.settle(AuditLogId.create(id), outcome === null ? null : editEntry(outcome)),
+    recordAbandoned: (startedBefore) => repository.recordAbandoned(startedBefore),
+    async recorded() {
+      const entries = await auditLog.findAll();
+      return entries
+        .map(({ id, metadata, timestamp }) => ({ id: id.value, outcome: String(metadata.outcome), timestamp }))
+        .toSorted((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    },
   };
 });
 

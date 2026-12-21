@@ -1,6 +1,7 @@
 import { ConsumeAgentQuotaUseCase, CreatePendingAction, EndAgentGrant, NotifyUsersUseCase, ProjectMember, Role, UserId } from '../../../src';
 import type { AgentEditDependencies, PendingActionDecisionDependencies, ProjectAgentPolicyChange } from '../../../src';
 import { InMemoryAgentChangeMarkerRepository } from '../../ports/agent/in-memory-agent-change-marker.repository';
+import { InMemoryAgentEditIntentRepository } from '../../ports/agent/in-memory-agent-edit-intent.repository';
 import { InMemoryAgentTokenRepository } from '../../ports/agent/in-memory-agent-token.repository';
 import { InMemoryAgentUsageRepository } from '../../ports/agent/in-memory-agent-usage.repository';
 import { InMemoryPendingActionRepository } from '../../ports/agent/in-memory-pending-action.repository';
@@ -26,6 +27,7 @@ export interface EditWorld extends DecisionWorld {
   readonly usage: InMemoryAgentUsageRepository;
   readonly pendingActions: InMemoryPendingActionRepository;
   readonly markers: InMemoryAgentChangeMarkerRepository;
+  readonly intents: InMemoryAgentEditIntentRepository;
   readonly createPendingAction: CreatePendingAction;
   readonly direct: AgentEditDependencies;
   readonly approvals: PendingActionDecisionDependencies;
@@ -44,6 +46,7 @@ export async function editWorld(setup: ReadWorldSetup = {}): Promise<EditWorld> 
   const pendingActions = new InMemoryPendingActionRepository();
   const markers = new InMemoryAgentChangeMarkerRepository();
   const { clock, events, audit, projects, clients, grants } = world;
+  const intents = new InMemoryAgentEditIntentRepository(audit);
   const notifyUsers = new NotifyUsersUseCase(world.notifications, clock);
   const createPendingAction = new CreatePendingAction({ pendingActions, projects, notifyUsers, events, auditLog: audit, clock });
   const endAgentGrant = new EndAgentGrant({
@@ -60,6 +63,7 @@ export async function editWorld(setup: ReadWorldSetup = {}): Promise<EditWorld> 
     ...world.dependencies,
     clients,
     markers,
+    intents,
     consumeQuota: new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock),
     createPendingAction,
     gitWriteGuard: world.decide.gitWriteGuard,
@@ -73,5 +77,5 @@ export async function editWorld(setup: ReadWorldSetup = {}): Promise<EditWorld> 
     auditLog: audit,
     clock,
   };
-  return { ...world, usage, pendingActions, markers, createPendingAction, direct, approvals };
+  return { ...world, usage, pendingActions, markers, intents, createPendingAction, direct, approvals };
 }
