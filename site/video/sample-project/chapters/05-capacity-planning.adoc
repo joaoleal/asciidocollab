@@ -19,7 +19,7 @@ The mean size of one event as the producer sends it, in bytes.
 Compressed size does not matter here, because the journal stores events uncompressed.
 
 Processing time::
-The mean time one worker thread spends on one event, from reading it to handing it to the sink.
+The average time one worker thread spends on one event, from reading it to handing it to the sink.
 Measure it on a test cluster with the real flow, using the `tidewater_step_duration_seconds` metric.
 
 Retention::
@@ -115,15 +115,15 @@ The `orders` flow from <<introduction>> has these measurements:
 
 |Average intake rate
 |stem:[\bar{\lambda}]
-|5,000 events/s
+|5,000 events per second
 
 |Peak intake rate, five minutes
 |stem:[\lambda]
-|12,000 events/s
+|12,000 events per second
 
 |Burst rate, end-of-sale
 |stem:[\lambda_b]
-|24,000 events/s for 10 minutes
+|24,000 events per second for 10 minutes
 
 |Mean event size
 |stem:[\bar{b}]
@@ -131,7 +131,7 @@ The `orders` flow from <<introduction>> has these measurements:
 
 |Mean processing time per event
 |stem:[\bar{t}]
-|4 ms
+|4 milliseconds
 
 |Threads per worker
 |stem:[T]
@@ -179,9 +179,9 @@ With the default retention of {retention-days} days:
 S = 5\,000 \cdot 1\,200 \cdot 86\,400 \cdot 14 \cdot 2 \approx 14.5 \text{ TB}
 ++++
 
-Spread over three journal hosts, that is about 4.8 TB each.
-Add 15 percent for `journal.min_free_percent` and two days of unread data for a sink outage, and each host needs about 6.3 TB of journal disk.
-The cluster uses 7.68 TB NVMe drives, one per journal host.
+Spread over three journal hosts, that is about 4.8 terabytes each.
+Add 15 percent for `journal.min_free_percent` and two days of unread data for a sink outage, and each host needs about 6.3 terabytes of journal disk.
+The cluster uses 7.68-terabyte NVMe drives, one per journal host.
 
 [[headroom]]
 === Headroom and growth

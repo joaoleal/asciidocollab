@@ -1,7 +1,7 @@
 [[configuration]]
 == Configuration
 
-This chapter describes where {product} reads its settings, the settings you are most likely to change, and how to apply a change without stopping the cluster.
+This chapter describes where {product} reads its settings, the settings you will change most often, and how to apply a change without stopping the cluster.
 
 [[config-sources]]
 === Where settings come from
@@ -27,7 +27,7 @@ Run it on the host when a change does not seem to take effect.
 === The configuration file
 
 The file is in TOML.
-Settings are grouped into sections named after the part of {product} they affect: `[cluster]`, `[node]`, `[tls]`, `[intake]`, `[journal]`, `[worker]`, `[sink]`, `[console]` and `[log]`.
+Settings are grouped into sections named after the part of {product} they affect: `[cluster]`, `[node]`, `[tls]`, `[intake]`, `[journal]`, `[worker]`, `[sink]`, `[console]`, and `[log]`.
 
 A setting that is not in the file takes its default value.
 Keep the file short: list only the settings you change, and add a comment that says why.
@@ -63,7 +63,7 @@ min_free_percent = 15      # <2>
 format = "json"
 level = "info"
 ----
-<1> Raised from the default of 64 KiB, because some order events carry long basket lists.
+<1> Raised from the default, because some order events carry long basket lists.
 <2> Intake starts refusing writes when free space on the journal disk falls below this share.
 
 [[settings-reference]]
@@ -72,8 +72,8 @@ level = "info"
 The table lists the settings that operators change most often.
 `{cli} config list` prints all of them, including the ones used only for tests.
 
-Sizes accept the units `KiB`, `MiB` and `GiB`.
-Durations accept `ms`, `s`, `m` and `h`, as in `30s` or `2h`.
+Sizes accept the units `KiB`, `MiB`, and `GiB`.
+Durations accept `ms`, `s`, `m`, and `h`, as in `30s` or `2h`.
 
 [[settings-table]]
 .Common settings
@@ -127,7 +127,7 @@ Durations accept `ms`, `s`, `m` and `h`, as in `30s` or `2h`.
 
 |`journal.path`
 |`{data-dir}/journal`
-|Directory that holds the journal segments. Put it on its own file system.
+|Directory that holds the journal segments. Put it on its own filesystem.
 
 |`journal.segment_size`
 |`{segment-size}`

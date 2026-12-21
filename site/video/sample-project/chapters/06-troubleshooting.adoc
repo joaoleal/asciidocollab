@@ -166,7 +166,7 @@ Add your user to the group, or run the command with `sudo -u tidewater`.
 
 When the cluster is healthy again, check three things before you close the incident.
 
-. The lag of every flow is falling or back to normal.
+. The lag of every flow is falling, or is normal again.
   `tidectl flow list --sort lag` shows the worst flows first.
 . No partition has fewer replicas than `journal.replication_factor`.
   `tidectl journal under-replicated` should print nothing.

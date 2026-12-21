@@ -26,7 +26,7 @@ Flows, which describe what happens to each event, are written in configuration f
 Developers who write custom steps should read the _{product} Developer Guide_ at {docs-url}/developer as well.
 
 The guide does not teach event-driven design in general.
-If the terms _producer_, _consumer_ and _backpressure_ are new to you, read <<glossary>> first.
+If the terms _producer_, _consumer_, and _backpressure_ are new to you, read <<glossary>> first.
 
 [[how-organised]]
 === How this guide is organised
@@ -90,7 +90,7 @@ This guide uses the following typographic conventions.
 
 Code listings show the command first and the output after it.
 Long output is cut, and the cut is marked with `...`.
-Numbered markers in a listing, such as <1>, point to notes below the listing.
+Numbered markers in a code block, such as <1>, point to notes below it.
 
 ==== Admonitions
 
@@ -120,7 +120,7 @@ This guide describes {product} {product-version}.
 Where a behaviour changed from {product-previous-version}, the text says so.
 
 Host names in the examples follow one pattern.
-Journal hosts are `tw-journal-01`, `tw-journal-02` and so on, worker hosts are `tw-worker-01` onwards, and the coordinator is `tw-coord-01`.
+Journal hosts are `tw-journal-01`, `tw-journal-02`, and so on, worker hosts are `tw-worker-01` onwards, and the coordinator is `tw-coord-01`.
 Addresses use the documentation ranges `192.0.2.0/24` and `198.51.100.0/24`.
 
 The example flow used throughout the guide is called `orders`.

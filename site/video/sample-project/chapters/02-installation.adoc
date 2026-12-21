@@ -31,7 +31,7 @@ For larger workloads, work out the numbers with <<capacity-planning>>.
 |CPU, coordinator
 |2 cores
 |4 cores
-|The coordinator does little work. Two cores are enough for clusters of up to 40 hosts.
+|Two cores are enough for clusters of up to 40 hosts.
 
 |CPU, journal host
 |4 cores
@@ -44,33 +44,33 @@ For larger workloads, work out the numbers with <<capacity-planning>>.
 |Workers scale with cores. See <<worker-threads>>.
 
 |Memory, coordinator
-|2 GiB
-|4 GiB
+|2 gigabytes
+|4 gigabytes
 |
 
 |Memory, journal host
-|8 GiB
-|16 GiB
+|8 gigabytes
+|16 gigabytes
 |The page cache holds recent segments. More memory means fewer disk reads when workers fall behind.
 
 |Memory, worker host
-|4 GiB
-|8 GiB
+|4 gigabytes
+|8 gigabytes
 |Lookup tables used by enrichment steps are held in memory. Add their size to these figures.
 
 |Journal disk
-|200 GiB SSD
+|200 gigabytes of SSD
 |NVMe SSD, sized with <<disk-sizing>>
-|A dedicated file system for `{data-dir}/journal`. Do not share it with the operating system.
+|A dedicated filesystem for `{data-dir}/journal`. Do not share it with the operating system.
 
 |File system
 |ext4
 |XFS or ext4
-|The journal needs `fsync` that is honoured by the device. Network file systems are not supported.
+|The journal needs `fsync` that is honoured by the device. Network filesystems are not supported.
 
 |Network
-|1 Gbit/s
-|10 Gbit/s between journal hosts
+|1 gigabit per second
+|10 gigabits per second between journal hosts
 |Replication traffic is about the intake volume multiplied by the replication factor.
 
 |Clock
@@ -89,19 +89,19 @@ Only the intake port and the console port need to be reachable from outside the 
 |===
 |Port |Used by |Purpose
 
-|{intake-port}/tcp
+|TCP {intake-port}
 |Intake role
 |Event intake over HTTP. Producers send events here.
 
-|{cluster-port}/tcp
+|TCP {cluster-port}
 |All roles
 |Traffic between cluster hosts: replication, partition assignment, heartbeats. Always TLS.
 
-|{console-port}/tcp
+|TCP {console-port}
 |Coordinator
 |Web console and the management API used by `{cli}`.
 
-|{metrics-port}/tcp
+|TCP {metrics-port}
 |All roles
 |Metrics in the Prometheus text format, for your monitoring system.
 |===

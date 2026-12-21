@@ -43,10 +43,10 @@ The capacity figures in <<capacity-planning>> draw on these sources.
 
 * [[[okafor2021,1]]] Chidinma Okafor and Mats Lindqvist.
 _Backpressure in Append-Only Event Pipelines_.
-Technical report NIT-TR-2021-07, Northgate Institute of Technology, 2021.
+Technical report, Northgate Institute of Technology, 2021.
 * [[[haldane2019,2]]] Rosalind Haldane.
 "Sizing Stream Processors with Simple Queueing Models".
-In _Proceedings of the Workshop on Practical Distributed Systems_, pages 41-52, 2019.
+In _Proceedings of the Workshop on Practical Distributed Systems_, pages 41 to 52, 2019.
 * [[[vasquez2020,3]]] Tomás Vásquez.
 _Operating Durable Logs_.
 Fernhill Press, 2020.

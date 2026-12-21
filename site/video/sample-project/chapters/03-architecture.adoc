@@ -79,7 +79,7 @@ The coordinator holds the cluster's shared state: the list of hosts, the flow de
 It assigns partitions to journal hosts and flows to workers, and it moves them when a host joins or leaves.
 
 The coordinator is not on the path of any event.
-If it stops, intake and workers continue with the assignments they already have.
+When it stops, events still flow, because each host keeps the assignments it already has.
 What stops is change: no new flows, no rebalancing, and no recovery from a further host failure until the coordinator is back.
 
 For this reason, production clusters run three coordinators.
@@ -226,7 +226,7 @@ Put them wherever there is spare CPU close to the journal hosts.
 .Why the journal is part of {product}
 ****
 Earlier versions of {product} wrote events to an external message broker.
-Operators had to run, size and upgrade two systems, and most incidents happened at the boundary between them.
+Operators had to run, size, and upgrade two systems, and most incidents happened at the boundary between them.
 
 Version 3.0 moved the journal into {product}.
 It does less than a general-purpose broker: there are no consumer groups outside {product}, and no topics shared between unrelated applications.
