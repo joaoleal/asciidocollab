@@ -1,5 +1,5 @@
 import { AUDIT_AGENT_PENDING_ACTION_REQUESTED, AUDIT_AUTHZ_DENIED } from '../../../src/audit-actions';
-import { AgentRefusedError, WAITING_PENDING_ACTIONS_MAX, type CreatePendingActionInput } from '../../../src';
+import { AgentRefusedError, WAITING_PENDING_ACTION_BYTES_MAX, WAITING_PENDING_ACTIONS_MAX, type CreatePendingActionInput } from '../../../src';
 import { GRANT, NOW, PROJECT, USER } from './agent-read-world';
 import { editWorld, type EditWorld } from './agent-edit-world';
 import { EDITOR } from '../review/decision-world';
@@ -29,6 +29,15 @@ async function request(world: EditWorld, overrides: Partial<CreatePendingActionI
 }
 
 describe('CreatePendingAction', () => {
+  it('turns an agent down whose waiting texts take as many bytes as one agent may keep', async () => {
+    const world = await editWorld();
+    const text = 'x'.repeat(WAITING_PENDING_ACTION_BYTES_MAX / 4);
+    for (let index = 0; index < 3; index += 1) await request(world, { effects: [text] });
+    const refused = await attempt(world, { effects: [text] });
+    expect(refused).toMatchObject({ success: false, error: { refusal: { reason: 'limit', detail: expect.stringContaining(String(WAITING_PENDING_ACTION_BYTES_MAX)) } } });
+    expect(await attempt(world)).toMatchObject({ success: true });
+  });
+
   it('turns an agent down that has as much waiting as one agent may, and tells nobody', async () => {
     const world = await editWorld();
     for (let index = 0; index < WAITING_PENDING_ACTIONS_MAX; index += 1) await request(world);
@@ -38,7 +47,7 @@ describe('CreatePendingAction', () => {
 
     expect(refused.success ? null : refused.error).toBeInstanceOf(AgentRefusedError);
     expect(refused).toMatchObject({ error: { refusal: { reason: 'limit', detail: expect.stringContaining(String(WAITING_PENDING_ACTIONS_MAX)) } } });
-    expect(await world.pendingActions.listOpenForProject(PROJECT)).toHaveLength(WAITING_PENDING_ACTIONS_MAX);
+    expect(await world.pendingActions.countOpenForProject(PROJECT)).toBe(WAITING_PENDING_ACTIONS_MAX);
     expect(world.events.published).toEqual([]);
     const recorded = await world.audit.findAll();
     expect(recorded.filter(({ action }) => action === AUDIT_AUTHZ_DENIED)).toMatchObject([{ resourceId: GRANT.value, metadata: { reason: 'limit', origin: { ipAddress: '203.0.113.5' } } }]);

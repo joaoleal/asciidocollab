@@ -28,7 +28,7 @@ export const AGENT_API_FAMILIES = ['read', 'search', 'write', 'upload', 'events'
 /** One agent route family with a configurable limit. */
 export type AgentApiFamily = (typeof AGENT_API_FAMILIES)[number];
 
-/** The browser write routes the agent feature adds and its event stream, each with its own limit. */
+/** The browser write routes the agent feature adds, its event stream and the review count, each with its own limit. */
 export const AGENT_BROWSER_ROUTES = [
   'policyUpdate',
   'projectAgentDisconnect',
@@ -40,6 +40,7 @@ export const AGENT_BROWSER_ROUTES = [
   'grantRevoke',
   'grantRevokeAll',
   'grantDeclineAll',
+  'reviewQueueCount',
   'suggestionCreate',
   'suggestionAccept',
   'suggestionUndoAccept',
@@ -215,6 +216,8 @@ const BROWSER_DEFAULT: AgentRateLimit = { rateLimitMax: 60, rateLimitWindow: MIN
 const BROWSER_OVERRIDES = {
   // Every load of the project list opens the stream, and a refused one leaves the cards stale.
   projectAgentEvents: { rateLimitMax: 300, rateLimitWindow: MINUTE_MS },
+  // Every open page counts again on each event of its project.
+  reviewQueueCount: { rateLimitMax: 300, rateLimitWindow: MINUTE_MS },
   grantRevokeAll: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
   reauthenticate: { rateLimitMax: 10, rateLimitWindow: 15 * MINUTE_MS },
   adminClientRegister: { rateLimitMax: 20, rateLimitWindow: HOUR_MS },
@@ -270,6 +273,7 @@ export const agentSchema: convict.Schema<AgentConfig> = {
     grantRevoke: rateLimitSchema('BROWSER', 'grantRevoke', BROWSER_DEFAULT),
     grantRevokeAll: rateLimitSchema('BROWSER', 'grantRevokeAll', BROWSER_OVERRIDES.grantRevokeAll),
     grantDeclineAll: rateLimitSchema('BROWSER', 'grantDeclineAll', BROWSER_DEFAULT),
+    reviewQueueCount: rateLimitSchema('BROWSER', 'reviewQueueCount', BROWSER_OVERRIDES.reviewQueueCount),
     suggestionCreate: rateLimitSchema('BROWSER', 'suggestionCreate', BROWSER_DEFAULT),
     suggestionAccept: rateLimitSchema('BROWSER', 'suggestionAccept', BROWSER_DEFAULT),
     suggestionUndoAccept: rateLimitSchema('BROWSER', 'suggestionUndoAccept', BROWSER_DEFAULT),

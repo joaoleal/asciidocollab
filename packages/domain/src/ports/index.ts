@@ -243,7 +243,14 @@ export type {
 export type { AgentClientRepository } from './agent/agent-client.repository';
 export type { AgentGrantRepository } from './agent/agent-grant.repository';
 export type { ProjectAgentPolicyRepository } from './agent/project-agent-policy.repository';
-export type { PendingActionRepository, PendingActionDecision } from './agent/pending-action.repository';
+export type {
+  OpenActionFilter,
+  PendingActionDecision,
+  PendingActionKey,
+  PendingActionRepository,
+  PendingActionSummary,
+  WaitingLimits,
+} from './agent/pending-action.repository';
 export type { AgentChangeMarkerRepository } from './agent/agent-change-marker.repository';
 export type { AgentEditSessionRepository } from './agent/agent-edit-session.repository';
 export type { AgentUsageRepository, AgentUsageConsumption } from './agent/agent-usage.repository';

@@ -3,9 +3,14 @@ import type { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id
 import type { UserId } from '../../../src/value-objects/ids/user-id';
 import { PendingActionId } from '../../../src/value-objects/ids/pending-action-id';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
-import {
+import { pendingActionFiles } from '../../../src/use-cases/agent/pending-action-files';
+import type {
+  OpenActionFilter,
   PendingActionDecision,
+  PendingActionKey,
   PendingActionRepository,
+  PendingActionSummary,
+  WaitingLimits,
 } from '../../../src/ports/agent/pending-action.repository';
 
 /**
@@ -19,8 +24,10 @@ export class InMemoryPendingActionRepository implements PendingActionRepository 
     this.storage.set(action.id.value, action);
   }
 
-  async create(action: PendingAction, openLimit: number): Promise<boolean> {
-    if (this.waitingOf(action.grantId, action.createdAt).length >= openLimit) return false;
+  async create(action: PendingAction, { count, bytes }: WaitingLimits): Promise<boolean> {
+    const waiting = this.waitingOf(action.grantId, action.createdAt);
+    const taken = waiting.reduce((sum, { storedBytes }) => sum + storedBytes, 0);
+    if (waiting.length >= count || (waiting.length > 0 && taken + action.storedBytes > bytes)) return false;
     this.storage.set(action.id.value, action);
     return true;
   }
@@ -30,10 +37,25 @@ export class InMemoryPendingActionRepository implements PendingActionRepository 
     return action?.projectId.equals(projectId) === true ? action : null;
   }
 
-  async listOpenForProject(projectId: ProjectId): Promise<PendingAction[]> {
-    return [...this.storage.values()]
-      .filter((action) => action.projectId.equals(projectId) && action.isOpen())
-      .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  async countOpenForProject(projectId: ProjectId): Promise<number> {
+    return this.openIn(projectId).length;
+  }
+
+  async listOpenKeys(projectId: ProjectId, { grantId, fileNodeId }: OpenActionFilter): Promise<PendingActionKey[]> {
+    return this.openIn(projectId)
+      .filter((action) => grantId === null || action.grantId.equals(grantId))
+      .filter((action) => fileNodeId === null || pendingActionFiles(action).some((named) => named.equals(fileNodeId)))
+      .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map(({ id, grantId: asker, createdAt }) => ({ id, grantId: asker, createdAt }));
+  }
+
+  async findSummaries(projectId: ProjectId, ids: readonly PendingActionId[]): Promise<PendingActionSummary[]> {
+    const found = ids.flatMap(({ value }) => this.storage.get(value) ?? []);
+    return found
+      .filter((action) => action.projectId.equals(projectId))
+      .map(({ id, grantId, requestedById, kind, effects, state, failureReason, createdAt, expiresAt }) => ({
+        id, projectId, grantId, requestedById, kind, effects, state, failureReason, createdAt, expiresAt,
+      }));
   }
 
   async claimForDecision(
@@ -98,6 +120,10 @@ export class InMemoryPendingActionRepository implements PendingActionRepository 
       this.storage.set(rejected.id.value, rejected);
       return rejected;
     });
+  }
+
+  private openIn(projectId: ProjectId): PendingAction[] {
+    return [...this.storage.values()].filter((action) => action.projectId.equals(projectId) && action.isOpen());
   }
 
   private changeEach(

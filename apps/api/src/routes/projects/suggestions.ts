@@ -85,8 +85,8 @@ function entryOf(item: ReviewQueueItem): ReviewQueueEntryDto {
 /**
  * Registers the review queue routes: what waits for a person's decision in a project (suggestions and
  * agents' pending actions), paged and filtered by agent and file, and
- * its count for the review panel and the project header. Every member reads them; both are read-only
- * and bounded, so they carry no rate limit of their own.
+ * its count for the review panel and the project header. Every member reads them. Each open page asks for
+ * the count again on every change, so the count has a rate limit of its own.
  *
  * @param app - The verified-session scope the routes join.
  */
@@ -124,7 +124,7 @@ export async function reviewQueueRoutes(app: FastifyInstance): Promise<void> {
 
   app.get<{ Params: { projectId: string } }>(
     '/projects/:projectId/review-queue/count',
-    { schema: { params: PROJECT_PARAMETERS } },
+    { schema: { params: PROJECT_PARAMETERS }, config: { rateLimit: routeRateLimit(app.config.agent.browser.reviewQueueCount) } },
     async (request, reply) => {
       const result = await request.server.agent.countReviewQueue.execute({
         actorId: UserId.create(getAuthenticatedUserId(request)),

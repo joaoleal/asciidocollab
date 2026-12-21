@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import rateLimit from '@fastify/rate-limit';
 import {
   AgentGrantId,
   DocumentId,
@@ -43,12 +44,14 @@ const LIMIT = { rateLimitMax: 60, rateLimitWindow: 60_000 };
 /**
  * Builds the review queue routes with scripted use cases.
  *
+ * @param reviewQueueCount - The limit of the count.
  * @returns The ready server.
  */
-async function buildTestServer() {
+async function buildTestServer(reviewQueueCount = LIMIT) {
   const app = Fastify();
+  await app.register(rateLimit, { global: false });
   decorateApp(app, 'config', {
-    agent: { browser: { suggestionCreate: LIMIT, suggestionAccept: LIMIT, suggestionUndoAccept: LIMIT, suggestionReject: LIMIT } },
+    agent: { browser: { reviewQueueCount, suggestionCreate: LIMIT, suggestionAccept: LIMIT, suggestionUndoAccept: LIMIT, suggestionReject: LIMIT } },
   });
   decorateApp(app, 'agent', {
     createSuggestion: { execute: createSuggestion },
@@ -253,6 +256,15 @@ describe('GET /projects/:projectId/review-queue/count', () => {
     const malformed = await app.inject({ method: 'GET', url: '/projects/nope/review-queue/count' });
     expect([refused.statusCode, missing.statusCode, malformed.statusCode]).toEqual([403, 404, 400]);
     expect(countReviewQueue).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers 429 once the configured limit is spent', async () => {
+    countReviewQueue.mockResolvedValue({ success: true, value: { suggestions: 0, pendingActions: 0, total: 0 } });
+    const app = await buildTestServer({ rateLimitMax: 1, rateLimitWindow: 60_000 });
+    const first = await app.inject({ method: 'GET', url: COUNT_URL });
+    const second = await app.inject({ method: 'GET', url: COUNT_URL });
+    expect([first.statusCode, second.statusCode]).toEqual([200, 429]);
+    expect(countReviewQueue).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -3,7 +3,8 @@ import type { ProjectNotFoundError } from '../../errors/project/project-not-foun
 import type { Result } from '../../types/result';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
-import { openPendingActions, reviewQueueRefusal } from './get-review-queue';
+import { reviewQueueRefusal } from './get-review-queue';
+import type { PendingActionRepository } from '../../ports/agent/pending-action.repository';
 import type { ReviewQueueDependencies } from './get-review-queue';
 
 /** How many items wait for a decision, by kind. */
@@ -14,6 +15,12 @@ export interface ReviewQueueCount {
   readonly pendingActions: number;
   /** Both together: the number the review panel and the project header show. */
   readonly total: number;
+}
+
+/** The stores the count reads; it loads no item. */
+export interface CountReviewQueueDependencies extends Pick<ReviewQueueDependencies, 'projects' | 'members' | 'reviews'> {
+  /** Agent actions waiting for a decision. */
+  readonly pendingActions: Pick<PendingActionRepository, 'countOpenForProject'>;
 }
 
 /** Who asks for which project's count. */
@@ -32,7 +39,7 @@ export class CountReviewQueueUseCase {
   /**
    * @param dependencies - The stores the queue reads.
    */
-  constructor(private readonly dependencies: Pick<ReviewQueueDependencies, 'projects' | 'members' | 'pendingActions' | 'reviews'>) {}
+  constructor(private readonly dependencies: CountReviewQueueDependencies) {}
 
   /**
    * Counts the queue.
@@ -44,8 +51,7 @@ export class CountReviewQueueUseCase {
   async execute(input: CountReviewQueueInput): Promise<Result<ReviewQueueCount, ProjectNotFoundError | PermissionDeniedError>> {
     const refusal = await reviewQueueRefusal(this.dependencies, input.projectId, input.actorId);
     if (refusal !== null) return { success: false, error: refusal };
-    const open = await openPendingActions(this.dependencies, { projectId: input.projectId, grantId: null, fileNodeId: null });
-    const pendingActions = open.length;
+    const pendingActions = await this.dependencies.pendingActions.countOpenForProject(input.projectId);
     const suggestions = await this.dependencies.reviews.countOpenSuggestions(input.projectId, null);
     return { success: true, value: { suggestions, pendingActions, total: suggestions + pendingActions } };
   }

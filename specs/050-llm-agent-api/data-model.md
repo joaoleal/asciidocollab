@@ -207,13 +207,15 @@ agent-assigned task. A task closes when every suggestion with `answersThreadId =
 | kind | enum `DELETE`, `MOVE`, `OVERSIZE_EDIT`, `BINARY_REPLACE`, `PUSH`, `DIRECT_WRITE` | `DIRECT_WRITE` when the instance requires approval |
 | payload | Json | exact request (file ids, versions, edits, target path, staged asset). A held edit is `{ fileNodeId, edits: [{ anchor, expected, replacement }] }` with `anchor` a relative position pair (base64) that follows its text, because the version the agent read is forgotten long before the 24 hours are over |
 | effects | Json | human-readable list of what it removes or sends (FR-059) |
+| storedBytes | Int | bytes `payload` and `effects` take as JSON; a held edit has its texts in both |
 | state | enum `PENDING`, `APPROVED`, `APPLIED`, `REJECTED`, `EXPIRED`, `CANCELLED`, `FAILED` | |
 | decidedById, decidedAt, failureReason | | |
 | expiresAt | DateTime | +24 h (FR-060) |
 
 Only the grant's user and project owners approve; any editor may also reject, as declining everything of an agent does
 (FR-042a). The decision is claimed atomically; while git holds the project the
-action stays `PENDING`. One grant has at most 100 `PENDING` actions, counted and inserted atomically. `CANCELLED` when the project goes disabled (FR-023). On approve: re-authorize, re-check preconditions, then `APPLIED` or
+action stays `PENDING`. One grant has at most 100 `PENDING` actions, and at most 8 MiB of
+`storedBytes` in them unless it has only one, counted and inserted atomically. `CANCELLED` when the project goes disabled (FR-023). On approve: re-authorize, re-check preconditions, then `APPLIED` or
 `FAILED` with the reason. An action still `APPROVED` once the collab deadline and a minute have passed belongs to a process
 that died: the sweep ends it as `FAILED` with a reason saying the change may have been made, and never runs it again.
 

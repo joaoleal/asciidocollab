@@ -66,7 +66,7 @@ export type {
 export { GetReviewQueueUseCase, REVIEW_QUEUE_PAGE_MAX } from './get-review-queue';
 export type { GetReviewQueueInput, ReviewQueueDependencies, ReviewQueueActionItem, ReviewQueueItem, ReviewQueuePage, ReviewQueueSuggestionItem } from './get-review-queue';
 export { CountReviewQueueUseCase } from './count-review-queue';
-export type { CountReviewQueueInput, ReviewQueueCount } from './count-review-queue';
+export type { CountReviewQueueDependencies, CountReviewQueueInput, ReviewQueueCount } from './count-review-queue';
 
 // Suggested changes
 export * from './create-suggestion';

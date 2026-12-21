@@ -1,7 +1,14 @@
 import { PrismaClient } from '@prisma/client';
 import type { PendingAction as PendingActionRow } from '@prisma/client';
 import { AgentGrantId, PendingAction, PendingActionId, ProjectId, UserId } from '@asciidocollab/domain';
-import type { PendingActionDecision, PendingActionRepository } from '@asciidocollab/domain';
+import type {
+  OpenActionFilter,
+  PendingActionDecision,
+  PendingActionKey,
+  PendingActionRepository,
+  PendingActionSummary,
+  WaitingLimits,
+} from '@asciidocollab/domain';
 import { serializable } from '../serializable-transaction';
 import { fromJsonColumn, fromJsonObjectColumn } from './json-column';
 
@@ -12,7 +19,7 @@ import { fromJsonColumn, fromJsonObjectColumn } from './json-column';
  * @returns The lines.
  * @throws {Error} When the column is not an array of strings.
  */
-function toEffects(row: PendingActionRow): string[] {
+function toEffects(row: Pick<PendingActionRow, 'effects'>): string[] {
   const effects = fromJsonColumn(row.effects);
   if (!Array.isArray(effects)) throw new Error('Pending action effects must be an array');
   return effects.map((line) => {
@@ -57,6 +64,7 @@ function toColumns(action: PendingAction) {
     kind: action.kind,
     payload: action.payload,
     effects: [...action.effects],
+    storedBytes: action.storedBytes,
     state: action.state,
     decidedById: action.decidedById?.value ?? null,
     decidedAt: action.decidedAt,
@@ -78,20 +86,23 @@ export class PrismaPendingActionRepository implements PendingActionRepository {
   ) {}
 
   /**
-   * The count and the insert run in one serializable transaction: of two that would pass the limit
+   * The counts and the insert run in one serializable transaction: of two that would pass a limit
    * together the database refuses one, which then runs again and sees the other's row.
    *
    * @param action - A new, undecided action.
-   * @param openLimit - How many undecided, unexpired actions its grant may have.
+   * @param limits - How much of its grant may wait undecided and unexpired.
    * @returns Whether it was stored.
    * @throws {Error} Only on a storage failure.
    */
-  async create(action: PendingAction, openLimit: number): Promise<boolean> {
+  async create(action: PendingAction, limits: WaitingLimits): Promise<boolean> {
     return serializable(this.prisma, async (transaction) => {
-      const open = await transaction.pendingAction.count({
+      const open = await transaction.pendingAction.aggregate({
         where: { grantId: action.grantId.value, state: 'PENDING', expiresAt: { gt: action.createdAt } },
+        _count: true,
+        _sum: { storedBytes: true },
       });
-      if (open >= openLimit) return false;
+      if (open._count >= limits.count) return false;
+      if (open._count > 0 && (open._sum.storedBytes ?? 0) + action.storedBytes > limits.bytes) return false;
       await transaction.pendingAction.create({
         data: {
           id: action.id.value,
@@ -137,16 +148,67 @@ export class PrismaPendingActionRepository implements PendingActionRepository {
   }
 
   /**
-   * @param projectId - The project whose review list is built.
-   * @returns The pending actions, oldest first.
+   * @param projectId - Whose queue is counted.
+   * @returns How many are undecided.
    * @throws {Error} Only on a storage failure.
    */
-  async listOpenForProject(projectId: ProjectId): Promise<PendingAction[]> {
+  async countOpenForProject(projectId: ProjectId): Promise<number> {
+    return this.prisma.pendingAction.count({ where: { projectId: projectId.value, state: 'PENDING' } });
+  }
+
+  /**
+   * @param projectId - The project whose review list is built.
+   * @param filter - Whose actions, and about which file.
+   * @returns The keys of the undecided ones, oldest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  async listOpenKeys(projectId: ProjectId, { grantId, fileNodeId }: OpenActionFilter): Promise<PendingActionKey[]> {
     const rows = await this.prisma.pendingAction.findMany({
-      where: { projectId: projectId.value, state: 'PENDING' },
+      where: {
+        projectId: projectId.value,
+        state: 'PENDING',
+        ...(grantId === null ? {} : { grantId: grantId.value }),
+        ...(fileNodeId === null
+          ? {}
+          : {
+              OR: [
+                { payload: { path: ['fileNodeId'], equals: fileNodeId.value } },
+                { payload: { path: ['fileNodeIds'], array_contains: [fileNodeId.value] } },
+              ],
+            }),
+      },
+      select: { id: true, grantId: true, createdAt: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
-    return rows.map((row) => toDomainPendingAction(row));
+    return rows.map((row) => ({ id: PendingActionId.create(row.id), grantId: AgentGrantId.create(row.grantId), createdAt: row.createdAt }));
+  }
+
+  /**
+   * @param projectId - The project the caller acts in.
+   * @param ids - The actions.
+   * @returns What each says, for those in the project.
+   * @throws {Error} Only on a storage failure.
+   */
+  async findSummaries(projectId: ProjectId, ids: readonly PendingActionId[]): Promise<PendingActionSummary[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.prisma.pendingAction.findMany({
+      where: { projectId: projectId.value, id: { in: ids.map(({ value }) => value) } },
+      select: {
+        id: true, grantId: true, requestedById: true, kind: true, effects: true, state: true, failureReason: true, createdAt: true, expiresAt: true,
+      },
+    });
+    return rows.map((row) => ({
+      id: PendingActionId.create(row.id),
+      projectId,
+      grantId: AgentGrantId.create(row.grantId),
+      requestedById: row.requestedById === null ? null : UserId.create(row.requestedById),
+      kind: row.kind,
+      effects: toEffects(row),
+      state: row.state,
+      failureReason: row.failureReason,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+    }));
   }
 
   /**

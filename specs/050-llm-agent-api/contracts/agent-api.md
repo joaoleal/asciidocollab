@@ -91,7 +91,8 @@ connected.
   FR-028). In `partial` mode the changes that fit wait together and the others are listed. Each waiting change keeps an
   anchor that follows its text, so approval does not depend on how long the live side remembers. An approved batch goes
   in even where another agent has claimed the region, because a person decided. `422` with
-  `refusal.reason: "limit"` and nothing kept when 100 of the grant's requests wait already.
+  `refusal.reason: "limit"` and nothing kept when 100 of the grant's requests wait already, or this one would take their
+  stored texts past 8 MiB together (one request is always kept).
 - `409 git_operation_in_progress` while git holds the project, as the existing routes answer (FR-057). The grant check
   runs first, so an agent outside the grant gets `404` and never learns of git activity.
 - `428 base_version_required` without a version; `412 version_too_old { currentVersion }` when the version is older than

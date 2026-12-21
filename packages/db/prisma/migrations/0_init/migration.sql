@@ -751,6 +751,7 @@ CREATE TABLE "pending_actions" (
     "kind" "PendingActionKind" NOT NULL,
     "payload" JSONB NOT NULL,
     "effects" JSONB NOT NULL,
+    "storedBytes" INTEGER NOT NULL,
     "state" "PendingActionState" NOT NULL DEFAULT 'PENDING',
     "decidedById" UUID,
     "decidedAt" TIMESTAMP(3),

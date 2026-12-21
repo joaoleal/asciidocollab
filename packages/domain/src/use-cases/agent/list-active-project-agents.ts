@@ -46,7 +46,7 @@ export interface ListActiveProjectAgentsDependencies {
   /** Open agent event streams: an agent listening counts as active. */
   readonly streams: Pick<StreamRegistry, 'grantsStreaming'>;
   /** Undecided pending actions: their agents are waiting for approval. */
-  readonly pendingActions: Pick<PendingActionRepository, 'listOpenForProject'>;
+  readonly pendingActions: Pick<PendingActionRepository, 'listOpenKeys'>;
   /** Undecided suggestions: an agent that made one a moment ago is proposing. */
   readonly reviews: Pick<ReviewCommentRepository, 'listSuggestionKeys'>;
   /** Tells how long ago a suggestion was made. */
@@ -219,7 +219,7 @@ export class ListActiveProjectAgentsUseCase {
     }
     const owner = member.role.value === 'owner';
     const { candidates, complete } = await readCandidates(this.dependencies, input.projectId);
-    const waiting = await pendingActions.listOpenForProject(input.projectId);
+    const waiting = await pendingActions.listOpenKeys(input.projectId, { grantId: null, fileNodeId: null });
     const items: ActiveProjectAgentRow[] = [];
     for (const candidate of candidates) {
       const agent = await liveAgent(this.dependencies, candidate, input.projectId);

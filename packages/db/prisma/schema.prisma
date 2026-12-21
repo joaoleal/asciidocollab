@@ -1207,6 +1207,8 @@ model PendingAction {
   kind          PendingActionKind
   payload       Json
   effects       Json
+  /// Bytes payload and effects take as JSON, for the cap on what one grant keeps waiting.
+  storedBytes   Int
   state         PendingActionState @default(PENDING)
   decidedById   String?            @db.Uuid
   decidedAt     DateTime?

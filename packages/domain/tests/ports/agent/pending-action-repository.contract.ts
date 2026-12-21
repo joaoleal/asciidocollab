@@ -16,6 +16,12 @@ export interface PendingInput {
   readonly createdAt: Date;
   /** When it expires. */
   readonly expiresAt: Date;
+  /** Which agent asks; the first when left out. */
+  readonly agent?: 'first' | 'second';
+  /** What its request names as `fileNodeId` or `fileNodeIds`; one file when left out. */
+  readonly names?: { readonly fileNodeId: string } | { readonly fileNodeIds: readonly string[] };
+  /** The line that says what it does; a short one when left out. */
+  readonly effect?: string;
 }
 
 /** Drives one adapter instance on behalf of the contract. */
@@ -32,9 +38,10 @@ export interface PendingActionContractDriver {
    *
    * @param input - Its project, creation time and expiry.
    * @param openLimit - How many may wait.
-   * @returns The new action's id, or null when the limit stood in the way.
+   * @param byteLimit - How many bytes they may take together; plenty when left out.
+   * @returns The new action's id, or null when a limit stood in the way.
    */
-  createWithin(input: PendingInput, openLimit: number): Promise<string | null>;
+  createWithin(input: PendingInput, openLimit: number, byteLimit?: number): Promise<string | null>;
   /**
    * Calls `failUnsettled`.
    *
@@ -68,12 +75,30 @@ export interface PendingActionContractDriver {
    */
   expireBefore(at: Date): Promise<string[]>;
   /**
-   * Calls `listOpenForProject`.
+   * Calls `listOpenKeys`.
    *
    * @param project - The project.
+   * @param filter - Which of them.
+   * @param filter.agent - Only the actions this agent asked for.
+   * @param filter.fileNodeId - Only the actions whose request names this file.
    * @returns The ids of the open actions in the order returned.
    */
-  listOpen(project: ContractProject): Promise<string[]>;
+  listOpen(project: ContractProject, filter?: { readonly agent?: 'first' | 'second'; readonly fileNodeId?: string }): Promise<string[]>;
+  /**
+   * Calls `countOpenForProject`.
+   *
+   * @param project - The project.
+   * @returns The answer.
+   */
+  countOpen(project: ContractProject): Promise<number>;
+  /**
+   * Calls `findSummaries`.
+   *
+   * @param project - The project.
+   * @param ids - The actions wanted.
+   * @returns What each says, and the names of the fields that came with it.
+   */
+  summaries(project: ContractProject, ids: readonly string[]): Promise<{ id: string; effects: readonly string[]; fields: string[] }[]>;
   /**
    * Calls `findById` and reads the state.
    *
@@ -94,6 +119,7 @@ export interface PendingActionContractDriver {
 
 const T0 = new Date('2026-12-01T10:00:00Z');
 const DAY = 24 * 60 * 60 * 1000;
+const SUMMARY_FIELDS = ['createdAt', 'effects', 'expiresAt', 'failureReason', 'grantId', 'id', 'kind', 'projectId', 'requestedById', 'state'];
 const at = (ms: number): Date => new Date(T0.getTime() + ms);
 
 /**
@@ -125,6 +151,30 @@ export function describePendingActionRepositoryContract(makeDriver: () => Promis
       const decided = await pending('first', at(2000));
       await driver.claim('first', decided, 'REJECTED', at(3000));
       expect(await driver.listOpen('first')).toEqual([older, newer]);
+      expect(await driver.countOpen('first')).toBe(2);
+      expect(await driver.countOpen('second')).toBe(1);
+    });
+
+    it('lists only the open actions of an agent, or that name a file', async () => {
+      const [one, two] = ['550e8400-e29b-41d4-a716-4466554400f1', '550e8400-e29b-41d4-a716-4466554400f2'];
+      const input = { project: 'first' as const, createdAt: T0, expiresAt: at(DAY) };
+      const single = await driver.createPending({ ...input, names: { fileNodeId: one } });
+      const several = await driver.createPending({ ...input, createdAt: at(1), agent: 'second', names: { fileNodeIds: [two, one] } });
+      const other = await driver.createPending({ ...input, createdAt: at(2), names: { fileNodeId: two }, effect: `Deletes ${one}` });
+      expect(await driver.listOpen('first', { fileNodeId: one })).toEqual([single, several]);
+      expect(await driver.listOpen('first', { fileNodeId: two })).toEqual([several, other]);
+      expect(await driver.listOpen('first', { agent: 'first' })).toEqual([single, other]);
+      expect(await driver.listOpen('first', { agent: 'second', fileNodeId: two })).toEqual([several]);
+      expect(await driver.listOpen('second', { fileNodeId: one })).toEqual([]);
+    });
+
+    it('says what actions do without the request they carry, whatever became of them, only within their project', async () => {
+      const id = await driver.createPending({ project: 'first', createdAt: T0, expiresAt: at(DAY), effect: 'Deletes the introduction' });
+      const other = await pending('second');
+      await driver.claim('first', id, 'REJECTED', at(1000));
+      const found = await driver.summaries('first', [other, id]);
+      expect(found).toEqual([{ id, effects: ['Deletes the introduction'], fields: SUMMARY_FIELDS }]);
+      expect(await driver.summaries('first', [])).toEqual([]);
     });
 
     it('decides a pending action once', async () => {
@@ -201,6 +251,24 @@ export function describePendingActionRepositoryContract(makeDriver: () => Promis
       expect(await driver.createWithin(input, 2)).toBeNull();
       await driver.claim('first', first ?? '', 'REJECTED', at(1000));
       expect(await driver.createWithin(input, 2)).not.toBeNull();
+    });
+
+    it('keeps no more bytes of one agent waiting than allowed, but always one action', async () => {
+      const input = { project: 'first' as const, createdAt: T0, expiresAt: at(DAY), effect: 'ä'.repeat(1000) };
+      const first = await driver.createWithin(input, 10, 100);
+      expect(first).not.toBeNull();
+      expect(await driver.createWithin({ ...input, effect: 'x' }, 10, 2000)).toBeNull();
+      expect(await driver.createWithin({ ...input, project: 'second' }, 10, 4500)).not.toBeNull();
+      expect(await driver.createWithin(input, 10, 4500)).toBeNull();
+      expect(await driver.createWithin({ ...input, agent: 'second' }, 10, 4500)).not.toBeNull();
+      await driver.claim('first', first ?? '', 'REJECTED', at(1000));
+      expect(await driver.createWithin(input, 10, 4500)).not.toBeNull();
+    });
+
+    it('lets no more bytes in than allowed when many are asked for at once', async () => {
+      const input = { project: 'first' as const, createdAt: T0, expiresAt: at(DAY), effect: 'x'.repeat(1000) };
+      const created = await Promise.all(Array.from({ length: 6 }, () => driver.createWithin(input, 10, 3500)));
+      expect(created.filter((id) => id !== null)).toHaveLength(3);
     });
 
     it('does not count an action that expired, even before a sweep noticed', async () => {

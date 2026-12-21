@@ -15,6 +15,7 @@ import type { RequestContext } from '../../types/request-context';
 import type { Result } from '../../types/result';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
+import { PendingActionId } from '../../value-objects/ids/pending-action-id';
 import { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordPendingActionDecision } from '../agent/decide-pending-action';
@@ -47,7 +48,7 @@ export interface DeclineAllForAgentDependencies
   /** The texts of the suggestions listed. */
   readonly reviews: Pick<ReviewCommentRepository, 'findSuggestions'>;
   /** What the listed actions do. */
-  readonly pendingActions: Pick<PendingActionRepository, 'listOpenForProject'>;
+  readonly pendingActions: Pick<PendingActionRepository, 'findSummaries'>;
   /** Everything that waits, read and declined as a whole. */
   readonly waiting: AgentWaitingItemsRepository;
   /** Time of the decision. */
@@ -215,13 +216,14 @@ export class ListAgentWaitingItemsUseCase {
         });
       }
     }
-    const versions = new Map(waiting.flatMap(({ kind, id, updatedAt }) => (kind === 'pending-action' ? [[id, updatedAt]] : [])));
-    const actions = versions.size === 0 ? [] : await pendingActions.listOpenForProject(projectId);
+    const listed = waiting.filter(({ kind }) => kind === 'pending-action');
+    const summaries = listed.length === 0 ? [] : await pendingActions.findSummaries(projectId, listed.map(({ id }) => PendingActionId.create(id)));
+    const effectsOf = new Map(summaries.map(({ id, effects }) => [id.value, effects]));
     return [
       ...suggestions.toSorted((a, b) => (a.filePath ?? '').localeCompare(b.filePath ?? '') || (a.line ?? 0) - (b.line ?? 0)),
-      ...actions.flatMap(({ id, effects }) => {
-        const updatedAt = versions.get(id.value);
-        return updatedAt === undefined ? [] : [{ kind: 'pending-action' as const, id: id.value, updatedAt, projectName, effects }];
+      ...listed.flatMap(({ id, updatedAt }) => {
+        const effects = effectsOf.get(id);
+        return effects === undefined ? [] : [{ kind: 'pending-action' as const, id, updatedAt, projectName, effects }];
       }),
     ];
   }

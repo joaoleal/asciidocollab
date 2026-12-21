@@ -31,7 +31,7 @@ import {
   User,
   UserId,
 } from '../../../src';
-import type { ReviewQueueDependencies, ReviewQueueItem } from '../../../src';
+import type { CountReviewQueueDependencies, ReviewQueueDependencies, ReviewQueueItem } from '../../../src';
 import type { JsonObject } from '../../../src/types/json';
 import { InMemoryAgentClientRepository } from '../../ports/agent/in-memory-agent-client.repository';
 import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
@@ -120,7 +120,7 @@ async function queueWorld() {
   await fileNodes.save(new FileNode(root, PROJECT, null, 'root', FileNodeType.create('folder'), FilePath.create('/')));
   await fileNodes.save(new FileNode(FILE, PROJECT, root, 'install.adoc', FileNodeType.create('file'), FilePath.create('/install.adoc')));
   await documents.save(new Document(DOCUMENT, FILE, ContentId.create(randomUUID()), YjsStateId.create(randomUUID()), MimeType.create('text/asciidoc')));
-  const dependencies: ReviewQueueDependencies = {
+  const dependencies: ReviewQueueDependencies & CountReviewQueueDependencies = {
     projects, members, pendingActions, grants, clients, users, reviews, proposals, fileNodes, documents,
   };
   return { members, pendingActions, grant, reviews, proposals, dependencies };
@@ -230,6 +230,18 @@ describe('GetReviewQueueUseCase', () => {
     expect(page.value).toMatchObject({ total: 2, next: expect.stringContaining(first.id.value) });
     expect(rest.success && rest.value.items.map((item) => idOf(item))).toEqual([second.id.value]);
     expect(rest.success && rest.value.next).toBeNull();
+  });
+
+  it('reads what actions say only for the page asked for', async () => {
+    const world = await queueWorld();
+    const first = await pending(world);
+    await pending(world, { minutes: 1 });
+    const read = jest.spyOn(world.pendingActions, 'findSummaries');
+    const page = await new GetReviewQueueUseCase(world.dependencies).execute({
+      actorId: EDITOR, projectId: PROJECT, grantId: null, fileNodeId: null, after: null, limit: 1,
+    });
+    expect(page).toMatchObject({ value: { total: 2, items: [{ action: { effects: ['Deletes install.adoc'] } }] } });
+    expect(read.mock.calls.flatMap(([, ids]) => ids.map(({ value }) => value))).toEqual([first.id.value]);
   });
 
   it('lists open and outdated suggestions among the actions, with their file, proposal and names', async () => {

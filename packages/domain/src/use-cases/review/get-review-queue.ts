@@ -1,7 +1,6 @@
-import type { PendingAction } from '../../entities/agent/pending-action';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ProjectNotFoundError } from '../../errors/project/project-not-found';
-import type { PendingActionRepository } from '../../ports/agent/pending-action.repository';
+import type { PendingActionRepository, PendingActionSummary } from '../../ports/agent/pending-action.repository';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { ProjectRepository } from '../../ports/project/project.repository';
 import type { DocumentRepository } from '../../ports/file-tree/document.repository';
@@ -9,11 +8,11 @@ import type { ReviewCommentRepository } from '../../ports/review/review-comment.
 import type { Result } from '../../types/result';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
+import type { PendingActionId } from '../../value-objects/ids/pending-action-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { mayApprovePendingAction, mayRejectPendingAction } from '../agent/decide-pending-action';
-import { pendingActionFiles } from '../agent/pending-action-files';
 import { describeSuggestions, type DescribedSuggestion, type DescribeSuggestionsDependencies } from './describe-suggestions';
 import { REVIEW_RESOURCE_TYPE } from './review-authorization';
 
@@ -27,7 +26,7 @@ export interface ReviewQueueDependencies extends DescribeSuggestionsDependencies
   /** Memberships: every member sees the queue. */
   readonly members: Pick<ProjectMemberRepository, 'findByCompositeKey'>;
   /** Agent actions waiting for a decision. */
-  readonly pendingActions: Pick<PendingActionRepository, 'listOpenForProject'>;
+  readonly pendingActions: Pick<PendingActionRepository, 'listOpenKeys' | 'findSummaries'>;
   /** Suggestions waiting for a decision. */
   readonly reviews: Pick<ReviewCommentRepository, 'listSuggestionKeys' | 'findSuggestions' | 'countOpenSuggestions'>;
   /** The live document of the file the queue is filtered by. */
@@ -39,7 +38,7 @@ export interface ReviewQueueActionItem {
   /** What the item is. */
   readonly kind: 'pending-action';
   /** The action. */
-  readonly action: PendingAction;
+  readonly action: PendingActionSummary;
   /** The name of the agent that asked: untrusted plain text. */
   readonly agentName: string;
   /** The display name of the member the agent acts for. */
@@ -105,42 +104,12 @@ export async function reviewQueueRefusal(
   return member === null ? new PermissionDeniedError('Permission denied', REVIEW_RESOURCE_TYPE, projectId.value, 'not_a_member') : null;
 }
 
-/**
- * Tells whether a pending action names a file, through the file ids its request carries.
- *
- * @param action - What waits for approval.
- * @param fileNodeId - The one looked for in its request.
- * @returns True when the request's `fileNodeId` or one of its `fileNodeIds` is the file.
- */
-function namesFile(action: PendingAction, fileNodeId: FileNodeId): boolean {
-  return pendingActionFiles(action).some((named) => named.equals(fileNodeId));
-}
-
-/**
- * Lists the project's open pending actions that pass the filters, oldest first.
- *
- * @param dependencies - Where the pending actions are stored.
- * @param input - The project and the filters.
- * @returns The matching actions.
- */
-export async function openPendingActions(
-  dependencies: Pick<ReviewQueueDependencies, 'pendingActions'>,
-  input: Pick<GetReviewQueueInput, 'projectId' | 'grantId' | 'fileNodeId'>,
-): Promise<PendingAction[]> {
-  const actions = await dependencies.pendingActions.listOpenForProject(input.projectId);
-  return actions.filter(
-    (action) =>
-      (input.grantId === null || action.grantId.equals(input.grantId)) &&
-      (input.fileNodeId === null || namesFile(action, input.fileNodeId)),
-  );
-}
-
 /** One item of the queue before it is loaded: what it is ordered and paged by. */
 interface QueueEntry {
   /** The order: when it was made, then its id. */
   readonly key: string;
-  /** The pending action, or null for a suggestion. */
-  readonly action: PendingAction | null;
+  /** The pending action's id, or null for a suggestion. */
+  readonly actionId: PendingActionId | null;
   /** The suggestion's id, or null for a pending action. */
   readonly suggestionId: ReviewCommentId | null;
 }
@@ -184,9 +153,9 @@ export class GetReviewQueueUseCase {
   async execute(input: GetReviewQueueInput): Promise<Result<ReviewQueuePage, ProjectNotFoundError | PermissionDeniedError>> {
     const refusal = await reviewQueueRefusal(this.dependencies, input.projectId, input.actorId);
     if (refusal !== null) return { success: false, error: refusal };
-    const actions = await openPendingActions(this.dependencies, input);
+    const actions = await this.dependencies.pendingActions.listOpenKeys(input.projectId, input);
     const entries: QueueEntry[] = [
-      ...actions.map((action) => ({ key: queueKey(action.createdAt, action.id.value), action, suggestionId: null })),
+      ...actions.map(({ id, createdAt }) => ({ key: queueKey(createdAt, id.value), actionId: id, suggestionId: null })),
       ...(await this.suggestionEntries(input)),
     ].toSorted(byKey);
 
@@ -207,18 +176,22 @@ export class GetReviewQueueUseCase {
       ...(grantId === null ? {} : { grantId }),
       ...(document === null ? {} : { documentId: document.id }),
     });
-    return keys.map(({ id, createdAt }) => ({ key: queueKey(createdAt, id.value), action: null, suggestionId: id }));
+    return keys.map(({ id, createdAt }) => ({ key: queueKey(createdAt, id.value), actionId: null, suggestionId: id }));
   }
 
-  /** Loads a page's items; a suggestion decided since its key was listed is left out. */
+  /** Loads a page's items; an item decided since its key was listed is left out. */
   private async load({ projectId, actorId }: GetReviewQueueInput, page: readonly QueueEntry[]): Promise<ReviewQueueItem[]> {
     const ids = page.flatMap(({ suggestionId }) => (suggestionId === null ? [] : [suggestionId]));
     const suggestions = ids.length === 0 ? [] : await this.dependencies.reviews.findSuggestions(projectId, ids);
     const described = await describeSuggestions(this.dependencies, projectId, suggestions);
     const byId = new Map(described.map((item) => [item.suggestion.id.value, item]));
+    const actionIds = page.flatMap(({ actionId }) => (actionId === null ? [] : [actionId]));
+    const summaries = actionIds.length === 0 ? [] : await this.dependencies.pendingActions.findSummaries(projectId, actionIds);
+    const open = new Map(summaries.flatMap((action) => (action.state === 'PENDING' ? [[action.id.value, action]] : [])));
     const items: ReviewQueueItem[] = [];
-    for (const { action, suggestionId } of page) {
-      if (action !== null) items.push(await this.itemOf(action, actorId));
+    for (const { actionId, suggestionId } of page) {
+      const action = actionId === null ? undefined : open.get(actionId.value);
+      if (action !== undefined) items.push(await this.itemOf(action, actorId));
       const suggestion = suggestionId === null ? undefined : byId.get(suggestionId.value);
       if (suggestion !== undefined) items.push({ kind: 'suggestion', ...suggestion });
     }
@@ -232,7 +205,7 @@ export class GetReviewQueueUseCase {
    * @param actorId - Who reads the queue.
    * @returns The action with its names.
    */
-  private async itemOf(action: PendingAction, actorId: UserId): Promise<ReviewQueueActionItem> {
+  private async itemOf(action: PendingActionSummary, actorId: UserId): Promise<ReviewQueueActionItem> {
     const { grants, clients, users, members } = this.dependencies;
     const grant = await grants.findById(action.grantId);
     const client = grant === null ? null : await clients.findById(grant.agentClientId);

@@ -27,6 +27,12 @@ import { announcePendingAction } from './pending-action-events';
  */
 export const WAITING_PENDING_ACTIONS_MAX = 100;
 
+/**
+ * How many bytes those requests may keep together. A held edit keeps its texts twice, to run it and to show
+ * it, so about sixteen batches of the largest usual size fit.
+ */
+export const WAITING_PENDING_ACTION_BYTES_MAX = 8 * 1024 * 1024;
+
 /** What the agent's user and the project learn from, and where the action is kept. */
 export interface CreatePendingActionDependencies {
   /** Where the action waits. */
@@ -80,8 +86,8 @@ export class CreatePendingAction {
    * Stores the action and announces it.
    *
    * @param input - What the agent asked for and what it would do.
-   * @returns The action, waiting for a decision; or a refusal when as many of the agent's requests wait
-   *   as it may have, with nothing stored.
+   * @returns The action, waiting for a decision; or a refusal when as many of the agent's requests wait,
+   *   or as much text, as it may have, with nothing stored.
    * @throws {ValidationError} If the effects are empty; the caller built them wrong.
    * @throws {Error} Only on a storage failure of the action itself.
    */
@@ -104,13 +110,14 @@ export class CreatePendingAction {
       expiresAt: new Date(now.getTime() + PENDING_ACTION_LIFETIME_MS),
       createdAt: now,
     });
-    if (!(await pendingActions.create(action, WAITING_PENDING_ACTIONS_MAX))) {
+    const limits = { count: WAITING_PENDING_ACTIONS_MAX, bytes: WAITING_PENDING_ACTION_BYTES_MAX };
+    if (!(await pendingActions.create(action, limits))) {
       await recordAuthorizationDenial(
         this.dependencies.auditLog,
         { actorId: grant.userId, projectId, resourceType: 'AgentGrant', resourceId: grant.id.value, reason: 'limit', context: input.context },
         this.dependencies.logger,
       );
-      return { success: false, error: new TooManyPendingActionsError(WAITING_PENDING_ACTIONS_MAX) };
+      return { success: false, error: new TooManyPendingActionsError(limits) };
     }
     announcePendingAction(events, action);
     await this.record(input, action);

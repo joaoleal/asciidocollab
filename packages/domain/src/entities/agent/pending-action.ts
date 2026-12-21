@@ -155,6 +155,15 @@ export class PendingAction {
   }
 
   /**
+   * Measures what keeping the action takes: its request and its lines, which may both carry whole texts.
+   *
+   * @returns The bytes of both as JSON.
+   */
+  get storedBytes(): number {
+    return Buffer.byteLength(JSON.stringify([this.payload, this.effects]), 'utf8');
+  }
+
+  /**
    * Tells whether nothing more can happen to the action.
    *
    * @returns True in `APPLIED`, `FAILED`, `REJECTED`, `EXPIRED` and `CANCELLED`.

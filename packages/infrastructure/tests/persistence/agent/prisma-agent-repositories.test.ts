@@ -8,6 +8,7 @@ import {
   AgentClientId,
   AgentGrant,
   AgentGrantId,
+  FileNodeId,
   FileNodeType,
   FilePath,
   PendingAction,
@@ -238,11 +239,11 @@ const actionOf = (input: PendingInput) =>
   PendingAction.create({
     id: PendingActionId.create(randomUUID()),
     projectId: PROJECTS[input.project],
-    grantId: GRANTS.first,
+    grantId: GRANTS[input.agent ?? 'first'],
     requestedById: null,
     kind: 'DELETE',
-    payload: { fileNodeId: '550e8400-e29b-41d4-a716-446655440061', versions: [1, 2], note: null },
-    effects: ['Deletes docs/a.adoc'],
+    payload: { ...(input.names ?? { fileNodeId: '550e8400-e29b-41d4-a716-446655440061' }), versions: [1, 2], note: null },
+    effects: [input.effect ?? 'Deletes docs/a.adoc'],
     state: 'PENDING',
     decidedById: null,
     decidedAt: null,
@@ -420,9 +421,9 @@ describe('Prisma agent repositories', () => {
         await repository.save(action);
         return action.id.value;
       },
-      async createWithin(input, openLimit) {
+      async createWithin(input, openLimit, byteLimit = 1_000_000) {
         const action = actionOf(input);
-        return (await repository.create(action, openLimit)) ? action.id.value : null;
+        return (await repository.create(action, { count: openLimit, bytes: byteLimit })) ? action.id.value : null;
       },
       failUnsettled: async (approvedBefore, reason) => idsInOrder(await repository.failUnsettled(approvedBefore, reason)),
       async claim(name, id, state, at) {
@@ -435,7 +436,18 @@ describe('Prisma agent repositories', () => {
       },
       cancelForProject: async (name) => idsInOrder(await repository.cancelPendingForProject(PROJECTS[name])),
       expireBefore: async (at) => idsInOrder(await repository.expireBefore(at)),
-      listOpen: async (name) => idsInOrder(await repository.listOpenForProject(PROJECTS[name])),
+      listOpen: async (name, { agent, fileNodeId } = {}) =>
+      idsInOrder(
+        await repository.listOpenKeys(PROJECTS[name], {
+          grantId: agent === undefined ? null : GRANTS[agent],
+          fileNodeId: fileNodeId === undefined ? null : FileNodeId.create(fileNodeId),
+        }),
+      ),
+    countOpen: (name) => repository.countOpenForProject(PROJECTS[name]),
+    summaries: async (name, ids) => {
+      const found = await repository.findSummaries(PROJECTS[name], ids.map((id) => PendingActionId.create(id)));
+      return found.map((summary) => ({ id: summary.id.value, effects: summary.effects, fields: Object.keys(summary).toSorted() }));
+    },
       stateOf: async (name, id) => stateOf(await repository.findById(PROJECTS[name], PendingActionId.create(id))),
       async applyAndSave(name, id) {
         const action = await repository.findById(PROJECTS[name], PendingActionId.create(id));
