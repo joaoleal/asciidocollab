@@ -168,7 +168,7 @@ export function ProjectCard({
       <CardContent className="mt-auto pb-3">
         {project.agents && (
           <div className="pb-2 text-xs text-muted-foreground">
-            <ProjectCardAgents projectId={project.id} summary={project.agents} />
+            <ProjectCardAgents summary={project.agents} />
           </div>
         )}
         <div className="flex items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">

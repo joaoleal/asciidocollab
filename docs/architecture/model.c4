@@ -137,7 +137,7 @@ model {
         eventsWorker = worker 'Event worker' {
           technology 'SharedWorker, EventSource'
           summary 'One event stream per project, shared between tabs.'
-          description 'Holds one event stream per project and shares it between tabs.'
+          description 'Holds one event stream per open project, and one for the agents on every card of the project list, and shares them between tabs.'
         }
 
         editor -> sessions 'binds its text to'
@@ -214,7 +214,7 @@ model {
       eventStream = module 'Project event stream' {
         technology 'Server-sent events'
         summary 'An in-memory bus per project, streamed to browsers.'
-        description 'An in-memory bus per project, and the route that streams it. Reaches only the browsers connected to this API process.'
+        description 'An in-memory bus per project, the route that streams one project, and the route that streams agent changes in all projects of one person for the project list. Reaches only the browsers connected to this API process.'
       }
       gitWatcher = module 'Git operation watcher' {
         summary 'Announces the tree when a pull or switch settles.'

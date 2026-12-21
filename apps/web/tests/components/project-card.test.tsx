@@ -193,7 +193,7 @@ describe('ProjectCard', () => {
   });
 
   test('says what agents may do in the project, from the project list', () => {
-    render(<ProjectCard project={makeProject({ agents: { policyMode: 'DISABLED', activeNow: 0 } })} />);
+    render(<ProjectCard project={makeProject({ agents: { policyMode: 'DISABLED', activeUntil: [] } })} />);
     expect(screen.getByText('Agents: off')).toBeInTheDocument();
   });
 

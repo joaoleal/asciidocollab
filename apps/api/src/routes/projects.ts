@@ -18,6 +18,7 @@ import {
 } from "@asciidocollab/domain";
 import { getAuthenticatedUserId } from "../plugins/require-auth";
 import { requestContextFrom } from "../lib/request-context";
+import { projectAgentsSummaryDto } from "../lib/project-agents-summary";
 import { requestLogger } from "../lib/request-logger";
 
 /**
@@ -114,7 +115,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           memberCount,
           fileCount,
           role: userMembership?.role.value ?? 'viewer',
-          agents,
+          agents: projectAgentsSummaryDto(agents),
           createdAt: project.createdAt.toISOString(),
           updatedAt: project.updatedAt.toISOString(),
         };

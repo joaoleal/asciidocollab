@@ -21,6 +21,7 @@ import {
   ProjectName,
   ProjectNotFoundError,
   Role,
+  SummarizeMemberProjectAgentsUseCase,
   SummarizeProjectAgentsUseCase,
   Timestamps,
   User,
@@ -112,7 +113,7 @@ async function activeWorld() {
     pendingActions,
     fileNodes,
   };
-  return { clock, grants, policies, pendingActions, streams, collaboration, dependencies };
+  return { clock, members, grants, policies, pendingActions, streams, collaboration, dependencies };
 }
 
 type ActiveWorld = Awaited<ReturnType<typeof activeWorld>>;
@@ -367,27 +368,49 @@ describe('SummarizeProjectAgentsUseCase', () => {
 
     const summary = await new SummarizeProjectAgentsUseCase(world.dependencies).execute(PROJECT);
 
-    expect(summary).toEqual({ policyMode: 'DISABLED', activeNow: 0 });
+    expect(summary).toEqual({ policyMode: 'DISABLED', activeUntil: [] });
     const next = await world.collaboration.activeAgents(PROJECT);
     expect(next.success).toBe(false);
   });
 
-  it('counts the live agents active now on a project that allows agents', async () => {
+  it('says until when each live agent counts as active on a project that allows agents', async () => {
     const world = await activeWorld();
     await world.policies.save(
       ProjectAgentPolicy.defaultFor(PROJECT, DEFAULTS).change({ mode: 'SUGGEST_ONLY' }, { gitConnected: false, by: OWNER, at: NOW }),
     );
     const editors = await connect(world, EDITOR);
     const viewers = await connect(world, VIEWER);
+    const readers = await connect(world, VIEWER);
     const revoked = await connect(world, OWNER);
     await read(world, editors, INSTALL);
     listen(world, editors);
     listen(world, viewers);
+    await read(world, readers, null);
     await read(world, revoked, INSTALL);
     await world.grants.save(revoked.revoke('USER', NOW));
 
     const summary = await new SummarizeProjectAgentsUseCase(world.dependencies).execute(PROJECT);
 
-    expect(summary).toEqual({ policyMode: 'SUGGEST_ONLY', activeNow: 2 });
+    expect(summary.policyMode).toBe('SUGGEST_ONLY');
+    // The two holding a stream have no end; the third stops counting ten minutes after its request.
+    expect(summary.activeUntil).toHaveLength(3);
+    expect(summary.activeUntil).toEqual(expect.arrayContaining([null, new Date(NOW.getTime() + AGENT_ACTIVITY_WINDOW_MS)]));
+    expect(summary.activeUntil.filter((until) => until === null)).toHaveLength(2);
+  });
+});
+
+describe('SummarizeMemberProjectAgentsUseCase', () => {
+  it('summarizes the project for a member of any role', async () => {
+    const world = await activeWorld();
+    const summary = await new SummarizeMemberProjectAgentsUseCase(world.dependencies).execute({ actorId: VIEWER, projectId: PROJECT });
+    expect(summary).toEqual({ policyMode: 'DISABLED', activeUntil: [] });
+  });
+
+  it('gives nothing to someone who is not a member, or no longer is', async () => {
+    const world = await activeWorld();
+    const summarize = new SummarizeMemberProjectAgentsUseCase(world.dependencies);
+    expect(await summarize.execute({ actorId: VIEWER, projectId: MISSING_PROJECT })).toBeNull();
+    await world.members.removeMember(PROJECT, VIEWER);
+    expect(await summarize.execute({ actorId: VIEWER, projectId: PROJECT })).toBeNull();
   });
 });

@@ -221,8 +221,7 @@ export class ListActiveProjectAgentsUseCase {
         activity: waiting.some((action) => action.grantId.equals(grant.id)) ? 'WAITING_APPROVAL' : 'READING',
         files: await this.filesOf(candidate, input.projectId),
         lastActivityAt,
-        activeUntil:
-          candidate.streaming || lastActivityAt === null ? null : new Date(lastActivityAt.getTime() + AGENT_ACTIVITY_WINDOW_MS),
+        activeUntil: activeUntilOf(candidate),
         allowedActions: actionsFor(owner, own, state),
       });
     }
@@ -261,17 +260,31 @@ function actionsFor(owner: boolean, own: boolean, state: 'ACTIVE' | 'PAUSED'): A
   return owner ? ['disconnect'] : [];
 }
 
-/** A project's agent policy and how many agents are active in it now, for its card. */
+/** A project's agent policy and its active agents, for its card. */
 export interface ProjectAgentsSummary {
   /** The project's agent policy. */
   readonly policyMode: ProjectAgentPolicyMode;
-  /** How many live agents are active now; always zero while agents are off. */
-  readonly activeNow: number;
+  /**
+   * One entry per live agent active now: when it stops counting as active without another request, or
+   * null while it holds a live stream. Always empty while agents are off.
+   */
+  readonly activeUntil: readonly (Date | null)[];
 }
 
 /**
- * Summarizes a project's agents for the project list: its policy, and how many live agents are
- * active now. A project with agents off has none, and collab is not asked. The caller has already
+ * Says until when a candidate counts as active.
+ *
+ * @param candidate - An agent seen active.
+ * @returns The end of its activity window, or null while it holds a live stream.
+ */
+function activeUntilOf(candidate: Candidate): Date | null {
+  if (candidate.streaming || candidate.recorded === null) return null;
+  return new Date(candidate.recorded.lastActivityAt.getTime() + AGENT_ACTIVITY_WINDOW_MS);
+}
+
+/**
+ * Summarizes a project's agents for the project list: its policy, and until when each live agent
+ * active now counts. A project with agents off has none, and collab is not asked. The caller has already
  * checked the viewer is a member.
  */
 export class SummarizeProjectAgentsUseCase {
@@ -284,18 +297,45 @@ export class SummarizeProjectAgentsUseCase {
    * Summarizes one project.
    *
    * @param projectId - The project, which the caller may see.
-   * @returns The policy and the count; a collab failure counts only the agents holding a live stream.
+   * @returns The policy and the active agents' ends; a collab failure leaves only the agents holding a live stream.
    * @throws {Error} Only on a storage failure.
    */
   async execute(projectId: ProjectId): Promise<ProjectAgentsSummary> {
     const policy = await this.dependencies.policies.findByProject(projectId);
     const policyMode = policy?.mode ?? 'DISABLED';
-    if (policyMode === 'DISABLED') return { policyMode, activeNow: 0 };
+    if (policyMode === 'DISABLED') return { policyMode, activeUntil: [] };
     const { candidates } = await readCandidates(this.dependencies, projectId);
-    let activeNow = 0;
+    const activeUntil: (Date | null)[] = [];
     for (const candidate of candidates) {
-      if ((await liveGrant(this.dependencies, candidate, projectId)) !== null) activeNow += 1;
+      if ((await liveGrant(this.dependencies, candidate, projectId)) !== null) activeUntil.push(activeUntilOf(candidate));
     }
-    return { policyMode, activeNow };
+    return { policyMode, activeUntil };
+  }
+}
+
+/**
+ * Summarizes a project's agents for one person, checking they are a member at that moment. A long-lived
+ * listener asks it for every change, so a person removed from a project learns nothing more of it.
+ */
+export class SummarizeMemberProjectAgentsUseCase {
+  private readonly summarize: SummarizeProjectAgentsUseCase;
+
+  /**
+   * @param dependencies - The memberships, and the stores and services the summary reads.
+   */
+  constructor(private readonly dependencies: ListActiveProjectAgentsDependencies) {
+    this.summarize = new SummarizeProjectAgentsUseCase(dependencies);
+  }
+
+  /**
+   * Summarizes one project for one person.
+   *
+   * @param input - The person, and the project that changed.
+   * @returns The summary, or null when the person is not a member of the project.
+   * @throws {Error} Only on a storage failure.
+   */
+  async execute(input: ListActiveProjectAgentsInput): Promise<ProjectAgentsSummary | null> {
+    const member = await this.dependencies.members.findByCompositeKey(input.projectId, input.actorId);
+    return member === null ? null : this.summarize.execute(input.projectId);
   }
 }

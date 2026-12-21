@@ -86,7 +86,7 @@ function buildHarness(options: HarnessOptions = {}) {
       gitOperation,
     } as never);
     app.decorate('contentWrites', { settled: settledWrites });
-    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.decorate('gitOperationWatcher', { watch, watchActive, watchConnect: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { undoPull } } as never);
     await app.register(gitUndoPullRoutes);
@@ -333,7 +333,7 @@ describe('POST /projects/:projectId/git/undo-pull', () => {
       gitOperation,
     } as never);
     app.decorate('contentWrites', { settled: async () => true });
-    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { undoPull } } as never);
     await app.register(gitUndoPullRoutes);
     await app.ready();

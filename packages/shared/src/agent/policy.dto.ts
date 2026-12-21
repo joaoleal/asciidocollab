@@ -122,12 +122,26 @@ export interface ActiveProjectAgentsDto {
   complete: boolean;
 }
 
-/** A project's agent policy and how many agents are active in it now, on the project list. */
+/** A project's agent policy and its active agents, as its card shows them. */
 export interface ProjectAgentsSummaryDto {
   /** The project's agent policy. */
   policyMode: ProjectAgentPolicyMode;
-  /** How many agents are active now; zero while agents are off. */
-  activeNow: number;
+  /**
+   * One entry per agent active now: the ISO time it stops counting as active without another request, or
+   * null while it holds a live stream. Empty while agents are off.
+   */
+  activeUntil: (string | null)[];
+}
+
+/**
+ * One event of `GET /auth/me/project-agent-events`: the agents or the agent policy of one of the
+ * person's projects changed, with what its card shows now.
+ */
+export interface ProjectAgentsChangeDto {
+  /** The project that changed. */
+  projectId: string;
+  /** Its agent policy and active agents, read after the change. */
+  agents: ProjectAgentsSummaryDto;
 }
 
 /** The instance's agent settings, as the administration page shows and changes them. */

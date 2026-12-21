@@ -104,7 +104,7 @@ function buildHarness(options: HarnessOptions = {}) {
       gitOperation: { isGuardedByWorkerFor },
     } as never);
     app.decorate('stores', { gitWorkerClient: { connect } } as never);
-    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive: jest.fn(), watchConnect });
     await app.register(gitConnectRoutes);
     await app.ready();

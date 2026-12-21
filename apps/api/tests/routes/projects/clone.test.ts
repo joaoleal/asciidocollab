@@ -169,7 +169,7 @@ async function buildHarness(options: HarnessOptions = {}): Promise<Harness> {
     summarizeProjectAgents: {
       execute: async () => {
         if (options.agentsUnreadable) throw new Error('the policy store is unreachable');
-        return { policyMode: 'SUGGEST_ONLY' as const, activeNow: 0 };
+        return { policyMode: 'SUGGEST_ONLY' as const, activeUntil: [] };
       },
     },
   });
@@ -538,7 +538,7 @@ describe('the created copy as the dashboard receives it', () => {
       // The source's one file, counted from the copy's own tree.
       fileCount: 1,
       role: 'owner',
-      agents: { policyMode: 'SUGGEST_ONLY', activeNow: 0 },
+      agents: { policyMode: 'SUGGEST_ONLY', activeUntil: [] },
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
@@ -579,7 +579,7 @@ describe('the created copy as the dashboard receives it', () => {
       memberCount: 1,
       fileCount: 1,
       role: 'owner',
-      agents: { policyMode: 'SUGGEST_ONLY', activeNow: 0 },
+      agents: { policyMode: 'SUGGEST_ONLY', activeUntil: [] },
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
@@ -620,7 +620,7 @@ describe('the created copy as the dashboard receives it', () => {
       // commits a clone, so a copy that got this far has exactly one member and the caller owns it.
       memberCount: 1,
       role: 'owner',
-      agents: { policyMode: 'SUGGEST_ONLY', activeNow: 0 },
+      agents: { policyMode: 'SUGGEST_ONLY', activeUntil: [] },
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });

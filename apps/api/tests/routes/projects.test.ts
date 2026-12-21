@@ -52,7 +52,7 @@ const mockUser = {
   displayName: 'Owner User',
 };
 
-const summarizeProjectAgents = jest.fn().mockResolvedValue({ policyMode: 'DISABLED', activeNow: 0 });
+const summarizeProjectAgents = jest.fn().mockResolvedValue({ policyMode: 'DISABLED', activeUntil: [] });
 
 function buildTestServer(recordForProject?: jest.Mock) {
   const app = Fastify();
@@ -102,18 +102,18 @@ describe('GET /api/projects', () => {
     expect(body.pagination.total).toBe(1);
   });
 
-  it("includes each project's agent policy and how many agents are active in it now", async () => {
+  it("includes each project's agent policy and until when each active agent counts", async () => {
     jest.spyOn(ListUserProjectsUseCase.prototype, 'execute').mockResolvedValue({
       success: true,
       value: { projects: [mockProject as never], total: 1, page: 1, limit: 20, totalPages: 1 },
     });
-    summarizeProjectAgents.mockResolvedValueOnce({ policyMode: 'SUGGEST_ONLY', activeNow: 2 });
+    summarizeProjectAgents.mockResolvedValueOnce({ policyMode: 'SUGGEST_ONLY', activeUntil: [new Date('2026-12-20T12:00:00.000Z'), null] });
 
     const app = buildTestServer();
     const response = await app.inject({ method: 'GET', url: '/api/projects' });
 
     expect(response.statusCode).toBe(200);
-    expect(JSON.parse(response.body).data[0].agents).toEqual({ policyMode: 'SUGGEST_ONLY', activeNow: 2 });
+    expect(JSON.parse(response.body).data[0].agents).toEqual({ policyMode: 'SUGGEST_ONLY', activeUntil: ['2026-12-20T12:00:00.000Z', null] });
     expect(summarizeProjectAgents.mock.calls.at(-1)?.[0].value).toBe(PROJECT_ID);
   });
 

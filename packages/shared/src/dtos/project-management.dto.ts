@@ -78,7 +78,7 @@ export interface ProjectDto {
   fileCount?: number;
   /** Current user's role in the project. */
   role?: 'viewer' | 'editor' | 'owner';
-  /** The project's agent policy and how many agents are active now, included in list responses. */
+  /** The project's agent policy and its active agents, included in list responses. */
   agents?: ProjectAgentsSummaryDto;
   /** Creation timestamp. */
   createdAt: string;

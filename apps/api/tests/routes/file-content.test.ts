@@ -54,7 +54,7 @@ function buildTestServer(options: { contentId?: string; activeSession?: boolean 
   });
   app.addContentTypeParser('text/plain', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
   decorateApp(app, 'config', { project: { fileContent: { rateLimitMax: 600, rateLimitWindow: 3_600_000 } } });
-  decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+  decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
   app.register(fileContentRoutes);
   return app;
 }
@@ -299,7 +299,7 @@ describe('PUT /projects/:projectId/files/:fileNodeId/content', () => {
     });
     app.addContentTypeParser('text/markdown', { parseAs: 'string' }, (_request, body, done) => done(null, body));
     decorateApp(app, 'config', { project: { fileContent: { rateLimitMax: 600, rateLimitWindow: 3_600_000 } } });
-    decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+    decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.register(fileContentRoutes);
     await app.ready();
 

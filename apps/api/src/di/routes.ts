@@ -27,6 +27,7 @@ import { projectAgentPolicyRoutes } from '../routes/projects/agent-policy';
 import { projectAgentsRoutes } from '../routes/projects/agents';
 import { reviewQueueRoutes } from '../routes/projects/suggestions';
 import { notificationRoutes } from '../routes/auth/me/notifications';
+import { projectAgentEventsRoutes } from '../routes/auth/me/project-agent-events';
 import { oauthRoutes, oauthDecisionRoute, oauthDeviceVerifyRoute } from '../routes/oauth';
 import { agentV1Routes } from '../routes/agent/v1';
 import { agentConsentRoutes } from '../routes/auth/me/agent-consent';
@@ -225,6 +226,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(projectAgentsRoutes);
       await innerApp.register(reviewQueueRoutes);
       await innerApp.register(notificationRoutes);
+      await innerApp.register(projectAgentEventsRoutes);
       await innerApp.register(projectDownloadRoute);
       await innerApp.register(fileDownloadRoute);
     });

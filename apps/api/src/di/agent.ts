@@ -26,6 +26,7 @@ import {
   ListOwnGrantProjectsUseCase,
   ListProjectAgentsUseCase,
   ListActiveProjectAgentsUseCase,
+  SummarizeMemberProjectAgentsUseCase,
   SummarizeProjectAgentsUseCase,
   GetReviewQueueUseCase,
   CountReviewQueueUseCase,
@@ -206,8 +207,10 @@ export interface AgentContainer {
   readonly listProjectAgents: ListProjectAgentsUseCase;
   /** Lists the agents active in a project now, for the project header. */
   readonly listActiveProjectAgents: ListActiveProjectAgentsUseCase;
-  /** Gives a project's agent policy and how many agents are active now, for its card. */
+  /** Gives a project's agent policy and its active agents, for its card. */
   readonly summarizeProjectAgents: SummarizeProjectAgentsUseCase;
+  /** The same for one person, or nothing when they are not in the project, for their event stream. */
+  readonly summarizeMemberProjectAgents: SummarizeMemberProjectAgentsUseCase;
   /** Lists what waits for a person's decision in a project. */
   readonly getReviewQueue: GetReviewQueueUseCase;
   /** Counts what waits for a person's decision in a project. */
@@ -493,6 +496,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     disconnectProjectAgent: new DisconnectAgentFromProjectUseCase(projectAgents),
     listActiveProjectAgents: new ListActiveProjectAgentsUseCase(activeAgents),
     summarizeProjectAgents: new SummarizeProjectAgentsUseCase(activeAgents),
+    summarizeMemberProjectAgents: new SummarizeMemberProjectAgentsUseCase(activeAgents),
     getReviewQueue: new GetReviewQueueUseCase(reviewQueue),
     countReviewQueue: new CountReviewQueueUseCase(reviewQueue),
     getInstanceSettings: new GetInstanceAgentSettingsUseCase(instanceSettings),

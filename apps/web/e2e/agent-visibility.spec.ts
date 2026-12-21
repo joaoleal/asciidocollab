@@ -39,10 +39,16 @@ test('an agent’s first request shows to people already on the page, and it lea
     const bookId = await createProject(page, bookName);
     projectIds.push(bookId);
     const fileId = await createTestFile(page, bookId, null, 'install.adoc');
-    await required(
-      'allow suggestions',
-      await page.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'SUGGEST_ONLY' } }),
-    );
+    await test.step('a project list already open shows agents being allowed into a project', async () => {
+      await page.goto('/dashboard');
+      const card = page.locator('.group', { has: page.getByRole('link', { name: bookName, exact: true }) });
+      await expect(card.getByText('Agents: off')).toBeVisible();
+      await required(
+        'allow suggestions',
+        await page.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'SUGGEST_ONLY' } }),
+      );
+      await expect(card.getByText('Agents: suggest only')).toBeVisible({ timeout: SHOWS_WITHIN_MS });
+    });
     const registered = await required(
       'register the client',
       await page.request.post(`${API_URL}/admin/agents/clients`, {

@@ -28,10 +28,11 @@ export const AGENT_API_FAMILIES = ['read', 'search', 'write', 'upload', 'events'
 /** One agent route family with a configurable limit. */
 export type AgentApiFamily = (typeof AGENT_API_FAMILIES)[number];
 
-/** The browser write routes the agent feature adds, each with its own limit. */
+/** The browser write routes the agent feature adds and its event stream, each with its own limit. */
 export const AGENT_BROWSER_ROUTES = [
   'policyUpdate',
   'projectAgentDisconnect',
+  'projectAgentEvents',
   'grantNarrow',
   'grantPause',
   'grantResume',
@@ -201,6 +202,8 @@ const API_PER_CLIENT_DEFAULTS: Record<AgentApiFamily, AgentRateLimit> = {
 
 const BROWSER_DEFAULT: AgentRateLimit = { rateLimitMax: 60, rateLimitWindow: MINUTE_MS };
 const BROWSER_OVERRIDES = {
+  // Every load of the project list opens the stream, and a refused one leaves the cards stale.
+  projectAgentEvents: { rateLimitMax: 300, rateLimitWindow: MINUTE_MS },
   grantRevokeAll: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
   reauthenticate: { rateLimitMax: 10, rateLimitWindow: 15 * MINUTE_MS },
   adminClientRegister: { rateLimitMax: 20, rateLimitWindow: HOUR_MS },
@@ -248,6 +251,7 @@ export const agentSchema: convict.Schema<AgentConfig> = {
   browser: {
     policyUpdate: rateLimitSchema('BROWSER', 'policyUpdate', BROWSER_DEFAULT),
     projectAgentDisconnect: rateLimitSchema('BROWSER', 'projectAgentDisconnect', BROWSER_DEFAULT),
+    projectAgentEvents: rateLimitSchema('BROWSER', 'projectAgentEvents', BROWSER_OVERRIDES.projectAgentEvents),
     grantNarrow: rateLimitSchema('BROWSER', 'grantNarrow', BROWSER_DEFAULT),
     grantPause: rateLimitSchema('BROWSER', 'grantPause', BROWSER_DEFAULT),
     grantResume: rateLimitSchema('BROWSER', 'grantResume', BROWSER_DEFAULT),

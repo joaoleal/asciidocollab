@@ -9,12 +9,20 @@ import { CLONE_IN_PROGRESS_CODE } from "@/lib/api/projects";
 import { ProjectCard } from "@/components/project-card";
 import type { CloneFailure } from "@/components/clone-project-dialog";
 import { EmptyState } from "@/components/empty-state";
+import { useLiveProjectAgents } from "@/hooks/use-live-project-agents";
 import { Button } from "@/components/ui/button";
 import { ImportRepositoryDialog } from "@/components/git/import-repository-dialog";
+
+/** Reads the projects this page lists. */
+async function listProjects(): Promise<Project[]> {
+  const response = await projectsApi.list({ page: 1, limit: 20 });
+  return response.data;
+}
 
 /** Renders the main dashboard page listing all projects for the current user. */
 export default function DashboardPage() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const shownProjects = useLiveProjectAgents(projects, listProjects);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletedNotice, setDeletedNotice] = useState(false);
@@ -88,8 +96,7 @@ export default function DashboardPage() {
   useEffect(() => {
     async function fetchProjects() {
       try {
-        const response = await projectsApi.list({ page: 1, limit: 20 });
-        setProjects(response.data);
+        setProjects(await listProjects());
       } catch (caughtError) {
         setError(caughtError instanceof Error ? caughtError.message : "Failed to load projects");
       } finally {
@@ -180,7 +187,7 @@ export default function DashboardPage() {
         />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {projects.map((project) => (
+          {shownProjects.map((project) => (
             <ProjectCard
               key={project.id}
               project={project}

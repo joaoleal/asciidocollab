@@ -46,7 +46,7 @@ function buildHarness(options: HarnessOptions = {}) {
       },
       auditLog: { save: auditSave },
     } as never);
-    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.decorate('gitOperationWatcher', { watch: jest.fn(), watchActive, watchConnect: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { completePull } } as never);
     await app.register(gitPullCompleteRoutes);
@@ -178,7 +178,7 @@ describe('POST /projects/:projectId/git/pull/complete', () => {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
       auditLog: { save: auditSave },
     } as never);
-    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { completePull } } as never);
     await app.register(gitPullCompleteRoutes);
     await app.ready();

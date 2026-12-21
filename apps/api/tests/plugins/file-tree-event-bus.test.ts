@@ -147,4 +147,29 @@ describe('FileTreeEventBus', () => {
     expect(received).toHaveLength(0);
     await app.close();
   });
+
+  it('a listener for every project receives each event with its project, until it unsubscribes', async () => {
+    const app = await buildTestServer();
+    const received: [string, string][] = [];
+    const unsubscribe = app.fileTreeEventBus.subscribeAll((projectId, event) => received.push([projectId, event.type]));
+    app.fileTreeEventBus.emit('project-1', { type: 'agents-changed' });
+    app.fileTreeEventBus.emit('project-2', { type: 'agent-policy-changed' });
+    unsubscribe();
+    app.fileTreeEventBus.emit('project-1', { type: 'agents-changed' });
+    expect(received).toEqual([['project-1', 'agents-changed'], ['project-2', 'agent-policy-changed']]);
+    await app.close();
+  });
+
+  it('a listener for every project that throws does not keep the others from the event', async () => {
+    const app = await buildTestServer();
+    const received: string[] = [];
+    app.fileTreeEventBus.subscribeAll(() => {
+      throw new Error('listener failed');
+    });
+    app.fileTreeEventBus.subscribeAll((projectId) => received.push(projectId));
+    app.fileTreeEventBus.subscribe('project-1', (event) => received.push(event.type));
+    expect(() => app.fileTreeEventBus.emit('project-1', { type: 'agents-changed' })).not.toThrow();
+    expect(received.toSorted()).toEqual(['agents-changed', 'project-1']);
+    await app.close();
+  });
 });

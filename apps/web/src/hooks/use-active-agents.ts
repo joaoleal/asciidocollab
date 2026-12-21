@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActiveProjectAgentDto } from '@asciidocollab/shared';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
+import { useStillActive } from '@/hooks/use-still-active';
 import { agentPolicyApi } from '@/lib/api/agent-policy';
 
 /** The agents active in a project now, as the header list, the file tree and the editor show them. */
@@ -17,16 +18,8 @@ export interface ActiveAgentsState {
   reload: () => void;
 }
 
-/**
- * Tells whether an agent still counts as active at a time.
- *
- * @param agent - The row.
- * @param now - The time, in epoch ms.
- * @returns True while it holds a stream or its active window has not ended.
- */
-function stillActive(agent: ActiveProjectAgentDto, now: number): boolean {
-  return agent.activeUntil === null || Date.parse(agent.activeUntil) > now;
-}
+/** When an agent's active window ends, or null while it holds a live stream. */
+const windowEnd = (agent: ActiveProjectAgentDto): string | null => agent.activeUntil;
 
 /**
  * Reads the agents active in a project and keeps the list current: again on every `agents-changed`
@@ -41,7 +34,6 @@ export function useActiveAgents(projectId: string): ActiveAgentsState {
   const [rows, setRows] = useState<ActiveProjectAgentDto[]>([]);
   const [status, setStatus] = useState<ActiveAgentsState['status']>('loading');
   const [complete, setComplete] = useState(true);
-  const [now, setNow] = useState(() => Date.now());
   const load = useRef<() => void>(() => undefined);
 
   useEffect(() => {
@@ -67,7 +59,6 @@ export function useActiveAgents(projectId: string): ActiveAgentsState {
           setRows([]);
           setStatus('error');
         }
-        setNow(Date.now());
       } while (again);
       inFlight = false;
     };
@@ -84,15 +75,7 @@ export function useActiveAgents(projectId: string): ActiveAgentsState {
   const reload = useCallback(() => load.current(), []);
   useFileTreeEvents(projectId, { onAgentsChanged: reload, onConnected: reload });
 
-  const agents = useMemo(() => rows.filter((agent) => stillActive(agent, now)), [rows, now]);
-
-  // Wake up when the next agent's window ends, so it leaves the list without another read.
-  useEffect(() => {
-    const ends = agents.flatMap((agent) => (agent.activeUntil === null ? [] : [Date.parse(agent.activeUntil)]));
-    if (ends.length === 0) return;
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, Math.min(...ends) - Date.now()));
-    return () => clearTimeout(timer);
-  }, [agents]);
+  const agents = useStillActive(rows, windowEnd);
 
   return { agents, status, complete, reload };
 }

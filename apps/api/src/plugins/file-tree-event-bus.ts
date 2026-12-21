@@ -1,8 +1,14 @@
 import fp from 'fastify-plugin';
 import type { FastifyInstance } from 'fastify';
+import pino from 'pino';
 import type { ProjectEventDto } from '@asciidocollab/shared';
 
 type Listener = (event: ProjectEventDto) => void;
+
+/** Hears every project's events, each with the id of its project. */
+type AnyProjectListener = (projectId: string, event: ProjectEventDto) => void;
+
+const logger = pino({ name: 'file-tree-event-bus' });
 
 /**
  * Per-project event bus broadcasting the full {@link ProjectEventDto} union — structural file-tree
@@ -25,6 +31,14 @@ export interface FileTreeEventBus {
    * @returns A function that removes the listener when called.
    */
   subscribe(projectId: string, listener: Listener): () => void;
+  /**
+   * Registers a listener for the events of every project, for a stream that spans projects. The
+   * listener decides per event who may hear of it.
+   *
+   * @param listener - Callback invoked with each event's project and payload.
+   * @returns A function that removes the listener when called.
+   */
+  subscribeAll(listener: AnyProjectListener): () => void;
 }
 
 declare module 'fastify' {
@@ -36,10 +50,18 @@ declare module 'fastify' {
 export const fileTreeEventBusPlugin = fp(async function (app: FastifyInstance) {
   const targets = new Map<string, EventTarget>();
   const listenerCounts = new Map<string, number>();
+  const anyProjectListeners = new Set<AnyProjectListener>();
 
   const bus: FileTreeEventBus = {
     emit(projectId: string, event: ProjectEventDto) {
       targets.get(projectId)?.dispatchEvent(new CustomEvent('event', { detail: event }));
+      for (const listener of anyProjectListeners) {
+        try {
+          listener(projectId, event);
+        } catch (error) {
+          logger.warn({ err: error, projectId, type: event.type }, 'a listener for every project failed');
+        }
+      }
     },
 
     subscribe(projectId: string, listener: Listener): () => void {
@@ -65,6 +87,15 @@ export const fileTreeEventBusPlugin = fp(async function (app: FastifyInstance) {
           targets.delete(projectId);
           listenerCounts.delete(projectId);
         }
+      };
+    },
+
+    subscribeAll(listener: AnyProjectListener): () => void {
+      // Wrapped, so the same function registered twice is two registrations.
+      const registered: AnyProjectListener = (projectId, event) => listener(projectId, event);
+      anyProjectListeners.add(registered);
+      return () => {
+        anyProjectListeners.delete(registered);
       };
     },
   };

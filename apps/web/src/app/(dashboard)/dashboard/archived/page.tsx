@@ -8,12 +8,20 @@ import { CLONE_IN_PROGRESS_CODE } from "@/lib/api/projects";
 import { ProjectCard } from "@/components/project-card";
 import type { CloneFailure } from "@/components/clone-project-dialog";
 import { EmptyState } from "@/components/empty-state";
+import { useLiveProjectAgents } from "@/hooks/use-live-project-agents";
+
+/** Reads the projects this page lists. */
+async function listProjects(): Promise<Project[]> {
+  const response = await projectsApi.list({ page: 1, limit: 50, archived: true });
+  return response.data;
+}
 
 /**
  * Page displaying archived projects.
  */
 export default function ArchivedProjectsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const shownProjects = useLiveProjectAgents(projects, listProjects);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [clonedProject, setClonedProject] = useState<Project | null>(null);
@@ -76,8 +84,7 @@ export default function ArchivedProjectsPage() {
   useEffect(() => {
     async function fetchProjects() {
       try {
-        const response = await projectsApi.list({ page: 1, limit: 50, archived: true });
-        setProjects(response.data);
+        setProjects(await listProjects());
       } catch (error) {
         setError(error instanceof Error ? error.message : "Failed to load projects");
       } finally {
@@ -167,7 +174,7 @@ export default function ArchivedProjectsPage() {
             </p>
           </div>
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {projects.map((project) => (
+            {shownProjects.map((project) => (
               <ProjectCard
                 key={project.id}
                 project={project}

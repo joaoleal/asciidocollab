@@ -176,7 +176,7 @@ export async function buildServer(options: BuildOptions = {}): Promise<FastifyIn
   };
 
   decorateApp(app, 'repos', { reviewComment, reviewReaction, projectMember, user, auditLog, document, fileNode });
-  decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+  decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
 
   await app.register(reviewRoutes);
   await app.ready();

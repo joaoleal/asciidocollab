@@ -14,6 +14,7 @@ import {
 import type { CloneProjectDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId, requireAuth } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
+import { projectAgentsSummaryDto } from '../../lib/project-agents-summary';
 import { requestLogger } from '../../lib/request-logger';
 
 /** Longest name a copy may be given, matching what the project name itself allows. */
@@ -107,7 +108,7 @@ async function readOwnerNames(
  */
 async function readAgentsSummary(request: FastifyRequest, projectId: ProjectId) {
   try {
-    return await request.server.agent.summarizeProjectAgents.execute(projectId);
+    return projectAgentsSummaryDto(await request.server.agent.summarizeProjectAgents.execute(projectId));
   } catch (error) {
     requestLogger(request).warn("Could not read the finished clone's agent policy; answering without it", {
       projectId: projectId.value,

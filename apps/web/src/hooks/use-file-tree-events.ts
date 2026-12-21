@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef } from 'react';
 import { API_BASE_URL } from '@/lib/api/base-url';
+import { listenToEventsWorker } from '@/lib/events-worker';
 import type {
   ContentChangedEventDto,
   FileTreeEventDto,
@@ -10,42 +11,6 @@ import type {
   ReviewItemsChangedEventDto,
   TreeChangedEventDto,
 } from '@asciidocollab/shared';
-
-let workerInstance: SharedWorker | null = null;
-
-function getWorker(): SharedWorker | null {
-  if (typeof SharedWorker === 'undefined') return null;
-  if (!workerInstance) {
-    workerInstance = new SharedWorker('/workers/file-tree-events.worker.js', { type: 'classic', name: 'file-tree-events' });
-    workerInstance.port.start();
-  }
-  return workerInstance;
-}
-
-/** How many mounted hooks listen to each project. They share this page's one worker port. */
-const subscriberCounts = new Map<string, number>();
-
-/** Subscribes the page's port to the project when its first listener mounts. */
-function addSubscriber(worker: SharedWorker, projectId: string): void {
-  const count = subscriberCounts.get(projectId) ?? 0;
-  subscriberCounts.set(projectId, count + 1);
-  if (count === 0) worker.port.postMessage({ type: 'subscribe', projectId, apiBase: API_BASE_URL });
-}
-
-/**
- * Unsubscribes the page's port once its LAST listener unmounts. The worker drops the whole port on
- * `unsubscribe`, so doing it for every listener would leave the remaining ones without events, for
- * example the file tree after the task panel is closed.
- */
-function removeSubscriber(worker: SharedWorker, projectId: string): void {
-  const count = (subscriberCounts.get(projectId) ?? 1) - 1;
-  if (count > 0) {
-    subscriberCounts.set(projectId, count);
-    return;
-  }
-  subscriberCounts.delete(projectId);
-  worker.port.postMessage({ type: 'unsubscribe', projectId });
-}
 
 /** Per-type callbacks for the project SSE stream; every field is optional so a consumer opts into only what it needs. */
 export interface ProjectEventHandlers {
@@ -115,11 +80,6 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
   handlersReference.current = handlers;
 
   useEffect(() => {
-    const worker = getWorker();
-    if (!worker) return;
-
-    addSubscriber(worker, projectId);
-
     const handleMessage = (message: MessageEvent) => {
       const data = message.data;
       // One port carries every project this page listens to. A worker still running from before an
@@ -185,11 +145,13 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
       }
     };
 
-    worker.port.addEventListener('message', handleMessage);
-
-    return () => {
-      worker.port.removeEventListener('message', handleMessage);
-      removeSubscriber(worker, projectId);
-    };
+    return listenToEventsWorker(
+      {
+        key: projectId,
+        subscribe: { type: 'subscribe', projectId, apiBase: API_BASE_URL },
+        unsubscribe: { type: 'unsubscribe', projectId },
+      },
+      handleMessage,
+    );
   }, [projectId]);
 }

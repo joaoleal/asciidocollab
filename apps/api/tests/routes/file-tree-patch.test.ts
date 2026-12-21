@@ -109,6 +109,7 @@ function buildRenameServer(options: {
   decorateApp(app, 'fileTreeEventBus', {
     emit: jest.fn(),
     subscribe: jest.fn(),
+    subscribeAll: jest.fn(),
   });
 
   app.register(fileTreePatchRoutes);
@@ -183,6 +184,7 @@ function buildMoveServer(options: {
   decorateApp(app, 'fileTreeEventBus', {
     emit: jest.fn(),
     subscribe: jest.fn(),
+    subscribeAll: jest.fn(),
   });
 
   app.register(fileTreePatchRoutes);
@@ -258,6 +260,7 @@ function buildRenameMoveServer(options: {
   decorateApp(app, 'fileTreeEventBus', {
     emit: jest.fn(),
     subscribe: jest.fn(),
+    subscribeAll: jest.fn(),
   });
 
   app.register(fileTreePatchRoutes);
