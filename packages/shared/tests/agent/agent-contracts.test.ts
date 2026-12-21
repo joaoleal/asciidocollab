@@ -2,7 +2,9 @@ import {
   AGENT_PROBLEM_TYPE_BASE,
   AGENT_STREAM_EVENT_NAMES,
   OAUTH_ERROR_CODES,
+  REVIEW_MENTIONS_MAX,
   agentProblemType,
+  agentReplySchema,
   agentProposalSchema,
   decideSuggestionsSchema,
   directEditBatchSchema,
@@ -188,5 +190,16 @@ describe('suggestion decisions', () => {
     expect(proposal).toMatchObject({ type: 'object', required: ['title', 'rationale', 'suggestions'], additionalProperties: false });
     expect(replacement).toMatchObject({ type: 'object', required: ['fileId', 'anchor', 'expected', 'op'] });
     expect(withdrawal).toMatchObject({ type: 'object', required: ['ids'] });
+  });
+});
+
+describe('an agent’s reply', () => {
+  it('takes a text and the names it mentions, and nothing else', () => {
+    expect(agentReplySchema.safeParse({ body: 'On it', mentions: [{ displayName: 'Rui', kind: 'person' }] }).success).toBe(true);
+    expect(agentReplySchema.safeParse({ body: '' }).success).toBe(false);
+    expect(agentReplySchema.safeParse({ body: 'Hi', mentions: [{ userId: ITEM }] }).success).toBe(false);
+    expect(agentReplySchema.safeParse({ body: 'Hi', authorId: ITEM }).success).toBe(false);
+    const names = Array.from({ length: REVIEW_MENTIONS_MAX + 1 }, () => ({ displayName: 'Rui', kind: 'person' }));
+    expect(agentReplySchema.safeParse({ body: 'Hi', mentions: names }).success).toBe(false);
   });
 });

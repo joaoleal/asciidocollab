@@ -52,6 +52,8 @@ export interface SuggestionContractDriver {
   keys(project: ContractProject, author: ContractAuthor | null): Promise<{ id: string; open: boolean }[]>;
   // Calls `countOpenSuggestions`.
   countOpen(project: ContractProject, author: ContractAuthor | null): Promise<number>;
+  // Calls `listReplies`; returns the ids in the order returned.
+  replies(project: ContractProject, rootIds: readonly string[]): Promise<string[]>;
   // Calls `countOpenAnswers`.
   countOpenAnswers(project: ContractProject, threadId: string): Promise<number>;
   // Calls `expireBefore`; returns the changed ids.
@@ -120,6 +122,19 @@ export function describeSuggestionRepositoriesContract(makeDriver: () => Promise
       expect(await driver.countOpenAnswers('second', thread)).toBe(0);
       await driver.deleteAccepted('first', [accepting.id]);
       expect(await driver.countOpenAnswers('first', thread)).toBe(1);
+    });
+
+    it('lists the replies in the threads asked for, of comments and suggestions alike, in the project asked for', async () => {
+      const comment = await driver.comment('first');
+      const [first] = await driver.replies('first', [comment]);
+      const second = await driver.reply('first', comment);
+      const suggestion = await suggest();
+      const third = await driver.reply('first', suggestion.id);
+      await driver.comment('first');
+      const found = await driver.replies('first', [comment, suggestion.id]);
+      expect(found.toSorted()).toEqual([first, second, third].toSorted());
+      expect(await driver.replies('second', [comment])).toEqual([]);
+      expect(await driver.replies('first', [])).toEqual([]);
     });
 
     it('claims exactly the listed open suggestions in the versions seen', async () => {

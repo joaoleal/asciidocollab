@@ -41,8 +41,13 @@ Each write route has a configurable rate limit under `agent.browser.<route>` unl
 | `POST /projects/:projectId/pending-actions/:id/reject` | |
 | `POST /auth/reauthenticate` | `{ password }` → stamps `reauthAt` on the session; rate-limited like sign-in, and failures count toward the sign-in lockout (`AuthAttemptTelemetry`); on lockout the session is ended |
 
-The existing review routes gain: `mentions: [{ userId } | { grantId }]` on create and reply; `assigneeGrantId` on task
-assignment; `GET /projects/:projectId/mention-candidates?q=` (members and connected agents, FR-093).
+The existing review routes gain: `mentions: [{ userId } | { grantId }]` (at most 20) on create and reply;
+`assigneeGrantId` on task assignment (instead of `assigneeId`); and in every item, where they apply, `agent` (the agent
+that wrote a reply), `assigneeAgent`, `mentions` and `agentRequests: [{ agent: { grantId, agentName, userName },
+delivered, reason: NOT_ALLOWED|FROM_AGENT|GRANT_INACTIVE|null, askedBy }]`. They keep the review write limit.
+`GET /projects/:projectId/mention-candidates?q=` → `{ data: { members: [{ id, displayName, avatarKey }], agents:
+[{ grantId, agentName, userName }] } }`, any member, at most 20 of each, `q` at most 100 characters (FR-093). No limit:
+read-only, member-only.
 
 ## Notifications
 

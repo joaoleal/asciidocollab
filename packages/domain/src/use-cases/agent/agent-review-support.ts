@@ -1,4 +1,5 @@
 import type { AgentGrant } from '../../entities/agent/agent-grant';
+import type { FileNode } from '../../entities/file-node';
 import type { ReviewComment } from '../../entities/review-comment';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
@@ -6,6 +7,7 @@ import type { AgentRequestRepository } from '../../ports/agent/agent-request.rep
 import type { ProposalRepository } from '../../ports/review/proposal.repository';
 import type { ReviewCommentRepository } from '../../ports/review/review-comment.repository';
 import type { DocumentRepository } from '../../ports/file-tree/document.repository';
+import type { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import type { AgentAuthorizationAllowed } from '../../services/agent-authorizer';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { RequestContext } from '../../types/request-context';
@@ -22,11 +24,14 @@ export interface AgentReviewDependencies extends AgentReadDependencies {
   /** Text files' live documents, also by their own id. */
   readonly documents: Pick<DocumentRepository, 'findByFileNodeId' | 'findById'>;
   /** Suggestions and the threads they answer. */
-  readonly reviews: Pick<ReviewCommentRepository, 'findById' | 'findSuggestions' | 'closeSuggestions'>;
+  readonly reviews: Pick<
+    ReviewCommentRepository,
+    'findById' | 'findSuggestions' | 'closeSuggestions' | 'listByProject' | 'listSuggestionKeys' | 'listReplies' | 'create'
+  >;
   /** Proposals, stored with their suggestions within the grant's limit. */
   readonly proposals: ProposalRepository;
   /** Who asked the agent for work in a thread it answers. */
-  readonly requests: Pick<AgentRequestRepository, 'findLastDelivered'>;
+  readonly requests: Pick<AgentRequestRepository, 'findLastDelivered' | 'listForComments'>;
   /** The agent's name, for the audit and the notice. */
   readonly clients: Pick<AgentClientRepository, 'findById'>;
   /** Tells the agent's user that suggestions wait. */
@@ -105,10 +110,27 @@ export async function threadPath(
   threadId: ReviewCommentId,
 ): Promise<string | null> {
   const thread = await dependencies.reviews.findById(projectId, threadId);
-  if (thread === null || !thread.isRoot() || thread.isSuggestion() || thread.documentId === null) return null;
-  const document = await dependencies.documents.findById(thread.documentId);
-  const file = document === null ? null : await projectFile(dependencies, projectId, document.fileNodeId);
+  if (thread === null || !thread.isRoot() || thread.isSuggestion()) return null;
+  const file = await reviewItemFile(dependencies, projectId, thread);
   return file === null ? null : agentPath(file);
+}
+
+/**
+ * Finds the file a review item is on.
+ *
+ * @param dependencies - The file tree and the live documents.
+ * @param projectId - The project the request names.
+ * @param item - The comment, task, reply or suggestion.
+ * @returns The file, or null when it is gone.
+ * @throws {Error} Only on a storage failure.
+ */
+export async function reviewItemFile(
+  dependencies: { readonly documents: Pick<DocumentRepository, 'findById'>; readonly fileNodes: Pick<FileNodeRepository, 'findById'> },
+  projectId: ProjectId,
+  item: Pick<ReviewComment, 'documentId'>,
+): Promise<FileNode | null> {
+  const document = item.documentId === null ? null : await dependencies.documents.findById(item.documentId);
+  return document === null ? null : projectFile(dependencies, projectId, document.fileNodeId);
 }
 
 /**
@@ -128,8 +150,7 @@ export async function suggestionPaths(
   const documentIds = new Map(suggestions.flatMap(({ documentId }) => (documentId === null ? [] : [[documentId.value, documentId]])));
   const paths: string[] = [];
   for (const documentId of documentIds.values()) {
-    const document = await dependencies.documents.findById(documentId);
-    const file = document === null ? null : await projectFile(dependencies, projectId, document.fileNodeId);
+    const file = await reviewItemFile(dependencies, projectId, { documentId });
     if (file !== null) paths.push(agentPath(file));
   }
   return paths;

@@ -18,7 +18,8 @@ import { roleMeets } from '../../value-objects/agent/scope';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import { AgentRequestId } from '../../value-objects/ids/agent-request-id';
 import type { UserId } from '../../value-objects/ids/user-id';
-import { agentPath, projectFile } from '../agent/agent-read-support';
+import { agentPath } from '../agent/agent-read-support';
+import { reviewItemFile } from '../agent/agent-review-support';
 import { recordAuditSuccess } from '../audit-recording';
 
 /** Who wrote the comment that addresses an agent. */
@@ -138,16 +139,8 @@ export class DecideAgentRequest {
       const mayEdit = member !== null && roleMeets(member.role.value, 'editor');
       if (!mayEdit || !grant.allowRequestsFromEditors) return 'NOT_ALLOWED';
     }
-    const path = await this.pathOf(comment);
-    const reachable = path !== null && (await authorizer.canReadReview(grantId, comment.projectId, [path]));
+    const file = await reviewItemFile(this.dependencies, comment.projectId, comment);
+    const reachable = file !== null && (await authorizer.canReadReview(grantId, comment.projectId, [agentPath(file)]));
     return reachable ? null : 'GRANT_INACTIVE';
-  }
-
-  /** Finds the file the comment is on, or null when it is gone. */
-  private async pathOf(comment: ReviewComment): Promise<string | null> {
-    if (comment.documentId === null) return null;
-    const document = await this.dependencies.documents.findById(comment.documentId);
-    const file = document === null ? null : await projectFile(this.dependencies, comment.projectId, document.fileNodeId);
-    return file === null ? null : agentPath(file);
   }
 }

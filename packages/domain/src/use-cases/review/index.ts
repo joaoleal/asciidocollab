@@ -80,3 +80,6 @@ export type { DescribedSuggestion, DescribeSuggestionsDependencies } from './des
 // People and agents a comment addresses
 export * from './address-review-item';
 export * from './decide-agent-request';
+export * from './list-mention-candidates';
+export * from './describe-addressees';
+export type { AgentNames, ReviewNamesDependencies } from './review-names';

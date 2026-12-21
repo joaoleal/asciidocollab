@@ -4,12 +4,14 @@ import pino from 'pino';
 import {
   AgentActivityNews,
   AcceptSuggestionsUseCase,
+  AddressReviewItem,
   AgentAuthorizer,
   AgentPolicyGitFallback,
   ApproveAgentClientUseCase,
   AuthenticateAgentRequestUseCase,
   AuthorizeStreamEventUseCase,
   ChangeOwnAgentGrantUseCase,
+  DecideAgentRequest,
   DecideConsentUseCase,
   DisconnectAgentFromProjectUseCase,
   DpopProofCheck,
@@ -34,7 +36,11 @@ import {
   CountReviewQueueUseCase,
   CreateHumanSuggestionUseCase,
   CreateProposalUseCase,
+  describeAddressees,
   describeSuggestions,
+  ListAgentReviewItemsUseCase,
+  ListMentionCandidatesUseCase,
+  ReplyAsAgentUseCase,
   GitWriteGuard,
   RejectSuggestionsUseCase,
   ReplaceSuggestionUseCase,
@@ -70,6 +76,7 @@ import type {
   AgentGrantId,
   AgentReadDependencies,
   AgentReviewDependencies,
+  DescribedAddressees,
   DescribedSuggestion,
   GitOperationRepository,
   ProjectContentWrites,
@@ -107,6 +114,7 @@ import {
   PrismaAgentClientRepository,
   PrismaAgentDeviceAuthorizationRepository,
   PrismaAgentGrantRepository,
+  PrismaAgentRequestRepository,
   PrismaAgentTokenRepository,
   PrismaAgentUsageRepository,
   PrismaDeviceCodeAttemptRepository,
@@ -115,6 +123,7 @@ import {
   PrismaPendingActionRepository,
   PrismaProjectAgentPolicyRepository,
   PrismaProposalRepository,
+  PrismaReviewMentionRepository,
   SignedAgentConsentRequests,
   SystemClock,
 } from '@asciidocollab/infrastructure';
@@ -242,6 +251,21 @@ export interface AgentContainer {
   readonly replaceSuggestion: ReplaceSuggestionUseCase;
   /** Takes back an agent's own suggestions. */
   readonly withdrawSuggestions: WithdrawSuggestionsUseCase;
+  /** Lists a project's review items within the grant's paths. */
+  readonly listReviewItems: ListAgentReviewItemsUseCase;
+  /** Stores an agent's reply in a thread. */
+  readonly replyAsAgent: ReplyAsAgentUseCase;
+  /** Keeps whom a comment names, notifies people and asks agents. */
+  readonly addressees: AddressReviewItem;
+  /**
+   * Names the agents and people review items involve.
+   *
+   * @param items - Comments, tasks, replies and suggestions.
+   * @returns The description of each, by item id.
+   */
+  readonly describeAddressees: (items: readonly ReviewComment[]) => Promise<Map<string, DescribedAddressees>>;
+  /** Offers whom a comment can be addressed to. */
+  readonly listMentionCandidates: ListMentionCandidatesUseCase;
   /** Stores a person's suggestion. */
   readonly createSuggestion: CreateHumanSuggestionUseCase;
   /** Applies suggestions a person accepts. */
@@ -504,7 +528,40 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const proposals = new PrismaProposalRepository(prisma);
   const described = { documents: input.documents, fileNodes: input.fileNodes, proposals, grants, clients, users: input.users };
   const reviewQueue = { ...described, projects: input.projects, members, pendingActions, reviews: input.reviews };
-  const agentReview: AgentReviewDependencies = { ...reads, documents: input.documents, reviews: input.reviews, proposals, clients, notifyUsers, endAgentGrant };
+  const requests = new PrismaAgentRequestRepository(prisma);
+  const mentions = new PrismaReviewMentionRepository(prisma);
+  const agentReview: AgentReviewDependencies = {
+    ...reads,
+    documents: input.documents,
+    reviews: input.reviews,
+    proposals,
+    requests,
+    clients,
+    notifyUsers,
+    endAgentGrant,
+  };
+  const names = { grants, clients, users: input.users };
+  const addressees = new AddressReviewItem({
+    members,
+    grants,
+    users: input.users,
+    projects: input.projects,
+    mentions,
+    decideAgentRequest: new DecideAgentRequest({
+      authorizer,
+      grants,
+      members,
+      documents: input.documents,
+      fileNodes: input.fileNodes,
+      requests,
+      events: input.events,
+      auditLog: auditLogs,
+      clock,
+      logger,
+    }),
+    notifyUsers,
+    logger,
+  });
   const decisions: AcceptSuggestionsDependencies = {
     members,
     reviews: input.reviews,
@@ -581,6 +638,11 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     createProposal: new CreateProposalUseCase(agentReview),
     replaceSuggestion: new ReplaceSuggestionUseCase(agentReview),
     withdrawSuggestions: new WithdrawSuggestionsUseCase(agentReview),
+    listReviewItems: new ListAgentReviewItemsUseCase({ ...agentReview, users: input.users }),
+    replyAsAgent: new ReplyAsAgentUseCase({ ...agentReview, grants, users: input.users, members, addressees }),
+    addressees,
+    describeAddressees: (items) => describeAddressees({ ...names, mentions, requests }, items),
+    listMentionCandidates: new ListMentionCandidatesUseCase({ ...names, members }),
     createSuggestion: new CreateHumanSuggestionUseCase({
       reviews: input.reviews,
       members,

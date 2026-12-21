@@ -130,6 +130,10 @@ export function suggestionDriver(
       return keys.map(({ id, open }) => ({ id: id.value, open }));
     },
     countOpen: (project, author) => reviews.countOpenSuggestions(projectOf(project), author === null ? null : grantOf(author)),
+    replies: async (project, rootIds) => {
+      const items = await reviews.listReplies(projectOf(project), rootIds.map((id) => idOf(id)));
+      return items.map((item) => item.id.value);
+    },
     countOpenAnswers: (project, threadId) => reviews.countOpenAnswers(projectOf(project), idOf(threadId)),
     expire: async (acceptingSince, untouchedSince, now) => {
       const changed = await reviews.expireBefore({ acceptingSince, untouchedSince, now });

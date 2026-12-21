@@ -1,31 +1,21 @@
 import type { Proposal } from '../../entities/proposal';
 import type { ReviewComment } from '../../entities/review-comment';
-import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
-import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { DocumentRepository } from '../../ports/file-tree/document.repository';
 import type { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import type { ProposalRepository } from '../../ports/review/proposal.repository';
-import type { UserRepository } from '../../ports/user/user.repository';
-import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { DocumentId } from '../../value-objects/ids/document-id';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
-import type { UserId } from '../../value-objects/ids/user-id';
+import { remembered, reviewNames, type ReviewNamesDependencies } from './review-names';
 
 /** The stores a suggestion's names, file and proposal come from. */
-export interface DescribeSuggestionsDependencies {
+export interface DescribeSuggestionsDependencies extends ReviewNamesDependencies {
   /** The document each text suggestion is in. */
   readonly documents: Pick<DocumentRepository, 'findById'>;
   /** The file tree. */
   readonly fileNodes: Pick<FileNodeRepository, 'findById'>;
   /** The proposals suggestions came with. */
   readonly proposals: Pick<ProposalRepository, 'findByIds'>;
-  /** The grants they were made under. */
-  readonly grants: Pick<AgentGrantRepository, 'findById'>;
-  /** Agent names. */
-  readonly clients: Pick<AgentClientRepository, 'findById'>;
-  /** Member names. */
-  readonly users: Pick<UserRepository, 'findById'>;
 }
 
 /** A suggestion with what a reviewer reads it by. */
@@ -42,16 +32,6 @@ export interface DescribedSuggestion {
   readonly userName: string;
   /** The member who asked the agent for it, or null. */
   readonly requestedByName: string | null;
-}
-
-/** Remembers what a lookup answered per id, so that many suggestions of one proposal cost one read each. */
-function remembered<K extends { readonly value: string }, T>(find: (id: K) => Promise<T>): (id: K) => Promise<T> {
-  const answers = new Map<string, Promise<T>>();
-  return async (id) => {
-    const answer = answers.get(id.value) ?? find(id);
-    answers.set(id.value, answer);
-    return answer;
-  };
 }
 
 /**
@@ -77,28 +57,20 @@ export async function describeSuggestions(
     const node = document === null ? null : await dependencies.fileNodes.findById(document.fileNodeId);
     return node === null ? null : { fileNodeId: node.id, path: node.path.value.replace(/^\/+/, '') };
   });
-  const agentNameOf = remembered(async (grantId: AgentGrantId) => {
-    const grant = await dependencies.grants.findById(grantId);
-    const client = grant === null ? null : await dependencies.clients.findById(grant.agentClientId);
-    return client?.name ?? '';
-  });
-  const nameOf = remembered(async (userId: UserId) => {
-    const user = await dependencies.users.findById(userId);
-    return user?.displayName ?? '';
-  });
+  const names = reviewNames(dependencies);
 
   const described: DescribedSuggestion[] = [];
   for (const suggestion of suggestions) {
     const { proposalId = null, grantId = null, requestedById = null } = suggestion.suggestion ?? {};
     const fromAgent = proposalId !== null || grantId !== null;
-    const agentName = grantId === null ? '' : await agentNameOf(grantId);
+    const agent = grantId === null ? null : await names.agent(grantId);
     described.push({
       suggestion,
       file: suggestion.documentId === null ? null : await fileOf(suggestion.documentId),
       proposal: proposalId === null ? null : (proposals.get(proposalId.value) ?? null),
-      agentName: fromAgent ? agentName : null,
-      userName: suggestion.authorId === null ? '' : await nameOf(suggestion.authorId),
-      requestedByName: requestedById === null ? null : await nameOf(requestedById),
+      agentName: fromAgent ? (agent?.agentName ?? '') : null,
+      userName: suggestion.authorId === null ? '' : await names.user(suggestion.authorId),
+      requestedByName: requestedById === null ? null : await names.user(requestedById),
     });
   }
   return described;

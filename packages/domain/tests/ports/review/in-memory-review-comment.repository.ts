@@ -159,6 +159,13 @@ export class InMemoryReviewCommentRepository implements ReviewCommentRepository 
     return keys.filter((key) => key.open).length;
   }
 
+  async listReplies(projectId: ProjectId, rootIds: readonly ReviewCommentId[]): Promise<ReviewComment[]> {
+    const roots = new Set(rootIds.map((id) => id.value));
+    return this.all(projectId)
+      .filter((c) => c.parentId !== null && roots.has(c.parentId.value))
+      .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  }
+
   async countOpenAnswers(projectId: ProjectId, threadId: ReviewCommentId): Promise<number> {
     return this.all(projectId).filter(
       (c) => c.suggestion?.answersThreadId?.value === threadId.value && c.suggestion.outcome !== 'OUTDATED',

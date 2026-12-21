@@ -30,6 +30,7 @@ export function toSuggestionDto({ suggestion: item, file, proposal, agentName, u
     author: agentName === null ? { displayName: userName, kind: 'person' } : { displayName: agentName, kind: 'agent' },
     actsFor: agentName === null ? null : userName,
     askedBy: requestedByName,
+    answersThreadId: suggestion.answersThreadId?.value ?? null,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
   };

@@ -331,6 +331,21 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
 
   /**
    * @param projectId - The tenant scope.
+   * @param rootIds - The first items of the threads.
+   * @returns Their replies, oldest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  async listReplies(projectId: ProjectId, rootIds: readonly ReviewCommentId[]): Promise<ReviewComment[]> {
+    if (rootIds.length === 0) return [];
+    const records = await this.prisma.reviewComment.findMany({
+      where: { projectId: projectId.value, parentId: { in: rootIds.map((id) => id.value) } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return records.map((record) => toDomainReviewComment(record));
+  }
+
+  /**
+   * @param projectId - The tenant scope.
    * @param threadId - The comment or task answered.
    * @returns How many suggestions answering it are open or being accepted.
    * @throws {Error} Only on a storage failure.

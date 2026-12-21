@@ -99,6 +99,8 @@ export interface RepoOverrides {
   user?: Record<string, jest.Mock>;
   document?: Record<string, jest.Mock>;
   fileNode?: Record<string, jest.Mock>;
+  /** What naming people and agents answers. */
+  agent?: Partial<Record<'problem' | 'agentProblem' | 'mention' | 'askAssignee' | 'describe' | 'candidates', jest.Mock>>;
 }
 
 export interface BuildOptions extends RepoOverrides {
@@ -177,6 +179,17 @@ export async function buildServer(options: BuildOptions = {}): Promise<FastifyIn
 
   decorateApp(app, 'repos', { reviewComment, reviewReaction, projectMember, user, auditLog, document, fileNode });
   decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
+
+  decorateApp(app, 'agent', {
+    addressees: {
+      problem: options.agent?.problem ?? jest.fn(async () => null),
+      agentProblem: options.agent?.agentProblem ?? jest.fn(async () => null),
+      mention: options.agent?.mention ?? jest.fn(async () => undefined),
+      askAssignee: options.agent?.askAssignee ?? jest.fn(async () => undefined),
+    },
+    describeAddressees: options.agent?.describe ?? jest.fn(async () => new Map()),
+    listMentionCandidates: { execute: options.agent?.candidates ?? jest.fn() },
+  });
 
   await app.register(reviewRoutes);
   await app.ready();

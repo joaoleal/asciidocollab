@@ -4,6 +4,7 @@ import {
   AnchorsChangedError,
   CollaborativeDocumentUnavailableError,
   DocumentId,
+  FileNodeId,
   ProjectId,
   Proposal,
   ProposalId,
@@ -201,6 +202,102 @@ describe.each(WRITES)('%s', (_name, useCase, url, body) => {
   it('counts as a write for the rate limit', () => {
     const route = server.routes.find((candidate) => candidate.method === 'POST' && url.endsWith(candidate.url.split('/').at(-1) ?? '-'));
     expect(route?.config?.agentFamily).toBe('write');
+  });
+});
+
+describe('GET /agent/v1/projects/:projectId/review-items', () => {
+  const url = `${BASE}/review-items`;
+  const entry = {
+    id: ReviewCommentId.create(THREAD_ID),
+    body: { untrusted: true, text: 'Please fix' },
+    author: { displayName: 'Rui', kind: 'person' },
+    own: false,
+    asksYou: true,
+    createdAt: AT,
+  };
+  const item = {
+    ...entry,
+    kind: 'task',
+    state: 'open',
+    file: { id: FileNodeId.create(FILE_ID), path: 'docs/a.adoc' },
+    line: 3,
+    quoted: { untrusted: true, text: 'old' },
+    assignee: { displayName: 'Writer', kind: 'agent' },
+    assignedToYou: true,
+    change: null,
+    answersThreadId: null,
+    updatedAt: AT,
+    replies: [{ ...entry, id: ReviewCommentId.create(SUGGESTION_ID), author: { displayName: 'Writer', kind: 'agent' }, own: true, asksYou: false }],
+  };
+
+  it('lists items with their replies as untrusted data, and links the next page', async () => {
+    server.stubs.listReviewItems.mockResolvedValue({ success: true, value: { items: [item, { ...item, file: null, line: null, quoted: null, assignee: null, change: { operation: 'DELETE', text: null } }], next: 'k1' } });
+    const response = await server.app.inject({ url: `${url}?file=${FILE_ID}&kind=task&state=open&limit=2`, headers: AGENT_HEADERS });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['agent-content-trust']).toBe('untrusted');
+    expect(response.headers.link).toMatch(/rel="next"/);
+    const { items } = response.json();
+    expect(items[0]).toEqual({
+      id: THREAD_ID,
+      body: { untrusted: true, text: 'Please fix' },
+      author: { displayName: 'Rui', kind: 'person' },
+      own: false,
+      asksYou: true,
+      createdAt: AT.toISOString(),
+      kind: 'task',
+      state: 'open',
+      file: { id: FILE_ID, path: 'docs/a.adoc' },
+      line: 3,
+      quoted: { untrusted: true, text: 'old' },
+      assignee: { displayName: 'Writer', kind: 'agent' },
+      assignedToYou: true,
+      change: null,
+      answersThreadId: null,
+      updatedAt: AT.toISOString(),
+      replies: [expect.objectContaining({ id: SUGGESTION_ID, own: true, body: { untrusted: true, text: 'Please fix' } })],
+    });
+    expect(items[1]).toMatchObject({ file: null, line: null, quoted: null, assignee: null, change: { op: 'DELETE', text: null } });
+    expect(server.stubs.listReviewItems.mock.calls[0]?.[1]).toMatchObject({ kind: 'task', state: 'open', after: null, limit: 2 });
+    const cursor = /cursor=([^>&]+)/.exec(String(response.headers.link))?.[1];
+    await server.app.inject({ url: `${url}?cursor=${cursor}`, headers: AGENT_HEADERS });
+    expect(server.stubs.listReviewItems.mock.calls[1]?.[1]).toMatchObject({ kind: null, state: null, fileNodeId: null, after: 'k1', limit: 50 });
+  });
+
+  it('answers 401, 403, 404 and 400', async () => {
+    const anonymous = await server.app.inject({ url });
+    server.stubs.listReviewItems.mockResolvedValueOnce(refusedForRole()).mockResolvedValueOnce(notInGrant());
+    const refused = await server.app.inject({ url, headers: AGENT_HEADERS });
+    const missing = await server.app.inject({ url, headers: AGENT_HEADERS });
+    const kind = await server.app.inject({ url: `${url}?kind=rumour`, headers: AGENT_HEADERS });
+    const file = await server.app.inject({ url: `${url}?file=nope`, headers: AGENT_HEADERS });
+    expect([anonymous, refused, missing, kind, file].map(({ statusCode }) => statusCode)).toEqual([401, 403, 404, 400, 400]);
+  });
+});
+
+describe('POST /agent/v1/projects/:projectId/review-items/:itemId/replies', () => {
+  const url = `${BASE}/review-items/${THREAD_ID}/replies`;
+
+  it('stores a reply with the names it mentions', async () => {
+    server.stubs.replyAsAgent.mockResolvedValue({ success: true, value: stored() });
+    const response = await post(url, { body: 'On it, @Rui', mentions: [{ displayName: 'Rui', kind: 'person' }] });
+    expect(response.statusCode).toBe(201);
+    expect(response.json()).toEqual({ id: SUGGESTION_ID, createdAt: AT.toISOString() });
+    const input = server.stubs.replyAsAgent.mock.calls[0]?.[1];
+    expect([input.threadId.value, input.body, input.mentions]).toEqual([THREAD_ID, 'On it, @Rui', [{ displayName: 'Rui', kind: 'person' }]]);
+    const route = server.routes.find((candidate) => candidate.method === 'POST' && candidate.url.endsWith('/replies'));
+    expect(route?.config?.agentFamily).toBe('write');
+  });
+
+  it('answers 401, 403, 404 and 400', async () => {
+    const anonymous = await post(url, { body: 'Hi' }, {});
+    server.stubs.replyAsAgent
+      .mockResolvedValueOnce(refusedForRole())
+      .mockResolvedValueOnce(notInGrant())
+      .mockResolvedValueOnce({ success: false, error: new ValidationError('A mention names nobody') });
+    const answers = [anonymous, await post(url, { body: 'Hi' }), await post(url, { body: 'Hi' }), await post(url, { body: 'Hi' })];
+    const empty = await post(url, { body: '' });
+    const unknown = await post(url, { body: 'Hi', mentions: [{ userId: THREAD_ID }] });
+    expect([...answers, empty, unknown].map(({ statusCode }) => statusCode)).toEqual([401, 403, 404, 400, 400, 400]);
   });
 });
 

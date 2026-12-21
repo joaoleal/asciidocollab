@@ -38,3 +38,5 @@ export * from './agent-review-support';
 export * from './create-proposal';
 export * from './withdraw-suggestions';
 export * from './replace-suggestion';
+export * from './list-agent-review-items';
+export * from './reply-as-agent';

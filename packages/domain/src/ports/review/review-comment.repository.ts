@@ -250,6 +250,16 @@ export interface ReviewCommentRepository {
   countOpenSuggestions(projectId: ProjectId, grantId: AgentGrantId | null): Promise<number>;
 
   /**
+   * Lists what was replied in the given threads, whatever their first item is.
+   *
+   * @param projectId - The tenant scope.
+   * @param rootIds - The first items of the threads.
+   * @returns The replies, oldest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  listReplies(projectId: ProjectId, rootIds: readonly ReviewCommentId[]): Promise<ReviewComment[]>;
+
+  /**
    * Counts the suggestions answering a comment or task that may still change a document: open ones and
    * those being accepted right now.
    *

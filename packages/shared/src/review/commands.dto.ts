@@ -18,6 +18,9 @@ export interface CreateAnchorInput {
   sectionId?: string;
 }
 
+/** Someone a comment names: a member, or a connected agent by its grant. */
+export type MentionTargetInput = { userId: string } | { grantId: string };
+
 /** Create a root comment or task on a document passage. */
 export interface CreateReviewItemInput {
   /** Whether to create a comment or a task. */
@@ -26,12 +29,16 @@ export interface CreateReviewItemInput {
   body: string;
   /** The passage anchor. */
   anchor: CreateAnchorInput;
+  /** Whom the body names; absent for nobody. */
+  mentions?: MentionTargetInput[];
 }
 
 /** Reply to an existing thread. */
 export interface ReplyInput {
   /** The reply body (non-empty, ≤ REVIEW_BODY_MAX_LEN). */
   body: string;
+  /** Whom the body names; absent for nobody. */
+  mentions?: MentionTargetInput[];
 }
 
 /** Edit an existing item's body (author only). */
@@ -56,6 +63,8 @@ export interface ConvertToTaskInput {
 export interface AssignTaskInput {
   /** The assignee user id, or null to clear the assignment. */
   assigneeId: string | null;
+  /** The connected agent to assign instead of a person, or null. */
+  assigneeGrantId?: string | null;
   /** Optional due date, ISO-8601 date string, or null to clear it. */
   dueDate?: string | null;
 }

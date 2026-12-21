@@ -1,5 +1,6 @@
 /** @file Wire DTOs describing review items, anchors, reactions, and threads. */
 
+import type { AgentRequestNotDeliveredReason } from '@asciidocollab/primitives';
 import type { SuggestionDto } from '../agent/suggestions.dto';
 import type { AnchorState, ReviewItemKind, ReviewItemStatus } from './enums';
 
@@ -46,6 +47,39 @@ export interface ReviewUserDto {
   avatarKey: string | null;
 }
 
+/** An agent connected to the project, named with the member it acts for: untrusted plain text. */
+export interface ReviewAgentDto {
+  /** The grant it acts under. */
+  grantId: string;
+  /** The agent's registered name. */
+  agentName: string;
+  /** The display name of the member it acts for. */
+  userName: string;
+}
+
+/** Someone a comment names: a member or a connected agent. */
+export type ReviewMentionDto = { userId: string; displayName: string } | ReviewAgentDto;
+
+/** What became of asking an agent for something in a comment or task. */
+export interface AgentRequestStateDto {
+  /** The agent. */
+  agent: ReviewAgentDto;
+  /** Whether it was told. */
+  delivered: boolean;
+  /** Why it was not, or null. */
+  reason: AgentRequestNotDeliveredReason | null;
+  /** The member who asked; empty once that account is gone. */
+  askedBy: string;
+}
+
+/** Whom a comment or a task in a project can be addressed to. */
+export interface MentionCandidatesDto {
+  /** Matching members, by name. */
+  members: ReviewUserDto[];
+  /** Matching connected agents, by name. */
+  agents: ReviewAgentDto[];
+}
+
 /** Aggregated reactions for a single emoji on one item. */
 export interface ReactionSummaryDto {
   /** The normalized unicode emoji key. */
@@ -78,12 +112,20 @@ export interface ReviewItemDto {
   body: string;
   /** The authoring user, or null when that user was deleted. */
   author: ReviewUserDto | null;
+  /** The agent that wrote a reply for its author; absent when a person wrote it. */
+  agent?: ReviewAgentDto;
   /** Task lifecycle status; absent for pure comments. */
   status?: ReviewItemStatus;
   /** Assigned user for a task, or null when unassigned/deleted. */
   assignee?: ReviewUserDto | null;
+  /** The agent a task is assigned to instead of a person; absent for none. */
+  assigneeAgent?: ReviewAgentDto;
   /** Optional task due date, ISO-8601 date string. */
   dueDate?: string;
+  /** Whom the text names; absent for nobody. */
+  mentions?: ReviewMentionDto[];
+  /** Each agent the item asked, or could not; absent when it addresses none. */
+  agentRequests?: AgentRequestStateDto[];
   /** When the item was resolved, ISO-8601 timestamp; absent when unresolved. */
   resolvedAt?: string;
   /** The user who resolved the item, or null when that user was deleted. */

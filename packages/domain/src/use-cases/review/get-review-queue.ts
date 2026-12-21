@@ -142,8 +142,12 @@ interface QueueEntry {
 /**
  * Builds the key the queue is ordered and paged by. It stays usable after its item was decided, so the
  * next page starts at the right place even when the last item of this one is gone.
+ *
+ * @param createdAt - When the item was made.
+ * @param id - Its id, which orders items made in the same millisecond.
+ * @returns The key, ordered like the items.
  */
-function queueKey(createdAt: Date, id: string): string {
+export function queueKey(createdAt: Date, id: string): string {
   return `${String(createdAt.getTime()).padStart(15, '0')}_${id}`;
 }
 

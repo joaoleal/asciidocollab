@@ -1,6 +1,7 @@
 /** @file Proposals, suggestions, direct edit batches and the reviewer's decisions on the wire. */
 import { z } from 'zod';
 import { SUGGESTION_OPERATIONS, type SuggestionOperation, type SuggestionOutcome } from '@asciidocollab/primitives';
+import { agentReplySchema } from './review-items.dto';
 import type { AgentPersonDto, UntrustedTextDto } from './common.dto';
 
 const uuidSchema = z.uuid();
@@ -123,6 +124,8 @@ export interface SuggestionDto {
   actsFor: string | null;
   /** The member who asked the agent for it, or null. */
   askedBy: string | null;
+  /** The comment or task it answers, or null. */
+  answersThreadId: string | null;
   /** ISO creation time. */
   createdAt: string;
   /** ISO version stamp the reviewer sends back with a decision. */
@@ -265,10 +268,11 @@ export interface AgentProposalResultDto {
 }
 
 /** The bodies of the agent interface's review writes as JSON Schema, for its OpenAPI document. */
-export function agentReviewBodySchemas(): Record<'proposal' | 'replacement' | 'withdrawal', Record<string, unknown>> {
+export function agentReviewBodySchemas(): Record<'proposal' | 'replacement' | 'withdrawal' | 'reply', Record<string, unknown>> {
   return {
     proposal: { ...z.toJSONSchema(agentProposalSchema) },
     replacement: { ...z.toJSONSchema(proposedSuggestionSchema) },
     withdrawal: { ...z.toJSONSchema(withdrawSuggestionsSchema) },
+    reply: { ...z.toJSONSchema(agentReplySchema) },
   };
 }

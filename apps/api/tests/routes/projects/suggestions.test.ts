@@ -199,6 +199,7 @@ describe('GET /projects/:projectId/review-queue', () => {
             author: { displayName: 'Writer', kind: 'agent' },
             actsFor: 'Eddie',
             askedBy: 'Vera',
+            answersThreadId: null,
             createdAt: CREATED.toISOString(),
             updatedAt: CREATED.toISOString(),
           },
