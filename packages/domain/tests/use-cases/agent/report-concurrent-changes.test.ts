@@ -74,7 +74,9 @@ describe('ReportConcurrentChanges', () => {
     const other = await world.textFile(PROJECT, 'chapters/two.adoc', 'Two', 600);
     const elsewhere = await world.textFile(OTHER_PROJECT, 'a.adoc', 'A', 620);
     await openedOn(world, { fileNodeIds: [world.chapter, other], regions: [{ fileNodeId: world.chapter, place: { kind: 'lines', from: 5, to: 5 } }] });
+    world.clock.advance(1);
     await openedOn(world, { fileNodeIds: [world.chapter] });
+    world.clock.advance(1);
     await openedOn(world, { projectId: OTHER_PROJECT, fileNodeIds: [elsewhere] });
     retype(world, 'First');
     world.collaboration.type(liveDocument(OTHER_PROJECT, 620), HUMAN, [{ from: 0, to: 0, insert: 'B' }]);
