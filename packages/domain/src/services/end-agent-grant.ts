@@ -15,7 +15,7 @@ import type { Result } from '../types/result';
 import type { RequestContext } from '../types/request-context';
 import { announceAgentsChanged } from './announce-agents-changed';
 import { recordAuditSuccess } from '../use-cases/audit-recording';
-import type { AgentRevokedCause, NotificationContent, NotifyUsersUseCase } from '../use-cases/notifications/notify-users';
+import type { AgentQuotaKind, AgentRevokedCause, NotificationContent, NotifyUsersUseCase } from '../use-cases/notifications/notify-users';
 import type { AgentGrantId } from '../value-objects/ids/agent-grant-id';
 import type { ProjectId } from '../value-objects/ids/project-id';
 import type { UserId } from '../value-objects/ids/user-id';
@@ -50,6 +50,23 @@ export interface EndAgentGrantOptions {
   readonly context?: RequestContext;
   /** For an `IDLE` revocation: the idle period the notice names. */
   readonly idleDays?: number;
+  /** For a `QUOTA` pause: which quota was reached; the day's changes when left out. */
+  readonly quota?: AgentQuotaKind;
+}
+
+/** Reads the limit of one of a grant's quotas. */
+function quotaLimit(grant: AgentGrant, quota: AgentQuotaKind): number {
+  switch (quota) {
+    case 'edits': {
+      return grant.quotas.editsPerDay;
+    }
+    case 'open_suggestions': {
+      return grant.quotas.openSuggestionsPerProject;
+    }
+    case 'suggestions_per_proposal': {
+      return grant.quotas.suggestionsPerProposal;
+    }
+  }
 }
 
 /** Revocation reasons whose notice says why the agent lost access. */
@@ -197,7 +214,7 @@ export class EndAgentGrant {
   }
 
   /**
-   * Pauses an active grant: at the user's request, or because it reached its daily quota.
+   * Pauses an active grant: at the user's request, or because it reached one of its quotas.
    *
    * @param grantId - The grant to pause.
    * @param reason - `USER` or `QUOTA`.
@@ -220,10 +237,12 @@ export class EndAgentGrant {
     this.deps.streams.close({ kind: 'grant', grantId }, reason === 'QUOTA' ? 'quota' : 'grant_state');
     announceAgentsChanged(this.deps.events, [paused]);
     if (reason === 'QUOTA') {
+      const quota = options.quota ?? 'edits';
       await this.notify(paused, {
         kind: 'AGENT_PAUSED_QUOTA',
         agentName: await this.agentName(paused),
-        editsPerDay: paused.quotas.editsPerDay,
+        quota,
+        limit: quotaLimit(paused, quota),
       });
     }
     await this.audit(paused, AUDIT_AGENT_GRANT_PAUSED, reason, options);

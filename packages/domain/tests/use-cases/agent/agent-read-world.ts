@@ -74,6 +74,7 @@ export const DEFAULTS: AgentInstanceDefaults = {
 export interface ReadWorld {
   readonly dependencies: AgentReadDependencies;
   readonly grants: InMemoryAgentGrantRepository;
+  readonly clients: InMemoryAgentClientRepository;
   readonly members: InMemoryProjectMemberRepository;
   readonly policies: InMemoryProjectAgentPolicyRepository;
   readonly settings: InstanceAgentSettings;
@@ -246,6 +247,7 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
   return {
     dependencies,
     grants,
+    clients,
     members,
     policies,
     settings,

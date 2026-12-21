@@ -1,0 +1,105 @@
+import { ApplySuggestionsUseCase, DeadlineExceededError, UndoAcceptedChangesUseCase } from '../../../src';
+import type { ApplySuggestionsRequest, FollowingRange, SuggestionApplication } from '../../../src';
+import { ALICE, DOCUMENT, liveWorld } from './live-world';
+
+const ATTRIBUTION = { userId: ALICE.userId, grantId: null, agentName: null };
+
+function opened(text: string) {
+  const world = liveWorld();
+  world.gateway.seed(DOCUMENT, text);
+  const anchor = (passage: string): Promise<FollowingRange> =>
+    world.gateway.transact(DOCUMENT, null, (live) => {
+      const from = live.text().indexOf(passage);
+      return live.anchorFor({ from, to: from + passage.length });
+    });
+  const item = async (id: string | null, expected: string, replacement: string): Promise<SuggestionApplication> => ({
+    id,
+    anchor: await anchor(expected),
+    expected,
+    replacement,
+  });
+  const request = (items: readonly SuggestionApplication[], seconds = 10): ApplySuggestionsRequest => ({
+    document: DOCUMENT,
+    attribution: ATTRIBUTION,
+    items,
+    deadline: new Date(world.clock.now().getTime() + seconds * 1000),
+  });
+  return { world, item, request, apply: new ApplySuggestionsUseCase(world), undo: new UndoAcceptedChangesUseCase(world) };
+}
+
+describe('ApplySuggestionsUseCase', () => {
+  it('applies every matching change as one change of the person who accepted', async () => {
+    const { world, item, request, apply } = opened('one two three');
+    const items = [await item('a', 'three', '3'), await item('b', 'one', 'uno')];
+    const result = await apply.execute(request(items));
+    expect(world.gateway.textOf(DOCUMENT)).toBe('uno two 3');
+    expect(result).toMatchObject({
+      success: true,
+      value: { outcomes: [{ id: 'a', status: 'applied', replaced: 'three' }, { id: 'b', status: 'applied', replaced: 'one' }] },
+    });
+    expect(world.gateway.changes).toEqual([expect.objectContaining({ attribution: ATTRIBUTION, replaces: 2 })]);
+  });
+
+  it('leaves out, whole, a change whose text is no longer there, and applies the others', async () => {
+    const { world, item, request, apply } = opened('one two three');
+    const [first, second, third] = [await item('a', 'one', 'uno'), await item('b', 'three', '3'), await item('c', 'two', 'dos')];
+    const items = [first, { ...second, expected: 'thre' }, { ...third, anchor: new Uint8Array([200]) }];
+    const result = await apply.execute(request(items));
+    expect(world.gateway.textOf(DOCUMENT)).toBe('uno two three');
+    expect(result).toMatchObject({
+      success: true,
+      value: {
+        outcomes: [
+          { id: 'a', status: 'applied' },
+          { id: 'b', status: 'changed', current: 'three' },
+          { id: 'c', status: 'changed', current: null },
+        ],
+      },
+    });
+  });
+
+  it('applies only the first of two changes to the same text', async () => {
+    const { world, item, request, apply } = opened('one two');
+    const items = [await item('a', 'one two', 'both'), await item('b', 'two', 'dos')];
+    const result = await apply.execute(request(items));
+    expect(world.gateway.textOf(DOCUMENT)).toBe('both');
+    expect(result).toMatchObject({ success: true, value: { outcomes: [{ status: 'applied' }, { status: 'changed' }] } });
+  });
+
+  it('drops the work once its deadline has passed, also while the document was loading', async () => {
+    const { world, item, request, apply } = opened('one');
+    const items = [await item('a', 'one', 'uno')];
+    expect(await apply.execute(request(items, -1))).toMatchObject({ success: false, error: expect.any(DeadlineExceededError) });
+    world.gateway.beforeTransact = () => world.clock.advance(60_000);
+    expect(await apply.execute(request(items))).toMatchObject({ success: false, error: expect.any(DeadlineExceededError) });
+    expect(world.gateway.textOf(DOCUMENT)).toBe('one');
+  });
+});
+
+describe('UndoAcceptedChangesUseCase', () => {
+  it('restores what was replaced, except where someone changed the accepted text', async () => {
+    const { world, item, request, apply, undo } = opened('one two three');
+    const items = [await item('a', 'one', 'uno'), await item('b', 'three', 'tres'), await item('c', 'two', '')];
+    const accepted = await apply.execute(request(items));
+    if (!accepted.success) throw new Error('not applied');
+    expect(world.gateway.textOf(DOCUMENT)).toBe('uno  tres');
+    world.gateway.type(DOCUMENT, { from: 6, to: 7 }, 'R');
+
+    const changes = accepted.value.outcomes.map((outcome, index) => {
+      if (outcome.status !== 'applied') throw new Error('not applied');
+      return { id: null, anchor: outcome.range, expected: items[index].replacement, replacement: outcome.replaced };
+    });
+    const result = await undo.execute(request(changes));
+    expect(world.gateway.textOf(DOCUMENT)).toBe('one two tRes');
+    expect(result).toMatchObject({
+      success: true,
+      value: { outcomes: [{ status: 'applied' }, { status: 'changed' }, { status: 'applied', replaced: '' }] },
+    });
+  });
+
+  it('drops the work once its deadline has passed', async () => {
+    const { item, request, undo } = opened('one');
+    const late = request([await item(null, 'one', 'uno')], -1);
+    expect(await undo.execute(late)).toMatchObject({ success: false, error: expect.any(DeadlineExceededError) });
+  });
+});

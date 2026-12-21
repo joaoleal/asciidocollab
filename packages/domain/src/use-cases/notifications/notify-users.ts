@@ -18,12 +18,20 @@ export type AgentRevokedCause =
   | 'REFRESH_REUSE'
   | 'KEY_MISMATCH';
 
+/** Which of a grant's quotas was reached: a day's changes, open suggestions in one project, or suggestions in one proposal. */
+export type AgentQuotaKind = 'edits' | 'open_suggestions' | 'suggestions_per_proposal';
+
 /**
  * What a notice says, one variant per kind. Strings that came from an agent or a person (names, an
  * excerpt) are inserted as plain text; every other word comes from the templates here.
  */
 export type NotificationContent =
-  | { readonly kind: 'AGENT_PAUSED_QUOTA'; readonly agentName: string; readonly editsPerDay: number }
+  | {
+      readonly kind: 'AGENT_PAUSED_QUOTA';
+      readonly agentName: string;
+      readonly quota: AgentQuotaKind;
+      readonly limit: number;
+    }
   | {
       readonly kind: 'AGENT_DISCONNECTED_BY_OWNER';
       readonly agentName: string;
@@ -106,6 +114,12 @@ const PENDING_ACTIONS: Readonly<Record<PendingActionKind, string>> = {
   DIRECT_WRITE: 'change files',
 };
 
+const QUOTAS: Readonly<Record<AgentQuotaKind, (limit: number) => string>> = {
+  edits: (limit) => `it used today's ${limit} changes`,
+  open_suggestions: (limit) => `it reached ${limit} open suggestions in one project`,
+  suggestions_per_proposal: (limit) => `it sent more than ${limit} suggestions in one proposal`,
+};
+
 const POLICY_MODES: Readonly<Record<ProjectAgentPolicyMode, string>> = {
   DISABLED: 'agents are not allowed',
   SUGGEST_ONLY: 'agents may only suggest',
@@ -123,7 +137,7 @@ export function notificationText(content: NotificationContent): string {
   const text = ((): string => {
     switch (content.kind) {
       case 'AGENT_PAUSED_QUOTA': {
-        return `${name(content.agentName)} was paused: it used today's ${content.editsPerDay} changes. It resumes when the day ends (UTC).`;
+        return `${name(content.agentName)} was paused: ${QUOTAS[content.quota](content.limit)}. It resumes when the day ends (UTC).`;
       }
       case 'AGENT_DISCONNECTED_BY_OWNER': {
         return `${name(content.ownerName)} disconnected ${name(content.agentName)} from ${name(content.projectName)}.`;

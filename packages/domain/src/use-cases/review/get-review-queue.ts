@@ -1,40 +1,39 @@
 import type { PendingAction } from '../../entities/agent/pending-action';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ProjectNotFoundError } from '../../errors/project/project-not-found';
-import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
-import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { PendingActionRepository } from '../../ports/agent/pending-action.repository';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { ProjectRepository } from '../../ports/project/project.repository';
-import type { UserRepository } from '../../ports/user/user.repository';
+import type { DocumentRepository } from '../../ports/file-tree/document.repository';
+import type { ReviewCommentRepository } from '../../ports/review/review-comment.repository';
 import type { Result } from '../../types/result';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
+import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
+import { describeSuggestions, type DescribedSuggestion, type DescribeSuggestionsDependencies } from './describe-suggestions';
 import { REVIEW_RESOURCE_TYPE } from './review-authorization';
 
 /** The largest page of the review queue. */
 export const REVIEW_QUEUE_PAGE_MAX = 100;
 
-/** The stores the review queue reads. Suggestions join the queue when agents can propose them. */
-export interface ReviewQueueDependencies {
+/** The stores the review queue reads. */
+export interface ReviewQueueDependencies extends DescribeSuggestionsDependencies {
   /** Projects, to tell a missing one apart. */
   readonly projects: Pick<ProjectRepository, 'findById'>;
   /** Memberships: every member sees the queue. */
   readonly members: Pick<ProjectMemberRepository, 'findByCompositeKey'>;
   /** Agent actions waiting for a decision. */
   readonly pendingActions: Pick<PendingActionRepository, 'listOpenForProject'>;
-  /** The grant behind each action, for the member it acts for. */
-  readonly grants: Pick<AgentGrantRepository, 'findById'>;
-  /** Agent names. */
-  readonly clients: Pick<AgentClientRepository, 'findById'>;
-  /** Member names. */
-  readonly users: Pick<UserRepository, 'findById'>;
+  /** Suggestions waiting for a decision. */
+  readonly reviews: Pick<ReviewCommentRepository, 'listSuggestionKeys' | 'findSuggestions' | 'countOpenSuggestions'>;
+  /** The live document of the file the queue is filtered by. */
+  readonly documents: Pick<DocumentRepository, 'findById' | 'findByFileNodeId'>;
 }
 
-/** One item waiting for a decision: today a pending action. */
-export interface ReviewQueueItem {
+/** An agent's request waiting for approval. */
+export interface ReviewQueueActionItem {
   /** What the item is. */
   readonly kind: 'pending-action';
   /** The action. */
@@ -44,6 +43,15 @@ export interface ReviewQueueItem {
   /** The display name of the member the agent acts for. */
   readonly userName: string;
 }
+
+/** A suggestion waiting for a decision, open or outdated. */
+export interface ReviewQueueSuggestionItem extends DescribedSuggestion {
+  /** What the item is. */
+  readonly kind: 'suggestion';
+}
+
+/** One item waiting for a decision. */
+export type ReviewQueueItem = ReviewQueueActionItem | ReviewQueueSuggestionItem;
 
 /** What the queue asks for. */
 export interface GetReviewQueueInput {
@@ -55,7 +63,7 @@ export interface GetReviewQueueInput {
   readonly grantId: AgentGrantId | null;
   /** Only the items naming this file; null for every file. */
   readonly fileNodeId: FileNodeId | null;
-  /** The last item id of the previous page, or null. */
+  /** Where the previous page ended, as its `next` said, or null. */
   readonly after: string | null;
   /** Page size, capped at {@link REVIEW_QUEUE_PAGE_MAX}. */
   readonly limit: number;
@@ -67,7 +75,7 @@ export interface ReviewQueuePage {
   readonly items: readonly ReviewQueueItem[];
   /** How many match across every page. */
   readonly total: number;
-  /** The id after which the next page starts, or null on the last page. */
+  /** Where the next page starts: its value is for this use case alone. Null on the last page. */
   readonly next: string | null;
 }
 
@@ -121,10 +129,34 @@ export async function openPendingActions(
   );
 }
 
+/** One item of the queue before it is loaded: what it is ordered and paged by. */
+interface QueueEntry {
+  /** The order: when it was made, then its id. */
+  readonly key: string;
+  /** The pending action, or null for a suggestion. */
+  readonly action: PendingAction | null;
+  /** The suggestion's id, or null for a pending action. */
+  readonly suggestionId: ReviewCommentId | null;
+}
+
 /**
- * Lists what waits for a person's decision in a project: the agents' pending actions now, their
- * suggestions once agents can propose them. Every member sees the queue; deciding is checked where an
- * item is approved or rejected.
+ * Builds the key the queue is ordered and paged by. It stays usable after its item was decided, so the
+ * next page starts at the right place even when the last item of this one is gone.
+ */
+function queueKey(createdAt: Date, id: string): string {
+  return `${String(createdAt.getTime()).padStart(15, '0')}_${id}`;
+}
+
+/** Orders keys, whose parts are padded and plain ASCII. */
+function byKey(a: QueueEntry, b: QueueEntry): number {
+  if (a.key === b.key) return 0;
+  return a.key < b.key ? -1 : 1;
+}
+
+/**
+ * Lists what waits for a person's decision in a project: suggestions, open and outdated, and the agents'
+ * pending actions, oldest first. Every member sees the queue; deciding is checked where an item is
+ * accepted, approved or rejected.
  */
 export class GetReviewQueueUseCase {
   /**
@@ -143,14 +175,44 @@ export class GetReviewQueueUseCase {
     const refusal = await reviewQueueRefusal(this.dependencies, input.projectId, input.actorId);
     if (refusal !== null) return { success: false, error: refusal };
     const actions = await openPendingActions(this.dependencies, input);
+    const entries: QueueEntry[] = [
+      ...actions.map((action) => ({ key: queueKey(action.createdAt, action.id.value), action, suggestionId: null })),
+      ...(await this.suggestionEntries(input)),
+    ].toSorted(byKey);
+
+    const { after } = input;
     const size = Math.max(1, Math.min(input.limit, REVIEW_QUEUE_PAGE_MAX));
-    const start = input.after === null ? 0 : actions.findIndex((action) => action.id.value === input.after) + 1;
-    const page = actions.slice(start, start + size);
+    const rest = after === null ? entries : entries.filter(({ key }) => key > after);
+    const page = rest.slice(0, size);
+    const next = rest.length > size ? (page.at(-1)?.key ?? null) : null;
+    return { success: true, value: { items: await this.load(input.projectId, page), total: entries.length, next } };
+  }
+
+  /** Lists the keys of the suggestions that pass the filters. */
+  private async suggestionEntries({ projectId, grantId, fileNodeId }: GetReviewQueueInput): Promise<QueueEntry[]> {
+    const { documents, reviews } = this.dependencies;
+    const document = fileNodeId === null ? null : await documents.findByFileNodeId(fileNodeId);
+    if (fileNodeId !== null && document === null) return [];
+    const keys = await reviews.listSuggestionKeys(projectId, {
+      ...(grantId === null ? {} : { grantId }),
+      ...(document === null ? {} : { documentId: document.id }),
+    });
+    return keys.map(({ id, createdAt }) => ({ key: queueKey(createdAt, id.value), action: null, suggestionId: id }));
+  }
+
+  /** Loads a page's items; a suggestion decided since its key was listed is left out. */
+  private async load(projectId: ProjectId, page: readonly QueueEntry[]): Promise<ReviewQueueItem[]> {
+    const ids = page.flatMap(({ suggestionId }) => (suggestionId === null ? [] : [suggestionId]));
+    const suggestions = ids.length === 0 ? [] : await this.dependencies.reviews.findSuggestions(projectId, ids);
+    const described = await describeSuggestions(this.dependencies, projectId, suggestions);
+    const byId = new Map(described.map((item) => [item.suggestion.id.value, item]));
     const items: ReviewQueueItem[] = [];
-    for (const action of page) items.push(await this.itemOf(action));
-    const last = page.at(-1);
-    const next = start + size < actions.length && last !== undefined ? last.id.value : null;
-    return { success: true, value: { items, total: actions.length, next } };
+    for (const { action, suggestionId } of page) {
+      if (action !== null) items.push(await this.itemOf(action));
+      const suggestion = suggestionId === null ? undefined : byId.get(suggestionId.value);
+      if (suggestion !== undefined) items.push({ kind: 'suggestion', ...suggestion });
+    }
+    return items;
   }
 
   /**
@@ -159,7 +221,7 @@ export class GetReviewQueueUseCase {
    * @param action - What waits for approval.
    * @returns The action with the names of its agent and member.
    */
-  private async itemOf(action: PendingAction): Promise<ReviewQueueItem> {
+  private async itemOf(action: PendingAction): Promise<ReviewQueueActionItem> {
     const grant = await this.dependencies.grants.findById(action.grantId);
     const client = grant === null ? null : await this.dependencies.clients.findById(grant.agentClientId);
     const user = grant === null ? null : await this.dependencies.users.findById(grant.userId);

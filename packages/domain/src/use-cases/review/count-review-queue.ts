@@ -8,7 +8,7 @@ import type { ReviewQueueDependencies } from './get-review-queue';
 
 /** How many items wait for a decision, by kind. */
 export interface ReviewQueueCount {
-  /** Open suggestions; zero until agents can propose them. */
+  /** Suggestions that can be accepted; outdated ones wait for their agent. */
   readonly suggestions: number;
   /** Undecided pending actions. */
   readonly pendingActions: number;
@@ -25,14 +25,14 @@ export interface CountReviewQueueInput {
 }
 
 /**
- * Counts what the review queue lists for a member, without its filters: the badge on the review panel
- * and in the project header.
+ * Counts what waits for a member's decision, without filters: the badge on the review panel and in the
+ * project header.
  */
 export class CountReviewQueueUseCase {
   /**
    * @param dependencies - The stores the queue reads.
    */
-  constructor(private readonly dependencies: Pick<ReviewQueueDependencies, 'projects' | 'members' | 'pendingActions'>) {}
+  constructor(private readonly dependencies: Pick<ReviewQueueDependencies, 'projects' | 'members' | 'pendingActions' | 'reviews'>) {}
 
   /**
    * Counts the queue.
@@ -46,6 +46,7 @@ export class CountReviewQueueUseCase {
     if (refusal !== null) return { success: false, error: refusal };
     const open = await openPendingActions(this.dependencies, { projectId: input.projectId, grantId: null, fileNodeId: null });
     const pendingActions = open.length;
-    return { success: true, value: { suggestions: 0, pendingActions, total: pendingActions } };
+    const suggestions = await this.dependencies.reviews.countOpenSuggestions(input.projectId, null);
+    return { success: true, value: { suggestions, pendingActions, total: suggestions + pendingActions } };
   }
 }

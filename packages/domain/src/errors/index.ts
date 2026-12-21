@@ -41,6 +41,7 @@ export { CollaborativeDocumentUnavailableError } from './content/collaborative-d
 export { ReviewItemNotFoundError } from './review/review-item-not-found';
 export { DictionaryTermNotFoundError } from './grammar/dictionary-term-not-found';
 export { AnchorInvalidError } from './review/anchor-invalid';
+export { AnchorsChangedError, type ChangedAnchor } from './review/anchors-changed';
 export { ReviewOperationInvalidError } from './review/review-operation-invalid';
 export { ReviewCountConflictError } from './review/review-count-conflict';
 export { AgentStateTransitionError } from './agent/agent-state-transition';

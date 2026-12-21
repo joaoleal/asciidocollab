@@ -33,3 +33,8 @@ export * from './project-agent-policy';
 export * from './project-agents';
 export * from './instance-agent-settings';
 export * from './list-active-project-agents';
+export * from './draft-suggestions';
+export * from './agent-review-support';
+export * from './create-proposal';
+export * from './withdraw-suggestions';
+export * from './replace-suggestion';

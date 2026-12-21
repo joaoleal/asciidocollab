@@ -125,6 +125,17 @@ function toEdits(before: readonly string[], after: readonly string[], offset: nu
 }
 
 /**
+ * Finds which whole lines differ between two texts.
+ *
+ * @param before - The text to start from.
+ * @param after - The text to arrive at.
+ * @returns The edits in order, each made of whole lines; none overlap.
+ */
+export function findLineEdits(before: string, after: string): TextEdit[] {
+  return toEdits(before.match(LINES) ?? [], after.match(LINES) ?? [], 0);
+}
+
+/**
  * Finds what turns one text into another: whole lines first, then within the lines that differ.
  *
  * @param before - The text to start from.
@@ -135,7 +146,7 @@ function toEdits(before: readonly string[], after: readonly string[], offset: nu
  */
 export function findEdits(before: string, after: string, unit: 'word' | 'character'): TextEdit[] {
   const pattern = unit === 'word' ? WORDS : CHARACTERS;
-  return toEdits(before.match(LINES) ?? [], after.match(LINES) ?? [], 0).flatMap((edit) => {
+  return findLineEdits(before, after).flatMap((edit) => {
     const gone = before.slice(edit.from, edit.to);
     if (gone === '' || edit.insert === '') return [edit];
     return toEdits(gone.match(pattern) ?? [], edit.insert.match(pattern) ?? [], edit.from);

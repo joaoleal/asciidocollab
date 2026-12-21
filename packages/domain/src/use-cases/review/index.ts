@@ -64,6 +64,15 @@ export type {
 
 // The review queue: what waits for a person's decision
 export { GetReviewQueueUseCase, REVIEW_QUEUE_PAGE_MAX } from './get-review-queue';
-export type { GetReviewQueueInput, ReviewQueueDependencies, ReviewQueueItem, ReviewQueuePage } from './get-review-queue';
+export type { GetReviewQueueInput, ReviewQueueDependencies, ReviewQueueActionItem, ReviewQueueItem, ReviewQueuePage, ReviewQueueSuggestionItem } from './get-review-queue';
 export { CountReviewQueueUseCase } from './count-review-queue';
 export type { CountReviewQueueInput, ReviewQueueCount } from './count-review-queue';
+
+// Suggested changes
+export * from './create-suggestion';
+export * from './accept-suggestions';
+export * from './undo-accept';
+export * from './reject-suggestions';
+export type { SkippedSuggestion, SkipReason, SuggestionAuditDependencies } from './suggestion-decisions';
+export { describeSuggestions } from './describe-suggestions';
+export type { DescribedSuggestion, DescribeSuggestionsDependencies } from './describe-suggestions';

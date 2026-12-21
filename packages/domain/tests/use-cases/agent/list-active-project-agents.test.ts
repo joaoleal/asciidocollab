@@ -36,9 +36,11 @@ import { InMemoryStreamRegistry } from '../../ports/events/in-memory-stream-regi
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
+import { InMemoryReviewCommentRepository } from '../../ports/review/in-memory-review-comment.repository';
 import { InMemoryCollaborativeDocumentService } from '../../ports/storage/in-memory-collaborative-document-service';
 import { InMemoryClock } from '../../ports/time/in-memory-clock';
 import { InMemoryUserRepository } from '../../ports/user/in-memory-user.repository';
+import { makeSuggestion } from '../review/suggestion-factory';
 import { DEFAULTS } from './agent-read-world';
 
 const NOW = new Date('2026-12-10T10:00:00Z');
@@ -73,6 +75,7 @@ async function activeWorld() {
   const fileNodes = new InMemoryFileNodeRepository();
   const streams = new InMemoryStreamRegistry();
   const collaboration = new InMemoryCollaborativeDocumentService(clock);
+  const reviews = new InMemoryReviewCommentRepository();
   await projects.save(new Project(PROJECT, ProjectName.create('Book'), null, [], ROOT));
   await projects.save(new Project(OTHER_PROJECT, ProjectName.create('Articles'), null, [], FileNodeId.create(randomUUID())));
   for (const [id, role, name] of [[OWNER, 'owner', 'Olga'], [EDITOR, 'editor', 'Eddie'], [VIEWER, 'viewer', 'Vera']] as const) {
@@ -111,9 +114,11 @@ async function activeWorld() {
     collaboration,
     streams,
     pendingActions,
+    reviews,
+    clock,
     fileNodes,
   };
-  return { clock, members, grants, clients, policies, pendingActions, streams, collaboration, dependencies };
+  return { clock, reviews, members, grants, clients, policies, pendingActions, streams, collaboration, dependencies };
 }
 
 type ActiveWorld = Awaited<ReturnType<typeof activeWorld>>;
@@ -291,6 +296,23 @@ describe('ListActiveProjectAgentsUseCase', () => {
     expect(result.value.items.map((row) => [row.grantId.value, row.files, row.lastActivityAt, row.activeUntil])).toEqual([
       [editors.id.value, [], null, null],
     ]);
+  });
+
+  it('says an agent with a recent undecided suggestion is proposing, and an older one is not', async () => {
+    const world = await activeWorld();
+    const editors = await connect(world, EDITOR);
+    const owners = await connect(world, OWNER);
+    await read(world, editors, INSTALL);
+    await read(world, owners, INSTALL);
+    await world.reviews.create(makeSuggestion({ projectId: PROJECT, documentId: null, grantId: editors.id, at: new Date(NOW.getTime() - 9 * 60_000) }));
+    await world.reviews.create(makeSuggestion({ projectId: PROJECT, documentId: null, grantId: owners.id, at: new Date(NOW.getTime() - 11 * 60_000) }));
+
+    const result = await new ListActiveProjectAgentsUseCase(world.dependencies).execute({ actorId: OWNER, projectId: PROJECT });
+
+    if (!result.success) throw result.error;
+    expect(new Map(result.value.items.map((row) => [row.grantId.value, row.activity]))).toEqual(
+      new Map([[editors.id.value, 'PROPOSING'], [owners.id.value, 'READING']]),
+    );
   });
 
   it('says an agent with an undecided action is waiting for approval', async () => {

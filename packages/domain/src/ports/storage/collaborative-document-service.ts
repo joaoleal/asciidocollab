@@ -225,6 +225,56 @@ export type ApplyAnchoredEditsResult =
       readonly documentChars: number;
     };
 
+/** A place in a document at a known version, and the text the caller read there. */
+export interface PlaceToFollow {
+  /** First character offset at the base version. */
+  readonly from: number;
+  /** Offset just past the last character; equal to `from` for a place between two characters. */
+  readonly to: number;
+  /** The text the caller read there. */
+  readonly expected: string;
+}
+
+/** Places to turn into anchors that follow them, so that a suggestion can be stored with them. */
+export interface AnchorPlacesRequest {
+  /** The document. */
+  readonly document: LiveDocumentKey;
+  /** The version the places were read at. */
+  readonly baseVersion: ContentVersionNumber;
+  /** The places. */
+  readonly places: readonly PlaceToFollow[];
+}
+
+/** What became of one place. */
+export type AnchoredPlace =
+  | {
+      /** The text is still there. */
+      readonly status: 'anchored';
+      /** The anchor that follows it from now on. */
+      readonly anchor: FollowingRange;
+    }
+  | {
+      /** The text was changed since it was read. */
+      readonly status: 'changed';
+      /** What is there now, or null when that cannot be told. */
+      readonly current: string | null;
+    };
+
+/** The answer to a request for anchors. */
+export type AnchorPlacesResult =
+  | {
+      /** The base version is known. */
+      readonly kind: 'evaluated';
+      /** One outcome per place, in request order. */
+      readonly places: readonly AnchoredPlace[];
+    }
+  | {
+      /** The base version is older than the journal; the caller re-reads the document. */
+      readonly kind: 'too_old';
+      /** The current version. */
+      readonly version: ContentVersionNumber;
+    };
+
 /** One accepted suggestion, or one undo of an accepted one. */
 export interface SuggestionApplication {
   /** The suggestion's id, or null for an undo (the suggestion is gone by then). */
@@ -367,6 +417,16 @@ export interface CollaborativeDocumentService {
    * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
    */
   applyAnchoredEdits(request: ApplyAnchoredEditsRequest): Promise<Result<ApplyAnchoredEditsResult, CollaborativeWriteError>>;
+
+  /**
+   * Makes anchors that follow places of a document through later edits, checking first that the text the
+   * caller read is still there. Changes nothing.
+   *
+   * @param request - The places and the version they were read at.
+   * @returns One outcome per place, "too old", or "unavailable".
+   * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
+   */
+  anchorPlaces(request: AnchorPlacesRequest): Promise<Result<AnchorPlacesResult, CollaborativeReadError>>;
 
   /**
    * Applies accepted suggestions (or undoes accepted ones) in one transaction attributed to the person.

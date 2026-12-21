@@ -102,6 +102,7 @@ export const AUDIT_AGENT_PROPOSED = 'agent.proposed';
 export const AUDIT_AGENT_SUGGESTION_ACCEPTED = 'agent.suggestion_accepted';
 export const AUDIT_AGENT_SUGGESTION_REJECTED = 'agent.suggestion_rejected';
 export const AUDIT_AGENT_SUGGESTION_WITHDRAWN = 'agent.suggestion_withdrawn';
+export const AUDIT_AGENT_SUGGESTION_OUTDATED = 'agent.suggestion_outdated';
 export const AUDIT_AGENT_ACCEPT_UNDONE = 'agent.accept_undone';
 export const AUDIT_AGENT_EDITED = 'agent.edited';
 export const AUDIT_AGENT_FILE_CREATED = 'agent.file_created';

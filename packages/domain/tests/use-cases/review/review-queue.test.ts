@@ -6,7 +6,17 @@ import {
   AgentGrantId,
   CountReviewQueueUseCase,
   Email,
+  ContentId,
+  Document,
+  DocumentId,
+  FileNode,
   FileNodeId,
+  FileNodeType,
+  FilePath,
+  MimeType,
+  Proposal,
+  ProposalId,
+  YjsStateId,
   GetReviewQueueUseCase,
   PendingAction,
   PendingActionId,
@@ -21,11 +31,16 @@ import {
   User,
   UserId,
 } from '../../../src';
-import type { ReviewQueueDependencies } from '../../../src';
+import type { ReviewQueueDependencies, ReviewQueueItem } from '../../../src';
 import type { JsonObject } from '../../../src/types/json';
 import { InMemoryAgentClientRepository } from '../../ports/agent/in-memory-agent-client.repository';
 import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryPendingActionRepository } from '../../ports/agent/in-memory-pending-action.repository';
+import { InMemoryDocumentRepository } from '../../ports/file-tree/in-memory-document.repository';
+import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
+import { InMemoryProposalRepository } from '../../ports/review/in-memory-proposal.repository';
+import { InMemoryReviewCommentRepository } from '../../ports/review/in-memory-review-comment.repository';
+import { makeSuggestion } from './suggestion-factory';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
 import { InMemoryUserRepository } from '../../ports/user/in-memory-user.repository';
@@ -39,6 +54,7 @@ const VIEWER = UserId.create('550e8400-e29b-41d4-a716-446655440003');
 const STRANGER = UserId.create('550e8400-e29b-41d4-a716-446655440004');
 const CLIENT = AgentClientId.create('550e8400-e29b-41d4-a716-446655440021');
 const FILE = FileNodeId.create('550e8400-e29b-41d4-a716-446655440031');
+const DOCUMENT = DocumentId.create('550e8400-e29b-41d4-a716-446655440041');
 const OTHER_FILE = FileNodeId.create('550e8400-e29b-41d4-a716-446655440032');
 
 /**
@@ -95,8 +111,23 @@ async function queueWorld() {
     new Timestamps(NOW, NOW),
   );
   await grants.save(grant);
-  const dependencies: ReviewQueueDependencies = { projects, members, pendingActions, grants, clients, users };
-  return { pendingActions, grant, dependencies };
+  const reviews = new InMemoryReviewCommentRepository();
+  const proposals = new InMemoryProposalRepository(reviews);
+  const fileNodes = new InMemoryFileNodeRepository();
+  const documents = new InMemoryDocumentRepository();
+  const root = FileNodeId.create(randomUUID());
+  await fileNodes.save(new FileNode(root, PROJECT, null, 'root', FileNodeType.create('folder'), FilePath.create('/')));
+  await fileNodes.save(new FileNode(FILE, PROJECT, root, 'install.adoc', FileNodeType.create('file'), FilePath.create('/install.adoc')));
+  await documents.save(new Document(DOCUMENT, FILE, ContentId.create(randomUUID()), YjsStateId.create(randomUUID()), MimeType.create('text/asciidoc')));
+  const dependencies: ReviewQueueDependencies = {
+    projects, members, pendingActions, grants, clients, users, reviews, proposals, fileNodes, documents,
+  };
+  return { pendingActions, grant, reviews, proposals, dependencies };
+}
+
+/** The id of an item, whichever kind it is. */
+function idOf(item: ReviewQueueItem): string {
+  return item.kind === 'suggestion' ? item.suggestion.id.value : item.action.id.value;
 }
 
 type QueueWorld = Awaited<ReturnType<typeof queueWorld>>;
@@ -155,7 +186,7 @@ describe('GetReviewQueueUseCase', () => {
     if (!result.success) throw result.error;
     expect(result.value.total).toBe(2);
     expect(result.value.next).toBeNull();
-    expect(result.value.items.map((item) => [item.kind, item.action.id.value, item.agentName, item.userName])).toEqual([
+    expect(result.value.items.map((item) => [item.kind, idOf(item), item.agentName, item.userName])).toEqual([
       ['pending-action', first.id.value, 'Writer', 'Eddie'],
       ['pending-action', second.id.value, 'Writer', 'Eddie'],
     ]);
@@ -175,11 +206,58 @@ describe('GetReviewQueueUseCase', () => {
     if (!page.success) throw page.error;
     const rest = await queue.execute({ ...input, fileNodeId: FILE, limit: 1, after: page.value.next });
 
-    expect(byFile.success && byFile.value.items.map((item) => item.action.id.value)).toEqual([first.id.value, second.id.value]);
+    expect(byFile.success && byFile.value.items.map((item) => idOf(item))).toEqual([first.id.value, second.id.value]);
     expect(byOtherAgent.success && byOtherAgent.value.total).toBe(0);
-    expect(page.value).toMatchObject({ total: 2, next: first.id.value });
-    expect(rest.success && rest.value.items.map((item) => item.action.id.value)).toEqual([second.id.value]);
+    expect(page.value).toMatchObject({ total: 2, next: expect.stringContaining(first.id.value) });
+    expect(rest.success && rest.value.items.map((item) => idOf(item))).toEqual([second.id.value]);
     expect(rest.success && rest.value.next).toBeNull();
+  });
+
+  it('lists open and outdated suggestions among the actions, with their file, proposal and names', async () => {
+    const world = await queueWorld();
+    const { reviews, proposals, grant } = world;
+    const proposal = Proposal.create({
+      id: ProposalId.create(randomUUID()), projectId: PROJECT, grantId: grant.id, authorUserId: EDITOR, title: 'Clearer', rationale: 'Because.',
+      answersThreadId: null, requestedById: VIEWER, createdAt: NOW,
+    });
+    const fromAgent = makeSuggestion({
+      projectId: PROJECT, documentId: DOCUMENT, at: NOW, authorId: EDITOR, grantId: grant.id, proposalId: proposal.id, requestedById: VIEWER,
+    });
+    await proposals.create(proposal, [fromAgent], 10);
+    const between = await pending(world, { minutes: 1 });
+    const own = makeSuggestion({ projectId: PROJECT, documentId: null, at: new Date(NOW.getTime() + 120_000), authorId: EDITOR });
+    await reviews.create(own);
+
+    const input = { actorId: VIEWER, projectId: PROJECT, grantId: null, fileNodeId: null, after: null, limit: 50 };
+    const queue = new GetReviewQueueUseCase(world.dependencies);
+    const result = await queue.execute(input);
+    if (!result.success) throw result.error;
+    expect(result.value.items.map((item) => idOf(item))).toEqual([fromAgent.id.value, between.id.value, own.id.value]);
+    expect(result.value.items[0]).toMatchObject({
+      kind: 'suggestion', agentName: 'Writer', userName: 'Eddie', requestedByName: 'Vera', proposal: { title: 'Clearer' },
+      file: { fileNodeId: FILE, path: 'install.adoc' },
+    });
+    expect(result.value.items[2]).toMatchObject({ kind: 'suggestion', agentName: null, userName: 'Eddie', file: null, proposal: null });
+
+    const ofAgent = await queue.execute({ ...input, grantId: grant.id });
+    expect(ofAgent.success && ofAgent.value.items.map((item) => idOf(item))).toEqual([fromAgent.id.value, between.id.value]);
+    const inFile = await queue.execute({ ...input, fileNodeId: FILE });
+    expect(inFile.success && inFile.value.items.map((item) => idOf(item))).toEqual([fromAgent.id.value, between.id.value]);
+    const inOtherFile = await queue.execute({ ...input, fileNodeId: OTHER_FILE });
+    expect(inOtherFile.success && inOtherFile.value.total).toBe(0);
+  });
+
+  it('continues after a page whose last item was decided meanwhile', async () => {
+    const world = await queueWorld();
+    const suggestions = [0, 1, 2].map((minute) => makeSuggestion({ projectId: PROJECT, documentId: DOCUMENT, at: new Date(NOW.getTime() + minute * 60_000) }));
+    for (const item of suggestions) await world.reviews.create(item);
+    const queue = new GetReviewQueueUseCase(world.dependencies);
+    const input = { actorId: VIEWER, projectId: PROJECT, grantId: null, fileNodeId: null, after: null, limit: 2 };
+    const first = await queue.execute(input);
+    if (!first.success) throw first.error;
+    await world.reviews.closeSuggestions(PROJECT, [{ id: suggestions[1].id, updatedAt: suggestions[1].updatedAt }], null);
+    const second = await queue.execute({ ...input, after: first.value.next });
+    expect(second.success && second.value.items.map((item) => idOf(item))).toEqual([suggestions[2].id.value]);
   });
 
   it('refuses a non-member and answers a missing project as not found', async () => {
@@ -196,7 +274,7 @@ describe('GetReviewQueueUseCase', () => {
 });
 
 describe('CountReviewQueueUseCase', () => {
-  it('counts what the queue lists, zero when nothing waits', async () => {
+  it('counts what can be decided, zero when nothing waits', async () => {
     const world = await queueWorld();
     const count = new CountReviewQueueUseCase(world.dependencies);
 
@@ -206,6 +284,9 @@ describe('CountReviewQueueUseCase', () => {
     await pending(world, { projectId: OTHER_PROJECT });
 
     expect(await count.execute({ actorId: VIEWER, projectId: PROJECT })).toEqual({ success: true, value: { suggestions: 0, pendingActions: 2, total: 2 } });
+    await world.reviews.create(makeSuggestion({ projectId: PROJECT, documentId: DOCUMENT }));
+    await world.reviews.create(makeSuggestion({ projectId: PROJECT, documentId: DOCUMENT, outcome: 'OUTDATED' }));
+    expect(await count.execute({ actorId: VIEWER, projectId: PROJECT })).toEqual({ success: true, value: { suggestions: 1, pendingActions: 2, total: 3 } });
   });
 
   it('refuses a non-member and answers a missing project as not found', async () => {

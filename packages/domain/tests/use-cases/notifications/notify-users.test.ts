@@ -51,8 +51,16 @@ describe('NotifyUsersUseCase', () => {
 describe('notificationText', () => {
   it.each<[NotificationContent, string]>([
     [
-      { kind: 'AGENT_PAUSED_QUOTA', agentName: 'Writer', editsPerDay: 2000 },
+      { kind: 'AGENT_PAUSED_QUOTA', agentName: 'Writer', quota: 'edits', limit: 2000 },
       "Writer was paused: it used today's 2000 changes. It resumes when the day ends (UTC).",
+    ],
+    [
+      { kind: 'AGENT_PAUSED_QUOTA', agentName: 'Writer', quota: 'open_suggestions', limit: 500 },
+      'Writer was paused: it reached 500 open suggestions in one project. It resumes when the day ends (UTC).',
+    ],
+    [
+      { kind: 'AGENT_PAUSED_QUOTA', agentName: 'Writer', quota: 'suggestions_per_proposal', limit: 200 },
+      'Writer was paused: it sent more than 200 suggestions in one proposal. It resumes when the day ends (UTC).',
     ],
     [{ kind: 'AGENT_REVOKED', agentName: 'Writer', cause: 'RIGHTS_CHANGED' }, 'Writer lost access: your rights changed.'],
     [{ kind: 'AGENT_REVOKED', agentName: 'Writer', cause: 'PASSWORD_CHANGED' }, 'Writer lost access: your password was changed.'],

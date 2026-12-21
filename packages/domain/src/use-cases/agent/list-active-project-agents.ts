@@ -13,7 +13,9 @@ import type { ActiveAgent } from '../../ports/live/agent-file-activity-store';
 import type { Logger } from '../../ports/observability/logger';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { ProjectRepository } from '../../ports/project/project.repository';
+import type { ReviewCommentRepository } from '../../ports/review/review-comment.repository';
 import type { CollaborativeDocumentService } from '../../ports/storage/collaborative-document-service';
+import type { Clock } from '../../ports/time/clock';
 import type { UserRepository } from '../../ports/user/user.repository';
 import type { Result } from '../../types/result';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
@@ -45,6 +47,10 @@ export interface ListActiveProjectAgentsDependencies {
   readonly streams: Pick<StreamRegistry, 'grantsStreaming'>;
   /** Undecided pending actions: their agents are waiting for approval. */
   readonly pendingActions: Pick<PendingActionRepository, 'listOpenForProject'>;
+  /** Undecided suggestions: an agent that made one a moment ago is proposing. */
+  readonly reviews: Pick<ReviewCommentRepository, 'listSuggestionKeys'>;
+  /** Tells how long ago a suggestion was made. */
+  readonly clock: Clock;
   /** File paths, and the check that a file belongs to the project. */
   readonly fileNodes: Pick<FileNodeRepository, 'findById'>;
   /** Sink for a collab failure that leaves the list incomplete. */
@@ -229,7 +235,9 @@ export class ListActiveProjectAgentsUseCase {
         userName: user?.displayName ?? '',
         own,
         state,
-        activity: waiting.some((action) => action.grantId.equals(grant.id)) ? 'WAITING_APPROVAL' : 'READING',
+        activity: waiting.some((action) => action.grantId.equals(grant.id))
+          ? 'WAITING_APPROVAL'
+          : await this.lastDid(input.projectId, grant.id),
         files: await this.filesOf(candidate, input.projectId),
         lastActivityAt,
         activeUntil: activeUntilOf(candidate),
@@ -237,6 +245,19 @@ export class ListActiveProjectAgentsUseCase {
       });
     }
     return { success: true, value: { items, complete } };
+  }
+
+  /**
+   * Tells whether an agent was proposing within the activity window, or only reading.
+   *
+   * @param projectId - Where the agent works.
+   * @param grantId - The agent.
+   * @returns What the agent is shown to be doing.
+   */
+  private async lastDid(projectId: ProjectId, grantId: AgentGrantId): Promise<AgentActivity> {
+    const since = this.dependencies.clock.now().getTime() - AGENT_ACTIVITY_WINDOW_MS;
+    const suggestions = await this.dependencies.reviews.listSuggestionKeys(projectId, { grantId });
+    return suggestions.some(({ createdAt }) => createdAt.getTime() >= since) ? 'PROPOSING' : 'READING';
   }
 
   /**

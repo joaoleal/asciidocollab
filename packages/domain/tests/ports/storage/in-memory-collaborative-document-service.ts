@@ -1,4 +1,7 @@
 import type {
+  AnchorPlacesRequest,
+  AnchorPlacesResult,
+  AnchoredPlace,
   AgentPresenceRequest,
   AgentPresenceResult,
   AnchoredEditOutcome,
@@ -123,6 +126,8 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
   private readonly failures: ScriptedFailure[] = [];
   /** Every presence touch, in order, for assertions. */
   readonly touches: { grantId: string; fileNodeId: string | null }[] = [];
+  /** Runs when anchors are asked for, as a person typing just then would; null for none. */
+  beforeAnchoring: (() => void) | null = null;
   /** What the touches recorded, read back by `activeAgents`. */
   private readonly activity = new InMemoryAgentFileActivityStore();
 
@@ -295,6 +300,25 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     if (scripted === 'apply_then_lose') return { success: false, error: new ApplyOutcomeUnknownError() };
     outcomes.sort((a, b) => a.index - b.index);
     return { success: true, value: { kind: 'evaluated', version, outcomes, removedChars, documentChars } };
+  }
+
+  /** @inheritdoc */
+  async anchorPlaces(request: AnchorPlacesRequest): Promise<Result<AnchorPlacesResult, CollaborativeReadError>> {
+    if (this.failures.length > 0) {
+      this.failures.shift();
+      return { success: false, error: new CollaborativeDocumentUnavailableError() };
+    }
+    this.beforeAnchoring?.();
+    const live = this.require(request.document);
+    if (request.baseVersion < live.journalFrom) return { success: true, value: { kind: 'too_old', version: live.version } };
+    const text = live.content ?? '';
+    const revisions = live.revisions.filter((revision) => revision.version > request.baseVersion).map((revision) => revision.edits);
+    const places = request.places.map((place): AnchoredPlace => {
+      const check = expectedTextAtAnchor({ range: place, revisions, live: text, expected: place.expected });
+      if (check.kind !== 'holds') return { status: 'changed', current: check.kind === 'mismatch' ? check.actual : null };
+      return { status: 'anchored', anchor: fakeFollowingRange(check.range.from, check.range.to) };
+    });
+    return { success: true, value: { kind: 'evaluated', places } };
   }
 
   /** @inheritdoc */

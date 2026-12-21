@@ -1,0 +1,213 @@
+import { AnchorsChangedError, CreateProposalUseCase, FileNodeId, ReviewCommentId, ReviewAnchor, ReviewComment, Role } from '../../../src';
+import type { CreateProposalInput, ProposedChange } from '../../../src';
+import { AUDIT_AGENT_PROPOSED } from '../../../src/audit-actions';
+import { GRANT, OTHER_PROJECT, PROJECT, USER, uuid } from './agent-read-world';
+import { reviewWorld, type ReviewWorld } from './agent-review-world';
+
+const REQUEST = { principal: { grantId: GRANT } };
+const CHAPTER = '= Book\n\n== One\n\nThe old text.\n\nMore of it.\n\nThe last line.';
+
+async function chapterWorld(setup: Parameters<typeof reviewWorld>[0] = {}): Promise<ReviewWorld & { file: FileNodeId; notes: FileNodeId }> {
+  const world = await reviewWorld(setup);
+  const file = await world.textFile(PROJECT, 'chapters/one.adoc', CHAPTER, 500);
+  const notes = await world.textFile(PROJECT, 'notes.adoc', 'Some notes.\n', 510);
+  return { ...world, file, notes };
+}
+
+function change(fileNodeId: FileNodeId, overrides: Partial<ProposedChange> = {}): ProposedChange {
+  return {
+    fileNodeId,
+    anchor: { kind: 'lines', from: 5, to: 5 },
+    expected: 'The old text.',
+    operation: 'REPLACE',
+    text: 'The new text.',
+    rationale: null,
+    ...overrides,
+  };
+}
+
+function proposal(changes: ProposedChange[], overrides: Partial<CreateProposalInput> = {}): CreateProposalInput {
+  return { projectId: PROJECT, title: 'Clearer wording', rationale: 'It read badly.', answersThreadId: null, changes, ...overrides };
+}
+
+async function storedSuggestions(world: ReviewWorld) {
+  const keys = await world.reviews.listSuggestionKeys(PROJECT, {});
+  return world.reviews.findSuggestions(PROJECT, keys.map(({ id }) => id));
+}
+
+describe('CreateProposalUseCase', () => {
+  it('stores the proposal with its suggestions, anchored where they belong and attributed to the agent’s user', async () => {
+    const world = await chapterWorld();
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file), change(world.notes, {
+      anchor: { kind: 'lines', from: 1, to: 1 }, expected: 'Some notes.', operation: 'DELETE', text: null, rationale: 'Not needed.',
+    })]));
+
+    if (!result.success) throw result.error;
+    const [first, second] = result.value.suggestions;
+    expect(first).toMatchObject({ kind: 'suggestion', outcome: 'OPEN', body: '', authorId: USER });
+    expect(first.suggestion).toMatchObject({ operation: 'REPLACE', text: 'The new text.', grantId: GRANT, proposalId: result.value.proposal.id });
+    expect(first.anchor?.quote).toMatchObject({ exact: 'The old text.' });
+    expect(first.anchor).toMatchObject({ lineHint: 5, sectionId: '_one' });
+    expect(second.suggestion).toMatchObject({ operation: 'DELETE', text: null });
+    expect(second.body).toBe('Not needed.');
+    expect(await storedSuggestions(world)).toHaveLength(2);
+    expect(await world.proposals.findByIds(PROJECT, [result.value.proposal.id])).toHaveLength(1);
+  });
+
+  it('makes one suggestion of each separate region a replacement touches', async () => {
+    const world = await chapterWorld();
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file, {
+      anchor: { kind: 'lines', from: 5, to: 9 },
+      expected: 'The old text.\n\nMore of it.\n\nThe last line.',
+      text: 'The new text.\n\nMore of it.\n\nThe very last line.',
+    })]));
+
+    if (!result.success) throw result.error;
+    expect(result.value.suggestions.map((item) => [item.anchor?.quote?.exact, item.suggestion?.text])).toEqual([
+      ['The old text.', 'The new text.'],
+      ['The last line.', 'The very last line.'],
+    ]);
+  });
+
+  it('puts an insertion behind the passage it names', async () => {
+    const world = await chapterWorld();
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file, { operation: 'INSERT', text: ' And more.' })]));
+    if (!result.success) throw result.error;
+    expect(result.value.suggestions[0].suggestion).toMatchObject({ operation: 'INSERT', text: ' And more.' });
+    expect(result.value.suggestions[0].anchor?.quote).toMatchObject({ exact: '', prefix: expect.stringMatching(/The old text\.$/) });
+  });
+
+  it('stores nothing and names every change whose text is another by now', async () => {
+    const world = await chapterWorld();
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([
+      change(world.file),
+      change(world.file, { anchor: { kind: 'lines', from: 7, to: 7 }, expected: 'Something else.' }),
+      change(world.notes, { anchor: { kind: 'lines', from: 40, to: 41 }, expected: 'Gone.' }),
+    ]));
+    expect(result.success).toBe(false);
+    const error = result.success ? null : result.error;
+    if (!(error instanceof AnchorsChangedError)) throw new Error('expected the changed anchors');
+    expect(error.changes).toEqual([{ index: 1, current: 'More of it.' }, { index: 2, current: null }]);
+    expect(await storedSuggestions(world)).toEqual([]);
+    expect(world.events.published).toEqual([]);
+  });
+
+  it('audits, tells the agent’s user and the project, and shows the agent at work', async () => {
+    const world = await chapterWorld();
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file)]));
+    if (!result.success) throw result.error;
+    const { proposal: stored, suggestions } = result.value;
+    expect(await world.audit.findAll()).toMatchObject([
+      {
+        action: AUDIT_AGENT_PROPOSED,
+        resourceId: stored.id.value,
+        metadata: { via: 'agent', grantId: GRANT.value, agentName: 'Writer', suggestionIds: [suggestions[0].id.value] },
+      },
+    ]);
+    expect(world.notifications.all()).toMatchObject([
+      { kind: 'PROPOSAL_WAITING', userId: USER, subjectId: stored.id.value, text: 'Writer proposed 1 suggestion in Book.' },
+    ]);
+    const types = world.events.published.map(({ event }) => event.type);
+    expect(types).toEqual(['review-items-changed', 'proposal-changed', 'agents-changed']);
+    expect(world.events.published[1].event).toEqual({
+      type: 'proposal-changed', proposalId: stored.id.value, grantId: GRANT.value, suggestionIds: [suggestions[0].id.value], reason: null,
+    });
+    expect(world.collaboration.touches).toEqual([{ grantId: GRANT.value, fileNodeId: world.file.value }]);
+  });
+
+  it.each([
+    ['a file that does not exist', () => FileNodeId.create(uuid(900))],
+    ['a binary file', (world: ReviewWorld) => world.binaryFile(PROJECT, 'cover.png', Buffer.from('x'), 520)],
+    ['a file of another project', (world: ReviewWorld) => world.textFile(OTHER_PROJECT, 'other.adoc', 'The old text.', 530)],
+  ])('answers not found for %s', async (_case, target) => {
+    const world = await chapterWorld();
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file), change(await target(world))]));
+    expect(result).toMatchObject({ success: false, error: { refusal: { reason: 'not_in_grant' } } });
+    expect(await storedSuggestions(world)).toEqual([]);
+  });
+
+  it('refuses a file outside the paths the grant covers, whatever the other files are', async () => {
+    const world = await chapterWorld({ grant: { pathPatterns: ['chapters/**'] } });
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file), change(world.notes)]));
+    expect(result.success).toBe(false);
+    expect(await storedSuggestions(world)).toEqual([]);
+  });
+
+  it('answers a comment only when its file is one the agent may see', async () => {
+    const world = await chapterWorld({ grant: { pathPatterns: ['chapters/**'] } });
+    const threadIn = async (documentSeq: number, id: number) => {
+      const document = await world.documents.findByFileNodeId(FileNodeId.create(uuid(documentSeq)));
+      if (document === null) throw new Error('no document');
+      const thread = new ReviewComment(ReviewCommentId.create(uuid(id)), PROJECT, document.id, null, 'comment', 'Please fix.', USER, null, null, null, null, null,
+        new ReviewAnchor(null, { prefix: '', exact: 'old', suffix: '' }, 5, null));
+      await world.reviews.create(thread);
+      return thread.id;
+    };
+    const seen = await threadIn(500, 601);
+    const hidden = await threadIn(510, 602);
+    const useCase = new CreateProposalUseCase(world.review);
+
+    const answered = await useCase.execute(REQUEST, proposal([change(world.file)], { answersThreadId: seen }));
+    if (!answered.success) throw answered.error;
+    expect(answered.value.suggestions[0].suggestion?.answersThreadId?.value).toBe(seen.value);
+    expect(await useCase.execute(REQUEST, proposal([change(world.file)], { answersThreadId: hidden }))).toMatchObject({ success: false });
+    const missing = await useCase.execute(REQUEST, proposal([change(world.file)], { answersThreadId: ReviewCommentId.create(uuid(603)) }));
+    expect(missing).toMatchObject({ success: false, error: { refusal: { reason: 'not_in_grant' } } });
+  });
+
+  it.each<[string, Partial<ProposedChange>, Partial<CreateProposalInput>]>([
+    ['a replacement without text', { text: null }, {}],
+    ['a deletion with text', { operation: 'DELETE' }, {}],
+    ['a change that changes nothing', { text: 'The old text.' }, {}],
+    ['a text over 256 KiB', { text: 'é'.repeat(131_073) }, {}],
+    ['an empty title', {}, { title: '  ' }],
+    ['no changes', {}, { changes: [] }],
+  ])('refuses %s', async (_case, overrides, input) => {
+    const world = await chapterWorld();
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file, overrides)], input));
+    expect(result).toMatchObject({ success: false, error: { name: 'ValidationError' } });
+    expect(await storedSuggestions(world)).toEqual([]);
+  });
+
+  it('pauses the grant when a proposal has more suggestions than it may, counted after splitting', async () => {
+    const world = await chapterWorld({ grant: { quotas: { editsPerDay: 10, openSuggestionsPerProject: 10, suggestionsPerProposal: 1 } } });
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file, {
+      anchor: { kind: 'lines', from: 5, to: 9 },
+      expected: 'The old text.\n\nMore of it.\n\nThe last line.',
+      text: 'The new text.\n\nMore of it.\n\nThe very last line.',
+    })]));
+    expect(result).toMatchObject({ success: false, error: { refusal: { reason: 'quota' } } });
+    expect(await world.grants.findById(GRANT)).toMatchObject({ state: 'PAUSED', pauseReason: 'QUOTA' });
+    expect(world.notifications.all()).toMatchObject([{ kind: 'AGENT_PAUSED_QUOTA' }]);
+    expect(await storedSuggestions(world)).toEqual([]);
+  });
+
+  it('pauses the grant when it would have too many open suggestions in the project', async () => {
+    const world = await chapterWorld({ grant: { quotas: { editsPerDay: 10, openSuggestionsPerProject: 1, suggestionsPerProposal: 10 } } });
+    const useCase = new CreateProposalUseCase(world.review);
+    expect(await useCase.execute(REQUEST, proposal([change(world.file)]))).toMatchObject({ success: true });
+    const second = await useCase.execute(REQUEST, proposal([change(world.file)]));
+    expect(second).toMatchObject({ success: false, error: { refusal: { reason: 'quota' } } });
+    expect(await storedSuggestions(world)).toHaveLength(1);
+    expect(await world.grants.findById(GRANT)).toMatchObject({ state: 'PAUSED' });
+  });
+
+  it('stores nothing when the agent loses its access while its text is checked', async () => {
+    const world = await chapterWorld();
+    world.collaboration.beforeAnchoring = () => {
+      void world.members.updateRole(PROJECT, USER, Role.create('viewer'));
+    };
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file)]));
+    expect(result.success).toBe(false);
+    expect(await storedSuggestions(world)).toEqual([]);
+  });
+
+  it('lets an agent propose where only suggestions are allowed, never where agents are off', async () => {
+    const policy = { allowDirectEdits: false, allowNewFiles: false, allowGitCommits: false, allowPushRequests: false, deleteMove: 'NEVER' } as const;
+    const suggestOnly = await chapterWorld({ policy: { ...policy, mode: 'SUGGEST_ONLY' } });
+    expect(await new CreateProposalUseCase(suggestOnly.review).execute(REQUEST, proposal([change(suggestOnly.file)]))).toMatchObject({ success: true });
+    const disabled = await chapterWorld({ policy: { ...policy, mode: 'DISABLED' } });
+    expect(await new CreateProposalUseCase(disabled.review).execute(REQUEST, proposal([change(disabled.file)]))).toMatchObject({ success: false });
+  });
+});
+
