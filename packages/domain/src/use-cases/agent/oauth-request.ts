@@ -9,7 +9,7 @@ import { secretMatches } from '../../services/agent-credentials';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { Result } from '../../types/result';
 import { AgentRefusal } from '../../value-objects/agent/agent-refusal';
-import { PathPattern } from '../../value-objects/agent/path-pattern';
+import { grantPathPatterns } from '../../entities/agent/agent-grant';
 import { ProjectId } from '../../value-objects/ids/project-id';
 
 /** The `type` of the one RFC 9396 authorization detail the server understands. */
@@ -178,7 +178,7 @@ export function parseAuthorizationDetails(raw: string | undefined): Result<Reque
   }
   try {
     const projectIds = projects.map((id) => ProjectId.create(id));
-    const pathPatterns = paths.map((path) => PathPattern.create(path).value);
+    const pathPatterns = grantPathPatterns(paths).map((pattern) => pattern.value);
     return { success: true, value: { projectIds, pathPatterns, expiresInSeconds: expiresIn ?? null } };
   } catch (error) {
     if (error instanceof ValidationError) return invalid;

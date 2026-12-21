@@ -1,4 +1,4 @@
-import { PathPattern, pathAllowedByPatterns } from '../../../src/value-objects/agent/path-pattern';
+import { PATH_PATTERN_MAX_SEGMENTS, PathPattern, pathAllowedByPatterns, segmentsMatch } from '../../../src/value-objects/agent/path-pattern';
 import { ValidationError } from '../../../src/errors/common/validation-error';
 
 describe('PathPattern', () => {
@@ -23,6 +23,21 @@ describe('PathPattern', () => {
     ['an overlong pattern', 'a/'.repeat(300) + 'b'],
   ])('refuses %s', (_label, value) => {
     expect(() => PathPattern.create(value)).toThrow(ValidationError);
+  });
+
+  it('writes consecutive ** segments as one, which reach the same paths', () => {
+    const pattern = PathPattern.create('docs/**/**/**/a.adoc');
+    expect(pattern.value).toBe('docs/**/a.adoc');
+    expect(pattern.equals(PathPattern.create('docs/**/a.adoc'))).toBe(true);
+    expect(pattern.matches('docs/a.adoc')).toBe(true);
+    expect(pattern.matches('docs/x/y/a.adoc')).toBe(true);
+  });
+
+  it('accepts as many segments as the cap and refuses one more, counted after collapsing **', () => {
+    const atCap = Array.from({ length: PATH_PATTERN_MAX_SEGMENTS }, () => 'a').join('/');
+    expect(PathPattern.create(atCap).matches(atCap)).toBe(true);
+    expect(() => PathPattern.create(`${atCap}/a`)).toThrow(ValidationError);
+    expect(PathPattern.create(Array.from({ length: 100 }, () => '**').join('/')).value).toBe('**');
   });
 
   it('matches a single segment with * and one character with ?', () => {
@@ -78,5 +93,71 @@ describe('pathAllowedByPatterns', () => {
     expect(pathAllowedByPatterns(patterns, '/docs/a.adoc')).toBe(true);
     expect(pathAllowedByPatterns(patterns, 'README.adoc')).toBe(true);
     expect(pathAllowedByPatterns(patterns, 'secret/a.adoc')).toBe(false);
+  });
+});
+
+/**
+ * Lists every sequence over an alphabet up to a length, the empty one included.
+ *
+ * @param alphabet - The segments to combine.
+ * @param maxLength - The longest sequence.
+ * @returns The sequences, shortest first.
+ */
+function sequences(alphabet: readonly string[], maxLength: number): string[][] {
+  const all: string[][] = [[]];
+  let last: string[][] = [[]];
+  for (let length = 1; length <= maxLength; length += 1) {
+    last = last.flatMap((head) => alphabet.map((next) => [...head, next]));
+    all.push(...last);
+  }
+  return all;
+}
+
+/**
+ * Matches by the definition of `**`, trying everything: it takes nothing, or one segment and stays.
+ *
+ * @param pattern - The pattern's segments.
+ * @param path - The path's segments.
+ * @returns True when the whole path matches.
+ */
+function byDefinition(pattern: readonly string[], path: readonly string[]): boolean {
+  const [head, ...rest] = pattern;
+  if (head === undefined) return path.length === 0;
+  if (head === '**') return byDefinition(rest, path) || (path.length > 0 && byDefinition(pattern, path.slice(1)));
+  return path.length > 0 && head === path[0] && byDefinition(rest, path.slice(1));
+}
+
+/**
+ * Compares two segments as plain text.
+ *
+ * @param pattern - The pattern's segment.
+ * @param text - The path's segment.
+ * @returns True when they are the same.
+ */
+function equal(pattern: string, text: string): boolean {
+  return pattern === text;
+}
+
+describe('segmentsMatch', () => {
+  it('agrees with the definition of ** on every short pattern and path', () => {
+    for (const pattern of sequences(['**', 'a', 'b'], 5)) {
+      for (const path of sequences(['a', 'b'], 5)) {
+        expect([pattern, path, segmentsMatch(pattern, path, equal)]).toEqual([pattern, path, byDefinition(pattern, path)]);
+      }
+    }
+  });
+
+  it('compares at most one pattern segment per path segment and ** for the pattern that backtracks most', () => {
+    // Every ** may stop anywhere in a path of `a`, and the last segment only then turns out not to match.
+    const pattern = [...Array.from({ length: PATH_PATTERN_MAX_SEGMENTS / 2 - 1 }, () => ['**', 'a']).flat(), '**', 'b'];
+    const path = Array.from({ length: 200 }, () => 'a');
+    let comparisons = 0;
+    const counting = (segment: string, text: string): boolean => {
+      comparisons += 1;
+      return segment === text;
+    };
+    expect(pattern).toHaveLength(PATH_PATTERN_MAX_SEGMENTS);
+    expect(segmentsMatch(pattern, path, counting)).toBe(false);
+    expect(comparisons).toBeLessThanOrEqual(PATH_PATTERN_MAX_SEGMENTS * path.length);
   });
 });

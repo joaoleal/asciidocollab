@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentScope, AgentTokenAudience } from '@asciidocollab/primitives';
 import { AUDIT_AGENT_GRANT_CREATED } from '../../audit-actions';
 import type { AgentClient } from '../../entities/agent/agent-client';
-import { AgentGrant } from '../../entities/agent/agent-grant';
+import { AgentGrant, grantPathPatterns } from '../../entities/agent/agent-grant';
 import type { AgentOAuthError } from '../../errors/agent/agent-oauth-error';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -21,7 +21,6 @@ import type { InstanceAgentSettings } from '../../services/instance-agent-settin
 import type { Result } from '../../types/result';
 import type { RequestContext } from '../../types/request-context';
 import { AgentRefusal } from '../../value-objects/agent/agent-refusal';
-import { PathPattern } from '../../value-objects/agent/path-pattern';
 import { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
@@ -382,7 +381,7 @@ export class DecideConsentUseCase {
     let pathPatterns: string[];
     try {
       projectIds = [...new Set(decision.projectIds)].map((id) => ProjectId.create(id));
-      pathPatterns = [...new Set(decision.pathPatterns.map((path) => PathPattern.create(path).value))];
+      pathPatterns = grantPathPatterns(decision.pathPatterns).map((pattern) => pattern.value);
     } catch (error) {
       if (error instanceof ValidationError) return widened;
       throw error;

@@ -5,6 +5,8 @@ import { hasUnsafeCharacters } from './plain-text';
 /** Longest pattern accepted, in characters. */
 export const PATH_PATTERN_MAX_LENGTH = 512;
 
+/** Most segments one pattern may have, a run of `**` counting once; it bounds what one match costs. */
+export const PATH_PATTERN_MAX_SEGMENTS = 32;
 
 /**
  * Matches one path segment against one pattern segment, where `*` stands for any run of characters and
@@ -42,31 +44,41 @@ function segmentMatches(pattern: string, text: string): boolean {
 
 /**
  * Matches path segments against pattern segments, where a `**` segment stands for zero or more whole
- * segments. Memoised over (pattern index, path index), so the cost is bounded by their product.
+ * segments. Only the last `**` met is ever tried again, which is enough: an earlier one could only move
+ * the rest of the match further right. So a match compares at most (pattern segments x path segments).
  *
  * @param patternSegments - The pattern, split on `/`.
  * @param pathSegments - The path, split on `/`.
+ * @param matchesOne - Compares one pattern segment, never `**`, with one path segment.
  * @returns True when the whole path matches the whole pattern.
  */
-function segmentsMatch(patternSegments: readonly string[], pathSegments: readonly string[]): boolean {
-  const memo = new Map<number, boolean>();
-  const width = pathSegments.length + 1;
-  const visit = (p: number, s: number): boolean => {
-    const key = p * width + s;
-    const known = memo.get(key);
-    if (known !== undefined) return known;
-    let result: boolean;
-    if (p === patternSegments.length) {
-      result = s === pathSegments.length;
-    } else if (patternSegments[p] === '**') {
-      result = visit(p + 1, s) || (s < pathSegments.length && visit(p, s + 1));
+export function segmentsMatch(
+  patternSegments: readonly string[],
+  pathSegments: readonly string[],
+  matchesOne: (pattern: string, text: string) => boolean = segmentMatches,
+): boolean {
+  let p = 0;
+  let s = 0;
+  let anyDepthAt = -1;
+  let resumeAt = 0;
+  while (s < pathSegments.length) {
+    if (patternSegments[p] === '**') {
+      anyDepthAt = p;
+      resumeAt = s;
+      p += 1;
+    } else if (p < patternSegments.length && matchesOne(patternSegments[p], pathSegments[s])) {
+      p += 1;
+      s += 1;
+    } else if (anyDepthAt === -1) {
+      return false;
     } else {
-      result = s < pathSegments.length && segmentMatches(patternSegments[p], pathSegments[s]) && visit(p + 1, s + 1);
+      p = anyDepthAt + 1;
+      resumeAt += 1;
+      s = resumeAt;
     }
-    memo.set(key, result);
-    return result;
-  };
-  return visit(0, 0);
+  }
+  while (patternSegments[p] === '**') p += 1;
+  return p === patternSegments.length;
 }
 
 /**
@@ -92,7 +104,7 @@ export class PathPattern {
   private readonly segments: readonly string[];
 
   private constructor(
-    /** The pattern as the user wrote it. */
+    /** The pattern, with every run of `**` segments written once. */
     public readonly value: string,
   ) {
     this.segments = value.split('/');
@@ -103,8 +115,8 @@ export class PathPattern {
    *
    * @param value - The candidate pattern, such as `docs/**` or `chapters/*.adoc`.
    * @returns The validated pattern, ready to match paths.
-   * @throws {ValidationError} If it is empty, absolute, too long, holds an empty, `.` or `..` segment, a
-   *   backslash, a control character or a text-direction override.
+   * @throws {ValidationError} If it is empty, absolute, too long, has too many segments, or holds an empty,
+   *   `.` or `..` segment, a backslash, a control character or a text-direction override.
    */
   static create(value: string): PathPattern {
     if (value.length === 0 || value.length > PATH_PATTERN_MAX_LENGTH) {
@@ -116,10 +128,15 @@ export class PathPattern {
     if (value.includes('\\') || hasUnsafeCharacters(value)) {
       throw new ValidationError('Invalid path pattern: backslashes and control characters are not allowed');
     }
-    if (value.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    const written = value.split('/');
+    if (written.some((segment) => segment === '' || segment === '.' || segment === '..')) {
       throw new ValidationError(`Invalid path pattern: empty, . and .. segments are not allowed. Got: ${value}`);
     }
-    return new PathPattern(value);
+    const segments = written.filter((segment, index) => segment !== '**' || written[index - 1] !== '**');
+    if (segments.length > PATH_PATTERN_MAX_SEGMENTS) {
+      throw new ValidationError(`Invalid path pattern: at most ${PATH_PATTERN_MAX_SEGMENTS} segments are allowed`);
+    }
+    return new PathPattern(segments.join('/'));
   }
 
   /**

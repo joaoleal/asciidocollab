@@ -47,7 +47,7 @@ One user's delegation to one client.
 | userId | UUID | cascade delete with the user |
 | agentClientId | UUID | `AgentClient.id` (not the public `clientId` string) |
 | scopes | enum[] | `projects:read files:read review:read review:write files:write files:create files:delete git:read git:commit` |
-| pathPatterns | string[] | optional globs, project-relative, validated (no `..`, no absolute) |
+| pathPatterns | string[] | optional globs, project-relative, validated (no `..`, no absolute); at most 50 per grant, each at most 512 characters and 32 segments, so what one path check costs stays bounded; a run of `**` segments is stored as one |
 | allowRequestsFromEditors | bool | default `false` (FR-094) |
 | expiresAt | DateTime | ≤ `createdAt` + instance maximum (default 90 d) (FR-002a) |
 | lastUsedAt | DateTime | bumped at most once a minute |

@@ -1,4 +1,4 @@
-import { AgentOAuthError, AgentRefusedError, AUDIT_AGENT_GRANT_CREATED, AUDIT_AGENT_TOKEN_ISSUED, hashCredential } from '../../../src';
+import { AGENT_GRANT_MAX_PATH_PATTERNS, AgentOAuthError, AgentRefusedError, AUDIT_AGENT_GRANT_CREATED, AUDIT_AGENT_TOKEN_ISSUED, hashCredential } from '../../../src';
 import type { ConsentDecision } from '../../../src';
 import {
   ADDRESSES,
@@ -102,6 +102,19 @@ const exchange = (world: OAuthWorld, code: string, overrides: Record<string, unk
     ...overrides,
   });
 
+/**
+ * Writes the authorization detail that asks for the project's paths.
+ *
+ * @param paths - The path patterns asked for.
+ * @returns The `authorization_details` parameter.
+ */
+function asking(paths: string[]): string {
+  return JSON.stringify([{ type: 'asciidocollab_project', projects: [PROJECT.value], paths }]);
+}
+
+/** One more path pattern than a grant may hold. */
+const TOO_MANY_PATTERNS = Array.from({ length: AGENT_GRANT_MAX_PATH_PATTERNS + 1 }, (_, index) => `docs/${index}/**`);
+
 describe('starting an authorization', () => {
   it('validates a well-formed request and opens a consent request for the signed-in user only', async () => {
     const world = await oauthWorld();
@@ -151,6 +164,14 @@ describe('starting an authorization', () => {
       USER,
     );
     expect(failure(started)).toBe('invalid_request');
+  });
+
+  it('refuses a request for more path patterns than a grant may hold, and reads a run of ** as one', async () => {
+    const world = await oauthWorld();
+    const refused = await world.startAuthorization.execute(authorizeQuery({ authorizationDetails: asking(TOO_MANY_PATTERNS) }), USER);
+    expect(failure(refused)).toBe('invalid_authorization_details');
+    const started = await world.startAuthorization.execute(authorizeQuery({ authorizationDetails: asking(['docs/**/**/**']) }), USER);
+    expect(started.success && started.value.request).toMatchObject({ pathPatterns: ['docs/**'] });
   });
 
   it('accepts the MCP server as the resource and the requested projects, paths and lifetime', async () => {
@@ -217,6 +238,8 @@ describe('deciding consent', () => {
     ['an expiry in the past', { expiresAt: new Date(NOW.getTime() - 1) }],
     ['no project', { projectIds: [] }],
     ['a path that is not a pattern', { pathPatterns: ['../etc'] }],
+    ['a path deeper than a pattern may be', { pathPatterns: ['a/'.repeat(40) + 'b'] }],
+    ['more path patterns than a grant may hold', { pathPatterns: TOO_MANY_PATTERNS }],
   ])('refuses a decision with %s', async (_label, overrides) => {
     const world = await oauthWorld();
     expect(failure(await world.decideConsent.execute(approval(await open(world), overrides)))).toBe('invalid_request');

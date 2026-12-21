@@ -31,7 +31,9 @@ export { ReviewReaction } from './review-reaction';
 export { AgentClient, AGENT_CLIENT_NAME_MAX_LENGTH, type AgentClientData } from './agent/agent-client';
 export {
   AgentGrant,
+  AGENT_GRANT_MAX_PATH_PATTERNS,
   AGENT_GRANT_USE_RECORD_INTERVAL_MS,
+  grantPathPatterns,
   type AgentGrantIssue,
   type AgentGrantNarrowing,
   type AgentGrantProject,

@@ -24,6 +24,9 @@ import { PathPattern } from '../../value-objects/agent/path-pattern';
 /** Shortest gap between two recorded uses, so a busy agent does not write its grant on every request. */
 export const AGENT_GRANT_USE_RECORD_INTERVAL_MS = 60_000;
 
+/** Most path patterns one grant may hold; every listed file and search result is matched against them. */
+export const AGENT_GRANT_MAX_PATH_PATTERNS = 50;
+
 /** The per-grant limits the user accepted at consent. */
 export interface AgentGrantQuotas {
   /** Applied writes a day (edits, creations, uploads, deletes, moves, commits), counted per UTC day. */
@@ -139,15 +142,20 @@ function toScopes(values: readonly string[]): AgentScope[] {
 }
 
 /**
- * Validates path patterns and drops duplicates.
+ * Validates the path patterns of a grant, or of a request for one, and drops duplicates.
  *
  * @param values - Patterns as stored or requested.
  * @returns The patterns in first-seen order.
+ * @throws {ValidationError} If one is malformed or there are more than the cap.
  */
-function toPatterns(values: readonly string[]): PathPattern[] {
+export function grantPathPatterns(values: readonly string[]): PathPattern[] {
   const patterns: PathPattern[] = [];
   for (const value of values) {
-    if (!patterns.some((pattern) => pattern.value === value)) patterns.push(PathPattern.create(value));
+    const candidate = PathPattern.create(value);
+    if (!patterns.some((pattern) => pattern.equals(candidate))) patterns.push(candidate);
+    if (patterns.length > AGENT_GRANT_MAX_PATH_PATTERNS) {
+      throw new ValidationError(`An agent grant holds at most ${AGENT_GRANT_MAX_PATH_PATTERNS} path patterns`);
+    }
   }
   return patterns;
 }
@@ -187,6 +195,7 @@ function assertQuota(name: string, value: number): void {
  * are immutable; every change returns a new instance.
  *
  * @invariant `scopes` is non-empty and holds no duplicate.
+ * @invariant `pathPatterns` holds no duplicate and at most `AGENT_GRANT_MAX_PATH_PATTERNS`.
  * @invariant `expiresAt` is after the grant's creation.
  * @invariant A grant that is not `REVOKED` has at least one live project.
  * @invariant No project appears twice; a removed project row carries its removal reason.
@@ -266,7 +275,7 @@ export class AgentGrant {
         userId: data.userId,
         agentClientId: data.agentClientId,
         scopes: toScopes(data.scopes),
-        pathPatterns: toPatterns(data.pathPatterns),
+        pathPatterns: grantPathPatterns(data.pathPatterns),
         allowRequestsFromEditors: data.allowRequestsFromEditors,
         expiresAt: data.expiresAt,
         lastUsedAt: data.lastUsedAt,
@@ -459,7 +468,7 @@ export class AgentGrant {
     if (scopes.some((scope) => !this.scopes.includes(scope))) {
       throw new ValidationError('Narrowing cannot add a scope; that needs a new consent');
     }
-    const patterns = change.pathPatterns === undefined ? this.pathPatterns : toPatterns(change.pathPatterns);
+    const patterns = change.pathPatterns === undefined ? this.pathPatterns : grantPathPatterns(change.pathPatterns);
     if (this.pathPatterns.length > 0) {
       if (patterns.length === 0) throw new ValidationError('Narrowing cannot lift a path restriction');
       if (patterns.some((pattern) => !this.pathPatterns.some((kept) => kept.equals(pattern)))) {

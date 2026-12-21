@@ -1,4 +1,5 @@
 import {
+  AGENT_GRANT_MAX_PATH_PATTERNS,
   AgentClientId,
   AgentGrant,
   AgentGrantId,
@@ -62,6 +63,17 @@ describe('AgentGrant', () => {
 
     it('refuses an unsafe path pattern', () => {
       expect(() => build({ pathPatterns: ['../secret/**'] })).toThrow(ValidationError);
+    });
+
+    it('refuses more path patterns than the cap, counting equal ones once', () => {
+      const patterns = Array.from({ length: AGENT_GRANT_MAX_PATH_PATTERNS }, (_, index) => `docs/${index}/**`);
+      expect(build({ pathPatterns: [...patterns, 'docs/0/**/**'] }).pathPatterns).toHaveLength(AGENT_GRANT_MAX_PATH_PATTERNS);
+      expect(() => build({ pathPatterns: [...patterns, 'more/**'] })).toThrow(ValidationError);
+    });
+
+    it('refuses to narrow an unrestricted grant to more path patterns than the cap', () => {
+      const patterns = Array.from({ length: AGENT_GRANT_MAX_PATH_PATTERNS + 1 }, (_, index) => `docs/${index}/**`);
+      expect(() => build().narrow({ pathPatterns: patterns }, later(1000))).toThrow(ValidationError);
     });
 
     it('refuses an expiry at or before the grant was made', () => {
