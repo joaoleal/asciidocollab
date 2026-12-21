@@ -400,3 +400,38 @@ describe('removeRow with the header known', () => {
     expect(removeRow('|===\n|A |B\n|1 |2\n|===', 0, true).ok).toBe(false);
   });
 });
+
+describe('text the row and column tools do not touch', () => {
+  const PARAGRAPHS = '[cols="1,a"]\n|===\n|x |first para\n\nsecond para\n|y |z\n|===';
+
+  test('a blank line inside a cell stays when a row is added or removed', () => {
+    expect(addRow(PARAGRAPHS, 2, false)).toBe('[cols="1,a"]\n|===\n|x |first para\n\nsecond para\n|y |z\n| |\n|===');
+    const removed = removeRow(PARAGRAPHS, 2, false);
+    expect(removed.ok && removed.value).toBe('[cols="1,a"]\n|===\n|x |first para\n\nsecond para\n|===');
+  });
+
+  test('a blank line in the body stays under a header', () => {
+    expect(addRow('|===\n|h\n\n|a\n\nb\n|c\n|===', -1, true)).toBe('|===\n|h\n\n|\n|a\n\nb\n|c\n|===');
+  });
+
+  test('removing a row makes no header of the row left first', () => {
+    const removed = removeRow('|===\n|a |b\n|c |d\n\n|e |f\n|===', 1, false);
+    expect(removed.ok && removed.value).toBe('|===\n|a |b\n|e |f\n|===');
+  });
+
+  test('a row added above the first one makes no header of it', () => {
+    expect(addRow('|===\n\n|a |b\n|c |d\n|===', -1, false)).toBe('|===\n\n| |\n|a |b\n|c |d\n|===');
+  });
+
+  test('a line that goes on with a cell keeps its text when the table is formatted or a column moves', () => {
+    expect(formatTable('|===\n|a |bb\nmore text\n|ccc |d\n|===')).toBe('|===\n|a   |bb\nmore text\n|ccc |d \n|===');
+    const moved = moveColumn('|===\n|a |bb\nmore text\n|===', 0, 'right');
+    expect(moved.ok && moved.value).toBe('|===\n|bb |a\nmore text\n|===');
+  });
+
+  test('a cell keeps its specifier and an escaped separator', () => {
+    expect(formatTable('|===\na|x s|y\n|p\\|q |z\n|===')).toBe('|===\na|x    s|y\n|p\\|q |z\n|===');
+    const moved = moveColumn('|===\na|x s|y\n|===', 0, 'right');
+    expect(moved.ok && moved.value).toBe('|===\ns|y a|x\n|===');
+  });
+});

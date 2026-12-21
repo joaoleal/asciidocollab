@@ -124,3 +124,13 @@ describe('a macro glued to the word before it', () => {
     expect(prose('A footnote: the hyperlink: x, a claimfootnote:[open\n\nmore\n')[0]).toBe('A footnote: the hyperlink: x, a claimfootnote:[open');
   });
 });
+
+describe('a link whose brackets open with a named attribute', () => {
+  test.each(['https://example.org[window=_blank]', 'xref:a.adoc[role=foo]', 'link:a.html[role=x,window=_blank]', 'link:a.html[a = b]'])('shows no label: %s', (link) => {
+    expect(prose(`See ${link} now.\n`)[0]).not.toMatch(/=|role|window/);
+  });
+
+  test('keeps a label that merely holds an equals sign', () => {
+    expect(prose('See link:a.html[Set x=1] now.\n')[0]).toContain('Set x=1');
+  });
+});

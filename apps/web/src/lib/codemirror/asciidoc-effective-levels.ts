@@ -21,6 +21,8 @@ import {
   tracePersistedLevelOffset,
   LEVELOFFSET_ENTRY_RE,
   VERBATIM_FENCE_RE,
+  BLOCK_ATTRIBUTES_RE,
+  isListItemLine,
 } from '@asciidocollab/asciidoc-core';
 import { INCLUDE_LINE_RE, ConditionalRegionStack } from '../asciidoc/conditional-regions';
 
@@ -186,6 +188,7 @@ export function computeHeadingLevels(
   let openVerbatim: string | null = null;
   let openStructural: string | null = null;
   let pendingDiscrete = false;
+  let inItem = false; // that paragraph is a list item's text, which takes in an attribute line below it
   let inParagraph = false; // inside an open paragraph that absorbs following lines until a blank
   // The include PATH cycle guard (seeded with the open file) and the global fan-out budget are SHARED
   // across every top-level tracePersistedLevelOffset call so an attribute an earlier include set gates a
@@ -253,9 +256,13 @@ export function computeHeadingLevels(
     // Inside a paragraph every non-blank line is absorbed (even one shaped like a heading or a
     // delimiter), so it can start no block construct — exactly as the grammar / Asciidoctor parse it.
     // Paragraph absorption is a top-level flow rule; it does not apply inside a structural block body.
+    // Block attributes end it, though, except in a list item.
     if (!inStructuralBody && inParagraph) {
-      cursor += line.length + 1;
-      continue;
+      if (inItem || !BLOCK_ATTRIBUTES_RE.test(line)) {
+        cursor += line.length + 1;
+        continue;
+      }
+      inParagraph = false;
     }
 
     // Open a delimited block. A VERBATIM fence opens a literal region even nested inside a structural
@@ -353,7 +360,10 @@ export function computeHeadingLevels(
     // below it is absorbed) — unless it is itself a single-line block construct, which leaves
     // the next line at a boundary where a heading is still recognised.
     pendingDiscrete = false;
-    if (!isBoundaryBlockConstruct(trimmed)) inParagraph = true;
+    if (!isBoundaryBlockConstruct(trimmed)) {
+      inParagraph = true;
+      inItem = isListItemLine(line);
+    }
     cursor += line.length + 1;
   }
 

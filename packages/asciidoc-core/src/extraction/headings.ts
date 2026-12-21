@@ -23,7 +23,7 @@ const NOT_SETEXT_TITLE_RE = new RegExp(String.raw`^(?:\/\/|:!?[\p{L}\p{N}_][\p{L
 
 /**
  * The level of a two-line (setext) section title, by Asciidoctor's rule: a title line that holds a
- * word char and does not start with `.`, over a line of one repeated `=`, `-`, `~`, `^` or `+`
+ * letter or digit and does not start with `.`, over a line of one repeated `=`, `-`, `~`, `^` or `+`
  * (levels 0 to 4) whose length is within one of the title's. Trailing whitespace is ignored, as
  * Asciidoctor strips it from every line. Position (a block boundary outside delimited blocks) is the
  * caller's to check.
@@ -35,7 +35,7 @@ const NOT_SETEXT_TITLE_RE = new RegExp(String.raw`^(?:\/\/|:!?[\p{L}\p{N}_][\p{L
 export function setextTitleLevel(titleLine: string, underlineLine: string): number | null {
   const title = titleLine.trimEnd();
   const underline = underlineLine.trimEnd();
-  if (title.startsWith('.') || !/[\p{L}\p{N}_]/u.test(title) || NOT_SETEXT_TITLE_RE.test(title)) return null;
+  if (title.startsWith('.') || !/[\p{L}\p{N}]/u.test(title) || NOT_SETEXT_TITLE_RE.test(title)) return null;
   const level = underline === '' ? -1 : SETEXT_UNDERLINES.indexOf(underline[0]);
   if (level < 0 || underline !== underline[0].repeat(underline.length)) return null;
   return Math.abs(title.length - underline.length) < 2 ? level : null;

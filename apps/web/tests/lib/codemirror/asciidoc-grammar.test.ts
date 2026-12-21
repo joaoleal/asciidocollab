@@ -2842,3 +2842,10 @@ describe('a title under an attribute line right below an item', () => {
     expect(hasNode(parseDocument(source), 'Heading1')).toBe(true);
   });
 });
+
+test('a quote fence right over a listing is no two-line title', () => {
+  const tree = parseDocument('Intro.\n\n____\n----\ncode\n----\n____\n\nAfter.\n');
+  expect(hasNode(tree, 'SetextUnderline')).toBe(false);
+  expect(hasNode(tree, '⚠')).toBe(false);
+  expect(collectNodes(tree, 'Paragraph')).toHaveLength(2);
+});

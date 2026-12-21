@@ -13,6 +13,8 @@ export interface ParsedTableRow {
   cells: string[];
   /** Raw source lines that produced this row. */
   rawLines: string[];
+  /** Blank lines above the row, not counting the one under a header; they may part a cell's paragraphs. */
+  blankLinesBefore?: number;
 }
 
 /** A fully parsed AsciiDoc table structure. */
@@ -33,13 +35,44 @@ export interface ParsedTable {
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
+/** The `|` that starts a cell; an escaped one is a cell's text. */
+export const CELL_SEPARATOR_RE = /(?<!\\)\|/;
+
+/** A cell specifier (`a`, `2+`, `.2+^.>s`) at the end of the text before a separator. */
+const CELL_SPECIFIER_RE = /(?:^|[ \t])((?:(?:\d+(?:\.\d+)?|\.\d+)[+*])?(?:[<^>](?:\.[<^>])?|\.[<^>])?[a-z]?)$/;
+
 function parseCells(line: string): string[] {
-  const parts = line.split('|');
+  const parts = line.split(CELL_SEPARATOR_RE);
   return parts.slice(1).map((s) => s.trim());
 }
 
 function serializeRow(cells: string[]): string {
   return cells.map((c) => `|${c}`).join(' ');
+}
+
+/** One cell of a row line: its specifier, if it has one, and its text. */
+interface SpecifiedCell {
+  specifier: string;
+  text: string;
+}
+
+/**
+ * The cells of a row line with each specifier apart from the text of the cell before it.
+ *
+ * @param line - A line of the table.
+ * @returns What stands before the first cell, and the cells; no cells for a line that goes on with one.
+ */
+function specifiedCells(line: string): { lead: string; cells: SpecifiedCell[] } {
+  const parts = line.split(CELL_SEPARATOR_RE);
+  const specifiers = parts.slice(0, -1).map((part) => CELL_SPECIFIER_RE.exec(part)?.[1] ?? '');
+  const texts = parts.map((part, index) => part.slice(0, part.length - (specifiers[index] ?? '').length).trim());
+  return { lead: texts[0], cells: specifiers.map((specifier, index) => ({ specifier, text: texts[index + 1] })) };
+}
+
+/** Writes a row line from its lead text and cells. */
+function writeCells(lead: string, cells: SpecifiedCell[]): string {
+  const row = cells.map(({ specifier, text }) => `${specifier}|${text}`).join(' ');
+  return lead === '' ? row : `${lead} ${row}`;
 }
 
 function parseColSpecEntries(line: string): string[] | null {
@@ -49,7 +82,7 @@ function parseColSpecEntries(line: string): string[] | null {
 }
 
 function colCount(table: ParsedTable): number {
-  return (table.bodyRows[0] ?? table.headerRows[0])?.cells.length ?? 0;
+  return Math.max(0, ...[...table.headerRows, ...table.bodyRows].map((row) => row.cells.length));
 }
 
 function emptyRow(count: number): ParsedTableRow {
@@ -71,10 +104,7 @@ function preserveTrailingNewline(original: string, result: string): string {
  * padding that was added by formatTable.
  */
 function insertCellIntoRawLine(rawLine: string, insertAt: number): string {
-  const pipes: number[] = [];
-  for (const [index, char] of [...rawLine].entries()) {
-    if (char === '|') pipes.push(index);
-  }
+  const pipes = [...rawLine.matchAll(new RegExp(CELL_SEPARATOR_RE, 'g'))].map((match) => match.index);
   const insertPos = insertAt < pipes.length ? pipes[insertAt] : rawLine.length;
   return rawLine.slice(0, insertPos) + '| ' + rawLine.slice(insertPos);
 }
@@ -84,10 +114,7 @@ function insertCellIntoRawLine(rawLine: string, insertAt: number): string {
  * up to (but not including) the next `|`.  Preserves spacing of other columns.
  */
 function removeCellFromRawLine(rawLine: string, columnIndex: number): string {
-  const pipes: number[] = [];
-  for (const [index, char] of [...rawLine].entries()) {
-    if (char === '|') pipes.push(index);
-  }
+  const pipes = [...rawLine.matchAll(new RegExp(CELL_SEPARATOR_RE, 'g'))].map((match) => match.index);
   if (columnIndex >= pipes.length) return rawLine;
   const start = pipes[columnIndex];
   const end = pipes[columnIndex + 1] ?? rawLine.length;
@@ -124,16 +151,26 @@ export function parseTable(text: string): ParsedTable {
 
   if (firstEmpty === -1) {
     headerRows = [];
-    bodyLines = middle.filter((l) => l.trim() !== '');
+    bodyLines = middle;
   } else {
     headerRows = middle
       .slice(0, firstEmpty)
       .filter((l) => l.trim() !== '')
       .map((l) => ({ cells: parseCells(l), rawLines: [l] }));
-    bodyLines = middle.slice(firstEmpty + 1).filter((l) => l.trim() !== '');
+    // The blank line under a header is written with it; one with no row above it is the body's.
+    bodyLines = middle.slice(headerRows.length > 0 ? firstEmpty + 1 : firstEmpty);
   }
 
-  const bodyRows = bodyLines.map((l): ParsedTableRow => ({ cells: parseCells(l), rawLines: [l] }));
+  const bodyRows: ParsedTableRow[] = [];
+  let blankLinesBefore = 0;
+  for (const line of bodyLines) {
+    if (line.trim() === '') {
+      blankLinesBefore++;
+      continue;
+    }
+    bodyRows.push({ cells: parseCells(line), rawLines: [line], blankLinesBefore });
+    blankLinesBefore = 0;
+  }
 
   return { openDelim, colSpecLine, colSpecEntries, headerRows, bodyRows, closeDelim };
 }
@@ -156,7 +193,7 @@ export function serializeTable(table: ParsedTable): string {
 
   for (const row of table.headerRows) parts.push(row.rawLines[0] ?? serializeRow(row.cells));
   if (table.headerRows.length > 0) parts.push('');
-  for (const row of table.bodyRows) parts.push(row.rawLines[0] ?? serializeRow(row.cells));
+  for (const row of table.bodyRows) parts.push(...Array.from({ length: row.blankLinesBefore ?? 0 }, () => ''), row.rawLines[0] ?? serializeRow(row.cells));
 
   parts.push(table.closeDelim);
   return parts.join('\n');
@@ -214,11 +251,20 @@ export function checkSpanConflict(
  * @returns The position in `table.bodyRows` of the first row that is not the header.
  */
 function firstBodyRow(table: ParsedTable, hasHeader: boolean | undefined): number {
-  if (hasHeader === false) {
+  if (hasHeader === false && table.headerRows.length > 0) {
+    const [first] = table.bodyRows;
+    if (first !== undefined) first.blankLinesBefore = (first.blankLinesBefore ?? 0) + 1;
     table.bodyRows.unshift(...table.headerRows);
     table.headerRows = [];
   }
   return hasHeader === true && table.headerRows.length === 0 ? 1 : 0;
+}
+
+/** Gives the row that becomes the table's first the blank lines above the one that was. */
+function moveBlankLines(from: ParsedTableRow | undefined, to: ParsedTableRow): void {
+  if (from === undefined) return;
+  to.blankLinesBefore = from.blankLinesBefore;
+  from.blankLinesBefore = 0;
 }
 
 // ── addRow ────────────────────────────────────────────────────────────────────
@@ -236,7 +282,9 @@ export function addRow(tableText: string, afterIndex: number, hasHeader?: boolea
   const table = parseTable(tableText);
   const cols = colCount(table);
   const newRow = emptyRow(cols);
-  table.bodyRows.splice(firstBodyRow(table, hasHeader) + afterIndex + 1, 0, newRow);
+  const at = firstBodyRow(table, hasHeader) + afterIndex + 1;
+  if (at === 0) moveBlankLines(table.bodyRows[0], newRow);
+  table.bodyRows.splice(at, 0, newRow);
   return preserveTrailingNewline(tableText, serializeTable(table));
 }
 
@@ -256,7 +304,12 @@ export function removeRow(tableText: string, rowIndex: number, hasHeader?: boole
   if (table.bodyRows.length - first <= 1) {
     return { ok: false, reason: 'Cannot remove the last row' };
   }
-  table.bodyRows.splice(first + rowIndex, 1);
+  const headless = table.headerRows.length === 0 && first === 0 && (table.bodyRows[1].blankLinesBefore ?? 0) === 0;
+  const [removed] = table.bodyRows.splice(first + rowIndex, 1);
+  if (first + rowIndex === 0) moveBlankLines(removed, table.bodyRows[0]);
+  // A blank line that comes to stand under the first row would make that row a header.
+  const second = table.bodyRows[1];
+  if (headless && second !== undefined && second.cells.length > 0) second.blankLinesBefore = 0;
   return { ok: true, value: preserveTrailingNewline(tableText, serializeTable(table)) };
 }
 
@@ -337,10 +390,12 @@ export function moveColumn(
   }
 
   for (const row of [...table.headerRows, ...table.bodyRows]) {
-    const temporary = row.cells[fromIndex];
-    row.cells[fromIndex] = row.cells[toIndex];
-    row.cells[toIndex] = temporary;
-    row.rawLines = [serializeRow(row.cells)];
+    // A specifier goes with its cell, and a line with too few cells to swap stays as written.
+    const { lead, cells } = specifiedCells(row.rawLines[0] ?? serializeRow(row.cells));
+    if (cells.length <= Math.max(fromIndex, toIndex)) continue;
+    [cells[fromIndex], cells[toIndex]] = [cells[toIndex], cells[fromIndex]];
+    row.cells = cells.map(({ text }) => text);
+    row.rawLines = [writeCells(lead, cells)];
   }
 
   if (table.colSpecEntries !== null) {
@@ -361,21 +416,15 @@ export function formatTable(tableText: string): string {
 
   if (all.length === 0) return tableText;
 
+  // A line that only goes on with a cell above has nothing to align and stays as written.
   const cols = colCount(table);
-  const widths = Array.from({ length: cols }, () => 0);
+  const rows = all.map((row) => ({ row, ...specifiedCells(row.rawLines[0] ?? serializeRow(row.cells)) })).filter(({ cells }) => cells.length > 0);
+  const widths = Array.from({ length: cols }, (_, column) =>
+    Math.max(0, ...rows.map(({ cells }) => [...(cells[column]?.text ?? '')].length)));
 
-  for (const row of all) {
-    for (let c = 0; c < row.cells.length && c < cols; c++) {
-      widths[c] = Math.max(widths[c], [...row.cells[c]].length);
-    }
-  }
-
-  for (const row of all) {
-    for (let c = 0; c < row.cells.length && c < cols; c++) {
-      const cell = row.cells[c];
-      row.cells[c] = cell + ' '.repeat(Math.max(0, widths[c] - [...cell].length));
-    }
-    row.rawLines = [serializeRow(row.cells)];
+  for (const { row, lead, cells } of rows) {
+    const padded = cells.map(({ specifier, text }, column) => ({ specifier, text: text + ' '.repeat(Math.max(0, (widths[column] ?? 0) - [...text].length)) }));
+    row.rawLines = [writeCells(lead, padded)];
   }
 
   return preserveTrailingNewline(tableText, serializeTable(table));

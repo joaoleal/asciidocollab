@@ -1,5 +1,6 @@
 import { StateField } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
+import { CELL_SEPARATOR_RE } from './asciidoc-table-operations';
 
 /** Table position and shape context derived from the syntax tree at the cursor. */
 export interface TableContext {
@@ -131,7 +132,7 @@ export function parseTableContext(
   const allContentLines = [...(foundHeaderSeparator ? headerLines : []), ...effectiveBodyLines];
   const columnCount = allContentLines.length === 0
     ? 0
-    : Math.max(...allContentLines.map((line) => line.split('|').length - 1));
+    : Math.max(...allContentLines.map((line) => line.split(CELL_SEPARATOR_RE).length - 1));
 
   // Determine cursor row index and column using line numbers, not text matching.
   let cursorRowIndex = 0;
@@ -154,7 +155,7 @@ export function parseTableContext(
       const lineStart = text.lastIndexOf('\n', cursorOffset - 1) + 1;
       const cursorInLine = cursorOffset - lineStart;
       const beforeCursor = lineText.slice(0, cursorInLine);
-      cursorColumnIndex = (beforeCursor.match(/\|/g) ?? []).length - 1;
+      cursorColumnIndex = beforeCursor.split(CELL_SEPARATOR_RE).length - 2;
       if (cursorColumnIndex < 0) cursorColumnIndex = 0;
     }
   }

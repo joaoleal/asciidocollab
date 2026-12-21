@@ -39,6 +39,9 @@ function trimmedRange(text: string, from: number, to: number): { from: number; t
   return start < end ? { from: start, to: end } : null;
 }
 
+/** Brackets that open with a named attribute (`[window=_blank]`): the link shows its target, not a label. */
+const ATTRIBUTE_FIRST_RE = /^[ \t]*[\p{L}\p{N}_][\p{L}\p{N}_.-]*[ \t]*=/u;
+
 /**
  * The label a link or cross-reference shows in place of its target (`<<id,the guide>>`,
  * `link:url[the guide^]`, `https://url[the guide,window=_blank]`, `mailto:me@x.org[me,Subject]`).
@@ -59,6 +62,7 @@ export function labelRange(name: string, source: string): { from: number; to: nu
   }
   // Attributes follow the label once one is named; an email link's subject and body need no name.
   const content = source.slice(from, to);
+  if (ATTRIBUTE_FIRST_RE.test(content)) return null;
   const comma = content.indexOf(',');
   if (comma !== -1 && (content.includes('=') || source.startsWith('mailto:'))) to = from + comma;
   if (source[to - 1] === '^') to--;

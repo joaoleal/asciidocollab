@@ -1469,3 +1469,7 @@ describe('block attributes directly under a paragraph', () => {
     expect(extractSymbols('f1', 'Text\n[-x]\n== Title\n').filter((symbol) => symbol.kind === 'section')).toEqual([]);
   });
 });
+
+test('a reference after a quote that holds a listing is found', () => {
+  expect(targets('____\n----\ncode\n----\n____\n\nSee <<x>>.\n')).toEqual(['x']);
+});

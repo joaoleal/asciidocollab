@@ -390,3 +390,14 @@ describe('computeHeadingLevels processes directives inside structural (non-verba
     expect(infos.map((info) => info.line)).toEqual([5]);
   });
 });
+
+describe('a heading under an attribute line glued to the text above', () => {
+  test('is one below a paragraph, as the grammar reads it', () => {
+    expect(computeHeadingLevels('Prose line\n[[sec]]\n== Real\n\ntext').map((info) => info.line)).toEqual([3]);
+    expect(computeHeadingLevels('Prose line\n[discrete]\n== Real\n')[0].discrete).toBe(true);
+  });
+
+  test('is the text of a list item', () => {
+    expect(computeHeadingLevels('* item\n[[sec]]\n== Text\n')).toEqual([]);
+  });
+});
