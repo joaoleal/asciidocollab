@@ -1,7 +1,6 @@
 import type { JournalChange, JournalSince, RevisionJournalStore } from '../../../src/ports/live/revision-journal-store';
 import type { LiveDocumentKey, RevisionAuthor } from '../../../src/ports/storage/collaborative-document-service';
-import type { TextEdit } from '../../../src/text/carry-over';
-import { composeEdits } from '../../../src/text/compose-edits';
+import { composeJournaledEdits, type JournaledEdit } from '../../../src/text/journaled-edit';
 import { ContentVersion } from '../../../src/value-objects/live/content-version';
 import { REVISION_COALESCE_MS } from '../../../src/value-objects/live/journal-retention';
 import { Revision } from '../../../src/value-objects/live/revision';
@@ -12,7 +11,7 @@ interface OpenRevision {
   readonly author: RevisionAuthor;
   readonly openedAt: number;
   lastAt: Date;
-  edits: TextEdit[];
+  edits: JournaledEdit[];
 }
 
 interface Journal {
@@ -44,7 +43,7 @@ export class InMemoryRevisionJournalStore implements RevisionJournalStore {
       this.close(journal);
     }
     if (journal.open !== null) {
-      journal.open.edits = composeEdits(journal.open.edits, change.edits);
+      journal.open.edits = composeJournaledEdits(journal.open.edits, change.edits);
       journal.open.lastAt = now;
       return journal.open.version;
     }

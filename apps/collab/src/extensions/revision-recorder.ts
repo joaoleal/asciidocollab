@@ -1,8 +1,8 @@
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import type { Extension, afterLoadDocumentPayload } from '@hocuspocus/server';
 import type { Logger } from 'pino';
 import { AgentGrantId, ProjectId, UserId, YjsStateId } from '@asciidocollab/domain';
-import type { RecordRevisionUseCase, RevisionAuthor, TextEdit } from '@asciidocollab/domain';
+import type { RecordRevisionUseCase, JournaledEdit, RevisionAuthor } from '@asciidocollab/domain';
 import { isPresenceRoom, parseContentRoom } from '@asciidocollab/shared';
 import { LIVE_ATTRIBUTION_CONTEXT_KEY } from '../yjs-live-document-gateway.js';
 
@@ -20,27 +20,47 @@ interface DeltaOperation {
  * Turns a Y.Text change into edits in the coordinates of the text before it.
  *
  * @param delta - The change's operations, in order.
- * @returns Ordered, non-overlapping edits; adjacent deletes and inserts merge into one.
+ * @param removedText - Everything the change removed, in the order it was in the text.
+ * @returns Ordered, non-overlapping edits with what each removed; adjacent deletes and inserts merge into one.
  */
-export function editsFromDelta(delta: readonly DeltaOperation[]): TextEdit[] {
-  const edits: TextEdit[] = [];
+export function editsFromDelta(delta: readonly DeltaOperation[], removedText: string): JournaledEdit[] {
+  const edits: JournaledEdit[] = [];
   let at = 0;
+  let taken = 0;
   for (const operation of delta) {
     if (operation.retain !== undefined) {
       at += operation.retain;
       continue;
     }
     const insert = typeof operation.insert === 'string' ? operation.insert : '';
-    const removed = operation.delete ?? 0;
+    const count = operation.delete ?? 0;
+    const removed = removedText.slice(taken, taken + count);
+    taken += count;
     const last = edits.at(-1);
     if (last !== undefined && last.to === at) {
-      edits[edits.length - 1] = { from: last.from, to: at + removed, insert: last.insert + insert };
+      edits[edits.length - 1] = { from: last.from, to: at + count, insert: last.insert + insert, removed: last.removed + removed };
     } else {
-      edits.push({ from: at, to: at + removed, insert });
+      edits.push({ from: at, to: at + count, insert, removed });
     }
-    at += removed;
+    at += count;
   }
   return edits.filter((edit) => edit.to > edit.from || edit.insert !== '');
+}
+
+/**
+ * Reads what a Y.Text change removed. The text is still in the document while it is observed; Yjs drops it
+ * right after. An embedded object, which the editor never makes, stands as one replacement character.
+ *
+ * @param event - The change, as its observer gets it.
+ * @returns The removed characters, in the order they were in the text.
+ */
+function removedBy(event: Y.YTextEvent): string {
+  const removed: string[] = [];
+  for (let item = event.target._start; item !== null; item = item.right) {
+    if (!event.deletes(item) || event.adds(item) || !item.countable) continue;
+    removed.push(item.content instanceof Y.ContentString ? item.content.str : '\u{FFFC}');
+  }
+  return removed.join('');
 }
 
 /**
@@ -128,7 +148,7 @@ export class RevisionRecorderExtension implements Extension {
     const document = { projectId: ProjectId.create(room.projectId), yjsStateId: YjsStateId.create(room.yjsStateId) };
     const text: Y.Text = payload.document.getText(CODEMIRROR_TEXT);
     text.observe((event, transaction) => {
-      const edits = editsFromDelta(event.delta);
+      const edits = editsFromDelta(event.delta, removedBy(event));
       if (edits.length === 0) return;
       this.options.recordRevision.execute({ document, author: authorOf(transaction.origin), edits }).catch((error: unknown) => {
         this.options.logger.error({ err: error, room: payload.documentName }, 'journaling a change failed');

@@ -2,7 +2,7 @@
  * @file Behaviour every `RevisionJournalStore` adapter must show, run against the in-memory fake here and
  * against every adapter in `packages/infrastructure`.
  */
-import type { TextEdit } from '../../../src/text/carry-over';
+import type { JournaledEdit } from '../../../src/text/journaled-edit';
 import type { AuthorOf, DocumentKeyOf, LiveContractFixtures } from './live-contract-fixtures';
 
 const T0 = new Date('2026-12-20T12:00:00.000Z');
@@ -23,7 +23,7 @@ interface RevisionLike<A> {
   /** Who made it. */
   readonly author: A;
   /** Its edits. */
-  readonly edits: readonly TextEdit[];
+  readonly edits: readonly JournaledEdit[];
 }
 
 /**
@@ -39,7 +39,7 @@ function isAfter(a: VersionLike, b: VersionLike): boolean {
 
 /** The store's shape over the caller's id classes. */
 export interface JournalStoreUnderTest<K, A> {
-  append(document: K, change: { readonly author: A; readonly edits: readonly TextEdit[] }, now: Date): Promise<VersionLike>;
+  append(document: K, change: { readonly author: A; readonly edits: readonly JournaledEdit[] }, now: Date): Promise<VersionLike>;
   current(document: K, now: Date): Promise<VersionLike>;
   since(
     document: K,
@@ -77,48 +77,60 @@ export function describeRevisionJournalStoreContract<P, Y, U, G, F>(
 
     it('gathers one person typing within a second into one revision', async () => {
       const base = await store.current(DOCUMENT, T0);
-      const first = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 0, to: 0, insert: 'a' }] }, at(100));
-      const second = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 1, to: 1, insert: 'b' }] }, at(600));
+      const first = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 0, to: 0, insert: 'a', removed: '' }] }, at(100));
+      const second = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 1, to: 1, insert: 'b', removed: '' }] }, at(600));
       expect(second.value).toBe(first.value);
       expect(isAfter(first, base)).toBe(true);
       const since = await store.since(DOCUMENT, base.value, at(700));
       expect(since.kind).toBe('revisions');
       if (since.kind !== 'revisions') return;
       expect(since.revisions).toHaveLength(1);
-      expect(since.revisions[0].edits).toEqual([{ from: 0, to: 0, insert: 'ab' }]);
+      expect(since.revisions[0].edits).toEqual([{ from: 0, to: 0, insert: 'ab', removed: '' }]);
       expect(since.revisions[0].author).toEqual(ALICE);
       expect(since.version.value === first.value).toBe(true);
     });
 
+    it('keeps what was removed, so an earlier text can be told from a later one', async () => {
+      const base = await store.current(DOCUMENT, T0);
+      await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 1, to: 3, insert: 'XY', removed: 'bc' }] }, at(100));
+      await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 2, to: 4, insert: '', removed: 'Yd' }] }, at(200));
+      await store.append(DOCUMENT, { author: AGENT, edits: [{ from: 0, to: 1, insert: '', removed: 'a' }] }, at(300));
+      const since = await store.since(DOCUMENT, base.value, at(400));
+      expect(since.kind === 'revisions' && since.revisions.map((revision) => revision.edits)).toEqual([
+        [{ from: 1, to: 4, insert: 'X', removed: 'bcd' }],
+        [{ from: 0, to: 1, insert: '', removed: 'a' }],
+      ]);
+    });
+
     it('closes the open revision a second after its first change', async () => {
       await store.current(DOCUMENT, T0);
-      const first = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 0, to: 0, insert: 'a' }] }, at(100));
-      const second = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 1, to: 1, insert: 'b' }] }, at(1100));
+      const first = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 0, to: 0, insert: 'a', removed: '' }] }, at(100));
+      const second = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 1, to: 1, insert: 'b', removed: '' }] }, at(1100));
       expect(isAfter(second, first)).toBe(true);
     });
 
     it('closes the open revision on a read, so the version read covers exactly the content read', async () => {
       await store.current(DOCUMENT, T0);
-      const first = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 0, to: 0, insert: 'a' }] }, at(100));
+      const first = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 0, to: 0, insert: 'a', removed: '' }] }, at(100));
       const read = await store.current(DOCUMENT, at(200));
       expect(read.value === first.value).toBe(true);
-      const second = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 1, to: 1, insert: 'b' }] }, at(300));
+      const second = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 1, to: 1, insert: 'b', removed: '' }] }, at(300));
       expect(isAfter(second, first)).toBe(true);
     });
 
     it('starts a new revision for another author', async () => {
       const base = await store.current(DOCUMENT, T0);
-      await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 0, to: 0, insert: 'a' }] }, at(100));
-      await store.append(DOCUMENT, { author: BOB, edits: [{ from: 1, to: 1, insert: 'b' }] }, at(200));
+      await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 0, to: 0, insert: 'a', removed: '' }] }, at(100));
+      await store.append(DOCUMENT, { author: BOB, edits: [{ from: 1, to: 1, insert: 'b', removed: '' }] }, at(200));
       const since = await store.since(DOCUMENT, base.value, at(300));
       expect(since.kind === 'revisions' && since.revisions.map((revision) => revision.author)).toEqual([ALICE, BOB]);
     });
 
     it("keeps an agent's change as a revision of its own, closing the open one", async () => {
       const base = await store.current(DOCUMENT, T0);
-      await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 0, to: 0, insert: 'a' }] }, at(100));
-      const agent = await store.append(DOCUMENT, { author: AGENT, edits: [{ from: 1, to: 1, insert: 'x' }] }, at(150));
-      const after = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 2, to: 2, insert: 'b' }] }, at(200));
+      await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 0, to: 0, insert: 'a', removed: '' }] }, at(100));
+      const agent = await store.append(DOCUMENT, { author: AGENT, edits: [{ from: 1, to: 1, insert: 'x', removed: '' }] }, at(150));
+      const after = await store.append(DOCUMENT, { author: ALICE, edits: [{ from: 2, to: 2, insert: 'b', removed: '' }] }, at(200));
       expect(isAfter(after, agent)).toBe(true);
       const since = await store.since(DOCUMENT, base.value, at(300));
       if (since.kind !== 'revisions') throw new Error('expected revisions');
@@ -131,10 +143,10 @@ export function describeRevisionJournalStoreContract<P, Y, U, G, F>(
 
     it('lists only the revisions after the version given', async () => {
       await store.current(DOCUMENT, T0);
-      const first = await store.append(DOCUMENT, { author: AGENT, edits: [{ from: 0, to: 0, insert: 'a' }] }, at(100));
-      await store.append(DOCUMENT, { author: AGENT, edits: [{ from: 1, to: 1, insert: 'b' }] }, at(200));
+      const first = await store.append(DOCUMENT, { author: AGENT, edits: [{ from: 0, to: 0, insert: 'a', removed: '' }] }, at(100));
+      await store.append(DOCUMENT, { author: AGENT, edits: [{ from: 1, to: 1, insert: 'b', removed: '' }] }, at(200));
       const since = await store.since(DOCUMENT, first.value, at(300));
-      expect(since.kind === 'revisions' && since.revisions.map((revision) => revision.edits)).toEqual([[{ from: 1, to: 1, insert: 'b' }]]);
+      expect(since.kind === 'revisions' && since.revisions.map((revision) => revision.edits)).toEqual([[{ from: 1, to: 1, insert: 'b', removed: '' }]]);
     });
 
     it('answers too old for a version before the journal or one never issued', async () => {
@@ -165,7 +177,7 @@ export function describeRevisionJournalStoreContract<P, Y, U, G, F>(
       await store.current(DOCUMENT, T0);
       await store.current(OTHER_DOCUMENT, T0);
       const base = await store.current(OTHER_DOCUMENT, T0);
-      await store.append(DOCUMENT, { author: AGENT, edits: [{ from: 0, to: 0, insert: 'a' }] }, at(10));
+      await store.append(DOCUMENT, { author: AGENT, edits: [{ from: 0, to: 0, insert: 'a', removed: '' }] }, at(10));
       const since = await store.since(OTHER_DOCUMENT, base.value, at(20));
       expect(since.kind === 'revisions' && since.revisions).toEqual([]);
     });
@@ -173,7 +185,7 @@ export function describeRevisionJournalStoreContract<P, Y, U, G, F>(
     it('gives each of many changes landing at once its own increasing version, without gaps in the sequence', async () => {
       const base = await store.current(DOCUMENT, T0);
       const versions = await Promise.all(
-        Array.from({ length: 40 }, (_, index) => store.append(DOCUMENT, { author: AGENT, edits: [{ from: index, to: index, insert: 'x' }] }, T0)),
+        Array.from({ length: 40 }, (_, index) => store.append(DOCUMENT, { author: AGENT, edits: [{ from: index, to: index, insert: 'x', removed: '' }] }, T0)),
       );
       expect(new Set(versions.map((version) => version.value)).size).toBe(40);
       const since = await store.since(DOCUMENT, base.value, T0);

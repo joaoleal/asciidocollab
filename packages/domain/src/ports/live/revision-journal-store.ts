@@ -1,4 +1,4 @@
-import type { TextEdit } from '../../text/carry-over';
+import type { JournaledEdit } from '../../text/journaled-edit';
 import type { ContentVersion } from '../../value-objects/live/content-version';
 import type { Revision } from '../../value-objects/live/revision';
 import type { LiveDocumentKey, RevisionAuthor } from '../storage/collaborative-document-service';
@@ -7,8 +7,8 @@ import type { LiveDocumentKey, RevisionAuthor } from '../storage/collaborative-d
 export interface JournalChange {
   /** Who made it. An agent's change is one edit batch and always forms a revision of its own. */
   readonly author: RevisionAuthor;
-  /** Its edits, in the coordinates of the text before it, ordered and not overlapping. */
-  readonly edits: readonly TextEdit[];
+  /** Its edits with what they removed, in the coordinates of the text before it, ordered and not overlapping. */
+  readonly edits: readonly JournaledEdit[];
 }
 
 /** The revisions since a version, or a note that the journal does not reach back that far. */

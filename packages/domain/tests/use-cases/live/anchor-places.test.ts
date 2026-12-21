@@ -10,8 +10,9 @@ async function opened(text: string) {
   const record = new RecordRevisionUseCase(world.journal, world.clock);
   const type = async (from: number, to: number, insert: string): Promise<void> => {
     world.clock.advance(10);
+    const removed = world.gateway.textOf(DOCUMENT).slice(from, to);
     world.gateway.type(DOCUMENT, { from, to }, insert);
-    await record.execute({ document: DOCUMENT, author: ALICE, edits: [{ from, to, insert }] });
+    await record.execute({ document: DOCUMENT, author: ALICE, edits: [{ from, to, insert, removed }] });
   };
   return { world, version: version.value, type, useCase: new AnchorPlacesUseCase(world) };
 }

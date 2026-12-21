@@ -15,12 +15,12 @@ describe('Revision', () => {
       version: ContentVersion.create(at.getTime()),
       author: { kind: 'agent', userId, grantId },
       at,
-      edits: [{ from: 0, to: 2, insert: 'x' }, { from: 5, to: 5, insert: 'y' }],
+      edits: [{ from: 0, to: 2, insert: 'x', removed: '..' }, { from: 5, to: 5, insert: 'y', removed: '' }],
     });
     expect(revision.seq).toBe(1);
     expect(revision.version.value).toBe(at.getTime());
     expect(revision.author.grantId).toBe(grantId);
-    expect(revision.edits).toEqual([{ from: 0, to: 2, insert: 'x' }, { from: 5, to: 5, insert: 'y' }]);
+    expect(revision.edits).toEqual([{ from: 0, to: 2, insert: 'x', removed: '..' }, { from: 5, to: 5, insert: 'y', removed: '' }]);
     expect(revision.at).toEqual(at);
   });
 
@@ -30,11 +30,16 @@ describe('Revision', () => {
     expect(revision.at).toEqual(at);
   });
 
+  it('refuses an edit that does not know exactly what it removed', () => {
+    const base = { seq: 1, version: ContentVersion.create(1), author: { kind: 'user' as const, userId, grantId: null }, at };
+    expect(() => Revision.create({ ...base, edits: [{ from: 0, to: 3, insert: 'x', removed: 'ab' }] })).toThrow(ValidationError);
+  });
+
   it('refuses edits out of order or overlapping', () => {
     const base = { seq: 1, version: ContentVersion.create(1), author: { kind: 'user' as const, userId, grantId: null }, at };
-    expect(() => Revision.create({ ...base, edits: [{ from: 5, to: 6, insert: '' }, { from: 0, to: 1, insert: '' }] })).toThrow(ValidationError);
-    expect(() => Revision.create({ ...base, edits: [{ from: 0, to: 4, insert: '' }, { from: 3, to: 6, insert: '' }] })).toThrow(ValidationError);
-    expect(() => Revision.create({ ...base, edits: [{ from: 4, to: 2, insert: '' }] })).toThrow(ValidationError);
+    expect(() => Revision.create({ ...base, edits: [{ from: 5, to: 6, insert: '', removed: '.' }, { from: 0, to: 1, insert: '', removed: '.' }] })).toThrow(ValidationError);
+    expect(() => Revision.create({ ...base, edits: [{ from: 0, to: 4, insert: '', removed: '....' }, { from: 3, to: 6, insert: '', removed: '...' }] })).toThrow(ValidationError);
+    expect(() => Revision.create({ ...base, edits: [{ from: 4, to: 2, insert: '', removed: '' }] })).toThrow(ValidationError);
   });
 
   it('refuses an agent revision without a grant and a person revision with one', () => {

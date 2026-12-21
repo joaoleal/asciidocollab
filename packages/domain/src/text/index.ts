@@ -12,4 +12,5 @@ export {
   type TextEdit,
 } from './carry-over';
 export { composeEdits } from './compose-edits';
+export { composeJournaledEdits, textBefore, type JournaledEdit } from './journaled-edit';
 export { changedRegions, TextPlaces, type SectionLines } from './text-anchor';

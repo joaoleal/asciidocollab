@@ -18,11 +18,11 @@ describe('ReadVersionedDocumentUseCase', () => {
     await world.journal.current(DOCUMENT, world.clock.now());
     world.clock.advance(10);
     world.gateway.type(DOCUMENT, { from: 5, to: 5 }, '!');
-    const typed = await recordRevision.execute({ document: DOCUMENT, author: ALICE, edits: [{ from: 5, to: 5, insert: '!' }] });
+    const typed = await recordRevision.execute({ document: DOCUMENT, author: ALICE, edits: [{ from: 5, to: 5, insert: '!', removed: '' }] });
     const read = await new ReadVersionedDocumentUseCase(world).execute(DOCUMENT);
     expect(read).toEqual({ success: true, value: { content: 'hello!', version: typed?.value } });
     world.clock.advance(10);
-    const later = await recordRevision.execute({ document: DOCUMENT, author: ALICE, edits: [{ from: 6, to: 6, insert: '?' }] });
+    const later = await recordRevision.execute({ document: DOCUMENT, author: ALICE, edits: [{ from: 6, to: 6, insert: '?', removed: '' }] });
     expect(later?.value).toBeGreaterThan(typed?.value ?? Number.POSITIVE_INFINITY);
   });
 
@@ -36,7 +36,7 @@ describe('ReadVersionedDocumentUseCase', () => {
       typedOnce = true;
       world.clock.advance(10);
       world.gateway.type(DOCUMENT, { from: 1, to: 1 }, 'b');
-      void recordRevision.execute({ document: DOCUMENT, author: ALICE, edits: [{ from: 1, to: 1, insert: 'b' }] });
+      void recordRevision.execute({ document: DOCUMENT, author: ALICE, edits: [{ from: 1, to: 1, insert: 'b', removed: '' }] });
     };
     const read = await new ReadVersionedDocumentUseCase(world).execute(DOCUMENT);
     const current = await world.journal.current(DOCUMENT, world.clock.now());
@@ -49,7 +49,7 @@ describe('ReadVersionedDocumentUseCase', () => {
     const recordRevision = new RecordRevisionUseCase(world.journal, world.clock);
     world.gateway.beforeTransact = () => {
       world.clock.advance(5);
-      void recordRevision.execute({ document: DOCUMENT, author: ALICE, edits: [{ from: 0, to: 0, insert: 'x' }] });
+      void recordRevision.execute({ document: DOCUMENT, author: ALICE, edits: [{ from: 0, to: 0, insert: 'x', removed: '' }] });
       world.clock.advance(2000);
     };
     const read = await new ReadVersionedDocumentUseCase(world).execute(DOCUMENT);

@@ -1,7 +1,7 @@
 import type { RevisionJournalStore } from '../../ports/live/revision-journal-store';
 import type { LiveDocumentKey, RevisionAuthor } from '../../ports/storage/collaborative-document-service';
 import type { Clock } from '../../ports/time/clock';
-import type { TextEdit } from '../../text/carry-over';
+import type { JournaledEdit } from '../../text/journaled-edit';
 import type { ContentVersion } from '../../value-objects/live/content-version';
 
 /** A change the live editor saw land, with who made it. */
@@ -13,8 +13,8 @@ export interface RecordedChange {
    * (a reference rewrite, a git landing), which restarts the journal.
    */
   readonly author: RevisionAuthor | null;
-  /** The edits, in the coordinates of the text before the change. */
-  readonly edits: readonly TextEdit[];
+  /** The edits with what they removed, in the coordinates of the text before the change. */
+  readonly edits: readonly JournaledEdit[];
 }
 
 /**

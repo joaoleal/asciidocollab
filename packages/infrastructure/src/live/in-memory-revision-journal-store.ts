@@ -1,5 +1,5 @@
-import { ContentVersion, REVISION_COALESCE_MS, Revision, composeEdits } from '@asciidocollab/domain';
-import type { JournalChange, JournalSince, LiveDocumentKey, RevisionAuthor, RevisionJournalStore, TextEdit } from '@asciidocollab/domain';
+import { ContentVersion, REVISION_COALESCE_MS, Revision, composeJournaledEdits } from '@asciidocollab/domain';
+import type { JournalChange, JournalSince, JournaledEdit, LiveDocumentKey, RevisionAuthor, RevisionJournalStore } from '@asciidocollab/domain';
 
 /** Revisions kept per document by default before the oldest are dropped. */
 export const DEFAULT_MAX_REVISIONS_PER_DOCUMENT = 10_000;
@@ -17,7 +17,7 @@ interface OpenRevision {
   readonly author: RevisionAuthor;
   readonly openedAt: number;
   lastAt: Date;
-  edits: TextEdit[];
+  edits: JournaledEdit[];
 }
 
 /** One document's journal. */
@@ -47,11 +47,11 @@ function keyOf(document: LiveDocumentKey): string {
  * Measures what a revision counts for against the byte budget.
  *
  * @param revision - The closed revision.
- * @returns The UTF-8 size of the text it holds plus a fixed cost for the revision and each edit.
+ * @returns The UTF-8 size of the text it added and removed plus a fixed cost for the revision and each edit.
  */
 function bytesOf(revision: Revision): number {
   let bytes = RECORD_OVERHEAD_BYTES;
-  for (const edit of revision.edits) bytes += RECORD_OVERHEAD_BYTES + Buffer.byteLength(edit.insert, 'utf8');
+  for (const edit of revision.edits) bytes += RECORD_OVERHEAD_BYTES + Buffer.byteLength(edit.insert, 'utf8') + Buffer.byteLength(edit.removed, 'utf8');
   return bytes;
 }
 
@@ -102,7 +102,7 @@ export class InMemoryRevisionJournalStore implements RevisionJournalStore {
       change.author.kind === 'agent' || (open !== null && (!sameAuthor(open.author, change.author) || now.getTime() - open.openedAt >= REVISION_COALESCE_MS));
     if (closesOpen) this.close(journal);
     if (journal.open !== null) {
-      journal.open.edits = composeEdits(journal.open.edits, change.edits);
+      journal.open.edits = composeJournaledEdits(journal.open.edits, change.edits);
       journal.open.lastAt = now;
       return journal.open.version;
     }

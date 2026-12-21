@@ -54,7 +54,7 @@ describe('InMemoryRevisionJournalStore limits', () => {
   it('drops the oldest revisions once their text outgrows the byte budget', async () => {
     const store = new InMemoryRevisionJournalStore(100, 1100);
     const base = await store.current(document, now);
-    const insert = (text: string) => store.append(document, { author: agent, edits: [{ from: 0, to: 0, insert: text }] }, now);
+    const insert = (text: string) => store.append(document, { author: agent, edits: [{ from: 0, to: 0, insert: text, removed: '' }] }, now);
     const first = await insert('a'.repeat(400));
     expect(await kindSince(store, document, base.value, now)).toBe('revisions');
     await insert('b'.repeat(400));
@@ -69,19 +69,24 @@ describe('InMemoryRevisionJournalStore limits', () => {
   it('counts bytes rather than characters, and the cost of revisions that hold no text', async () => {
     const wide = new InMemoryRevisionJournalStore(100, 1000);
     const start = await wide.current(document, now);
-    await wide.append(document, { author: agent, edits: [{ from: 0, to: 0, insert: '\u6F22'.repeat(400) }] }, now);
+    await wide.append(document, { author: agent, edits: [{ from: 0, to: 0, insert: '\u6F22'.repeat(400), removed: '' }] }, now);
     expect(await kindSince(wide, document, start.value, now)).toBe('too_old');
+
+    const cut = new InMemoryRevisionJournalStore(100, 1000);
+    const whole = await cut.current(document, now);
+    await cut.append(document, { author: agent, edits: [{ from: 0, to: 900, insert: '', removed: 'x'.repeat(900) }] }, now);
+    expect(await kindSince(cut, document, whole.value, now)).toBe('too_old');
 
     const empty = new InMemoryRevisionJournalStore(100, 1000);
     const begin = await empty.current(document, now);
-    for (let index = 0; index < 50; index += 1) await empty.append(document, { author: agent, edits: [{ from: 0, to: 1, insert: '' }] }, now);
+    for (let index = 0; index < 50; index += 1) await empty.append(document, { author: agent, edits: [{ from: 0, to: 1, insert: '', removed: '.' }] }, now);
     expect(await kindSince(empty, document, begin.value, now)).toBe('too_old');
   });
 
   it('keeps no revision larger than the whole budget, yet still knows the current version', async () => {
     const store = new InMemoryRevisionJournalStore(100, 1000);
     const base = await store.current(document, now);
-    const huge = await store.append(document, { author: agent, edits: [{ from: 0, to: 0, insert: 'x'.repeat(5000) }] }, now);
+    const huge = await store.append(document, { author: agent, edits: [{ from: 0, to: 0, insert: 'x'.repeat(5000), removed: '' }] }, now);
     expect(await kindSince(store, document, base.value, now)).toBe('too_old');
     expect(await store.since(document, huge.value, now)).toMatchObject({ kind: 'revisions', revisions: [] });
   });
@@ -90,8 +95,8 @@ describe('InMemoryRevisionJournalStore limits', () => {
     const store = new InMemoryRevisionJournalStore(100, 1000);
     const other = { ...document, yjsStateId: YjsStateId.create('550e8400-e29b-41d4-a716-446655440044') };
     const base = await store.current(document, now);
-    await store.append(document, { author: agent, edits: [{ from: 0, to: 0, insert: 'a'.repeat(600) }] }, now);
-    await store.append(other, { author: agent, edits: [{ from: 0, to: 0, insert: 'b'.repeat(600) }] }, now);
+    await store.append(document, { author: agent, edits: [{ from: 0, to: 0, insert: 'a'.repeat(600), removed: '' }] }, now);
+    await store.append(other, { author: agent, edits: [{ from: 0, to: 0, insert: 'b'.repeat(600), removed: '' }] }, now);
     expect(await kindSince(store, document, base.value, now)).toBe('revisions');
   });
 });

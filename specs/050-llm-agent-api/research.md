@@ -126,7 +126,8 @@ reader can check them.
 ## D6. Content versions: a per-document revision journal in collab
 
 - **Decision**: Collab keeps, per document, a **revision journal**: a monotonically increasing sequence number and, for
-  each revision, the text changes (as `TextEdit` lists in the coordinates of the previous revision), the author
+  each revision, the text changes (as `TextEdit` lists in the coordinates of the previous revision, each with the text it
+  removed, so the text at an older version can be worked out from the live one, which D7's anchors need), the author
   (`user` or `agent` with grant and user), and the time. Updates are coalesced: a revision closes on any read through
   the internal API, on an agent edit, or 1 s after its first change. The journal lives **in collab memory**, keyed by
   `yjsStateId`, behind the `RevisionJournalStore` port (D23). A document's journal is kept while its room is loaded or an agent is using the file (a live edit
@@ -138,7 +139,7 @@ reader can check them.
   are refused with `412` and the current version.
 - **Bounds**: a document's journal keeps at most 10,000 revisions and 4 MiB (4,194,304 bytes,
   `ASCIIDOCOLLAB_COLLAB_JOURNAL_MAX_BYTES_PER_DOCUMENT`), whichever is reached first; past either the oldest revisions
-  are dropped, and versions before them are too old. A revision counts for its inserted text in UTF-8 plus 64 bytes for
+  are dropped, and versions before them are too old. A revision counts for its inserted and removed text in UTF-8 plus 64 bytes for
   itself and for each edit, so many edits without text add up too. 4 MiB holds several rewrites of a long document,
   while pasting a large text again and again cannot take the process's memory. A revision larger than the whole budget
   is not kept; the document's version still moves on.

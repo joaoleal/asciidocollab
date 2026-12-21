@@ -1,6 +1,6 @@
 import { ValidationError } from '../../errors/common/validation-error';
 import type { RevisionAuthor } from '../../ports/storage/collaborative-document-service';
-import type { TextEdit } from '../../text/carry-over';
+import type { JournaledEdit } from '../../text/journaled-edit';
 import type { ContentVersion } from './content-version';
 
 /** What a revision is made of. */
@@ -14,7 +14,7 @@ export interface RevisionProperties {
   /** When it closed (or, while open, when its last change came). */
   readonly at: Date;
   /** Its edits, in the coordinates of the text before it, ordered and not overlapping. */
-  readonly edits: readonly TextEdit[];
+  readonly edits: readonly JournaledEdit[];
 }
 
 /**
@@ -22,7 +22,8 @@ export interface RevisionProperties {
  * agent edit batch.
  *
  * @invariant `seq` is a whole number from 1.
- * @invariant The edits are ordered by position and do not overlap; each has `from <= to`.
+ * @invariant The edits are ordered by position and do not overlap; each has `from <= to` and
+ *   holds exactly the characters it removed.
  * @invariant An agent revision names its grant; a person's names none.
  */
 export class Revision {
@@ -45,6 +46,7 @@ export class Revision {
       if (edit.from < end || edit.to < edit.from) {
         throw new ValidationError('A revision holds ordered edits that do not overlap');
       }
+      if (edit.removed.length !== edit.to - edit.from) throw new ValidationError('A revision knows what each of its edits removed');
       end = edit.to;
     }
     return new Revision({ ...properties, at: new Date(properties.at), edits: properties.edits.map((edit) => ({ ...edit })) });
@@ -70,8 +72,8 @@ export class Revision {
     return new Date(this.properties.at);
   }
 
-  /** @returns Its edits, in the coordinates of the text before it. */
-  get edits(): readonly TextEdit[] {
+  /** @returns Its edits with what they removed, in the coordinates of the text before it. */
+  get edits(): readonly JournaledEdit[] {
     return this.properties.edits;
   }
 }
