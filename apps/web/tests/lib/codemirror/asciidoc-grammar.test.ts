@@ -3061,3 +3061,32 @@ test.each([
 ])('the blocks around a list or a title, in %j', (source, nodes) => {
   expect(topNodes(source).filter((name) => name !== '⚠')).toEqual(nodes);
 });
+
+describe('a preprocessor directive in a table', () => {
+  test.each([
+    ['[%header,format=csv]\n|===\ninclude::data/custmrs.csv[]\n|===\n', 'BlockMacro', []],
+    ['[cols="1,l"]\n,===\nAnn,2\nifdef::x[]\nBob,3\nendif::[]\n,===\n', 'Conditional', ['DataCell', 'LiteralDataCell', 'DataCell', 'LiteralDataCell']],
+    ['|===\ninclude::rows.adoc[]\n|a\n|===\n', 'BlockMacro', ['TableCell']],
+    ['|===\n|a\nifdef::x[]\n|b\nendif::[]\n|===\n', 'Conditional', ['TableCell', 'TableCell']],
+  ])('is no cell and no cell\'s text, in %j', (source, directive, cells) => {
+    const tree = parseDocument(source);
+    expect(hasNode(tree, directive)).toBe(true);
+    expect(hasNode(tree, '⚠')).toBe(false);
+    const names: string[] = [];
+    for (let node = tree.topNode.lastChild?.firstChild ?? null; node !== null; node = node.nextSibling) {
+      if (node.name.endsWith('Cell')) names.push(node.name);
+    }
+    expect(names).toEqual(cells);
+  });
+});
+
+test('a footnote ends at its bracket when a shift operator in it opens no reference', () => {
+  const tree = parseDocument('A.footnote:[Shift 1 << 2] Some prose.footnote:[See <<ref>> too] end.\n');
+  expect(collectNodes(tree, 'Footnote')).toHaveLength(2);
+});
+
+test('many open marks in a footnote cost one scan', () => {
+  const started = performance.now();
+  parseDocument(`x footnote:[${'<<a '.repeat(8000)}\n`);
+  expect(performance.now() - started).toBeLessThan(2000);
+});

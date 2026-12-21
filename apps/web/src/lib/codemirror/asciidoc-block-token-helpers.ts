@@ -1050,16 +1050,20 @@ export function passthroughLength(input: PeekInput, stops: CellStops | undefined
  * hold brackets of its own.
  *
  * @param input - The look-ahead view (cursor on the first mark).
- * @returns The length, or 0 when neither closes in the same paragraph.
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
+ * @param memo - The parse's scan memo and the cursor's absolute position.
+ * @returns The length, or 0 when the cursor is on neither.
  */
-function bracketedLength(input: PeekInput): number {
+function bracketedLength(input: PeekInput, stops: CellStops | undefined, memo?: { memo: SpanScanMemo; position: number }): number {
   const mark = input.peek(0);
-  const closer = mark === LANGLE ? 62 : RBRACK;
-  if ((mark !== LANGLE && mark !== LBRACK) || input.peek(1) !== mark) return 0;
-  for (let at = 2; input.peek(at) !== -1 && !(input.peek(at) === NEWLINE && input.peek(at + 1) === NEWLINE); at++) {
-    if (input.peek(at) === closer && input.peek(at + 1) === closer) return at + 2;
-  }
-  return 0;
+  if (input.peek(1) !== mark) return 0;
+  const isReference = mark === LANGLE;
+  const first = input.peek(2);
+  if (first === -1 || !(isReference ? /[\p{L}\p{N}_#/.:{]/u : /[\p{L}_:]/u).test(String.fromCodePoint(first))) return 0;
+  const close = isReference ? 62 : RBRACK;
+  const closer = rememberedCloser(input, 3, `${close}:pair${stops ?? ''}`, memo,
+    (offset) => input.peek(offset) === close && input.peek(offset + 1) === close, (offset) => endsCellAt(input, offset, stops));
+  return closer === null ? 0 : closer + 2;
 }
 
 /**
@@ -1084,7 +1088,7 @@ function footnoteCloser(input: PeekInput, stops: CellStops | undefined,
       return false;
     }
     if (code === LANGLE || code === LBRACK) {
-      macroEnd = at + bracketedLength(ahead);
+      macroEnd = at + bracketedLength(ahead, stops, memo === undefined ? undefined : { memo: memo.memo, position: memo.position + at });
       return false;
     }
     if (MACROS_IN_FOOTNOTES.some((name) => startsWithAt(input, at, name))) {

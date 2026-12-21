@@ -1,4 +1,4 @@
-import { isCommentLine, readDataRow, type DataTableFormat } from './asciidoc-data-table';
+import { directiveAt, isCommentLine, readDataRow, type DataTableFormat } from './asciidoc-data-table';
 import { MAX_COLUMNS, columnEntries } from './table-columns';
 import { ContextTracker, type InputStream } from '@lezer/lr';
 import { isLineStart, listMarkerKey } from './asciidoc-block-token-helpers';
@@ -605,14 +605,14 @@ function openDataTableFrame(input: InputStream, fence: string, attributes: Pendi
   let isUnderFence = true;
   for (let lines = 0; lines < 200 && input.peek(start - 1) !== -1; lines++) {
     const { text, end } = readLine(input, start);
-    const isComment = isCommentLine(input, start);
+    const isComment = isCommentLine(input, start) || directiveAt(input, start) !== null;
     if (!isComment && text.trim() !== '') break;
     if (!isComment) isUnderFence = false;
     start = end + 1;
   }
   const row = readDataRow(input, format, start);
   let next = row.end + 1;
-  while (input.peek(next - 1) !== -1 && isCommentLine(input, next)) next = readLine(input, next).end + 1;
+  while (input.peek(next - 1) !== -1 && (isCommentLine(input, next) || directiveAt(input, next) !== null)) next = readLine(input, next).end + 1;
   const isBlankBelow = input.peek(row.end) !== -1 && input.peek(next) !== -1 && readLine(input, next).text.trim() === '';
   const declared = columnStyles(attributes?.cols ?? '');
   const styles = declared.length > 0 ? declared : Array.from({ length: Math.min(MAX_COLUMNS, row.cells) }, () => 'd');

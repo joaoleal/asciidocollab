@@ -44,7 +44,7 @@ import {
   scanScriptMark,
   SpanScanMemo,
 } from './asciidoc-block-token-helpers';
-import { dataCellEnd, endsDataAt, isCommentLine, type DataTableFormat } from './asciidoc-data-table';
+import { dataCellEnd, directiveAt, endsDataAt, isCommentLine, type DataTableFormat } from './asciidoc-data-table';
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
@@ -736,6 +736,14 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     return true;
   }
 
+  /** The token of a line that is gone before Asciidoctor splits a table into cells: a comment or a preprocessor directive. */
+  function droppedLineToken(input: InputStream): number | null {
+    if (isCommentLine(input, 0)) return commentLineToken;
+    const directive = directiveAt(input, 0);
+    if (directive === null) return null;
+    return directive === 'include' ? blockMacroToken : conditionalToken;
+  }
+
   /** Read the next cell, separator or line end of a table of delimited data; not its fence or a blank line. */
   function acceptDataTableToken(input: InputStream, stack: Stack, table: DataTableFrame & DataTableFormat, stops: CellStops | undefined): boolean {
     const accept = (token: number, length: number): boolean => {
@@ -745,7 +753,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     };
     if (isLineStart(input)) {
       if (isBlankLine(input, 0) || endsDataAt(input, 0, table)) return false;
-      if (isCommentLine(input, 0)) return accept(commentLineToken, nextLineOffset(input, 0));
+      const dropped = droppedLineToken(input);
+      if (dropped !== null) return accept(dropped, nextLineOffset(input, 0));
     }
     if (input.next === NEWLINE) return accept(dataRowEndToken, 1);
     if (input.next === table.separator.codePointAt(0)) return accept(dataCellMark, 1);
@@ -1243,11 +1252,14 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (cellStops !== undefined && isVerbatim && !atFence && acceptCellEndInBlock(input, stack, cellStops)) return;
     const data = openDataTable(stack.context);
     if (data !== null && acceptDataTableToken(input, stack, { ...data, outerFences: openFences(stack.context) }, cellStops)) return;
-    // A comment line is dropped before the table is split into cells, a separator in it and all.
-    if (tableAt !== null && !isVerbatim && isLineStart(input) && isCommentLine(input, 0) &&
-        stack.canShift(commentLineToken) && !stack.canShift(commentBlockDelim)) {
-      input.acceptToken(commentLineToken, nextLineOffset(input, 0));
-      return;
+    // A comment line is dropped before the table is split into cells, a separator in it and all, and a
+    // preprocessor directive is resolved.
+    if (tableAt !== null && !isVerbatim && isLineStart(input) && !stack.canShift(commentBlockDelim)) {
+      const dropped = droppedLineToken(input);
+      if (dropped !== null && stack.canShift(dropped)) {
+        input.acceptToken(dropped, nextLineOffset(input, 0));
+        return;
+      }
     }
     if (tableAt !== null && !atFence) {
       const { table, innermost } = tableAt;

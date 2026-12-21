@@ -457,3 +457,14 @@ test.each([
 ])('the titles outside the items of a list, in %j', (content, expected) => {
   expect(computeHeadingLevels(content).map(({ line }) => line)).toEqual(expected);
 });
+
+test.each([
+  ['= Doc\n:ns: std::\n\n== Section\n', [1, 4]],
+  ['[source,cpp]\nusing std::\n\n== Three\n', [4]],
+  ['[verse]\nusing std::\n\n== Three\n', [4]],
+  ['image::x.png[a:: b]\n== Two\n', [2]],
+  ['.Using std::\nimage::x.png[]\n\n== Two\n', [4]],
+  ['[quote]\nusing std::\n\n== Text\n', []],
+])('a line that only looks like a list term opens no list, in %j', (content, expected) => {
+  expect(computeHeadingLevels(content).map(({ line }) => line)).toEqual(expected);
+});

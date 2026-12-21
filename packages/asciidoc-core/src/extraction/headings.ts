@@ -138,7 +138,7 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
       isDiscrete = false;
       continue;
     }
-    if (isItem && !isInItem) list.open(line);
+    if (!isInItem) list.startBlock(line);
     if (!keepsBlockAttributes(line)) isDiscrete = false;
     if (!BOUNDARY_CONSTRUCT_RE.test(trimmed)) inParagraph = true;
   }

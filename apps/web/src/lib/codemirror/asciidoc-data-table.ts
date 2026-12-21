@@ -106,6 +106,24 @@ export function isCommentLine(input: LookAhead, offset: number): boolean {
   return input.peek(offset) === SLASH && input.peek(offset + 1) === SLASH && input.peek(offset + 2) !== SLASH;
 }
 
+/** A preprocessor directive alone on its line, but an escaped one. */
+const DIRECTIVE_RE = /^(ifn?def|ifeval|endif|include)::.*\][ \t]*$/;
+
+/**
+ * The preprocessor directive the line at `offset` holds, which Asciidoctor resolves before it reads any table.
+ *
+ * @param input - The text ahead.
+ * @param offset - The first char of the line.
+ * @returns The directive's name (`include`, `ifdef`…), or `null` for any other line.
+ */
+export function directiveAt(input: LookAhead, offset: number): string | null {
+  const first = input.peek(offset);
+  if (first !== 105 && first !== 101) return null;
+  let line = '';
+  for (let at = offset; input.peek(at) !== NEWLINE && input.peek(at) !== -1; at++) line += String.fromCodePoint(input.peek(at));
+  return DIRECTIVE_RE.exec(line)?.[1] ?? null;
+}
+
 /** Whether nothing but whitespace follows an offset on its line, which Asciidoctor strips: a tab there separates nothing. */
 function endsLineAt(input: LookAhead, offset: number): boolean {
   let at = offset;

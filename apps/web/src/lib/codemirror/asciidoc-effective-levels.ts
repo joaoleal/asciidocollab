@@ -400,7 +400,7 @@ export function computeHeadingLevels(
     // below it is absorbed) — unless it is itself a single-line block construct, which leaves
     // the next line at a boundary where a heading is still recognised.
     if (!keepsBlockAttributes(line)) pendingDiscrete = false;
-    if (isItem && !isInItem) list.open(line);
+    if (!isInItem) list.startBlock(line);
     if (!isBoundaryBlockConstruct(trimmed)) inParagraph = true;
     cursor += line.length + 1;
   }

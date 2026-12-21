@@ -273,7 +273,9 @@ bodyLine    { rawBodyLine | verbatimTextToken | blankLine }
 // The rows of a table of delimited data. Asciidoctor splits them into cells first (a quoted cell may hold
 // separators and lines), then reads each cell in its column's style. A cell is one token, quotes included;
 // the language parses the text in it on its own and lays that tree over it.
-dataBody { (dataTableCell | DataCellMark | dataRowEndToken | blankLine | CommentLine)* }
+// A line that is gone before a table is split into cells: a comment, or a directive resolved before that.
+droppedLine { CommentLine | Conditional | BlockMacro }
+dataBody { (dataTableCell | DataCellMark | dataRowEndToken | blankLine | droppedLine)* }
 dataTableCell {
   DataCell | LiteralDataCell | MonospaceDataCell | StrongDataCell | EmphasisDataCell | HeaderDataCell |
   HeaderStyleDataCell | AsciidocDataCell
@@ -293,7 +295,7 @@ DataCellMark        { dataCellMark }
 // too, and runs to the next one, across lines. The tokenizer names the cell's style in its mark (from
 // the cell's specifier, else its column in `cols`; none in the header row), and the style decides how
 // the text parses: a literal cell is verbatim, an AsciiDoc cell holds blocks, the rest are inline text.
-tableBody   { (blankLine | CommentLine)* LeadingTableCell? tableCell* }
+tableBody   { (blankLine | droppedLine)* LeadingTableCell? tableCell* }
 tableCell {
   TableCell | LiteralTableCell | MonospaceTableCell | StrongTableCell | EmphasisTableCell | HeaderTableCell |
   HeaderStyleTableCell | AsciidocTableCell
@@ -310,8 +312,8 @@ HeaderTableCell    { TableCellMark<headerCellMark>    cellText? }
 HeaderStyleTableCell { TableCellMark<headerStyleCellMark> cellText? }
 AsciidocTableCell  { TableCellMark<asciidocCellMark>  block* }
 // A comment line is dropped before the table is split into cells, so it may stand anywhere in one.
-cellText        { (inline | nl | blankLineToken | CommentLine)+ }
-literalCellBody { (LiteralCellText | nl | blankLineToken | CommentLine)* }
+cellText        { (inline | nl | blankLineToken | droppedLine)+ }
+literalCellBody { (LiteralCellText | nl | blankLineToken | droppedLine)* }
 LiteralCellText { literalCellText }
 // The separator with the specifier written before it (`|`, `a|`, `2+|`): markup, so it recedes.
 TableCellMark<mark> { mark }

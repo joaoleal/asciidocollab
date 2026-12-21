@@ -33,11 +33,19 @@ export function keepsBlockAttributes(line: string): boolean {
   return BLOCK_ATTRIBUTES_RE.test(line) || LEADS_BLOCK_RE.test(line) || line.startsWith('//') || DIRECTIVE_RE.test(line);
 }
 
+/** A block macro alone on its line, which Asciidoctor looks for before a list. */
+const BLOCK_MACRO_RE = /^[\p{L}\p{N}_-]+::[^\s[]*\[.*\][ \t]*$/u;
+
+/** An attribute line whose style makes the paragraph below it one block, whatever its lines look like. */
+const PARAGRAPH_STYLE_RE = /^\[(?:source|listing|literal|verse)(?=[\],.#%])[^\]]*\][ \t]*$/;
+
 /** Follows a document line by line and tells the lines a list item holds from those after every list. */
 export class ListScope {
   private place: Place = 'outside';
   /** Whether the outermost list open is a description list, which an attribute line ends. */
   private isUnderTerm = false;
+  /** Whether an attribute line above makes the next block a paragraph even where a list marker opens it. */
+  private isParagraphNext = false;
 
   /**
    * Take the next line outside every delimited block in.
@@ -46,23 +54,32 @@ export class ListScope {
    * @returns Whether it belongs to a list item, an item of a list already open included.
    */
   read(line: string): boolean {
-    if (this.place === 'outside') return false;
+    if (this.place === 'outside') {
+      if (PARAGRAPH_STYLE_RE.test(line)) this.isParagraphNext = true;
+      return false;
+    }
     this.place = this.placeAfter(line);
     return this.place !== 'outside';
   }
 
   /**
-   * Open a list at an item outside every list.
+   * Take the first line of a block outside every list in: it opens a list when it is an item, and no block
+   * macro, title, attribute entry or paragraph of its own style.
    *
-   * @param line - The item's first line.
+   * @param line - The first line of the block, without its newline.
    */
-  open(line: string): void {
-    this.isUnderTerm = isTermLine(line);
-    this.place = placeInItem(line);
+  startBlock(line: string): void {
+    if (keepsBlockAttributes(line)) return;
+    if (!this.isParagraphNext && isListItemLine(line) && !BLOCK_MACRO_RE.test(line)) {
+      this.isUnderTerm = isTermLine(line);
+      this.place = placeInItem(line);
+    }
+    this.isParagraphNext = false;
   }
 
   /** Take the opening fence of a delimited block in: it ends every list no `+` attaches it to. */
   openBlock(): void {
+    this.isParagraphNext = false;
     this.place = this.place.startsWith('attaching') ? 'inside' : 'outside';
   }
 
