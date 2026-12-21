@@ -136,6 +136,54 @@ comment gives the reason.
 The agent answers in the same thread and links its suggestions to it. Accepting the
 last open suggestion that answers a task closes the task.
 
+[#ai-edits]
+=== Direct edits
+
+In a project whose owners allow it, an agent you gave the permission *Edit files
+directly* changes the text without asking first. The change goes through the same
+live document you type in, so you see it arrive as you would a colleague's typing.
+
+It never overwrites anyone's work. With each change the agent sends the exact text
+it means to replace, and {product-name} compares that with the document at the
+moment of the change:
+
+* If you edited another passage since the agent read the file, both changes stay.
+* If you edited the passage the agent wants to change, the agent is refused and
+  gets the text as it is now. Your wording stays.
+
+A change that removes a large part of a file waits for a person. It appears behind
+*Waiting for review* with the text it would remove. You can approve it if the agent
+works for you or you own the project, and any editor can reject it. Undecided, it
+expires after 24 hours.
+
+Text an agent changed keeps a mark for 30 days; point at it to read which agent
+changed it, for whom and when. To get an old text back, use
+<<git,the project's git history>>.
+
+[#ai-presence]
+=== Seeing agents at work
+
+Before a longer piece of work an agent can open an *edit session*: it names the
+files it works on and, if it likes, claims the lines or sections it is about to
+change. You then see it in several places:
+
+In the editor:: A badge such as "Writer for Ana" stands among the people in the
+file and says what the agent does. A claimed region has a coloured band with the
+same name, and a dashed cursor stands where the agent last changed the text.
+In the file tree:: A robot icon marks the files an agent is working in. Point at
+it, or move the keyboard focus to it, for the names.
+In the project header:: A button counts the agents active now and lists what each
+one is doing.
+In the review panel:: Suggestions, comments and requests carry the badge of the
+agent that made them.
+
+A claim keeps other agents out of the region. You can type inside it as anywhere
+else, and the agent is told what you changed with the next answer it gets.
+
+The band goes away when the agent closes its session, or five minutes after its last
+request. The session itself ends ten minutes after that request. Pausing or revoking
+the grant ends both at once.
+
 [#ai-safety]
 === The safety model
 

@@ -95,11 +95,17 @@ export function agentEditSessionDriver(domain: Domain, repository: AgentEditSess
       return (await repository.create(session, openLimit)) ? id : null;
     },
     find: async (grant, id, now) => snapshotOrNull(await repository.findOpen(grantOf(grant), sessionId(id), now)),
-    renew: async (grant, now) => (await repository.renewOpen(grantOf(grant), now)).map((session) => snapshot(session)),
+    renew: async (grant, now) => {
+      const renewed = await repository.renewOpen(grantOf(grant), now);
+      return renewed.map((session) => snapshot(session));
+    },
     changeActivity: async (grant, id, activity, now) => snapshotOrNull(await repository.changeActivity(grantOf(grant), sessionId(id), activity, now)),
     markSeen: (grant, file, version, now) => repository.markSeen(grantOf(grant), fileOf(file), version, now),
     close: async (grant, id, now) => (await repository.close(grantOf(grant), sessionId(id), now)) !== null,
-    closeAll: async (selector, now) => (await repository.closeAll(select(selector), now)).map(({ id }) => id.value),
+    closeAll: async (selector, now) => {
+      const closed = await repository.closeAll(select(selector), now);
+      return closed.map(({ id }) => id.value);
+    },
     deleteEnded: (now) => repository.deleteEnded(now),
   };
 }
