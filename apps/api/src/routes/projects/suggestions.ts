@@ -71,6 +71,8 @@ function entryOf(item: ReviewQueueItem): ReviewQueueEntryDto {
       grantId: action.grantId.value,
       agent: { displayName: item.agentName, kind: 'agent' },
       actsFor: item.userName,
+      askedBy: item.requestedByName,
+      mayDecide: item.mayDecide,
       decidedBy: null,
       failureReason: action.failureReason,
       createdAt: action.createdAt.toISOString(),

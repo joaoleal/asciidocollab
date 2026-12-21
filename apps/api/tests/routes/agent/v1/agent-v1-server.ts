@@ -55,6 +55,8 @@ export interface ReadStubs {
   withdrawSuggestions: jest.Mock;
   listReviewItems: jest.Mock;
   replyAsAgent: jest.Mock;
+  editFile: jest.Mock;
+  getPendingAction: jest.Mock;
 }
 
 /** A built server and the stubs behind it. */
@@ -165,6 +167,8 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     withdrawSuggestions: jest.fn(),
     listReviewItems: jest.fn(),
     replyAsAgent: jest.fn(),
+    editFile: jest.fn(),
+    getPendingAction: jest.fn(),
   };
   decorateApp(app, 'config', {
     agent: { api: each(limits.perGrant ?? 1000), apiPerClient: each(1000), streams: { perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 } },
@@ -224,6 +228,8 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     withdrawSuggestions: { execute: stubs.withdrawSuggestions },
     listReviewItems: { execute: stubs.listReviewItems },
     replyAsAgent: { execute: stubs.replyAsAgent },
+    editFile: { execute: stubs.editFile },
+    getPendingAction: { execute: stubs.getPendingAction },
     countOpenSuggestions: async () => 4,
     streams: { unregister: stubs.unregisterStream },
   });

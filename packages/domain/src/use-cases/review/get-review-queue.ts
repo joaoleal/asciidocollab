@@ -12,6 +12,7 @@ import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
+import { mayDecidePendingAction } from '../agent/decide-pending-action';
 import { pendingActionFiles } from '../agent/pending-action-files';
 import { describeSuggestions, type DescribedSuggestion, type DescribeSuggestionsDependencies } from './describe-suggestions';
 import { REVIEW_RESOURCE_TYPE } from './review-authorization';
@@ -43,6 +44,10 @@ export interface ReviewQueueActionItem {
   readonly agentName: string;
   /** The display name of the member the agent acts for. */
   readonly userName: string;
+  /** The display name of the member who asked the agent for it, or null. */
+  readonly requestedByName: string | null;
+  /** Whether the person reading the queue may approve and reject it. */
+  readonly mayDecide: boolean;
 }
 
 /** A suggestion waiting for a decision, open or outdated. */
@@ -188,7 +193,7 @@ export class GetReviewQueueUseCase {
     const rest = after === null ? entries : entries.filter(({ key }) => key > after);
     const page = rest.slice(0, size);
     const next = rest.length > size ? (page.at(-1)?.key ?? null) : null;
-    return { success: true, value: { items: await this.load(input.projectId, page), total: entries.length, next } };
+    return { success: true, value: { items: await this.load(input, page), total: entries.length, next } };
   }
 
   /** Lists the keys of the suggestions that pass the filters. */
@@ -204,14 +209,14 @@ export class GetReviewQueueUseCase {
   }
 
   /** Loads a page's items; a suggestion decided since its key was listed is left out. */
-  private async load(projectId: ProjectId, page: readonly QueueEntry[]): Promise<ReviewQueueItem[]> {
+  private async load({ projectId, actorId }: GetReviewQueueInput, page: readonly QueueEntry[]): Promise<ReviewQueueItem[]> {
     const ids = page.flatMap(({ suggestionId }) => (suggestionId === null ? [] : [suggestionId]));
     const suggestions = ids.length === 0 ? [] : await this.dependencies.reviews.findSuggestions(projectId, ids);
     const described = await describeSuggestions(this.dependencies, projectId, suggestions);
     const byId = new Map(described.map((item) => [item.suggestion.id.value, item]));
     const items: ReviewQueueItem[] = [];
     for (const { action, suggestionId } of page) {
-      if (action !== null) items.push(await this.itemOf(action));
+      if (action !== null) items.push(await this.itemOf(action, actorId));
       const suggestion = suggestionId === null ? undefined : byId.get(suggestionId.value);
       if (suggestion !== undefined) items.push({ kind: 'suggestion', ...suggestion });
     }
@@ -219,15 +224,26 @@ export class GetReviewQueueUseCase {
   }
 
   /**
-   * Joins an action with the names a person reads it by.
+   * Joins an action with the names a person reads it by, and whether that person may decide it.
    *
    * @param action - What waits for approval.
-   * @returns The action with the names of its agent and member.
+   * @param actorId - Who reads the queue.
+   * @returns The action with its names.
    */
-  private async itemOf(action: PendingAction): Promise<ReviewQueueActionItem> {
-    const grant = await this.dependencies.grants.findById(action.grantId);
-    const client = grant === null ? null : await this.dependencies.clients.findById(grant.agentClientId);
-    const user = grant === null ? null : await this.dependencies.users.findById(grant.userId);
-    return { kind: 'pending-action', action, agentName: client?.name ?? '', userName: user?.displayName ?? '' };
+  private async itemOf(action: PendingAction, actorId: UserId): Promise<ReviewQueueActionItem> {
+    const { grants, clients, users, members } = this.dependencies;
+    const grant = await grants.findById(action.grantId);
+    const client = grant === null ? null : await clients.findById(grant.agentClientId);
+    const user = grant === null ? null : await users.findById(grant.userId);
+    const asker = action.requestedById === null ? null : await users.findById(action.requestedById);
+    const member = await members.findByCompositeKey(action.projectId, actorId);
+    return {
+      kind: 'pending-action',
+      action,
+      agentName: client?.name ?? '',
+      userName: user?.displayName ?? '',
+      requestedByName: asker?.displayName ?? null,
+      mayDecide: mayDecidePendingAction(actorId, member, grant),
+    };
   }
 }

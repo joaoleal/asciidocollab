@@ -5,9 +5,13 @@ import {
   AgentRefusedError,
   AgentStateTransitionError,
   AnchorsChangedError,
+  ApplyOutcomeUnknownError,
+  BaseVersionRequiredError,
   CollaborativeDocumentUnavailableError,
   ContentNotFoundError,
+  DeadlineExceededError,
   DomainError,
+  EditConflictError,
   FileConflictError,
   FileNodeNotFoundError,
   GitConflictNotFoundError,
@@ -19,9 +23,11 @@ import {
   RepositoryNotConnectedError,
   ReviewItemNotFoundError,
   ReviewOperationInvalidError,
+  StaleVersionError,
   UserNotFoundError,
   ValidationError,
 } from '@asciidocollab/domain';
+import type { ChangedAnchor, EditConflict } from '@asciidocollab/domain';
 import { agentProblemType, untrustedText } from '@asciidocollab/shared';
 import type { EditConflictDto, OAuthErrorCode, OAuthErrorDto, ProblemDetailsDto } from '@asciidocollab/shared';
 import { extractRetryAfterSeconds } from './error-handler';
@@ -77,6 +83,20 @@ export function refusalProblem(refusal: AgentRefusal, limitStatus: 413 | 422 = 4
 }
 
 /**
+ * Maps changes that did not fit, with the text now there marked as data.
+ *
+ * @param conflicts - The changes, by their position in the request; without a reason their text changed.
+ * @returns The wire form.
+ */
+export function editConflictDtos(conflicts: readonly (EditConflict | ChangedAnchor)[]): EditConflictDto[] {
+  return conflicts.map((conflict) => ({
+    index: conflict.index,
+    reason: 'reason' in conflict ? conflict.reason : 'changed',
+    current: conflict.current === null ? null : untrustedText(conflict.current),
+  }));
+}
+
+/**
  * Builds the 409 for an edit batch whose changes could not all land, listing each with the text now there.
  *
  * @param conflicts - The changes that did not land, by their position in the request.
@@ -87,6 +107,33 @@ export function conflictProblem(conflicts: EditConflictDto[]): ProblemDetailsDto
     ...problem('edit_conflict', 409, 'Edit conflict', 'Some changes no longer match the document; re-read and retry them.'),
     conflicts,
   };
+}
+
+/** Maps why an edit did not change a file, or null for another error. */
+function editProblem(error: DomainError): ProblemDetailsDto | null {
+  if (error instanceof EditConflictError) return conflictProblem(editConflictDtos(error.conflicts));
+  if (error instanceof BaseVersionRequiredError) {
+    return problem('base_version_required', 428, 'Base version required', 'Say which version of the file the changes were made against.');
+  }
+  if (error instanceof StaleVersionError) {
+    const stale = problem('version_too_old', 412, 'Version too old', 'The file changed too long ago to follow; read it again.');
+    return { ...stale, currentVersion: error.currentVersion };
+  }
+  if (error instanceof DeadlineExceededError) {
+    return problem('deadline_exceeded', 503, 'Deadline exceeded', 'The live document did not answer in time and nothing changed; retry shortly.');
+  }
+  if (error instanceof ApplyOutcomeUnknownError) {
+    return problem('outcome_unknown', 504, 'Outcome unknown', 'The answer was lost, so the change may have landed; read the file again.');
+  }
+  return null;
+}
+
+/** Maps a change that comes too late or too early for its subject, or null for another error. */
+function stateProblem(error: DomainError): ProblemDetailsDto | null {
+  if (error instanceof AgentStateTransitionError || error instanceof ReviewOperationInvalidError) {
+    return problem('state_conflict', 409, 'State conflict', 'The resource is no longer in a state that allows this.');
+  }
+  return null;
 }
 
 /**
@@ -115,15 +162,8 @@ export function domainErrorProblem(error: DomainError): ProblemDetailsDto {
   if (error instanceof CollaborativeDocumentUnavailableError) {
     return problem('collaboration_unavailable', 503, 'Collaboration unavailable', 'The live document cannot be read right now; retry shortly.');
   }
-  if (error instanceof AnchorsChangedError) {
-    return conflictProblem(
-      error.changes.map(({ index, current }) => ({ index, reason: 'changed', current: current === null ? null : untrustedText(current) })),
-    );
-  }
-  if (error instanceof AgentStateTransitionError || error instanceof ReviewOperationInvalidError) {
-    return problem('state_conflict', 409, 'State conflict', 'The resource is no longer in a state that allows this.');
-  }
-  return INTERNAL_ERROR;
+  if (error instanceof AnchorsChangedError) return conflictProblem(editConflictDtos(error.changes));
+  return editProblem(error) ?? stateProblem(error) ?? INTERNAL_ERROR;
 }
 
 /**

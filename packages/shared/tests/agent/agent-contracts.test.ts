@@ -8,6 +8,7 @@ import {
   agentProposalSchema,
   decideSuggestionsSchema,
   directEditBatchSchema,
+  directEditBodySchema,
   agentReviewBodySchemas,
   createSuggestionSchema,
   declineAllForAgentSchema,
@@ -164,6 +165,25 @@ describe('direct edits', () => {
     expect(directEditBatchSchema.safeParse({ baseVersion: 1, mode: 'atomic', edits: [] }).success).toBe(false);
     expect(directEditBatchSchema.safeParse({ baseVersion: 1, mode: 'whatever', edits: [edit] }).success).toBe(false);
     expect(directEditBatchSchema.safeParse({ mode: 'atomic', edits: [edit] }).success).toBe(false);
+  });
+
+  it('is all or nothing unless it says otherwise', () => {
+    expect(directEditBatchSchema.parse({ baseVersion: 1, edits: [edit] }).mode).toBe('atomic');
+  });
+
+  it('refuses text cut in the middle of a character, which a document cannot hold', () => {
+    const half = '\uD83D';
+    const batch = (change: object) => directEditBatchSchema.safeParse({ baseVersion: 1, edits: [{ ...edit, ...change }] }).success;
+    expect(batch({ replacement: `a${half}` })).toBe(false);
+    expect(batch({ expected: half })).toBe(false);
+    expect(batch({ anchor: { occurrence: { text: half, n: 1 } } })).toBe(false);
+    expect(batch({ replacement: '\uD83D\uDE00' })).toBe(true);
+    const proposal = { title: 'x', rationale: 'y', suggestions: [{ fileId: FILE, anchor: edit.anchor, expected: 'a', op: 'REPLACE', text: half }] };
+    expect(agentProposalSchema.safeParse(proposal).success).toBe(false);
+  });
+
+  it('describes its body as JSON Schema, with the mode optional', () => {
+    expect(directEditBodySchema()).toMatchObject({ type: 'object', required: ['baseVersion', 'edits'], additionalProperties: false });
   });
 });
 

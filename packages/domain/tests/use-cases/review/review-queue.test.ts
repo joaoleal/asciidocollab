@@ -52,6 +52,7 @@ const MISSING_PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440019')
 const EDITOR = UserId.create('550e8400-e29b-41d4-a716-446655440002');
 const VIEWER = UserId.create('550e8400-e29b-41d4-a716-446655440003');
 const STRANGER = UserId.create('550e8400-e29b-41d4-a716-446655440004');
+const OWNER = UserId.create('550e8400-e29b-41d4-a716-446655440005');
 const CLIENT = AgentClientId.create('550e8400-e29b-41d4-a716-446655440021');
 const FILE = FileNodeId.create('550e8400-e29b-41d4-a716-446655440031');
 const DOCUMENT = DocumentId.create('550e8400-e29b-41d4-a716-446655440041');
@@ -122,7 +123,7 @@ async function queueWorld() {
   const dependencies: ReviewQueueDependencies = {
     projects, members, pendingActions, grants, clients, users, reviews, proposals, fileNodes, documents,
   };
-  return { pendingActions, grant, reviews, proposals, dependencies };
+  return { members, pendingActions, grant, reviews, proposals, dependencies };
 }
 
 /** The id of an item, whichever kind it is. */
@@ -139,20 +140,21 @@ type QueueWorld = Awaited<ReturnType<typeof queueWorld>>;
  * @param overrides - The fields that differ from an undecided delete of the first file in the project.
  * @param overrides.projectId - The project the action changes.
  * @param overrides.grantId - The grant that asked.
+ * @param overrides.requestedById - Who asked the agent for it.
  * @param overrides.payload - The request the action replays.
  * @param overrides.minutes - Minutes after the base time it was requested, for the order.
  * @returns The action.
  */
 async function pending(
   world: QueueWorld,
-  overrides: { projectId?: ProjectId; grantId?: AgentGrantId; payload?: JsonObject; minutes?: number } = {},
+  overrides: { projectId?: ProjectId; grantId?: AgentGrantId; requestedById?: UserId; payload?: JsonObject; minutes?: number } = {},
 ): Promise<PendingAction> {
   const createdAt = new Date(NOW.getTime() + (overrides.minutes ?? 0) * 60_000);
   const action = PendingAction.create({
     id: PendingActionId.create(randomUUID()),
     projectId: overrides.projectId ?? PROJECT,
     grantId: overrides.grantId ?? world.grant.id,
-    requestedById: null,
+    requestedById: overrides.requestedById ?? null,
     kind: 'DELETE',
     payload: overrides.payload ?? { fileNodeId: FILE.value },
     effects: ['Deletes install.adoc'],
@@ -190,6 +192,21 @@ describe('GetReviewQueueUseCase', () => {
       ['pending-action', first.id.value, 'Writer', 'Eddie'],
       ['pending-action', second.id.value, 'Writer', 'Eddie'],
     ]);
+  });
+
+  it('names who asked for an action and tells the agent’s user and owners that they may decide it', async () => {
+    const world = await queueWorld();
+    await world.members.addMember(new ProjectMember(PROJECT, OWNER, Role.create('owner')));
+    await pending(world, { requestedById: VIEWER });
+    const queue = new GetReviewQueueUseCase(world.dependencies);
+    const seen = async (actorId: UserId) => {
+      const page = await queue.execute({ actorId, projectId: PROJECT, grantId: null, fileNodeId: null, after: null, limit: 50 });
+      return page.success ? page.value.items[0] : null;
+    };
+
+    expect(await seen(EDITOR)).toMatchObject({ requestedByName: 'Vera', mayDecide: true });
+    expect(await seen(OWNER)).toMatchObject({ mayDecide: true });
+    expect(await seen(VIEWER)).toMatchObject({ mayDecide: false });
   });
 
   it('filters by agent and by the file an action names, and pages', async () => {

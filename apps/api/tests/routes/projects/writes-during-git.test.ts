@@ -3,11 +3,18 @@ import Fastify from 'fastify';
 import type { FastifyInstance, InjectOptions } from 'fastify';
 import {
   AcceptSuggestionsUseCase,
+  AgentGrantId,
+  AgentRefusal,
+  ApprovePendingAction,
   CreateFileUseCase,
   DeleteFileUseCase,
   DocumentId,
+  EditAgentFile,
   FileNodeId,
   GitWriteGuard,
+  HeldEditExecutor,
+  PendingAction,
+  PendingActionId,
   RenameFileUseCase,
   RenameSymbolUseCase,
   ReplaceProjectContentUseCase,
@@ -18,15 +25,18 @@ import {
   Timestamps,
   UndoAcceptedChangesForUserUseCase,
   UploadAssetUseCase,
+  UserId,
   type GitOperationKind,
   ProjectId,
   YjsStateId,
 } from '@asciidocollab/domain';
+import { agentEditsRoutes } from '../../../src/routes/agent/v1/edits';
 import { assetsRoutes } from '../../../src/routes/projects/assets';
 import { fileContentRoutes } from '../../../src/routes/projects/file-content';
 import { fileTreeCreateRoutes } from '../../../src/routes/projects/file-tree-create';
 import { fileTreeDeleteRoutes } from '../../../src/routes/projects/file-tree-delete';
 import { fileTreePatchRoutes } from '../../../src/routes/projects/file-tree-patch';
+import { pendingActionRoutes } from '../../../src/routes/projects/pending-actions';
 import { projectRefactoringRoutes } from '../../../src/routes/projects/refactoring';
 import { projectSearchRoutes } from '../../../src/routes/projects/search';
 import { suggestionRoutes } from '../../../src/routes/projects/suggestions';
@@ -43,6 +53,8 @@ const FOLDER_ID = '550e8400-e29b-41d4-a716-446655440004';
 
 const DOCUMENT_ID = '550e8400-e29b-41d4-a716-446655440005';
 const SUGGESTION_ID = '550e8400-e29b-41d4-a716-446655440006';
+const ACTION_ID = '550e8400-e29b-41d4-a716-446655440007';
+const GRANT_ID = '550e8400-e29b-41d4-a716-446655440008';
 const SUGGESTED_AT = new Date('2026-12-20T12:00:00.000Z');
 
 /** What applies accepted suggestions and undos to the live documents: the writing of both. */
@@ -85,6 +97,7 @@ const WRITES: ReadonlyArray<[string, { execute: unknown }, InjectOptions]> = [
     url: `/projects/${PROJECT_ID}/suggestions/undo-accept`,
     payload: { changes: [{ fileId: FILE_ID, range: 'AAEC', expected: 'new', replacement: 'old' }] },
   }],
+  ['an approved request of an agent', liveSide, { method: 'POST', url: `/projects/${PROJECT_ID}/pending-actions/${ACTION_ID}/approve` }],
   ['a deletion', DeleteFileUseCase.prototype, { method: 'DELETE', url: `/projects/${PROJECT_ID}/files/${FILE_ID}` }],
   ['a symbol rename', RenameSymbolUseCase.prototype, {
     method: 'POST',
@@ -168,6 +181,54 @@ function suggestionDecisions(app: FastifyInstance) {
   };
 }
 
+/** A held change as the store returns it, waiting or claimed by its approver. */
+function heldChange(state: 'PENDING' | 'APPROVED'): PendingAction {
+  return PendingAction.create({
+    id: PendingActionId.create(ACTION_ID),
+    projectId: ProjectId.create(PROJECT_ID),
+    grantId: AgentGrantId.create(GRANT_ID),
+    requestedById: null,
+    kind: 'OVERSIZE_EDIT',
+    payload: { fileNodeId: FILE_ID, edits: [{ anchor: 'AAEC', expected: 'old', replacement: 'new' }] },
+    effects: ['Changes one.adoc'],
+    state,
+    decidedById: state === 'PENDING' ? null : UserId.create('550e8400-e29b-41d4-a716-446655440001'),
+    decidedAt: state === 'PENDING' ? null : SUGGESTED_AT,
+    failureReason: null,
+    expiresAt: new Date(SUGGESTED_AT.getTime() + 1000),
+    createdAt: SUGGESTED_AT,
+  });
+}
+
+/** The agent's edit and the approval of a held one as the container builds them, for an agent that may edit or may not. */
+function agentEdits(app: FastifyInstance, allowed: boolean) {
+  const { projectMember, contentWrites, gitOperation, auditLog } = app.repos;
+  const grant = { id: AgentGrantId.create(GRANT_ID), userId: UserId.create(GRANT_ID), agentClientId: UserId.create(GRANT_ID), scopes: [] };
+  const file = { id: FileNodeId.create(FILE_ID), projectId: ProjectId.create(PROJECT_ID), type: { value: 'file' }, path: { value: '/one.adoc' } };
+  const decision = { allowed: true, needsApproval: false, grant, role: 'owner', policy: { deletionThresholdPercent: 20, deletionThresholdChars: 2000 } };
+  const shared = {
+    members: projectMember,
+    auditLog,
+    gitWriteGuard: new GitWriteGuard(contentWrites, gitOperation),
+    authorizer: { evaluate: async () => (allowed ? decision : { allowed: false, refusal: AgentRefusal.notInGrant() }) },
+    settings: { defaults: async () => ({ batchMaxChanges: 100, batchMaxBytes: 1000 }) },
+    consumeQuota: { execute: async () => ({ success: true, value: { used: 1, left: 1 } }) },
+    fileNodes: { findById: async () => file },
+    documents: { findByFileNodeId: async () => ({ id: DocumentId.create(DOCUMENT_ID), yjsStateId: YjsStateId.create(DOCUMENT_ID) }) },
+    collaboration: { applyAnchoredEdits: () => liveSide.execute() },
+    grants: { findById: async () => grant },
+    clients: { findById: async () => null },
+    events: { publish: jest.fn() },
+    clock: { now: () => SUGGESTED_AT },
+    collabDeadlineMs: 1000,
+    pendingActions: { findById: async () => heldChange('PENDING'), claimForDecision: async () => heldChange('APPROVED'), save: async () => {} },
+  };
+  return {
+    editFile: new EditAgentFile(shared as never),
+    approvePendingAction: new ApprovePendingAction({ ...shared, executors: { OVERSIZE_EDIT: new HeldEditExecutor(shared as never) } } as never),
+  };
+}
+
 async function buildServer(kind: GitOperationKind | null, role: string | null = 'owner') {
   const steps: string[] = [];
   const app = Fastify();
@@ -180,6 +241,8 @@ async function buildServer(kind: GitOperationKind | null, role: string | null = 
         suggestionAccept: LIMITS,
         suggestionUndoAccept: LIMITS,
         suggestionReject: LIMITS,
+        pendingActionApprove: LIMITS,
+        pendingActionReject: LIMITS,
       },
     },
     storage: { maxUploadSizeBytes: 1000 },
@@ -216,7 +279,8 @@ async function buildServer(kind: GitOperationKind | null, role: string | null = 
       },
     },
   });
-  decorateApp(app, 'agent', suggestionDecisions(app));
+  decorateApp(app, 'agent', { ...suggestionDecisions(app), ...agentEdits(app, role !== null) });
+  app.decorateRequest('agentAuth', { getter: () => ({ principal: { grantId: AgentGrantId.create(GRANT_ID) } }) } as never);
   decorateApp(app, 'stores', { fileStore: {} });
   decorateApp(app, 'fileTreeEventBus', { emit: jest.fn() });
   for (const routes of [
@@ -228,6 +292,8 @@ async function buildServer(kind: GitOperationKind | null, role: string | null = 
     projectRefactoringRoutes,
     projectSearchRoutes,
     suggestionRoutes,
+    pendingActionRoutes,
+    agentEditsRoutes,
   ]) {
     await app.register(routes);
   }
@@ -281,6 +347,42 @@ describe.each(WRITES)('%s while git is at work in the files', (_name, useCase, r
     const response = await app.inject(request);
 
     expect(response.statusCode).toBe(403);
+    expect(steps).toEqual([]);
+    await app.close();
+  });
+});
+
+describe('an agent’s direct edit while git is at work in the files', () => {
+  const request: InjectOptions = {
+    method: 'POST',
+    url: `/projects/${PROJECT_ID}/files/${FILE_ID}/edits`,
+    payload: { baseVersion: 1, edits: [{ anchor: { lines: [1, 1] }, expected: 'old', replacement: 'new' }] },
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('is refused with nothing written while git changes them', async () => {
+    const { app, steps } = await buildServer('PULL');
+    recordWriting(liveSide, steps);
+    const response = await app.inject(request);
+    expect(response.statusCode).toBe(409);
+    expect(response.json().type).toContain('git_operation_in_progress');
+    expect(steps).toEqual(['announced', 'looked', 'over']);
+    await app.close();
+  });
+
+  it('is announced before git is looked up, and until it is written', async () => {
+    const { app, steps } = await buildServer(null);
+    recordWriting(liveSide, steps);
+    await app.inject(request);
+    expect(steps).toEqual(['announced', 'looked', 'written', 'over']);
+    await app.close();
+  });
+
+  it('tells an agent outside its grant nothing about git', async () => {
+    const { app, steps } = await buildServer('PULL', null);
+    const response = await app.inject(request);
+    expect(response.statusCode).toBe(404);
     expect(steps).toEqual([]);
     await app.close();
   });

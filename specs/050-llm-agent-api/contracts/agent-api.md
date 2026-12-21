@@ -76,10 +76,23 @@ connected.
               "expected": "…", "replacement": "…" }] }
 ```
 
-- `200 { version, applied: [i…] }`; `409 { conflicts: [{ index, reason: "changed" | "claimed", current }] }` (FR-053);
-  `202 { pendingActionId }` when over the deletion threshold or the instance requires approval (FR-056, FR-028);
-  `409 git_operation_in_progress` while git holds the project, as the existing routes answer (FR-057). The grant check
+- `mode` is `atomic` unless the request says `partial`. The version may be sent as `If-Match` instead of `baseVersion`.
+- `200 { version, applied: [i…], conflicts? }`; `conflicts` only in `partial` mode, when some changes did not fit.
+- `409 edit_conflict { conflicts: [{ index, reason: "changed" | "claimed", current }] }` (FR-053) when nothing was made:
+  one change does not fit in `atomic` mode, or none does in `partial` mode.
+- `202 { pendingActionId, conflicts? }` when over the deletion threshold or the instance requires approval (FR-056,
+  FR-028). In `partial` mode the changes that fit wait together and the others are listed. Each waiting change keeps an
+  anchor that follows its text, so approval does not depend on how long the live side remembers.
+- `409 git_operation_in_progress` while git holds the project, as the existing routes answer (FR-057). The grant check
   runs first, so an agent outside the grant gets `404` and never learns of git activity.
+- `428 base_version_required` without a version; `412 version_too_old { currentVersion }` when the version is older than
+  what the live side still knows. `413` with `refusal.reason: "limit"` for more changes or text than `Agent-Limits: batch=`
+  allows (the bytes are those of the texts, not of the JSON; the JSON itself may take 3 MiB). `400` when two changes reach
+  into the same text, and for a text cut inside a character.
+- `503 collaboration_unavailable` or `deadline_exceeded`: nothing changed. `504 outcome_unknown`: the answer was lost and
+  the edit may have landed; read the file again (FR-055).
+- Rate limit: the `write` family. Every batch handed to the live side counts against `edits` of the day, also one that
+  conflicts or waits for approval; one refused before that does not.
 
 ## Files: create, upload, delete, move
 
@@ -91,7 +104,7 @@ connected.
 | `POST /agent/v1/projects/{p}/staged-assets` | `review:write` | stage a binary for a suggestion (FR-101) |
 | `DELETE /agent/v1/projects/{p}/files/{f}` | `files:delete` | `204` / `202 { pendingActionId }` / `403` per choice (FR-059, FR-059a) |
 | `POST /agent/v1/projects/{p}/files/{f}/move` | `files:delete` | `{ newPath }`, same outcomes; source and `newPath` must both be inside the grant's paths (FR-059a), else `404` as for any path outside the grant |
-| `GET /agent/v1/projects/{p}/pending-actions/{id}` | any | state of an own pending action |
+| `GET /agent/v1/projects/{p}/pending-actions/{id}` | any | `{ id, kind, state, failureReason, createdAt, expiresAt }` of an own pending action; another agent's, and one that touches a file outside the grant's paths, is `404`. Rate limit: the `read` family |
 
 ## Git
 

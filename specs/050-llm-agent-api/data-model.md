@@ -204,13 +204,14 @@ agent-assigned task. A task closes when every suggestion with `answersThreadId =
 | projectId, grantId | UUID | |
 | requestedById | UUID? | FR-094 |
 | kind | enum `DELETE`, `MOVE`, `OVERSIZE_EDIT`, `BINARY_REPLACE`, `PUSH`, `DIRECT_WRITE` | `DIRECT_WRITE` when the instance requires approval |
-| payload | Json | exact request (file ids, versions, edits, target path, staged asset) |
+| payload | Json | exact request (file ids, versions, edits, target path, staged asset). A held edit is `{ fileNodeId, edits: [{ anchor, expected, replacement }] }` with `anchor` a relative position pair (base64) that follows its text, because the version the agent read is forgotten long before the 24 hours are over |
 | effects | Json | human-readable list of what it removes or sends (FR-059) |
 | state | enum `PENDING`, `APPROVED`, `APPLIED`, `REJECTED`, `EXPIRED`, `CANCELLED`, `FAILED` | |
 | decidedById, decidedAt, failureReason | | |
 | expiresAt | DateTime | +24 h (FR-060) |
 
-`CANCELLED` when the project goes disabled (FR-023). On approve: re-authorize, re-check preconditions, then `APPLIED` or
+Only the grant's user and project owners decide. The decision is claimed atomically; while git holds the project the
+action stays `PENDING`. `CANCELLED` when the project goes disabled (FR-023). On approve: re-authorize, re-check preconditions, then `APPLIED` or
 `FAILED` with the reason.
 
 ### StagedAsset

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { AGENT_REVIEW_ITEM_STATES, AnchorsChangedError, FileNodeId, ProjectId, ReviewCommentId, ValidationError } from '@asciidocollab/domain';
-import type { AgentReviewEntry, AgentReviewItem, AgentReviewItemState, DomainError, EditAnchor, ProposedChange, ReviewComment, ReviewItemKind } from '@asciidocollab/domain';
+import type { AgentReviewEntry, AgentReviewItem, AgentReviewItemState, DomainError, ProposedChange, ReviewComment, ReviewItemKind } from '@asciidocollab/domain';
 import {
   agentProposalSchema,
   agentReplySchema,
@@ -16,7 +16,6 @@ import type {
   AgentReviewEntryDto,
   AgentReviewItemDto,
   StoredSuggestionDto,
-  TextAnchorInput,
   WithdrawSuggestionsResultDto,
 } from '@asciidocollab/shared';
 import {
@@ -31,6 +30,7 @@ import {
   problemResponse,
   sendAgentError,
 } from './agent-http';
+import { toEditAnchor } from './edit-anchor';
 import { UUID_V4 } from '../../../lib/uuid-v4';
 
 /** Most bytes a proposal or a replacement may take; the instance's quotas limit how many suggestions fit. */
@@ -96,13 +96,6 @@ const CONFLICT = problemResponse('`edit_conflict`: `conflicts` names each change
 const UNAVAILABLE = problemResponse('The live document cannot be read right now; retry shortly.');
 const INVALID = problemResponse('The body is not acceptable.');
 
-/** Maps an anchor from the wire. */
-function toAnchor(anchor: TextAnchorInput): EditAnchor {
-  if ('lines' in anchor) return { kind: 'lines', from: anchor.lines[0], to: anchor.lines[1] };
-  if ('section' in anchor) return { kind: 'section', id: anchor.section };
-  return { kind: 'occurrence', text: anchor.occurrence.text, n: anchor.occurrence.n };
-}
-
 /** Maps one proposed suggestion, or null when it is about a whole or a binary file, or names no valid id. */
 function toChange(suggestion: AgentProposalInput['suggestions'][number]): ProposedChange | null {
   const { fileId, anchor, expected, op, text, stagedAssetId, rationale } = suggestion;
@@ -110,7 +103,7 @@ function toChange(suggestion: AgentProposalInput['suggestions'][number]): Propos
   if (stagedAssetId !== undefined || !UUID_V4.test(fileId)) return null;
   return {
     fileNodeId: FileNodeId.create(fileId),
-    anchor: toAnchor(anchor),
+    anchor: toEditAnchor(anchor),
     expected,
     operation: TEXT_OPERATIONS[op],
     text: text ?? null,

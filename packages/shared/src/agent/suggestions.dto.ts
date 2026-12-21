@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { SUGGESTION_OPERATIONS, type SuggestionOperation, type SuggestionOutcome } from '@asciidocollab/primitives';
 import { agentReplySchema } from './review-items.dto';
+import type { EditConflictDto } from './problem.dto';
 import type { AgentPersonDto, UntrustedTextDto } from './common.dto';
 
 const uuidSchema = z.uuid();
@@ -9,6 +10,15 @@ const isoTimeSchema = z.iso.datetime({ offset: true });
 
 /** Longest anchor, expected or replacement text one change may carry, in characters. */
 export const AGENT_CHANGE_TEXT_MAX_LEN = 262_144;
+
+/**
+ * A text of a change. Half a character is refused: a document cannot hold one, and would replace it with
+ * another character.
+ *
+ * @param max - Its longest length in characters.
+ * @returns The schema.
+ */
+const changeText = (max: number) => z.string().max(max).refine((text) => text.isWellFormed(), { error: 'The text ends or starts inside a character.' });
 
 /**
  * Where a change applies: an inclusive 1-based line range, a section id, or the n-th occurrence of a text.
@@ -24,7 +34,7 @@ export const textAnchorSchema = z.union([
     .strict(),
   z.object({ section: z.string().min(1).max(256) }).strict(),
   z
-    .object({ occurrence: z.object({ text: z.string().min(1).max(4096), n: z.number().int().min(1) }).strict() })
+    .object({ occurrence: z.object({ text: changeText(4096).min(1), n: z.number().int().min(1) }).strict() })
     .strict(),
 ]);
 /** A parsed anchor. */
@@ -35,9 +45,9 @@ export const proposedSuggestionSchema = z
   .object({
     fileId: uuidSchema,
     anchor: textAnchorSchema,
-    expected: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN),
+    expected: changeText(AGENT_CHANGE_TEXT_MAX_LEN),
     op: z.enum(SUGGESTION_OPERATIONS),
-    text: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN).optional(),
+    text: changeText(AGENT_CHANGE_TEXT_MAX_LEN).optional(),
     stagedAssetId: uuidSchema.optional(),
     rationale: z.string().max(4000).optional(),
   })
@@ -67,14 +77,14 @@ export type DirectEditMode = (typeof DIRECT_EDIT_MODES)[number];
 export const directEditBatchSchema = z
   .object({
     baseVersion: z.number().int().nonnegative(),
-    mode: z.enum(DIRECT_EDIT_MODES),
+    mode: z.enum(DIRECT_EDIT_MODES).default('atomic'),
     edits: z
       .array(
         z
           .object({
             anchor: textAnchorSchema,
-            expected: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN),
-            replacement: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN),
+            expected: changeText(AGENT_CHANGE_TEXT_MAX_LEN),
+            replacement: changeText(AGENT_CHANGE_TEXT_MAX_LEN),
           })
           .strict(),
       )
@@ -83,6 +93,29 @@ export const directEditBatchSchema = z
   .strict();
 /** A parsed edit batch. */
 export type DirectEditBatchInput = z.infer<typeof directEditBatchSchema>;
+
+/** The body of a direct edit as JSON Schema, for the agent interface's OpenAPI document. */
+export function directEditBodySchema(): Record<string, unknown> {
+  return { ...z.toJSONSchema(directEditBatchSchema, { io: 'input' }) };
+}
+
+/** Answer to a direct edit that changed the document. */
+export interface DirectEditResultDto {
+  /** The file's version now. */
+  version: number;
+  /** Positions of the changes that were made, in the request's `edits`. */
+  applied: number[];
+  /** In `partial` mode, the changes that did not fit; absent when all did. */
+  conflicts?: EditConflictDto[];
+}
+
+/** Answer to a direct edit a person must approve first; the document is as it was. */
+export interface PendingEditResultDto {
+  /** What waits for the decision. */
+  pendingActionId: string;
+  /** In `partial` mode, the changes that did not fit and are not part of it; absent when all did. */
+  conflicts?: EditConflictDto[];
+}
 
 /** The proposal a suggestion came with, as its reviewers read it: untrusted plain text. */
 export interface SuggestionProposalDto {
@@ -146,13 +179,13 @@ export const createSuggestionSchema = z
       .object({
         relPos: packedPositionSchema,
         quote: z
-          .object({ prefix: z.string().max(256), exact: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN), suffix: z.string().max(256) })
+          .object({ prefix: z.string().max(256), exact: changeText(AGENT_CHANGE_TEXT_MAX_LEN), suffix: z.string().max(256) })
           .strict(),
         lineHint: z.number().int().min(1).optional(),
         sectionId: z.string().max(256).optional(),
       })
       .strict(),
-    text: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN),
+    text: changeText(AGENT_CHANGE_TEXT_MAX_LEN),
     rationale: z.string().max(4000).optional(),
   })
   .strict();
@@ -186,8 +219,8 @@ export const undoAcceptSuggestionsSchema = z
           .object({
             fileId: uuidSchema,
             range: packedPositionSchema,
-            expected: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN),
-            replacement: z.string().max(AGENT_CHANGE_TEXT_MAX_LEN),
+            expected: changeText(AGENT_CHANGE_TEXT_MAX_LEN),
+            replacement: changeText(AGENT_CHANGE_TEXT_MAX_LEN),
           })
           .strict(),
       )

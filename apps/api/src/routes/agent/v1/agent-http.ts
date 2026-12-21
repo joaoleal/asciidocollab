@@ -26,6 +26,24 @@ export const UNTRUSTED_TEXT_SCHEMA = {
 /** JSON schema of a uuid path parameter. */
 export const UUID = { type: 'string', format: 'uuid' } as const;
 
+/** JSON schema of the changes of a batch that did not fit. */
+export const CONFLICTS_SCHEMA = {
+  type: 'array',
+  description: 'Each change that does not fit, by its position in the request.',
+  items: {
+    type: 'object',
+    required: ['index', 'reason', 'current'],
+    properties: {
+      index: { type: 'integer' },
+      reason: { type: 'string', enum: ['changed', 'claimed'] },
+      current: {
+        anyOf: [UNTRUSTED_TEXT_SCHEMA, { type: 'null' }],
+        description: 'The text now there; null when the place is gone, without `files:read`, or past the read limit.',
+      },
+    },
+  },
+} as const;
+
 /** JSON schema of an RFC 9457 problem as the agent interface sends it. */
 const PROBLEM_SCHEMA = {
   type: 'object',
@@ -39,22 +57,8 @@ const PROBLEM_SCHEMA = {
       type: 'object',
       properties: { reason: { type: 'string' }, detail: { type: 'string' } },
     },
-    conflicts: {
-      type: 'array',
-      description: 'On an `edit_conflict`: each change that does not fit, by its position in the request.',
-      items: {
-        type: 'object',
-        required: ['index', 'reason', 'current'],
-        properties: {
-          index: { type: 'integer' },
-          reason: { type: 'string', enum: ['changed', 'claimed'] },
-          current: {
-            anyOf: [UNTRUSTED_TEXT_SCHEMA, { type: 'null' }],
-            description: 'The text now there; null when the place is gone, without `files:read`, or past the read limit.',
-          },
-        },
-      },
-    },
+    conflicts: CONFLICTS_SCHEMA,
+    currentVersion: { type: 'integer', description: 'On a `version_too_old`: the version the file is at now.' },
   },
 } as const;
 

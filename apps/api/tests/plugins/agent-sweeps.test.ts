@@ -37,6 +37,23 @@ describe('agent sweeps plugin', () => {
     expect(sweepGrants).toHaveBeenCalledTimes(2);
   });
 
+  it('expires undecided requests, old marks and old suggestions, also when another sweep fails', async () => {
+    const app = Fastify();
+    const others = {
+      sweepSuggestions: { execute: jest.fn().mockResolvedValue({ outdated: 0, removedComments: 0 }) },
+      sweepPendingActions: { execute: jest.fn().mockResolvedValue(1) },
+      sweepChangeMarkers: { execute: jest.fn().mockResolvedValue(0) },
+    };
+    const failing = { execute: jest.fn().mockRejectedValue(new Error('database away')) };
+    decorateApp(app, 'agent', { sweepCredentials: failing, sweepGrants: failing, ...others });
+    await app.register(agentSweepsPlugin);
+    await app.ready();
+
+    await jest.advanceTimersByTimeAsync(AGENT_SWEEP_INTERVAL_MS);
+    for (const { execute } of Object.values(others)) expect(execute).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
   it('keeps sweeping after a pass fails', async () => {
     const sweepGrants = jest.fn().mockRejectedValueOnce(new Error('database away')).mockResolvedValue(NOTHING_CHANGED);
     const { app } = await sweepingApp(sweepGrants);

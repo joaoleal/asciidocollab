@@ -3,6 +3,7 @@ import swagger from '@fastify/swagger';
 import { agentAllowance, agentIdentity, agentSizeLimits, installAgentAuthentication } from '../../../plugins/agent-auth';
 import { installAgentProblemDetails } from '../../../plugins/agent-problem-details';
 import { installAgentRateLimit } from '../../../plugins/agent-rate-limit';
+import { agentEditsRoutes } from './edits';
 import { agentEventsRoutes } from './events';
 import { agentFilesRoutes } from './files';
 import { agentMeRoutes } from './me';
@@ -70,6 +71,7 @@ export async function agentV1Routes(app: FastifyInstance): Promise<void> {
         await scope.register(agentOutlineRoutes);
         await scope.register(agentSearchRoutes);
         await scope.register(agentReviewRoutes);
+        await scope.register(agentEditsRoutes);
         await scope.register(agentEventsRoutes);
       });
 

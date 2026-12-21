@@ -4,19 +4,49 @@ import type { FastifyInstance } from 'fastify';
 /** How often the agent sweeps run. Expiry is also enforced on every use, so this only bounds table growth and notice delay. */
 export const AGENT_SWEEP_INTERVAL_MS = 60_000;
 
+/** One sweep: its name in the log and how to run it, giving what it changed or null for nothing worth a line. */
+type Sweep = readonly [name: string, run: (app: FastifyInstance) => Promise<object | null>];
+
+/** Every sweep of the agent interface, in the order they run. */
+const SWEEPS: readonly Sweep[] = [
+  ['credentials', async ({ agent }) => {
+    await agent.sweepCredentials.execute();
+    return null;
+  }],
+  ['grants', async ({ agent }) => {
+    const grants = await agent.sweepGrants.execute();
+    return grants.expired + grants.idle + grants.resumed > 0 ? grants : null;
+  }],
+  ['suggestions', async ({ agent }) => {
+    const suggestions = await agent.sweepSuggestions.execute();
+    return suggestions.outdated + suggestions.removedComments > 0 ? suggestions : null;
+  }],
+  ['pending actions', async ({ agent }) => {
+    const expired = await agent.sweepPendingActions.execute();
+    return expired > 0 ? { expired } : null;
+  }],
+  ['change markers', async ({ agent }) => {
+    const deleted = await agent.sweepChangeMarkers.execute();
+    return deleted > 0 ? { deleted } : null;
+  }],
+];
+
 /**
- * Runs one pass of the agent sweeps: expired credential rows, then expired, idle and quota-paused
- * grants, then unfinished accepts and old suggestions. Each sweep is atomic in the store, so concurrent passes on several API processes are safe.
+ * Runs one pass of the agent sweeps. Each sweep is atomic in the store, so concurrent passes on several
+ * API processes are safe, and one that fails is logged and keeps none of the others from running.
  *
  * @param app - The Fastify instance carrying the agent container.
  * @returns Resolves once every sweep ran.
  */
 export async function runAgentSweeps(app: FastifyInstance): Promise<void> {
-  const credentials = await app.agent.sweepCredentials.execute();
-  const grants = await app.agent.sweepGrants.execute();
-  const suggestions = await app.agent.sweepSuggestions.execute();
-  if (suggestions.outdated + suggestions.removedComments > 0) app.log.info({ suggestions }, 'agent sweep changed review items');
-  if (grants.expired + grants.idle + grants.resumed > 0) app.log.info({ credentials, grants }, 'agent sweep changed grants');
+  for (const [name, run] of SWEEPS) {
+    try {
+      const changed = await run(app);
+      if (changed !== null) app.log.info({ sweep: name, changed }, 'agent sweep changed records');
+    } catch (error) {
+      app.log.warn({ err: error, sweep: name }, 'agent sweep failed');
+    }
+  }
 }
 
 /**
@@ -27,7 +57,7 @@ export async function runAgentSweeps(app: FastifyInstance): Promise<void> {
  */
 async function plugin(app: FastifyInstance): Promise<void> {
   const timer = setInterval(() => {
-    void runAgentSweeps(app).catch((error: unknown) => app.log.warn({ err: error }, 'agent sweep failed'));
+    void runAgentSweeps(app);
   }, AGENT_SWEEP_INTERVAL_MS);
   timer.unref();
   app.addHook('onClose', (_instance, done) => {
@@ -36,5 +66,5 @@ async function plugin(app: FastifyInstance): Promise<void> {
   });
 }
 
-/** Fastify plugin running the agent credential, grant and suggestion sweeps. */
+/** Fastify plugin running every agent sweep. */
 export const agentSweepsPlugin = fp(plugin, { name: 'agent-sweeps' });

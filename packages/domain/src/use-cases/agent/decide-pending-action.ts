@@ -3,7 +3,9 @@ import {
   AUDIT_AGENT_PENDING_ACTION_APPROVED,
   AUDIT_AGENT_PENDING_ACTION_REJECTED,
 } from '../../audit-actions';
+import type { AgentGrant } from '../../entities/agent/agent-grant';
 import type { PendingAction } from '../../entities/agent/pending-action';
+import type { ProjectMember } from '../../entities/project-member';
 import { AgentStateTransitionError } from '../../errors/agent/agent-state-transition';
 import { PendingActionNotFoundError } from '../../errors/agent/pending-action-not-found';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
@@ -94,6 +96,19 @@ export interface ApprovePendingActionDependencies extends PendingActionDecisionD
 export type DecidePendingActionError = PendingActionNotFoundError | PermissionDeniedError | AgentStateTransitionError;
 
 /**
+ * Tells whether a person may decide about what an agent asked for: its own user, and owners of the project.
+ *
+ * @param actorId - The person.
+ * @param member - Their membership of the action's project, or null.
+ * @param grant - The agent's grant, or null once it is gone.
+ * @returns True when they may; never for somebody outside the project.
+ */
+export function mayDecidePendingAction(actorId: UserId, member: Pick<ProjectMember, 'role'> | null, grant: Pick<AgentGrant, 'userId'> | null): boolean {
+  if (member === null) return false;
+  return member.role.value === 'owner' || grant?.userId.equals(actorId) === true;
+}
+
+/**
  * Finds the action and checks that the person may decide about it: the agent's own user, or an owner of
  * the project.
  *
@@ -110,7 +125,7 @@ async function decidable(
   const action = member === null ? null : await pendingActions.findById(projectId, actionId);
   if (member !== null && action === null) return { success: false, error: new PendingActionNotFoundError() };
   const grant = action === null ? null : await grants.findById(action.grantId);
-  if (action !== null && (member?.role.value === 'owner' || grant?.userId.equals(actorId) === true)) return { success: true, value: action };
+  if (action !== null && mayDecidePendingAction(actorId, member, grant)) return { success: true, value: action };
   const reason = member === null ? 'not_a_member' : 'not_the_agents_user_or_owner';
   await recordAuthorizationDenial(auditLog, { actorId, projectId, resourceType: RESOURCE, resourceId: actionId.value, reason, context }, logger);
   return { success: false, error: new PermissionDeniedError('Permission denied', RESOURCE, actionId.value, reason) };

@@ -7,6 +7,7 @@ import {
   AddressReviewItem,
   AgentAuthorizer,
   AgentPolicyGitFallback,
+  ApprovePendingAction,
   ApproveAgentClientUseCase,
   AuthenticateAgentRequestUseCase,
   AuthorizeStreamEventUseCase,
@@ -41,6 +42,15 @@ import {
   CountReviewQueueUseCase,
   CreateHumanSuggestionUseCase,
   CreateProposalUseCase,
+  ConsumeAgentQuotaUseCase,
+  CreatePendingAction,
+  EditAgentFile,
+  GetAgentPendingAction,
+  HeldEditExecutor,
+  ListAgentChangeMarkers,
+  RejectPendingAction,
+  SweepAgentChangeMarkersUseCase,
+  SweepPendingActionsUseCase,
   describeAddressees,
   describeSuggestions,
   ListAgentReviewItemsUseCase,
@@ -78,6 +88,7 @@ import {
 } from '@asciidocollab/domain';
 import type {
   AcceptSuggestionsDependencies,
+  AgentEditDependencies,
   AgentGrantId,
   AgentReadDependencies,
   AgentReviewDependencies,
@@ -116,6 +127,7 @@ import {
   HttpCollaborativeContentEditor,
   JoseDpopProofVerifier,
   PrismaAgentAuthorizationCodeRepository,
+  PrismaAgentChangeMarkerRepository,
   PrismaAgentClientRepository,
   PrismaAgentDeviceAuthorizationRepository,
   PrismaAgentGrantRepository,
@@ -290,6 +302,20 @@ export interface AgentContainer {
   readonly undoAcceptedChanges: UndoAcceptedChangesForUserUseCase;
   /** Rejects suggestions for a person. */
   readonly rejectSuggestions: RejectSuggestionsUseCase;
+  /** Changes a text file for an agent, or keeps the change for a person's approval. */
+  readonly editFile: EditAgentFile;
+  /** Tells an agent where its own request for approval stands. */
+  readonly getPendingAction: GetAgentPendingAction;
+  /** Approves and runs what an agent asked for. */
+  readonly approvePendingAction: ApprovePendingAction;
+  /** Turns down what an agent asked for. */
+  readonly rejectPendingAction: RejectPendingAction;
+  /** Expires requests nobody decided about in time. */
+  readonly sweepPendingActions: SweepPendingActionsUseCase;
+  /** Lists the text agents changed directly in a file. */
+  readonly listAgentChanges: ListAgentChangeMarkers;
+  /** Deletes old marks on text agents changed. */
+  readonly sweepChangeMarkers: SweepAgentChangeMarkersUseCase;
   /** Outdates unfinished accepts and old suggestions. */
   readonly sweepSuggestions: SweepSuggestionsUseCase;
   /**
@@ -596,6 +622,18 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     collabDeadlineMs: config.agent.collabCallDeadlineMs,
     logger,
   };
+  const markers = new PrismaAgentChangeMarkerRepository(prisma);
+  const directEdits: AgentEditDependencies = {
+    ...reads,
+    clients,
+    markers,
+    consumeQuota: new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock),
+    createPendingAction: new CreatePendingAction({ pendingActions, projects: input.projects, notifyUsers, events: input.events, auditLog: auditLogs, clock, logger }),
+    gitWriteGuard: decisions.gitWriteGuard,
+    collabDeadlineMs: decisions.collabDeadlineMs,
+  };
+  const heldEdits = new HeldEditExecutor(directEdits);
+  const approvals = { pendingActions, members, grants, events: input.events, auditLog: auditLogs, clock, logger };
   const instanceSettings = { settings, users: input.users, streams, auditLogs, logger };
   return {
     addresses,
@@ -690,6 +728,17 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     undoAcceptedChanges: new UndoAcceptedChangesForUserUseCase({ ...decisions, documents: input.documents, fileNodes: input.fileNodes }),
     rejectSuggestions: new RejectSuggestionsUseCase({ ...decisions, reviews: input.reviews }),
     sweepSuggestions: new SweepSuggestionsUseCase({ ...decisions, reviews: input.reviews }),
+    editFile: new EditAgentFile(directEdits),
+    getPendingAction: new GetAgentPendingAction({ ...reads, pendingActions }),
+    approvePendingAction: new ApprovePendingAction({
+      ...approvals,
+      gitWriteGuard: decisions.gitWriteGuard,
+      executors: { OVERSIZE_EDIT: heldEdits, DIRECT_WRITE: heldEdits },
+    }),
+    rejectPendingAction: new RejectPendingAction(approvals),
+    sweepPendingActions: new SweepPendingActionsUseCase(approvals),
+    listAgentChanges: new ListAgentChangeMarkers({ projects: input.projects, members, fileNodes: input.fileNodes, documents: input.documents, markers, users: input.users }),
+    sweepChangeMarkers: new SweepAgentChangeMarkersUseCase({ markers, clock }),
     describeSuggestions: (projectId, suggestions) => describeSuggestions(described, projectId, suggestions),
     countOpenSuggestions: (projectId, grantId) => input.reviews.countOpenSuggestions(projectId, grantId),
     getInstanceSettings: new GetInstanceAgentSettingsUseCase(instanceSettings),

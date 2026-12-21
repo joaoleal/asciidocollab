@@ -53,6 +53,8 @@ export interface ProblemDetailsDto {
   refusal?: AgentRefusalDto;
   /** Present on a 409 for an edit batch whose changes could not all land. */
   conflicts?: EditConflictDto[];
+  /** Present on a 412: the version the file is at now. */
+  currentVersion?: number;
 }
 
 /** The RFC 6749 §5.2 error codes plus the device-grant and DPoP extensions the authorization server sends. */

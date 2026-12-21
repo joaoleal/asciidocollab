@@ -175,7 +175,9 @@ reader can check them.
   importing another. The rule "the expected text is still at this anchor" lives there once, used by direct edits and
   by accepts; the browser never decides it.
 - **Deletion threshold** (FR-056): passed into `ApplyAnchoredEdits`, which answers "over threshold" without applying,
-  inside the same exclusive step as the apply (D23); the API then creates the pending action. No dry run. Quotas are
+  inside the same exclusive step as the apply (D23); the API then creates the pending action. No dry run. The answer
+  carries an anchor for each change that fits, and approval replays the changes by those anchors: the journal that
+  `baseVersion` needs is gone after ten idle minutes, an approval may come a day later. Quotas are
   consumed through `AgentUsageRepository.consume` before dispatch.
 - **Alternatives considered**: Reusing `apply-structured-replacement` (it skips mismatches silently and is keyed by
   match ordinal over the whole document: no base version, no atomicity, no conflict report). Reusing
