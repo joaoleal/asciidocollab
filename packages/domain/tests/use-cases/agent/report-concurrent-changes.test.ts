@@ -1,3 +1,4 @@
+import { CollaborativeDocumentUnavailableError } from '../../../src';
 import type { OpenEditSessionInput, RevisionAuthor } from '../../../src';
 import { AUDIT_AUTHZ_DENIED } from '../../../src/audit-actions';
 import { GRANT, NOW, OTHER_PROJECT, PROJECT, USER } from './agent-read-world';
@@ -130,6 +131,19 @@ describe('ReportConcurrentChanges', () => {
       const answer = await ask(sessions, deadline);
       await world.grants.change(GRANT, (stored) => stored.pause('USER', world.clock.now()));
       return answer;
+    };
+    expect(await world.report.execute(REQUEST)).toBeNull();
+    expect(world.collaboration.sessions()).toEqual([]);
+  });
+
+  it('leaves nobody in the editor when the access ends and the answer of the live side is lost', async () => {
+    const world = await sessionWorld();
+    await openedOn(world);
+    const ask = world.collaboration.reportSessions.bind(world.collaboration);
+    world.collaboration.reportSessions = async (sessions, deadline) => {
+      await ask(sessions, deadline);
+      await world.grants.change(GRANT, (stored) => stored.pause('USER', world.clock.now()));
+      return { success: false, error: new CollaborativeDocumentUnavailableError() };
     };
     expect(await world.report.execute(REQUEST)).toBeNull();
     expect(world.collaboration.sessions()).toEqual([]);

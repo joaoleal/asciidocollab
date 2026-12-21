@@ -103,7 +103,7 @@ export class ReportConcurrentChanges {
 
     const working = readable.filter(({ files }) => files.length > 0);
     const [grant] = granted.values();
-    let answers: readonly SessionDocumentChanges[] = [];
+    let answers: readonly SessionDocumentChanges[] | null = [];
     if (working.length > 0 && grant !== undefined) {
       const label = await agentLabel(this.dependencies, grant);
       const toReport = working.map(({ session, files }): SessionToReport => ({
@@ -116,16 +116,14 @@ export class ReportConcurrentChanges {
         }),
       }));
       const answer = await collaboration.reportSessions(toReport, new Date(clock.now().getTime() + REPORT_DEADLINE_MS));
-      if (!answer.success) {
-        logger?.warn('could not tell an agent what others changed', { error: answer.error.name });
-        return null;
-      }
-      answers = answer.value;
+      if (!answer.success) logger?.warn('could not tell an agent what others changed', { error: answer.error.name });
+      answers = answer.success ? answer.value : null;
     }
 
-    // Access and sessions may have ended while the live side answered, which has just shown the agent again.
+    // Access and sessions may have ended meanwhile, and the live side has just shown the agent again, also
+    // when its answer was lost.
     const still = await this.stillOpen(readable, await this.grantsOf(request, readable.map(({ session }) => session)));
-    return still.length === 0 ? null : this.describe(still, answers);
+    return still.length === 0 || answers === null ? null : this.describe(still, answers);
   }
 
   /** Asks for each project of the sessions whether the agent may read there. */
