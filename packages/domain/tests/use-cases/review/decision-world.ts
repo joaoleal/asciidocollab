@@ -3,7 +3,7 @@ import type { AcceptSuggestionsDependencies, FileNodeId, RejectSuggestionsDepend
 import { InMemoryGitOperationRepository } from '../../ports/git/in-memory-git-operation-repository';
 import { InMemoryProjectContentWrites } from '../../ports/git/in-memory-project-content-writes';
 import { fakeFollowingRange } from '../../ports/storage/in-memory-collaborative-document-service';
-import { GRANT, NOW, PROJECT, USER } from '../agent/agent-read-world';
+import { GRANT, NOW, PROJECT, USER, type ReadWorldSetup } from '../agent/agent-read-world';
 import { reviewWorld, type ReviewWorld } from '../agent/agent-review-world';
 import { makeSuggestion } from './suggestion-factory';
 
@@ -36,10 +36,11 @@ export interface DecisionWorld extends ReviewWorld {
 /**
  * Builds the world.
  *
+ * @param setup - Overrides for the grant, the role and the policy.
  * @returns The stores, dependencies and helpers.
  */
-export async function decisionWorld(): Promise<DecisionWorld> {
-  const world = await reviewWorld();
+export async function decisionWorld(setup: ReadWorldSetup = {}): Promise<DecisionWorld> {
+  const world = await reviewWorld(setup);
   await world.members.addMember(new ProjectMember(PROJECT, EDITOR, Role.create('editor')));
   await world.members.addMember(new ProjectMember(PROJECT, VIEWER, Role.create('viewer')));
   const gitOperations = new InMemoryGitOperationRepository();

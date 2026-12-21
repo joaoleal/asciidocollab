@@ -1,4 +1,4 @@
-import { ProjectId, UserId, YjsStateId } from '@asciidocollab/domain';
+import { MAX_PLACES_TO_FOLLOW, ProjectId, UserId, YjsStateId } from '@asciidocollab/domain';
 import type {
   AnchoredPlace,
   AnchorPlacesRequest,
@@ -108,6 +108,7 @@ export function parseAnchorPlacesBody(raw: string): AnchorPlacesRequest | null {
   const json = parseJson(raw);
   if (json === null) return null;
   const document = parseDocument(json);
+  if (Array.isArray(json.places) && json.places.length > MAX_PLACES_TO_FOLLOW) return null;
   const places = parseList(json.places, parsePlace);
   if (document === null || places === null || !isCount(json.baseVersion)) return null;
   return { document, baseVersion: json.baseVersion, places };

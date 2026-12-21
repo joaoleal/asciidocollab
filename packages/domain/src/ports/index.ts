@@ -149,6 +149,7 @@ export type { CollaborativeContentReader } from './storage/collaborative-content
 export type { CollaborativeContentWriter } from './storage/collaborative-content-writer';
 export type { CollaborativeWritebackFlusher, FlushWritebacksOptions } from './storage/collaborative-writeback-flusher';
 export type { StructuredCollaborativeEditor, StructuredReplacementSpec } from './storage/structured-collaborative-editor';
+export { MAX_PLACES_TO_FOLLOW } from './storage/collaborative-document-service';
 export type {
   CollaborativeDocumentService,
   LiveDocumentKey,

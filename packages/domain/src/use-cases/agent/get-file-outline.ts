@@ -46,6 +46,13 @@ export type GetFileOutlineError = AgentRefusedError | CollaborativeDocumentUnava
 
 const HEADING_LINE = /^(={1,6})\s+(\S.*)$/;
 
+/** The nearest line where a heading at a level or above it starts. */
+function endBefore(nextAtLevel: readonly number[], level: number): number {
+  let nearest = nextAtLevel[level];
+  for (let above = 0; above < level; above += 1) nearest = Math.min(nearest, nextAtLevel[above]);
+  return nearest;
+}
+
 /**
  * Lists the real section headings of a text, with their ids and line spans. Only the file's own
  * headings count: included files are not followed, so the outline never reaches past the grant.
@@ -70,15 +77,19 @@ export function outlineOf(fileId: string, text: string): OutlineSection[] {
     }
     offset += line.length + 1;
   }
-  return found.map((heading, index) => {
-    const end = found.slice(index + 1).find((later) => later.level <= heading.level);
-    return {
+  // Last heading first: where the nearest later heading at each level starts.
+  const nextAtLevel: number[] = Array.from({ length: 6 }, () => lines.length + 1);
+  const sections: OutlineSection[] = [];
+  for (const heading of found.toReversed()) {
+    sections.push({
       id: heading.id,
       level: heading.level,
       title: untrusted(heading.title),
-      lines: { from: heading.line, to: end === undefined ? lines.length : end.line - 1 },
-    };
-  });
+      lines: { from: heading.line, to: endBefore(nextAtLevel, heading.level) - 1 },
+    });
+    nextAtLevel[heading.level] = heading.line;
+  }
+  return sections.toReversed();
 }
 
 /** Gives an agent a text file's sections, with ids and line ranges, at the file's current version. */

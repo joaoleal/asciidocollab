@@ -1,4 +1,4 @@
-import { AgentRequest, AgentRequestId, AnchorsChangedError, CreateProposalUseCase, FileNodeId, ReviewCommentId, ReviewAnchor, ReviewComment, Role, UserId } from '../../../src';
+import { AgentRequest, AgentRequestId, AnchorsChangedError, CreateProposalUseCase, FileNodeId, MAX_PLACES_TO_FOLLOW, ReviewCommentId, ReviewAnchor, ReviewComment, Role, UserId } from '../../../src';
 import type { CreateProposalInput, ProposedChange } from '../../../src';
 import { AUDIT_AGENT_PROPOSED } from '../../../src/audit-actions';
 import { GRANT, NOW, OTHER_PROJECT, PROJECT, USER, uuid } from './agent-read-world';
@@ -180,6 +180,62 @@ describe('CreateProposalUseCase', () => {
     expect(await world.grants.findById(GRANT)).toMatchObject({ state: 'PAUSED', pauseReason: 'QUOTA' });
     expect(world.notifications.all()).toMatchObject([{ kind: 'AGENT_PAUSED_QUOTA' }]);
     expect(await storedSuggestions(world)).toEqual([]);
+  });
+
+  it('asks the live side for nothing, and reads no further file, once a proposal has more regions than it may', async () => {
+    const world = await chapterWorld({ grant: { quotas: { editsPerDay: 10, openSuggestionsPerProject: 10, suggestionsPerProposal: 3 } } });
+    const lines = Array.from({ length: 40 }, (_, index) => `line ${index}`);
+    const many = await world.textFile(PROJECT, 'many.adoc', lines.join('\n'), 540);
+    const read = jest.spyOn(world.collaboration, 'readVersioned');
+    const anchored = jest.spyOn(world.collaboration, 'anchorPlaces');
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([
+      change(many, {
+        anchor: { kind: 'lines', from: 1, to: 40 },
+        expected: lines.join('\n'),
+        text: lines.map((line, index) => (index % 2 === 0 ? line : `${line}!`)).join('\n'),
+      }),
+      change(world.file),
+    ]));
+    expect(result).toMatchObject({ success: false, error: { refusal: { reason: 'quota' } } });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(anchored).not.toHaveBeenCalled();
+  });
+
+  it('asks for the anchors of a long proposal in requests the live side accepts', async () => {
+    const world = await chapterWorld({ grant: { quotas: { editsPerDay: 10, openSuggestionsPerProject: 5000, suggestionsPerProposal: 5000 } } });
+    const lines = Array.from({ length: MAX_PLACES_TO_FOLLOW + 1 }, (_, index) => `line ${index}`);
+    const many = await world.textFile(PROJECT, 'chapters/many.adoc', lines.join('\n'), 540);
+    const anchored = jest.spyOn(world.collaboration, 'anchorPlaces');
+    const changes = lines.map((line, index) =>
+      change(many, { anchor: { kind: 'lines', from: index + 1, to: index + 1 }, expected: line, operation: 'INSERT', text: '!' }),
+    );
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal(changes));
+    if (!result.success) throw result.error;
+    expect(result.value.suggestions).toHaveLength(MAX_PLACES_TO_FOLLOW + 1);
+    expect(anchored.mock.calls.map(([request]) => request.places.length)).toEqual([MAX_PLACES_TO_FOLLOW, 1]);
+  });
+
+  it.each<[string, Partial<ProposedChange>]>([
+    ['share a line', { anchor: { kind: 'lines', from: 5, to: 7 }, expected: 'The old text.\n\nMore of it.', text: 'Other.' }],
+    ['are the same', {}],
+    ['put text inside another one', { anchor: { kind: 'occurrence', text: 'The old', n: 1 }, expected: 'The old', operation: 'INSERT', text: 'est' }],
+  ])('refuses two changes of one file that %s', async (_case, other) => {
+    const world = await chapterWorld();
+    const anchored = jest.spyOn(world.collaboration, 'anchorPlaces');
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file), change(world.file, other)]));
+    expect(result).toMatchObject({ success: false, error: { name: 'ValidationError' } });
+    expect(anchored).not.toHaveBeenCalled();
+    expect(await storedSuggestions(world)).toEqual([]);
+  });
+
+  it('accepts changes of one file right next to each other, and an insertion behind a replaced passage', async () => {
+    const world = await chapterWorld();
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([
+      change(world.file, { operation: 'INSERT', text: ' And more.' }),
+      change(world.file),
+      change(world.file, { anchor: { kind: 'lines', from: 6, to: 6 }, expected: '', text: 'In between.' }),
+    ]));
+    expect(result).toMatchObject({ success: true });
   });
 
   it('pauses the grant when it would have too many open suggestions in the project', async () => {

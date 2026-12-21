@@ -25,8 +25,7 @@ export interface AnchorPlacesDependencies {
 }
 
 /** Carries one place to the live text and anchors it when its text is still there. */
-function anchorPlace(live: LiveTextDocument, place: PlaceToFollow, revisions: readonly (readonly TextEdit[])[]): AnchoredPlace {
-  const text = live.text();
+function anchorPlace(live: LiveTextDocument, text: string, place: PlaceToFollow, revisions: readonly (readonly TextEdit[])[]): AnchoredPlace {
   const check = expectedTextAtAnchor({ range: place, revisions, live: text, expected: place.expected });
   if (check.kind === 'holds') return { status: 'anchored', anchor: live.anchorFor(check.range) };
   return { status: 'changed', current: check.kind === 'mismatch' ? check.actual : null };
@@ -59,9 +58,10 @@ export class AnchorPlacesUseCase {
         const since: JournalSince = await journal.since(document, baseVersion, clock.now());
         if (since.kind === 'too_old') return { success: true, value: { kind: 'too_old', version: since.version.value } };
         const revisions = since.revisions.map((revision) => revision.edits);
-        const anchored = await gateway.transact(document, null, (live) =>
-          places.map((place) => anchorPlace(live, place, revisions)),
-        );
+        const anchored = await gateway.transact(document, null, (live) => {
+          const text = live.text();
+          return places.map((place) => anchorPlace(live, text, place, revisions));
+        });
         const after = await journal.current(document, clock.now());
         if (after.equals(since.version)) return { success: true, value: { kind: 'evaluated', places: anchored } };
       }

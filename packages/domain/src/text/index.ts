@@ -12,4 +12,4 @@ export {
   type TextEdit,
 } from './carry-over';
 export { composeEdits } from './compose-edits';
-export { changedRegions, rangeOfLines, resolveTextAnchor, type SectionLines } from './text-anchor';
+export { changedRegions, TextPlaces, type SectionLines } from './text-anchor';

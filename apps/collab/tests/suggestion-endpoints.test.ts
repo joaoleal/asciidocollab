@@ -5,6 +5,7 @@ import {
   AnchorPlacesUseCase,
   CollaborativeDocumentUnavailableError,
   DeadlineExceededError,
+  MAX_PLACES_TO_FOLLOW,
   ApplySuggestionsUseCase,
   ReadVersionedDocumentUseCase,
   RecordRevisionUseCase,
@@ -183,6 +184,12 @@ describe('parsing suggestion requests', () => {
     expect(parseAnchorPlacesBody(JSON.stringify({ ...document, baseVersion: 1, places: [place] }))).toMatchObject({ baseVersion: 1, places: [place] });
     expect(parseApplySuggestionsBody(JSON.stringify(apply))).toMatchObject({ undo: false, request: { items: [{ id: SUGGESTION_ID, expected: 'old' }] } });
     expect(parseApplySuggestionsBody(JSON.stringify({ ...apply, items: [{ undo: change }] }))).toMatchObject({ undo: true, request: { items: [{ id: null }] } });
+  });
+
+  it('refuses more places than one request may name', () => {
+    const body = (count: number) => JSON.stringify({ ...document, baseVersion: 1, places: Array.from({ length: count }, () => place) });
+    expect(parseAnchorPlacesBody(body(MAX_PLACES_TO_FOLLOW))?.places).toHaveLength(MAX_PLACES_TO_FOLLOW);
+    expect(parseAnchorPlacesBody(body(MAX_PLACES_TO_FOLLOW + 1))).toBeNull();
   });
 
   it.each([

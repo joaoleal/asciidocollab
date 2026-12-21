@@ -67,14 +67,15 @@ export class ReplaceSuggestionUseCase {
     const drafted = await draftSuggestions(
       collaboration,
       [{ ...targets[0], change: { ...change, rationale: change.rationale ?? outdated.body } }],
-      { authorId: grant.userId, grantId: grant.id, proposalId, answersThreadId, requestedById },
-      clock.now(),
+      {
+        origin: { authorId: grant.userId, grantId: grant.id, proposalId, answersThreadId, requestedById },
+        now: clock.now(),
+        limit: grant.quotas.suggestionsPerProposal,
+      },
     );
     if (!drafted.success) return drafted;
-    const suggestions = drafted.value;
-    if (suggestions.length > grant.quotas.suggestionsPerProposal) {
-      return refuseForQuota(this.dependencies, grant, 'suggestions_per_proposal', request.context);
-    }
+    if (drafted.value.kind === 'too_many') return refuseForQuota(this.dependencies, grant, 'suggestions_per_proposal', request.context);
+    const { suggestions } = drafted.value;
 
     // Reading the document took time, in which the agent may have lost its access.
     const still = await authorizeReview(this.dependencies, request, projectId, paths);

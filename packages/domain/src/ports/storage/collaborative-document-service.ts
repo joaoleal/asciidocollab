@@ -235,6 +235,9 @@ export interface PlaceToFollow {
   readonly expected: string;
 }
 
+/** Most places one request may name; the live side refuses a longer list. */
+export const MAX_PLACES_TO_FOLLOW = 1000;
+
 /** Places to turn into anchors that follow them, so that a suggestion can be stored with them. */
 export interface AnchorPlacesRequest {
   /** The document. */

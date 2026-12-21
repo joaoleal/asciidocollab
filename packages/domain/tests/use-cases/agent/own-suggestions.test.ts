@@ -2,14 +2,14 @@ import { AgentGrantId, ProposalId, ReplaceSuggestionUseCase, ReviewCommentId, Wi
 import type { FileNodeId, ProposedChange } from '../../../src';
 import { AUDIT_AGENT_PROPOSED, AUDIT_AGENT_SUGGESTION_WITHDRAWN } from '../../../src/audit-actions';
 import { decisionWorld } from '../review/decision-world';
-import { GRANT, PROJECT, USER, uuid } from './agent-read-world';
+import { GRANT, PROJECT, USER, uuid, type ReadWorldSetup } from './agent-read-world';
 
 const REQUEST = { principal: { grantId: GRANT } };
 const OTHER_GRANT = AgentGrantId.create(uuid(32));
 const PROPOSAL = ProposalId.create(uuid(700));
 
-async function setUp() {
-  const world = await decisionWorld();
+async function setUp(setup: ReadWorldSetup = {}) {
+  const world = await decisionWorld(setup);
   const file = await world.textFile(PROJECT, 'one.adoc', 'The old text.\n\nMore of it.', 500);
   return { ...world, file, withdraw: new WithdrawSuggestionsUseCase(world.review), replace: new ReplaceSuggestionUseCase(world.review) };
 }
@@ -74,6 +74,20 @@ describe('ReplaceSuggestionUseCase', () => {
     const result = await world.replace.execute(REQUEST, { projectId: PROJECT, suggestionId: outdated.id, change });
     expect(result).toMatchObject({ success: false, error: { changes: [{ index: 0, current: 'The old text.' }] } });
     expect(await world.reviews.findSuggestions(PROJECT, [outdated.id])).toHaveLength(1);
+  });
+
+  it('stops before anchoring anything when the correction has more regions than a proposal may', async () => {
+    const world = await setUp({ grant: { quotas: { editsPerDay: 10, openSuggestionsPerProject: 10, suggestionsPerProposal: 1 } } });
+    const outdated = await world.suggest(world.file, 'old', 'new', { outcome: 'OUTDATED' });
+    const anchored = jest.spyOn(world.collaboration, 'anchorPlaces');
+    const lines = Array.from({ length: 9 }, (_, index) => `line ${index}`);
+    const file = await world.textFile(PROJECT, 'many.adoc', lines.join('\n'), 520);
+    const change = correction(file, {
+      anchor: { kind: 'lines', from: 1, to: 9 }, expected: lines.join('\n'), text: lines.map((line, index) => (index % 4 === 1 ? 'x' : line)).join('\n'),
+    });
+    const result = await world.replace.execute(REQUEST, { projectId: PROJECT, suggestionId: outdated.id, change });
+    expect(result).toMatchObject({ success: false, error: { refusal: { reason: 'quota' } } });
+    expect(anchored).not.toHaveBeenCalled();
   });
 
   it('refuses an open suggestion, and answers not found for another agent’s or a missing one', async () => {

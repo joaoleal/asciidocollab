@@ -6,6 +6,7 @@ import {
   CollaborativeDocumentUnavailableError,
   FileNodeId,
   GetFileOutlineUseCase,
+  outlineOf,
   GetGrantedProjectUseCase,
   ListGrantedFilesUseCase,
   ListGrantedProjectsUseCase,
@@ -315,6 +316,20 @@ describe('agent reads', () => {
         ['_two', 1, 'Two', { from: 12, to: 13 }],
       ]);
       expect(sections[0].title.untrusted).toBe(true);
+    });
+
+    it('finds where each section ends, looking at every heading once', () => {
+      const text = ['= Book', '== One', '=== Inner', 'text', '== Two', '==== Deep', '=== Mid', '= Part'].join('\n\n');
+      expect(outlineOf('file', text).map(({ level, lines }) => [level, lines.from, lines.to])).toEqual([
+        [0, 1, 14], [1, 3, 8], [2, 5, 8], [1, 9, 14], [3, 11, 12], [2, 13, 14], [0, 15, 15],
+      ]);
+      const copies = jest.spyOn(Array.prototype, 'slice');
+      try {
+        outlineOf('file', '== a\n\n'.repeat(500));
+        expect(copies.mock.calls.length).toBeLessThan(50);
+      } finally {
+        copies.mockRestore();
+      }
     });
 
     it('gives a text file outline at its version and reports the use', async () => {

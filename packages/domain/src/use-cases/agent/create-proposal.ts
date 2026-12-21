@@ -99,12 +99,10 @@ export class CreateProposalUseCase {
       if (error instanceof ValidationError) return { success: false, error };
       throw error;
     }
-    const drafted = await draftSuggestions(this.dependencies.collaboration, targets, origin, now);
+    const drafted = await draftSuggestions(this.dependencies.collaboration, targets, { origin, now, limit: suggestionsPerProposal });
     if (!drafted.success) return drafted;
-    const suggestions = drafted.value;
-    if (suggestions.length > suggestionsPerProposal) {
-      return refuseForQuota(this.dependencies, grant, 'suggestions_per_proposal', request.context);
-    }
+    if (drafted.value.kind === 'too_many') return refuseForQuota(this.dependencies, grant, 'suggestions_per_proposal', request.context);
+    const { suggestions } = drafted.value;
 
     // Reading the documents took time, in which the agent may have lost its access.
     const still = await authorizeReview(this.dependencies, request, projectId, paths);

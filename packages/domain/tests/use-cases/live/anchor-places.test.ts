@@ -1,4 +1,5 @@
 import { AnchorPlacesUseCase, CollaborativeDocumentUnavailableError, RecordRevisionUseCase } from '../../../src';
+import type { ChangeAttribution, LiveDocumentKey, LiveTextDocument } from '../../../src';
 import { ALICE, DOCUMENT, liveWorld } from './live-world';
 
 /** A document of `text` read at a version, and a way to type into it as the server records it. */
@@ -73,6 +74,32 @@ describe('AnchorPlacesUseCase', () => {
     always.world.gateway.beforeTransact = () => void always.type(0, 0, 'x');
     const refused = await always.useCase.execute({ document: DOCUMENT, baseVersion: always.version, places });
     expect(refused).toMatchObject({ success: false, error: expect.any(CollaborativeDocumentUnavailableError) });
+  });
+
+  it('reads the live text once, however many places are asked for', async () => {
+    const { world, version } = await opened('word '.repeat(100));
+    let reads = 0;
+    const { gateway } = world;
+    const counting = {
+      exclusive: gateway.exclusive.bind(gateway),
+      isLoaded: gateway.isLoaded.bind(gateway),
+      transact: <T>(document: LiveDocumentKey, attribution: ChangeAttribution | null, work: (live: LiveTextDocument) => T): Promise<T> =>
+        gateway.transact(document, attribution, (live) =>
+          work({
+            text: () => {
+              reads += 1;
+              return live.text();
+            },
+            resolve: (anchor) => live.resolve(anchor),
+            anchorFor: (range) => live.anchorFor(range),
+            replace: (range, insert) => live.replace(range, insert),
+          }),
+        ),
+    };
+    const places = Array.from({ length: 100 }, (_, index) => ({ from: index * 5, to: index * 5 + 4, expected: 'word' }));
+    const result = await new AnchorPlacesUseCase({ ...world, gateway: counting }).execute({ document: DOCUMENT, baseVersion: version, places });
+    expect(result).toMatchObject({ success: true, value: { kind: 'evaluated' } });
+    expect(reads).toBe(1);
   });
 
   it('changes nothing', async () => {

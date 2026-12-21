@@ -44,6 +44,7 @@ for change markers (research D12).
 
 Turns the places a proposal changes into anchors that follow the text, before the suggestions are stored. `from` and
 `to` count characters at `baseVersion` and are carried over later changes; the text there must still equal `expected`.
+More than 1000 `places` → `400`; the client splits a longer list into several requests.
 Response: `{ places: [{ status: "anchored", relPos: "<base64>" } | { status: "changed", current: string | null }] }`, in
 request order, or `{ tooOld: true, version }`. Read-only: no `deadline`, no attribution. `503` when the document cannot
 be read.

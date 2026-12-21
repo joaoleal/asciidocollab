@@ -6,9 +6,17 @@ import { ReviewComment } from '../../entities/review-comment';
 import { ValidationError } from '../../errors/common/validation-error';
 import { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
 import { AnchorsChangedError, type ChangedAnchor } from '../../errors/review/anchors-changed';
-import type { CollaborativeDocumentService, EditAnchor, FollowingRange } from '../../ports/storage/collaborative-document-service';
+import {
+  MAX_PLACES_TO_FOLLOW,
+  type AnchoredPlace,
+  type AnchorPlacesRequest,
+  type AnchorPlacesResult,
+  type CollaborativeDocumentService,
+  type EditAnchor,
+  type FollowingRange,
+} from '../../ports/storage/collaborative-document-service';
 import type { TextEdit } from '../../text/carry-over';
-import { changedRegions, resolveTextAnchor } from '../../text/text-anchor';
+import { changedRegions, TextPlaces } from '../../text/text-anchor';
 import type { Result } from '../../types/result';
 import { Timestamps } from '../../value-objects/common/timestamps';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
@@ -74,6 +82,19 @@ export interface SuggestionOrigin {
 /** Why changes cannot become suggestions. */
 export type DraftError = AnchorsChangedError | CollaborativeDocumentUnavailableError | ValidationError;
 
+/** What drafting made of a proposal's changes. */
+export type DraftedSuggestions =
+  | {
+      /** Every change fits. */
+      readonly kind: 'drafted';
+      /** The suggestions in the order of the changes, not stored yet. */
+      readonly suggestions: ReviewComment[];
+    }
+  | {
+      /** The changes touch more separate regions than allowed; drafting stopped there. */
+      readonly kind: 'too_many';
+    };
+
 /** One separate change in a document, ready to be anchored. */
 interface Region {
   readonly target: TargetedChange;
@@ -120,13 +141,13 @@ function sectionAt(sections: readonly OutlineSection[], line: number): string | 
 function suggestionOf(
   region: Region,
   text: string,
+  lineHint: number,
   sections: readonly OutlineSection[],
   relativePos: FollowingRange,
   origin: SuggestionOrigin,
   now: Date,
 ): ReviewComment {
   const { from, to, insert } = region.edit;
-  const lineHint = text.slice(0, from).split('\n').length;
   const quote = {
     prefix: text.slice(Math.max(0, from - QUOTE_CONTEXT_LENGTH), from),
     exact: region.gone,
@@ -166,30 +187,59 @@ function suggestionOf(
 }
 
 /** What one document's changes became. */
-type DocumentDraft = { readonly suggestions: ReviewComment[] } | { readonly changed: ChangedAnchor[] };
+type DocumentDraft = DraftedSuggestions | { readonly kind: 'changed'; readonly changed: ChangedAnchor[] };
 
-/** Finds each change's place in the text and the regions it touches there, or that the text is another by now. */
-function locate(text: string, fileId: string, targets: readonly TargetedChange[]): { regions: Region[]; changed: ChangedAnchor[] } {
-  const regions: Region[] = [];
+/** A change with the place it names in the text. */
+interface Placed {
+  readonly target: TargetedChange;
+  readonly range: TextRange;
+}
+
+/** Finds the place each change names, or that the text there is another by now. */
+function place(text: string, places: TextPlaces, targets: readonly TargetedChange[]): { placed: Placed[]; changed: ChangedAnchor[] } {
+  const placed: Placed[] = [];
   const changed: ChangedAnchor[] = [];
   for (const target of targets) {
-    const range = resolveTextAnchor(text, target.change.anchor, () => outlineOf(fileId, text));
+    const range = places.resolve(target.change.anchor);
     const current = range === null ? null : text.slice(range.from, range.to);
-    if (range === null || current !== withUnixLineEndings(target.change.expected)) {
-      changed.push({ index: target.index, current });
-      continue;
-    }
-    for (const edit of regionsOf(target.change, range)) regions.push({ target, edit, gone: text.slice(edit.from, edit.to) });
+    if (range === null || current !== withUnixLineEndings(target.change.expected)) changed.push({ index: target.index, current });
+    else placed.push({ target, range });
   }
-  return { regions, changed };
+  return { placed, changed };
+}
+
+/** Whether two changes touch the same text; an insertion only counts for the spot it goes to. */
+function overlapping(placed: readonly Placed[]): boolean {
+  const ranges = placed
+    .map(({ target, range }) => (target.change.operation === 'INSERT' ? { from: range.to, to: range.to } : range))
+    .toSorted((a, b) => a.from - b.from || a.to - b.to);
+  let end = 0;
+  for (const { from, to } of ranges) {
+    if (from < end) return true;
+    end = to;
+  }
+  return false;
+}
+
+/** Anchors the places in as many requests as they need; a document typed in between them reports what moved. */
+async function anchorAll(
+  collaboration: CollaborativeDocumentService,
+  request: AnchorPlacesRequest,
+): Promise<Result<AnchorPlacesResult, CollaborativeDocumentUnavailableError>> {
+  const places: AnchoredPlace[] = [];
+  for (let from = 0; from < request.places.length; from += MAX_PLACES_TO_FOLLOW) {
+    const anchored = await collaboration.anchorPlaces({ ...request, places: request.places.slice(from, from + MAX_PLACES_TO_FOLLOW) });
+    if (!anchored.success || anchored.value.kind === 'too_old') return anchored;
+    places.push(...anchored.value.places);
+  }
+  return { success: true, value: { kind: 'evaluated', places } };
 }
 
 /** Drafts the suggestions of one document, reading again when its history starts later than the read. */
 async function draftDocument(
   collaboration: CollaborativeDocumentService,
   targets: readonly TargetedChange[],
-  origin: SuggestionOrigin,
-  now: Date,
+  { origin, now, limit }: DraftingRules,
 ): Promise<Result<DocumentDraft, DraftError>> {
   const [{ file, document }] = targets;
   const key = { projectId: file.projectId, yjsStateId: document.yjsStateId };
@@ -197,59 +247,88 @@ async function draftDocument(
     const read = await collaboration.readVersioned(key);
     if (!read.success) return read;
     const text = read.value.content ?? '';
-    const { regions, changed } = locate(text, file.id.value, targets);
-    if (changed.length > 0) return { success: true, value: { changed } };
-    const idle = targets.find((target) => !regions.some((region) => region.target === target));
-    if (idle !== undefined) return { success: false, error: new ValidationError(`Suggestion ${idle.index} changes nothing`) };
+    const sectionsOf = once(() => outlineOf(file.id.value, text));
+    const places = new TextPlaces(text, sectionsOf);
+    const { placed, changed } = place(text, places, targets);
+    if (changed.length > 0) return { success: true, value: { kind: 'changed', changed } };
+    if (overlapping(placed)) return { success: false, error: new ValidationError('Two changes of one file overlap') };
+    const regions: Region[] = [];
+    for (const { target, range } of placed) {
+      const edits = regionsOf(target.change, range);
+      if (edits.length === 0) return { success: false, error: new ValidationError(`Suggestion ${target.index} changes nothing`) };
+      if (regions.length + edits.length > limit) return { success: true, value: { kind: 'too_many' } };
+      for (const edit of edits) regions.push({ target, edit, gone: text.slice(edit.from, edit.to) });
+    }
 
-    const anchored = await collaboration.anchorPlaces({
-      document: key,
-      baseVersion: read.value.version,
-      places: regions.map(({ edit, gone }) => ({ from: edit.from, to: edit.to, expected: gone })),
-    });
+    const toFollow = regions.map(({ edit, gone }) => ({ from: edit.from, to: edit.to, expected: gone }));
+    const anchored = await anchorAll(collaboration, { document: key, baseVersion: read.value.version, places: toFollow });
     if (!anchored.success) return anchored;
     if (anchored.value.kind === 'too_old') continue;
-    const sections = outlineOf(file.id.value, text);
+    const sections = sectionsOf();
     const suggestions: ReviewComment[] = [];
-    for (const [index, place] of anchored.value.places.entries()) {
+    for (const [index, outcome] of anchored.value.places.entries()) {
       const region = regions[index];
-      if (place.status === 'anchored') suggestions.push(suggestionOf(region, text, sections, place.anchor, origin, now));
-      else changed.push({ index: region.target.index, current: place.current });
+      if (outcome.status === 'anchored') {
+        suggestions.push(suggestionOf(region, text, places.lineAt(region.edit.from), sections, outcome.anchor, origin, now));
+      } else {
+        changed.push({ index: region.target.index, current: outcome.current });
+      }
     }
-    return { success: true, value: changed.length > 0 ? { changed } : { suggestions } };
+    return { success: true, value: changed.length > 0 ? { kind: 'changed', changed } : { kind: 'drafted', suggestions } };
   }
   return { success: false, error: new CollaborativeDocumentUnavailableError() };
+}
+
+/** Works something out on first use and remembers it. */
+function once<T>(work: () => T): () => T {
+  let done: { readonly value: T } | null = null;
+  return () => {
+    done ??= { value: work() };
+    return done.value;
+  };
+}
+
+/** What every suggestion of one proposal shares, and how many there may be. */
+export interface DraftingRules {
+  /** Who the suggestions come from. */
+  readonly origin: SuggestionOrigin;
+  /** When they are made. */
+  readonly now: Date;
+  /** Most suggestions the changes may become; drafting stops as soon as there would be more. */
+  readonly limit: number;
 }
 
 /**
  * Turns proposed changes into suggestions anchored in their live documents: each separate region a
  * change touches becomes one suggestion. Every place is checked against the current text first, across
- * all files, and nothing comes of it unless all of them fit.
+ * all files, and nothing comes of it unless all of them fit. The work is bounded: changes of one file
+ * must not overlap, and past the limit neither another document is read nor anything anchored.
  *
  * @param collaboration - The live documents.
  * @param targets - The changes with their files.
- * @param origin - Who they come from.
- * @param now - When they are made.
- * @returns The suggestions in the order of the changes, not stored yet; or every change that does not
- *   fit with the text now there; or that a change does nothing; or that the live side cannot answer.
+ * @param rules - Who the suggestions come from, when, and how many there may be.
+ * @returns The suggestions, or that there are too many; or every change that does not fit with the text
+ *   now there; or that a change does nothing or overlaps another; or that the live side cannot answer.
  * @throws {Error} Only on a programming error.
  */
 export async function draftSuggestions(
   collaboration: CollaborativeDocumentService,
   targets: readonly TargetedChange[],
-  origin: SuggestionOrigin,
-  now: Date,
-): Promise<Result<ReviewComment[], DraftError>> {
+  rules: DraftingRules,
+): Promise<Result<DraftedSuggestions, DraftError>> {
   const byDocument = new Map<string, TargetedChange[]>();
   for (const target of targets) {
-    byDocument.set(target.document.id.value, [...(byDocument.get(target.document.id.value) ?? []), target]);
+    const group = byDocument.get(target.document.id.value);
+    if (group === undefined) byDocument.set(target.document.id.value, [target]);
+    else group.push(target);
   }
   const suggestions: ReviewComment[] = [];
   const changed: ChangedAnchor[] = [];
   for (const documentTargets of byDocument.values()) {
-    const draft = await draftDocument(collaboration, documentTargets, origin, now);
+    const draft = await draftDocument(collaboration, documentTargets, { ...rules, limit: rules.limit - suggestions.length });
     if (!draft.success) return draft;
-    if ('changed' in draft.value) changed.push(...draft.value.changed);
+    if (draft.value.kind === 'too_many') return { success: true, value: draft.value };
+    if (draft.value.kind === 'changed') changed.push(...draft.value.changed);
     else suggestions.push(...draft.value.suggestions);
   }
   if (changed.length > 0) {
@@ -257,5 +336,5 @@ export async function draftSuggestions(
     const byIndex = new Map(changed.toReversed().map((change) => [change.index, change]));
     return { success: false, error: new AnchorsChangedError([...byIndex.values()].toSorted((a, b) => a.index - b.index)) };
   }
-  return { success: true, value: suggestions };
+  return { success: true, value: { kind: 'drafted', suggestions } };
 }
