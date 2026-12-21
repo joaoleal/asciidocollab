@@ -1,4 +1,9 @@
-import { AUDIT_AGENT_SUGGESTION_ACCEPTED, AUDIT_AGENT_SUGGESTION_OUTDATED } from '../../audit-actions';
+import {
+  AUDIT_AGENT_SUGGESTION_ACCEPTED,
+  AUDIT_AGENT_SUGGESTION_OUTDATED,
+  AUDIT_REVIEW_RESOLVED,
+  AUDIT_REVIEW_STATUS_CHANGED,
+} from '../../audit-actions';
 import type { Document } from '../../entities/document';
 import type { ReviewComment } from '../../entities/review-comment';
 import type { PermissionDeniedError } from '../../errors/common/permission-denied';
@@ -15,7 +20,8 @@ import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
-import { requireProjectEditor } from './review-authorization';
+import { recordAuditSuccess } from '../audit-recording';
+import { requireProjectEditor, REVIEW_RESOURCE_TYPE } from './review-authorization';
 import { auditSuggestions, inLiveBatches, skippedSuggestions, type SkippedSuggestion, type SuggestionAuditDependencies } from './suggestion-decisions';
 import { announceSuggestions } from './suggestion-events';
 
@@ -24,7 +30,7 @@ export interface AcceptSuggestionsDependencies extends SuggestionAuditDependenci
   /** Memberships: editors and owners accept. */
   readonly members: ProjectMemberRepository;
   /** The suggestions, claimed before anything is applied. */
-  readonly reviews: Pick<ReviewCommentRepository, 'findSuggestions' | 'claimForAccept' | 'deleteAccepted' | 'markAcceptOutdated'>;
+  readonly reviews: Pick<ReviewCommentRepository, 'findSuggestions' | 'claimForAccept' | 'deleteAccepted' | 'markAcceptOutdated' | 'findById' | 'countOpenAnswers' | 'update'>;
   /** The live document of each suggestion. */
   readonly documents: Pick<DocumentRepository, 'findById'>;
   /** Applies the changes to the live text. */
@@ -91,7 +97,8 @@ interface DocumentAccept {
  * Accepts suggestions for an editor or owner, who becomes responsible for the change: neither the
  * agent's grant nor the project's agent policy matters any more. Each listed suggestion is claimed in
  * the version the person saw, the live document applies those that still match, and they are deleted.
- * One that does not match, or whose outcome is unknown, becomes outdated and is never tried again.
+ * One that does not match, or whose outcome is unknown, becomes outdated and is never tried again. The
+ * comment or task the applied ones answered is closed once no open suggestion answers it any more.
  */
 export class AcceptSuggestionsUseCase {
   /**
@@ -132,9 +139,38 @@ export class AcceptSuggestionsUseCase {
         accepted.push(...done.accepted.map(({ result }) => result));
         outdated.push(...done.outdated.map(({ result }) => result));
       }
+      await this.closeAnswered(input, accepted.flatMap(({ id }) => byId.get(id.value)?.suggestion?.answersThreadId ?? []));
       const acted = new Set([...accepted, ...outdated].map(({ id }) => id.value));
       return { accepted, outdated, skipped: await skippedSuggestions(reviews, projectId, items, acted) };
     });
+  }
+
+  /** Closes the comments and tasks whose last open answer was applied, unless somebody closed them before. */
+  private async closeAnswered({ actorId, projectId, context }: AcceptSuggestionsInput, threadIds: readonly ReviewCommentId[]): Promise<void> {
+    const { reviews, auditLog, events, logger } = this.dependencies;
+    for (const threadId of new Map(threadIds.map((id) => [id.value, id])).values()) {
+      // Counted after the applied ones are gone: of two people accepting the last answers at once, the later one finds none left.
+      if ((await reviews.countOpenAnswers(projectId, threadId)) > 0) continue;
+      const thread = await reviews.findById(projectId, threadId);
+      if (thread === null || thread.isSuggestion() || thread.isResolved()) continue;
+      if (thread.isTask()) thread.setStatus('resolved', actorId);
+      else thread.resolveAsComment(actorId);
+      await reviews.update(thread);
+      await recordAuditSuccess(
+        auditLog,
+        {
+          actorId,
+          projectId,
+          action: thread.isTask() ? AUDIT_REVIEW_STATUS_CHANGED : AUDIT_REVIEW_RESOLVED,
+          resourceType: REVIEW_RESOURCE_TYPE,
+          resourceId: thread.id.value,
+          metadata: { ...(thread.isTask() ? { status: 'resolved' } : {}), closedBy: 'accepted_suggestion' },
+          context,
+        },
+        logger,
+      );
+      events.publish(projectId, { type: 'review-items-changed', documentId: thread.documentId?.value ?? null });
+    }
   }
 
   /** Claims, applies and settles the listed suggestions of one document. */

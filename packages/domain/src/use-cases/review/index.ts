@@ -76,3 +76,7 @@ export * from './reject-suggestions';
 export type { SkippedSuggestion, SkipReason, SuggestionAuditDependencies } from './suggestion-decisions';
 export { describeSuggestions } from './describe-suggestions';
 export type { DescribedSuggestion, DescribeSuggestionsDependencies } from './describe-suggestions';
+
+// People and agents a comment addresses
+export * from './address-review-item';
+export * from './decide-agent-request';

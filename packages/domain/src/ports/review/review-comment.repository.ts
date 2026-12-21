@@ -250,6 +250,17 @@ export interface ReviewCommentRepository {
   countOpenSuggestions(projectId: ProjectId, grantId: AgentGrantId | null): Promise<number>;
 
   /**
+   * Counts the suggestions answering a comment or task that may still change a document: open ones and
+   * those being accepted right now.
+   *
+   * @param projectId - The tenant scope.
+   * @param threadId - The comment or task.
+   * @returns How many there are.
+   * @throws {Error} Only on a storage failure.
+   */
+  countOpenAnswers(projectId: ProjectId, threadId: ReviewCommentId): Promise<number>;
+
+  /**
    * Marks suggestions as outdated by age: accepts that died with their process, and open suggestions
    * nobody touched for long. Atomic per suggestion against every other change.
    *

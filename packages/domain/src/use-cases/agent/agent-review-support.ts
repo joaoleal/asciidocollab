@@ -2,6 +2,7 @@ import type { AgentGrant } from '../../entities/agent/agent-grant';
 import type { ReviewComment } from '../../entities/review-comment';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
+import type { AgentRequestRepository } from '../../ports/agent/agent-request.repository';
 import type { ProposalRepository } from '../../ports/review/proposal.repository';
 import type { ReviewCommentRepository } from '../../ports/review/review-comment.repository';
 import type { DocumentRepository } from '../../ports/file-tree/document.repository';
@@ -24,6 +25,8 @@ export interface AgentReviewDependencies extends AgentReadDependencies {
   readonly reviews: Pick<ReviewCommentRepository, 'findById' | 'findSuggestions' | 'closeSuggestions'>;
   /** Proposals, stored with their suggestions within the grant's limit. */
   readonly proposals: ProposalRepository;
+  /** Who asked the agent for work in a thread it answers. */
+  readonly requests: Pick<AgentRequestRepository, 'findLastDelivered'>;
   /** The agent's name, for the audit and the notice. */
   readonly clients: Pick<AgentClientRepository, 'findById'>;
   /** Tells the agent's user that suggestions wait. */

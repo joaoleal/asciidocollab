@@ -1,7 +1,7 @@
-import { AnchorsChangedError, CreateProposalUseCase, FileNodeId, ReviewCommentId, ReviewAnchor, ReviewComment, Role } from '../../../src';
+import { AgentRequest, AgentRequestId, AnchorsChangedError, CreateProposalUseCase, FileNodeId, ReviewCommentId, ReviewAnchor, ReviewComment, Role, UserId } from '../../../src';
 import type { CreateProposalInput, ProposedChange } from '../../../src';
 import { AUDIT_AGENT_PROPOSED } from '../../../src/audit-actions';
-import { GRANT, OTHER_PROJECT, PROJECT, USER, uuid } from './agent-read-world';
+import { GRANT, NOW, OTHER_PROJECT, PROJECT, USER, uuid } from './agent-read-world';
 import { reviewWorld, type ReviewWorld } from './agent-review-world';
 
 const REQUEST = { principal: { grantId: GRANT } };
@@ -209,5 +209,35 @@ describe('CreateProposalUseCase', () => {
     const disabled = await chapterWorld({ policy: { ...policy, mode: 'DISABLED' } });
     expect(await new CreateProposalUseCase(disabled.review).execute(REQUEST, proposal([change(disabled.file)]))).toMatchObject({ success: false });
   });
-});
 
+  it('names the member whose request it answers, on the proposal, its suggestions and the audit', async () => {
+    const world = await chapterWorld();
+    const document = await world.documents.findByFileNodeId(world.file);
+    const thread = new ReviewComment(ReviewCommentId.create(uuid(800)), PROJECT, document?.id ?? null, null, 'task', 'Fix this', USER, 'open');
+    await world.reviews.create(thread);
+    const asked = (seq: number, requestedById: UserId, delivered: boolean) =>
+      world.requests.save(
+        AgentRequest.create({
+          id: AgentRequestId.create(uuid(seq)),
+          commentId: thread.id,
+          grantId: GRANT,
+          requestedById,
+          delivered,
+          notDeliveredReason: delivered ? null : 'NOT_ALLOWED',
+          createdAt: new Date(NOW.getTime() + seq),
+        }),
+      );
+    const editor = UserId.create(uuid(601));
+    await asked(810, USER, true);
+    await asked(811, editor, true);
+    await asked(812, UserId.create(uuid(602)), false);
+
+    const result = await new CreateProposalUseCase(world.review).execute(REQUEST, proposal([change(world.file)], { answersThreadId: thread.id }));
+
+    if (!result.success) throw result.error;
+    expect(result.value.proposal.requestedById).toEqual(editor);
+    expect(result.value.suggestions[0].suggestion?.requestedById).toEqual(editor);
+    const audits = await world.audit.findAll();
+    expect(audits.find(({ action }) => action === AUDIT_AGENT_PROPOSED)?.metadata).toMatchObject({ requestedById: editor.value });
+  });
+});

@@ -14,6 +14,7 @@ import { PermissionDeniedError } from '../../../src/errors/common/permission-den
 import { ReviewItemNotFoundError } from '../../../src/errors/review/review-item-not-found';
 import { ReviewOperationInvalidError } from '../../../src/errors/review/review-operation-invalid';
 import { AUDIT_REVIEW_ASSIGNED } from '../../../src/audit-actions';
+import { addressesNobody } from './people-world';
 
 const PROJECT = ProjectId.create('11111111-1111-4111-8111-111111111111');
 const DOCUMENT = DocumentId.create('22222222-2222-4222-8222-222222222222');
@@ -46,7 +47,7 @@ describe('AssignTaskUseCase', () => {
     reviewRepo = new InMemoryReviewCommentRepository();
     memberRepo = new InMemoryProjectMemberRepository();
     auditRepo = new InMemoryAuditLogRepository();
-    useCase = new AssignTaskUseCase(reviewRepo, memberRepo, auditRepo);
+    useCase = new AssignTaskUseCase(reviewRepo, memberRepo, auditRepo, addressesNobody());
     await memberRepo.addMember(new ProjectMember(PROJECT, EDITOR, Role.create('editor'), new Date()));
     await memberRepo.addMember(new ProjectMember(PROJECT, VIEWER, Role.create('viewer'), new Date()));
     await memberRepo.addMember(new ProjectMember(PROJECT, ASSIGNEE, Role.create('editor'), new Date()));

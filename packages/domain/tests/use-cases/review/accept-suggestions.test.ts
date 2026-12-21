@@ -1,4 +1,4 @@
-import { AcceptSuggestionsUseCase, GitOperationInProgressError, PermissionDeniedError, ProposalId, ReviewCommentId } from '../../../src';
+import { AcceptSuggestionsUseCase, GitOperationInProgressError, PermissionDeniedError, ProposalId, ReviewComment, ReviewCommentId } from '../../../src';
 import { AUDIT_AGENT_SUGGESTION_ACCEPTED, AUDIT_AGENT_SUGGESTION_OUTDATED } from '../../../src/audit-actions';
 import { GRANT, PROJECT, USER, uuid } from '../agent/agent-read-world';
 import { asSeen, decisionWorld, EDITOR, VIEWER } from './decision-world';
@@ -8,6 +8,21 @@ async function setUp() {
   const one = await world.textFile(PROJECT, 'one.adoc', 'The old text. Another line.', 500);
   const two = await world.textFile(PROJECT, 'two.adoc', 'Some notes.', 510);
   return { ...world, one, two, useCase: new AcceptSuggestionsUseCase(world.decide) };
+}
+
+type World = Awaited<ReturnType<typeof setUp>>;
+
+/** Stores a comment or task on the first file, which suggestions answer. */
+async function answered(world: World, kind: 'task' | 'comment'): Promise<ReviewComment> {
+  const document = await world.documents.findByFileNodeId(world.one);
+  const item = new ReviewComment(ReviewCommentId.create(uuid(800)), PROJECT, document?.id ?? null, null, kind, 'Fix this', EDITOR, kind === 'task' ? 'open' : null);
+  await world.reviews.create(item);
+  return item;
+}
+
+async function statusOf(world: World, item: ReviewComment) {
+  const stored = await world.reviews.findById(PROJECT, item.id);
+  return stored?.isResolved() === true && stored.isTask() === false ? 'resolved' : stored?.status;
 }
 
 describe('AcceptSuggestionsUseCase', () => {
@@ -175,5 +190,58 @@ describe('AcceptSuggestionsUseCase', () => {
     world.reviews.loseDocument(suggestion.documentId);
     const result = await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(suggestion) });
     expect(result.success && result.value.skipped).toEqual([{ id: suggestion.id, reason: 'changed' }]);
+  });
+
+  describe('answering a task or comment', () => {
+    it('closes the task once no open suggestion answers it, in the name of the person who accepted', async () => {
+      const world = await setUp();
+      const task = await answered(world, 'task');
+      const first = await world.suggest(world.one, 'old', 'new', { answersThreadId: task.id });
+      const second = await world.suggest(world.two, 'Some', 'Few', { answersThreadId: task.id });
+
+      await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(first) });
+      expect(await statusOf(world, task)).toBe('open');
+
+      await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(second) });
+      const closed = await world.reviews.findById(PROJECT, task.id);
+      expect([closed?.status, closed?.resolvedById?.value]).toEqual(['resolved', EDITOR.value]);
+      const audits = await world.audit.findAll();
+      expect(audits.find(({ action }) => action === 'review.status_changed')).toMatchObject({
+        userId: EDITOR,
+        resourceId: task.id.value,
+        metadata: { status: 'resolved', closedBy: 'accepted_suggestion' },
+      });
+    });
+
+    it('resolves a comment the same way', async () => {
+      const world = await setUp();
+      const comment = await answered(world, 'comment');
+      const suggestion = await world.suggest(world.one, 'old', 'new', { answersThreadId: comment.id });
+      await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(suggestion) });
+      expect(await statusOf(world, comment)).toBe('resolved');
+      const audits = await world.audit.findAll();
+      expect(audits.map(({ action }) => action)).toContain('review.resolved');
+    });
+
+    it('leaves it open when the suggestion could not be applied', async () => {
+      const world = await setUp();
+      const task = await answered(world, 'task');
+      const suggestion = await world.suggest(world.one, 'old', 'new', { answersThreadId: task.id });
+      const document = await world.documents.findByFileNodeId(world.one);
+      if (document === null) throw new Error('no document');
+      world.collaboration.seed({ projectId: PROJECT, yjsStateId: document.yjsStateId }, 'Something else entirely.');
+      await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(suggestion) });
+      expect(await statusOf(world, task)).toBe('open');
+    });
+
+    it("keeps a closed task as its closer left it", async () => {
+      const world = await setUp();
+      const task = await answered(world, 'task');
+      task.setStatus('wontfix', USER);
+      await world.reviews.update(task);
+      const suggestion = await world.suggest(world.one, 'old', 'new', { answersThreadId: task.id });
+      await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(suggestion) });
+      expect(await statusOf(world, task)).toBe('wontfix');
+    });
   });
 });

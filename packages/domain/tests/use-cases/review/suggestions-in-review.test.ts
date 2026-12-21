@@ -12,6 +12,7 @@ import {
 } from '../../../src';
 import { InMemoryAuditLogRepository, InMemoryProjectMemberRepository, InMemoryReviewCommentRepository } from '../../ports';
 import { makeSuggestion } from './suggestion-factory';
+import { addressesNobody } from './people-world';
 
 const PROJECT = ProjectId.create('11111111-1111-4111-8111-111111111111');
 const DOCUMENT = DocumentId.create('22222222-2222-4222-8222-222222222222');
@@ -31,12 +32,12 @@ describe('a suggestion among the other review items', () => {
   });
 
   it('can be replied to like a comment', async () => {
-    const result = await new ReplyToThreadUseCase(reviews, members, audit).execute(EDITOR, PROJECT, suggestion.id, { body: 'Why?' });
+    const result = await new ReplyToThreadUseCase(reviews, members, audit, addressesNobody()).execute(EDITOR, PROJECT, suggestion.id, { body: 'Why?' });
     expect(result).toMatchObject({ success: true, value: { reply: { parentId: suggestion.id } } });
   });
 
   it('cannot be replied to once its file is gone', async () => {
-    const result = await new ReplyToThreadUseCase(reviews, members, audit).execute(EDITOR, PROJECT, orphan.id, { body: 'Why?' });
+    const result = await new ReplyToThreadUseCase(reviews, members, audit, addressesNobody()).execute(EDITOR, PROJECT, orphan.id, { body: 'Why?' });
     expect(result).toMatchObject({ success: false, error: expect.any(ReviewOperationInvalidError) });
   });
 

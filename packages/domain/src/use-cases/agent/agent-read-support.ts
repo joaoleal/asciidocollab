@@ -139,7 +139,7 @@ export function notFound(): { readonly success: false; readonly error: AgentRefu
  * @throws {Error} Only on a storage failure.
  */
 export async function projectFile(
-  dependencies: Pick<AgentReadDependencies, 'fileNodes'>,
+  dependencies: { readonly fileNodes: Pick<FileNodeRepository, 'findById'> },
   projectId: ProjectId,
   fileNodeId: FileNodeId,
 ): Promise<FileNode | null> {

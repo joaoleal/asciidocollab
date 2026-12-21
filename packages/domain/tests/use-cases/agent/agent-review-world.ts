@@ -1,5 +1,6 @@
 import { EndAgentGrant, NotifyUsersUseCase } from '../../../src';
 import type { AgentReviewDependencies } from '../../../src';
+import { InMemoryAgentRequestRepository } from '../../ports/agent/in-memory-agent-request.repository';
 import { InMemoryAgentTokenRepository } from '../../ports/agent/in-memory-agent-token.repository';
 import { InMemoryStreamRegistry } from '../../ports/events/in-memory-stream-registry';
 import { InMemoryNotificationRepository } from '../../ports/notification/in-memory-notification.repository';
@@ -12,6 +13,7 @@ export interface ReviewWorld extends ReadWorld {
   readonly review: AgentReviewDependencies;
   readonly reviews: InMemoryReviewCommentRepository;
   readonly proposals: InMemoryProposalRepository;
+  readonly requests: InMemoryAgentRequestRepository;
   readonly notifications: InMemoryNotificationRepository;
 }
 
@@ -25,6 +27,7 @@ export async function reviewWorld(setup: ReadWorldSetup = {}): Promise<ReviewWor
   const world = await readWorld(setup);
   const reviews = new InMemoryReviewCommentRepository();
   const proposals = new InMemoryProposalRepository(reviews);
+  const requests = new InMemoryAgentRequestRepository(reviews);
   const notifications = new InMemoryNotificationRepository();
   const notifyUsers = new NotifyUsersUseCase(notifications, world.clock);
   const endAgentGrant = new EndAgentGrant({
@@ -42,9 +45,10 @@ export async function reviewWorld(setup: ReadWorldSetup = {}): Promise<ReviewWor
     documents: world.documents,
     reviews,
     proposals,
+    requests,
     clients: world.clients,
     notifyUsers,
     endAgentGrant,
   };
-  return { ...world, review, reviews, proposals, notifications };
+  return { ...world, review, reviews, proposals, requests, notifications };
 }

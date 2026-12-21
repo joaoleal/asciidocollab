@@ -98,6 +98,7 @@ export const AUDIT_AGENT_TOKEN_REVOKED = 'agent.token_revoked';
 export const AUDIT_AGENT_TOKEN_INTROSPECTED = 'agent.token_introspected';
 export const AUDIT_AGENT_REFUSED = 'agent.refused';
 export const AUDIT_AGENT_READ = 'agent.read';
+export const AUDIT_AGENT_REQUESTED = 'agent.requested';
 export const AUDIT_AGENT_PROPOSED = 'agent.proposed';
 export const AUDIT_AGENT_SUGGESTION_ACCEPTED = 'agent.suggestion_accepted';
 export const AUDIT_AGENT_SUGGESTION_REJECTED = 'agent.suggestion_rejected';

@@ -330,6 +330,18 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
   }
 
   /**
+   * @param projectId - The tenant scope.
+   * @param threadId - The comment or task answered.
+   * @returns How many suggestions answering it are open or being accepted.
+   * @throws {Error} Only on a storage failure.
+   */
+  async countOpenAnswers(projectId: ProjectId, threadId: ReviewCommentId): Promise<number> {
+    return this.prisma.reviewComment.count({
+      where: { projectId: projectId.value, answersThreadId: threadId.value, OR: [ACCEPTABLE, { outcome: 'ACCEPTING' }] },
+    });
+  }
+
+  /**
    * @param expiry - Up to when each kind counts as too old.
    * @returns The suggestions this call changed.
    * @throws {Error} Only on a storage failure.

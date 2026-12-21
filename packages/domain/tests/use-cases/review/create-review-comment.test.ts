@@ -13,6 +13,7 @@ import { AnchorInvalidError } from '../../../src/errors/review/anchor-invalid';
 import { AUDIT_REVIEW_ITEM_CREATED } from '../../../src/audit-actions';
 import { REVIEW_BODY_MAX_LEN } from '../../../src/constants/review';
 import type { CreateReviewItemCommand } from '../../../src/use-cases/review/create-review-comment';
+import { addressesNobody } from './people-world';
 
 const PROJECT = ProjectId.create('11111111-1111-4111-8111-111111111111');
 const DOCUMENT = DocumentId.create('22222222-2222-4222-8222-222222222222');
@@ -38,7 +39,7 @@ describe('CreateReviewCommentUseCase', () => {
     reviewRepo = new InMemoryReviewCommentRepository();
     memberRepo = new InMemoryProjectMemberRepository();
     auditRepo = new InMemoryAuditLogRepository();
-    useCase = new CreateReviewCommentUseCase(reviewRepo, memberRepo, auditRepo);
+    useCase = new CreateReviewCommentUseCase(reviewRepo, memberRepo, auditRepo, addressesNobody());
     await memberRepo.addMember(new ProjectMember(PROJECT, EDITOR, Role.create('editor'), new Date()));
     await memberRepo.addMember(new ProjectMember(PROJECT, VIEWER, Role.create('viewer'), new Date()));
   });

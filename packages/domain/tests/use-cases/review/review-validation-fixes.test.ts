@@ -13,6 +13,7 @@ import { DocumentId } from '../../../src/value-objects/ids/document-id';
 import { UserId } from '../../../src/value-objects/ids/user-id';
 import { ReviewOperationInvalidError } from '../../../src/errors/review/review-operation-invalid';
 import { ValidationError } from '../../../src/errors/common/validation-error';
+import { addressesNobody } from './people-world';
 
 const PROJECT = ProjectId.create('11111111-1111-4111-8111-111111111111');
 const DOCUMENT = DocumentId.create('22222222-2222-4222-8222-222222222222');
@@ -58,7 +59,7 @@ async function taskSetup() {
 describe('AssignTaskUseCase — assignee + due-date validation', () => {
   test('rejects a non-member assignee', async () => {
     const { reviewRepo, memberRepo, auditRepo } = await taskSetup();
-    const useCase = new AssignTaskUseCase(reviewRepo, memberRepo, auditRepo);
+    const useCase = new AssignTaskUseCase(reviewRepo, memberRepo, auditRepo, addressesNobody());
     const result = await useCase.execute(EDITOR, PROJECT, TASK, { assigneeId: NON_MEMBER.value });
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
@@ -66,7 +67,7 @@ describe('AssignTaskUseCase — assignee + due-date validation', () => {
 
   test('accepts a member assignee', async () => {
     const { reviewRepo, memberRepo, auditRepo } = await taskSetup();
-    const useCase = new AssignTaskUseCase(reviewRepo, memberRepo, auditRepo);
+    const useCase = new AssignTaskUseCase(reviewRepo, memberRepo, auditRepo, addressesNobody());
     const result = await useCase.execute(EDITOR, PROJECT, TASK, { assigneeId: EDITOR.value });
     expect(result.success).toBe(true);
     if (result.success) expect(result.value.item.assigneeId?.equals(EDITOR)).toBe(true);
@@ -74,7 +75,7 @@ describe('AssignTaskUseCase — assignee + due-date validation', () => {
 
   test('rejects an unparseable due date instead of persisting an Invalid Date', async () => {
     const { reviewRepo, memberRepo, auditRepo } = await taskSetup();
-    const useCase = new AssignTaskUseCase(reviewRepo, memberRepo, auditRepo);
+    const useCase = new AssignTaskUseCase(reviewRepo, memberRepo, auditRepo, addressesNobody());
     const result = await useCase.execute(EDITOR, PROJECT, TASK, { assigneeId: EDITOR.value, dueDate: 'garbage' });
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);

@@ -18,6 +18,8 @@ export interface SuggestionInput {
   readonly author: ContractAuthor;
   /** When it was made; also its first version. */
   readonly at: Date;
+  /** The comment or task it answers; absent for none. */
+  readonly answers?: string;
 }
 
 /** A suggestion as the contract names it: its id and the version somebody saw. */
@@ -50,6 +52,8 @@ export interface SuggestionContractDriver {
   keys(project: ContractProject, author: ContractAuthor | null): Promise<{ id: string; open: boolean }[]>;
   // Calls `countOpenSuggestions`.
   countOpen(project: ContractProject, author: ContractAuthor | null): Promise<number>;
+  // Calls `countOpenAnswers`.
+  countOpenAnswers(project: ContractProject, threadId: string): Promise<number>;
   // Calls `expireBefore`; returns the changed ids.
   expire(acceptingSince: Date, untouchedSince: Date, now: Date): Promise<string[]>;
   // Loads a suggestion, gives it a line hint and calls `saveLineHint` with it after running `between`.
@@ -101,6 +105,22 @@ export function describeSuggestionRepositoriesContract(makeDriver: () => Promise
       await driver.markAcceptOutdated('first', [seen.id], later(2));
       return { id: seen.id, updatedAt: later(2) };
     };
+
+    it('counts the suggestions answering a thread that may still change the document, those being accepted included', async () => {
+      const thread = await driver.comment('first');
+      const other = await driver.comment('first');
+      await suggest({ answers: thread });
+      const accepting = await suggest({ answers: thread });
+      const old = await suggest({ answers: thread });
+      await suggest({ answers: other });
+      await suggest();
+      await outdated(old);
+      await driver.claim('first', [accepting], at(1));
+      expect(await driver.countOpenAnswers('first', thread)).toBe(2);
+      expect(await driver.countOpenAnswers('second', thread)).toBe(0);
+      await driver.deleteAccepted('first', [accepting.id]);
+      expect(await driver.countOpenAnswers('first', thread)).toBe(1);
+    });
 
     it('claims exactly the listed open suggestions in the versions seen', async () => {
       const one = await suggest();

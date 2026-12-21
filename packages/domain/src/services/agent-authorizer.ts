@@ -88,6 +88,11 @@ const SUGGEST_ONLY_CAPABILITIES: ReadonlySet<AgentCapability> = new Set<AgentCap
 /** Capabilities the instance's approval-required mode turns into pending actions: every direct write and creation. */
 const APPROVAL_REQUIRED_CAPABILITIES: ReadonlySet<AgentCapability> = new Set<AgentCapability>(['edit', 'create', 'delete_move']);
 
+/** What every layer together decided, before a refusal is recorded. */
+type Decision =
+  | AgentAuthorizationAllowed
+  | { readonly allowed: false; readonly grant: AgentGrant | null; readonly reason: AgentDenialReason };
+
 /** An intermediate verdict of one layer. */
 type LayerVerdict = { readonly refused: AgentRefusalReason } | { readonly needsApproval: boolean };
 
@@ -158,39 +163,23 @@ export class AgentAuthorizer {
     paths: readonly string[],
     options: AgentAuthorizationOptions = {},
   ): Promise<AgentAuthorization> {
-    const { grants, clients, members, policies, gitRepositories, settings, clock } = this.dependencies;
-    const grant = await grants.findById(principal.grantId);
-    if (grant === null || !grant.isUsableAt(clock.now())) {
-      return this.refuse(grant, projectId, 'grant_state', options);
-    }
-    const mode = await settings.mode();
-    if (mode === 'off') return this.refuse(grant, projectId, 'instance_setting', options);
-    const client = await clients.findById(grant.agentClientId);
-    if (client === null || !client.isUsable()) return this.refuse(grant, projectId, 'client_not_allowed', options);
-    if (!grant.coversProject(projectId)) return this.refuse(grant, projectId, 'not_in_grant', options);
-    const member = await members.findByCompositeKey(projectId, grant.userId);
-    if (member === null) return this.refuse(grant, projectId, 'not_in_grant', options);
-    const scopeHeld =
-      options.scope === undefined
-        ? grant.scopes.some((scope) => SCOPE_CAPABILITIES[scope].includes(capability))
-        : grant.hasScope(options.scope) && SCOPE_CAPABILITIES[options.scope].includes(capability);
-    if (!scopeHeld) return this.refuse(grant, projectId, 'scope', options);
-    const role = member.role.value;
-    if (!roleMeets(role, Capability.create(capability).minimumRole)) return this.refuse(grant, projectId, 'role', options);
-    const policy =
-      (await policies.findByProject(projectId)) ?? ProjectAgentPolicy.defaultFor(projectId, await settings.defaults());
-    if (!policy.allowsClient(grant.agentClientId)) return this.refuse(grant, projectId, 'client_not_allowed', options);
-    const gitConnected = (await gitRepositories.findByProjectId(projectId)) !== null;
-    const verdict = policyVerdict(policy, capability, gitConnected);
-    if ('refused' in verdict) return this.refuse(grant, projectId, verdict.refused, options);
-    // Paths come last: a scope, role or policy refusal must read the same for a hidden file as for a
-    // missing one, or the answer would tell the agent which files exist.
-    if (paths.some((path) => !pathAllowedByPatterns(grant.pathPatterns, path))) {
-      return this.refuse(grant, projectId, 'not_in_grant', options);
-    }
-    const needsApproval =
-      verdict.needsApproval || (mode === 'approval_required' && APPROVAL_REQUIRED_CAPABILITIES.has(capability));
-    return { allowed: true, needsApproval, grant, role, policy };
+    const decision = await this.decide(principal, projectId, capability, paths, options.scope);
+    return decision.allowed ? decision : this.refuse(decision.grant, projectId, decision.reason, options);
+  }
+
+  /**
+   * Tells whether an agent could read reviews on the given files now. Records nothing: it answers for a
+   * person who wants to address the agent, not for the agent.
+   *
+   * @param grantId - The grant of the agent.
+   * @param projectId - Where the review is.
+   * @param paths - The files the review is on.
+   * @returns True when a review read by the agent would be allowed.
+   * @throws {Error} Only on a storage failure.
+   */
+  async canReadReview(grantId: AgentGrantId, projectId: ProjectId, paths: readonly string[]): Promise<boolean> {
+    const decision = await this.decide({ grantId }, projectId, 'read', paths, 'review:read');
+    return decision.allowed;
   }
 
   /**
@@ -218,6 +207,49 @@ export class AgentAuthorizer {
       }
     }
     return capabilities;
+  }
+
+  /** Intersects every layer, reading each afresh. */
+  private async decide(
+    principal: AgentPrincipal,
+    projectId: ProjectId,
+    capability: AgentCapability,
+    paths: readonly string[],
+    scope: AgentScope | undefined,
+  ): Promise<Decision> {
+    const { grants, clients, members, policies, gitRepositories, settings, clock } = this.dependencies;
+    const grant = await grants.findById(principal.grantId);
+    if (grant === null || !grant.isUsableAt(clock.now())) {
+      return { allowed: false, grant, reason: 'grant_state' };
+    }
+    const mode = await settings.mode();
+    if (mode === 'off') return { allowed: false, grant, reason: 'instance_setting' };
+    const client = await clients.findById(grant.agentClientId);
+    if (client === null || !client.isUsable()) return { allowed: false, grant, reason: 'client_not_allowed' };
+    if (!grant.coversProject(projectId)) return { allowed: false, grant, reason: 'not_in_grant' };
+    const member = await members.findByCompositeKey(projectId, grant.userId);
+    if (member === null) return { allowed: false, grant, reason: 'not_in_grant' };
+    const scopeHeld =
+      scope === undefined
+        ? grant.scopes.some((held) => SCOPE_CAPABILITIES[held].includes(capability))
+        : grant.hasScope(scope) && SCOPE_CAPABILITIES[scope].includes(capability);
+    if (!scopeHeld) return { allowed: false, grant, reason: 'scope' };
+    const role = member.role.value;
+    if (!roleMeets(role, Capability.create(capability).minimumRole)) return { allowed: false, grant, reason: 'role' };
+    const policy =
+      (await policies.findByProject(projectId)) ?? ProjectAgentPolicy.defaultFor(projectId, await settings.defaults());
+    if (!policy.allowsClient(grant.agentClientId)) return { allowed: false, grant, reason: 'client_not_allowed' };
+    const gitConnected = (await gitRepositories.findByProjectId(projectId)) !== null;
+    const verdict = policyVerdict(policy, capability, gitConnected);
+    if ('refused' in verdict) return { allowed: false, grant, reason: verdict.refused };
+    // Paths come last: a scope, role or policy refusal must read the same for a hidden file as for a
+    // missing one, or the answer would tell the agent which files exist.
+    if (paths.some((path) => !pathAllowedByPatterns(grant.pathPatterns, path))) {
+      return { allowed: false, grant, reason: 'not_in_grant' };
+    }
+    const needsApproval =
+      verdict.needsApproval || (mode === 'approval_required' && APPROVAL_REQUIRED_CAPABILITIES.has(capability));
+    return { allowed: true, needsApproval, grant, role, policy };
   }
 
   private async refuse(

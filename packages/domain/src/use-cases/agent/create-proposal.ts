@@ -90,7 +90,8 @@ export class CreateProposalUseCase {
 
     const now = this.dependencies.clock.now();
     const proposalId = ProposalId.create(randomUUID());
-    const origin = { authorId: grant.userId, grantId: grant.id, proposalId, answersThreadId, requestedById: null };
+    const asked = answersThreadId === null ? null : await this.dependencies.requests.findLastDelivered(answersThreadId, grant.id);
+    const origin = { authorId: grant.userId, grantId: grant.id, proposalId, answersThreadId, requestedById: asked?.requestedById ?? null };
     let proposal: Proposal;
     try {
       proposal = Proposal.create({ ...origin, id: proposalId, projectId, authorUserId: grant.userId, title: input.title, rationale: input.rationale, createdAt: now });

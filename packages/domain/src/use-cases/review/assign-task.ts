@@ -15,11 +15,15 @@ import { ReviewOperationInvalidError } from '../../errors/review/review-operatio
 import { AUDIT_REVIEW_ASSIGNED } from '../../audit-actions';
 import { recordAuditSuccess } from '../audit-recording';
 import { requireProjectEditor } from './review-authorization';
+import { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
+import type { AddressReviewItem } from './address-review-item';
 
 /** Command to set (or clear) a task's assignee and optional due date. */
 export interface AssignTaskCommand {
   /** The assignee's user id, or null to clear the assignment. */
   assigneeId: string | null;
+  /** The connected agent to give the task to instead of a person; null or absent for none. */
+  assigneeGrantId?: string | null;
   /** ISO due date, null to clear, or omitted to clear. */
   dueDate?: string | null;
 }
@@ -31,17 +35,18 @@ export interface AssignTaskResult {
 }
 
 /**
- * Assigns a task to a user (or clears the assignment) and sets an optional due
+ * Assigns a task to a user or a connected agent (or clears the assignment) and sets an optional due
  * date. Only a task-kind item may be assigned — a non-task is rejected via the
  * entity guard. Enforces editor/owner RBAC (audited denial) and records a success
  * audit entry.
  */
 export class AssignTaskUseCase {
-  /** Injects the repositories (and optional logger) this use case depends on. */
+  /** Injects the repositories, whom an item addresses, and an optional logger. */
   constructor(
     private readonly reviewCommentRepo: ReviewCommentRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly addressees: AddressReviewItem,
     private readonly logger?: Logger,
   ) {}
 
@@ -95,8 +100,16 @@ export class AssignTaskUseCase {
       }
     }
 
+    const assigneeGrantId =
+      command.assigneeGrantId === null || command.assigneeGrantId === undefined ? null : AgentGrantId.create(command.assigneeGrantId);
+    if (assigneeGrantId !== null) {
+      const problem = await this.addressees.agentProblem(projectId, assigneeGrantId);
+      if (problem !== null) return { success: false, error: problem };
+    }
+    const alreadyAssigned = assigneeGrantId !== null && assigneeGrantId.equals(item.assigneeGrantId);
+
     try {
-      item.assign(assigneeId, dueDate);
+      item.assign(assigneeId, dueDate, assigneeGrantId);
     } catch (error) {
       if (error instanceof ReviewOperationInvalidError) {
         return { success: false, error };
@@ -113,11 +126,15 @@ export class AssignTaskUseCase {
         action: AUDIT_REVIEW_ASSIGNED,
         resourceType: 'ReviewComment',
         resourceId: item.id.value,
-        metadata: { assigneeId: assigneeId?.value ?? null },
+        metadata: { assigneeId: assigneeId?.value ?? null, assigneeGrantId: assigneeGrantId?.value ?? null },
         context,
       },
       this.logger,
     );
+    // The agent was told when it got the task; a new due date is not a new request.
+    if (assigneeGrantId !== null && !alreadyAssigned) {
+      await this.addressees.askAssignee(item, assigneeGrantId, actorId, context);
+    }
     return { success: true, value: { item } };
   }
 }

@@ -53,7 +53,7 @@ export function suggestionDriver(
   const versions = (seen: readonly SeenSuggestion[]): Domain.SuggestionVersion[] =>
     seen.map(({ id, updatedAt }) => ({ id: idOf(id), updatedAt }));
   const anchor = (): Domain.ReviewAnchor => new domain.ReviewAnchor(new Uint8Array([1, 2]), { prefix: 'a', exact: 'old', suffix: 'b' }, 3, null);
-  const suggestion = (project: ContractProject, author: ContractAuthor, at: Date, proposalId: string | null): Domain.ReviewComment =>
+  const suggestion = (project: ContractProject, author: ContractAuthor, at: Date, proposalId: string | null, answers: string | null = null): Domain.ReviewComment =>
     new domain.ReviewComment(
       idOf(randomUUID()),
       projectOf(project),
@@ -80,7 +80,7 @@ export function suggestionDriver(
         rejectReason: null,
         proposalId: proposalId === null ? null : domain.ProposalId.create(proposalId),
         grantId: grantOf(author),
-        answersThreadId: null,
+        answersThreadId: answers === null ? null : idOf(answers),
         requestedById: null,
       },
     );
@@ -94,8 +94,8 @@ export function suggestionDriver(
   };
 
   return {
-    suggest: async ({ project, author, at }) => {
-      const item = suggestion(project, author, at, null);
+    suggest: async ({ project, author, at, answers = null }) => {
+      const item = suggestion(project, author, at, null, answers);
       await reviews.create(item);
       return { id: item.id.value, updatedAt: at };
     },
@@ -130,6 +130,7 @@ export function suggestionDriver(
       return keys.map(({ id, open }) => ({ id: id.value, open }));
     },
     countOpen: (project, author) => reviews.countOpenSuggestions(projectOf(project), author === null ? null : grantOf(author)),
+    countOpenAnswers: (project, threadId) => reviews.countOpenAnswers(projectOf(project), idOf(threadId)),
     expire: async (acceptingSince, untouchedSince, now) => {
       const changed = await reviews.expireBefore({ acceptingSince, untouchedSince, now });
       return changed.map((item) => item.id.value);
