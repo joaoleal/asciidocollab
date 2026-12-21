@@ -1,8 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import {
-  AccountSections,
-  resolveAccountSection,
-} from '@/app/(dashboard)/dashboard/account/account-sections';
+import { AccountSections } from '@/app/(dashboard)/dashboard/account/account-sections';
+import { resolveAccountSection } from '@/app/(dashboard)/dashboard/account/account-section-registry';
 
 const PANELS = {
   profile: <p>Profile panel</p>,

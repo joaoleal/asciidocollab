@@ -4,7 +4,8 @@ import { authApi } from "@/lib/api";
 import { DisplayNameCard } from "./display-name-card";
 import { PasswordCard } from "./password-card";
 import { EmailCard } from "./email-card";
-import { AccountSections, resolveAccountSection } from "./account-sections";
+import { AccountSections } from "./account-sections";
+import { resolveAccountSection } from "./account-section-registry";
 import { ConnectedAgentsPanel } from "./connected-agents-panel";
 
 interface AccountPageProperties {
