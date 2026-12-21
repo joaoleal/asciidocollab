@@ -36,6 +36,10 @@
   --color-card: hsl(var(--card));
   --color-card-foreground: hsl(var(--card-foreground));
 
+  /* The one agent colour: every agent indicator, and nothing else. */
+  --color-agent: hsl(var(--agent));
+  --color-agent-bg: hsl(var(--agent-bg));
+
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
@@ -183,6 +187,10 @@
     /* Diffs: removed text (struck through) and added text, the same in every diff view. */
     --diff-removed: 0 72% 46%;
     --diff-added: 152 62% 34%;
+
+    /* agents (violet): badges, markers, highlights; the same for every agent, never the only signal */
+    --agent: 262 52% 45%;
+    --agent-bg: 262 72% 96%;
   }
 
   .dark {
@@ -255,6 +263,10 @@
     --info-border: 214 35% 30%;
     --diff-removed: 0 80% 70%;
     --diff-added: 152 52% 54%;
+
+    /* agents (violet): badges, markers, highlights; the same for every agent, never the only signal */
+    --agent: 262 85% 80%;
+    --agent-bg: 262 32% 20%;
   }
 }
 
