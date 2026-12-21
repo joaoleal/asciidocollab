@@ -271,10 +271,10 @@ export const asciidocHighlightStyle = HighlightStyle.define([
 
   // ── Scaffold / muted markup ───────────────────────────────────────────────
   // Faint is only for characters the page does not show; those it does show stay readable.
-  { tag: [ad.markup, t.contentSeparator], color: c("--markup") },
+  { tag: ad.markup, color: c("--markup") },
   { tag: ad.printedMark, color: c("--syntax-marker") },
   // The punctuation of a source block is printed with its code.
-  { tag: [t.punctuation, t.separator, t.operator, t.bracket], color: c("--syntax-punct") },
+  { tag: [t.punctuation, t.separator, t.operator, t.bracket, t.contentSeparator], color: c("--syntax-punct") },
   { tag: [t.character, t.escape], color: c("--syntax-string") },
 
   // ── Struck and monospace content ─────────────────────────────────────────

@@ -328,7 +328,7 @@ describe('030 — structural markup recedes, block bodies not flooded', () => {
     expect(rule(classAt(source, offset))).toContain('--markup');
   });
 
-  test.each([t.punctuation, t.separator, t.operator, t.bracket, t.character, t.escape])(
+  test.each([t.punctuation, t.separator, t.operator, t.bracket, t.contentSeparator, t.character, t.escape])(
     'the code token %s is printed, so it is not faint', (tag) => {
       const drawn = rule(asciidocHighlightStyle.style([tag]) ?? '');
       expect(drawn).toContain('color');
