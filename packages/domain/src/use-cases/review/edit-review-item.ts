@@ -46,7 +46,7 @@ export class EditReviewItemUseCase {
     private readonly reviewCommentRepo: ReviewCommentRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
-    private readonly addressees: Pick<AddressReviewItem, 'beforeRewording'>,
+    private readonly addressees: Pick<AddressReviewItem, 'reword'>,
     private readonly logger?: Logger,
   ) {}
 
@@ -102,9 +102,10 @@ export class EditReviewItemUseCase {
       return { success: false, error: new ValidationError(`review body exceeds ${REVIEW_BODY_MAX_LEN} characters`) };
     }
 
-    if (body !== item.body) await this.addressees.beforeRewording(item, actorId);
+    const reworded = body !== item.body;
     item.editBody(body);
-    await this.reviewCommentRepo.update(item);
+    const store = () => this.reviewCommentRepo.update(item);
+    await (reworded ? this.addressees.reword(item, actorId, store) : store());
     await recordAuditSuccess(
       this.auditLogRepo,
       {

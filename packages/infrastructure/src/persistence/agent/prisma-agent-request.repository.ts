@@ -29,21 +29,32 @@ export class PrismaAgentRequestRepository implements AgentRequestRepository {
   ) {}
 
   /**
-   * @param request - Who addressed which agent, and whether it was asked.
-   * @returns Resolves once stored.
-   * @throws {Error} Only on a storage failure.
+   * The comment's row is locked against rewriting until the request is in, so a rewrite either is seen
+   * here or finds the request.
+   *
+   * @param request - Who addressed which agent, and whether it is to be asked.
+   * @param askedText - The text the request was made against.
+   * @returns The request as stored.
+   * @throws {Error} Only on a storage failure, a deleted comment included.
    */
-  async save(request: AgentRequest): Promise<void> {
-    await this.prisma.agentRequest.create({
-      data: {
-        id: request.id.value,
-        commentId: request.commentId.value,
-        grantId: request.grantId.value,
-        requestedById: request.requestedById.value,
-        delivered: request.delivered,
-        notDeliveredReason: request.notDeliveredReason,
-        createdAt: request.createdAt,
-      },
+  async save(request: AgentRequest, askedText: string): Promise<AgentRequest> {
+    return this.prisma.$transaction(async (transaction) => {
+      const [comment] = await transaction.$queryRaw<{ body: string }[]>`
+        SELECT body FROM review_comments WHERE id = ${request.commentId.value}::uuid FOR SHARE
+      `;
+      const stored = request.delivered && comment?.body !== askedText ? request.afterTextChanged() : request;
+      await transaction.agentRequest.create({
+        data: {
+          id: stored.id.value,
+          commentId: stored.commentId.value,
+          grantId: stored.grantId.value,
+          requestedById: stored.requestedById.value,
+          delivered: stored.delivered,
+          notDeliveredReason: stored.notDeliveredReason,
+          createdAt: stored.createdAt,
+        },
+      });
+      return stored;
     });
   }
 

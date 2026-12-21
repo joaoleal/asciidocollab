@@ -7,8 +7,11 @@ export class InMemoryAgentRequestRepository implements AgentRequestRepository {
 
   constructor(private readonly comments: InMemoryReviewCommentRepository) {}
 
-  async save(request: AgentRequest): Promise<void> {
-    this.storage.set(request.id.value, request);
+  async save(request: AgentRequest, askedText: string): Promise<AgentRequest> {
+    const changed = request.delivered && this.comments.bodyOf(request.commentId) !== askedText;
+    const stored = changed ? request.afterTextChanged() : request;
+    this.storage.set(stored.id.value, stored);
+    return stored;
   }
 
   async listForComments(commentIds: readonly ReviewCommentId[]): Promise<AgentRequest[]> {

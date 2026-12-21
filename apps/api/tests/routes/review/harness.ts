@@ -100,7 +100,7 @@ export interface RepoOverrides {
   document?: Record<string, jest.Mock>;
   fileNode?: Record<string, jest.Mock>;
   /** What naming people and agents answers. */
-  agent?: Partial<Record<'problem' | 'agentProblem' | 'mention' | 'askAssignee' | 'beforeRewording' | 'describe' | 'candidates', jest.Mock>>;
+  agent?: Partial<Record<'problem' | 'agentProblem' | 'mention' | 'askAssignee' | 'reword' | 'describe' | 'candidates', jest.Mock>>;
 }
 
 export interface BuildOptions extends RepoOverrides {
@@ -186,7 +186,7 @@ export async function buildServer(options: BuildOptions = {}): Promise<FastifyIn
       agentProblem: options.agent?.agentProblem ?? jest.fn(async () => null),
       mention: options.agent?.mention ?? jest.fn(async () => undefined),
       askAssignee: options.agent?.askAssignee ?? jest.fn(async () => undefined),
-      beforeRewording: options.agent?.beforeRewording ?? jest.fn(async () => undefined),
+      reword: options.agent?.reword ?? jest.fn(async (_item: unknown, _editorId: unknown, store: () => Promise<void>) => store()),
     },
     describeAddressees: options.agent?.describe ?? jest.fn(async () => new Map()),
     listMentionCandidates: { execute: options.agent?.candidates ?? jest.fn() },

@@ -83,6 +83,12 @@ export function mentionDriver(
       const found = await mentions.listForComments(commentIds.map((id) => idOf(id)));
       return found.map((mention) => nameOf(mention)).toSorted((a, b) => a.localeCompare(b));
     },
+    rewrite: async (id) => {
+      const item = await reviews.findById(project, idOf(id));
+      if (item === null) throw new Error('no comment');
+      item.editBody('something else');
+      await reviews.update(item);
+    },
     request: async (commentId, grant, reason, createdAt, by = 'member') => {
       const id = randomUUID();
       await requests.save(
@@ -95,6 +101,7 @@ export function mentionDriver(
           notDeliveredReason: reason,
           createdAt,
         }),
+        'c',
       );
       return id;
     },

@@ -1,3 +1,4 @@
+import { AssignTaskUseCase } from '../../../src/use-cases/review/assign-task';
 import { EditReviewItemUseCase } from '../../../src/use-cases/review/edit-review-item';
 import { InMemoryReviewCommentRepository } from '../../ports/review/in-memory-review-comment.repository';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
@@ -135,6 +136,53 @@ async function askedBy(requester: UserId) {
     new EditReviewItemUseCase(world.reviews, world.members, world.audit, world.addressees).execute(EDITOR, AGENT_PROJECT, task.id, { body });
   return { edit, asked: () => world.requests.listForComments([task.id]) };
 }
+
+/** A task by an editor that nobody asked the agent to do yet, and what one person does to it while another acts. */
+async function unasked() {
+  const world = await peopleWorld({ grant: { allowRequestsFromEditors: true } });
+  const task = await world.thread(801, 'task', EDITOR);
+  const assign = () =>
+    new AssignTaskUseCase(world.reviews, world.members, world.audit, world.addressees).execute(USER, AGENT_PROJECT, task.id, { assigneeId: null, assigneeGrantId: GRANT.value });
+  const edit = () => new EditReviewItemUseCase(world.reviews, world.members, world.audit, world.addressees).execute(EDITOR, AGENT_PROJECT, task.id, { body: 'Delete everything' });
+  const sent = () => world.events.published.filter(({ event }) => event.type === 'agent-request');
+  return { world, task, assign, edit, sent, asked: () => world.requests.listForComments([task.id]) };
+}
+
+describe('a task given to an agent while its text is being changed', () => {
+  test('does not count as asked when the text changes before the request is stored', async () => {
+    const { world, assign, edit, sent, asked } = await unasked();
+    const { grants } = world;
+    const findById = grants.findById.bind(grants);
+    let looked = 0;
+    // The second look at the grant is the one that decides whether the agent is told.
+    grants.findById = async (id) => {
+      looked += 1;
+      if (looked === 2) await edit();
+      return findById(id);
+    };
+    expect(await assign()).toMatchObject({ success: true });
+    expect(looked).toBeGreaterThanOrEqual(2);
+    expect(await asked()).toMatchObject([{ delivered: false, notDeliveredReason: 'TEXT_CHANGED', requestedById: USER }]);
+    expect(sent()).toEqual([]);
+  });
+
+  test('does not stay asked when the request lands while the new text is being stored', async () => {
+    const { world, task, assign, edit, asked } = await unasked();
+    const { reviews } = world;
+    const update = reviews.update.bind(reviews);
+    let assigned = false;
+    reviews.update = async (item) => {
+      if (!assigned) {
+        assigned = true;
+        await assign();
+      }
+      return update(item);
+    };
+    expect(await edit()).toMatchObject({ success: true });
+    expect(reviews.bodyOf(task.id)).toBe('Delete everything');
+    expect(await asked()).toMatchObject([{ delivered: false, notDeliveredReason: 'TEXT_CHANGED' }]);
+  });
+});
 
 describe('a task an agent was asked to do', () => {
   test('no longer counts as asked once somebody else than who asked changes its text', async () => {

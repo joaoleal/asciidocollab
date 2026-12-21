@@ -14,9 +14,10 @@ import {
   SuggestionVersion,
 } from '../../../src/ports/review/review-comment.repository';
 
-/** Copies a suggestion as the store would load it, so that a caller changing its copy changes nothing stored. */
+/** Copies an item as the store would load it, so that a caller changing its copy changes nothing stored. */
 function copyOf(item: ReviewComment, documentId: DocumentId | null = item.documentId): ReviewComment {
-  if (!item.isSuggestion()) return item;
+  // A test's own kind of item keeps the behaviour it was given.
+  if (item.constructor !== ReviewComment) return item;
   return new ReviewComment(
     item.id,
     item.projectId,
@@ -33,6 +34,8 @@ function copyOf(item: ReviewComment, documentId: DocumentId | null = item.docume
     item.anchor,
     new Timestamps(item.createdAt, item.updatedAt),
     item.suggestion,
+    item.assigneeGrantId,
+    item.authorGrantId,
   );
 }
 
@@ -197,6 +200,16 @@ export class InMemoryReviewCommentRepository implements ReviewCommentRepository 
   threadOf(id: ReviewCommentId): ReviewCommentId | null {
     const item = this.storage.get(id.value);
     return item === undefined ? null : (item.parentId ?? item.id);
+  }
+
+  /**
+   * Reads the text of an item now, without an `await`, for stores that compare with it.
+   *
+   * @param id - The comment, task or reply.
+   * @returns Its body, or null when the item is gone.
+   */
+  bodyOf(id: ReviewCommentId): string | null {
+    return this.storage.get(id.value)?.body ?? null;
   }
 
   /**

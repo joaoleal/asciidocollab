@@ -83,14 +83,15 @@ export class DecideAgentRequest {
    * Decides, records and, when allowed, sends one request.
    *
    * @param input - The agent, the comment and its author.
-   * @returns The recorded request, with the reason when the agent was not told.
+   * @returns The recorded request, with the reason when the agent was not told; also when the comment's
+   *   text changed while this was being decided.
    * @throws {Error} Only on a storage failure.
    */
   async execute(input: DecideAgentRequestInput): Promise<AgentRequest> {
     const { grantId, comment, author, context } = input;
     const { requests, events, auditLog, clock, logger } = this.dependencies;
     const reason = await this.reasonNotToAsk(input);
-    const request = AgentRequest.create({
+    const decided = AgentRequest.create({
       id: AgentRequestId.create(randomUUID()),
       commentId: comment.id,
       grantId,
@@ -99,7 +100,8 @@ export class DecideAgentRequest {
       notDeliveredReason: reason,
       createdAt: clock.now(),
     });
-    await requests.save(request);
+    // Deciding took time, in which the text may have been rewritten.
+    const request = await requests.save(decided, comment.body);
     const threadId = (comment.parentId ?? comment.id).value;
     await recordAuditSuccess(
       auditLog,
@@ -109,7 +111,7 @@ export class DecideAgentRequest {
         action: AUDIT_AGENT_REQUESTED,
         resourceType: 'AgentRequest',
         resourceId: request.id.value,
-        metadata: { grantId: grantId.value, threadId, delivered: request.delivered, reason },
+        metadata: { grantId: grantId.value, threadId, delivered: request.delivered, reason: request.notDeliveredReason },
         context,
       },
       logger,

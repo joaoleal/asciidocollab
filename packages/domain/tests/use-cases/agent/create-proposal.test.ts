@@ -321,6 +321,7 @@ describe('CreateProposalUseCase', () => {
           notDeliveredReason: delivered ? null : 'NOT_ALLOWED',
           createdAt: new Date(NOW.getTime() + seq),
         }),
+        'Fix this',
       );
     const editor = UserId.create(uuid(601));
     await asked(810, USER, true);

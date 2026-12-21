@@ -161,15 +161,21 @@ export class AddressReviewItem {
   }
 
   /**
-   * Ends what others asked an agent for in a comment or task, right before its text changes: they asked for
-   * something else than what it will say. What the editor asked for stands.
+   * Stores the new text of a comment or task and ends what others asked an agent for in it: they asked for
+   * something else than what it says now. What the editor asked for stands.
    *
-   * @param item - The comment, task or reply about to be rewritten.
+   * @param item - The comment, task or reply being rewritten.
    * @param editorId - Who rewrites it.
+   * @param store - Stores the new text.
    * @throws {Error} Only on a storage failure.
    */
-  async beforeRewording(item: ReviewComment, editorId: UserId): Promise<void> {
-    await this.dependencies.requests.withdrawAskedByOthers(item.id, editorId);
+  async reword(item: Pick<ReviewComment, 'id'>, editorId: UserId, store: () => Promise<void>): Promise<void> {
+    const { requests } = this.dependencies;
+    // Before, so that nothing asked for the old text stands should this process end in between.
+    await requests.withdrawAskedByOthers(item.id, editorId);
+    await store();
+    // After, for what was asked while the new text was being stored.
+    await requests.withdrawAskedByOthers(item.id, editorId);
   }
 
   /** Names the author: the agent when one wrote, the person otherwise. */

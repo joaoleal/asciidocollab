@@ -51,11 +51,11 @@ describe('PATCH a review item', () => {
   describe('op=edit', () => {
     test('200 — the author edits the body and the change is broadcast', async () => {
       const update = jest.fn(async () => undefined);
-      const beforeRewording = jest.fn(async () => undefined);
-      const app = await buildServer({ reviewComment: { findById: jest.fn(async () => comment()), update }, agent: { beforeRewording } });
+      const reword = jest.fn(async (_item: unknown, _editorId: unknown, store: () => Promise<void>) => store());
+      const app = await buildServer({ reviewComment: { findById: jest.fn(async () => comment()), update }, agent: { reword } });
       const response = await patch(app, { op: 'edit', body: 'revised body' });
       expect(response.statusCode).toBe(200);
-      expect(beforeRewording).toHaveBeenCalledTimes(1);
+      expect(reword).toHaveBeenCalledTimes(1);
       expect(response.json().data.body).toBe('revised body');
       expect(update).toHaveBeenCalledTimes(1);
       expect(emitMock(app)).toHaveBeenCalledWith(PROJECT_ID, {

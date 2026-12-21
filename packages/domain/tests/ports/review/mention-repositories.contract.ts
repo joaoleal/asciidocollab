@@ -20,6 +20,8 @@ export interface MentionContractDriver {
   mention(commentId: string, targets: readonly ('member' | ContractGrant)[]): Promise<void>;
   // Calls `listForComments`; returns whom each mention names, sorted.
   mentioned(commentIds: readonly string[]): Promise<string[]>;
+  // Changes the text of a comment to something else.
+  rewrite(commentId: string): Promise<void>;
   // Calls `save`; a null reason means delivered, asked by the member unless told otherwise. Returns the request's id.
   request(commentId: string, grant: ContractGrant, reason: string | null, at: Date, by?: ContractAsker): Promise<string>;
   // Calls `withdrawAskedByOthers`, as if the member or another one had changed the comment's text.
@@ -93,6 +95,26 @@ export function describeMentionRepositoriesContract(makeDriver: () => Promise<Me
         { id: elsewhere, reason: null },
       ]);
       expect(await driver.lastDelivered(root, 'other-agent')).toBe(elsewhere);
+    });
+
+    it('keeps a request as not sent when its text is not the one it was made against any more', async () => {
+      const root = await driver.comment(null);
+      await driver.rewrite(root);
+      const late = await driver.request(root, 'agent', null, at(1));
+      const refused = await driver.request(root, 'agent', 'NOT_ALLOWED', at(2));
+      expect(await driver.requests([root])).toEqual([{ id: late, reason: 'TEXT_CHANGED' }, { id: refused, reason: 'NOT_ALLOWED' }]);
+      expect(await driver.lastDelivered(root, 'agent')).toBeNull();
+    });
+
+    it('never leaves a request standing for a text that changed at the same moment', async () => {
+      for (let round = 0; round < 10; round += 1) {
+        const root = await driver.comment(null);
+        await Promise.all([
+          driver.request(root, 'agent', null, at(1), 'other-member'),
+          driver.rewrite(root).then(() => driver.textChanged(root, 'member')),
+        ]);
+        expect(await driver.requests([root])).toMatchObject([{ reason: 'TEXT_CHANGED' }]);
+      }
     });
 
     it('forgets the mentions and requests of a deleted thread', async () => {
