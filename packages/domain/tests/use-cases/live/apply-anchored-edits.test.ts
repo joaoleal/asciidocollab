@@ -3,10 +3,13 @@ import {
   ApplyAnchoredEditsUseCase,
   CollaborativeDocumentUnavailableError,
   DeadlineExceededError,
+  FileNodeId,
   RecordRevisionUseCase,
   RegionClaim,
+  YjsStateId,
 } from '../../../src';
-import type { AnchoredEdit, ApplyAnchoredEditsRequest, ApplyAnchoredEditsResult, FollowingRange } from '../../../src';
+import type { AgentPresenceEntry, AnchoredEdit, ApplyAnchoredEditsRequest, ApplyAnchoredEditsResult, FollowingRange } from '../../../src';
+import type { InMemoryAgentPresencePublisher } from '../../ports/live/in-memory-agent-presence-publisher';
 import { InMemoryRegionClaimStore } from '../../ports/live/in-memory-region-claim-store';
 import { ALICE, DOCUMENT, GRANT, liveWorld } from './live-world';
 
@@ -79,6 +82,12 @@ function statuses(result: ApplyAnchoredEditsResult): string[] {
   return result.kind === 'evaluated' ? result.outcomes.map(({ index, status }) => `${index} ${status}`) : [result.kind];
 }
 
+/** Where each session's agent is shown. */
+async function cursorsOf({ publisher }: { publisher: InMemoryAgentPresencePublisher }) {
+  const entries = await publisher.entries();
+  return new Map(entries.map(({ sessionId, cursor }) => [sessionId, cursor]));
+}
+
 describe('ApplyAnchoredEditsUseCase', () => {
   it('applies the whole batch as one change of the agent, whatever order it is in', async () => {
     const { world, apply, text } = await opened('one\ntwo\nthree\n');
@@ -126,12 +135,12 @@ describe('ApplyAnchoredEditsUseCase', () => {
   });
 
   it('refuses an edit inside a region another agent claimed, wherever that region is by now', async () => {
-    const { type, claim, apply, text } = await opened('one\ntwo\nthree\n');
+    const { world, type, claim, apply, text } = await opened('one\ntwo\nthree\n');
     await claim('two');
     await type(0, 0, '>> ');
     const result = await apply([lines(2, 2, 'two', 'dos'), lines(3, 3, 'three', '3')]);
     expect(result).toMatchObject({
-      outcomes: [{ index: 0, status: 'claimed', heldBy: { agentName: 'Codex', onBehalfOf: 'Bob' } }],
+      outcomes: [{ index: 0, status: 'claimed', heldBy: { agentName: 'Codex', onBehalfOf: 'Bob', until: new Date(world.clock.now().getTime() + 300_000) } }],
     });
     expect(text()).toBe('>> one\ntwo\nthree\n');
   });
@@ -307,5 +316,49 @@ describe('ApplyAnchoredEditsUseCase', () => {
       '0 applied',
     ]);
     expect(text()).toBe('1\n2\n3\n');
+  });
+
+  describe('where the agent is seen', () => {
+    const FILE = FileNodeId.create('550e8400-e29b-41d4-a716-446655440058');
+    const shown = (sessionId: string, grantId: AgentGrantId, document = DOCUMENT.yjsStateId): AgentPresenceEntry => ({
+      sessionId,
+      projectId: DOCUMENT.projectId,
+      grantId,
+      files: [{ yjsStateId: document, fileNodeId: FILE }],
+      agentName: 'Claude',
+      onBehalfOf: 'Alice',
+      activity: 'EDITING',
+      claims: [],
+      cursor: null,
+      lastRequestAt: new Date(0),
+    });
+    it('moves to the last text it changed, in its own sessions on the document', async () => {
+      const { world, apply, textAt } = await opened('one\ntwo\nthree');
+      await world.publisher.publish(shown('own', GRANT));
+      await world.publisher.publish(shown('elsewhere', GRANT, YjsStateId.create('550e8400-e29b-41d4-a716-446655440057')));
+      await world.publisher.publish(shown('foreign', OTHER_GRANT));
+      await apply([lines(1, 1, 'one', 'ONE'), lines(3, 3, 'three', 'THREE')]);
+      const cursors = await cursorsOf(world);
+      const cursor = cursors.get('own') ?? null;
+      expect(cursor?.yjsStateId).toBe(DOCUMENT.yjsStateId);
+      expect(cursor && (await textAt(cursor.anchor))).toBe('THREE');
+      expect(cursors.get('elsewhere')).toBeNull();
+      expect(cursors.get('foreign')).toBeNull();
+    });
+
+    it('stays where it was when nothing was changed', async () => {
+      const { world, apply } = await opened('one');
+      await world.publisher.publish(shown('own', GRANT));
+      await apply([lines(1, 1, 'other', 'x')]);
+      const cursors = await cursorsOf(world);
+      expect(cursors.get('own')).toBeNull();
+    });
+
+    it('does not undo or hide a change that is in the document when showing it fails', async () => {
+      const { world, apply, text } = await opened('one');
+      world.publisher.entries = () => Promise.reject(new Error('channel down'));
+      expect(await apply([lines(1, 1, 'one', 'ONE')])).toMatchObject({ kind: 'evaluated', outcomes: [{ status: 'applied' }] });
+      expect(text()).toBe('ONE');
+    });
   });
 });

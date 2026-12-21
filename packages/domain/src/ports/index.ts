@@ -158,7 +158,14 @@ export type {
   CollaborativeWriteError,
   VersionedContent,
   RevisionAuthor,
-  DocumentRevision,
+  DocumentChange,
+  LineSpan,
+  AgentSessionPresence,
+  SessionToReport,
+  SessionDocumentChanges,
+  AgentInFile,
+  PersonInFile,
+  FilePresence,
   ChangesSince,
   EditAnchor,
   HeldChange,
@@ -238,6 +245,7 @@ export type { AgentGrantRepository } from './agent/agent-grant.repository';
 export type { ProjectAgentPolicyRepository } from './agent/project-agent-policy.repository';
 export type { PendingActionRepository, PendingActionDecision } from './agent/pending-action.repository';
 export type { AgentChangeMarkerRepository } from './agent/agent-change-marker.repository';
+export type { AgentEditSessionRepository } from './agent/agent-edit-session.repository';
 export type { AgentUsageRepository, AgentUsageConsumption } from './agent/agent-usage.repository';
 export type { AgentTokenRepository, AgentTokenRecord, RefreshRotation } from './agent/agent-token.repository';
 export type {
@@ -281,5 +289,7 @@ export type { Clock } from './time/clock';
 // live/
 export type { RevisionJournalStore, JournalChange, JournalSince } from './live/revision-journal-store';
 export type { AgentFileActivityStore, AgentFileTouch, ActiveAgent } from './live/agent-file-activity-store';
-export type { LiveDocumentGateway, LiveTextDocument, LiveRange } from './live/live-document-gateway';
-export type { RegionClaimStore, ClaimAttempt } from './live/region-claim-store';
+export type { LiveDocumentGateway, LiveTextDocument, LiveRange, LivePerson } from './live/live-document-gateway';
+export { selectsClaim } from './live/region-claim-store';
+export type { RegionClaimStore, ClaimAttempt, ClaimSelection } from './live/region-claim-store';
+export type { AgentPresencePublisher, AgentPresenceEntry, PublishedClaim, PublishedPlace } from './live/agent-presence-publisher';

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import * as domain from '@asciidocollab/domain';
 import { PrismaClient } from '@prisma/client';
 import {
   AgentChangeMarker,
@@ -18,6 +19,7 @@ import {
 } from '@asciidocollab/domain';
 import { PrismaAgentChangeMarkerRepository } from '../../../src/persistence/agent/prisma-agent-change-marker.repository';
 import { PrismaAgentClientRepository } from '../../../src/persistence/agent/prisma-agent-client.repository';
+import { PrismaAgentEditSessionRepository } from '../../../src/persistence/agent/prisma-agent-edit-session.repository';
 import { PrismaAgentGrantRepository } from '../../../src/persistence/agent/prisma-agent-grant.repository';
 import { PrismaAgentUsageRepository } from '../../../src/persistence/agent/prisma-agent-usage.repository';
 import { PrismaPendingActionRepository } from '../../../src/persistence/agent/prisma-pending-action.repository';
@@ -29,6 +31,8 @@ import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
 import { createTestDocument, createTestFileNode, createTestProject, createTestUser } from '../../helpers/test-data';
 import { describeAgentChangeMarkerRepositoryContract } from '../../../../domain/tests/ports/agent/agent-change-marker-repository.contract';
+import { agentEditSessionDriver } from '../../helpers/agent-edit-session-driver';
+import { describeAgentEditSessionRepositoryContract } from '../../../../domain/tests/ports/agent/agent-edit-session-repository.contract';
 import { describeAgentClientRepositoryContract } from '../../../../domain/tests/ports/agent/agent-client-repository.contract';
 import type { ClientSnapshot } from '../../../../domain/tests/ports/agent/agent-client-repository.contract';
 import { describeAgentGrantRepositoryContract } from '../../../../domain/tests/ports/agent/agent-grant-repository.contract';
@@ -540,4 +544,15 @@ describeAgentChangeMarkerRepositoryContract(async () => {
     },
     expireBefore: (cutoff) => repository.expireBefore(cutoff),
   };
+});
+
+describeAgentEditSessionRepositoryContract(async () => {
+  await reset();
+  await prisma.agentGrant.update({ where: { id: GRANTS.second.value }, data: { userId: USERS.bob.value } });
+  return agentEditSessionDriver(domain, new PrismaAgentEditSessionRepository(prisma), {
+    grants: { first: GRANTS.first.value, second: GRANTS.second.value },
+    users: { first: USERS.alice.value, second: USERS.bob.value },
+    projects: { first: PROJECTS.first.value, second: PROJECTS.second.value },
+    client: CLIENT.value,
+  });
 });

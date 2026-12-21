@@ -14,9 +14,7 @@ import {
   READ_CONTENT_PATH,
   FLUSH_WRITEBACKS_PATH,
   READ_VERSIONED_PATH,
-  AGENT_PRESENCE_PATH,
   AGENT_ACTIVITY_PATH,
-  parseAgentPresenceBody,
   createApplyEditsRequestHandler,
   parseApplyEditsBody,
   parseStructuredApplyBody,
@@ -26,6 +24,7 @@ import {
   startInternalEditServer,
   type ApplyEditsHandlerDeps,
 } from '../src/internal-edit-server';
+import { AGENT_PRESENCE_PATH } from '../src/presence-endpoints';
 import { ANCHOR_PLACES_PATH } from '../src/suggestion-endpoints';
 
 const PROJECT_ID = '770e8400-e29b-41d4-a716-446655440003';
@@ -58,10 +57,8 @@ interface HandlerDoubles {
   readContent: jest.Mock;
   flushWritebacks: jest.Mock;
   readVersioned: jest.Mock;
-  recordAgentActivity: jest.Mock;
   listActiveAgents: jest.Mock;
   liveEdits: ReturnType<typeof idleLiveEdits>;
-  now: () => number;
   logger: { info: jest.Mock; error: jest.Mock };
   secret?: string;
 }
@@ -112,10 +109,8 @@ function handlerDoubles(): HandlerDoubles {
     readContent: jest.fn(async () => 'live-text'),
     flushWritebacks: jest.fn(async () => 2),
     readVersioned: jest.fn(async () => ({ success: true, value: { content: 'live-text', version: 1_797_768_000_000 } })),
-    recordAgentActivity: jest.fn(async () => undefined),
     listActiveAgents: jest.fn(async () => []),
     liveEdits: idleLiveEdits(),
-    now: () => 1_797_768_000_000,
     logger: fakeLogger(),
   };
 }
@@ -150,6 +145,11 @@ function idleLiveEdits() {
     applySuggestions: { execute: deadlineExceeded },
     undoAcceptedChanges: { execute: deadlineExceeded },
     applyAnchoredEdits: { execute: deadlineExceeded },
+    recordAgentFileActivity: { execute: jest.fn(async (_report: AgentFileActivityReport) => undefined) },
+    updatePresence: { execute: async () => ({ success: true as const, value: { refused: [] } }) },
+    readChanges: { execute: async () => ({ success: true as const, value: { kind: 'changes' as const, version: 1, changes: [] } }) },
+    reportSessions: { execute: deadlineExceeded },
+    readFilePresence: { execute: async () => ({ agents: [], people: [] }) },
   };
 }
 
@@ -158,7 +158,6 @@ function idleLive() {
   return {
     ...idleLiveEdits(),
     readVersioned: { execute: jest.fn(async (_document: LiveDocumentKey) => ({ success: true as const, value: { content: '', version: 1 } })) },
-    recordAgentFileActivity: { execute: jest.fn(async (_report: AgentFileActivityReport) => undefined) },
     listActiveAgents: {
       execute: jest.fn(async (_projectId: ProjectId): Promise<readonly ActiveAgent[]> => [
         {
@@ -1112,55 +1111,6 @@ describe('agent endpoints', () => {
     const response = await handle(doubles, fakeRequest('POST', READ_VERSIONED_PATH), recordingResponse(), readBody);
     expect(response.statusCode).toBe(500);
     expect(doubles.logger.error).toHaveBeenCalled();
-  });
-
-  it("records an agent's plain read", async () => {
-    const doubles = handlerDoubles();
-    const response = await handle(doubles, fakeRequest('POST', AGENT_PRESENCE_PATH), recordingResponse(), touchBody(NOW + 5000));
-    expect(response.statusCode).toBe(200);
-    expect(JSON.parse(response.body ?? '')).toEqual({ ok: true, refused: [] });
-    expect(doubles.recordAgentActivity).toHaveBeenCalledWith({ projectId: PROJECT_ID, grantId: GRANT_ID, fileNodeId: FILE_ID, deadline: NOW + 5000 });
-  });
-
-  it('records a request that names no file', async () => {
-    const doubles = handlerDoubles();
-    const body = JSON.stringify({ projectId: PROJECT_ID, touch: { grantId: GRANT_ID }, deadline: NOW + 5000 });
-    const response = await handle(doubles, fakeRequest('POST', AGENT_PRESENCE_PATH), recordingResponse(), body);
-    expect(response.statusCode).toBe(200);
-    expect(doubles.recordAgentActivity).toHaveBeenCalledWith({ projectId: PROJECT_ID, grantId: GRANT_ID, fileNodeId: null, deadline: NOW + 5000 });
-  });
-
-  it('drops a report whose deadline passed, recording nothing', async () => {
-    const doubles = handlerDoubles();
-    const response = await handle(doubles, fakeRequest('POST', AGENT_PRESENCE_PATH), recordingResponse(), touchBody(NOW));
-    expect(response.body).toBe('{"deadlineExceeded":true}');
-    expect(doubles.recordAgentActivity).not.toHaveBeenCalled();
-  });
-
-  it('logs and answers 500 when recording fails', async () => {
-    const doubles = handlerDoubles();
-    doubles.recordAgentActivity = jest.fn(async () => {
-      throw new Error('store down');
-    });
-    const response = await handle(doubles, fakeRequest('POST', AGENT_PRESENCE_PATH), recordingResponse(), touchBody(NOW + 5000));
-    expect(response.statusCode).toBe(500);
-    expect(doubles.logger.error).toHaveBeenCalled();
-  });
-
-  it.each([
-    ['an edit-session shape', { projectId: PROJECT_ID, sessionId: 's', upsert: {}, deadline: NOW + 5000 }],
-    ['a missing deadline', { projectId: PROJECT_ID, touch: { grantId: GRANT_ID, fileNodeId: FILE_ID } }],
-    ['a bad grant id', { projectId: PROJECT_ID, touch: { grantId: 'nope', fileNodeId: FILE_ID }, deadline: NOW + 5000 }],
-    ['a bad file id', { projectId: PROJECT_ID, touch: { grantId: GRANT_ID, fileNodeId: 7 }, deadline: NOW + 5000 }],
-    ['no touch', { projectId: PROJECT_ID, deadline: NOW + 5000 }],
-    ['a bad project id', { projectId: 'p', touch: { grantId: GRANT_ID, fileNodeId: FILE_ID }, deadline: NOW + 5000 }],
-  ])('refuses %s', (_name, body) => {
-    expect(parseAgentPresenceBody(JSON.stringify(body))).toBeNull();
-  });
-
-  it('refuses a body that is not a JSON object', () => {
-    expect(parseAgentPresenceBody('{bad')).toBeNull();
-    expect(parseAgentPresenceBody('3')).toBeNull();
   });
 
   it("lists the project's active agents with their files and last request", async () => {

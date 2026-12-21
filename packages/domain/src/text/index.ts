@@ -8,11 +8,13 @@ export {
   findEdits,
   findLineEdits,
   holdsChange,
+  rangeAfter,
   removedCharacters,
   type AnchorCheck,
   type AnchoredExpectation,
   type TextEdit,
 } from './carry-over';
+export { changedPlaces, CHANGED_PLACES_MAX, linesChanged, linesClaimed, type ChangedPlace, type PlacedRevision } from './changed-places';
 export { composeEdits } from './compose-edits';
 export { composeJournaledEdits, textBefore, type JournaledEdit } from './journaled-edit';
 export { changedRegions, TextPlaces, type SectionLines } from './text-anchor';

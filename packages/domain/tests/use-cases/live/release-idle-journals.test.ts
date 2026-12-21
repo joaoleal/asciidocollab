@@ -19,13 +19,23 @@ describe('ReleaseIdleJournalsUseCase', () => {
       now,
     );
     world.clock.advance(9 * MINUTE);
-    const release = new ReleaseIdleJournalsUseCase({ journal: world.journal, activity: world.activity, gateway: world.gateway, clock: world.clock });
+    const release = new ReleaseIdleJournalsUseCase(world);
     expect(await release.execute()).toEqual({ journals: 1, activity: 0 });
     const kept = await world.journal.journaled();
     expect(kept.map((document) => document.yjsStateId.value)).toEqual([
       DOCUMENT.yjsStateId.value,
       AGENT_DOCUMENT.yjsStateId.value,
     ]);
+  });
+
+  it('keeps the journal of a file an agent has an edit session on, whatever file it used last', async () => {
+    const world = liveWorld();
+    for (const document of [AGENT_DOCUMENT, IDLE_DOCUMENT]) await world.journal.current(document, world.clock.now());
+    const files = [{ yjsStateId: AGENT_DOCUMENT.yjsStateId, fileNodeId: FileNodeId.create('550e8400-e29b-41d4-a716-446655440056') }];
+    const names = { agentName: 'Claude', onBehalfOf: 'Alice', activity: 'EDITING' as const };
+    await world.publisher.publish({ sessionId: 's', projectId: PROJECT, grantId: GRANT, files, ...names, claims: [], cursor: null, lastRequestAt: world.clock.now() });
+    expect(await new ReleaseIdleJournalsUseCase(world).execute()).toEqual({ journals: 1, activity: 0 });
+    expect(await world.journal.journaled()).toEqual([AGENT_DOCUMENT]);
   });
 
   it('drops the journal and the activity of a file ten minutes after the agent left it', async () => {
@@ -37,7 +47,7 @@ describe('ReleaseIdleJournalsUseCase', () => {
       now,
     );
     world.clock.advance(10 * MINUTE + 1);
-    const release = new ReleaseIdleJournalsUseCase({ journal: world.journal, activity: world.activity, gateway: world.gateway, clock: world.clock });
+    const release = new ReleaseIdleJournalsUseCase(world);
     expect(await release.execute()).toEqual({ journals: 1, activity: 1 });
     expect(await world.journal.journaled()).toEqual([]);
   });

@@ -73,6 +73,11 @@ export class RegionClaim {
     return this.properties.holder;
   }
 
+  /** @returns The holder with the time the claim lapses, as whoever is in its way is told. */
+  get heldBy(): RegionClaimProperties['holder'] & { readonly until: Date } {
+    return { ...this.properties.holder, until: this.expiresAt };
+  }
+
   /** @returns The anchor that follows the claimed text. */
   get anchor(): Uint8Array {
     return this.properties.anchor;

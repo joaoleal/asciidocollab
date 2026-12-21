@@ -285,19 +285,25 @@ function growth(edits: readonly TextEdit[]): number {
 }
 
 /**
- * Finds what is where an anchored range was, after revisions that may have touched it: the range grows
- * over every edit that reached into it, so that whoever wrote there finds their text in it.
+ * Finds what is where a range was, after edits that may have touched it: the range grows over every edit
+ * that reached into it, so that whoever wrote there finds their text in it.
+ *
+ * @param range - The range in the text before the edits.
+ * @param edits - The edits, ordered and not overlapping.
+ * @returns The range in the text after them.
  */
+export function rangeAfter(range: TextRange, edits: readonly TextEdit[]): TextRange {
+  const touching = edits.filter((edit) => touches(edit, range));
+  const from = Math.min(range.from, ...touching.slice(0, 1).map((edit) => edit.from));
+  const to = Math.max(range.to, ...touching.slice(-1).map((edit) => edit.to));
+  const shift = growth(edits.filter((edit) => edit.to <= from && !touches(edit, range)));
+  return { from: from + shift, to: to + shift + growth(touching) };
+}
+
+/** Finds what is where a range was, after revisions that may have touched it. */
 function rangeNow(range: TextRange, revisions: readonly (readonly TextEdit[])[]): TextRange {
   let current = range;
-  for (const edits of revisions) {
-    const before = current;
-    const touching = edits.filter((edit) => touches(edit, before));
-    const from = Math.min(current.from, ...touching.slice(0, 1).map((edit) => edit.from));
-    const to = Math.max(current.to, ...touching.slice(-1).map((edit) => edit.to));
-    const shift = growth(edits.filter((edit) => edit.to <= from && !touches(edit, before)));
-    current = { from: from + shift, to: to + shift + growth(touching) };
-  }
+  for (const edits of revisions) current = rangeAfter(current, edits);
   return current;
 }
 

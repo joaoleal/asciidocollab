@@ -14,6 +14,7 @@ import { ApplyOutcomeUnknownError } from '../../../src/errors/content/apply-outc
 import { DeadlineExceededError } from '../../../src/errors/content/deadline-exceeded';
 import { CollaborativeDocumentUnavailableError } from '../../../src/errors/content/collaborative-document-unavailable';
 import { AGENT_ACTIVITY_WINDOW_MS } from '../../../src/value-objects/live/journal-retention';
+import { REGION_CLAIM_LIFETIME_MS } from '../../../src/value-objects/live/region-claim';
 
 const document: LiveDocumentKey = {
   projectId: ProjectId.create('550e8400-e29b-41d4-a716-446655440001'),
@@ -21,6 +22,7 @@ const document: LiveDocumentKey = {
 };
 const USER = UserId.create('550e8400-e29b-41d4-a716-446655440003');
 const GRANT = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440004');
+const FILE = FileNodeId.create('550e8400-e29b-41d4-a716-446655440006');
 const OTHER_GRANT = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440005');
 
 function setup() {
@@ -61,8 +63,8 @@ describe('InMemoryCollaborativeDocumentService', () => {
     expect(result.outcomes).toEqual([{ index: 0, status: 'applied', range: fakeFollowingRange(6, 10) }]);
     expect(service.contentOf(document)).toBe('alpha\nBETA\ngamma');
     const changes = await service.changesSince(document, base, null);
-    expect(changes).toMatchObject({ success: true, value: { kind: 'revisions', revisions: [{ by: { kind: 'agent', grantId: GRANT } }] } });
-    expect(await service.changesSince(document, base, GRANT)).toMatchObject({ success: true, value: { revisions: [] } });
+    expect(changes).toMatchObject({ success: true, value: { kind: 'changes', changes: [{ by: { kind: 'agent', grantId: GRANT }, lines: { from: 2, to: 2 } }] } });
+    expect(await service.changesSince(document, base, GRANT)).toMatchObject({ success: true, value: { changes: [] } });
   });
 
   it('carries an anchor over a person typing earlier in the document', async () => {
@@ -115,29 +117,30 @@ describe('InMemoryCollaborativeDocumentService', () => {
   });
 
   it("refuses an edit inside another grant's claim and lists a refused overlapping claim", async () => {
-    const { service, request, clock } = setup();
+    const { service, request, clock, base } = setup();
+    const until = new Date(clock.now().getTime() + REGION_CLAIM_LIFETIME_MS);
     const deadline = new Date(clock.now().getTime() + 1000);
     const taken = await service.updateAgentPresence({
       projectId: document.projectId,
       sessionId: 'other-session',
       touch: null,
       upsert: {
-        grantId: OTHER_GRANT, yjsStateId: document.yjsStateId, fileNodeId: null, agentName: 'Other', onBehalfOf: 'Ana',
-        activity: 'EDITING', claims: [{ yjsStateId: document.yjsStateId, from: 6, to: 10 }],
+        grantId: OTHER_GRANT, files: [{ yjsStateId: document.yjsStateId, fileNodeId: FILE }], agentName: 'Other', onBehalfOf: 'Ana',
+        activity: 'EDITING', claims: [{ yjsStateId: document.yjsStateId, baseVersion: base, from: 6, to: 10 }],
       },
       remove: false,
       deadline,
     });
     expect(taken).toEqual({ success: true, value: { refused: [] } });
     const result = evaluated(await service.applyAnchoredEdits(request()));
-    expect(result.outcomes).toEqual([{ index: 0, status: 'claimed', heldBy: { agentName: 'Other', onBehalfOf: 'Ana' } }]);
+    expect(result.outcomes).toEqual([{ index: 0, status: 'claimed', heldBy: { agentName: 'Other', onBehalfOf: 'Ana', until } }]);
     const refused = await service.updateAgentPresence({
       projectId: document.projectId,
       sessionId: 'mine',
       touch: null,
       upsert: {
-        grantId: GRANT, yjsStateId: document.yjsStateId, fileNodeId: null, agentName: 'Helper', onBehalfOf: 'Bo',
-        activity: 'EDITING', claims: [{ yjsStateId: document.yjsStateId, from: 8, to: 12 }],
+        grantId: GRANT, files: [{ yjsStateId: document.yjsStateId, fileNodeId: FILE }], agentName: 'Helper', onBehalfOf: 'Bo',
+        activity: 'EDITING', claims: [{ yjsStateId: document.yjsStateId, baseVersion: base, from: 8, to: 12 }],
       },
       remove: false,
       deadline,

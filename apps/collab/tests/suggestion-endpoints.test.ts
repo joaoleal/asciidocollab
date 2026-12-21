@@ -74,6 +74,10 @@ async function suggestionWorld(text: string) {
     live: {
       readVersioned: new ReadVersionedDocumentUseCase(live),
       recordAgentFileActivity: { execute: unused },
+      updatePresence: { execute: unused },
+      readChanges: { execute: unused },
+      reportSessions: { execute: unused },
+      readFilePresence: { execute: unused },
       listActiveAgents: { execute: unused },
       anchorPlaces: new AnchorPlacesUseCase(live),
       applySuggestions: new ApplySuggestionsUseCase(live),

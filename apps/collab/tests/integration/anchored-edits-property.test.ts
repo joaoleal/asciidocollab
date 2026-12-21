@@ -14,6 +14,7 @@ import type { AnchoredEdit, ApplyAnchoredEditsRequest, ApplyAnchoredEditsResult,
 import { InMemoryRegionClaimStore, InMemoryRevisionJournalStore, SystemClock } from '@asciidocollab/infrastructure';
 import pino from 'pino';
 import { randomSequence } from '../../../../packages/domain/tests/text/random-sequence';
+import { AwarenessAgentPresencePublisher } from '../../src/agent-presence';
 import { RevisionRecorderExtension } from '../../src/extensions/revision-recorder';
 import { YjsLiveDocumentGateway } from '../../src/yjs-live-document-gateway';
 
@@ -148,12 +149,13 @@ async function run(seed: number) {
   const busy: LiveDocumentGateway = {
     exclusive: (document, work) => gateway.exclusive(document, work),
     isLoaded: (document) => gateway.isLoaded(document),
+    people: (document) => gateway.people(document),
     transact: async (document, attribution, work) => {
       if (attribution !== null || random() < 0.3) everyoneTypes();
       return gateway.transact(document, attribution, work);
     },
   };
-  const live = { journal, gateway: busy, clock, claims: new InMemoryRegionClaimStore() };
+  const live = { journal, gateway: busy, clock, claims: new InMemoryRegionClaimStore(), publisher: new AwarenessAgentPresencePublisher(() => collab.hocuspocus) };
   const applies = new ApplyAnchoredEditsUseCase(live);
   const open = await collab.hocuspocus.openDirectConnection(ROOM);
   const shared = collab.hocuspocus.documents.get(ROOM);
@@ -239,6 +241,7 @@ async function run(seed: number) {
     const watched: LiveDocumentGateway = {
       exclusive: (document, work) => gateway.exclusive(document, work),
       isLoaded: (document) => gateway.isLoaded(document),
+    people: (document) => gateway.people(document),
       transact: (document, attribution, work) =>
         gateway.transact(document, attribution, (now) => {
           seenAtRead = { content: text.toString(), batch: batchOf(random, text, count.batches) };

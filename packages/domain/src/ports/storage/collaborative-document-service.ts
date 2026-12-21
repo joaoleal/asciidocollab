@@ -4,7 +4,6 @@ import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import type { YjsStateId } from '../../value-objects/ids/yjs-state-id';
 import type { AgentActivity } from '@asciidocollab/primitives';
-import type { TextEdit } from '../../text/carry-over';
 import type { Result } from '../../types/result';
 import type { ApplyOutcomeUnknownError } from '../../errors/content/apply-outcome-unknown';
 import type { DeadlineExceededError } from '../../errors/content/deadline-exceeded';
@@ -55,33 +54,45 @@ export interface RevisionAuthor {
   readonly grantId: AgentGrantId | null;
 }
 
-/** One journaled change to a live document. */
-export interface DocumentRevision {
-  /** Position in the document's journal. */
-  readonly seq: number;
-  /** Who made it. */
-  readonly by: RevisionAuthor;
-  /** When it closed. */
-  readonly at: Date;
-  /** Its edits, each in the coordinates of the text before it. */
-  readonly edits: readonly TextEdit[];
+/** Lines of a text, counted from 1, the last one included. */
+export interface LineSpan {
+  /** First line. */
+  readonly from: number;
+  /** Last line. */
+  readonly to: number;
 }
 
-/** The revisions since a version, or a note that the journal no longer reaches back that far. */
+/** What one author changed in one place of a live document, joined over all their revisions of it. */
+export interface DocumentChange {
+  /** Who changed it. */
+  readonly by: RevisionAuthor;
+  /** When, for the last time. */
+  readonly at: Date;
+  /** The lines it is in now. */
+  readonly lines: LineSpan;
+  /** The text of those lines now, or null when it was not asked for. What was there before is never told. */
+  readonly text: string | null;
+  /** Whether it reaches into a line the asking session has claimed. */
+  readonly overlapsClaim: boolean;
+}
+
+/** What others changed since a version, or a note that this can no longer be told. */
 export type ChangesSince =
   | {
       /** The journal covers the requested version. */
-      readonly kind: 'revisions';
-      /** The version after the last revision. */
+      readonly kind: 'changes';
+      /** The version the changes lead to, in which their lines are counted. */
       readonly version: ContentVersionNumber;
-      /** Revisions in order. */
-      readonly revisions: readonly DocumentRevision[];
+      /** The changes from the first line to the last. */
+      readonly changes: readonly DocumentChange[];
     }
   | {
-      /** The version is older than the journal; the caller re-reads the document. */
+      /** The version is older than the journal, or too much changed since; the caller re-reads the document. */
       readonly kind: 'too_old';
       /** The current version. */
       readonly version: ContentVersionNumber;
+      /** Whether the asking session holds a claim there, which the unknown changes may reach into. */
+      readonly overlapsClaim: boolean;
     };
 
 /** Where an agent's change applies; resolved in the document at the batch's base version. */
@@ -206,6 +217,8 @@ export interface ClaimHolder {
   readonly agentName: string;
   /** Display name of the person it acts for. */
   readonly onBehalfOf: string;
+  /** When the claim lapses unless its agent makes another request. */
+  readonly until: Date;
 }
 
 /** A change that waits for a person's approval. */
@@ -372,7 +385,9 @@ export interface ApplySuggestionsResult {
 export interface RegionClaimRequest {
   /** The document. */
   readonly yjsStateId: YjsStateId;
-  /** First character offset. */
+  /** The version the region was found in; it is carried over everything written since. */
+  readonly baseVersion: ContentVersionNumber;
+  /** First character offset in that version. */
   readonly from: number;
   /** Offset just past the last character. */
   readonly to: number;
@@ -382,6 +397,20 @@ export interface RegionClaimRequest {
 export interface RefusedClaim extends RegionClaimRequest {
   /** Who holds the overlapping claim. */
   readonly heldBy: ClaimHolder;
+}
+
+/** What an agent's edit session shows to the people in its project. */
+export interface AgentSessionPresence {
+  /** The grant the agent acts under. */
+  readonly grantId: AgentGrantId;
+  /** The files it works on with their documents, the one it is in first. */
+  readonly files: readonly { readonly yjsStateId: YjsStateId; readonly fileNodeId: FileNodeId }[];
+  /** The agent's name. */
+  readonly agentName: string;
+  /** Display name of the person it acts for. */
+  readonly onBehalfOf: string;
+  /** What it does. */
+  readonly activity: AgentActivity;
 }
 
 /** An agent's presence update: a plain read touch, an edit session's entry, or its removal. */
@@ -395,16 +424,11 @@ export interface AgentPresenceRequest {
    * when the request names no file.
    */
   readonly touch: { readonly grantId: AgentGrantId; readonly fileNodeId: FileNodeId | null } | null;
-  /** Publish or refresh the session's presence entry and take its claims. */
-  readonly upsert: {
-    readonly grantId: AgentGrantId;
-    readonly yjsStateId: YjsStateId | null;
-    readonly fileNodeId: FileNodeId | null;
-    readonly agentName: string;
-    readonly onBehalfOf: string;
-    readonly activity: AgentActivity;
-    readonly claims: readonly RegionClaimRequest[];
-  } | null;
+  /**
+   * Publish or renew the session's presence entry. Its claims are taken all or none, in place of those it
+   * had; null keeps and renews those.
+   */
+  readonly upsert: (AgentSessionPresence & { readonly claims: readonly RegionClaimRequest[] | null }) | null;
   /** Remove the session's entry and release its claims. */
   readonly remove: boolean;
   /** Absolute time after which the live side drops the update. */
@@ -413,8 +437,58 @@ export interface AgentPresenceRequest {
 
 /** The answer to a presence update. */
 export interface AgentPresenceResult {
-  /** Claims not taken because another grant holds an overlapping live one. */
+  /** Claims another grant's live claim stands in the way of; when there is one, the session is as it was. */
   readonly refused: readonly RefusedClaim[];
+}
+
+/** One open edit session of an agent that just made a request, with the versions the agent last saw. */
+export interface SessionToReport {
+  /** The project it is in. */
+  readonly projectId: ProjectId;
+  /** The session. */
+  readonly sessionId: string;
+  /** What it shows; the request renews it, with its claims. */
+  readonly presence: AgentSessionPresence;
+  /** The documents to look at, with the version the agent last saw of each. */
+  readonly seen: readonly { readonly yjsStateId: YjsStateId; readonly version: ContentVersionNumber }[];
+}
+
+/** What others changed in one document of a session. */
+export interface SessionDocumentChanges {
+  /** The session. */
+  readonly sessionId: string;
+  /** The document. */
+  readonly yjsStateId: YjsStateId;
+  /** The changes since the version the agent last saw, without their text. */
+  readonly changes: ChangesSince;
+}
+
+/** An agent seen in a file. */
+export interface AgentInFile {
+  /** The agent's name. */
+  readonly agentName: string;
+  /** Display name of the person it acts for. */
+  readonly onBehalfOf: string;
+  /** What it does. */
+  readonly activity: AgentActivity;
+  /** The lines it has claimed, with when each claim lapses. */
+  readonly claims: readonly { readonly lines: LineSpan; readonly until: Date }[];
+}
+
+/** A person who has a file open. */
+export interface PersonInFile {
+  /** Who. */
+  readonly userId: UserId;
+  /** The line their cursor is in, or null when it is not in the text. */
+  readonly line: number | null;
+}
+
+/** Who is in a file now. */
+export interface FilePresence {
+  /** The agents with an edit session on it. */
+  readonly agents: readonly AgentInFile[];
+  /** The people who have it open, each once. */
+  readonly people: readonly PersonInFile[];
 }
 
 /**
@@ -435,12 +509,12 @@ export interface CollaborativeDocumentService {
   readVersioned(document: LiveDocumentKey): Promise<Result<VersionedContent, CollaborativeReadError>>;
 
   /**
-   * Lists the revisions made since a version.
+   * Lists what was changed in a document since a version, with the text of the changed lines now.
    *
    * @param document - The document whose journal is read.
    * @param since - The version the caller has.
-   * @param excludeGrantId - Leaves out the revisions of this grant, so an agent is not told of its own.
-   * @returns The revisions, a "too old" note, or "unavailable".
+   * @param excludeGrantId - Leaves out the changes of this grant, so an agent is not told of its own.
+   * @returns The changes, a "too old" note, or "unavailable".
    * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
    */
   changesSince(
@@ -485,6 +559,27 @@ export interface CollaborativeDocumentService {
    * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
    */
   updateAgentPresence(request: AgentPresenceRequest): Promise<Result<AgentPresenceResult, CollaborativeWriteError>>;
+
+  /**
+   * Renews an agent's open edit sessions after a request of it, and tells what others changed in their
+   * documents since the agent last saw them. One call, whatever the number of sessions.
+   *
+   * @param sessions - The agent's open sessions.
+   * @param deadline - Absolute time after which the live side does nothing.
+   * @returns The changes of each document asked about, or a write error.
+   * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
+   */
+  reportSessions(sessions: readonly SessionToReport[], deadline: Date): Promise<Result<readonly SessionDocumentChanges[], CollaborativeWriteError>>;
+
+  /**
+   * Tells who is in a file: the agents with an edit session on it and the people who have it open.
+   *
+   * @param projectId - The project; the caller has checked the file is in it.
+   * @param fileNodeId - Whose readers and writers are asked for.
+   * @returns Who is there and where, or "unavailable". Ids of people: the caller joins their names.
+   * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
+   */
+  presence(projectId: ProjectId, fileNodeId: FileNodeId): Promise<Result<FilePresence, CollaborativeReadError>>;
 
   /**
    * Lists the agents with a request in a project within the activity window, as the live side recorded

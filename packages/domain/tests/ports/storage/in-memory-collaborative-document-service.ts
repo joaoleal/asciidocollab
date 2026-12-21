@@ -10,15 +10,19 @@ import type {
   ApplySuggestionsRequest,
   ApplySuggestionsResult,
   ChangesSince,
+  AgentSessionPresence,
   ClaimHolder,
   CollaborativeDocumentService,
   CollaborativeReadError,
   CollaborativeWriteError,
-  DocumentRevision,
   LiveEditAnchor,
   FollowingRange,
   LiveDocumentKey,
+  FilePresence,
+  PersonInFile,
   RefusedClaim,
+  SessionDocumentChanges,
+  SessionToReport,
   RevisionAuthor,
   SuggestionApplicationOutcome,
   VersionedContent,
@@ -30,7 +34,11 @@ import { InMemoryAgentFileActivityStore } from '../live/in-memory-agent-file-act
 import type { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
 import type { Result } from '../../../src/types/result';
 import type { TextEdit } from '../../../src/text/carry-over';
-import { expectedTextAtAnchor, removedCharacters } from '../../../src/text/carry-over';
+import { changedPlaces, linesChanged, linesClaimed } from '../../../src/text/changed-places';
+import { TextPlaces } from '../../../src/text/text-anchor';
+import type { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
+import { REGION_CLAIM_LIFETIME_MS } from '../../../src/value-objects/live/region-claim';
+import { expectedTextAtAnchor, rangeAfter, removedCharacters } from '../../../src/text/carry-over';
 import { ApplyOutcomeUnknownError } from '../../../src/errors/content/apply-outcome-unknown';
 import { DeadlineExceededError } from '../../../src/errors/content/deadline-exceeded';
 import { CollaborativeDocumentUnavailableError } from '../../../src/errors/content/collaborative-document-unavailable';
@@ -38,8 +46,17 @@ import { CollaborativeDocumentUnavailableError } from '../../../src/errors/conte
 /** A failure the next call reports, as the live side or the network would. */
 export type ScriptedFailure = 'unavailable' | 'outcome_unknown' | 'outcome_unknown_after_apply';
 
-interface JournaledRevision extends DocumentRevision {
+interface JournaledRevision {
+  readonly author: RevisionAuthor;
+  readonly at: Date;
+  readonly edits: readonly TextEdit[];
   readonly version: number;
+}
+
+/** An edit session as the fake shows it. */
+interface ShownSession extends AgentSessionPresence {
+  readonly sessionId: string;
+  readonly projectId: ProjectId;
 }
 
 interface StoredDocument {
@@ -55,9 +72,9 @@ interface HeldClaim {
   readonly sessionId: string;
   readonly grantId: AgentGrantId;
   readonly yjsStateId: string;
-  readonly from: number;
-  readonly to: number;
-  readonly heldBy: ClaimHolder;
+  range: { from: number; to: number };
+  readonly holder: Omit<ClaimHolder, 'until'>;
+  until: Date;
 }
 
 const encoder = new TextEncoder();
@@ -122,7 +139,11 @@ function overlaps(a: { from: number; to: number }, b: { from: number; to: number
  */
 export class InMemoryCollaborativeDocumentService implements CollaborativeDocumentService {
   private readonly documents = new Map<string, StoredDocument>();
-  private readonly claims: HeldClaim[] = [];
+  private claims: HeldClaim[] = [];
+  private readonly shown = new Map<string, ShownSession>();
+  private readonly people = new Map<string, readonly PersonInFile[]>();
+  /** What `reportSessions` was asked, one entry per call, for assertions. */
+  readonly reports: (readonly SessionToReport[])[] = [];
   private readonly failures: ScriptedFailure[] = [];
   /** Every presence touch, in order, for assertions. */
   readonly touches: { grantId: string; fileNodeId: string | null }[] = [];
@@ -233,13 +254,7 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
       this.failures.shift();
       return { success: false, error: new CollaborativeDocumentUnavailableError() };
     }
-    const live = this.require(document);
-    if (since < live.journalFrom) return { success: true, value: { kind: 'too_old', version: live.version } };
-    const revisions = live.revisions
-      .filter((revision) => revision.version > since)
-      .filter((revision) => excludeGrantId === null || revision.by.grantId?.equals(excludeGrantId) !== true)
-      .map(({ seq, by, at, edits }) => ({ seq, by, at, edits }));
-    return { success: true, value: { kind: 'revisions', version: live.version, revisions } };
+    return { success: true, value: this.changesOf(this.require(document), since, excludeGrantId, null, true) };
   }
 
   /** @inheritdoc */
@@ -378,24 +393,83 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
         this.clock.now(),
       );
     }
-    const sessionId = request.sessionId;
+    const { sessionId, upsert, projectId } = request;
     const refused: RefusedClaim[] = [];
-    if (sessionId !== null && (request.remove || request.upsert !== null)) {
-      this.releaseSession(sessionId);
-    }
-    if (sessionId !== null && request.upsert !== null) {
-      const { grantId, agentName, onBehalfOf } = request.upsert;
-      for (const claim of request.upsert.claims) {
-        const holder = this.claimHolderOver(claim.yjsStateId.value, claim, grantId);
-        if (holder === null) {
-          this.claims.push({ sessionId, grantId, yjsStateId: claim.yjsStateId.value, from: claim.from, to: claim.to, heldBy: { agentName, onBehalfOf } });
-        } else {
-          refused.push({ ...claim, heldBy: holder });
-        }
+    if (sessionId !== null && request.remove) this.removeSession(sessionId);
+    if (sessionId !== null && !request.remove && upsert !== null) {
+      const { claims, ...presence } = upsert;
+      const { grantId, agentName, onBehalfOf } = presence;
+      const placed: HeldClaim[] = [];
+      for (const claim of claims ?? []) {
+        const live = this.require({ projectId, yjsStateId: claim.yjsStateId });
+        if (claim.baseVersion < live.journalFrom) return { success: false, error: new CollaborativeDocumentUnavailableError() };
+        let range = { from: claim.from, to: claim.to };
+        for (const { edits } of live.revisions.filter(({ version }) => version > claim.baseVersion)) range = rangeAfter(range, edits);
+        const heldBy = this.claimHolderOver(claim.yjsStateId.value, range, grantId);
+        if (heldBy !== null) refused.push({ ...claim, heldBy });
+        placed.push({ sessionId, grantId, yjsStateId: claim.yjsStateId.value, range, holder: { agentName, onBehalfOf }, until: this.claimEnd() });
+      }
+      if (refused.length === 0) {
+        if (claims !== null) this.claims = [...this.claims.filter((held) => held.sessionId !== sessionId), ...placed];
+        this.renew({ ...presence, sessionId, projectId });
       }
     }
     if (scripted === 'apply_then_lose') return { success: false, error: new ApplyOutcomeUnknownError() };
     return { success: true, value: { refused } };
+  }
+
+  /** @inheritdoc */
+  async reportSessions(
+    sessions: readonly SessionToReport[],
+    deadline: Date,
+  ): Promise<Result<readonly SessionDocumentChanges[], CollaborativeWriteError>> {
+    this.reports.push(sessions);
+    const scripted = this.beforeWrite(deadline);
+    if (scripted !== null && scripted !== 'apply_then_lose') return { success: false, error: scripted };
+    const reported: SessionDocumentChanges[] = [];
+    for (const { projectId, sessionId, presence, seen } of sessions) {
+      this.renew({ ...presence, sessionId, projectId });
+      for (const { yjsStateId, version } of seen) {
+        const live = this.require({ projectId, yjsStateId });
+        reported.push({ sessionId, yjsStateId, changes: this.changesOf(live, version, presence.grantId, { sessionId, yjsStateId: yjsStateId.value }, false) });
+      }
+    }
+    return { success: true, value: reported };
+  }
+
+  /** @inheritdoc */
+  async presence(projectId: ProjectId, fileNodeId: FileNodeId): Promise<Result<FilePresence, CollaborativeReadError>> {
+    if (this.failures.length > 0) {
+      this.failures.shift();
+      return { success: false, error: new CollaborativeDocumentUnavailableError() };
+    }
+    const agents = this.sessions().flatMap(({ sessionId, agentName, onBehalfOf, activity, files, projectId: own }) => {
+      const file = files.find((shown) => shown.fileNodeId.equals(fileNodeId));
+      if (file === undefined || !own.equals(projectId)) return [];
+      const text = this.require({ projectId, yjsStateId: file.yjsStateId }).content ?? '';
+      const held = this.liveClaims().filter((claim) => claim.sessionId === sessionId && claim.yjsStateId === file.yjsStateId.value);
+      return [{ agentName, onBehalfOf, activity, claims: held.map(({ range, until }) => ({ lines: linesClaimed(text, [range])[0], until })) }];
+    });
+    return { success: true, value: { agents, people: this.people.get(fileNodeId.value) ?? [] } };
+  }
+
+  /**
+   * Says who has a file open.
+   *
+   * @param fileNodeId - The file.
+   * @param people - Them, with the line each is in.
+   */
+  openFor(fileNodeId: FileNodeId, people: readonly PersonInFile[]): void {
+    this.people.set(fileNodeId.value, people);
+  }
+
+  /**
+   * Lists the edit sessions people see.
+   *
+   * @returns What each shows, in the order they appeared.
+   */
+  sessions(): readonly ShownSession[] {
+    return [...this.shown.values()];
   }
 
   /** @inheritdoc */
@@ -416,10 +490,51 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     return null;
   }
 
-  private releaseSession(sessionId: string): void {
-    for (let index = this.claims.length - 1; index >= 0; index -= 1) {
-      if (this.claims[index].sessionId === sessionId) this.claims.splice(index, 1);
-    }
+  private changesOf(
+    live: StoredDocument,
+    since: number,
+    excludeGrantId: AgentGrantId | null,
+    asker: { readonly sessionId: string; readonly yjsStateId: string } | null,
+    withText: boolean,
+  ): ChangesSince {
+    const text = live.content ?? '';
+    const own = this.liveClaims().filter((claim) => claim.sessionId === asker?.sessionId && claim.yjsStateId === asker.yjsStateId);
+    if (since < live.journalFrom) return { kind: 'too_old', version: live.version, overlapsClaim: own.length > 0 };
+    const revisions = live.revisions.filter((revision) => revision.version > since);
+    const isOther = ({ grantId }: RevisionAuthor): boolean => excludeGrantId === null || grantId?.equals(excludeGrantId) !== true;
+    const places = changedPlaces(revisions, isOther) ?? [];
+    const claimed = linesClaimed(text, own.map(({ range }) => range));
+    const lines = new TextPlaces(text, () => []);
+    const changes = places.map(({ author, at, range }) => {
+      const [span] = linesChanged(text, [range]);
+      const whole = withText ? lines.resolve({ kind: 'lines', ...span }) : null;
+      return {
+        by: author,
+        at,
+        lines: span,
+        text: whole === null ? null : text.slice(whole.from, whole.to),
+        overlapsClaim: claimed.some(({ from, to }) => from <= span.to && span.from <= to),
+      };
+    });
+    return { kind: 'changes', version: live.version, changes };
+  }
+
+  private claimEnd(): Date {
+    return new Date(this.clock.now().getTime() + REGION_CLAIM_LIFETIME_MS);
+  }
+
+  private liveClaims(): HeldClaim[] {
+    return this.claims.filter(({ until }) => until.getTime() > this.clock.now().getTime());
+  }
+
+  private renew(session: ShownSession): void {
+    this.shown.set(session.sessionId, session);
+    for (const claim of this.liveClaims()) if (claim.sessionId === session.sessionId) claim.until = this.claimEnd();
+  }
+
+  private removeSession(sessionId: string): void {
+    this.shown.delete(sessionId);
+    this.claims = this.claims.filter((claim) => claim.sessionId !== sessionId);
   }
 
   private claimHolderOver(
@@ -427,10 +542,10 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     range: { from: number; to: number },
     grantId: AgentGrantId | null,
   ): ClaimHolder | null {
-    const held = this.claims.find(
-      (claim) => claim.yjsStateId === yjsStateId && overlaps(claim, range) && (grantId === null || !claim.grantId.equals(grantId)),
+    const held = this.liveClaims().find(
+      (claim) => claim.yjsStateId === yjsStateId && overlaps(claim.range, range) && (grantId === null || !claim.grantId.equals(grantId)),
     );
-    return held?.heldBy ?? null;
+    return held === undefined ? null : { ...held.holder, until: held.until };
   }
 
   private resolve(live: StoredDocument, base: string, baseVersion: number | null, anchor: LiveEditAnchor): { from: number; to: number } | null {
@@ -448,7 +563,10 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     live.content = applyEdits(live.content ?? '', edits);
     live.version = version;
     live.baseContent.set(version, live.content);
-    live.revisions.push({ seq: live.revisions.length + 1, by, at: this.clock.now(), edits, version });
+    live.revisions.push({ author: by, at: this.clock.now(), edits, version });
+    // The claims follow their text.
+    const document = [...this.documents].find(([, stored]) => stored === live)?.[0] ?? '';
+    for (const claim of this.claims) if (document.endsWith(`/${claim.yjsStateId}`)) claim.range = rangeAfter(claim.range, edits);
     return version;
   }
 

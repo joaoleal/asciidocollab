@@ -195,7 +195,7 @@ describe('EditAgentFile', () => {
 
   it('refuses a change inside text another agent works on, without a word of it', async () => {
     const world = await chapterWorld();
-    const heldBy = { agentName: 'Editor bot', onBehalfOf: 'Ana' };
+    const heldBy = { agentName: 'Editor bot', onBehalfOf: 'Ana', until: new Date(0) };
     world.collaboration.applyAnchoredEdits = async () => ({
       success: true,
       value: { kind: 'evaluated', version: 1, outcomes: [{ index: 0, status: 'claimed', heldBy }], removedChars: 0, documentChars: 10 },

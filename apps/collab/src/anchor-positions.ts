@@ -33,3 +33,16 @@ export function resolveAnchorRange(packed: Uint8Array, ydoc: Y.Doc): { from: num
   if (start === null || end === null || start.type !== text || end.type !== text) return null;
   return { from: Math.min(start.index, end.index), to: Math.max(start.index, end.index) };
 }
+
+/**
+ * Finds the offset one relative position names, under the same rule as {@link resolveAnchorRange}.
+ *
+ * @param position - The position, possibly made up by a client.
+ * @param ydoc - The live document.
+ * @returns The offset, or null when it is not in the text.
+ */
+export function offsetOfPosition(position: Y.RelativePosition, ydoc: Y.Doc): number | null {
+  if (!inText(position)) return null;
+  const found = Y.createAbsolutePositionFromRelativePosition(position, ydoc);
+  return found?.type === ydoc.getText(CODEMIRROR_TEXT) ? found.index : null;
+}

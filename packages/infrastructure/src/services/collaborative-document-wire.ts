@@ -1,7 +1,10 @@
-import { AgentGrantId, FileNodeId, UserId } from '@asciidocollab/domain';
+import { isAgentActivity } from '@asciidocollab/primitives';
+import { AgentGrantId, FileNodeId, UserId, YjsStateId } from '@asciidocollab/domain';
 import type {
   ActiveAgent,
+  AgentInFile,
   AgentPresenceRequest,
+  AgentSessionPresence,
   AnchoredEditOutcome,
   AnchoredPlace,
   AnchorPlacesRequest,
@@ -11,14 +14,20 @@ import type {
   ApplySuggestionsRequest,
   ApplySuggestionsResult,
   ChangesSince,
-  DocumentRevision,
+  ClaimHolder,
+  DocumentChange,
+  FilePresence,
   HeldChange,
+  LineSpan,
   LiveEditAnchor,
+  PersonInFile,
+  ProjectId,
   RefusedClaim,
+  RevisionAuthor,
+  SessionDocumentChanges,
+  SessionToReport,
   SuggestionApplicationOutcome,
-  TextEdit,
   VersionedContent,
-  YjsStateId,
 } from '@asciidocollab/domain';
 
 /**
@@ -94,17 +103,6 @@ function anchorToWire(anchor: LiveEditAnchor): JsonRecord {
 }
 
 /**
- * Reads one text edit.
- *
- * @param value - The JSON edit.
- * @returns The edit, or null when malformed.
- */
-function editFromWire(value: unknown): TextEdit | null {
-  if (!isRecord(value) || !isCount(value.from) || !isCount(value.to) || typeof value.insert !== 'string') return null;
-  return { from: value.from, to: value.to, insert: value.insert };
-}
-
-/**
  * Reads every element of a JSON array with one reader.
  *
  * @param value - The JSON array.
@@ -122,25 +120,68 @@ function listFromWire<T>(value: unknown, read: (element: unknown) => T | null): 
   return items;
 }
 
+/** A UUID as the domain's identifiers accept it. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * Reads one journaled revision.
+ * Tells whether a value is an id.
  *
- * @param value - The JSON revision.
- * @returns The revision, or null when malformed.
+ * @param value - Anything parsed from JSON.
+ * @returns True for a UUID.
  */
-function revisionFromWire(value: unknown): DocumentRevision | null {
-  if (!isRecord(value) || !isCount(value.seq) || !isCount(value.at) || !isRecord(value.by)) return null;
-  const { kind, userId, grantId } = value.by;
-  if ((kind !== 'user' && kind !== 'agent') || typeof userId !== 'string') return null;
-  if (kind === 'agent' && typeof grantId !== 'string') return null;
-  const edits = listFromWire(value.edits, editFromWire);
-  if (edits === null) return null;
-  return {
-    seq: value.seq,
-    at: new Date(value.at),
-    by: { kind, userId: UserId.create(userId), grantId: typeof grantId === 'string' ? AgentGrantId.create(grantId) : null },
-    edits,
-  };
+function isId(value: unknown): value is string {
+  return typeof value === 'string' && UUID.test(value);
+}
+
+/**
+ * Reads a point in time.
+ *
+ * @param value - ISO text.
+ * @returns The time, or null when it is none.
+ */
+function timeFromWire(value: unknown): Date | null {
+  const time = typeof value === 'string' ? new Date(value) : null;
+  return time === null || Number.isNaN(time.getTime()) ? null : time;
+}
+
+/**
+ * Reads the lines a change or a claim is in.
+ *
+ * @param value - The JSON pair of first and last line.
+ * @returns The lines, or null when malformed.
+ */
+function linesFromWire(value: unknown): LineSpan | null {
+  if (!Array.isArray(value) || value.length !== 2) return null;
+  const [from, to]: unknown[] = value;
+  return isCount(from) && isCount(to) ? { from, to } : null;
+}
+
+/**
+ * Reads who made a change.
+ *
+ * @param value - The JSON author.
+ * @returns The author, or null when malformed.
+ */
+function authorFromWire(value: unknown): RevisionAuthor | null {
+  if (!isRecord(value) || !isId(value.userId)) return null;
+  const { kind, userId, grantId } = value;
+  if (kind === 'user') return { kind, userId: UserId.create(userId), grantId: null };
+  return kind === 'agent' && isId(grantId) ? { kind, userId: UserId.create(userId), grantId: AgentGrantId.create(grantId) } : null;
+}
+
+/**
+ * Reads one change of a document.
+ *
+ * @param value - The JSON change.
+ * @returns The change, or null when malformed.
+ */
+function changeFromWire(value: unknown): DocumentChange | null {
+  if (!isRecord(value) || typeof value.overlapsClaim !== 'boolean') return null;
+  const by = authorFromWire(value.by);
+  const at = timeFromWire(value.at);
+  const lines = linesFromWire(value.lines);
+  if (by === null || at === null || lines === null) return null;
+  return { by, at, lines, text: typeof value.text === 'string' ? value.text : null, overlapsClaim: value.overlapsClaim };
 }
 
 /**
@@ -159,13 +200,13 @@ export function versionedContentFromWire(body: unknown): VersionedContent | null
  * Reads the answer to a changes-since request.
  *
  * @param body - The parsed JSON body.
- * @returns The revisions or a "too old" note, or null when malformed.
+ * @returns The changes or a "too old" note, or null when malformed.
  */
 export function changesSinceFromWire(body: unknown): ChangesSince | null {
   if (!isRecord(body) || !isCount(body.version)) return null;
-  if (body.tooOld === true) return { kind: 'too_old', version: body.version };
-  const revisions = listFromWire(body.revisions, revisionFromWire);
-  return revisions === null ? null : { kind: 'revisions', version: body.version, revisions };
+  if (body.tooOld === true) return { kind: 'too_old', version: body.version, overlapsClaim: body.overlapsClaim === true };
+  const changes = listFromWire(body.changes, changeFromWire);
+  return changes === null ? null : { kind: 'changes', version: body.version, changes };
 }
 
 /**
@@ -198,9 +239,10 @@ export function anchoredEditsToWire(request: ApplyAnchoredEditsRequest): JsonRec
  * @param value - The JSON holder.
  * @returns The holder, or null when malformed.
  */
-function holderFromWire(value: unknown): { agentName: string; onBehalfOf: string } | null {
+function holderFromWire(value: unknown): ClaimHolder | null {
   if (!isRecord(value) || typeof value.agentName !== 'string' || typeof value.onBehalfOf !== 'string') return null;
-  return { agentName: value.agentName, onBehalfOf: value.onBehalfOf };
+  const until = timeFromWire(value.until);
+  return until === null ? null : { agentName: value.agentName, onBehalfOf: value.onBehalfOf, until };
 }
 
 /**
@@ -354,6 +396,22 @@ export function suggestionsResultFromWire(body: unknown): ApplySuggestionsResult
 }
 
 /**
+ * Builds the wire shape of what an edit session shows.
+ *
+ * @param presence - The agent, its files and what it does.
+ * @returns The JSON entry of the internal contract.
+ */
+function sessionPresenceToWire({ grantId, files, agentName, onBehalfOf, activity }: AgentSessionPresence): JsonRecord {
+  return {
+    grantId: grantId.value,
+    files: files.map(({ yjsStateId, fileNodeId }) => ({ yjsStateId: yjsStateId.value, fileNodeId: fileNodeId.value })),
+    agentName,
+    onBehalfOf,
+    activity,
+  };
+}
+
+/**
  * Builds the body of an agent-presence request: a touch, an upsert, or a removal.
  *
  * @param request - The domain's request.
@@ -361,23 +419,12 @@ export function suggestionsResultFromWire(body: unknown): ApplySuggestionsResult
  */
 export function presenceToWire(request: AgentPresenceRequest): JsonRecord {
   const { touch, upsert } = request;
+  const claims = upsert?.claims?.map((claim) => ({ yjsStateId: claim.yjsStateId.value, baseVersion: claim.baseVersion, from: claim.from, to: claim.to }));
   return {
     projectId: request.projectId.value,
     ...(request.sessionId === null ? {} : { sessionId: request.sessionId }),
     ...(touch === null ? {} : { touch: { grantId: touch.grantId.value, ...(touch.fileNodeId === null ? {} : { fileNodeId: touch.fileNodeId.value }) } }),
-    ...(upsert === null
-      ? {}
-      : {
-          upsert: {
-            grantId: upsert.grantId.value,
-            ...(upsert.yjsStateId === null ? {} : { yjsStateId: upsert.yjsStateId.value }),
-            ...(upsert.fileNodeId === null ? {} : { fileNodeId: upsert.fileNodeId.value }),
-            agentName: upsert.agentName,
-            onBehalfOf: upsert.onBehalfOf,
-            activity: upsert.activity,
-            claims: upsert.claims.map((claim) => ({ yjsStateId: claim.yjsStateId.value, from: claim.from, to: claim.to })),
-          },
-        }),
+    ...(upsert === null ? {} : { upsert: { ...sessionPresenceToWire(upsert), ...(claims === undefined ? {} : { claims }) } }),
     ...(request.remove ? { remove: true } : {}),
     deadline: request.deadline.getTime(),
   };
@@ -387,26 +434,129 @@ export function presenceToWire(request: AgentPresenceRequest): JsonRecord {
  * Reads one refused claim.
  *
  * @param value - The JSON claim.
- * @param yjsStateIdOf - Builds the document id the claim names.
  * @returns The claim, or null when malformed.
  */
-function refusedClaimFromWire(value: unknown, yjsStateIdOf: (raw: string) => YjsStateId): RefusedClaim | null {
-  if (!isRecord(value) || typeof value.yjsStateId !== 'string' || !isCount(value.from) || !isCount(value.to)) return null;
+function refusedClaimFromWire(value: unknown): RefusedClaim | null {
+  if (!isRecord(value) || !isId(value.yjsStateId) || !isCount(value.baseVersion) || !isCount(value.from) || !isCount(value.to)) return null;
   const heldBy = holderFromWire(value.heldBy);
-  return heldBy === null ? null : { yjsStateId: yjsStateIdOf(value.yjsStateId), from: value.from, to: value.to, heldBy };
+  if (heldBy === null) return null;
+  return { yjsStateId: YjsStateId.create(value.yjsStateId), baseVersion: value.baseVersion, from: value.from, to: value.to, heldBy };
 }
 
 /**
  * Reads the answer to an agent-presence request.
  *
  * @param body - The parsed JSON body.
- * @param yjsStateIdOf - Builds a document id from its wire form.
  * @returns The refused claims, or null when malformed.
  */
-export function presenceResultFromWire(body: unknown, yjsStateIdOf: (raw: string) => YjsStateId): { refused: RefusedClaim[] } | null {
+export function presenceResultFromWire(body: unknown): { refused: RefusedClaim[] } | null {
   if (!isRecord(body) || body.ok !== true) return null;
-  const refused = listFromWire(body.refused ?? [], (element) => refusedClaimFromWire(element, yjsStateIdOf));
+  const refused = listFromWire(body.refused ?? [], refusedClaimFromWire);
   return refused === null ? null : { refused };
+}
+
+/**
+ * Builds the body of a session-changes request.
+ *
+ * @param sessions - The agent's open sessions with the versions it last saw.
+ * @param deadline - After which nothing is done.
+ * @returns The JSON body of the internal contract.
+ */
+export function sessionsToWire(sessions: readonly SessionToReport[], deadline: Date): JsonRecord {
+  return {
+    sessions: sessions.map(({ projectId, sessionId, presence, seen }) => ({
+      projectId: projectId.value,
+      sessionId,
+      presence: sessionPresenceToWire(presence),
+      seen: seen.map(({ yjsStateId, version }) => ({ yjsStateId: yjsStateId.value, version })),
+    })),
+    deadline: deadline.getTime(),
+  };
+}
+
+/**
+ * Reads the changes of one document of a session.
+ *
+ * @param value - The JSON entry.
+ * @returns The entry, or null when malformed.
+ */
+function sessionChangesFromWire(value: unknown): SessionDocumentChanges | null {
+  if (!isRecord(value) || typeof value.sessionId !== 'string' || !isId(value.yjsStateId)) return null;
+  const changes = changesSinceFromWire(value);
+  return changes === null ? null : { sessionId: value.sessionId, yjsStateId: YjsStateId.create(value.yjsStateId), changes };
+}
+
+/**
+ * Reads the answer to a session-changes request.
+ *
+ * @param body - The parsed JSON body.
+ * @returns One entry per document asked about, or null when malformed.
+ */
+export function sessionsResultFromWire(body: unknown): SessionDocumentChanges[] | null {
+  return isRecord(body) ? listFromWire(body.documents, sessionChangesFromWire) : null;
+}
+
+/**
+ * Builds the body of a presence-read request.
+ *
+ * @param projectId - The project the file is in.
+ * @param fileNodeId - Whose readers and writers are asked for.
+ * @returns The JSON body of the internal contract.
+ */
+export function presenceQueryToWire(projectId: ProjectId, fileNodeId: FileNodeId): JsonRecord {
+  return { projectId: projectId.value, fileNodeId: fileNodeId.value };
+}
+
+/**
+ * Reads one claim an agent holds in a file.
+ *
+ * @param value - The JSON claim.
+ * @returns Its lines and end, or null when malformed.
+ */
+function heldLinesFromWire(value: unknown): AgentInFile['claims'][number] | null {
+  if (!isRecord(value)) return null;
+  const lines = linesFromWire(value.lines);
+  const until = timeFromWire(value.until);
+  return lines === null || until === null ? null : { lines, until };
+}
+
+/**
+ * Reads one agent seen in a file.
+ *
+ * @param value - The JSON entry.
+ * @returns The agent, or null when malformed.
+ */
+function agentInFileFromWire(value: unknown): AgentInFile | null {
+  if (!isRecord(value)) return null;
+  const { agentName, onBehalfOf, activity } = value;
+  const claims = listFromWire(value.claims, heldLinesFromWire);
+  if (typeof agentName !== 'string' || typeof onBehalfOf !== 'string' || !isAgentActivity(activity) || claims === null) return null;
+  return { agentName, onBehalfOf, activity, claims };
+}
+
+/**
+ * Reads one person who has a file open.
+ *
+ * @param value - The JSON entry.
+ * @returns The person, or null when malformed.
+ */
+function personInFileFromWire(value: unknown): PersonInFile | null {
+  if (!isRecord(value) || !isId(value.userId)) return null;
+  if (value.line !== null && !isCount(value.line)) return null;
+  return { userId: UserId.create(value.userId), line: value.line };
+}
+
+/**
+ * Reads the answer to a presence-read request.
+ *
+ * @param body - The parsed JSON body.
+ * @returns Who is in the file, or null when malformed.
+ */
+export function filePresenceFromWire(body: unknown): FilePresence | null {
+  if (!isRecord(body)) return null;
+  const agents = listFromWire(body.agents, agentInFileFromWire);
+  const people = listFromWire(body.people, personInFileFromWire);
+  return agents === null || people === null ? null : { agents, people };
 }
 
 /**
@@ -419,9 +569,6 @@ export function isDeadlineExceeded(body: unknown): boolean {
   return isRecord(body) && body.deadlineExceeded === true;
 }
 
-/** A UUID as the domain's identifiers accept it. */
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * Reads one active agent.
  *
@@ -429,14 +576,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * @returns The agent, or null when any field is malformed.
  */
 function activeAgentFromWire(value: unknown): ActiveAgent | null {
-  if (!isRecord(value) || typeof value.grantId !== 'string' || !UUID.test(value.grantId)) return null;
-  if (typeof value.lastActivityAt !== 'string') return null;
-  const lastActivityAt = new Date(value.lastActivityAt);
-  if (Number.isNaN(lastActivityAt.getTime())) return null;
-  const fileNodeIds = listFromWire(value.fileNodeIds, (element) =>
-    typeof element === 'string' && UUID.test(element) ? FileNodeId.create(element) : null,
-  );
-  if (fileNodeIds === null) return null;
+  if (!isRecord(value) || !isId(value.grantId)) return null;
+  const lastActivityAt = timeFromWire(value.lastActivityAt);
+  const fileNodeIds = listFromWire(value.fileNodeIds, (element) => (isId(element) ? FileNodeId.create(element) : null));
+  if (lastActivityAt === null || fileNodeIds === null) return null;
   return { grantId: AgentGrantId.create(value.grantId), fileNodeIds, lastActivityAt };
 }
 

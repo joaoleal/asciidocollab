@@ -1,4 +1,5 @@
-import type { ClaimAttempt, LiveDocumentKey, RegionClaim, RegionClaimStore } from '@asciidocollab/domain';
+import { selectsClaim } from '@asciidocollab/domain';
+import type { ClaimAttempt, ClaimSelection, LiveDocumentKey, RegionClaim, RegionClaimStore } from '@asciidocollab/domain';
 
 /**
  * Builds the key of a document.
@@ -56,13 +57,14 @@ export class InMemoryRegionClaimStore implements RegionClaimStore {
   }
 
   /**
-   * Gives up every claim of an edit session.
+   * Gives up claims of an edit session.
    *
    * @param sessionId - Whose claims are given up.
+   * @param claims - Which of them; all when left out.
    * @throws {Error} Never in practice.
    */
-  async release(sessionId: string): Promise<void> {
-    this.keepOnly((held) => held.sessionId !== sessionId);
+  async release(sessionId: string, claims?: ClaimSelection): Promise<void> {
+    this.keepOnly((held) => held.sessionId !== sessionId || !selectsClaim(claims, held.id));
   }
 
   /**

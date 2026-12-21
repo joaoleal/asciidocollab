@@ -1,3 +1,4 @@
+import type { UserId } from '../../value-objects/ids/user-id';
 import type { ChangeAttribution, FollowingRange, LiveDocumentKey } from '../storage/collaborative-document-service';
 
 /** A range of a live text, in character offsets. */
@@ -6,6 +7,14 @@ export interface LiveRange {
   readonly from: number;
   /** Just past the last character. */
   readonly to: number;
+}
+
+/** A person who has a document open. */
+export interface LivePerson {
+  /** Who, as they signed in; nothing their browser says about itself. */
+  readonly userId: UserId;
+  /** Where their cursor is in the current text, or null when it is not in it. */
+  readonly cursor: number | null;
 }
 
 /**
@@ -85,4 +94,13 @@ export interface LiveDocumentGateway {
    * @throws {Error} Never in practice; asynchronous for a shared adapter.
    */
   isLoaded(document: LiveDocumentKey): Promise<boolean>;
+
+  /**
+   * Lists the people who have the document open, each once however many windows they use.
+   *
+   * @param document - The live document.
+   * @returns Them, in the order they came; nobody for a document that is not loaded.
+   * @throws {Error} Never in practice; asynchronous for a shared adapter.
+   */
+  people(document: LiveDocumentKey): Promise<readonly LivePerson[]>;
 }

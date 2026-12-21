@@ -1,16 +1,18 @@
 import * as Y from 'yjs';
-import type { Hocuspocus } from '@hocuspocus/server';
+import type { Document, Hocuspocus } from '@hocuspocus/server';
+import { UserId } from '@asciidocollab/domain';
 import { packRelativePositionPair } from '@asciidocollab/shared';
 import type {
   ChangeAttribution,
   FollowingRange,
   LiveDocumentGateway,
   LiveDocumentKey,
+  LivePerson,
   LiveRange,
   LiveTextDocument,
   YjsStateStore,
 } from '@asciidocollab/domain';
-import { CODEMIRROR_TEXT, resolveAnchorRange } from './anchor-positions.js';
+import { CODEMIRROR_TEXT, offsetOfPosition, resolveAnchorRange } from './anchor-positions.js';
 
 /**
  * Key of the direct-connection context that carries who a change is attributed to; the revision
@@ -26,6 +28,23 @@ export const LIVE_ATTRIBUTION_CONTEXT_KEY = 'liveAttribution';
  */
 export function roomNameOf(document: LiveDocumentKey): string {
   return `${document.projectId.value}/${document.yjsStateId.value}`;
+}
+
+/**
+ * Finds the cursor a browser publishes over awareness, which may say anything.
+ *
+ * @param state - The awareness state of one browser window.
+ * @param document - The document it is in.
+ * @returns The offset of the cursor, or null when it is not in the text.
+ */
+function cursorOf(state: Record<string, unknown> | undefined, document: Document): number | null {
+  const cursor: unknown = state?.cursor;
+  if (typeof cursor !== 'object' || cursor === null || !('head' in cursor)) return null;
+  try {
+    return offsetOfPosition(Y.createRelativePositionFromJSON(cursor.head), document);
+  } catch {
+    return null;
+  }
 }
 
 /** The live text of one Y.Doc inside one transaction (or one read). */
@@ -157,5 +176,26 @@ export class YjsLiveDocumentGateway implements LiveDocumentGateway {
    */
   async isLoaded(document: LiveDocumentKey): Promise<boolean> {
     return this.hocuspocus.documents.has(roomNameOf(document));
+  }
+
+  /**
+   * Lists who has a room open. Who somebody is comes from the signed-in connection, never from what the
+   * browser says of itself; only where the cursor is does.
+   *
+   * @param document - Document whose room is looked at.
+   * @returns Each person once, with the cursor of the first of their windows that has one.
+   * @throws {Error} Never in practice.
+   */
+  async people(document: LiveDocumentKey): Promise<readonly LivePerson[]> {
+    const room = this.hocuspocus.documents.get(roomNameOf(document));
+    const people = new Map<string, LivePerson>();
+    for (const connection of room?.getConnections() ?? []) {
+      const { userId }: { userId?: unknown } = connection.context ?? {};
+      if (room === undefined || typeof userId !== 'string') continue;
+      const cursors = [...room.getClients(connection)].map((client) => cursorOf(room.awareness.getStates().get(client), room));
+      const cursor = people.get(userId)?.cursor ?? cursors.find((offset) => offset !== null) ?? null;
+      people.set(userId, { userId: UserId.create(userId), cursor });
+    }
+    return [...people.values()];
   }
 }

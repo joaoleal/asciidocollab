@@ -4,6 +4,7 @@ import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { UserId } from '../../../src/value-objects/ids/user-id';
 import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
 import { InMemoryClock } from '../../ports/time/in-memory-clock';
+import { InMemoryAgentPresencePublisher } from '../../ports/live/in-memory-agent-presence-publisher';
 import { InMemoryAgentFileActivityStore } from '../../ports/live/in-memory-agent-file-activity-store';
 import { InMemoryLiveDocumentGateway } from '../../ports/live/in-memory-live-document-gateway';
 import { InMemoryRevisionJournalStore } from '../../ports/live/in-memory-revision-journal-store';
@@ -21,7 +22,7 @@ export const ALICE: RevisionAuthor = { kind: 'user', userId: UserId.create('550e
 export const GRANT = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440053');
 
 /**
- * Builds the live side in memory: a clock, the journal, agent activity and a gateway.
+ * Builds the live side in memory: a clock, the journal, agent activity, a gateway and what people see of agents.
  *
  * @returns The stores, all empty.
  */
@@ -31,5 +32,6 @@ export function liveWorld() {
     journal: new InMemoryRevisionJournalStore(),
     activity: new InMemoryAgentFileActivityStore(),
     gateway: new InMemoryLiveDocumentGateway(),
+    publisher: new InMemoryAgentPresencePublisher(),
   };
 }

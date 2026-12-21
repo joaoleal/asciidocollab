@@ -8,6 +8,8 @@ describe('apps/collab graceful shutdown', () => {
   let mockPrisma: { $disconnect: jest.Mock };
   let mockEditServerClose: jest.Mock;
   let mockReleaseIdleJournals: jest.Mock;
+  let mockExpirePresence: jest.Mock;
+  let mockClosePresence: jest.Mock;
   let shutdownFns: Array<() => Promise<void>>;
 
   beforeEach(() => {
@@ -23,6 +25,8 @@ describe('apps/collab graceful shutdown', () => {
     mockCollaborationSessionRepo = { closeAll: jest.fn().mockResolvedValue(undefined) };
     mockPrisma = { $disconnect: jest.fn().mockResolvedValue(undefined) };
     mockEditServerClose = jest.fn((callback: () => void) => callback());
+    mockExpirePresence = jest.fn().mockResolvedValue({ sessions: 0, claims: 0 });
+    mockClosePresence = jest.fn().mockResolvedValue(undefined);
     mockReleaseIdleJournals = jest.fn().mockResolvedValue({ journals: 0, activity: 0 });
 
     jest.unstable_mockModule('../src/composition-root.js', () => ({
@@ -31,7 +35,8 @@ describe('apps/collab graceful shutdown', () => {
         collaborationSessionRepo: mockCollaborationSessionRepo,
         prisma: mockPrisma,
         documentRepository: { findByYjsStateId: jest.fn() },
-        live: { releaseIdleJournals: { execute: mockReleaseIdleJournals } },
+        live: { releaseIdleJournals: { execute: mockReleaseIdleJournals }, updatePresence: { expire: mockExpirePresence } },
+        agentPresence: { close: mockClosePresence },
         config: {
           get: jest.fn((key: string) => {
             if (key === 'internalEditHost') return '127.0.0.1';
@@ -85,6 +90,19 @@ describe('apps/collab graceful shutdown', () => {
       expect(destroyOrder).toBeLessThan(closeAllOrder);
       expect(closeAllOrder).toBeLessThan(disconnectOrder);
     }
+  });
+
+  it('takes silent agents and lapsed claims out of sight on the same timer, also when releasing journals fails', async () => {
+    mockReleaseIdleJournals.mockRejectedValue(new Error('memory gone'));
+    await import('../src/index.js');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Shut down before asserting: the running timers would keep a failed test's process alive.
+    await shutdownFns[0]();
+    const calls = mockExpirePresence.mock.calls.length;
+    expect(calls).toBeGreaterThan(1);
+    expect(mockClosePresence).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockExpirePresence.mock.calls.length).toBe(calls);
   });
 
   it('releases idle journals on a timer until shutdown', async () => {

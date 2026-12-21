@@ -151,9 +151,9 @@ export function createCollabConfig() {
       env: 'ASCIIDOCOLLAB_COLLAB_WATCHDOG_INTERVAL_MS',
     },
     journalReleaseIntervalMs: {
-      doc: 'How often, in milliseconds, the revision journals of documents no longer loaded or used by an agent are released.',
+      doc: 'How often, in milliseconds, the revision journals of documents no longer loaded or used by an agent are released, and agents that went silent and claims that lapsed stop being shown.',
       format: positiveInteger('journalReleaseIntervalMs'),
-      default: 60_000,
+      default: 10_000,
       env: 'ASCIIDOCOLLAB_COLLAB_JOURNAL_RELEASE_INTERVAL_MS',
     },
     journalMaxBytesPerDocument: {

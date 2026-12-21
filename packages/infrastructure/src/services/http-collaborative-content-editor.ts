@@ -2,7 +2,6 @@ import {
   ApplyOutcomeUnknownError,
   CollaborativeDocumentUnavailableError,
   DeadlineExceededError,
-  YjsStateId,
 } from '@asciidocollab/domain';
 import type {
   ActiveAgent,
@@ -25,20 +24,29 @@ import type {
   CollaborativeWriteError,
   ContentReplacement,
   ContentVersionNumber,
+  FileNodeId,
+  FilePresence,
   FlushWritebacksOptions,
   LiveDocumentKey,
   ProjectId,
   Result,
+  SessionDocumentChanges,
+  SessionToReport,
   VersionedContent,
+  YjsStateId,
 } from '@asciidocollab/domain';
 import {
   activeAgentsFromWire,
   anchoredEditsResultFromWire,
   anchoredEditsToWire,
   changesSinceFromWire,
+  filePresenceFromWire,
   isDeadlineExceeded,
+  presenceQueryToWire,
   presenceResultFromWire,
   presenceToWire,
+  sessionsResultFromWire,
+  sessionsToWire,
   suggestionsResultFromWire,
   placesResultFromWire,
   placesToWire,
@@ -79,6 +87,12 @@ export const COLLAB_AGENT_ACTIVITY_PATH = '/internal/collab/agent-activity';
 
 /** Path of the internal agent-presence endpoint on the collaboration server. */
 export const COLLAB_AGENT_PRESENCE_PATH = '/internal/collab/agent-presence';
+
+/** Path of the internal session-changes endpoint on the collaboration server. */
+export const COLLAB_SESSION_CHANGES_PATH = '/internal/collab/session-changes';
+
+/** Path of the internal presence-read endpoint on the collaboration server. */
+export const COLLAB_PRESENCE_READ_PATH = '/internal/collab/presence-read';
 
 /**
  * How long past a write's deadline the answer is still awaited: the live side drops work at the deadline
@@ -347,12 +361,12 @@ export class HttpCollaborativeContentEditor
   }
 
   /**
-   * Lists the revisions of a live document since a version.
+   * Lists what was changed in a live document since a version.
    *
    * @param document - Document whose journal is read.
    * @param since - The version the caller has.
-   * @param excludeGrantId - A grant whose own revisions are left out, or null.
-   * @returns The revisions or "too old", or "unavailable".
+   * @param excludeGrantId - A grant whose own changes are left out, or null.
+   * @returns The changes or "too old", or "unavailable".
    * @throws {Error} Never; failures are returned.
    */
   async changesSince(
@@ -416,9 +430,31 @@ export class HttpCollaborativeContentEditor
    * @throws {Error} Never; failures are returned.
    */
   async updateAgentPresence(request: AgentPresenceRequest): Promise<Result<AgentPresenceResult, CollaborativeWriteError>> {
-    return this.write(COLLAB_AGENT_PRESENCE_PATH, presenceToWire(request), request.deadline, (answer) =>
-      presenceResultFromWire(answer, (raw) => YjsStateId.create(raw)),
-    );
+    return this.write(COLLAB_AGENT_PRESENCE_PATH, presenceToWire(request), request.deadline, presenceResultFromWire);
+  }
+
+  /**
+   * Renews an agent's open edit sessions and asks what others changed in their documents, in one call.
+   *
+   * @param sessions - The sessions, with the versions the agent last saw.
+   * @param deadline - After which the live side does nothing.
+   * @returns The changes of each document, or a write error.
+   * @throws {Error} Never; failures are returned.
+   */
+  async reportSessions(sessions: readonly SessionToReport[], deadline: Date): Promise<Result<readonly SessionDocumentChanges[], CollaborativeWriteError>> {
+    return this.write(COLLAB_SESSION_CHANGES_PATH, sessionsToWire(sessions, deadline), deadline, sessionsResultFromWire);
+  }
+
+  /**
+   * Asks who is in a file now.
+   *
+   * @param projectId - The project the file is in.
+   * @param fileNodeId - Whose readers and writers are asked for.
+   * @returns The agents and the people, or "unavailable".
+   * @throws {Error} Never; failures are returned.
+   */
+  async presence(projectId: ProjectId, fileNodeId: FileNodeId): Promise<Result<FilePresence, CollaborativeReadError>> {
+    return this.read(COLLAB_PRESENCE_READ_PATH, presenceQueryToWire(projectId, fileNodeId), filePresenceFromWire);
   }
 
   /**

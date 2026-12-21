@@ -4,12 +4,11 @@ import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Hocuspocus } from '@hocuspocus/server';
 import type { Logger } from 'pino';
-import { AgentGrantId, FileNodeId, ProjectId, YjsStateId } from '@asciidocollab/domain';
+import { ProjectId, YjsStateId } from '@asciidocollab/domain';
 import type {
   CollaborativeDocumentUnavailableError,
   ContentReplacement,
   ListActiveAgentsUseCase,
-  RecordAgentFileActivityUseCase,
   ReadVersionedDocumentUseCase,
   RegexEngine,
   ReplaceSelection,
@@ -31,6 +30,7 @@ import {
 } from './apply-edits.js';
 import { answerApplyAnchoredEdits, APPLY_ANCHORED_EDITS_PATH, type AnchoredEditUseCases } from './anchored-edit-endpoint.js';
 import type { EndpointAnswer } from './endpoint-body.js';
+import { PRESENCE_ENDPOINTS, type PresenceUseCases } from './presence-endpoints.js';
 import { SUGGESTION_ENDPOINTS, type SuggestionUseCases } from './suggestion-endpoints.js';
 import { flushProjectWritebacks, type FlushWritebacksRequest } from './flush-writebacks.js';
 
@@ -55,15 +55,11 @@ export const FLUSH_WRITEBACKS_PATH = '/internal/collab/flush-writebacks';
 /** Path of the internal endpoint the API calls to read a live document with the version covering it. */
 export const READ_VERSIONED_PATH = '/internal/collab/read-versioned';
 
-/** Path of the internal endpoint the API calls to report an agent's use of a file (and, later, its presence). */
-export const AGENT_PRESENCE_PATH = '/internal/collab/agent-presence';
-
 /** Path of the internal endpoint the API calls to list the agents active in a project now. */
 export const AGENT_ACTIVITY_PATH = '/internal/collab/agent-activity';
 
-/** Every path the internal server answers. */
-/** The use cases behind the endpoints that change or anchor live text for agents and accepted suggestions. */
-type LiveEditUseCases = SuggestionUseCases & AnchoredEditUseCases;
+/** The use cases behind the endpoints of agents' work on live text and of accepted suggestions. */
+type LiveEditUseCases = SuggestionUseCases & AnchoredEditUseCases & PresenceUseCases;
 
 /** One of those endpoints: reads the raw body and answers. */
 type LiveEditEndpoint = (raw: string, useCases: LiveEditUseCases) => Promise<EndpointAnswer>;
@@ -71,9 +67,11 @@ type LiveEditEndpoint = (raw: string, useCases: LiveEditUseCases) => Promise<End
 /** Those endpoints by path; each only translates between the wire and one use case. */
 const LIVE_EDIT_ENDPOINTS: ReadonlyMap<string, LiveEditEndpoint> = new Map<string, LiveEditEndpoint>([
   ...SUGGESTION_ENDPOINTS,
+  ...PRESENCE_ENDPOINTS,
   [APPLY_ANCHORED_EDITS_PATH, answerApplyAnchoredEdits],
 ]);
 
+/** Every path the internal server answers. */
 const KNOWN_PATHS: ReadonlySet<string> = new Set([
   APPLY_EDITS_PATH,
   APPLY_STRUCTURED_REPLACEMENT_PATH,
@@ -81,22 +79,9 @@ const KNOWN_PATHS: ReadonlySet<string> = new Set([
   READ_CONTENT_PATH,
   FLUSH_WRITEBACKS_PATH,
   READ_VERSIONED_PATH,
-  AGENT_PRESENCE_PATH,
   AGENT_ACTIVITY_PATH,
   ...LIVE_EDIT_ENDPOINTS.keys(),
 ]);
-
-/** A plain request by an agent, reported so collab lists the agent as active and keeps the journal of a file it read. */
-export interface AgentTouchRequest {
-  /** Project the request is about. */
-  projectId: string;
-  /** The grant the agent acts under. */
-  grantId: string;
-  /** The file read, or null for a request that names none. */
-  fileNodeId: string | null;
-  /** Absolute time (epoch ms) after which the report is dropped unrecorded. */
-  deadline: number;
-}
 
 /** Which project's active agents the API asks for. */
 export interface AgentActivityRequest {
@@ -281,33 +266,6 @@ export function parseFlushWritebacksBody(raw: string): FlushWritebacksRequest | 
 }
 
 /**
- * Validates an agent-presence request body. Only the session-less `touch` shape (a plain request by a
- * grant, naming the file it read if any) is accepted; the edit-session shapes are refused as malformed until edit sessions exist.
- *
- * @param raw - The raw JSON request body.
- * @returns The parsed touch, or null if invalid.
- */
-export function parseAgentPresenceBody(raw: string): AgentTouchRequest | null {
-  let json: unknown;
-  try {
-    json = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!isRecord(json)) return null;
-  const { projectId, touch, deadline, sessionId, upsert, remove } = json;
-  if (sessionId !== undefined || upsert !== undefined || remove !== undefined) return null;
-  if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
-  if (typeof deadline !== 'number' || !Number.isSafeInteger(deadline)) return null;
-  if (!isRecord(touch)) return null;
-  const { grantId, fileNodeId } = touch;
-  if (typeof grantId !== 'string' || !UUID_REGEX.test(grantId)) return null;
-  if (fileNodeId === undefined) return { projectId, grantId, fileNodeId: null, deadline };
-  if (typeof fileNodeId !== 'string' || !UUID_REGEX.test(fileNodeId)) return null;
-  return { projectId, grantId, fileNodeId, deadline };
-}
-
-/**
  * Validates an agent-activity request body.
  *
  * @param raw - The raw JSON request body.
@@ -392,23 +350,14 @@ export interface ApplyEditsHandlerDeps {
    */
   readVersioned: (request: ReadContentRequest) => Promise<Result<VersionedContent, CollaborativeDocumentUnavailableError>>;
   /**
-   * Records an agent's plain read of a file.
-   *
-   * @param request - The validated touch.
-   * @returns Once recorded.
-   */
-  recordAgentActivity: (request: AgentTouchRequest) => Promise<void>;
-  /**
    * Lists the agents with a request in the project within the activity window.
    *
    * @param request - The validated request.
    * @returns One entry per grant, most recently active first.
    */
   listActiveAgents: (request: AgentActivityRequest) => Promise<AgentActivityWire[]>;
-  /** The use cases behind the endpoints that change or anchor live text. */
+  /** The use cases behind the endpoints of agents' work on live text and of accepted suggestions. */
   liveEdits: LiveEditUseCases;
-  /** Current time in epoch ms, for deadlines; tests pass a fixed one. */
-  now?: () => number;
   /** Optional shared secret; when set, requests without a matching header are rejected (401). */
   secret?: string;
   /** Logger for failures. */
@@ -483,26 +432,6 @@ export function createApplyEditsRequestHandler(
       } catch (error) {
         deps.logger.error({ err: error }, 'read-versioned failed');
         response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'read-versioned failed' }));
-      }
-      return;
-    }
-
-    if (path === AGENT_PRESENCE_PATH) {
-      const parsed = parseAgentPresenceBody(raw);
-      if (!parsed) {
-        response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Invalid body' }));
-        return;
-      }
-      if (parsed.deadline <= (deps.now ?? Date.now)()) {
-        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ deadlineExceeded: true }));
-        return;
-      }
-      try {
-        await deps.recordAgentActivity(parsed);
-        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, refused: [] }));
-      } catch (error) {
-        deps.logger.error({ err: error }, 'agent-presence failed');
-        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'agent-presence failed' }));
       }
       return;
     }
@@ -618,8 +547,6 @@ export interface InternalEditServerOptions {
   live: LiveEditUseCases & {
     /** Reads a document with its version. */
     readVersioned: Pick<ReadVersionedDocumentUseCase, 'execute'>;
-    /** Records an agent's use of a file. */
-    recordAgentFileActivity: Pick<RecordAgentFileActivityUseCase, 'execute'>;
     /** Lists the agents active in a project now. */
     listActiveAgents: Pick<ListActiveAgentsUseCase, 'execute'>;
   };
@@ -653,12 +580,6 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
     flushWritebacks: (request) => flushProjectWritebacks(options.hocuspocus, request, options.heldWritebacks),
     readVersioned: (request) =>
       options.live.readVersioned.execute({ projectId: ProjectId.create(request.projectId), yjsStateId: YjsStateId.create(request.yjsStateId) }),
-    recordAgentActivity: (request) =>
-      options.live.recordAgentFileActivity.execute({
-        projectId: ProjectId.create(request.projectId),
-        grantId: AgentGrantId.create(request.grantId),
-        fileNodeId: request.fileNodeId === null ? null : FileNodeId.create(request.fileNodeId),
-      }),
     listActiveAgents: async (request) => {
       const agents = await options.live.listActiveAgents.execute(ProjectId.create(request.projectId));
       return agents.map((agent) => ({

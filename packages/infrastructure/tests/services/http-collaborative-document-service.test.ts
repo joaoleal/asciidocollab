@@ -16,7 +16,9 @@ import {
   COLLAB_ANCHOR_PLACES_PATH,
   COLLAB_APPLY_SUGGESTIONS_PATH,
   COLLAB_CHANGES_SINCE_PATH,
+  COLLAB_PRESENCE_READ_PATH,
   COLLAB_READ_VERSIONED_PATH,
+  COLLAB_SESSION_CHANGES_PATH,
   HttpCollaborativeContentEditor,
 } from '../../src/services/http-collaborative-content-editor';
 
@@ -29,6 +31,9 @@ const grantId = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440002');
 const fileNodeId = FileNodeId.create('550e8400-e29b-41d4-a716-446655440003');
 const range = new Uint8Array([1, 2, 3, 250]);
 const rangeOnWire = Buffer.from(range).toString('base64');
+
+/** A time on the wire. */
+const AT = '2026-12-20T12:00:00.000Z';
 
 /** One request the adapter made. */
 interface Sent {
@@ -115,14 +120,13 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
   });
 
   describe('changesSince', () => {
-    it('sends the version and the grant to leave out, and reads the revisions with their authors', async () => {
-      const at = Date.parse('2026-12-20T12:00:00.000Z');
+    it('sends the version and the grant to leave out, and reads who changed which lines to what', async () => {
       const { adapter, sent } = adapterAnswering(() =>
         Response.json({
           version: 9,
-          revisions: [
-            { seq: 1, by: { kind: 'user', userId: userId.value }, at, edits: [{ from: 0, to: 1, insert: 'x' }] },
-            { seq: 2, by: { kind: 'agent', userId: userId.value, grantId: grantId.value }, at, edits: [] },
+          changes: [
+            { by: { kind: 'user', userId: userId.value }, at: AT, lines: [2, 3], text: 'x', overlapsClaim: false },
+            { by: { kind: 'agent', userId: userId.value, grantId: grantId.value }, at: AT, lines: [5, 5], text: null, overlapsClaim: true },
           ],
         }),
       );
@@ -132,30 +136,106 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
       expect(result).toEqual({
         success: true,
         value: {
-          kind: 'revisions',
+          kind: 'changes',
           version: 9,
-          revisions: [
-            { seq: 1, by: { kind: 'user', userId, grantId: null }, at: new Date(at), edits: [{ from: 0, to: 1, insert: 'x' }] },
-            { seq: 2, by: { kind: 'agent', userId, grantId }, at: new Date(at), edits: [] },
+          changes: [
+            { by: { kind: 'user', userId, grantId: null }, at: new Date(AT), lines: { from: 2, to: 3 }, text: 'x', overlapsClaim: false },
+            { by: { kind: 'agent', userId, grantId }, at: new Date(AT), lines: { from: 5, to: 5 }, text: null, overlapsClaim: true },
           ],
         },
       });
     });
 
     it('reads a too-old answer and leaves out no grant when none is given', async () => {
-      const { adapter, sent } = adapterAnswering(() => Response.json({ tooOld: true, version: 12 }));
-      expect(await adapter.changesSince(document, 1, null)).toEqual({ success: true, value: { kind: 'too_old', version: 12 } });
+      const { adapter, sent } = adapterAnswering(() => Response.json({ tooOld: true, version: 12, overlapsClaim: true }));
+      expect(await adapter.changesSince(document, 1, null)).toEqual({ success: true, value: { kind: 'too_old', version: 12, overlapsClaim: true } });
       expect(sent[0]?.body).toEqual({ projectId: document.projectId.value, yjsStateId: document.yjsStateId.value, since: 1 });
     });
 
+    const change = { by: { kind: 'user', userId: userId.value }, at: AT, lines: [1, 1], text: null, overlapsClaim: false };
     it.each([
-      ['an agent revision without a grant', { version: 1, revisions: [{ seq: 1, by: { kind: 'agent', userId: userId.value }, at: 1, edits: [] }] }],
-      ['an unknown author kind', { version: 1, revisions: [{ seq: 1, by: { kind: 'bot', userId: userId.value }, at: 1, edits: [] }] }],
-      ['a malformed edit', { version: 1, revisions: [{ seq: 1, by: { kind: 'user', userId: userId.value }, at: 1, edits: [{ from: -1 }] }] }],
-      ['no revisions list', { version: 1 }],
+      ['a change by an agent without a grant', { version: 1, changes: [{ ...change, by: { kind: 'agent', userId: userId.value } }] }],
+      ['an unknown author kind', { version: 1, changes: [{ ...change, by: { kind: 'bot', userId: userId.value } }] }],
+      ['an author id that is none', { version: 1, changes: [{ ...change, by: { kind: 'user', userId: 'x' } }] }],
+      ['lines that are none', { version: 1, changes: [{ ...change, lines: [1] }] }],
+      ['a time that is none', { version: 1, changes: [{ ...change, at: 'soon' }] }],
+      ['a change that does not say whether it reaches into a claim', { version: 1, changes: [{ ...change, overlapsClaim: undefined }] }],
+      ['no list of changes', { version: 1 }],
     ])('answers unavailable for %s', async (_name, body) => {
       const { adapter } = adapterAnswering(() => Response.json(body));
       expect(await adapter.changesSince(document, 1, null)).toEqual({ success: false, error: new CollaborativeDocumentUnavailableError() });
+    });
+  });
+
+  describe('reportSessions', () => {
+    const presence = { grantId, files: [{ yjsStateId: document.yjsStateId, fileNodeId }], agentName: 'Helper', onBehalfOf: 'Alice', activity: 'EDITING' as const };
+    const session = { projectId: document.projectId, sessionId: 'session-1', presence, seen: [{ yjsStateId: document.yjsStateId, version: 7 }] };
+
+    it('sends every session in one call and reads the changes of each document', async () => {
+      const { adapter, sent } = adapterAnswering(() =>
+        Response.json({ documents: [{ sessionId: 'session-1', yjsStateId: document.yjsStateId.value, tooOld: true, version: 12, overlapsClaim: false }] }),
+      );
+      const sentDeadline = deadline();
+      const result = await adapter.reportSessions([session, { ...session, sessionId: 'session-2' }], sentDeadline);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.url).toBe(`http://collab:4003${COLLAB_SESSION_CHANGES_PATH}`);
+      const shown = {
+        grantId: grantId.value,
+        files: [{ yjsStateId: document.yjsStateId.value, fileNodeId: fileNodeId.value }],
+        agentName: 'Helper',
+        onBehalfOf: 'Alice',
+        activity: 'EDITING',
+      };
+      const seen = [{ yjsStateId: document.yjsStateId.value, version: 7 }];
+      expect(sent[0]?.body).toEqual({
+        sessions: ['session-1', 'session-2'].map((sessionId) => ({ projectId: document.projectId.value, sessionId, presence: shown, seen })),
+        deadline: sentDeadline.getTime(),
+      });
+      expect(result).toEqual({
+        success: true,
+        value: [{ sessionId: 'session-1', yjsStateId: document.yjsStateId, changes: { kind: 'too_old', version: 12, overlapsClaim: false } }],
+      });
+    });
+
+    it.each([
+      ['no list', {}],
+      ['an entry without its session', { documents: [{ yjsStateId: document.yjsStateId.value, version: 1, changes: [] }] }],
+      ['a document id that is none', { documents: [{ sessionId: 's', yjsStateId: 'x', version: 1, changes: [] }] }],
+      ['an entry without changes', { documents: [{ sessionId: 's', yjsStateId: document.yjsStateId.value }] }],
+    ])('does not take %s for an answer', async (_name, body) => {
+      const { adapter } = adapterAnswering(() => Response.json(body));
+      expect(await adapter.reportSessions([session], deadline())).toEqual({ success: false, error: new ApplyOutcomeUnknownError() });
+    });
+  });
+
+  describe('presence', () => {
+    it('asks who is in a file and reads the agents and the people', async () => {
+      const { adapter, sent } = adapterAnswering(() =>
+        Response.json({
+          agents: [{ agentName: 'Helper', onBehalfOf: 'Alice', activity: 'EDITING', claims: [{ lines: [3, 9], until: AT }] }],
+          people: [{ userId: userId.value, line: 4 }, { userId: userId.value, line: null }],
+        }),
+      );
+      const result = await adapter.presence(document.projectId, fileNodeId);
+      expect(sent[0]?.url).toBe(`http://collab:4003${COLLAB_PRESENCE_READ_PATH}`);
+      expect(sent[0]?.body).toEqual({ projectId: document.projectId.value, fileNodeId: fileNodeId.value });
+      expect(result).toEqual({
+        success: true,
+        value: {
+          agents: [{ agentName: 'Helper', onBehalfOf: 'Alice', activity: 'EDITING', claims: [{ lines: { from: 3, to: 9 }, until: new Date(AT) }] }],
+          people: [{ userId, line: 4 }, { userId, line: null }],
+        },
+      });
+    });
+
+    it.each([
+      ['no people', { agents: [] }],
+      ['an activity it does not know', { agents: [{ agentName: 'a', onBehalfOf: 'b', activity: 'SLEEPING', claims: [] }], people: [] }],
+      ['a claim without its end', { agents: [{ agentName: 'a', onBehalfOf: 'b', activity: 'EDITING', claims: [{ lines: [1, 2] }] }], people: [] }],
+      ['a person without an id', { agents: [], people: [{ line: 3 }] }],
+    ])('answers unavailable for %s', async (_name, body) => {
+      const { adapter } = adapterAnswering(() => Response.json(body));
+      expect(await adapter.presence(document.projectId, fileNodeId)).toEqual({ success: false, error: new CollaborativeDocumentUnavailableError() });
     });
   });
 
@@ -167,7 +247,7 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
           outcomes: [
             { index: 0, status: 'applied', range: rangeOnWire },
             { index: 1, status: 'changed', current: 'C' },
-            { index: 2, status: 'claimed', heldBy: { agentName: 'Other', onBehalfOf: 'Bob' } },
+            { index: 2, status: 'claimed', heldBy: { agentName: 'Other', onBehalfOf: 'Bob', until: AT } },
           ],
           removedChars: 3,
           documentChars: 100,
@@ -198,7 +278,7 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
           outcomes: [
             { index: 0, status: 'applied', range },
             { index: 1, status: 'changed', current: 'C' },
-            { index: 2, status: 'claimed', heldBy: { agentName: 'Other', onBehalfOf: 'Bob' } },
+            { index: 2, status: 'claimed', heldBy: { agentName: 'Other', onBehalfOf: 'Bob', until: new Date(AT) } },
           ],
           removedChars: 3,
           documentChars: 100,
@@ -409,7 +489,7 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
       const { adapter, sent } = adapterAnswering(() =>
         Response.json({
           ok: true,
-          refused: [{ yjsStateId: document.yjsStateId.value, from: 1, to: 4, heldBy: { agentName: 'Other', onBehalfOf: 'Bob' } }],
+          refused: [{ yjsStateId: document.yjsStateId.value, baseVersion: 41, from: 1, to: 4, heldBy: { agentName: 'Other', onBehalfOf: 'Bob', until: AT } }],
         }),
       );
       const result = await adapter.updateAgentPresence({
@@ -418,25 +498,35 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
         touch: null,
         upsert: {
           grantId,
-          yjsStateId: document.yjsStateId,
-          fileNodeId,
+          files: [{ yjsStateId: document.yjsStateId, fileNodeId }],
           agentName: 'Helper',
           onBehalfOf: 'Alice',
           activity: 'EDITING',
-          claims: [{ yjsStateId: document.yjsStateId, from: 1, to: 4 }],
+          claims: [{ yjsStateId: document.yjsStateId, baseVersion: 41, from: 1, to: 4 }],
         },
         remove: true,
         deadline: deadline(),
       });
       expect(sent[0]?.body).toMatchObject({
         sessionId: 'session-1',
-        upsert: { grantId: grantId.value, yjsStateId: document.yjsStateId.value, fileNodeId: fileNodeId.value, claims: [{ from: 1, to: 4 }] },
+        upsert: {
+          grantId: grantId.value,
+          files: [{ yjsStateId: document.yjsStateId.value, fileNodeId: fileNodeId.value }],
+          claims: [{ yjsStateId: document.yjsStateId.value, baseVersion: 41, from: 1, to: 4 }],
+        },
         remove: true,
       });
       expect(result).toEqual({
         success: true,
-        value: { refused: [{ yjsStateId: document.yjsStateId, from: 1, to: 4, heldBy: { agentName: 'Other', onBehalfOf: 'Bob' } }] },
+        value: { refused: [{ yjsStateId: document.yjsStateId, baseVersion: 41, from: 1, to: 4, heldBy: { agentName: 'Other', onBehalfOf: 'Bob', until: new Date(AT) } }] },
       });
+    });
+
+    it('sends no claims when the session keeps those it has', async () => {
+      const { adapter, sent } = adapterAnswering(() => Response.json({ ok: true, refused: [] }));
+      const upsert = { grantId, files: [], agentName: 'Helper', onBehalfOf: 'Alice', activity: 'READING' as const, claims: null };
+      await adapter.updateAgentPresence({ projectId: document.projectId, sessionId: 'session-1', touch: null, upsert, remove: false, deadline: deadline() });
+      expect(JSON.stringify(sent[0]?.body)).not.toContain('claims');
     });
 
     it('answers deadline exceeded when collab dropped the report', async () => {

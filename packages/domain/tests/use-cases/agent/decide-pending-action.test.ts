@@ -179,6 +179,8 @@ describe('ApprovePendingAction', () => {
   it('changes nothing in a place another agent has claimed meanwhile, and says so', async () => {
     const world = await waitingWorld();
     const { live } = await key(world);
+    const read = await world.collaboration.readVersioned(live);
+    if (!read.success) throw read.error;
     await world.collaboration.updateAgentPresence({
       projectId: PROJECT,
       sessionId: 's1',
@@ -187,10 +189,9 @@ describe('ApprovePendingAction', () => {
         grantId: AgentGrantId.create(uuid(32)),
         agentName: 'Codex',
         onBehalfOf: 'Rui',
-        yjsStateId: live.yjsStateId,
-        fileNodeId: world.file,
+        files: [{ yjsStateId: live.yjsStateId, fileNodeId: world.file }],
         activity: 'EDITING',
-        claims: [{ yjsStateId: live.yjsStateId, from: 0, to: CHAPTER.length }],
+        claims: [{ yjsStateId: live.yjsStateId, baseVersion: read.value.version, from: 0, to: CHAPTER.length }],
       },
       remove: false,
       deadline: new Date(world.clock.now().getTime() + 5000),

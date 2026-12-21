@@ -1,4 +1,4 @@
-import type { LiveDocumentGateway, LiveRange, LiveTextDocument } from '../../../src/ports/live/live-document-gateway';
+import type { LiveDocumentGateway, LivePerson, LiveRange, LiveTextDocument } from '../../../src/ports/live/live-document-gateway';
 import type { ChangeAttribution, LiveDocumentKey } from '../../../src/ports/storage/collaborative-document-service';
 
 interface LiveText {
@@ -22,7 +22,7 @@ function keyOf(document: LiveDocumentKey): string {
 
 /**
  * Moves a tracked range over one replacement: before it, unchanged; after it, shifted; inside it, grown or
- * shrunk; reaching over one of its ends, gone.
+ * shrunk; a removal over one of its ends leaves the rest of it, and any other change there, nothing.
  */
 function follow(range: LiveRange, from: number, to: number, insertLength: number): LiveRange | null {
   const delta = insertLength - (to - from);
@@ -30,6 +30,7 @@ function follow(range: LiveRange, from: number, to: number, insertLength: number
   if (range.from >= to) return { from: range.from + delta, to: range.to + delta };
   // Inside it, the range keeps covering what is there now.
   if (range.from < from && to < range.to) return { from: range.from, to: range.to + delta };
+  if (insertLength === 0 && (range.from < from || range.to > to)) return range.from < from ? { from: range.from, to: from } : { from, to: range.to + delta };
   return null;
 }
 
@@ -38,6 +39,8 @@ export class InMemoryLiveDocumentGateway implements LiveDocumentGateway {
   private readonly documents = new Map<string, LiveText>();
   private readonly queues = new Map<string, Promise<unknown>>();
   private nextAnchor = 1;
+  /** Who has which document open. */
+  private readonly present = new Map<string, readonly LivePerson[]>();
   /** Every change made, in order. */
   readonly changes: RecordedChange[] = [];
   /** Runs at the start of every transaction, as a person typing just then would; null for none. */
@@ -51,6 +54,16 @@ export class InMemoryLiveDocumentGateway implements LiveDocumentGateway {
    */
   seed(document: LiveDocumentKey, text: string): void {
     this.documents.set(keyOf(document), { text, anchors: new Map() });
+  }
+
+  /**
+   * Says who has a document open.
+   *
+   * @param document - The document.
+   * @param people - The people and where their cursors are.
+   */
+  openFor(document: LiveDocumentKey, people: readonly LivePerson[]): void {
+    this.present.set(keyOf(document), people);
   }
 
   /**
@@ -122,6 +135,10 @@ export class InMemoryLiveDocumentGateway implements LiveDocumentGateway {
 
   async isLoaded(document: LiveDocumentKey): Promise<boolean> {
     return this.documents.has(keyOf(document));
+  }
+
+  async people(document: LiveDocumentKey): Promise<readonly LivePerson[]> {
+    return this.present.get(keyOf(document)) ?? [];
   }
 
   /**

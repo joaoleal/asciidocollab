@@ -20,7 +20,7 @@ export interface ClaimOf<C> {
 export interface ClaimStoreUnderTest<P, Y, C> {
   tryClaim(document: DocumentKeyOf<P, Y>, claim: C, now: Date): Promise<{ readonly kind: 'taken' } | { readonly kind: 'refused'; readonly by: C }>;
   refresh(document: DocumentKeyOf<P, Y>, claim: C, now: Date): Promise<boolean>;
-  release(sessionId: string): Promise<void>;
+  release(sessionId: string, claims?: { readonly only: readonly string[] } | { readonly except: readonly string[] }): Promise<void>;
   liveFor(document: DocumentKeyOf<P, Y>, now: Date): Promise<readonly C[]>;
 }
 
@@ -144,6 +144,15 @@ export function describeRegionClaimStoreContract<P, Y, U, G, F, C extends ClaimO
       await store.release('session-1');
       expect(ids(await store.liveFor(document, T0))).toEqual(['c']);
       expect(await store.liveFor(otherDocument, T0)).toEqual([]);
+    });
+
+    it('releases only the claims of a session that are named, or all but those', async () => {
+      for (const name of ['a', 'b', 'c']) await store.tryClaim(document, claim(name, 10, 20), T0);
+      await store.release('session-1', { only: ['b', 'unknown'] });
+      expect(ids(await store.liveFor(document, T0))).toEqual(['a', 'c']);
+      await store.tryClaim(document, others('d', 30, 40), T0);
+      await store.release('session-1', { except: ['c'] });
+      expect(ids(await store.liveFor(document, T0))).toEqual(['c', 'd']);
     });
   });
 }

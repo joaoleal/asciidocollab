@@ -1,4 +1,4 @@
-import type { ClaimAttempt, RegionClaimStore } from '../../../src/ports/live/region-claim-store';
+import { selectsClaim, type ClaimAttempt, type ClaimSelection, type RegionClaimStore } from '../../../src/ports/live/region-claim-store';
 import type { LiveDocumentKey } from '../../../src/ports/storage/collaborative-document-service';
 import type { RegionClaim } from '../../../src/value-objects/live/region-claim';
 
@@ -24,8 +24,10 @@ export class InMemoryRegionClaimStore implements RegionClaimStore {
     return held.some((other) => other.id === claim.id);
   }
 
-  async release(sessionId: string): Promise<void> {
-    for (const [key, held] of this.claims) this.claims.set(key, held.filter((claim) => claim.sessionId !== sessionId));
+  async release(sessionId: string, claims?: ClaimSelection): Promise<void> {
+    for (const [key, held] of this.claims) {
+      this.claims.set(key, held.filter((claim) => claim.sessionId !== sessionId || !selectsClaim(claims, claim.id)));
+    }
   }
 
   async liveFor(document: LiveDocumentKey, now: Date): Promise<readonly RegionClaim[]> {

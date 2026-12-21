@@ -14,6 +14,21 @@ export type ClaimAttempt =
       readonly by: RegionClaim;
     };
 
+/** Some of a session's claims, by id. */
+export type ClaimSelection = { readonly only: readonly string[] } | { readonly except: readonly string[] };
+
+/**
+ * Tells whether a selection names a claim.
+ *
+ * @param selection - The selection; every claim when undefined.
+ * @param id - The claim's id.
+ * @returns True when it is one of those meant.
+ */
+export function selectsClaim(selection: ClaimSelection | undefined, id: string): boolean {
+  if (selection === undefined) return true;
+  return 'only' in selection ? selection.only.includes(id) : !selection.except.includes(id);
+}
+
 /**
  * The regions agents have claimed in live documents. A claim that lapsed counts for nothing and is
  * dropped when the store next takes one. The store compares ranges as last recorded, so a caller first
@@ -45,13 +60,14 @@ export interface RegionClaimStore {
   refresh(document: LiveDocumentKey, claim: RegionClaim, now: Date): Promise<boolean>;
 
   /**
-   * Gives up every claim of an edit session, in all documents.
+   * Gives up claims of an edit session, in all documents.
    *
    * @param sessionId - Whose claims are given up.
+   * @param claims - Which of them: only those with these ids, or all except those; all when left out.
    * @returns Once they are gone.
    * @throws {Error} Only on a storage failure.
    */
-  release(sessionId: string): Promise<void>;
+  release(sessionId: string, claims?: ClaimSelection): Promise<void>;
 
   /**
    * Lists the live claims in a document.

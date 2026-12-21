@@ -7,3 +7,8 @@ export * from './list-active-agents';
 export * from './anchor-places';
 export * from './apply-suggestions';
 export * from './apply-anchored-edits';
+export * from './take-region-claims';
+export * from './update-agent-presence';
+export * from './read-changes-since';
+export * from './report-agent-sessions';
+export * from './read-file-presence';

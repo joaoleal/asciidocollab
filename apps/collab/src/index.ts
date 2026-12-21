@@ -35,9 +35,11 @@ async function main() {
     watchdogIntervalMs,
   );
 
-  // Releases the revision journals no loaded room or recent agent request keeps.
+  // Releases the revision journals no loaded room or recent agent request keeps, and takes agents that went
+  // silent and claims that lapsed out of sight.
   const journalRelease = setInterval(() => {
     root.live.releaseIdleJournals.execute().catch((error: unknown) => logger.error({ err: error }, 'Releasing idle journals failed'));
+    root.live.updatePresence.expire().catch((error: unknown) => logger.error({ err: error }, 'Expiring agent presence failed'));
   }, config.get('journalReleaseIntervalMs'));
   journalRelease.unref();
 
@@ -75,6 +77,7 @@ async function main() {
     try {
       clearInterval(watchdogInterval);
       clearInterval(journalRelease);
+      await root.agentPresence.close();
       // close() only fires its callback once all sockets end; the API client keeps idle keep-alive
       // sockets pooled, so without closeAllConnections() the await would hang and skip the teardown
       // below. Forcibly terminate live connections so shutdown always proceeds.

@@ -29,9 +29,15 @@ import {
   UndoAcceptedChangesUseCase,
   RecordAgentFileActivityUseCase,
   ListActiveAgentsUseCase,
+  ReadChangesSinceUseCase,
+  ReadFilePresenceUseCase,
   RecordRevisionUseCase,
   ReleaseIdleJournalsUseCase,
+  ReportAgentSessionsUseCase,
+  TakeRegionClaimsUseCase,
+  UpdateAgentPresenceUseCase,
 } from '@asciidocollab/domain';
+import { AgentPresenceExtension, AwarenessAgentPresencePublisher } from './agent-presence.js';
 import { PersistenceExtension } from './extensions/persistence.js';
 import { resolveAllowedOrigins } from './extensions/allowed-origins.js';
 import { AuthHookExtension } from './extensions/auth-hook.js';
@@ -138,6 +144,7 @@ export async function compositionRoot() {
   const revisionJournal = new InMemoryRevisionJournalStore(DEFAULT_MAX_REVISIONS_PER_DOCUMENT, config.get('journalMaxBytesPerDocument'));
   const agentFileActivity = new InMemoryAgentFileActivityStore();
   const regionClaims = new InMemoryRegionClaimStore();
+  const agentPresence = new AwarenessAgentPresencePublisher(() => server.hocuspocus);
   const revisionRecorder = new RevisionRecorderExtension({ recordRevision: new RecordRevisionUseCase(revisionJournal, clock), logger });
 
   const server = await createCollabServer(
@@ -149,6 +156,7 @@ export async function compositionRoot() {
       reviewAnchorHintExtension,
       changeNotifierExtension,
       revisionRecorder,
+      new AgentPresenceExtension(agentPresence),
     ],
     systemSettingRepo,
     {
@@ -162,21 +170,38 @@ export async function compositionRoot() {
   );
 
   const liveGateway = new YjsLiveDocumentGateway(server.hocuspocus, yjsStateStore);
+  const liveSide = {
+    journal: revisionJournal,
+    gateway: liveGateway,
+    claims: regionClaims,
+    publisher: agentPresence,
+    activity: agentFileActivity,
+    documents: documentRepository,
+    clock,
+  };
+  const updatePresence = new UpdateAgentPresenceUseCase({ ...liveSide, takeRegionClaims: new TakeRegionClaimsUseCase(liveSide) });
+  const readChanges = new ReadChangesSinceUseCase(liveSide);
   const live = {
-    readVersioned: new ReadVersionedDocumentUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
-    recordAgentFileActivity: new RecordAgentFileActivityUseCase({ activity: agentFileActivity, documents: documentRepository, clock }),
-    anchorPlaces: new AnchorPlacesUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
-    applySuggestions: new ApplySuggestionsUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
-    undoAcceptedChanges: new UndoAcceptedChangesUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
-    applyAnchoredEdits: new ApplyAnchoredEditsUseCase({ journal: revisionJournal, gateway: liveGateway, claims: regionClaims, clock }),
-    listActiveAgents: new ListActiveAgentsUseCase({ activity: agentFileActivity, clock }),
-    releaseIdleJournals: new ReleaseIdleJournalsUseCase({ journal: revisionJournal, activity: agentFileActivity, gateway: liveGateway, clock }),
+    readVersioned: new ReadVersionedDocumentUseCase(liveSide),
+    recordAgentFileActivity: new RecordAgentFileActivityUseCase(liveSide),
+    anchorPlaces: new AnchorPlacesUseCase(liveSide),
+    applySuggestions: new ApplySuggestionsUseCase(liveSide),
+    undoAcceptedChanges: new UndoAcceptedChangesUseCase(liveSide),
+    applyAnchoredEdits: new ApplyAnchoredEditsUseCase(liveSide),
+    listActiveAgents: new ListActiveAgentsUseCase(liveSide),
+    updatePresence,
+    readChanges,
+    reportSessions: new ReportAgentSessionsUseCase({ updatePresence, readChanges, clock }),
+    readFilePresence: new ReadFilePresenceUseCase(liveSide),
+    releaseIdleJournals: new ReleaseIdleJournalsUseCase(liveSide),
   };
 
   return {
     server,
     // Exposed so the internal endpoints and the release timer call the live use cases.
     live,
+    // Exposed so shutdown stops the clients that repeat agents' presence.
+    agentPresence,
     prisma,
     collaborationSessionRepo,
     documentRepository,

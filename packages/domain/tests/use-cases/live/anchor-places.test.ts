@@ -96,6 +96,7 @@ describe('AnchorPlacesUseCase', () => {
             replace: (range, insert) => live.replace(range, insert),
           }),
         ),
+      people: (document: LiveDocumentKey) => world.gateway.people(document),
     };
     const places = Array.from({ length: 100 }, (_, index) => ({ from: index * 5, to: index * 5 + 4, expected: 'word' }));
     const result = await new AnchorPlacesUseCase({ ...world, gateway: counting }).execute({ document: DOCUMENT, baseVersion: version, places });

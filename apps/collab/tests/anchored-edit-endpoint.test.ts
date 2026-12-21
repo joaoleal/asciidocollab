@@ -14,6 +14,7 @@ import type { ApplyAnchoredEditsRequest, ApplyAnchoredEditsResult, ProjectId, Re
 import { InMemoryRegionClaimStore, InMemoryRevisionJournalStore, Re2RegexEngine, SystemClock } from '@asciidocollab/infrastructure';
 import pino from 'pino';
 import { answerApplyAnchoredEdits, APPLY_ANCHORED_EDITS_PATH, parseApplyAnchoredEditsBody } from '../src/anchored-edit-endpoint';
+import { AwarenessAgentPresencePublisher } from '../src/agent-presence';
 import { parseDocument } from '../src/endpoint-body';
 import { RevisionRecorderExtension } from '../src/extensions/revision-recorder';
 import { READ_VERSIONED_PATH, startInternalEditServer } from '../src/internal-edit-server';
@@ -74,11 +75,15 @@ async function editWorld(text: string) {
     live: {
       readVersioned: new ReadVersionedDocumentUseCase(live),
       recordAgentFileActivity: { execute: unused },
+      updatePresence: { execute: unused },
+      readChanges: { execute: unused },
+      reportSessions: { execute: unused },
+      readFilePresence: { execute: unused },
       listActiveAgents: { execute: unused },
       anchorPlaces: { execute: unused },
       applySuggestions: { execute: unused },
       undoAcceptedChanges: { execute: unused },
-      applyAnchoredEdits: new ApplyAnchoredEditsUseCase(live),
+      applyAnchoredEdits: new ApplyAnchoredEditsUseCase({ ...live, publisher: new AwarenessAgentPresencePublisher(() => collab.hocuspocus) }),
     },
     host: '127.0.0.1',
     port: 0,

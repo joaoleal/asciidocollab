@@ -1,6 +1,7 @@
 import { withUnixLineEndings, type TextRange } from '@asciidocollab/asciidoc-core';
 import { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
 import { DeadlineExceededError } from '../../errors/content/deadline-exceeded';
+import type { AgentPresencePublisher } from '../../ports/live/agent-presence-publisher';
 import type { LiveDocumentGateway, LiveTextDocument } from '../../ports/live/live-document-gateway';
 import type { RegionClaimStore } from '../../ports/live/region-claim-store';
 import type { RevisionJournalStore } from '../../ports/live/revision-journal-store';
@@ -33,6 +34,8 @@ export interface ApplyAnchoredEditsDependencies {
   readonly gateway: LiveDocumentGateway;
   /** The regions agents have claimed. */
   readonly claims: Pick<RegionClaimStore, 'liveFor'>;
+  /** Where people see the agents, each at the text it changed last. */
+  readonly publisher: Pick<AgentPresencePublisher, 'entries' | 'publish'>;
   /** Decides whether the deadline passed and which claims still count. */
   readonly clock: Clock;
 }
@@ -118,7 +121,7 @@ function sortOut(
     }
     const claim = claimed.find((other) => other.overlaps(range));
     if (claim === undefined) clean.push({ index, range, expected, replacement });
-    else refused.push({ index, status: 'claimed', heldBy: claim.holder });
+    else refused.push({ index, status: 'claimed', heldBy: claim.heldBy });
   }
   return { clean, refused };
 }
@@ -206,9 +209,23 @@ export class ApplyAnchoredEditsUseCase {
       });
       if (landed === null) return { success: false, error: new DeadlineExceededError() };
       if (landed.kind === 'held') return { success: true, value: landed };
+      const last = landed.outcomes.findLast((outcome) => outcome.status === 'applied');
+      // The changes are in the document whether or not anyone can be shown where the agent is.
+      if (last?.status === 'applied') await this.showAt(request, last.range).catch(() => undefined);
       const version = await journal.current(document, clock.now());
       return { success: true, value: { ...landed, version: version.value } };
     });
+  }
+
+  /** Moves the agent, in what people see of its sessions on the document, to the text it changed last. */
+  private async showAt({ document, attribution }: ApplyAnchoredEditsRequest, anchor: FollowingRange): Promise<void> {
+    const { publisher } = this.deps;
+    const { grantId } = attribution;
+    if (grantId === null) return;
+    for (const entry of await publisher.entries()) {
+      const here = entry.projectId.equals(document.projectId) && entry.files.some(({ yjsStateId }) => yjsStateId.equals(document.yjsStateId));
+      if (here && entry.grantId.equals(grantId)) await publisher.publish({ ...entry, cursor: { yjsStateId: document.yjsStateId, anchor } });
+    }
   }
 
   /**

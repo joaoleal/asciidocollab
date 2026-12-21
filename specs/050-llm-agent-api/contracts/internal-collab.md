@@ -17,8 +17,19 @@ covers the content returned.
 ## `POST /internal/collab/changes-since`
 
 `{ projectId, yjsStateId, since, excludeGrantId? }` →
-`{ version, revisions: [{ seq, by: { kind: "user" | "agent", userId, grantId? }, at, edits: [{ from, to, insert }] }] }`
-or `{ tooOld: true, version }`.
+`{ version, changes: [{ by: { kind: "user" | "agent", userId, grantId? }, at, lines: [from, to], text, overlapsClaim }] }`
+or `{ tooOld: true, version, overlapsClaim }`. One entry per author and place, joined over all their revisions, with
+`at` the last one's ISO time. `lines` count in the current text and `text` is what those lines say now. The text that
+was removed is journaled for collab's own use and never leaves it. More than 1000 places, or typing that never pauses
+long enough to read, answer `tooOld` and `503`. `overlapsClaim` is always false here; see `session-changes`.
+
+## `POST /internal/collab/session-changes`
+
+`{ sessions: [{ projectId, sessionId, presence: { grantId, files: [{ yjsStateId, fileNodeId }], agentName, onBehalfOf, activity }, seen: [{ yjsStateId, version }] }], deadline }`
+→ `{ documents: [{ sessionId, yjsStateId, …as changes-since, with text null }] }`. The one call the API makes after an
+agent's request, whatever the number of its sessions (at most 5, of at most 10 files each): it renews each session's
+entry and claims, and tells what others changed in each document since the version the agent last saw, with
+`overlapsClaim` for the lines of that session's own claims.
 
 ## `POST /internal/collab/apply-anchored-edits`
 
@@ -30,7 +41,7 @@ or `{ tooOld: true, version }`.
 
 Inside `exclusive`: read the journal and claims, resolve anchors at `baseVersion` and carry them over later
 revisions; then in one `transact`, compare `expected` and apply right to left (research D7, D23). Response:
-`{ version, outcomes: [{ index, status: "applied" | "changed" | "claimed", current?, heldBy?, range? }], removedChars, documentChars }`.
+`{ version, outcomes: [{ index, status: "applied" | "changed" | "claimed", current?, heldBy?: { agentName, onBehalfOf, until }, range? }], removedChars, documentChars }`.
 `baseVersion` too old → `{ tooOld: true, version }`, nothing applied. A batch that removes more than the
 `deletionThreshold`, or any batch sent with `hold: true` (a person must approve it), is held: nothing is applied and the
 answer is `{ overThreshold, held: [{ index, relPos, line }], refused: [outcome…], removedChars, documentChars }` (research D7).
@@ -75,18 +86,28 @@ reaches a document in several calls of at most 1.5 MB of text each.
 
 ## `POST /internal/collab/agent-presence`
 
-`{ projectId, sessionId?, touch?: { grantId, fileNodeId? }, upsert?: { yjsStateId?, fileNodeId?, agentName, onBehalfOf, activity, claims: [{ yjsStateId, from, to }] }, remove?: true }`
-→ `{ ok: true, refused: [{ yjsStateId, from, to, heldBy: { agentName, onBehalfOf } }] }`. Publishes or removes the
-synthetic awareness entry in `presence/<projectId>` and in the document room, and takes, refreshes or releases the
-session's region claims, which collab holds in memory (research D11): a claim overlapping another grant's live claim
-is refused and listed in `refused`. `apply-anchored-edits` refuses another grant's edit inside a live claim with
-status `claimed`. Entries also expire in collab 10 minutes after the last upsert, so a lost `remove` cannot leave a ghost.
+`{ projectId, sessionId?, touch?: { grantId, fileNodeId? }, upsert?: { grantId, files: [{ yjsStateId, fileNodeId }], agentName, onBehalfOf, activity, claims?: [{ yjsStateId, baseVersion, from, to }] }, remove?: true, deadline }`
+→ `{ ok: true, refused: [{ yjsStateId, baseVersion, from, to, heldBy: { agentName, onBehalfOf, until } }] }`. Publishes
+or removes the synthetic awareness entry in `presence/<projectId>` and in the rooms of the session's documents, and
+takes, refreshes or releases the session's region claims, which collab holds in memory (research D11). A claim counts
+characters at `baseVersion` and is carried over later changes; a version the journal no longer covers answers `503`.
+Claims are taken all or none, in place of those the session had: when one overlaps another grant's live claim, all that
+do are listed in `refused` and the session stays as it was. Without `claims` the session keeps and renews those it has.
+At most 10 `files` and 20 `claims`. `apply-anchored-edits` refuses another grant's edit inside a live claim with
+status `claimed` and the same `heldBy`. Entries also expire in collab 10 minutes after the last request, so a lost
+`remove` cannot leave a ghost. `upsert` and `remove` are thin calls into the `UpdateAgentPresence` live use case; its
+expiry runs on the timer that releases idle journals (every 10 seconds), which also takes a lapsed claim out of the
+entry's `claimedRanges`.
+
+The awareness state is `{ sessionId, user: { kind: "agent", agentName, onBehalfOf, color }, activity, openFileNodeId, claimedRanges: [{ yjsStateId, relPos }], agentCursor: { yjsStateId, relPos } | null }`
+(`AgentAwarenessState` in `packages/shared`). Collab drops every awareness entry a client sends that is of the agent
+kind or speaks for a session's client id.
+
 A session-less call carries only `touch` (a plain request by a grant that was authorized for the project): it records
 the activity for `agent-activity` and publishes nothing. `fileNodeId` is absent when the request names no file (project
 details, a file listing, a search, opening an event stream): the agent then counts as active with no file, and no
-document's journal is kept for it. Refused and not-found requests are never reported. It is a thin call into the `RecordAgentFileActivity` live use case (delivery
-phase 1). `upsert` and `remove` are thin calls into the `UpdateAgentPresence` live use case (delivery phase 3); a
-claim leaves the entry's `claimedRanges` as soon as it lapses, so presence never shows an expired claim.
+document's journal is kept for it. Refused and not-found requests are never reported. It is a thin call into the
+`RecordAgentFileActivity` live use case (delivery phase 1).
 
 ## `POST /internal/collab/agent-activity`
 
@@ -98,6 +119,7 @@ drops a grant revoked or disconnected since. Read-only; no `deadline`.
 
 ## `POST /internal/collab/presence-read`
 
-`{ projectId, fileNodeId }` → `{ entries: [{ agentName, onBehalfOf, activity, claims: [{ from, to }] }] }`. The live
-agent presence on one file, read from `AgentPresencePublisher` (delivery phase 3, with edit sessions). Read-only; no
-`deadline`.
+`{ projectId, fileNodeId }` → `{ agents: [{ agentName, onBehalfOf, activity, claims: [{ lines: [from, to], until }] }], people: [{ userId, line: number | null }] }`.
+Who is in one file: the agents from `AgentPresencePublisher`, and the people with the document open, identified by
+their signed-in connection and never by what the browser says of itself. The API joins the people's display names.
+Read-only; no `deadline`.

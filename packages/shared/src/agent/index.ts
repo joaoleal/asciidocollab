@@ -8,3 +8,4 @@ export * from './suggestions.dto';
 export * from './pending-actions.dto';
 export * from './events.dto';
 export * from './oversight.dto';
+export * from './presence.dto';

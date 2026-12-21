@@ -53,4 +53,13 @@ export {
 } from './agent/project-agent-policy';
 export { PendingAction, PENDING_ACTION_LIFETIME_MS, type PendingActionData } from './agent/pending-action';
 export { AgentChangeMarker, AGENT_CHANGE_MARKER_DAYS, type AgentChangeMarkerData } from './agent/agent-change-marker';
+export {
+  AgentEditSession,
+  AGENT_EDIT_SESSION_LIFETIME_MS,
+  EDIT_SESSION_FILES_MAX,
+  EDIT_SESSION_REGIONS_MAX,
+  OPEN_EDIT_SESSIONS_MAX,
+  type AgentEditSessionData,
+  type AgentEditSessionOpening,
+} from './agent/agent-edit-session';
 export { Notification, NOTIFICATION_TEXT_MAX_LENGTH, type NotificationData } from './notification';
