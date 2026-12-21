@@ -112,6 +112,8 @@ describe('WCAG AA — light mode', () => {
   // Normal text tokens (4.5:1)
   test('--markup recedes against --background (de-emphasized scaffold, below body-text 4.5:1)', () =>
     recedes(LIGHT.markup, bg));
+  test('--markup recedes against --syntax-code-bg, under the backticks of inline code', () =>
+    recedes(LIGHT.markup, LIGHT.syntaxCodeBg));
   test('--attrref contrast against --background', () =>
     aa(LIGHT.attrref, bg, 4.5, '--attrref light'));
   test('--syntax-marker contrast against --background', () =>
@@ -161,6 +163,8 @@ describe('WCAG AA — dark mode', () => {
 
   test('--markup recedes against --background (de-emphasized scaffold, below body-text 4.5:1)', () =>
     recedes(DARK.markup, bg));
+  test('--markup recedes against --syntax-code-bg, under the backticks of inline code', () =>
+    recedes(DARK.markup, DARK.syntaxCodeBg));
   test('--attrref contrast against --background', () =>
     aa(DARK.attrref, bg, 4.5, '--attrref dark'));
   test('--syntax-marker contrast against --background', () =>

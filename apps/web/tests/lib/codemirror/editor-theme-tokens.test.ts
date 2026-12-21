@@ -62,8 +62,9 @@ describe.each(THEMES)('the %s editor theme', (theme) => {
 
   // Markup (`==`, `*`, `|`) deliberately recedes below body text, as the app palette's does, but
   // must not melt into the background.
-  it('keeps receding markup visible (2.4:1, or 7:1 in High Contrast) on its background', () => {
-    expect(contrast(tokens, '--markup')).toBeGreaterThanOrEqual(theme === 'high-contrast' ? 7 : 2.4);
+  // The backticks around inline code are markup drawn on the code chip.
+  it.each(['--background', '--syntax-code-bg'])('keeps receding markup visible (2.4:1, or 7:1 in High Contrast) on %s', (background) => {
+    expect(contrast(tokens, '--markup', background)).toBeGreaterThanOrEqual(theme === 'high-contrast' ? 7 : 2.4);
   });
 
   it('sets printed list markers apart from receding markup', () => {
