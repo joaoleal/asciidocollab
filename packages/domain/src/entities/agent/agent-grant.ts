@@ -499,6 +499,20 @@ export class AgentGrant {
     return this.next({ scopes, pathPatterns: patterns, expiresAt, allowRequestsFromEditors, projects }, at);
   }
 
+  /**
+   * Sets who may ask the agent for work: only its user, or other editors of its projects too. It changes
+   * nothing about what the agent may do, so both ways need no new consent.
+   *
+   * @param allowed - Whether other editors may ask.
+   * @param at - When its user decided.
+   * @returns The changed grant.
+   * @throws {AgentStateTransitionError} If the grant is revoked.
+   */
+  withEditorRequests(allowed: boolean, at: Date): AgentGrant {
+    this.assertState(['ACTIVE', 'PAUSED'], 'changed');
+    return this.next({ allowRequestsFromEditors: allowed }, at);
+  }
+
   private assertState(from: readonly AgentGrantState[], to: string): void {
     if (!from.includes(this.state)) {
       throw new AgentStateTransitionError(`An agent grant that is ${this.state} cannot be ${to}`);

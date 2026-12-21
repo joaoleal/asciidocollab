@@ -182,11 +182,11 @@ interface GrantCardProperties {
 
 /**
  * One grant: its agent, state, scopes in words, path patterns, expiry, last use, today's edits against
- * their limit, projects and activity, with narrowing, pause, resume, revoke, and declining everything it
+ * their limit, projects and activity, with narrowing, who may ask it for work, pause, resume, revoke, and declining everything it
  * proposed. That last one stays after a revocation, since what an agent proposed outlives its access.
  */
 function GrantCard({ grant, onChanged }: GrantCardProperties) {
-  const [busy, setBusy] = useState<"pause" | "resume" | "revoke" | "stop-requests" | null>(null);
+  const [busy, setBusy] = useState<"pause" | "resume" | "revoke" | "requests" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [showProjects, setShowProjects] = useState(false);
@@ -207,14 +207,14 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
     }
   }
 
-  async function stopRequests() {
-    setBusy("stop-requests");
+  async function switchRequests() {
+    setBusy("requests");
     setError(null);
     try {
-      const { data } = await agentsApi.narrowGrant(grant.id, { allowRequestsFromEditors: false });
+      const { data } = await agentsApi.setEditorRequests(grant.id, !grant.allowRequestsFromEditors);
       onChanged({ ...grant, ...data });
     } catch (error_) {
-      setError(agentFailureMessage(error_, "stop requests from others"));
+      setError(agentFailureMessage(error_, "change who may ask it for work"));
     } finally {
       setBusy(null);
     }
@@ -263,15 +263,19 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
             Narrow
           </Button>
         )}
-        {grant.state !== "REVOKED" && grant.allowRequestsFromEditors && (
+        {grant.state !== "REVOKED" && (
           <Button
             size="compact"
             variant="outline"
-            busy={busy === "stop-requests"}
-            tooltip="Only you can ask it for work; allowing others again needs a new consent"
-            onClick={() => void stopRequests()}
+            busy={busy === "requests"}
+            tooltip={
+              grant.allowRequestsFromEditors
+                ? "Then only you can ask it for work in comments and tasks"
+                : "Then other editors of its projects can ask it for work in comments and tasks; what it may do stays the same"
+            }
+            onClick={() => void switchRequests()}
           >
-            Stop requests from others
+            {grant.allowRequestsFromEditors ? "Stop requests from others" : "Allow requests from others"}
           </Button>
         )}
         <Button size="compact" variant="outline" opens="dialog" onClick={() => setDialog("decline-all")}>

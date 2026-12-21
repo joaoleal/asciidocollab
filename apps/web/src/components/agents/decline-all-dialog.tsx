@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ListX } from "lucide-react";
 import type { AgentWaitingItemDto, AgentWaitingItemsDto } from "@asciidocollab/shared";
 import { agentFailureMessage } from "@/components/agents/agent-failure-message";
+import { VisibleText } from "@/components/review/suggestion-diff-view";
 import { AppDialog } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -24,10 +25,12 @@ function WaitingItemRow({ item, withProject }: { item: AgentWaitingItemDto; with
   if (item.kind === "pending-action") {
     return (
       <li className="rounded-md border p-2 text-sm [content-visibility:auto]">
-        <span className="text-xs text-muted-foreground">{`${project}asks for approval`}</span>
+        <span className="text-xs text-muted-foreground"><VisibleText text={`${project}asks for approval`} /></span>
         <ul className="list-disc pl-5">
           {item.effects.map((effect) => (
-            <li key={effect}>{effect}</li>
+            <li key={effect}>
+              <VisibleText text={effect} />
+            </li>
           ))}
         </ul>
       </li>
@@ -36,13 +39,19 @@ function WaitingItemRow({ item, withProject }: { item: AgentWaitingItemDto; with
   const place = item.filePath === null ? "a deleted file" : `${item.filePath}${item.line === null ? "" : `, line ${item.line}`}`;
   return (
     <li className="rounded-md border p-2 text-sm [content-visibility:auto]">
-      <span className="text-xs text-muted-foreground">{`${project}${place}`}</span>
+      <span className="text-xs text-muted-foreground"><VisibleText text={`${project}${place}`} /></span>
       <p className="break-words">
         {`${OPERATION_WORDS[item.operation]} `}
         {item.before !== null && (
-          <del className="bg-[hsl(var(--diff-removed)/0.15)]">{item.before}</del>
+          <del className="bg-[hsl(var(--diff-removed)/0.15)]">
+            <VisibleText text={item.before} />
+          </del>
         )}{" "}
-        {item.after !== null && <ins className="bg-[hsl(var(--diff-added)/0.15)] no-underline">{item.after}</ins>}
+        {item.after !== null && (
+          <ins className="bg-[hsl(var(--diff-added)/0.15)] no-underline">
+            <VisibleText text={item.after} />
+          </ins>
+        )}
       </p>
     </li>
   );

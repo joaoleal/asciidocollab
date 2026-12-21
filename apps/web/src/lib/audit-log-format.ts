@@ -10,6 +10,7 @@ export function formatBytes(bytes: number): string {
 const AGENT_ACTIONS: ReadonlyMap<string, string> = new Map([
   ['agent.grant_created', 'Agent Connected'],
   ['agent.grant_narrowed', 'Agent Access Narrowed'],
+  ['agent.grant_requesters_changed', 'Who May Ask an Agent Changed'],
   ['agent.grant_paused', 'Agent Paused'],
   ['agent.grant_resumed', 'Agent Resumed'],
   ['agent.grant_revoked', 'Agent Revoked'],

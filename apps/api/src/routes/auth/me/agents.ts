@@ -100,7 +100,7 @@ function sendFailure(reply: FastifyReply, error: DomainError): FastifyReply {
 
 /**
  * The Connected agents section's routes: the user's grants, each grant's projects and
- * activity, narrowing, pause, resume, revoke, and revoke all against the exact list the user was shown.
+ * activity, narrowing, who may ask it for work, pause, resume, revoke, and revoke all against the exact list the user was shown.
  *
  * @param app - The verified-session scope the routes join.
  */
@@ -239,6 +239,28 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
           ...(expiresAt === undefined ? {} : { expiresAt: new Date(expiresAt) }),
           ...(allowRequestsFromEditors === undefined ? {} : { allowRequestsFromEditors }),
         },
+        context: requestContextFrom(request),
+      });
+      if (!result.success) return sendFailure(reply, result.error);
+      const data = grantBody(result.value);
+      return { data };
+    },
+  );
+
+  app.put<{ Params: { grantId: string }; Body: { allowed: boolean } }>(
+    '/auth/me/agents/:grantId/editor-requests',
+    {
+      schema: {
+        params: grantParameters,
+        body: { type: 'object', required: ['allowed'], additionalProperties: false, properties: { allowed: { type: 'boolean' } } },
+      },
+      config: { rateLimit: routeRateLimit(limits.grantEditorRequests) },
+    },
+    async (request, reply) => {
+      const result = await request.server.agent.setEditorRequests.execute({
+        userId: UserId.create(getAuthenticatedUserId(request)),
+        grantId: AgentGrantId.create(request.params.grantId),
+        allowed: request.body.allowed,
         context: requestContextFrom(request),
       });
       if (!result.success) return sendFailure(reply, result.error);

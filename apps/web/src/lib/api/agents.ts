@@ -202,6 +202,17 @@ export const agentsApi = {
   },
 
   /**
+   * Allows or refuses requests from other editors to one of the user's agents.
+   *
+   * @param grantId - Which of the user's grants.
+   * @param allowed - Whether other editors of its projects may ask it for work.
+   * @returns The grant as changed.
+   */
+  async setEditorRequests(grantId: string, allowed: boolean): Promise<{ data: ChangedGrant }> {
+    return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}/editor-requests`, { method: 'PUT', body: JSON.stringify({ allowed }) });
+  },
+
+  /**
    * Lists one page of what an agent did, with what it is doing now on the first page.
    *
    * @param grantId - One of the user's grants.

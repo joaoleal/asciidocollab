@@ -32,6 +32,7 @@ import {
   ListAgentWaitingItemsUseCase,
   DeclineAllForAgentUseCase,
   NarrowAgentGrantUseCase,
+  SetEditorRequestsUseCase,
   ListProjectAgentsUseCase,
   ListActiveProjectAgentsUseCase,
   SummarizeProjectAgentsForMembersUseCase,
@@ -226,6 +227,8 @@ export interface AgentContainer {
   readonly listAgentActivity: ListAgentActivityUseCase;
   /** Takes access away from one of the user's agents without ending it. */
   readonly narrowGrant: NarrowAgentGrantUseCase;
+  /** Allows or refuses requests from other editors to one of the user's agents. */
+  readonly setEditorRequests: SetEditorRequestsUseCase;
   /** Lists everything one agent has waiting for a decision. */
   readonly listWaitingItems: ListAgentWaitingItemsUseCase;
   /** Declines everything one agent has waiting, against the list shown. */
@@ -651,6 +654,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
       activeAgents: listActiveProjectAgents,
     }),
     narrowGrant: new NarrowAgentGrantUseCase({ grants, streams, events: input.events, auditLogs, clock, logger }),
+    setEditorRequests: new SetEditorRequestsUseCase({ grants, events: input.events, auditLogs, clock, logger }),
     listWaitingItems: new ListAgentWaitingItemsUseCase(waitingItems),
     declineAllForAgent: new DeclineAllForAgentUseCase(waitingItems),
     changeOwnGrant: new ChangeOwnAgentGrantUseCase(own),

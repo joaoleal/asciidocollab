@@ -26,6 +26,7 @@ const resume = jest.fn();
 const revoke = jest.fn();
 const revokeAll = jest.fn();
 const narrow = jest.fn();
+const setEditorRequests = jest.fn();
 const listActivity = jest.fn();
 const listWaiting = jest.fn();
 const declineAll = jest.fn();
@@ -38,13 +39,14 @@ const declineAll = jest.fn();
 async function buildTestServer() {
   const app = Fastify();
   decorateApp(app, 'config', {
-    agent: { browser: { grantPause: MINUTE, grantResume: MINUTE, grantRevoke: MINUTE, grantRevokeAll: MINUTE, grantNarrow: MINUTE, grantDeclineAll: MINUTE } },
+    agent: { browser: { grantPause: MINUTE, grantResume: MINUTE, grantRevoke: MINUTE, grantRevokeAll: MINUTE, grantNarrow: MINUTE, grantEditorRequests: MINUTE, grantDeclineAll: MINUTE } },
   });
   decorateApp(app, 'agent', {
     listOwnGrants: { execute: listOwnGrants },
     listOwnGrantProjects: { execute: listOwnGrantProjects },
     changeOwnGrant: { pause, resume, revoke, revokeAll },
     narrowGrant: { execute: narrow },
+    setEditorRequests: { execute: setEditorRequests },
     listAgentActivity: { execute: listActivity },
     listWaitingItems: { execute: listWaiting },
     declineAllForAgent: { execute: declineAll },
@@ -69,7 +71,7 @@ const { grant } = authenticatedAgent();
  */
 async function statusOf(
   app: Awaited<ReturnType<typeof buildTestServer>>,
-  options: { method: 'GET' | 'POST' | 'PATCH'; url: string; payload?: object },
+  options: { method: 'GET' | 'POST' | 'PATCH' | 'PUT'; url: string; payload?: object },
 ): Promise<number> {
   const response = await app.inject(options);
   return response.statusCode;
@@ -262,6 +264,37 @@ describe('PATCH /auth/me/agents/:grantId', () => {
     narrow.mockResolvedValue({ success: false, error });
     const app = await buildTestServer();
     expect(await statusOf(app, { method: 'PATCH', url, payload: { scopes: ['files:read'] } })).toBe(status);
+    await app.close();
+  });
+});
+
+describe('PUT /auth/me/agents/:grantId/editor-requests', () => {
+  const url = `/auth/me/agents/${GRANT_ID}/editor-requests`;
+
+  it.each([true, false])('switches requests from other editors (%s) and answers the grant as stored', async (allowed) => {
+    setEditorRequests.mockResolvedValue({ success: true, value: grant });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'PUT', url, payload: { allowed } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data.id).toBe(GRANT_ID);
+    expect(setEditorRequests).toHaveBeenCalledWith(expect.objectContaining({ grantId: grant.id, allowed }));
+    await app.close();
+  });
+
+  it('refuses a body that does not say which', async () => {
+    const app = await buildTestServer();
+    expect(await statusOf(app, { method: 'PUT', url, payload: {} })).toBe(400);
+    expect(setEditorRequests).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it.each([
+    [404, new AgentGrantNotFoundError()],
+    [409, new AgentStateTransitionError('revoked')],
+  ])('answers %i for a refusal', async (status, error) => {
+    setEditorRequests.mockResolvedValue({ success: false, error });
+    const app = await buildTestServer();
+    expect(await statusOf(app, { method: 'PUT', url, payload: { allowed: true } })).toBe(status);
     await app.close();
   });
 });

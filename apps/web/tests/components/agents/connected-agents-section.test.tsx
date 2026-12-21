@@ -406,18 +406,51 @@ describe('taking access away from an agent', () => {
     fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Read files' }));
     expect(within(dialog).getByRole('button', { name: 'Narrow' })).not.toHaveAttribute('aria-disabled', 'true');
   });
+});
 
-  it('stops requests from other editors at once', async () => {
+describe('who may ask an agent for work', () => {
+  const PATH = '/auth/me/agents/g1/editor-requests';
+  const listed = (allowRequestsFromEditors: boolean, extra: object = {}) =>
+    async () => json({ data: [{ ...GRANT, allowRequestsFromEditors, ...extra }], total: 1, nextCursor: null });
+
+  it('stops requests from other editors at once, and allows them again', async () => {
+    let allowed = true;
     const fetchMock = serve({
-      '/auth/me/agents': async () => json({ data: [{ ...GRANT, allowRequestsFromEditors: true }], total: 1, nextCursor: null }),
-      [PATH]: async () => json({ data: { ...GRANT, allowRequestsFromEditors: false } }),
+      '/auth/me/agents': listed(true),
+      [PATH]: async () => {
+        allowed = !allowed;
+        return json({ data: { ...GRANT, allowRequestsFromEditors: allowed } });
+      },
     });
     const writer = await writerCard();
     expect(within(writer).getByText('Allowed')).toBeInTheDocument();
     fireEvent.click(within(writer).getByRole('button', { name: 'Stop requests from others' }));
     expect(await within(writer).findByText('Only from you')).toBeInTheDocument();
-    expect(bodyTo(fetchMock, PATH)).toEqual({ allowRequestsFromEditors: false });
+    expect(bodyTo(fetchMock, PATH)).toEqual({ allowed: false });
     expect(within(writer).queryByRole('button', { name: 'Stop requests from others' })).toBeNull();
+
+    fetchMock.mockClear();
+    fireEvent.click(within(writer).getByRole('button', { name: 'Allow requests from others' }));
+    expect(await within(writer).findByText('Allowed')).toBeInTheDocument();
+    expect(bodyTo(fetchMock, PATH)).toEqual({ allowed: true });
+  });
+
+  it.each([
+    ['the server refuses', async () => json({}, 500)],
+    ['the network fails', async () => { throw new Error('offline'); }],
+  ])('says so and changes nothing when %s', async (_case, answer) => {
+    serve({ '/auth/me/agents': listed(false), [PATH]: answer });
+    const writer = await writerCard();
+    fireEvent.click(within(writer).getByRole('button', { name: 'Allow requests from others' }));
+    expect(await within(writer).findByRole('alert')).toHaveTextContent(/Could not change who may ask it for work/);
+    expect(within(writer).getByText('Only from you')).toBeInTheDocument();
+    expect(within(writer).getByRole('button', { name: 'Allow requests from others' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('is not offered for a revoked agent', async () => {
+    serve({ '/auth/me/agents': listed(true, { state: 'REVOKED' }) });
+    const writer = await writerCard();
+    expect(within(writer).queryByRole('button', { name: /requests from others/ })).toBeNull();
   });
 });
 
@@ -447,6 +480,15 @@ describe('declining everything an agent proposed', () => {
         { id: 'a1', kind: 'pending-action', updatedAt: ACTION.updatedAt },
       ],
     });
+  });
+
+  it('shows characters that would hide or reorder what is declined', async () => {
+    const hidden = { ...ITEM, filePath: 'docs/\u{202E}cod.exe', before: 'pay\u{200B}ment', after: 'a\u{202E}b' };
+    const action = { ...ACTION, effects: ['Deletes \u{202E}old.adoc'] };
+    serve({ [WAITING]: async () => json({ ...LIST, data: [hidden, action] }) });
+    const dialog = await openDeclining();
+    expect(await within(dialog).findAllByRole('img')).toHaveLength(4);
+    expect(dialog.textContent).not.toMatch(/[\u{202E}\u{200B}]/u);
   });
 
   it('after a refusal declines nothing until the current list is shown', async () => {

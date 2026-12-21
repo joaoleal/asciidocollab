@@ -88,6 +88,7 @@ export const AUDIT_GIT_CREDENTIAL_ROTATED = 'git.credential_rotated';
 // `recordAuthorizationDenial`.
 export const AUDIT_AGENT_GRANT_CREATED = 'agent.grant_created';
 export const AUDIT_AGENT_GRANT_NARROWED = 'agent.grant_narrowed';
+export const AUDIT_AGENT_GRANT_REQUESTERS_CHANGED = 'agent.grant_requesters_changed';
 export const AUDIT_AGENT_GRANT_PAUSED = 'agent.grant_paused';
 export const AUDIT_AGENT_GRANT_RESUMED = 'agent.grant_resumed';
 export const AUDIT_AGENT_GRANT_REVOKED = 'agent.grant_revoked';
