@@ -14,6 +14,7 @@ import {
   Re2RegexEngine,
   verifyDatabaseCredentials,
   InMemoryAgentFileActivityStore,
+  DEFAULT_MAX_REVISIONS_PER_DOCUMENT,
   InMemoryRevisionJournalStore,
   SystemClock,
 } from '@asciidocollab/infrastructure';
@@ -129,7 +130,7 @@ export async function compositionRoot() {
   // The live side: the revision journal and agent activity in this process's memory, fed by the
   // recorder from every change of a loaded room, behind the domain's ports.
   const clock = new SystemClock();
-  const revisionJournal = new InMemoryRevisionJournalStore();
+  const revisionJournal = new InMemoryRevisionJournalStore(DEFAULT_MAX_REVISIONS_PER_DOCUMENT, config.get('journalMaxBytesPerDocument'));
   const agentFileActivity = new InMemoryAgentFileActivityStore();
   const revisionRecorder = new RevisionRecorderExtension({ recordRevision: new RecordRevisionUseCase(revisionJournal, clock), logger });
 

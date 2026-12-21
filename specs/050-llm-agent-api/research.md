@@ -136,6 +136,12 @@ reader can check them.
   or collab restarted) takes the current time, so every version is higher than any issued before. A version older than the journal's
   oldest revision is "too old": change reports say "re-read", conditional reads answer 200 with the content, and edits
   are refused with `412` and the current version.
+- **Bounds**: a document's journal keeps at most 10,000 revisions and 4 MiB (4,194,304 bytes,
+  `ASCIIDOCOLLAB_COLLAB_JOURNAL_MAX_BYTES_PER_DOCUMENT`), whichever is reached first; past either the oldest revisions
+  are dropped, and versions before them are too old. A revision counts for its inserted text in UTF-8 plus 64 bytes for
+  itself and for each edit, so many edits without text add up too. 4 MiB holds several rewrites of a long document,
+  while pasting a large text again and again cannot take the process's memory. A revision larger than the whole budget
+  is not kept; the document's version still moves on.
 - **Where it is exposed**: new internal endpoints `read-versioned`, `changes-since`, `apply-anchored-edits`,
   `apply-suggestions` and `agent-presence` (see
   [contracts/internal-collab.md](./contracts/internal-collab.md)). The browser routes keep their `contentId` ETag

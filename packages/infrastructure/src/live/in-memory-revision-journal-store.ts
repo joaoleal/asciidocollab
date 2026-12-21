@@ -4,6 +4,12 @@ import type { JournalChange, JournalSince, LiveDocumentKey, RevisionAuthor, Revi
 /** Revisions kept per document by default before the oldest are dropped. */
 export const DEFAULT_MAX_REVISIONS_PER_DOCUMENT = 10_000;
 
+/** Bytes the closed revisions of one document may hold by default before the oldest are dropped: 4 MiB. */
+export const DEFAULT_MAX_JOURNAL_BYTES_PER_DOCUMENT = 4 * 1024 * 1024;
+
+/** What a revision, and each of its edits, is counted for besides its text, so ones without text still add up. */
+const RECORD_OVERHEAD_BYTES = 64;
+
 /** The revision being gathered from one person's typing. */
 interface OpenRevision {
   readonly seq: number;
@@ -21,6 +27,8 @@ interface Journal {
   start: ContentVersion;
   current: ContentVersion;
   readonly revisions: Revision[];
+  /** What the kept revisions count for against the byte budget. */
+  bytes: number;
   open: OpenRevision | null;
   nextSeq: number;
 }
@@ -33,6 +41,18 @@ interface Journal {
  */
 function keyOf(document: LiveDocumentKey): string {
   return `${document.projectId.value}/${document.yjsStateId.value}`;
+}
+
+/**
+ * Measures what a revision counts for against the byte budget.
+ *
+ * @param revision - The closed revision.
+ * @returns The UTF-8 size of the text it holds plus a fixed cost for the revision and each edit.
+ */
+function bytesOf(revision: Revision): number {
+  let bytes = RECORD_OVERHEAD_BYTES;
+  for (const edit of revision.edits) bytes += RECORD_OVERHEAD_BYTES + Buffer.byteLength(edit.insert, 'utf8');
+  return bytes;
 }
 
 /**
@@ -50,8 +70,8 @@ function sameAuthor(a: RevisionAuthor, b: RevisionAuthor): boolean {
  * The revision journal in this collaboration process's memory, lost on restart (agents then re-read).
  * Every method runs without awaiting, so each is atomic in the process: two changes landing at once
  * never share a version. One version counter serves every document and survives a dropped journal, so a
- * version is never issued twice. A journal keeps at most `maxRevisionsPerDocument` revisions; dropping the
- * oldest makes versions before them too old.
+ * version is never issued twice. A journal keeps at most `maxRevisionsPerDocument` revisions and
+ * `maxBytesPerDocument` bytes of them; dropping the oldest makes versions before them too old.
  */
 export class InMemoryRevisionJournalStore implements RevisionJournalStore {
   private readonly journals = new Map<string, Journal>();
@@ -59,8 +79,12 @@ export class InMemoryRevisionJournalStore implements RevisionJournalStore {
 
   /**
    * @param maxRevisionsPerDocument - Revisions kept per document before the oldest are dropped.
+   * @param maxBytesPerDocument - Bytes those revisions may hold before the oldest are dropped.
    */
-  constructor(private readonly maxRevisionsPerDocument: number = DEFAULT_MAX_REVISIONS_PER_DOCUMENT) {}
+  constructor(
+    private readonly maxRevisionsPerDocument: number = DEFAULT_MAX_REVISIONS_PER_DOCUMENT,
+    private readonly maxBytesPerDocument: number = DEFAULT_MAX_JOURNAL_BYTES_PER_DOCUMENT,
+  ) {}
 
   /**
    * Journals a change, gathering a person's typing into the open revision.
@@ -155,7 +179,7 @@ export class InMemoryRevisionJournalStore implements RevisionJournalStore {
     const existing = this.journals.get(key);
     if (existing !== undefined) return existing;
     const start = this.issue(now);
-    const journal: Journal = { document, start, current: start, revisions: [], open: null, nextSeq: 1 };
+    const journal: Journal = { document, start, current: start, revisions: [], bytes: 0, open: null, nextSeq: 1 };
     this.journals.set(key, journal);
     return journal;
   }
@@ -167,12 +191,15 @@ export class InMemoryRevisionJournalStore implements RevisionJournalStore {
     this.keep(journal, Revision.create({ seq: open.seq, version: open.version, author: open.author, at: open.lastAt, edits: open.edits }));
   }
 
-  /** Adds a closed revision, dropping the oldest past the cap; the journal then starts at the dropped one's version. */
+  /** Adds a closed revision, dropping the oldest past either limit; the journal then starts at the dropped one's version. */
   private keep(journal: Journal, revision: Revision): void {
     journal.revisions.push(revision);
-    while (journal.revisions.length > this.maxRevisionsPerDocument) {
+    journal.bytes += bytesOf(revision);
+    while (journal.revisions.length > this.maxRevisionsPerDocument || journal.bytes > this.maxBytesPerDocument) {
       const dropped = journal.revisions.shift();
-      if (dropped !== undefined) journal.start = dropped.version;
+      if (dropped === undefined) return;
+      journal.start = dropped.version;
+      journal.bytes -= bytesOf(dropped);
     }
   }
 }
