@@ -12,6 +12,7 @@ import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
+import { pendingActionFiles } from '../agent/pending-action-files';
 import { describeSuggestions, type DescribedSuggestion, type DescribeSuggestionsDependencies } from './describe-suggestions';
 import { REVIEW_RESOURCE_TYPE } from './review-authorization';
 
@@ -105,9 +106,7 @@ export async function reviewQueueRefusal(
  * @returns True when the request's `fileNodeId` or one of its `fileNodeIds` is the file.
  */
 function namesFile(action: PendingAction, fileNodeId: FileNodeId): boolean {
-  const { fileNodeId: single, fileNodeIds: many } = action.payload;
-  if (single === fileNodeId.value) return true;
-  return Array.isArray(many) && many.includes(fileNodeId.value);
+  return pendingActionFiles(action).some((named) => named.equals(fileNodeId));
 }
 
 /**

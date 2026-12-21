@@ -22,6 +22,7 @@ import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
 import type { NotifyUsersUseCase } from '../notifications/notify-users';
+import { announcePendingAction } from './pending-action-events';
 
 /** The resource type recorded on the policy's audit entries. */
 const POLICY_RESOURCE = 'ProjectAgentPolicy';
@@ -207,12 +208,7 @@ export class UpdateAgentPolicyUseCase {
     this.dependencies.streams.close({ kind: 'project', projectId }, 'project_policy');
     const cancelled = await this.dependencies.pendingActions.cancelPendingForProject(projectId);
     for (const action of cancelled) {
-      this.dependencies.events.publish(projectId, {
-        type: 'pending-action-changed',
-        pendingActionId: action.id.value,
-        state: action.state,
-        grantId: action.grantId.value,
-      });
+      announcePendingAction(this.dependencies.events, action);
       await recordAuditSuccess(
         this.dependencies.auditLogs,
         {

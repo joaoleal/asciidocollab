@@ -53,9 +53,10 @@ export type AgentAuthorization =
 export interface AgentAuthorizationOptions {
   /**
    * The exact scope the request needs, when the capability alone does not say: the three read scopes
-   * all carry `read`, so a file read names `files:read` and a review read `review:read`.
+   * all carry `read`, so a file read names `files:read` and a review read `review:read`. `any` is for an
+   * agent asking about its own request, which takes no scope in particular.
    */
-  readonly scope?: AgentScope;
+  readonly scope?: AgentScope | 'any';
   /** Request origin, recorded with a refusal. */
   readonly context?: RequestContext;
 }
@@ -95,6 +96,20 @@ type Decision =
 
 /** An intermediate verdict of one layer. */
 type LayerVerdict = { readonly refused: AgentRefusalReason } | { readonly needsApproval: boolean };
+
+/**
+ * Tells whether the grant's scopes carry what the request needs.
+ *
+ * @param grant - The agent's grant.
+ * @param capability - What it asks to do.
+ * @param scope - The exact scope needed, `any`, or undefined when the capability says enough.
+ * @returns True when they do; a grant always has at least one scope.
+ */
+function scopeHeld(grant: AgentGrant, capability: AgentCapability, scope: AgentAuthorizationOptions['scope']): boolean {
+  if (scope === 'any') return true;
+  if (scope === undefined) return grant.scopes.some((held) => SCOPE_CAPABILITIES[held].includes(capability));
+  return grant.hasScope(scope) && SCOPE_CAPABILITIES[scope].includes(capability);
+}
 
 /**
  * Applies a project's policy and switches to one capability.
@@ -215,7 +230,7 @@ export class AgentAuthorizer {
     projectId: ProjectId,
     capability: AgentCapability,
     paths: readonly string[],
-    scope: AgentScope | undefined,
+    scope: AgentAuthorizationOptions['scope'],
   ): Promise<Decision> {
     const { grants, clients, members, policies, gitRepositories, settings, clock } = this.dependencies;
     const grant = await grants.findById(principal.grantId);
@@ -229,11 +244,7 @@ export class AgentAuthorizer {
     if (!grant.coversProject(projectId)) return { allowed: false, grant, reason: 'not_in_grant' };
     const member = await members.findByCompositeKey(projectId, grant.userId);
     if (member === null) return { allowed: false, grant, reason: 'not_in_grant' };
-    const scopeHeld =
-      scope === undefined
-        ? grant.scopes.some((held) => SCOPE_CAPABILITIES[held].includes(capability))
-        : grant.hasScope(scope) && SCOPE_CAPABILITIES[scope].includes(capability);
-    if (!scopeHeld) return { allowed: false, grant, reason: 'scope' };
+    if (!scopeHeld(grant, capability, scope)) return { allowed: false, grant, reason: 'scope' };
     const role = member.role.value;
     if (!roleMeets(role, Capability.create(capability).minimumRole)) return { allowed: false, grant, reason: 'role' };
     const policy =

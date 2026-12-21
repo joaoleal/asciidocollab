@@ -35,6 +35,7 @@ const AGENT_ACTIONS: ReadonlyMap<string, string> = new Map([
   ['agent.file_moved', 'Agent Moved File'],
   ['agent.committed', 'Agent Committed'],
   ['agent.push_requested', 'Agent Asked to Push'],
+  ['agent.pending_action_requested', 'Agent Asked for Approval'],
   ['agent.pending_action_approved', 'Agent Action Approved'],
   ['agent.pending_action_rejected', 'Agent Action Rejected'],
   ['agent.pending_action_expired', 'Agent Action Expired'],

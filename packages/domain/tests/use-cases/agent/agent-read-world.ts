@@ -13,6 +13,9 @@ import {
   FileNodeId,
   FileNodeType,
   FilePath,
+  GitProvider,
+  GitRepository,
+  GitRepositoryId,
   InstanceAgentSettings,
   MimeType,
   Project,
@@ -86,6 +89,8 @@ export interface ReadWorld {
   readonly events: InMemoryProjectEventPublisher;
   readonly audit: InMemoryAuditLogRepository;
   readonly clock: InMemoryClock;
+  readonly gitRepositories: InMemoryGitRepositoryRepository;
+  readonly projects: InMemoryProjectRepository;
   /**
    * Adds a text file whose live content collab serves.
    *
@@ -114,6 +119,8 @@ export interface ReadWorldSetup {
   readonly grant?: Partial<AgentGrantData>;
   readonly role?: string;
   readonly policy?: ProjectAgentPolicyChange;
+  /** Whether every project has a git repository connected; none has by default. */
+  readonly gitConnected?: boolean;
 }
 
 const ALLOW: ProjectAgentPolicyChange = {
@@ -204,13 +211,19 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
     [OTHER_PROJECT.value]: 'Articles',
     [UNGRANTED_PROJECT.value]: 'Private',
   };
-  for (const projectId of [PROJECT, OTHER_PROJECT, UNGRANTED_PROJECT]) {
+  const { gitConnected = false } = setup;
+  for (const [index, projectId] of [PROJECT, OTHER_PROJECT, UNGRANTED_PROJECT].entries()) {
     const rootId = FileNodeId.create(ROOTS[projectId.value]);
     await projects.save(new Project(projectId, ProjectName.create(names[projectId.value]), null, [], rootId));
     await fileNodes.save(new FileNode(rootId, projectId, null, 'root', FileNodeType.create('folder'), FilePath.create('/')));
     await members.addMember(new ProjectMember(projectId, USER, Role.create(setup.role ?? 'owner')));
+    if (gitConnected) {
+      await gitRepositories.save(
+        new GitRepository(GitRepositoryId.create(uuid(900 + index)), projectId, GitProvider.create('github'), 'https://github.com/test/repo', 'cred'),
+      );
+    }
     await policies.save(
-      ProjectAgentPolicy.defaultFor(projectId, DEFAULTS).change(setup.policy ?? ALLOW, { gitConnected: false, by: USER, at: NOW }),
+      ProjectAgentPolicy.defaultFor(projectId, DEFAULTS).change(setup.policy ?? ALLOW, { gitConnected, by: USER, at: NOW }),
     );
   }
   const authorizer = new AgentAuthorizer({ grants, clients, members, policies, gitRepositories, settings, auditLog: audit, clock });
@@ -259,6 +272,8 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
     events,
     audit,
     clock,
+    gitRepositories,
+    projects,
     async textFile(projectId, path, content, seq) {
       const file = await node(projectId, path, seq);
       const yjsStateId = YjsStateId.create(uuid(seq + 1));

@@ -17,6 +17,7 @@ import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
+import { announcePendingAction } from '../agent/pending-action-events';
 import { recordAuditSuccess } from '../audit-recording';
 import { describeSuggestions, type DescribeSuggestionsDependencies } from './describe-suggestions';
 import { requireProjectEditor } from './review-authorization';
@@ -287,9 +288,7 @@ export class DeclineAllForAgentUseCase {
   /** Announces and records the rejected actions. */
   private async closeActions(actions: readonly PendingAction[], actorId: UserId, context: RequestContext | undefined): Promise<void> {
     const { events, auditLog, logger } = this.dependencies;
-    for (const { id, projectId, grantId, state } of actions) {
-      events.publish(projectId, { type: 'pending-action-changed', pendingActionId: id.value, state, grantId: grantId.value });
-    }
+    for (const action of actions) announcePendingAction(events, action);
     for (const { id, projectId, grantId, kind } of actions) {
       await recordAuditSuccess(
         auditLog,

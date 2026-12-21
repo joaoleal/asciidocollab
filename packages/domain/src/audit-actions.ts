@@ -113,6 +113,7 @@ export const AUDIT_AGENT_FILE_DELETED = 'agent.file_deleted';
 export const AUDIT_AGENT_FILE_MOVED = 'agent.file_moved';
 export const AUDIT_AGENT_COMMITTED = 'agent.committed';
 export const AUDIT_AGENT_PUSH_REQUESTED = 'agent.push_requested';
+export const AUDIT_AGENT_PENDING_ACTION_REQUESTED = 'agent.pending_action_requested';
 export const AUDIT_AGENT_PENDING_ACTION_APPROVED = 'agent.pending_action_approved';
 export const AUDIT_AGENT_PENDING_ACTION_REJECTED = 'agent.pending_action_rejected';
 export const AUDIT_AGENT_PENDING_ACTION_EXPIRED = 'agent.pending_action_expired';
