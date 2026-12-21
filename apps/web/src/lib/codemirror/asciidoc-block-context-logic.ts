@@ -66,6 +66,8 @@ export const LIST_WRAPPED = 7;
 export const LIST_METADATA = 8;
 /** The same under the first line of an item's text: Asciidoctor reads what follows as more of that text. */
 export const LIST_TEXT_METADATA = 9;
+/** As {@link LIST_ATTACHING}, past a title or an attribute line: another `+` attaches here too, where right under the first it is text. */
+export const LIST_ATTACHING_LED = 10;
 
 /**
  * A table open at a position: its fence, cell separator and column styles, and where its next cell
@@ -113,7 +115,7 @@ export interface DataTableFrame extends DataTableFormat {
 
 /** The lists open at a level and where the level stands to their items' continuation chain. */
 export interface ListChain {
-  /** The continuation state: {@link LIST_NONE} … {@link LIST_TEXT_METADATA}. */
+  /** The continuation state: {@link LIST_NONE} … {@link LIST_ATTACHING_LED}. */
   readonly state: number;
   /** The marker of each open list, outermost first, as {@link listMarkerKey} names it. */
   readonly markers: readonly string[];
@@ -218,7 +220,7 @@ export function pendingStyle(context: BlockContext): string | null {
  * Where the current level stands to a list item's continuation chain.
  *
  * @param context - The parse context.
- * @returns One of {@link LIST_NONE} … {@link LIST_TEXT_METADATA}.
+ * @returns One of {@link LIST_NONE} … {@link LIST_ATTACHING_LED}.
  */
 export function listState(context: BlockContext): number {
   return context.list.state;
@@ -669,9 +671,14 @@ function isItemMetadata(list: ListChain): boolean {
   return isMetadata(list) && !isTermSeparator(list.markers.at(-1) ?? '::');
 }
 
+/** Whether a `+` attaches the next block to an item. */
+function isAttaching(state: number): boolean {
+  return state === LIST_ATTACHING || state === LIST_ATTACHING_LED || state === LIST_ATTACHING_AFTER_BLANK;
+}
+
 /** What a block opening at the current level keeps of its lists: they stay open only when a `+` attaches it. */
 function enteredList(list: ListChain): ListChain {
-  return list.state === LIST_ATTACHING || list.state === LIST_ATTACHING_AFTER_BLANK ? { ...list, state: LIST_ATTACHING } : NO_LIST;
+  return isAttaching(list.state) ? { ...list, state: LIST_ATTACHING } : NO_LIST;
 }
 
 /** The lists open after a block closes, from those kept when it opened. */
@@ -724,6 +731,7 @@ export function createBlockContextLogic(T: Record<string, number>, start = HEADE
   const commentLines = new Set([commentLineToken, T.itemCommentToken]);
   const attributeLines = new Set([blockAttrToken, blockAnchorToken, stemAttrToken, blockColsToken, diagramDeclToken,
     admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken]);
+  const sectionTitles = new Set([T.docTitleToken, T.setextDocTitleToken, ...[1, 2, 3, 4, 5].flatMap((level) => [T[`heading${level}Token`], T[`setextHeading${level}Token`]])]);
   const listMarkers = new Set([T.unorderedMarker, T.orderedMarker, T.checkDoneMarker, T.checkTodoMarker,
     T.calloutListMarker, T.descListToken]);
 
@@ -751,9 +759,9 @@ export function createBlockContextLogic(T: Record<string, number>, start = HEADE
     // A token inside a line belongs to the line's block.
     if (!isLineStart(input)) return state;
     const isBlank = input.peek(0) === 10 || term === blankLineToken;
-    if (state === LIST_ATTACHING || state === LIST_ATTACHING_AFTER_BLANK) {
-      if (isBlank) return state === LIST_ATTACHING ? LIST_ATTACHING_AFTER_BLANK : LIST_NONE;
-      if (leadsBlock.has(term)) return state;
+    if (isAttaching(state)) {
+      if (isBlank) return state === LIST_ATTACHING_AFTER_BLANK ? LIST_NONE : LIST_ATTACHING_AFTER_BLANK;
+      if (leadsBlock.has(term)) return state === LIST_ATTACHING ? LIST_ATTACHING_LED : state;
       // Past a comment the item reads on as straight after its text.
       return commentLines.has(term) ? LIST_OPEN : LIST_ATTACHED;
     }
@@ -762,7 +770,7 @@ export function createBlockContextLogic(T: Record<string, number>, start = HEADE
     if (term === T.continuationLineToken) return state === LIST_ATTACHED ? LIST_ATTACHED : LIST_WRAPPED;
     // An indented literal paragraph below blank lines is the item's still.
     if (term === verbatimParagraphToken && (input.peek(0) === 32 || input.peek(0) === 9)) return LIST_OPEN;
-    if (attributeLines.has(term) && state !== LIST_AFTER_BLANK && state !== LIST_ATTACHED) {
+    if (attributeLines.has(term) && state !== LIST_AFTER_BLANK) {
       return state === LIST_OPEN || state === LIST_TEXT_METADATA ? LIST_TEXT_METADATA : LIST_METADATA;
     }
     if (state === LIST_BARE_TERM) return listStateAfterBareTerm(term);
@@ -851,7 +859,7 @@ export function createBlockContextLogic(T: Record<string, number>, start = HEADE
   function isInVerseAfter(before: BlockContext, term: number, pending: PendingAttributes | null, input: InputStream | null): boolean {
     if (input !== null && isLineStart(input) &&
         (input.peek(0) === 10 || term === blankLineToken || listMarkers.has(term) || continuations.has(term))) return false;
-    return before.inVerse || (pendingStyle(before) === 'verse' && pending === null);
+    return before.inVerse || (pendingStyle(before) === 'verse' && pending === null && !sectionTitles.has(term));
   }
 
   return new ContextTracker<BlockContext>({

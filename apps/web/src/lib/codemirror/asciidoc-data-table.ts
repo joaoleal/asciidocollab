@@ -29,6 +29,8 @@ export interface DataTableFormat {
   readonly separator: string;
   /** Whether cells may be quoted, as comma- and tab-separated ones; else a backslash escapes the separator. */
   readonly quoted: boolean;
+  /** The fence lines of the blocks around the table, which end the data too. */
+  readonly outerFences?: readonly string[];
 }
 
 /**
@@ -82,6 +84,18 @@ export function isFenceAt(input: LookAhead, offset: number, fence: string): bool
 }
 
 /**
+ * Whether the line at `offset` ends a table's data: its own fence, or that of a block around it.
+ *
+ * @param input - The text ahead.
+ * @param offset - The first char of the line.
+ * @param format - The table's fence and those around it.
+ * @returns `true` when no cell stands on the line.
+ */
+export function endsDataAt(input: LookAhead, offset: number, format: DataTableFormat): boolean {
+  return isFenceAt(input, offset, format.fence) || (format.outerFences?.some((fence) => isFenceAt(input, offset, fence)) ?? false);
+}
+
+/**
  * Whether the line at `offset` is a comment, which Asciidoctor drops from a paragraph's text, and from a table before it splits the cells.
  *
  * @param input - The text ahead.
@@ -132,7 +146,7 @@ export function dataCellEnd(input: LookAhead, format: DataTableFormat, lineLimit
       if (!(format.quoted ? quotes.isOpen() : escapedLast)) return at;
       let next = at + 1;
       while (isCommentLine(input, next)) next = pastLine(input, next);
-      if (isFenceAt(input, next, format.fence)) return at;
+      if (endsDataAt(input, next, format)) return at;
       at = next - 1;
       limit = lineLimit?.(next) ?? Number.POSITIVE_INFINITY;
       quotes.read(NEWLINE);

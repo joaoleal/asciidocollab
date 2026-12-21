@@ -15,12 +15,12 @@ import {
   descTermSeparatorLength,
   bareUrlLength,
   setextTitleLevel,
-  triplePassthroughLength,
   indexTermAt,
   inlineMacroAt,
   wordBeforeMacro, wordBeforeSeparator,
   endsTermLineText,
   isUnderTermText,
+  passthroughLength,
   startsBlockAttributesAt,
   startsCalloutMarker,
   listMarkerKey,
@@ -44,7 +44,7 @@ import {
   scanScriptMark,
   SpanScanMemo,
 } from './asciidoc-block-token-helpers';
-import { dataCellEnd, isFenceAt, isCommentLine } from './asciidoc-data-table';
+import { dataCellEnd, endsDataAt, isCommentLine, type DataTableFormat } from './asciidoc-data-table';
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
@@ -297,9 +297,12 @@ const DISCRETE_STYLES = new Set(['discrete', 'float']);
  * Whether a title may stand at the stack: outside every delimited block and list item, or anywhere when it
  * is discrete. A list goes on past blank lines, but then only another item's marker does not end it.
  */
-function titleMayStand(stack: Stack): boolean {
+function titleMayStand(input: InputStream, stack: Stack): boolean {
   if (DISCRETE_STYLES.has(pendingStyle(stack.context) ?? '')) return true;
-  return openFences(stack.context).length === 0 && (!standsInList(stack.context) || listState(stack.context) === LIST_AFTER_BLANK);
+  if (openFences(stack.context).length > 0) return false;
+  const state = listState(stack.context);
+  if (state === LIST_NONE) return true;
+  return (state === LIST_AFTER_BLANK || !standsInList(stack.context)) && listMarkerKey(input, 0) === null;
 }
 
 /** Whether the cursor is under attribute lines straight below the first line of an item's text, which the line goes on with. */
@@ -582,25 +585,6 @@ function roleAttributeLength(input: InputStream): number {
 }
 
 /**
- * The length of an inline passthrough at the cursor: `+++raw+++` (anything up to the closing triple),
- * else `++raw++` or `+raw+` by the bold rules, as Asciidoctor matches them.
- *
- * @param input - The token position, on the first `+`.
- * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
- * @param memo - The parse's scan memo and the cursor's absolute position.
- * @param edge - The char outside the input, when it is text nested in a span.
- * @returns The passthrough's length, marks included, or `null`.
- */
-function passthroughLength(input: InputStream, stops: CellStops | undefined, memo: { memo: SpanScanMemo; position: number },
-  edge: number): number | null {
-  if (input.peek(1) === PLUS && input.peek(2) === PLUS) {
-    const length = triplePassthroughLength(input, stops, memo);
-    if (length !== null) return length;
-  }
-  return scanInlineMark(input, PLUS, input.peek(-1), stops, memo, edge)?.length ?? null;
-}
-
-/**
  * The separators that end the table cell the stack stands in, so no span runs past it. Asciidoctor
  * splits a table's text into cells before it reads any of them, so it ends a cell even where a block
  * inside the cell is open.
@@ -737,6 +721,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
    * splits the table first, so the separator ends the block too, wherever in it the separator stands.
    */
   function acceptCellEndInBlock(input: InputStream, stack: Stack, stops: CellStops): boolean {
+    // A comment line is dropped before the table is split, so nothing in it ends the cell.
+    if (isLineStart(input) && isCommentLine(input, 0)) return false;
     if (stops.some((separator) => cellMarkLength(input, separator) > 0)) {
       const closer = closeInnermost(stack);
       if (closer === null) return false;
@@ -751,14 +737,14 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   }
 
   /** Read the next cell, separator or line end of a table of delimited data; not its fence or a blank line. */
-  function acceptDataTableToken(input: InputStream, stack: Stack, table: DataTableFrame, stops: CellStops | undefined): boolean {
+  function acceptDataTableToken(input: InputStream, stack: Stack, table: DataTableFrame & DataTableFormat, stops: CellStops | undefined): boolean {
     const accept = (token: number, length: number): boolean => {
       if (length === 0 || !stack.canShift(token)) return false;
       input.acceptToken(token, length);
       return true;
     };
     if (isLineStart(input)) {
-      if (isBlankLine(input, 0) || isFenceAt(input, 0, table.fence)) return false;
+      if (isBlankLine(input, 0) || endsDataAt(input, 0, table)) return false;
       if (isCommentLine(input, 0)) return accept(commentLineToken, nextLineOffset(input, 0));
     }
     if (input.next === NEWLINE) return accept(dataRowEndToken, 1);
@@ -794,9 +780,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   function acceptStyledBodyOrTitle(input: InputStream, stack: Stack): boolean {
     if (isBlankLine(input, 0)) return false; // a line of spaces under a style is no body yet
     const style = pendingStyle(stack.context) ?? '';
-    // A section stands in no block and in no list, which goes on past blank lines when a marker follows.
-    const sectionsAllowed = titleMayStand(stack) &&
-      (listState(stack.context) !== LIST_AFTER_BLANK || DISCRETE_STYLES.has(style) || listMarkerKey(input, 0) === null);
+    const sectionsAllowed = titleMayStand(input, stack);
     // A verbatim style above (`[source,bash]`, `[literal]`, `[comment]`) makes the paragraph or the
     // `--` open block below verbatim. Checked before any marker, which such a body does not have.
     const styled = styledBodyTokens.get(style);
@@ -840,7 +824,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       return !DISCRETE_STYLES.has(style) || !(startsSectionTitle(input) || markdownTitleMarkerLength(input) > 0);
     }
     if (!PARAGRAPH_STYLES.has(style) || startsOpenListItem(input, stack, 0)) return false;
-    if (style === 'verse') return startsStyledBody(input, true, titleMayStand(stack)) && !isOpenFenceLine(input, 0);
+    if (style === 'verse') return startsStyledBody(input, true, titleMayStand(input, stack)) && !isOpenFenceLine(input, 0);
     return ADMONITION_LABELS.some((label) => peekString(input, label));
   }
 
@@ -873,7 +857,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     }
     // A Markdown `#` title, which Asciidoctor reads as the `=` title of the same level.
     const hashes = markdownTitleMarkerLength(input);
-    if (hashes > 0 && titleMayStand(stack)) {
+    if (hashes > 0 && titleMayStand(input, stack)) {
       let count = 0;
       while (input.peek(count) === HASH) count++;
       if (stack.canShift(titleTokens[count - 1])) {
@@ -907,7 +891,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       const afterEquals = input.peek(count);
 
       // Asciidoctor allows no section inside a delimited block: `== Inside` there is a paragraph.
-      if ((afterEquals === SPACE || afterEquals === TAB) && titleMayStand(stack)) {
+      if ((afterEquals === SPACE || afterEquals === TAB) && titleMayStand(input, stack)) {
         const afterSpace = input.peek(count + 1);
         // The marker is separated from the title by a space OR a tab (Asciidoctor `[ \t]+`). A section
         // title must have actual title text: skip the run of spaces/tabs after the marker and require a
@@ -1258,7 +1242,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     const isVerbatim = openVerbatimFence(stack.context) !== null;
     if (cellStops !== undefined && isVerbatim && !atFence && acceptCellEndInBlock(input, stack, cellStops)) return;
     const data = openDataTable(stack.context);
-    if (data !== null && !atFence && acceptDataTableToken(input, stack, data, cellStops)) return;
+    if (data !== null && acceptDataTableToken(input, stack, { ...data, outerFences: openFences(stack.context) }, cellStops)) return;
     // A comment line is dropped before the table is split into cells, a separator in it and all.
     if (tableAt !== null && !isVerbatim && isLineStart(input) && isCommentLine(input, 0) &&
         stack.canShift(commentLineToken) && !stack.canShift(commentBlockDelim)) {
@@ -1616,7 +1600,9 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       const marker = listState(stack.context) === LIST_ATTACHED ? listMarkerKey(input, 0) : null;
       const isWrapped = listState(stack.context) === LIST_WRAPPED || listState(stack.context) === LIST_ATTACHED;
       const runsOnOverMarker = marker !== null && !markerEndsParagraph(stack.context, marker);
-      if (runsOnOverMarker || (!endsItemText(input, isWrapped) && !(looksForBlock && endsTermLineText(input, 0)))) {
+      // A second `+` in a row is the text the first one attached.
+      const isSecondPlus = listState(stack.context) === LIST_ATTACHING && isPlusLine(input, 0);
+      if (isSecondPlus || runsOnOverMarker || (!endsItemText(input, isWrapped) && !(looksForBlock && endsTermLineText(input, 0)))) {
         input.acceptToken(continuationLineToken);
         return;
       }
@@ -1630,7 +1616,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // One the list item no longer holds (after a blank line, or after a block its `+` attached) joins
     // the next block to the same item.
     if (firstChar === PLUS && isPlusLine(input, lineStart - input.pos) && stack.canShift(attachedContinuationToken) &&
-        listState(stack.context) !== LIST_NONE) {
+        standsInList(stack.context) && listState(stack.context) !== LIST_ATTACHING) {
       input.acceptTokenTo(attachedContinuationToken, lineStart + nextLineOffset(input, lineStart - input.pos));
       return;
     }

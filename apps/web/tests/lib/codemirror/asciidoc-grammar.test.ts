@@ -3018,3 +3018,46 @@ test.each(['<<x>> c', '/usr/c', '[.r]#c# d', '[c] d', '+c+ d'])('a bold span run
 test.each(['[c]\nd', '// c\nd', '+\nd'])('a bold span ends at the line %j', (line) => {
   expect(hasNode(parseDocument(`a *b\n${line}* e\n`), 'Bold')).toBe(false);
 });
+
+describe('what ends a table of delimited data', () => {
+  test('is not the fence of another kind of table', () => {
+    const tree = parseDocument(',===\na,b\n|===\nc,d\n,===\n\npara\n');
+    expect(hasNode(tree, '⚠')).toBe(false);
+    expect(collectNodes(tree, 'DataCell')).toHaveLength(5);
+  });
+
+  test.each(['a,b', 'a,"b'])('is the fence of the block around it, after %j', (row) => {
+    expect(topNodes(`====\n,===\n${row}\n====\n\n== H\n`)).toEqual(['ExampleBlock', 'Heading1']);
+  });
+});
+
+test('a separator in a comment line ends no listing in a table cell', () => {
+  const tree = parseDocument('|===\na|\n----\ncode\n// c | d\nmore\n----\n|z\n|===\n');
+  expect(collectNodes(tree, 'ListingFence')).toHaveLength(2);
+  expect(collectNodes(tree, 'TableCell')).toHaveLength(1);
+});
+
+test.each([
+  '<<x,label [y]>>', '[[id]]', '+b]+', '++b]++', '`+b]+`', 'link:a[b]',
+])('a footnote runs on past %s in its text', (markup) => {
+  const source = `A footnote:[see ${markup} now] b.\n`;
+  const tree = parseDocument(source);
+  const footnotes = collectNodes(tree, 'Footnote');
+  expect(footnotes).toHaveLength(1);
+  expect(nodeAt(tree, 'Footnote', source.indexOf(' now]') + 4)).toBe(true);
+  expect(nodeAt(tree, 'Footnote', source.indexOf(' b.'))).toBe(false);
+});
+
+test.each([
+  ['x:: y\n[.r]\n+\n\n== H\n', ['DescriptionList', 'BlockAttributeLine', 'Paragraph', 'Heading1']],
+  ['x:: y\n+\n+\n\n== H\n', ['DescriptionList', 'Heading1']],
+  ['x:: y\n+\npara\n[.r]\n== H\n', ['DescriptionList', 'BlockAttributeLine', 'Heading1']],
+  ['* y\n+\npara\n[.r]\n== H\n', ['UnorderedListItem', 'BlockAttributeLine', 'Paragraph']],
+  ['* y\n+\n.T\n+\nNOTE: n\n', ['UnorderedListItem', 'BlockTitle', 'AttachedContinuation', 'AdmonitionNoteParagraph']],
+  ['x:: y\n[.r]\n- it\n-----\n', ['DescriptionList', 'BlockAttributeLine', 'UnorderedListItem', 'ListingBlock']],
+  ['* item\n\n== Using std:: things\n', ['UnorderedListItem', 'DescriptionList']],
+  ['* item\n\n## Using std:: things\n', ['UnorderedListItem', 'DescriptionList']],
+  ['[verse]\n== Title\n[foo]\npara\n[foo]\nmore\n', ['BlockAttributeLine', 'Heading1', 'BlockAttributeLine', 'Paragraph', 'BlockAttributeLine', 'Paragraph']],
+])('the blocks around a list or a title, in %j', (source, nodes) => {
+  expect(topNodes(source).filter((name) => name !== '⚠')).toEqual(nodes);
+});

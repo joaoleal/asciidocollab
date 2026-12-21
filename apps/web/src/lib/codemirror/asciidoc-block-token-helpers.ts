@@ -1027,8 +1027,44 @@ function startsWithAt(input: PeekInput, offset: number, text: string): boolean {
 }
 
 /**
- * Tells the `]` that closes a footnote: the first no backslash escapes and no link, cross-reference or
- * other macro in the footnote's text ends with.
+ * The length of an inline passthrough at the cursor: `+++raw+++` (anything up to the closing triple),
+ * else `++raw++` or `+raw+` by the bold rules, as Asciidoctor matches them.
+ *
+ * @param input - The look-ahead view, on the first `+`.
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
+ * @param memo - The parse's scan memo and the cursor's absolute position.
+ * @param edge - The char outside the input, when it is text nested in a span.
+ * @returns The passthrough's length, marks included, or `null`.
+ */
+export function passthroughLength(input: PeekInput, stops: CellStops | undefined, memo: { memo: SpanScanMemo; position: number },
+  edge: number): number | null {
+  if (input.peek(1) === PLUS && input.peek(2) === PLUS) {
+    const length = triplePassthroughLength(input, stops, memo);
+    if (length !== null) return length;
+  }
+  return scanInlineMark(input, PLUS, input.peek(-1), stops, memo, edge)?.length ?? null;
+}
+
+/**
+ * The length of a cross-reference (`<<id,text [b]>>`) or an anchor (`[[id]]`) at the cursor, whose text may
+ * hold brackets of its own.
+ *
+ * @param input - The look-ahead view (cursor on the first mark).
+ * @returns The length, or 0 when neither closes in the same paragraph.
+ */
+function bracketedLength(input: PeekInput): number {
+  const mark = input.peek(0);
+  const closer = mark === LANGLE ? 62 : RBRACK;
+  if ((mark !== LANGLE && mark !== LBRACK) || input.peek(1) !== mark) return 0;
+  for (let at = 2; input.peek(at) !== -1 && !(input.peek(at) === NEWLINE && input.peek(at + 1) === NEWLINE); at++) {
+    if (input.peek(at) === closer && input.peek(at + 1) === closer) return at + 2;
+  }
+  return 0;
+}
+
+/**
+ * Tells the `]` that closes a footnote: the first no backslash escapes and no link, cross-reference, anchor,
+ * passthrough or other macro in the footnote's text holds.
  *
  * @param input - The look-ahead view (cursor on the footnote's name).
  * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
@@ -1042,8 +1078,17 @@ function footnoteCloser(input: PeekInput, stops: CellStops | undefined,
     if (at < macroEnd) return false;
     const code = input.peek(at);
     if (code === RBRACK) return input.peek(at - 1) !== BACKSLASH;
+    const ahead: PeekInput = { peek: (offset) => input.peek(at + offset) };
+    if (code === PLUS && memo !== undefined) {
+      macroEnd = at + (passthroughLength(ahead, stops, { memo: memo.memo, position: memo.position + at }, -1) ?? 0);
+      return false;
+    }
+    if (code === LANGLE || code === LBRACK) {
+      macroEnd = at + bracketedLength(ahead);
+      return false;
+    }
     if (MACROS_IN_FOOTNOTES.some((name) => startsWithAt(input, at, name))) {
-      const macro = inlineMacroAt({ peek: (offset) => input.peek(at + offset) }, stops,
+      const macro = inlineMacroAt(ahead, stops,
         memo === undefined ? undefined : { memo: memo.memo, position: memo.position + at });
       if (macro !== null) macroEnd = at + macro.length;
     }

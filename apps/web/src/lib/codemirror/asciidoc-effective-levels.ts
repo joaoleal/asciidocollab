@@ -24,6 +24,8 @@ import {
   BLOCK_ATTRIBUTES_RE,
   FENCED_CODE_RE,
   isListItemLine,
+  DISCRETE_TITLE_RE,
+  keepsBlockAttributes,
   ListScope,
   sectionTitleAt,
 } from '@asciidocollab/asciidoc-core';
@@ -368,7 +370,7 @@ export function computeHeadingLevels(
       continue;
     }
 
-    if (trimmed === '[discrete]' || trimmed === '[float]') {
+    if (DISCRETE_TITLE_RE.test(line)) {
       pendingDiscrete = true;
       cursor += line.length + 1;
       continue;
@@ -397,7 +399,7 @@ export function computeHeadingLevels(
     // A non-blank line that began no block construct opens a paragraph (so a heading glued
     // below it is absorbed) — unless it is itself a single-line block construct, which leaves
     // the next line at a boundary where a heading is still recognised.
-    pendingDiscrete = false;
+    if (!keepsBlockAttributes(line)) pendingDiscrete = false;
     if (isItem && !isInItem) list.open(line);
     if (!isBoundaryBlockConstruct(trimmed)) inParagraph = true;
     cursor += line.length + 1;

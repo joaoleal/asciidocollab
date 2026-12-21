@@ -6,7 +6,7 @@
  * re-deriving headings/ids. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
 import { DELIMITER_LINE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
-import { ListScope } from './list-scope';
+import { ListScope, keepsBlockAttributes } from './list-scope';
 
 /** Asciidoctor's built-in defaults for the id-generation attributes. */
 export const DEFAULT_ID_PREFIX = '_';
@@ -53,7 +53,7 @@ export interface SectionTitle {
 }
 
 /** An attribute line that makes the title below it a discrete heading, no section. */
-const DISCRETE_RE = /^\[(?:discrete|float)(?=[\],.#%])[^\]]*\][ \t]*$/;
+export const DISCRETE_TITLE_RE = /^\[(?:discrete|float)(?=[\],.#%])[^\]]*\][ \t]*$/;
 
 // A title behind its marker, AsciiDoc's `=` or Markdown's `#`. Group 2 starts at the first non-space, so it and the separator never compete for the same spaces.
 const MARKED_TITLE_RE = /^(={1,6}|#{1,6})\s+(\S.*)$/;
@@ -126,7 +126,7 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
     // An absorbed paragraph line starts no block, but block attributes end the paragraph.
     if (inParagraph && !BLOCK_ATTRIBUTES_RE.test(line)) continue;
     inParagraph = false;
-    if (DISCRETE_RE.test(line)) {
+    if (DISCRETE_TITLE_RE.test(line)) {
       isDiscrete = true;
       continue;
     }
@@ -139,10 +139,8 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
       continue;
     }
     if (isItem && !isInItem) list.open(line);
-    if (!BOUNDARY_CONSTRUCT_RE.test(trimmed)) {
-      inParagraph = true;
-      isDiscrete = false;
-    }
+    if (!keepsBlockAttributes(line)) isDiscrete = false;
+    if (!BOUNDARY_CONSTRUCT_RE.test(trimmed)) inParagraph = true;
   }
   return titles;
 }

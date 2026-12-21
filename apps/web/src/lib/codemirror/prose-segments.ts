@@ -297,6 +297,18 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
   const startSegment = (offset: number, fragment: boolean): void => {
     segmentStarts.set(offset, (segmentStarts.get(offset) ?? false) || fragment);
   };
+  const dataSeparators = new Map<number, string>();
+  /** The cell separator of a data table, looked up once per table: its cells are all children of its node. */
+  const dataSeparator = (table: SyntaxNode | null): string => {
+    if (table === null) return ':';
+    let separator = dataSeparators.get(table.from);
+    if (separator === undefined) {
+      const mark = table.getChild('DataCellMark');
+      separator = mark === null ? ':' : text.slice(mark.from, mark.to);
+      dataSeparators.set(table.from, separator);
+    }
+    return separator;
+  };
   /** Classify the markup nested in a formatting span's text, which starts at `from`. */
   const visitNested = (span: SyntaxNodeRef, from: number): void => {
     const nested = span.node.enter(from, 1);
@@ -510,8 +522,7 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       cls.fill(BOUNDARY, to, node.to);
       startSegment(node.from, true);
       // Of a run of quotes one shows (`""`), and of an escaped separator only the separator.
-      const mark = node.node.parent?.getChild('DataCellMark') ?? null;
-      const separator = mark === null ? ':' : text.slice(mark.from, mark.to);
+      const separator = dataSeparator(node.node.parent);
       for (let index = from; index < to; index++) {
         if (quoted ? text[index] === '"' && text[index - 1] === '"' && index > from : text[index] === '\\' && text[index + 1] === separator) {
           cls[index] = DROP;

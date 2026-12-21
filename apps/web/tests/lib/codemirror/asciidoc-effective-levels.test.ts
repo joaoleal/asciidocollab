@@ -443,3 +443,17 @@ test.each([
 ])('a section title stands outside list items, and below a block that holds an open listing, in %j', (source, lines) => {
   expect(computeHeadingLevels(source).map(({ line }) => line)).toEqual(lines);
 });
+
+test.each([
+  ['x::\n// c\n\n== H\n', [4]],
+  ['x::\n\n// c\n== H\n', []],
+  ['x:: y\n[.r]\n+\n\n== H\n', [5]],
+  ['x:: y\n+\n+\n\n== H\n', [5]],
+  ['* y\n+\n.T\n+\n\n== H\n', []],
+  ['* item\n[discrete#x]\n== D\n', [3]],
+  ['* item\n[discrete]\n[[id]]\n== D\n', [4]],
+  ['* item\n[discrete]\nimage::a.png[]\n== D\n', []],
+  ['* item\n\n== Using std:: things\n', []],
+])('the titles outside the items of a list, in %j', (content, expected) => {
+  expect(computeHeadingLevels(content).map(({ line }) => line)).toEqual(expected);
+});

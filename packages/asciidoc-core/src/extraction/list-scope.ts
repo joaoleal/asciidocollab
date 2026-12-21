@@ -5,18 +5,33 @@
 import { BLOCK_ATTRIBUTES_RE, isListItemLine, isTermLine } from './grammar';
 
 /**
- * Where a line stands to the list item above it: `outside` every item; `inside` one; right under a term
- * with no text of its own (`term`), whose definition may follow blank lines; under a `+` that attaches the
- * next block (`attaching`, `attachingAfterBlank` past one blank line); past blank lines, where only another
- * item, a `+` or indented text goes on with it (`afterBlank`); or under attribute lines that end a
- * description list unless another item follows (`attributes`).
+ * Where a line stands to the list item above it:
+ *
+ * - `outside` every item, or `inside` one;
+ * - `term`: under a term with no text of its own, whose definition may follow blank lines, but not blank
+ *   lines below a comment (`termComment`);
+ * - `attaching`: under a `+` that attaches the next block, `attachingLed` past that block's title or
+ *   attribute line, `attachingAfterBlank` past one blank line;
+ * - `afterBlank`: past blank lines, where only another item, a `+` or indented text goes on with the item;
+ * - `attributes`: under attribute lines that end a description list unless another item follows.
  */
-type Place = 'outside' | 'inside' | 'term' | 'attaching' | 'attachingAfterBlank' | 'afterBlank' | 'attributes';
+type Place = 'outside' | 'inside' | 'term' | 'termComment' | 'attaching' | 'attachingLed' | 'attachingAfterBlank' | 'afterBlank' | 'attributes';
 
 /** A block's title, attribute line or anchor, or an attribute entry: it leads up to the block a `+` attaches. */
 const LEADS_BLOCK_RE = /^(?:\.[^\s.[]|:!?[\p{L}\p{N}_][\p{L}\p{N}_-]*!?:(?:[ \t]|$))/u;
 
 const DIRECTIVE_RE = /^(?:ifn?def|ifeval|endif)::/;
+
+/**
+ * Whether the block attributes above a line still wait for their block below it: at another metadata line,
+ * a comment, an attribute entry or a conditional directive.
+ *
+ * @param line - The line, without its newline.
+ * @returns `false` when the line is the block they describe.
+ */
+export function keepsBlockAttributes(line: string): boolean {
+  return BLOCK_ATTRIBUTES_RE.test(line) || LEADS_BLOCK_RE.test(line) || line.startsWith('//') || DIRECTIVE_RE.test(line);
+}
 
 /** Follows a document line by line and tells the lines a list item holds from those after every list. */
 export class ListScope {
@@ -48,13 +63,17 @@ export class ListScope {
 
   /** Take the opening fence of a delimited block in: it ends every list no `+` attaches it to. */
   openBlock(): void {
-    this.place = this.place === 'attaching' || this.place === 'attachingAfterBlank' ? 'inside' : 'outside';
+    this.place = this.place.startsWith('attaching') ? 'inside' : 'outside';
   }
 
   private placeAfter(line: string): Place {
     const { place } = this;
     if (line.trim() === '') return this.placeAfterBlank();
-    if (line.trimEnd() === '+') return 'attaching';
+    // Under attribute lines that ended the list a `+` is text, and so is a second one in a row.
+    if (line.trimEnd() === '+') {
+      if (place === 'attributes') return 'outside';
+      return place === 'attaching' ? 'inside' : 'attaching';
+    }
     if (isListItemLine(line)) return placeInItem(line);
     const isAttributes = BLOCK_ATTRIBUTES_RE.test(line);
     switch (place) {
@@ -62,8 +81,10 @@ export class ListScope {
         return isAttributes ? 'attributes' : 'outside';
       }
       case 'attaching':
+      case 'attachingLed':
       case 'attachingAfterBlank': {
-        return isAttributes || LEADS_BLOCK_RE.test(line) ? place : 'inside';
+        if (!isAttributes && !LEADS_BLOCK_RE.test(line)) return 'inside';
+        return place === 'attaching' ? 'attachingLed' : place;
       }
       case 'afterBlank': {
         if (DIRECTIVE_RE.test(line)) return place;
@@ -71,7 +92,8 @@ export class ListScope {
       }
       default: {
         if (isAttributes && this.isUnderTerm) return 'attributes';
-        return place === 'term' && line.startsWith('//') ? place : 'inside';
+        if (place === 'term' && DIRECTIVE_RE.test(line)) return place;
+        return isBare(place) && line.startsWith('//') ? 'termComment' : 'inside';
       }
     }
   }
@@ -82,7 +104,8 @@ export class ListScope {
       case 'attributes': {
         return this.place;
       }
-      case 'attaching': {
+      case 'attaching':
+      case 'attachingLed': {
         return 'attachingAfterBlank';
       }
       case 'attachingAfterBlank': {
@@ -93,6 +116,11 @@ export class ListScope {
       }
     }
   }
+}
+
+/** Whether a term's definition is still to come. */
+function isBare(place: Place): boolean {
+  return place === 'term' || place === 'termComment';
 }
 
 /** Where the line below an item's first line stands. */

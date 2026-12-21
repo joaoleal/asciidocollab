@@ -1526,3 +1526,16 @@ test.each([
 ])('no section stands in a list item, in %j', (content, expected) => {
   expect(sections(content)).toEqual(expected);
 });
+
+test.each([
+  ['x::\n// c\n\n== H\n', ['_h']],
+  ['x::\n\n// c\n== H\n', []],
+  ['x:: y\n[.r]\n+\n\n== H\n', ['_h']],
+  ['x:: y\n+\n+\n\n== H\n', ['_h']],
+  ['* y\n+\n.T\n+\n\n== H\n', []],
+  ['* item\n[discrete]\n[[id]]\n== D\n', ['id']],
+  ['* item\n[discrete]\nimage::a.png[]\n== D\n', []],
+  ['* item\n\n== Using std:: things\n', []],
+])('the titles outside the items of a list, in %j', (content, expected) => {
+  expect(sections(content)).toEqual(expected);
+});
