@@ -1214,6 +1214,18 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
   });
 
+  test.each(['|', '!', ',', ':'])('a line that only starts with `%s===` is paragraph text, not a fence', (mark) => {
+    const source = `Para *a\n${mark}=== x* y\nmore\n`;
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'Paragraph')).toEqual([{ from: 0, to: source.length }]);
+    expect(collectNodes(tree, 'Bold')).toEqual([{ from: 5, to: 15 }]);
+  });
+
+  test('a span runs on over a paragraph line that starts with `|`, but never past a table cell', () => {
+    expect(collectNodes(parseDocument('Para *a\n| b* c\n'), 'Bold')).toEqual([{ from: 5, to: 12 }]);
+    expect(collectNodes(parseDocument('|===\n|*a\n|b* c\n|===\n'), 'Bold')).toEqual([]);
+  });
+
   test('a lone `+` line ends a paragraph and opens the next one, as Asciidoctor reads it', () => {
     const tree = parseDocument('Para *b\n+\nmore* x\n');
     expect(collectNodes(tree, 'Paragraph')).toEqual([{ from: 0, to: 8 }, { from: 8, to: 18 }]);
@@ -1231,6 +1243,7 @@ describe('AsciiDoc Lezer Grammar', () => {
     ['* item\n+\n----\ncode\n----\n+\nAttached.\n', 24],
     ['* item\n+\n.T\n[source]\n====\nex\n====\n+\nAttached.\n', 34],
     ['* a\n+\n----\nx\n----\n+\n....\ny\n....\n+\nAttached.\n', 32],
+    ['* item\n+\nPara one\n+\n----\nx\n----\n+\nAttached.\n', 32],
   ])('a `+` after a block attached to a list item in %j attaches the next one too', (source, from) => {
     const tree = parseDocument(source);
     expect(collectNodes(tree, 'AttachedContinuation').at(-1)).toEqual({ from, to: from + 2 });
@@ -1241,6 +1254,7 @@ describe('AsciiDoc Lezer Grammar', () => {
     '----\ncode\n----\n+\nAttached.\n',
     'Para\n\n+\nAttached.\n',
     'Para\n+\nmore\n',
+    'Para\n\n+\n----\nx\n----\n+\nText\n',
   ])('a `+` line in %j that no list item owns is paragraph text', (source) => {
     expect(collectNodes(parseDocument(source), 'AttachedContinuation')).toEqual([]);
   });

@@ -244,7 +244,9 @@ export function startsDelimitedBlock(input: PeekInput, base = 0): boolean {
   }
   // Table fences `|=== ,=== :=== !===` (the column-0 forms the tokenizer recognises).
   if (ch === PIPE || ch === COMMA || ch === COLON || ch === BANG) {
-    return input.peek(base + 1) === EQUALS && input.peek(base + 2) === EQUALS && input.peek(base + 3) === EQUALS;
+    let equals = 0;
+    while (input.peek(base + 1 + equals) === EQUALS) equals++;
+    return equals >= 3 && endsLine(input, base + 1 + equals); // a fence is the whole line
   }
   return false;
 }
@@ -696,9 +698,10 @@ export function continuesInline(input: PeekInput, offset: number): boolean {
   const first = input.peek(offset);
   if (first === NEWLINE || first === -1 || first === SPACE || first === TAB) return false;
   if (startsDelimitedBlock(input, offset) || startsListMarker(input, offset)) return false;
-  // Block attributes, comments, continuations, table rows, callouts. A title, an attribute entry or an
-  // admonition label under a paragraph's or a list item's line is its text, so a span runs on over it.
-  if ([LBRACK, SLASH, PLUS, PIPE, LANGLE].includes(first)) return false;
+  // Block attributes, comments, continuations, callouts. A title, an attribute entry, an admonition label
+  // or a `|` under a paragraph's or a list item's line is its text, so a span runs on over it; in a table
+  // the cell separator ends the span instead.
+  if ([LBRACK, SLASH, PLUS, LANGLE].includes(first)) return false;
   const line = lineAt(input, offset);
   if (/^[a-z]+::\S*\[/.test(line)) return false; // a block macro or a preprocessor directive
   return !holdsDescriptionSeparator(line);

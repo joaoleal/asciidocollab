@@ -397,6 +397,9 @@ function paragraphLength(input: InputStream, offset: number): number {
 /** The longest stretch of lines read back from a `+` to the block it closes, so a stray one stays cheap. */
 const MAX_ATTACHED_BLOCK_LINES = 2000;
 
+/** The most attached blocks a chain of `+` lines is followed back through to its list item. */
+const MAX_ATTACHED_CHAIN = 50;
+
 /**
  * The offset where the line before the one at `offset` starts, or `null` when none precedes it.
  *
@@ -456,14 +459,16 @@ function titlesAttachedBlock(input: InputStream): boolean {
  * Whether the `+` line at `offset` follows a delimited block that a list continuation attached to a list
  * item, so that it attaches the next block to the same item, as Asciidoctor reads it. The block's
  * closing fence is matched to its opening one, above which (past its title and attribute lines) a `+`
- * must stand.
+ * must stand that itself continues a list item.
  *
  * @param input - The token position.
  * @param offset - The first char of the `+` line.
+ * @param depth - How many attached blocks the chain has crossed so far.
  * @returns `true` when the `+` continues a list item.
  */
-function followsAttachedBlock(input: InputStream, offset: number): boolean {
-  const closing = previousLineStart(input, offset);
+function followsAttachedBlock(input: InputStream, offset: number, depth = 0): boolean {
+  let closing = previousLineStart(input, offset);
+  while (closing !== null && isBlankLine(input, closing)) closing = previousLineStart(input, closing);
   if (closing === null || !startsDelimitedBlock(input, closing)) return false;
   const fence = lineTextAt(input, closing).trimEnd();
   let opening = closing;
@@ -476,7 +481,33 @@ function followsAttachedBlock(input: InputStream, offset: number): boolean {
   }
   let before = previousLineStart(input, opening);
   while (before !== null && isBlockMetadataLine(input, before)) before = previousLineStart(input, before);
-  return before !== null && (isPlusLine(input, before) && before !== offset);
+  return before !== null && isPlusLine(input, before) && continuesListItem(input, before, depth + 1);
+}
+
+/**
+ * Whether the `+` line at `offset` is a list continuation: under a list item's text (blank lines may
+ * come between), or under a block an earlier continuation attached. A `+` under a plain paragraph is
+ * that paragraph's text.
+ *
+ * @param input - The token position.
+ * @param offset - The first char of the `+` line.
+ * @param depth - How many attached blocks the chain has crossed so far.
+ * @returns `true` when the `+` belongs to a list item.
+ */
+function continuesListItem(input: InputStream, offset: number, depth: number): boolean {
+  if (depth > MAX_ATTACHED_CHAIN) return false;
+  let line = previousLineStart(input, offset);
+  while (line !== null && isBlankLine(input, line)) line = previousLineStart(input, line);
+  if (line === null) return false;
+  if (startsDelimitedBlock(input, line)) return followsAttachedBlock(input, offset, depth);
+  for (let lines = 0; line !== null && lines < MAX_ATTACHED_BLOCK_LINES && !isBlankLine(input, line); lines++) {
+    let indent = line;
+    while (input.peek(indent) === SPACE || input.peek(indent) === TAB) indent++;
+    const at = indent;
+    if (startsListMarker(input, at) || findDescriptionTerm({ peek: (shift: number): number => input.peek(at + shift) }) !== null) return true;
+    line = previousLineStart(input, line);
+  }
+  return false;
 }
 
 /**
@@ -893,7 +924,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
     // ── ',' : csvTableDelim (`,===`) ──────────────────────────────────────────
     if (ch === COMMA) {
-      if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
+      if (startsDelimitedBlock(input)) {
         return acceptVerbatimFence(input, stack, csvTableDelim);
       }
       return acceptDescTerm(input, stack);
@@ -901,7 +932,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
     // ── ':' : dsvTableDelim (`:===`), attrEntryToken ──────────────────────────
     if (ch === COLON) {
-      if (input.peek(1) === EQUALS && input.peek(2) === EQUALS && input.peek(3) === EQUALS) {
+      if (startsDelimitedBlock(input)) {
         return acceptVerbatimFence(input, stack, dsvTableDelim);
       }
       let offset = 1;
