@@ -25,6 +25,7 @@ const LIGHT = {
   background:         parseHSL('192 22% 98%'),
   foreground:         parseHSL('192 44% 11%'),
   markup:             parseHSL('200 12% 72%'),
+  syntaxMarker:       parseHSL('191 66% 32%'),
   syntaxHeading:      parseHSL('188 70% 26%'),
   syntaxH1:           parseHSL('191 58% 38%'),
   syntaxH2:           parseHSL('199 24% 47%'),
@@ -54,6 +55,7 @@ const DARK = {
   background:         parseHSL('195 38% 8%'),
   foreground:         parseHSL('190 22% 92%'),
   markup:             parseHSL('200 10% 44%'),
+  syntaxMarker:       parseHSL('189 54% 56%'),
   syntaxHeading:      parseHSL('188 70% 55%'),
   syntaxH1:           parseHSL('189 50% 60%'),
   syntaxH2:           parseHSL('196 24% 64%'),
@@ -87,7 +89,7 @@ function aa(fg: HSLTuple, bg: HSLTuple, min = 4.5, _label = ''): void {
 }
 
 /**
- * --markup is DE-EMPHASIZED structural scaffold (heading `=`, list/fence/table-separator markers). It
+ * --markup is DE-EMPHASIZED structural scaffold (heading `=`, fences, table separators, span marks). It
  * is deliberately LOW-contrast so it recedes behind content — held below the 4.5:1 body-text floor but
  * kept visible. This guards both bounds so it neither disappears nor reads at body-text strength.
  */
@@ -112,6 +114,8 @@ describe('WCAG AA — light mode', () => {
     recedes(LIGHT.markup, bg));
   test('--attrref contrast against --background', () =>
     aa(LIGHT.attrref, bg, 4.5, '--attrref light'));
+  test('--syntax-marker contrast against --background', () =>
+    aa(LIGHT.syntaxMarker, bg, 4.5, '--syntax-marker light'));
   test('--syntax-callout contrast against --background', () =>
     aa(LIGHT.syntaxCallout, bg, 4.5, '--syntax-callout light'));
   test('--syntax-link contrast against --background', () =>
@@ -159,6 +163,8 @@ describe('WCAG AA — dark mode', () => {
     recedes(DARK.markup, bg));
   test('--attrref contrast against --background', () =>
     aa(DARK.attrref, bg, 4.5, '--attrref dark'));
+  test('--syntax-marker contrast against --background', () =>
+    aa(DARK.syntaxMarker, bg, 4.5, '--syntax-marker dark'));
   test('--syntax-callout contrast against --background', () =>
     aa(DARK.syntaxCallout, bg, 4.5, '--syntax-callout dark'));
   test('--syntax-link contrast against --background', () =>

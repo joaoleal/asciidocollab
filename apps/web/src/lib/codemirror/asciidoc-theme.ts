@@ -133,6 +133,8 @@ export const asciidocEditorTheme = EditorView.theme({
   // Leading `.` of a block title recedes to muted markup so the title text leads (parity).
   // Same inner-span override as the heading marker (the `.` is wrapped in a block-title highlight span).
   ".cm-ad-block-title-marker, .cm-ad-block-title-marker span": { color: `${c("--markup")} !important`, fontWeight: "400 !important" },
+  // The marks around bold, italic, code and other spans recede: they are not printed.
+  ".cm-ad-span-mark": { color: `${c("--markup")} !important` },
   // Table cell separators (`|`) recede; header-row cells go bold (table structure). The sep
   // colour overrides the table body's content-fill inner span via the child selector + `!important`.
   ".cm-ad-table-sep, .cm-ad-table-sep span": { color: `${c("--markup")} !important` },
@@ -268,9 +270,12 @@ export const asciidocHighlightStyle = HighlightStyle.define([
   { tag: [t.heading4, t.heading5, t.heading6], color: c("--syntax-h3"), fontWeight: "700", textDecoration: "none" },
 
   // ── Scaffold / muted markup ───────────────────────────────────────────────
-  { tag: ad.markup, color: c("--markup") },
-  { tag: [t.punctuation, t.separator, t.operator, t.bracket, t.character, t.escape, t.contentSeparator],
-    color: c("--markup") },
+  // Faint is only for characters the page does not show; those it does show stay readable.
+  { tag: [ad.markup, t.contentSeparator], color: c("--markup") },
+  { tag: ad.printedMark, color: c("--syntax-marker") },
+  // The punctuation of a source block is printed with its code.
+  { tag: [t.punctuation, t.separator, t.operator, t.bracket], color: c("--syntax-punct") },
+  { tag: [t.character, t.escape], color: c("--syntax-string") },
 
   // ── Struck and monospace content ─────────────────────────────────────────
   { tag: t.strikethrough, textDecoration: "line-through" },
@@ -299,7 +304,7 @@ export const asciidocHighlightStyle = HighlightStyle.define([
   // ── Checklist done / todo ─────────────────────────────────────────────────
   // Both box markers (`[x]` / `[ ]`) are bold so the task state reads at a glance (proposal §11).
   { tag: ad.checkDone, color: c("--syntax-string"), fontWeight: "700" },
-  { tag: ad.checkTodo, color: c("--markup"), fontWeight: "700" },
+  { tag: ad.checkTodo, color: c("--syntax-marker"), fontWeight: "700" },
 
   // ── Attribute references (`{name}`) ───────────────────────────────────────
   { tag: ad.attrRef, color: c("--attrref") },

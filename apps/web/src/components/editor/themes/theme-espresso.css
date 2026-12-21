@@ -40,6 +40,7 @@
   --syntax-comment: 0 0% 55%;           /* #8c8c8c */
   --syntax-punct: 130 3% 65%;           /* #a3a9a4 */
   --markup: 0 0% 46%;                   /* #767676 */
+  --syntax-marker: 53 58% 62%;          /* #d6c864 */
   --syntax-code-fg: 21 100% 70%;        /* #ff9d68 */
   --syntax-code-bg: 0 0% 22%;           /* #383838 */
   --attrref: 53 58% 62%;                /* #d6c864 */

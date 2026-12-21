@@ -3,6 +3,8 @@ import { styleTags, tags as t, Tag } from '@lezer/highlight';
 /** Custom AsciiDoc-specific highlight tags (named `ad.*` to avoid collisions). */
 export const ad = {
   markup:        Tag.define(),
+  /** A mark the page shows as something: a bullet, a number, the character an entity stands for. */
+  printedMark:   Tag.define(),
   descTerm:      Tag.define(),
   blockTitle:    Tag.define(),
   checkDone:     Tag.define(),
@@ -144,10 +146,9 @@ export const asciidocHighlightTags = styleTags({
   AdmonitionImportantBlock: t.content,
   AdmonitionCautionBlock:   t.content,
 
-  // ── Lists — marker wrappers recede; body is foreground ───────────────────
-  // Named marker wrappers carry the chip/muted color independently.
-  UnorderedMark:      ad.markup,
-  OrderedMark:        ad.markup,
+  // ── Lists — markers print as bullets and numbers; body is foreground ───────────────────
+  UnorderedMark:      ad.printedMark,
+  OrderedMark:        ad.printedMark,
   // The numbers of a callout list match the callouts they explain
   CalloutListMark:    ad.callout,
   ListContinuation:   ad.markup,
@@ -178,7 +179,7 @@ export const asciidocHighlightTags = styleTags({
   // Inline `stem:[…]` carries its own tag so it can show a math chip (block stem body uses ad.stem).
   InlineStem:         ad.inlineStem,
   SmartQuote:         t.quote,
-  HardBreak:          t.escape,
+  HardBreak:          ad.markup,
 
   // ── Document structure ────────────────────────────────────────────────────
   CommentLine:        t.lineComment,
@@ -190,8 +191,8 @@ export const asciidocHighlightTags = styleTags({
   // generic `[source,ruby]` block-attribute line (which stays `t.meta`).
   DiagramBlockDeclaration: ad.diagramDecl,
   Conditional:        t.keyword,
-  ThematicBreak:      t.contentSeparator,
-  PageBreak:          t.special(t.contentSeparator),
+  ThematicBreak:      ad.markup,
+  PageBreak:          ad.markup,
   Passthrough:        t.special(t.string),
   InlineAnchor:       t.labelName,
   // An index term: the visible form is an anchor on its words, the concealed form leaves no text.
@@ -199,8 +200,8 @@ export const asciidocHighlightTags = styleTags({
   ConcealedIndexTerm: t.meta,
   BlockAnchor:        t.labelName,
   BiblioAnchor:       t.special(t.labelName),
-  Replacement:        t.character,
-  Entity:             t.special(t.character),
+  Replacement:        ad.printedMark,
+  Entity:             ad.printedMark,
   UiMacro:            t.macroName,
   Footnote:           t.string,
 

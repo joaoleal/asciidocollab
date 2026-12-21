@@ -39,6 +39,12 @@ function classAt(source: string, pos: number): string {
   return result;
 }
 
+/** The style rules of the last of `classes`. */
+function rule(classes: string): string {
+  const name = classes.split(' ').at(-1) ?? '';
+  return (asciidocHighlightStyle.module?.getRules() ?? '').split('\n').filter((line) => line.includes(`.${name} `)).join('');
+}
+
 describe('AsciiDoc highlight consistency', () => {
   test('a .... literal block body gets the same class as a ---- listing block body', () => {
     // Both bodies start at offset 5 ('....\n' / '----\n' are 5 chars).
@@ -302,13 +308,32 @@ describe('030 — structural markup recedes, block bodies not flooded', () => {
     expect(sideBar).toBe(exFence);
   });
 
-  test('unordered list marker shares markup class with block fences', () => {
-    expect(classAt('* item\n', 0)).toBe(classAt('====\nbody\n====\n', 0));
+  // Faint is for what the page does not show: a list prints its bullets and numbers, a fence prints nothing.
+  test.each([
+    ['* item\n', 0], ['- item\n', 0], ['. item\n', 0], ['1. item\n', 0], ['a. item\n', 0], ['ii) item\n', 0],
+    ['Acme (C) co\n', 5], ['a &eacute; b\n', 2],
+  ])('%j prints its marker at %i, so it has the printed-marker class', (source, offset) => {
+    const printed = classAt(source, offset);
+    expect(printed).toBe(asciidocHighlightStyle.style([ad.printedMark]));
+    expect(printed).not.toBe(classAt('====\nbody\n====\n', 0));
   });
 
-  test('ordered list marker shares markup class with block fences', () => {
-    expect(classAt('. item\n', 0)).toBe(classAt('====\nbody\n====\n', 0));
+  test('an open checkbox is no fainter than the markers of other items', () => {
+    expect(rule(classAt('* [ ] x\n', 0))).toContain('--syntax-marker');
   });
+
+  test.each([
+    ["'''\n", 0], ['<<<\n', 0], ['* a\n+\nb\n', 4], ['one +\ntwo\n', 4], ['> quote\n', 0], ['Title\n-----\n', 6],
+  ])('%j prints nothing of the mark at %i, so it is faint', (source, offset) => {
+    expect(rule(classAt(source, offset))).toContain('--markup');
+  });
+
+  test.each([t.punctuation, t.separator, t.operator, t.bracket, t.character, t.escape])(
+    'the code token %s is printed, so it is not faint', (tag) => {
+      const drawn = rule(asciidocHighlightStyle.style([tag]) ?? '');
+      expect(drawn).toContain('color');
+      expect(drawn).not.toContain('--markup');
+    });
 });
 
 describe('030 — heading level ramp', () => {

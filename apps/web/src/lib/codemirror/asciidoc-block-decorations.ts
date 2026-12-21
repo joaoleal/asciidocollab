@@ -1,12 +1,13 @@
 import { ViewPlugin, Decoration, EditorView, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { RangeSetBuilder, type Extension } from '@codemirror/state';
+import { Prec, RangeSetBuilder, type Extension } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
-import type { Tree } from '@lezer/common';
+import { NodeProp, type SyntaxNodeRef, type Tree } from '@lezer/common';
+import { spanTextRange } from './asciidoc-inline-nesting';
 
 /**
  * Block-marker decorations layered on top of the grammar's token colours (feature 030).
  *
- * Two structural cues the grammar cannot express by token tag alone, because they recede or emphasise
+ * Three cues the grammar cannot express by token tag alone, because they recede or emphasise
  * only PART of a node whose body must stay readable:
  *
  *  - The leading `.` of a block title recedes to muted markup (the title text stays a foreground
@@ -14,6 +15,7 @@ import type { Tree } from '@lezer/common';
  *  - In a table, every cell mark (the separator with its specifier, `|`, `a|`, `2+|`) recedes to muted
  *    markup, and a cell's text takes its style: bold in the header row and in strong (`s`) and header
  *    (`h`) columns, italic in emphasis (`e`) columns, a code chip in monospace (`m`) columns.
+ *  - The marks around a formatting span (`*`, `_`, `[.role]#`) recede, since the page does not show them.
  *
  * The parsed syntax tree is the authority: the tokenizer already resolved each cell's style from its
  * specifier, its column in `cols` and the header row, as Asciidoctor does, and named it in the cell's
@@ -22,6 +24,8 @@ import type { Tree } from '@lezer/common';
 
 /** Muted-markup class for the leading `.` of a block title. */
 export const BLOCK_TITLE_MARKER_CLASS = 'cm-ad-block-title-marker';
+/** Muted-markup class for the marks around a formatting span. */
+export const SPAN_MARK_CLASS = 'cm-ad-span-mark';
 /** Muted-markup class for a table `|` cell separator. */
 export const TABLE_SEP_CLASS = 'cm-ad-table-sep';
 /** Bold class for a header-row cell's content. */
@@ -63,6 +67,26 @@ function cellTextRange(text: string, from: number, to: number): { from: number; 
   while (start < end && /\s/.test(text[start])) start++;
   while (end > start && /\s/.test(text[end - 1])) end--;
   return start < end ? { from: start, to: end } : null;
+}
+
+/** The marks around the formatting span at `node`, with a role in front of the opening one; none for any other node. */
+function spanMarkRanges(node: SyntaxNodeRef, text: string, offset: number): BlockMarkerRange[] {
+  const from = node.from + offset;
+  const to = node.to + offset;
+  const inner = spanTextRange(node.name, text.slice(from, to));
+  if (inner === null) return [];
+  return [{ from, to: from + inner.from, cls: SPAN_MARK_CLASS }, { from: from + inner.to, to, cls: SPAN_MARK_CLASS }];
+}
+
+/** Collect the span marks of `tree`, which starts at `offset`, and of the trees nested in its spans. */
+function collectSpanMarks(tree: Tree, text: string, offset: number, ranges: BlockMarkerRange[]): void {
+  tree.iterate({
+    enter: (node) => {
+      ranges.push(...spanMarkRanges(node, text, offset));
+      const nested = node.tree?.prop(NodeProp.mounted);
+      if (nested?.overlay) collectSpanMarks(nested.tree, text, offset + node.from + nested.overlay[0].from, ranges);
+    },
+  });
 }
 
 /**
@@ -120,37 +144,60 @@ export function computeBlockMarkerRanges(tree: Tree, text: string): BlockMarkerR
   return ranges;
 }
 
-function buildDecorations(view: EditorView): DecorationSet {
+/**
+ * Compute the ranges of the marks around every formatting span of `tree`, nested ones included.
+ *
+ * @param tree - The parsed AsciiDoc syntax tree.
+ * @param text - The full document text the tree was parsed from.
+ * @returns The mark ranges in document order.
+ */
+export function computeSpanMarkRanges(tree: Tree, text: string): BlockMarkerRange[] {
+  const ranges: BlockMarkerRange[] = [];
+  collectSpanMarks(tree, text, 0, ranges);
+  return ranges.toSorted((a, b) => a.from - b.from || a.to - b.to);
+}
+
+/** Finds the ranges to mark in a parsed document. */
+type ComputeRanges = (tree: Tree, text: string) => BlockMarkerRange[];
+
+function buildDecorations(view: EditorView, compute: ComputeRanges): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const text = view.state.doc.toString();
-  for (const range of computeBlockMarkerRanges(syntaxTree(view.state), text)) {
+  for (const range of compute(syntaxTree(view.state), text)) {
     builder.add(range.from, range.to, Decoration.mark({ class: range.cls }));
   }
   return builder.finish();
 }
 
-/**
- * CM6 extension that recedes block-title `.` markers and table `|` separators and bolds table header
- * cells, layered over the grammar's token highlighting.
- *
- * @returns The block-decorations view plugin.
- */
-export function asciidocBlockDecorations(): Extension {
+/** A view plugin that keeps the marks `compute` finds in step with the parse. */
+function markPlugin(compute: ComputeRanges): Extension {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
       constructor(view: EditorView) {
-        this.decorations = buildDecorations(view);
+        this.decorations = buildDecorations(view, compute);
       }
 
       update(update: ViewUpdate) {
         // The decorations derive from the parse tree, which is rebuilt on edits; recompute when the
-        // document changes or the viewport scrolls (a newly-revealed table/title must pick them up).
-        if (update.docChanged || update.viewportChanged) {
-          this.decorations = buildDecorations(update.view);
+        // document changes, the viewport scrolls (a newly-revealed table/title must pick them up) or the
+        // background parse gets further.
+        if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+          this.decorations = buildDecorations(update.view, compute);
         }
       }
     },
     { decorations: (plugin) => plugin.decorations },
   );
+}
+
+/**
+ * CM6 extension that recedes block-title `.` markers, table `|` separators and span marks, and bolds table header
+ * cells, layered over the grammar's token highlighting.
+ *
+ * @returns The block-decorations and span-mark view plugins.
+ */
+export function asciidocBlockDecorations(): Extension {
+  // The highest precedence puts a span mark inside the highlighter's element, so a code chip stays one box.
+  return [markPlugin(computeBlockMarkerRanges), Prec.highest(markPlugin(computeSpanMarkRanges))];
 }

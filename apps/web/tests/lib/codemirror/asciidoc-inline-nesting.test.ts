@@ -1,5 +1,6 @@
 import { highlightTree } from '@lezer/highlight';
 import { asciidocLanguage } from '@/lib/codemirror/asciidoc-language';
+import { computeSpanMarkRanges } from '@/lib/codemirror/asciidoc-block-decorations';
 import { spanTextRange } from '@/lib/codemirror/asciidoc-inline-nesting';
 import { asciidocHighlightStyle } from '@/lib/codemirror/asciidoc-theme';
 import { extractProseSegments } from '@/lib/codemirror/prose-segments';
@@ -199,4 +200,25 @@ test('every number of a callout list has the colour of the callouts in the code'
   const source = '----\nrun <1>\n----\n<1> Runs\n<2> Ends\n';
   expect(drawnAt(source, '<1> Runs', 'color')).toContain('--syntax-callout');
   expect(drawnAt(source, '<2>', 'color')).toContain('--syntax-callout');
+});
+
+/** The pieces of `source` drawn as span marks. */
+function marks(source: string): string[] {
+  return computeSpanMarkRanges(asciidocLanguage.parser.parse(source), source).map(({ from, to }) => source.slice(from, to));
+}
+
+describe('the marks around a span, which are not printed', () => {
+  test.each([
+    ['A *b* c.\n', ['*', '*']],
+    ['A **b**c.\n', ['**', '**']],
+    ['A `b` _c_ #d# ~e~ ^f^.\n', ['`', '`', '_', '_', '#', '#', '~', '~', '^', '^']],
+    ['A [.big]#b# c.\n', ['[.big]#', '#']],
+    ['A *b _c `d` e_* f.\n', ['*', '_', '`', '`', '_', '*']],
+    ['== A *b _c_* d\n', ['*', '_', '_', '*']],
+    ['A link:a.html[the *b* page] c.\n', ['*', '*']],
+    ['----\n*b*\n----\n', []],
+    ['A 2*3*4 b.\n', []],
+  ])('%j recedes %j', (source, expected) => {
+    expect(marks(source)).toEqual(expected);
+  });
 });

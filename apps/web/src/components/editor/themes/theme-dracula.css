@@ -39,6 +39,7 @@
   --syntax-comment: 225 27% 51%;        /* #6272a4 */
   --syntax-punct: 229 35% 75%;          /* #a9b1d6 */
   --markup: 225 27% 51%;                /* #6272a4 */
+  --syntax-marker: 191 97% 77%;         /* #8be9fd */
   --syntax-code-fg: 135 94% 65%;        /* #50fa7b */
   --syntax-code-bg: 230 15% 24%;        /* #343746 */
   --attrref: 31 100% 71%;               /* #ffb86c */
