@@ -249,6 +249,17 @@ export function openTable(context: BlockContext): { table: TableFrame; innermost
   return null;
 }
 
+/**
+ * The cell separators of the tables around the innermost one open at a context, innermost first.
+ *
+ * @param context - The parse context.
+ * @returns The separators; empty outside a nested table.
+ */
+export function outerCellSeparators(context: BlockContext): readonly string[] {
+  const separators = context.frames.flatMap((frame) => (typeof frame === 'string' ? [] : [frame.separator]));
+  return separators.slice(0, -1).toReversed();
+}
+
 /** A cell specifier: how many copies of the cell, the columns and rows it spans, and its style. */
 export interface CellSpec {
   /** How many copies of the cell the specifier makes (`3*`). */
@@ -499,9 +510,9 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
   const metadata = new Set([blockTitleToken, blockAttrToken, blockAnchorToken, stemAttrToken, blockColsToken, diagramDeclToken,
     admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken]);
   // Lines Asciidoctor drops or resolves before it reads blocks: a comment, a conditional directive.
-  const preprocessed = new Set([commentLineToken, conditionalToken]);
+  const preprocessed = new Set([commentLineToken, itemCommentToken, conditionalToken]);
   // Zero-width marks a list item's or a paragraph's next line opens with: the line goes on the open block.
-  const lineKeepers = new Set([continuationLineToken, paragraphLineToken, itemCommentToken]);
+  const lineKeepers = new Set([continuationLineToken, paragraphLineToken]);
   const listMarkers = new Set([T.unorderedMarker, T.orderedMarker, T.checkDoneMarker, T.checkTodoMarker,
     T.calloutListMarker, T.descListToken]);
   const listItems = new Set(['UnorderedListItem', 'OrderedListItem', 'CalloutListItem', 'CheckDoneItem', 'CheckTodoItem',
@@ -518,8 +529,8 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     // A token inside a line belongs to the line's block.
     const atLineStart = input.pos === 0 || input.peek(-1) === 10;
     if (!atLineStart || preprocessed.has(term)) return list;
-    // After blank lines only a `+` goes on with the item.
-    if (input.peek(0) === 10 || term === blankLineToken) return list === LIST_AFTER_ATTACHED ? LIST_AFTER_ITEM : list;
+    // After blank lines, which end any attached block, only a `+` goes on with the item.
+    if (input.peek(0) === 10 || term === blankLineToken) return list === LIST_ATTACHING ? list : LIST_AFTER_ITEM;
     switch (list) {
       case LIST_ATTACHING: {
         return metadata.has(term) ? list : LIST_IN_ATTACHED;

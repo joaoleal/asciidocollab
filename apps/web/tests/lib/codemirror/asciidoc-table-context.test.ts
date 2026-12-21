@@ -777,6 +777,11 @@ describe('tableContextField', () => {
     expect(fieldContextAt(documentContent, listingInside)).toBeNull();
   });
 
+  test('update() offers no table tools in a `!===` table, whose rows they cannot count', () => {
+    const documentContent = '!===\n|a |b\n!===\n';
+    expect(fieldContextAt(documentContent, documentContent.indexOf('a'))).toBeNull();
+  });
+
   test('update() preserves the previous value when neither doc nor selection changes', () => {
     const state = EditorState.create({
       doc: DOC_TWO_BODY,

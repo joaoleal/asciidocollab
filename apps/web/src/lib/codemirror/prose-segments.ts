@@ -224,6 +224,23 @@ interface Classification {
   substitutions: Map<number, { end: number; text: string }>;
 }
 
+/**
+ * Whether a paragraph goes on with the one above it past conditional directives alone: Asciidoctor
+ * removes an `ifdef::` or `endif::` line before it reads blocks, so the paragraph never ended.
+ *
+ * @param paragraph - The paragraph node.
+ * @returns `true` when only glued directives stand between it and the paragraph above.
+ */
+function resumesAfterDirective(paragraph: SyntaxNode): boolean {
+  let below = paragraph;
+  let above = paragraph.prevSibling;
+  while (above?.name === 'Conditional' && above.to === below.from) {
+    below = above;
+    above = above.prevSibling;
+  }
+  return below !== paragraph && above !== null && PARAGRAPH_NODES.has(above.name) && above.to === below.from;
+}
+
 /** Classify every document character as KEEP (prose), DROP (removed markup), or BOUNDARY (skipped). */
 function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: ReadonlySet<string>): Classification {
   const cls = new Uint8Array(text.length); // 0 = KEEP by default
@@ -304,8 +321,11 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       startSegment(node.to, false);
       return false;
     }
-    // A paragraph that resumes a sentence around a display formula continues its segment.
-    if (PARAGRAPH_NODES.has(node.name) && !resumedParagraphs.has(node.from)) startSegment(node.from, false);
+    // A paragraph that resumes a sentence around a display formula or a conditional directive continues
+    // its segment.
+    if (PARAGRAPH_NODES.has(node.name) && !resumedParagraphs.has(node.from) && !resumesAfterDirective(node.node)) {
+      startSegment(node.from, false);
+    }
     if (OWN_SEGMENT_NODES.has(node.name)) {
       startSegment(node.from, true);
       startSegment(node.to, false);

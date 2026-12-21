@@ -179,6 +179,8 @@ export const tableContextField = StateField.define<TableContext | null>({
       if (node.name !== 'TableBlock') return;
 
       const tableText = tr.state.doc.sliceString(node.from, node.to);
+      // The tools count rows and columns by `|`, so a `!===` table is not theirs.
+      if (!tableText.startsWith('|')) return false;
       const cursorOffset = cursorPos - node.from;
       // Whether the first row is the header row is the parse's call (attribute lines above a title or
       // blank line, `%noheader`, Asciidoctor's implicit rule), read off the first cell's node — the

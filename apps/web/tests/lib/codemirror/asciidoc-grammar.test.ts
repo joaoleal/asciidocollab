@@ -1232,6 +1232,48 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(collectNodes(tree, 'Bold')).toEqual([]);
   });
 
+  test.each([
+    'link:a.html[Guide] Title\n------------------------\n\nText\n',
+    '*bold* Title\n------------\n\nText\n',
+    '((idx)) Title\n-------------\n\nText\n',
+    '+x+ Title\n---------\n\nText\n',
+    'https://x.org Title\n-------------------\n\nText\n',
+  ])('a two-line title opening with inline markup in %j stays a heading', (source) => {
+    const tree = parseDocument(source);
+    expect(hasNode(tree, 'SetextUnderline')).toBe(true);
+    expect(hasNode(tree, 'ListingBlock')).toBe(false);
+  });
+
+  test.each([
+    ['[source]\nlink:a.html[x] more\nline2\n', 'VerbatimParagraph'],
+    ['[literal]\n*x* more\nline2\n', 'VerbatimParagraph'],
+    ['[comment]\nstem:[x] helo\n', 'CommentParagraph'],
+  ])('a styled paragraph opening with inline markup in %j is a %s', (source, node) => {
+    const tree = parseDocument(source);
+    expect(hasNode(tree, node)).toBe(true);
+    expect(hasNode(tree, 'Paragraph')).toBe(false);
+  });
+
+  test('a `!===` line in a literal cell is its text', () => {
+    const tree = parseDocument('|===\nl|code\n!===\nmore\n|===\n\nAfter\n');
+    expect(hasNode(tree, '⚠')).toBe(false);
+    expect(collectNodes(tree, 'TableBlock')).toHaveLength(1);
+    expect(collectNodes(tree, 'Paragraph')).toEqual([{ from: 28, to: 34 }]);
+  });
+
+  test('an index term never runs past its cell', () => {
+    const tree = parseDocument('|===\n|a ((x\n|b)) c\n|===\n');
+    expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
+    expect(hasNode(tree, 'IndexTerm')).toBe(false);
+  });
+
+  test('a cell of the outer table ends a nested table left open', () => {
+    const tree = parseDocument('|===\na|\n!===\n!a\n|b\n|===\n\nAfter\n');
+    expect(collectNodes(tree, 'TableBlock')).toHaveLength(2);
+    expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
+    expect(collectNodes(tree, 'Paragraph')).toEqual([{ from: 25, to: 31 }]);
+  });
+
   test('a span opened in a block inside a cell ends at the cell separator', () => {
     const tree = parseDocument('|===\na|\n====\ntext *open\n|next* cell\n|===\n');
     expect(collectNodes(tree, 'Bold')).toEqual([]);
@@ -1277,6 +1319,7 @@ describe('AsciiDoc Lezer Grammar', () => {
     ['* a\n+\n[NOTE]\n====\nx\n====\n+\nz\n', 25],
     ['* a\n+\n[mermaid]\n----\nx\n----\n+\nz\n', 28],
     ['* item\n+\n----\nx\n----\n// c\n+\nsecond\n', 26],
+    ['* item\n+\n// c\n----\nx\n----\n+\nText\n', 26],
     ['* item\nifndef::x[]\n+\nsecond\nendif::[]\n', 19],
     ['* item\n+\nifndef::x[]\n----\nx\n----\nendif::[]\n+\nsecond\n', 43],
   ])('a `+` after a block attached to a list item in %j attaches the next one too', (source, from) => {
@@ -1316,6 +1359,7 @@ describe('AsciiDoc Lezer Grammar', () => {
     '----\nkey:: value\n----\nText\n+\nMore\n',
     '* item\n+\n----\nx\n----\n....\ny\n....\n+\nText\n',
     '* item\n\nPara\n+\nmore\n',
+    "* a\n+\n----\nx\n----\n'''\n\nPara\n\n+\nText\n",
   ])('a `+` line in %j that no list item owns is paragraph text', (source) => {
     expect(collectNodes(parseDocument(source), 'AttachedContinuation')).toEqual([]);
   });

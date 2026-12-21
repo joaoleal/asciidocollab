@@ -40,7 +40,7 @@ import {
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
-  openVerbatimFence, pendingStyle, pendingTableFormat, listState, LIST_NONE, LIST_ATTACHING,
+  openVerbatimFence, pendingStyle, pendingTableFormat, listState, outerCellSeparators, LIST_NONE, LIST_ATTACHING,
 } from './asciidoc-block-context-logic';
 
 /**
@@ -659,20 +659,11 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
   }
 
   /**
-   * Recognise a block construct that starts the line at the cursor (a heading, a delimiter, a list
-   * marker, an attribute entry…) and accept its token.
-   *
-   * Separate from the main read so the caller learns whether ANY construct was taken: a line that
-   * starts none is, inside a list item or description entry, that block's continuation. Several
-   * branches bail out on a near-miss (`_word_` is not a `____` fence, `.5 s` is not a title), and
-   * when they simply returned, the continuation check below them never ran, so the parser closed the
-   * list item and opened a paragraph that swallowed the rest of the list.
-   *
-   * @param input - The token position, at the start of a line.
-   * @param stack - The parser stack every accepted token is gated on.
-   * @returns Whether a block token was accepted.
+   * Read a line that the block above or the line below decides, whatever inline markup opens it: a
+   * paragraph a verbatim or comment style makes raw, or a two-line section title. Asciidoctor settles
+   * both before it reads any inline markup, so this runs before the inline branches too.
    */
-  function readBlockStart(input: InputStream, stack: Stack): boolean {
+  function acceptStyledBodyOrTitle(input: InputStream, stack: Stack): boolean {
     // A verbatim style above (`[source,bash]`, `[literal]`, `[comment]`) makes the paragraph or the
     // `--` open block below verbatim. Checked before any marker, which such a body does not have.
     const style = pendingStyle(stack.context) ?? '';
@@ -690,6 +681,25 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       const level = setextTitleLevel(input);
       if (level !== null && acceptBlockToken(input, stack, setextTitleTokens[level])) return true;
     }
+    return false;
+  }
+
+  /**
+   * Recognise a block construct that starts the line at the cursor (a heading, a delimiter, a list
+   * marker, an attribute entry…) and accept its token.
+   *
+   * Separate from the main read so the caller learns whether ANY construct was taken: a line that
+   * starts none is, inside a list item or description entry, that block's continuation. Several
+   * branches bail out on a near-miss (`_word_` is not a `____` fence, `.5 s` is not a title), and
+   * when they simply returned, the continuation check below them never ran, so the parser closed the
+   * list item and opened a paragraph that swallowed the rest of the list.
+   *
+   * @param input - The token position, at the start of a line.
+   * @param stack - The parser stack every accepted token is gated on.
+   * @returns Whether a block token was accepted.
+   */
+  function readBlockStart(input: InputStream, stack: Stack): boolean {
+    if (acceptStyledBodyOrTitle(input, stack)) return true;
 
     // A Markdown thematic break (`---`, `* * *`), before the list marker it resembles.
     if (isMarkdownBreakLine(input) && stack.canShift(thematicBreakToken)) {
@@ -1073,7 +1083,21 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // is open there: an unclosed block inside the cell closes first, and a paragraph line ends.
     const tableAt = openTable(stack.context);
     const cellStop = cellStopAt(stack);
-    if (tableAt !== null && !(isLineStart(input) && isTableFenceLine(input))) {
+    // A `!===` line is a fence only where a table may open, or in the nested table it closes; in any
+    // other cell it is the cell's text.
+    const atFence = isLineStart(input) && isTableFenceLine(input) &&
+      (input.next === PIPE || stack.canShift(tableDelim) || openFences(stack.context).at(-1)?.startsWith('!') === true);
+    // A cell of a table outside the innermost one: Asciidoctor split that table's text first, so what
+    // is open inside its cell closes here, a nested table included.
+    if (tableAt !== null && !atFence && outerCellSeparators(stack.context).some((separator) =>
+      cellMarkLength(input, separator.codePointAt(0) ?? PIPE) > 0)) {
+      const inner = closeInnermost(stack);
+      if (inner !== null) {
+        input.acceptToken(inner);
+        return;
+      }
+    }
+    if (tableAt !== null && !atFence) {
       const { table, innermost } = tableAt;
       const separator = table.separator.codePointAt(0) ?? PIPE;
       const markLength = cellMarkLength(input, separator);
@@ -1124,6 +1148,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       input.acceptToken(hardBreakToken);
       return;
     }
+
+    // A line that is raw text or a title is read as that before the inline markup it opens with.
+    if (isLineStart(input) && input.next !== NEWLINE && input.next !== -1 && !startsOwnLineAt(input, stack) &&
+        acceptStyledBodyOrTitle(input, stack)) return;
 
     // A bare URL. In a description-list term it ends at the term's separator, as Asciidoctor finds the
     // term on the raw line before it links anything.
@@ -1189,7 +1217,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
     // An index term, `((term))` or `(((hidden)))`.
     if (input.next === 40 && input.peek(1) === 40 && !startsOwnLineAt(input, stack) && stack.canShift(indexTermToken)) {
-      const term = indexTermAt(input, scanMemo(input));
+      const term = indexTermAt(input, cellStop, scanMemo(input));
       if (term !== null) {
         input.advance(term.length);
         input.acceptToken(term.concealed ? concealedIndexTermToken : indexTermToken);
