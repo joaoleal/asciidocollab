@@ -1,6 +1,6 @@
 # The project website. Build with `pnpm --filter @asciidocollab/site build`; the output lands in
 # site/build/site. Videos are not in this repository: the Pages workflow downloads them from the
-# `site-media` GitHub release into build/site/_media (see scripts/fetch-media.sh).
+# `site-media` GitHub release into build/site/_images/video (see scripts/fetch-media.sh).
 site:
   title: AsciiDoCollab
   # Overridden with --url by the Pages workflow, which knows the real address.
@@ -22,9 +22,11 @@ ui:
   output_dir: _
 
 asciidoc:
+  extensions:
+    - ./extensions/video-formats.js
   attributes:
-    # Where the videos are published, relative to every page (all pages sit at the site root).
-    media: _media
+    # Where the videos are published, inside the folder Antora gives images and videos (_images).
+    media: video
     # The source repository, for links.
     repo-url: https://github.com/joaoleal/asciidocollab
     hide-uri-scheme: ''

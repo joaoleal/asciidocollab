@@ -88,7 +88,7 @@ model {
   }
 
   ciWorkflow = workflow 'ci.yml' {
-    description 'The only workflow. Runs on every pull request to main and on every push to it.'
+    description 'Runs on every pull request to main and on every push to it. The website has a workflow of its own.'
 
     quality = job 'Quality' {
       style { icon bootstrap:check2-square }
@@ -158,6 +158,34 @@ model {
     pdfWasm -[needs]-> renderEquivalence
   }
 
+  siteChange = trigger 'Website change on main' {
+    style { icon bootstrap:pencil-square }
+    summary 'A push that touches the site folder.'
+    description 'It can also be started by hand, which is how a replaced video gets published.'
+  }
+  siteMedia = trigger 'site-media release' {
+    style { icon bootstrap:film }
+    summary 'The website\'s videos.'
+    description 'A GitHub release that holds the videos and their posters, so that recording one again does not grow the repository.'
+  }
+  siteWorkflow = workflow 'site.yml' {
+    description 'Publishes the website. It is not a check, so it never blocks a merge.'
+
+    siteBuild = helperJob 'Build the site' {
+      style { icon bootstrap:hammer }
+      summary 'Antora, then the videos.'
+    }
+    siteDeploy = helperJob 'Publish to GitHub Pages' {
+      style { icon bootstrap:github }
+      summary 'The built site goes live.'
+    }
+
+    siteBuild -[needs]-> siteDeploy
+  }
+
+  siteChange -[starts]-> siteWorkflow.siteBuild 'starts'
+  siteMedia -[starts]-> siteWorkflow.siteBuild 'feeds'
+
   pullRequest -[starts]-> ciWorkflow 'starts'
   mainPush -[starts]-> ciWorkflow 'starts'
   localGate -[starts]-> ciWorkflow 'runs the scripts of'
@@ -181,6 +209,23 @@ views {
     include pullRequest, mainPush, localGate, ciWorkflow, ciWorkflow.*
 
     style ciWorkflow.* {
+      size small
+      textSize medium
+    }
+
+    autoLayout LeftRight 120 40
+  }
+
+  view website {
+    title 'How the website is published'
+    description '''
+      A workflow of two jobs, neither of which can block a merge. The checks on
+      a pull request are in "What CI checks, and what can block a merge".
+    '''
+
+    include siteChange, siteMedia, siteWorkflow, siteWorkflow.*
+
+    style siteWorkflow.* {
       size small
       textSize medium
     }

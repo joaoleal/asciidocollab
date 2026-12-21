@@ -4,13 +4,13 @@
 //   pnpm --filter @asciidocollab/site-video render            every clip that has a timeline
 //   pnpm --filter @asciidocollab/site-video render writing    one clip
 //
-// Each clip comes out as ../build/out/<clip>.mp4 plus a poster, <clip>.jpg, taken from the middle of
+// Each clip comes out as ../build/out/<clip>.mp4 and <clip>.webm plus a poster, <clip>.jpg, taken from the middle of
 // its second step. HyperFrames telemetry and update checks are off for every command run from here.
 // HyperFrames refuses a cache directory that another account could write to, so it gets its own
 // (HYPERFRAMES_CACHE_DIR, default ~/.hyperframes-cache), created private.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +28,16 @@ const env = { ...process.env, TMPDIR: TMP, HYPERFRAMES_CACHE_DIR: CACHE, HYPERFR
 execFileSync('node', [path.join(HERE, 'build.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', env });
 mkdirSync(OUT, { recursive: true });
 
+/** Encodes a render for the web: about half the size, with no visible difference, and playable while it loads. */
+function shrink(from, to) {
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', from, '-c:v', 'libx264', '-crf', '21', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-c:a', 'copy', to], { stdio: 'inherit' });
+}
+
+/** The same clip for browsers that cannot play H.264. */
+function toWebm(from, to) {
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', from, '-c:v', 'libvpx-vp9', '-crf', '32', '-b:v', '0', '-row-mt', '1', '-cpu-used', '3', '-tile-columns', '2', '-g', '240', '-pix_fmt', 'yuv420p', '-c:a', 'libopus', '-b:a', '112k', to], { stdio: 'inherit' });
+}
+
 const wanted = process.argv.slice(2);
 const clips = (wanted.length > 0 ? wanted : ['hero', 'writing', 'collaboration', 'review', 'pdf', 'git']).filter((clip) =>
   existsSync(path.join(BUILD, 'hf', clip, 'index.html')),
@@ -35,11 +45,15 @@ const clips = (wanted.length > 0 ? wanted : ['hero', 'writing', 'collaboration',
 for (const clip of clips) {
   const project = path.join(BUILD, 'hf', clip);
   const video = path.join(OUT, `${clip}.mp4`);
-  execFileSync('pnpm', ['exec', 'hyperframes', 'render', project, '--output', video, '--fps', '30', '--quality', 'delivery', '--video-frame-format', 'png', '--strict'], {
+  const master = path.join(TMP, `${clip}.mp4`);
+  execFileSync('pnpm', ['exec', 'hyperframes', 'render', project, '--output', master, '--fps', '30', '--quality', 'delivery', '--video-frame-format', 'png', '--strict'], {
     cwd: HERE,
     stdio: 'inherit',
     env,
   });
+  shrink(master, video);
+  toWebm(video, path.join(OUT, `${clip}.webm`));
+  rmSync(master);
   const timeline = JSON.parse(readFileSync(path.join(BUILD, 'public', clip, 'timeline.json'), 'utf8'));
   const posterStep = timeline.steps[1] ?? timeline.steps[0];
   const at = posterStep ? (posterStep.startMs + posterStep.endMs) / 2000 : 1;

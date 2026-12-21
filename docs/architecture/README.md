@@ -24,7 +24,7 @@ The renderer runs through `npx` at a version pinned in the `Makefile`, so nothin
 | `model.c4` | People, apps, stores, outside services, and what they say to each other |
 | `packages.c4` | The libraries, the domain's use cases and ports, the adapters, and every workspace dependency |
 | `deployment.c4` | The production compose stack |
-| `ci.c4` | The CI workflow, with its view |
+| `ci.c4` | The CI and website workflows, with a view each |
 | `views.c4` | The other views |
 | `likec4.config.json` | The project's title, right-angled edges everywhere, and solid as the default line |
 | `.likec4/` | Saved layouts: pinned positions and connectors, one file per view |
@@ -68,7 +68,7 @@ In the order LikeC4 lists them, from overview to detail. The numbers are part of
 
 **6 Deployment**: **`production`**, the same processes as containers on one Docker host.
 
-**7 CI**: **`ci`**, which job waits for which, and which can block a merge.
+**7 CI**: **`ci`**, which job waits for which, and which can block a merge, and **`website`**, how the website is built and published.
 
 Each layer has one colour, the same in every view: apps blue, adapters green, contracts indigo, the domain red, the core brown, test tooling purple. Ports and use cases take the domain's colour, and an adapter takes the colour of the workspace it is in and has its own shape. Supporting modules are dark grey, stores teal, and things outside the repository light grey. The question mark in the corner of a view opens its key.
 
@@ -109,7 +109,7 @@ Nothing checks these rules for you. After an edit:
 
 ## Saved layouts
 
-Automatic layout cannot always avoid a crossing, so most views have their positions and connectors saved in `.likec4/<view>.likec4.snap`. Titles, descriptions and colours still come from the sources. `index`, `gitWorkerPorts`, `mcp`, the agent views and the sequences are laid out automatically.
+Automatic layout cannot always avoid a crossing, so most views have their positions and connectors saved in `.likec4/<view>.likec4.snap`. Titles, descriptions and colours still come from the sources. `index`, `gitWorkerPorts`, `mcp`, `website`, the agent views and the sequences are laid out automatically.
 
 When an element or a relationship in a saved view changes:
 
@@ -136,7 +136,7 @@ The colour of a line says which workspace it leaves; the view's description list
 
 ## Logos
 
-The icons in `ci` come with LikeC4, from its `@likec4/icons` package (MIT), and are drawn into the page. The Docker and Ruby logos are from its `tech` set, the rest, with the GitHub and Git marks, are [Bootstrap Icons](https://icons.getbootstrap.com/) (MIT). The logos remain trademarks of their owners, used here only to name the tools.
+The icons in `ci` and `website` come with LikeC4, from its `@likec4/icons` package (MIT), and are drawn into the page. The Docker and Ruby logos are from its `tech` set, the rest, with the GitHub and Git marks, are [Bootstrap Icons](https://icons.getbootstrap.com/) (MIT). The logos remain trademarks of their owners, used here only to name the tools.
 
 ## Keeping it true
 
