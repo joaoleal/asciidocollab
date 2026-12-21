@@ -8,6 +8,7 @@ import {
   auditRead,
   authorizeRead,
   notFound,
+  settleRead,
   type AgentReadDependencies,
   type AgentReadRequest,
   type AllowedRead,
@@ -135,7 +136,7 @@ export class GetGrantedProjectUseCase {
     if (!allowed.success) return allowed;
     const view = await viewOf(this.dependencies, projectId, allowed.value);
     if (view === null) return notFound();
-    await auditRead(this.dependencies, request, allowed.value.grant, projectId, 'project');
+    await settleRead(this.dependencies, request, allowed.value.grant, { projectId, file: null, operation: 'project' });
     return { success: true, value: view };
   }
 }

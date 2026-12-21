@@ -300,8 +300,11 @@ export interface AgentPresenceRequest {
   readonly projectId: ProjectId;
   /** The edit session, absent for a plain read. */
   readonly sessionId: string | null;
-  /** A plain read by a grant: recorded as file activity, nothing published. */
-  readonly touch: { readonly grantId: AgentGrantId; readonly fileNodeId: FileNodeId } | null;
+  /**
+   * A plain request by a grant, recorded as its activity with nothing published; `fileNodeId` is null
+   * when the request names no file.
+   */
+  readonly touch: { readonly grantId: AgentGrantId; readonly fileNodeId: FileNodeId | null } | null;
   /** Publish or refresh the session's presence entry and take its claims. */
   readonly upsert: {
     readonly grantId: AgentGrantId;
@@ -375,7 +378,7 @@ export interface CollaborativeDocumentService {
   applySuggestions(request: ApplySuggestionsRequest): Promise<Result<ApplySuggestionsResult, CollaborativeWriteError>>;
 
   /**
-   * Records an agent's file activity, or publishes, refreshes or removes its edit session's presence and claims.
+   * Records an agent's activity, or publishes, refreshes or removes its edit session's presence and claims.
    *
    * @param request - The touch, upsert or removal, with its deadline.
    * @returns The claims refused, or a write error.

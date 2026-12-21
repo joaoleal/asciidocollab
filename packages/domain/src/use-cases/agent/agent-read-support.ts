@@ -26,8 +26,8 @@ import { recordAuditSuccess } from '../audit-recording';
 import type { AgentScope } from '@asciidocollab/primitives';
 import type { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
 
-/** How long collab gets to note that an agent used a file before the read goes on without it. */
-export const FILE_USE_REPORT_DEADLINE_MS = 2000;
+/** How long collab gets to note an agent's request before the request goes on without it. */
+export const ACTIVITY_REPORT_DEADLINE_MS = 2000;
 
 /**
  * Text that came from a project and reaches an agent. The marker travels with the text so every
@@ -177,37 +177,74 @@ export async function readLiveText(
   return { success: true, value: { text: withUnixLineEndings(read.value.content ?? ''), version: read.value.version } };
 }
 
+/** What reporting an agent's activity needs. */
+export type ActivityReportDependencies = Pick<AgentReadDependencies, 'collaboration' | 'events' | 'clock' | 'logger'>;
+
 /**
- * Tells collab the agent used a file, so the people in it see the agent there, and tells the project's
- * listeners its active agents changed. A failure is logged and never fails the read.
+ * Tells collab the agent made an authorized request in a project, so the people in it see the agent
+ * there, and tells the project's listeners its active agents changed. Never called for a refused or
+ * not-found request. A failure is logged and never fails the request.
  *
- * @param dependencies - The collaboration service, clock and logger.
+ * @param dependencies - The collaboration service, the publisher, the clock and the logger.
  * @param grant - The agent's grant.
- * @param file - The file used.
+ * @param projectId - Where the agent is working.
+ * @param file - The file the request used, or null when it names none.
  */
-export async function reportFileUse(
-  dependencies: Pick<AgentReadDependencies, 'collaboration' | 'events' | 'clock' | 'logger'>,
+export async function reportActivity(
+  dependencies: ActivityReportDependencies,
   grant: AgentGrant,
-  file: FileNode,
+  projectId: ProjectId,
+  file: FileNode | null,
 ): Promise<void> {
-  const deadline = new Date(dependencies.clock.now().getTime() + FILE_USE_REPORT_DEADLINE_MS);
+  const deadline = new Date(dependencies.clock.now().getTime() + ACTIVITY_REPORT_DEADLINE_MS);
   const reported = await dependencies.collaboration.updateAgentPresence({
-    projectId: file.projectId,
+    projectId,
     sessionId: null,
-    touch: { grantId: grant.id, fileNodeId: file.id },
+    touch: { grantId: grant.id, fileNodeId: file?.id ?? null },
     upsert: null,
     remove: false,
     deadline,
   });
   if (!reported.success) {
-    dependencies.logger?.warn('could not report an agent file use', { error: reported.error.name });
+    dependencies.logger?.warn("could not report an agent's activity", { error: reported.error.name });
     return;
   }
-  dependencies.events.publish(file.projectId, { type: 'agents-changed' });
+  dependencies.events.publish(projectId, { type: 'agents-changed' });
+}
+
+/** A successful agent read inside one project. */
+export interface ProjectRead {
+  /** Where the agent read. */
+  readonly projectId: ProjectId;
+  /** The file read, or null for a read of the project as a whole. */
+  readonly file: FileNode | null;
+  /** What was read, such as `file` or `search`. */
+  readonly operation: string;
+  /** Extra facts worth auditing, such as the path. */
+  readonly details?: Record<string, unknown>;
 }
 
 /**
- * Records a successful agent read.
+ * Settles a successful read inside a project: the agent counts as active there, and the read is audited.
+ * Every read use case ends here, so a new one cannot be audited without counting.
+ *
+ * @param dependencies - The read stores and services.
+ * @param request - The request origin.
+ * @param grant - The grant that read.
+ * @param read - What was read and where.
+ */
+export async function settleRead(
+  dependencies: ActivityReportDependencies & Pick<AgentReadDependencies, 'auditLog'>,
+  request: AgentReadRequest,
+  grant: AgentGrant,
+  read: ProjectRead,
+): Promise<void> {
+  await reportActivity(dependencies, grant, read.projectId, read.file);
+  await auditRead(dependencies, request, grant, read.projectId, read.operation, read.details);
+}
+
+/**
+ * Records a successful agent read. A read inside a project goes through `settleRead` instead.
  *
  * @param dependencies - The audit log and logger.
  * @param request - The request origin.

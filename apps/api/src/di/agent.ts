@@ -477,6 +477,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
       streams,
       clock,
       limits: { perGrantCap: config.agent.streams.perGrantCap, maxAgeMs: config.agent.streams.maxAgeMs },
+      activity: reads,
     }),
     recheckStream: new RecheckStreamUseCase({ authorizer, streams }),
     authorizeStreamEvent: new AuthorizeStreamEventUseCase({ fileNodes: input.fileNodes, documents: input.documents }),

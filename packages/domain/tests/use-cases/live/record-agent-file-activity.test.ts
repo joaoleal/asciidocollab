@@ -40,4 +40,13 @@ describe('RecordAgentFileActivityUseCase', () => {
     expect(agent.fileNodeIds.map((id) => id.value)).toEqual([IMAGE.value]);
     expect(await world.activity.lastActivityAt(DOCUMENT)).toBeNull();
   });
+
+  it('records a request that names no file, which keeps no journal', async () => {
+    const { world, useCase } = await setUp();
+    await useCase.execute({ projectId: PROJECT, grantId: GRANT, fileNodeId: null });
+    const [agent] = await world.activity.activeAgents(PROJECT, world.clock.now());
+    expect(agent.grantId.value).toBe(GRANT.value);
+    expect(agent.fileNodeIds).toEqual([]);
+    expect(await world.activity.isInUse(DOCUMENT, world.clock.now())).toBe(false);
+  });
 });

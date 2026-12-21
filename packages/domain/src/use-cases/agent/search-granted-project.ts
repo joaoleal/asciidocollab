@@ -1,3 +1,4 @@
+import { ValidationError } from '../../errors/common/validation-error';
 import type { DomainError } from '../../errors/domain-error';
 import type { SearchQuery } from '../../types/search';
 import type { Result } from '../../types/result';
@@ -5,7 +6,15 @@ import { pathAllowedByPatterns } from '../../value-objects/agent/path-pattern';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { SearchLimits, SearchProjectContentUseCase } from '../content/search-project-content';
-import { auditRead, authorizeRead, untrusted, type AgentReadDependencies, type AgentReadRequest, type UntrustedText } from './agent-read-support';
+import {
+  authorizeRead,
+  reportActivity,
+  settleRead,
+  untrusted,
+  type AgentReadDependencies,
+  type AgentReadRequest,
+  type UntrustedText,
+} from './agent-read-support';
 
 /** Most matches one agent search returns, whatever the instance setting says. */
 export const AGENT_SEARCH_MAX_RESULTS = 200;
@@ -88,7 +97,11 @@ export class SearchGrantedProjectUseCase {
       limits,
       includePath: (path) => pathAllowedByPatterns(grant.pathPatterns, path),
     });
-    if (!found.success) return found;
+    if (!found.success) {
+      // A malformed pattern is still an authorized request: the agent is working here.
+      if (found.error instanceof ValidationError) await reportActivity(this.dependencies, grant, projectId, null);
+      return found;
+    }
     const files = found.value.groups.map((group) => ({
       fileNodeId: group.fileNodeId,
       path: group.path,
@@ -100,7 +113,7 @@ export class SearchGrantedProjectUseCase {
         match: untrusted(match.matchText),
       })),
     }));
-    await auditRead(this.dependencies, request, grant, projectId, 'search', { matches: found.value.returnedMatches });
+    await settleRead(this.dependencies, request, grant, { projectId, file: null, operation: 'search', details: { matches: found.value.returnedMatches } });
     return { success: true, value: { files, totalMatches: found.value.totalMatches, capped: found.value.capped } };
   }
 }

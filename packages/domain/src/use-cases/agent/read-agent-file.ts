@@ -8,12 +8,12 @@ import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import {
   agentPath,
-  auditRead,
   authorizeRead,
   notFound,
   projectFile,
   readLiveText,
-  reportFileUse,
+  reportActivity,
+  settleRead,
   untrusted,
   type AgentReadDependencies,
   type AgentReadRequest,
@@ -165,7 +165,11 @@ export class ReadAgentFileUseCase {
       const live = await readLiveText(this.dependencies, input.projectId, document);
       if (!live.success) return live;
       const selected = selectLines(live.value.text, input.lines);
-      if (!selected.success) return selected;
+      if (!selected.success) {
+        // A malformed range is still an authorized request, though nothing of the file was read.
+        await reportActivity(this.dependencies, grant, input.projectId, null);
+        return selected;
+      }
       if (Buffer.byteLength(selected.value.text, 'utf8') > readMaxBytes) {
         return { success: false, error: overLimit(readMaxBytes, 'text') };
       }
@@ -179,8 +183,12 @@ export class ReadAgentFileUseCase {
         lines: { from: selected.value.from, to: selected.value.to, total: selected.value.total },
       };
     }
-    await reportFileUse(this.dependencies, grant, file);
-    await auditRead(this.dependencies, request, grant, input.projectId, 'file', { fileNodeId: file.id.value, path });
+    await settleRead(this.dependencies, request, grant, {
+      projectId: input.projectId,
+      file,
+      operation: 'file',
+      details: { fileNodeId: file.id.value, path },
+    });
     return { success: true, value: result };
   }
 }

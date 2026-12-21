@@ -96,14 +96,20 @@ test('an agent’s first request shows to people already on the page, and it lea
       await expect(bookCard.getByText('1 active now')).toHaveCount(0);
     });
 
-    await test.step('the agent’s first request shows in the header, the file tree and the project card', async () => {
-      const read = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
-      expect(read.status).toBe(200);
+    await test.step('listing the files shows the agent in the header and on the project card, marking no file', async () => {
+      const listed = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files`, { accessToken });
+      expect(listed.status).toBe(200);
       await Promise.all([
         expect(agentButton).toBeVisible({ timeout: SHOWS_WITHIN_MS }),
-        expect(mark).toBeVisible({ timeout: SHOWS_WITHIN_MS }),
         expect(bookCard.getByText('1 active now')).toBeVisible({ timeout: SHOWS_WITHIN_MS }),
       ]);
+      await expect(mark).toHaveCount(0);
+    });
+
+    await test.step('reading a file marks it in the file tree', async () => {
+      const read = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
+      expect(read.status).toBe(200);
+      await expect(mark).toBeVisible({ timeout: SHOWS_WITHIN_MS });
       await expect(mark).toHaveAccessibleName(new RegExp(String.raw`${clientName} for .+ \(reading\)`));
       // Reading asks nobody for a decision, so the count people see stays at zero.
       await expect(waiting).toHaveAccessibleName('Waiting for review: 0');

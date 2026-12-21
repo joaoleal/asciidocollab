@@ -7,6 +7,7 @@ import type { Result } from '../../types/result';
 import { AgentRefusal } from '../../value-objects/agent/agent-refusal';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { AgentRefusalReason } from '@asciidocollab/primitives';
+import { reportActivity, type ActivityReportDependencies } from './agent-read-support';
 import { authorizeAgentStream } from './recheck-stream';
 import type { AgentStreamAccess } from './recheck-stream';
 
@@ -56,11 +57,12 @@ const CAP_DETAIL = 'This agent already holds as many open event streams as its g
  */
 export class OpenAgentStreamUseCase {
   /**
-   * @param dependencies - The authorizer, the registry, the clock and the limits.
+   * @param dependencies - The authorizer, the registry, the clock, the limits and the activity report.
    * @param dependencies.authorizer - Decides whether the grant may watch the project.
    * @param dependencies.streams - The registry the stream joins.
    * @param dependencies.clock - The opening time, from which the deadline counts.
    * @param dependencies.limits - The per-grant cap and the maximum age.
+   * @param dependencies.activity - Where the opening counts as the agent's request in the project.
    */
   constructor(
     private readonly dependencies: {
@@ -68,6 +70,7 @@ export class OpenAgentStreamUseCase {
       readonly streams: StreamRegistry;
       readonly clock: Clock;
       readonly limits: AgentStreamLimits;
+      readonly activity: ActivityReportDependencies;
     },
   ) {}
 
@@ -80,7 +83,7 @@ export class OpenAgentStreamUseCase {
    * @throws {Error} Only on a storage failure.
    */
   async execute(input: OpenAgentStreamInput): Promise<Result<OpenedAgentStream, AgentRefusedError>> {
-    const { authorizer, streams, clock, limits } = this.dependencies;
+    const { authorizer, streams, clock, limits, activity } = this.dependencies;
     const access = await authorizeAgentStream(authorizer, input.principal, input.projectId, input.context);
     if (!access.success) return access;
     const { grant } = access.value;
@@ -95,6 +98,10 @@ export class OpenAgentStreamUseCase {
     if (!streams.tryRegister(entry, limits.perGrantCap)) {
       return { success: false, error: new AgentRefusedError(AgentRefusal.create('limit', CAP_DETAIL)) };
     }
+    // Not awaited: a registered stream can be closed at any moment, so its response must start at once.
+    void reportActivity(activity, grant, input.projectId, null).catch((error: unknown) => {
+      activity.logger?.warn("could not report an agent's activity", { error });
+    });
     const oldest = clock.now().getTime() + limits.maxAgeMs;
     const deadline = new Date(Math.min(oldest, grant.expiresAt.getTime()));
     return { success: true, value: { entry, access: access.value, deadline } };

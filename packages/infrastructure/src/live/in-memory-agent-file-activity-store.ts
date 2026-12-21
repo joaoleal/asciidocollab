@@ -1,7 +1,7 @@
 import { AGENT_ACTIVITY_WINDOW_MS } from '@asciidocollab/domain';
 import type { ActiveAgent, AgentFileActivityStore, AgentFileTouch, AgentGrantId, FileNodeId, LiveDocumentKey, ProjectId } from '@asciidocollab/domain';
 
-/** One file's last request by one grant. */
+/** One grant's last request about one file, or about a project as a whole. */
 interface Entry {
   readonly touch: AgentFileTouch;
   readonly at: Date;
@@ -19,8 +19,8 @@ function documentKey(document: LiveDocumentKey): string {
 
 /**
  * Agent file activity in this collaboration process's memory, one entry per grant and file holding the
- * last request. Lost on restart, like the journals it keeps. Every method runs without awaiting, so
- * requests recorded at once are never lost.
+ * last request, and one per grant and project for requests that name no file. Lost on restart, like the
+ * journals it keeps. Every method runs without awaiting, so requests recorded at once are never lost.
  */
 export class InMemoryAgentFileActivityStore implements AgentFileActivityStore {
   private readonly entries = new Map<string, Entry>();
@@ -33,7 +33,7 @@ export class InMemoryAgentFileActivityStore implements AgentFileActivityStore {
    * @throws {Error} Never in practice.
    */
   async touch(touch: AgentFileTouch, now: Date): Promise<void> {
-    this.entries.set(`${touch.grantId.value}/${touch.fileNodeId.value}`, { touch, at: new Date(now) });
+    this.entries.set(`${touch.grantId.value}/${touch.projectId.value}/${touch.fileNodeId?.value ?? ''}`, { touch, at: new Date(now) });
   }
 
   /**
@@ -75,17 +75,17 @@ export class InMemoryAgentFileActivityStore implements AgentFileActivityStore {
    * @throws {Error} Never in practice.
    */
   async activeAgents(projectId: ProjectId, now: Date): Promise<readonly ActiveAgent[]> {
-    const byGrant = new Map<string, { grantId: AgentGrantId; files: { id: FileNodeId; at: Date }[] }>();
+    const byGrant = new Map<string, { grantId: AgentGrantId; uses: { file: FileNodeId | null; at: Date }[] }>();
     for (const { touch, at } of this.entries.values()) {
       if (!touch.projectId.equals(projectId) || now.getTime() - at.getTime() >= AGENT_ACTIVITY_WINDOW_MS) continue;
-      const group = byGrant.get(touch.grantId.value) ?? { grantId: touch.grantId, files: [] };
-      group.files.push({ id: touch.fileNodeId, at });
+      const group = byGrant.get(touch.grantId.value) ?? { grantId: touch.grantId, uses: [] };
+      group.uses.push({ file: touch.fileNodeId, at });
       byGrant.set(touch.grantId.value, group);
     }
     const agents: ActiveAgent[] = [];
-    for (const { grantId, files } of byGrant.values()) {
-      const ordered = files.toSorted((a, b) => b.at.getTime() - a.at.getTime());
-      agents.push({ grantId, fileNodeIds: ordered.map((file) => file.id), lastActivityAt: new Date(ordered[0]?.at ?? now) });
+    for (const { grantId, uses } of byGrant.values()) {
+      const ordered = uses.toSorted((a, b) => b.at.getTime() - a.at.getTime());
+      agents.push({ grantId, fileNodeIds: ordered.flatMap(({ file }) => (file === null ? [] : [file])), lastActivityAt: new Date(ordered[0]?.at ?? now) });
     }
     return agents.toSorted((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
   }

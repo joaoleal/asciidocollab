@@ -54,20 +54,23 @@ has already checked that the document belongs to the project.
 
 ## `POST /internal/collab/agent-presence`
 
-`{ projectId, sessionId?, touch?: { grantId, fileNodeId }, upsert?: { yjsStateId?, fileNodeId?, agentName, onBehalfOf, activity, claims: [{ yjsStateId, from, to }] }, remove?: true }`
+`{ projectId, sessionId?, touch?: { grantId, fileNodeId? }, upsert?: { yjsStateId?, fileNodeId?, agentName, onBehalfOf, activity, claims: [{ yjsStateId, from, to }] }, remove?: true }`
 → `{ ok: true, refused: [{ yjsStateId, from, to, heldBy: { agentName, onBehalfOf } }] }`. Publishes or removes the
 synthetic awareness entry in `presence/<projectId>` and in the document room, and takes, refreshes or releases the
 session's region claims, which collab holds in memory (research D11): a claim overlapping another grant's live claim
 is refused and listed in `refused`. `apply-anchored-edits` refuses another grant's edit inside a live claim with
 status `claimed`. Entries also expire in collab 10 minutes after the last upsert, so a lost `remove` cannot leave a ghost.
-A session-less call carries only `touch` (a plain read by a grant): it records the file activity for
-`agent-activity` and publishes nothing; it is a thin call into the `RecordAgentFileActivity` live use case (delivery
+A session-less call carries only `touch` (a plain request by a grant that was authorized for the project): it records
+the activity for `agent-activity` and publishes nothing. `fileNodeId` is absent when the request names no file (project
+details, a file listing, a search, opening an event stream): the agent then counts as active with no file, and no
+document's journal is kept for it. Refused and not-found requests are never reported. It is a thin call into the `RecordAgentFileActivity` live use case (delivery
 phase 1). `upsert` and `remove` are thin calls into the `UpdateAgentPresence` live use case (delivery phase 3); a
 claim leaves the entry's `claimedRanges` as soon as it lapses, so presence never shows an expired claim.
 
 ## `POST /internal/collab/agent-activity`
 
-`{ projectId }` → `{ agents: [{ grantId, fileNodeIds, lastActivityAt }] }` (`lastActivityAt` an ISO time). The agents
+`{ projectId }` → `{ agents: [{ grantId, fileNodeIds, lastActivityAt }] }` (`lastActivityAt` an ISO time; `fileNodeIds`
+empty for an agent whose requests named no file). The agents
 with a request in the last 10 minutes, read from `AgentFileActivityStore` by the `ListActiveAgents` live use case.
 Collab records no names: the API joins the agent's and the member's names from its own grant records, which also
 drops a grant revoked or disconnected since. Read-only; no `deadline`.

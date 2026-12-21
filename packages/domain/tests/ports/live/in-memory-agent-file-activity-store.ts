@@ -18,7 +18,7 @@ export class InMemoryAgentFileActivityStore implements AgentFileActivityStore {
   private readonly entries = new Map<string, Entry>();
 
   async touch(touch: AgentFileTouch, now: Date): Promise<void> {
-    this.entries.set(`${touch.grantId.value}/${touch.fileNodeId.value}`, { touch, at: new Date(now) });
+    this.entries.set(`${touch.grantId.value}/${touch.projectId.value}/${touch.fileNodeId?.value ?? ''}`, { touch, at: new Date(now) });
   }
 
   async lastActivityAt(document: LiveDocumentKey): Promise<Date | null> {
@@ -36,17 +36,17 @@ export class InMemoryAgentFileActivityStore implements AgentFileActivityStore {
   }
 
   async activeAgents(projectId: ProjectId, now: Date): Promise<readonly ActiveAgent[]> {
-    const byGrant = new Map<string, { grant: Entry['touch']['grantId']; files: { id: FileNodeId; at: Date }[] }>();
+    const byGrant = new Map<string, { grant: Entry['touch']['grantId']; uses: { file: FileNodeId | null; at: Date }[] }>();
     for (const { touch, at } of this.entries.values()) {
       if (!touch.projectId.equals(projectId) || now.getTime() - at.getTime() >= AGENT_ACTIVITY_WINDOW_MS) continue;
-      const group = byGrant.get(touch.grantId.value) ?? { grant: touch.grantId, files: [] };
-      group.files.push({ id: touch.fileNodeId, at });
+      const group = byGrant.get(touch.grantId.value) ?? { grant: touch.grantId, uses: [] };
+      group.uses.push({ file: touch.fileNodeId, at });
       byGrant.set(touch.grantId.value, group);
     }
     return [...byGrant.values()]
-      .map(({ grant, files }) => {
-        const ordered = files.toSorted((a, b) => b.at.getTime() - a.at.getTime());
-        return { grantId: grant, fileNodeIds: ordered.map((file) => file.id), lastActivityAt: new Date(ordered[0].at) };
+      .map(({ grant, uses }) => {
+        const ordered = uses.toSorted((a, b) => b.at.getTime() - a.at.getTime());
+        return { grantId: grant, fileNodeIds: ordered.flatMap(({ file }) => (file === null ? [] : [file])), lastActivityAt: new Date(ordered[0].at) };
       })
       .toSorted((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
   }

@@ -3,7 +3,7 @@ import type { Result } from '../../types/result';
 import { pathAllowedByPatterns } from '../../value-objects/agent/path-pattern';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
-import { agentPath, auditRead, authorizeRead, type AgentReadDependencies, type AgentReadRequest } from './agent-read-support';
+import { agentPath, authorizeRead, settleRead, type AgentReadDependencies, type AgentReadRequest } from './agent-read-support';
 import { AGENT_PAGE_MAX, type AgentPageRequest } from './list-granted-projects';
 
 /**
@@ -86,7 +86,7 @@ export class ListGrantedFilesUseCase {
       }
     }
     const next = visible.length > limit ? (slice.at(-1)?.path ?? null) : null;
-    await auditRead(this.dependencies, request, grant, projectId, 'files', { count: items.length });
+    await settleRead(this.dependencies, request, grant, { projectId, file: null, operation: 'files', details: { count: items.length } });
     return { success: true, value: { items, next } };
   }
 }

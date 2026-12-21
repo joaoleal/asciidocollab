@@ -153,10 +153,10 @@ async function connect(world: ActiveWorld, userId: UserId, projectIds: readonly 
  *
  * @param world - The world.
  * @param grant - The reading grant.
- * @param fileNodeId - The file read.
+ * @param fileNodeId - The file read, or null for a request about the project as a whole.
  * @param projectId - The project the read is reported for.
  */
-async function read(world: ActiveWorld, grant: AgentGrant, fileNodeId: FileNodeId, projectId: ProjectId = PROJECT): Promise<void> {
+async function read(world: ActiveWorld, grant: AgentGrant, fileNodeId: FileNodeId | null, projectId: ProjectId = PROJECT): Promise<void> {
   await world.collaboration.updateAgentPresence({
     projectId,
     sessionId: null,
@@ -234,6 +234,19 @@ describe('ListActiveProjectAgentsUseCase', () => {
     ]);
     expect(row.lastActivityAt).toEqual(new Date(NOW.getTime() + 1000));
     expect(row.activeUntil).toEqual(new Date(NOW.getTime() + 1000 + AGENT_ACTIVITY_WINDOW_MS));
+  });
+
+  it('lists an agent that only asked about the project as a whole as reading, with no file', async () => {
+    const world = await activeWorld();
+    const editors = await connect(world, EDITOR);
+    await read(world, editors, null);
+
+    const result = await new ListActiveProjectAgentsUseCase(world.dependencies).execute({ actorId: VIEWER, projectId: PROJECT });
+
+    if (!result.success) throw result.error;
+    expect(result.value.items.map((row) => [row.activity, row.files, row.activeUntil])).toEqual([
+      ['READING', [], new Date(NOW.getTime() + AGENT_ACTIVITY_WINDOW_MS)],
+    ]);
   });
 
   it('offers an owner disconnect on every agent, and its own user pause, disconnect and its activity', async () => {

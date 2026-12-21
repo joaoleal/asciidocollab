@@ -272,5 +272,5 @@ Each is reached only through a domain port, so its storage can change without to
 | Revision journal | `RevisionJournalStore` / in memory, in collab | per document, kept while the room is loaded or an agent is using the file; lost on restart (research D6) |
 | Agent awareness entries | `AgentPresencePublisher` / Yjs awareness, in collab | one synthetic awareness client per live edit session (research D11) |
 | Region claims | `RegionClaimStore` / in memory, in collab | per document: holder grant, range as relative positions, expiry = last request + 5 min (FR-064); a claim overlapping another grant's live claim is refused; lost on restart (research D11) |
-| Agent file activity | `AgentFileActivityStore` / in memory, in collab | last agent request per document and grant; drives retention and "active now" (10 min, FR-054, FR-078) |
+| Agent file activity | `AgentFileActivityStore` / in memory, in collab | last agent request per file and grant, and per project and grant for requests that name no file; drives retention and "active now" (10 min, FR-054, FR-078) |
 | Agent stream registry | `StreamRegistry` / in memory, in the API | open SSE responses indexed by grant, user, project, client (research D14) |

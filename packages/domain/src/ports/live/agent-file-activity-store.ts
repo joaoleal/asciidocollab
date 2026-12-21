@@ -3,15 +3,15 @@ import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { LiveDocumentKey } from '../storage/collaborative-document-service';
 
-/** One agent request about a file, as the API reports it. */
+/** One agent request in a project, as the API reports it. */
 export interface AgentFileTouch {
-  /** The project the file is in. */
+  /** The project the request is about. */
   readonly projectId: ProjectId;
   /** The grant the agent acts under. */
   readonly grantId: AgentGrantId;
-  /** The file. */
-  readonly fileNodeId: FileNodeId;
-  /** The file's live document, or null for a binary file. */
+  /** The file the request names, or null when it is about the project as a whole. */
+  readonly fileNodeId: FileNodeId | null;
+  /** The file's live document, or null for a binary file and for a request that names no file. */
   readonly document: LiveDocumentKey | null;
 }
 
@@ -19,7 +19,7 @@ export interface AgentFileTouch {
 export interface ActiveAgent {
   /** Its grant. */
   readonly grantId: AgentGrantId;
-  /** The files it used, most recent first. */
+  /** The files it used, most recent first; empty when its requests named none. */
   readonly fileNodeIds: readonly FileNodeId[];
   /** Its last request in the project. */
   readonly lastActivityAt: Date;
@@ -32,7 +32,7 @@ export interface ActiveAgent {
  */
 export interface AgentFileActivityStore {
   /**
-   * Records an agent request about a file.
+   * Records an agent request about a file, or about the project as a whole.
    *
    * @param touch - The project, grant, file and its document.
    * @param now - When the request came.

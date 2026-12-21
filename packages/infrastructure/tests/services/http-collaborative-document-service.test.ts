@@ -325,6 +325,20 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
       });
     });
 
+    it('reports a request about the project as a whole without a file', async () => {
+      const { adapter, sent } = adapterAnswering(() => Response.json({ ok: true, refused: [] }));
+      await adapter.updateAgentPresence({
+        projectId: document.projectId,
+        sessionId: null,
+        touch: { grantId, fileNodeId: null },
+        upsert: null,
+        remove: false,
+        deadline: deadline(),
+      });
+      expect(sent[0]?.body).toMatchObject({ touch: { grantId: grantId.value } });
+      expect(JSON.stringify(sent[0]?.body)).not.toContain('fileNodeId');
+    });
+
     it('sends an edit session upsert and reads the claims refused', async () => {
       const { adapter, sent } = adapterAnswering(() =>
         Response.json({

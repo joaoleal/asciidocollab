@@ -122,7 +122,7 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
   private readonly claims: HeldClaim[] = [];
   private readonly failures: ScriptedFailure[] = [];
   /** Every presence touch, in order, for assertions. */
-  readonly touches: { grantId: string; fileNodeId: string }[] = [];
+  readonly touches: { grantId: string; fileNodeId: string | null }[] = [];
   /** What the touches recorded, read back by `activeAgents`. */
   private readonly activity = new InMemoryAgentFileActivityStore();
 
@@ -339,7 +339,7 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     const scripted = this.beforeWrite(request.deadline);
     if (scripted !== null && scripted !== 'apply_then_lose') return { success: false, error: scripted };
     if (request.touch !== null) {
-      this.touches.push({ grantId: request.touch.grantId.value, fileNodeId: request.touch.fileNodeId.value });
+      this.touches.push({ grantId: request.touch.grantId.value, fileNodeId: request.touch.fileNodeId?.value ?? null });
       await this.activity.touch(
         { projectId: request.projectId, grantId: request.touch.grantId, fileNodeId: request.touch.fileNodeId, document: null },
         this.clock.now(),

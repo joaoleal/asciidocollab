@@ -14,8 +14,8 @@ export interface TouchOf<P, Y, G, F> {
   readonly projectId: P;
   /** The grant. */
   readonly grantId: G;
-  /** The file. */
-  readonly fileNodeId: F;
+  /** The file, or null for a request about the project as a whole. */
+  readonly fileNodeId: F | null;
   /** Its document, or null. */
   readonly document: DocumentKeyOf<P, Y> | null;
 }
@@ -90,6 +90,32 @@ export function describeAgentFileActivityStoreContract<P extends { readonly valu
     it('leaves out agents whose last request is older than ten minutes', async () => {
       await store.touch(read(), T0);
       expect(await store.activeAgents(PROJECT, at(10 * MINUTE))).toEqual([]);
+    });
+
+    it('lists an agent whose requests named no file, once and without files', async () => {
+      await store.touch(read({ fileNodeId: null, document: null }), T0);
+      await store.touch(read({ fileNodeId: null, document: null }), at(MINUTE));
+      const active = await store.activeAgents(PROJECT, at(2 * MINUTE));
+      expect(active.map((agent) => agent.grantId.value)).toEqual([GRANT.value]);
+      expect(active[0].fileNodeIds).toEqual([]);
+      expect(active[0].lastActivityAt).toEqual(at(MINUTE));
+    });
+
+    it('keeps an agent active, with the files it used, on a later request that names none', async () => {
+      await store.touch(read(), T0);
+      await store.touch(read({ fileNodeId: null, document: null }), at(5 * MINUTE));
+      const [agent] = await store.activeAgents(PROJECT, at(6 * MINUTE));
+      expect(agent.fileNodeIds.map((id) => id.value)).toEqual([FILE.value]);
+      expect(agent.lastActivityAt).toEqual(at(5 * MINUTE));
+      expect(await store.lastActivityAt(DOCUMENT)).toEqual(T0);
+    });
+
+    it('records requests that name no file per project', async () => {
+      await store.touch(read({ fileNodeId: null, document: null }), T0);
+      await store.touch(read({ projectId: OTHER_PROJECT, fileNodeId: null, document: null }), at(MINUTE));
+      const [here] = await store.activeAgents(PROJECT, at(2 * MINUTE));
+      const [there] = await store.activeAgents(OTHER_PROJECT, at(2 * MINUTE));
+      expect([here.lastActivityAt, there.lastActivityAt]).toEqual([T0, at(MINUTE)]);
     });
 
     it('forgets requests older than a cutoff', async () => {

@@ -7,7 +7,7 @@ import type { ActiveProjectAgentDto } from '@asciidocollab/shared';
  * @param agent - The active agent.
  * @returns A short phrase such as "reading install.adoc" or "waiting for approval".
  */
-export function agentActivityWords(agent: Pick<ActiveProjectAgentDto, 'activity' | 'files' | 'state'>): string {
+export function agentActivityWords(agent: Pick<ActiveProjectAgentDto, 'activity' | 'files' | 'lastActivityAt' | 'state'>): string {
   const file = agent.files[0]?.path;
   let words: string;
   switch (agent.activity) {
@@ -24,7 +24,9 @@ export function agentActivityWords(agent: Pick<ActiveProjectAgentDto, 'activity'
       break;
     }
     case 'READING': {
-      words = file === undefined ? 'listening for changes' : `reading ${file}`;
+      // An agent with no recent request is listed for the event stream it holds.
+      if (agent.lastActivityAt === null) words = 'listening for changes';
+      else words = file === undefined ? 'reading' : `reading ${file}`;
       break;
     }
   }

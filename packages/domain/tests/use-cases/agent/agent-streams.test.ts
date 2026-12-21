@@ -25,7 +25,7 @@ async function streamWorld(setup: ReadWorldSetup = {}, limits: { perGrantCap: nu
   return {
     world,
     streams,
-    open: new OpenAgentStreamUseCase({ authorizer, streams, clock: world.clock, limits }),
+    open: new OpenAgentStreamUseCase({ authorizer, streams, clock: world.clock, limits, activity: world.dependencies }),
     recheck: new RecheckStreamUseCase({ authorizer, streams }),
     authorizeEvent: new AuthorizeStreamEventUseCase({ fileNodes: world.fileNodes, documents: world.documents }),
   };
@@ -69,6 +69,15 @@ describe('OpenAgentStreamUseCase', () => {
     expect(stream.deadline).toEqual(new Date(NOW.getTime() + 2 * HOUR));
     expect(stream.access).toMatchObject({ files: true, review: false });
     expect(streams.openIds()).toEqual(['s1']);
+  });
+
+  it('counts opening a stream as a request in the project, and a refused one not', async () => {
+    const { open, world } = await streamWorld({}, { perGrantCap: 1, maxAgeMs: HOUR });
+    opened(await openStream(open, 's1'));
+    await openStream(open, 's2');
+    await openStream(open, 's3', UNGRANTED_PROJECT);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(world.collaboration.touches).toEqual([{ grantId: GRANT.value, fileNodeId: null }]);
   });
 
   it('ends the stream when the grant expires, if that comes first', async () => {

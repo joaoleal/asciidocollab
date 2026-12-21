@@ -52,6 +52,16 @@ async function storedText(w: ReadWorld, path: string, text: string, seq: number)
   if (node !== null) await w.fileStore.write(PROJECT, node.path, Buffer.from(text));
 }
 
+/**
+ * Reads what a request left behind.
+ *
+ * @param w - The world it ran in.
+ * @returns The touches collab got and the events published.
+ */
+function left(w: ReadWorld) {
+  return { touches: w.collaboration.touches, events: w.events.published };
+}
+
 describe('agent reads', () => {
   describe('listing granted projects', () => {
     it('shows each project the agent can read now, with role, policy and what it may do there', async () => {
@@ -326,6 +336,53 @@ describe('agent reads', () => {
       const second = await outline.execute(REQUEST, UNGRANTED_PROJECT, elsewhere);
       expect(first.success ? null : reasonOf(first.error)).toBe('not_in_grant');
       expect(second.success ? null : reasonOf(second.error)).toBe('not_in_grant');
+    });
+  });
+
+  describe('counting as active', () => {
+    /** The touch and the event a request about the project as a whole leaves. */
+    const WORKED = { touches: [{ grantId: GRANT.value, fileNodeId: null }], events: [{ projectId: PROJECT.value, event: { type: 'agents-changed' } }] };
+
+    it.each<[string, (w: ReadWorld) => Promise<{ success: boolean }>]>([
+      ['showing the project', (w) => new GetGrantedProjectUseCase(w.dependencies).execute(REQUEST, PROJECT)],
+      ['listing its files', (w) => new ListGrantedFilesUseCase(w.dependencies).execute(REQUEST, PROJECT, FIRST_PAGE)],
+      ['searching it', (w) => search(w).execute(REQUEST, PROJECT, literal('x'))],
+    ])('counts %s, naming no file', async (_name, run) => {
+      const w = await readWorld();
+      const result = await run(w);
+      expect(result.success).toBe(true);
+      expect(left(w)).toEqual(WORKED);
+    });
+
+    it('counts an authorized request whose question was malformed', async () => {
+      const w = await readWorld();
+      const pattern = await search(w).execute(REQUEST, PROJECT, { text: '(', mode: 'regex', caseSensitive: false, wholeWord: false });
+      expect(pattern.success).toBe(false);
+      expect(left(w)).toEqual(WORKED);
+      const lines = await readWorld();
+      const id = await lines.textFile(PROJECT, 'a.adoc', 'one', 200);
+      const read = await new ReadAgentFileUseCase(lines.dependencies).execute(REQUEST, { projectId: PROJECT, fileNodeId: id, lines: { from: 5, to: 6 } });
+      expect(read.success).toBe(false);
+      expect(left(lines)).toEqual(WORKED);
+    });
+
+    it.each<[string, (w: ReadWorld) => Promise<{ success: boolean }>]>([
+      ['a project outside the grant', (w) => new GetGrantedProjectUseCase(w.dependencies).execute(REQUEST, UNGRANTED_PROJECT)],
+      ['the files of a project outside the grant', (w) => new ListGrantedFilesUseCase(w.dependencies).execute(REQUEST, UNGRANTED_PROJECT, FIRST_PAGE)],
+      ['a search outside the grant', (w) => search(w).execute(REQUEST, UNGRANTED_PROJECT, literal('x'))],
+      ['a missing file', (w) => new ReadAgentFileUseCase(w.dependencies).execute(REQUEST, { projectId: PROJECT, fileNodeId: FileNodeId.create(uuid(990)) })],
+      ['the outline of a missing file', (w) => new GetFileOutlineUseCase(w.dependencies).execute(REQUEST, PROJECT, FileNodeId.create(uuid(990)))],
+    ])('does not count %s', async (_name, run) => {
+      const w = await readWorld();
+      const result = await run(w);
+      expect(result.success).toBe(false);
+      expect(left(w)).toEqual({ touches: [], events: [] });
+    });
+
+    it('does not count listing the granted projects, which names none', async () => {
+      const w = await readWorld();
+      await new ListGrantedProjectsUseCase(w.dependencies).execute(REQUEST, FIRST_PAGE);
+      expect(left(w)).toEqual({ touches: [], events: [] });
     });
   });
 

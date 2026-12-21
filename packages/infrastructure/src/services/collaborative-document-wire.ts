@@ -294,7 +294,7 @@ export function presenceToWire(request: AgentPresenceRequest): JsonRecord {
   return {
     projectId: request.projectId.value,
     ...(request.sessionId === null ? {} : { sessionId: request.sessionId }),
-    ...(touch === null ? {} : { touch: { grantId: touch.grantId.value, fileNodeId: touch.fileNodeId.value } }),
+    ...(touch === null ? {} : { touch: { grantId: touch.grantId.value, ...(touch.fileNodeId === null ? {} : { fileNodeId: touch.fileNodeId.value }) } }),
     ...(upsert === null
       ? {}
       : {

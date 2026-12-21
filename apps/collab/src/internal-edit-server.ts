@@ -70,14 +70,14 @@ const KNOWN_PATHS: ReadonlySet<string> = new Set([
   AGENT_ACTIVITY_PATH,
 ]);
 
-/** A plain read by an agent, reported so collab keeps the file's journal and lists the agent as active. */
+/** A plain request by an agent, reported so collab lists the agent as active and keeps the journal of a file it read. */
 export interface AgentTouchRequest {
-  /** Project that owns the file. */
+  /** Project the request is about. */
   projectId: string;
   /** The grant the agent acts under. */
   grantId: string;
-  /** The file read. */
-  fileNodeId: string;
+  /** The file read, or null for a request that names none. */
+  fileNodeId: string | null;
   /** Absolute time (epoch ms) after which the report is dropped unrecorded. */
   deadline: number;
 }
@@ -265,8 +265,8 @@ export function parseFlushWritebacksBody(raw: string): FlushWritebacksRequest | 
 }
 
 /**
- * Validates an agent-presence request body. Only the session-less `touch` shape (a plain read by a
- * grant) is accepted; the edit-session shapes are refused as malformed until edit sessions exist.
+ * Validates an agent-presence request body. Only the session-less `touch` shape (a plain request by a
+ * grant, naming the file it read if any) is accepted; the edit-session shapes are refused as malformed until edit sessions exist.
  *
  * @param raw - The raw JSON request body.
  * @returns The parsed touch, or null if invalid.
@@ -286,6 +286,7 @@ export function parseAgentPresenceBody(raw: string): AgentTouchRequest | null {
   if (!isRecord(touch)) return null;
   const { grantId, fileNodeId } = touch;
   if (typeof grantId !== 'string' || !UUID_REGEX.test(grantId)) return null;
+  if (fileNodeId === undefined) return { projectId, grantId, fileNodeId: null, deadline };
   if (typeof fileNodeId !== 'string' || !UUID_REGEX.test(fileNodeId)) return null;
   return { projectId, grantId, fileNodeId, deadline };
 }
@@ -626,7 +627,7 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
       options.live.recordAgentFileActivity.execute({
         projectId: ProjectId.create(request.projectId),
         grantId: AgentGrantId.create(request.grantId),
-        fileNodeId: FileNodeId.create(request.fileNodeId),
+        fileNodeId: request.fileNodeId === null ? null : FileNodeId.create(request.fileNodeId),
       }),
     listActiveAgents: async (request) => {
       const agents = await options.live.listActiveAgents.execute(ProjectId.create(request.projectId));

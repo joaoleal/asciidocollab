@@ -6,12 +6,11 @@ import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import {
   agentPath,
-  auditRead,
   authorizeRead,
   notFound,
   projectFile,
   readLiveText,
-  reportFileUse,
+  settleRead,
   untrusted,
   type AgentReadDependencies,
   type AgentReadRequest,
@@ -116,8 +115,12 @@ export class GetFileOutlineUseCase {
     if (document === null) return notFound();
     const live = await readLiveText(this.dependencies, projectId, document);
     if (!live.success) return live;
-    await reportFileUse(this.dependencies, allowed.value.grant, file);
-    await auditRead(this.dependencies, request, allowed.value.grant, projectId, 'outline', { fileNodeId: file.id.value, path });
+    await settleRead(this.dependencies, request, allowed.value.grant, {
+      projectId,
+      file,
+      operation: 'outline',
+      details: { fileNodeId: file.id.value, path },
+    });
     return {
       success: true,
       value: { id: file.id, path, version: live.value.version, sections: outlineOf(file.id.value, live.value.text) },

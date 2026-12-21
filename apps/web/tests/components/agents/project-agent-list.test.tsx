@@ -68,20 +68,24 @@ describe('ProjectAgentList', () => {
           agent(),
           agent({ grantId: 'g2', agentName: 'Spellbot', userName: 'Ana', activity: 'WAITING_APPROVAL', files: [] }),
           agent({ grantId: 'g3', agentName: 'Listener', userName: 'Rui', files: [], activeUntil: null, lastActivityAt: null }),
+          agent({ grantId: 'g4', agentName: 'Lister', userName: 'Zoe', files: [] }),
         ])}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /3 agents active/ }));
+    fireEvent.click(screen.getByRole('button', { name: /4 agents active/ }));
     const dialog = await screen.findByRole('dialog');
     const rows = within(dialog).getAllByRole('listitem');
     expect(rows.map((row) => row.textContent)).toEqual([
       expect.stringContaining('Writer for Eddie'),
       expect.stringContaining('Spellbot for Ana'),
       expect.stringContaining('Listener for Rui'),
+      expect.stringContaining('Lister for Zoe'),
     ]);
     expect(rows[0]).toHaveTextContent('reading install.adoc');
     expect(rows[1]).toHaveTextContent('waiting for approval');
     expect(rows[2]).toHaveTextContent('listening for changes');
+    expect(rows[3]).toHaveTextContent('reading');
+    expect(rows[3]).not.toHaveTextContent('listening');
   });
 
   it('says one agent in the singular', () => {

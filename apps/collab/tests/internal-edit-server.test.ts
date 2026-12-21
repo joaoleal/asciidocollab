@@ -1106,6 +1106,14 @@ describe('agent endpoints', () => {
     expect(doubles.recordAgentActivity).toHaveBeenCalledWith({ projectId: PROJECT_ID, grantId: GRANT_ID, fileNodeId: FILE_ID, deadline: NOW + 5000 });
   });
 
+  it('records a request that names no file', async () => {
+    const doubles = handlerDoubles();
+    const body = JSON.stringify({ projectId: PROJECT_ID, touch: { grantId: GRANT_ID }, deadline: NOW + 5000 });
+    const response = await handle(doubles, fakeRequest('POST', AGENT_PRESENCE_PATH), recordingResponse(), body);
+    expect(response.statusCode).toBe(200);
+    expect(doubles.recordAgentActivity).toHaveBeenCalledWith({ projectId: PROJECT_ID, grantId: GRANT_ID, fileNodeId: null, deadline: NOW + 5000 });
+  });
+
   it('drops a report whose deadline passed, recording nothing', async () => {
     const doubles = handlerDoubles();
     const response = await handle(doubles, fakeRequest('POST', AGENT_PRESENCE_PATH), recordingResponse(), touchBody(NOW));
@@ -1189,7 +1197,11 @@ describe('agent endpoints', () => {
       const readArgument = live.readVersioned.execute.mock.calls[0]?.[0];
       expect([readArgument?.projectId.value, readArgument?.yjsStateId.value]).toEqual([PROJECT_ID, YJS_STATE_ID]);
       const touchArgument = live.recordAgentFileActivity.execute.mock.calls[0]?.[0];
-      expect([touchArgument?.grantId.value, touchArgument?.fileNodeId.value]).toEqual([GRANT_ID, FILE_ID]);
+      expect([touchArgument?.grantId.value, touchArgument?.fileNodeId?.value]).toEqual([GRANT_ID, FILE_ID]);
+      const wholeProject = JSON.stringify({ projectId: PROJECT_ID, touch: { grantId: GRANT_ID }, deadline: Date.now() + 60_000 });
+      const touchedProject = await fetch(`${base}${AGENT_PRESENCE_PATH}`, { method: 'POST', body: wholeProject });
+      expect(touchedProject.status).toBe(200);
+      expect(live.recordAgentFileActivity.execute.mock.calls[1]?.[0].fileNodeId).toBeNull();
       const listed = await fetch(`${base}${AGENT_ACTIVITY_PATH}`, { method: 'POST', body: JSON.stringify({ projectId: PROJECT_ID }) });
       expect(await listed.json()).toEqual({
         agents: [{ grantId: GRANT_ID, fileNodeIds: [FILE_ID], lastActivityAt: '2026-12-20T12:00:00.000Z' }],
