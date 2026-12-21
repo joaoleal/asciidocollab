@@ -113,7 +113,7 @@ async function activeWorld() {
     pendingActions,
     fileNodes,
   };
-  return { clock, members, grants, policies, pendingActions, streams, collaboration, dependencies };
+  return { clock, members, grants, clients, policies, pendingActions, streams, collaboration, dependencies };
 }
 
 type ActiveWorld = Awaited<ReturnType<typeof activeWorld>>;
@@ -332,6 +332,22 @@ describe('ListActiveProjectAgentsUseCase', () => {
     if (!result.success) throw result.error;
     expect(result.value.items.map((row) => row.grantId.value)).toEqual([reader.id.value]);
     expect(result.value.items[0]?.files.map((file) => file.fileNodeId.value)).toEqual([INSTALL.value]);
+  });
+
+  it.each(['suspended', 'removed'])('never shows an agent whose client was %s, however recent its request', async (change) => {
+    const world = await activeWorld();
+    const grant = await connect(world, EDITOR);
+    await world.policies.save(
+      ProjectAgentPolicy.defaultFor(PROJECT, DEFAULTS).change({ mode: 'ALLOWED' }, { gitConnected: false, by: OWNER, at: NOW }),
+    );
+    await read(world, grant, GUIDE);
+    listen(world, grant);
+    const client = await world.clients.findById(CLIENT);
+    if (client === null) throw new Error('missing client');
+    await world.clients.save(change === 'suspended' ? client.suspend(NOW) : client.remove(NOW));
+    const listed = await new ListActiveProjectAgentsUseCase(world.dependencies).execute({ actorId: VIEWER, projectId: PROJECT });
+    expect(listed).toEqual({ success: true, value: { items: [], complete: true } });
+    expect(await new SummarizeProjectAgentsUseCase(world.dependencies).execute(PROJECT)).toEqual({ policyMode: 'ALLOWED', activeUntil: [] });
   });
 
   it('still lists the streaming agents when collab cannot answer, and says the list is incomplete', async () => {

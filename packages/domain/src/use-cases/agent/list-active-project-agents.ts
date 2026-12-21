@@ -1,4 +1,5 @@
 import type { AgentActivity, ProjectAgentPolicyMode } from '@asciidocollab/primitives';
+import type { AgentClient } from '../../entities/agent/agent-client';
 import type { AgentGrant } from '../../entities/agent/agent-grant';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ProjectNotFoundError } from '../../errors/project/project-not-found';
@@ -32,7 +33,7 @@ export interface ListActiveProjectAgentsDependencies {
   readonly members: Pick<ProjectMemberRepository, 'findByCompositeKey'>;
   /** Grants, read afresh so a revoked or disconnected agent is never shown. */
   readonly grants: Pick<AgentGrantRepository, 'findById'>;
-  /** Agent names. */
+  /** Agent names, and whether the instance still allows the agent. */
   readonly clients: Pick<AgentClientRepository, 'findById'>;
   /** The names of the members agents act for. */
   readonly users: Pick<UserRepository, 'findById'>;
@@ -150,29 +151,39 @@ async function readCandidates(
   return { candidates: candidatesOf(agents, dependencies.streams.grantsStreaming(projectId)), complete: recorded.success };
 }
 
+/** An agent that may still act in the project. */
+interface LiveAgent {
+  /** Its grant. */
+  readonly grant: AgentGrant;
+  /** Its client, approved. */
+  readonly client: AgentClient;
+}
+
 /**
- * Reads a candidate's grant when it is still live and connected to the project.
+ * Reads a candidate's grant and client when the agent may still act: the grant is live and connected to
+ * the project, and the client is approved.
  *
- * @param dependencies - The grants.
+ * @param dependencies - The grants and clients.
  * @param candidate - An agent seen active, by its grant.
  * @param projectId - Where it must still be connected.
- * @returns The grant, or null for a missing, revoked or disconnected one.
+ * @returns The agent, or null for a missing, revoked or disconnected grant, or a suspended or removed client.
  */
-async function liveGrant(
-  dependencies: Pick<ListActiveProjectAgentsDependencies, 'grants'>,
+async function liveAgent(
+  dependencies: Pick<ListActiveProjectAgentsDependencies, 'grants' | 'clients'>,
   candidate: Candidate,
   projectId: ProjectId,
-): Promise<AgentGrant | null> {
+): Promise<LiveAgent | null> {
   const grant = await dependencies.grants.findById(candidate.grantId);
   if (grant === null || grant.state === 'REVOKED' || !grant.coversProject(projectId)) return null;
-  return grant;
+  const client = await dependencies.clients.findById(grant.agentClientId);
+  return client?.state === 'APPROVED' ? { grant, client } : null;
 }
 
 /**
  * Lists the agents active in a project now: those with a request in the last ten minutes, as collab
  * recorded it, and those holding a live event stream. Every member sees every agent, the member it
- * acts for, its activity and the project files it used; a revoked or disconnected grant is never
- * shown. Actions are decided here for the viewer: an owner may disconnect any agent; the agent's own
+ * acts for, its activity and the project files it used; a revoked or disconnected grant, and an agent
+ * whose client is suspended or removed, is never shown. Actions are decided here for the viewer: an owner may disconnect any agent; the agent's own
  * user may pause or resume it, disconnect it and open its activity.
  */
 export class ListActiveProjectAgentsUseCase {
@@ -205,16 +216,16 @@ export class ListActiveProjectAgentsUseCase {
     const waiting = await pendingActions.listOpenForProject(input.projectId);
     const items: ActiveProjectAgentRow[] = [];
     for (const candidate of candidates) {
-      const grant = await liveGrant(this.dependencies, candidate, input.projectId);
-      if (grant === null) continue;
+      const agent = await liveAgent(this.dependencies, candidate, input.projectId);
+      if (agent === null) continue;
+      const { grant, client } = agent;
       const own = grant.userId.equals(input.actorId);
       const state = grant.state === 'PAUSED' ? 'PAUSED' : 'ACTIVE';
       const lastActivityAt = candidate.recorded?.lastActivityAt ?? null;
-      const client = await this.dependencies.clients.findById(grant.agentClientId);
       const user = await this.dependencies.users.findById(grant.userId);
       items.push({
         grantId: grant.id,
-        agentName: client?.name ?? '',
+        agentName: client.name,
         userName: user?.displayName ?? '',
         own,
         state,
@@ -307,7 +318,7 @@ export class SummarizeProjectAgentsUseCase {
     const { candidates } = await readCandidates(this.dependencies, projectId);
     const activeUntil: (Date | null)[] = [];
     for (const candidate of candidates) {
-      if ((await liveGrant(this.dependencies, candidate, projectId)) !== null) activeUntil.push(activeUntilOf(candidate));
+      if ((await liveAgent(this.dependencies, candidate, projectId)) !== null) activeUntil.push(activeUntilOf(candidate));
     }
     return { policyMode, activeUntil };
   }

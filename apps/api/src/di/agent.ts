@@ -341,7 +341,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   });
   const issueTokens = new IssueAgentTokensUseCase(tokens, auditLogs, clock, lifetimes, addresses, logger);
   const startAuthorization = new StartAuthorizationUseCase({ clients, settings, clock, addresses, consentRequests });
-  const manage = { clients, grants, endAgentGrant, streams, auditLogs, clock, logger };
+  const manage = { clients, grants, endAgentGrant, streams, events: input.events, auditLogs, clock, logger };
   const decideConsent = new DecideConsentUseCase({
     startAuthorization,
     consentRequests,

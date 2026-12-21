@@ -6,9 +6,11 @@ import { AgentStateTransitionError } from '../../errors/agent/agent-state-transi
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
+import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
 import type { StreamRegistry } from '../../ports/events/stream-registry';
 import type { Logger } from '../../ports/observability/logger';
 import type { Clock } from '../../ports/time/clock';
+import { announceAgentsChanged } from '../../services/announce-agents-changed';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { Result } from '../../types/result';
 import type { RequestContext } from '../../types/request-context';
@@ -26,6 +28,8 @@ export interface ManageAgentClientsDependencies {
   readonly endAgentGrant: EndAgentGrant;
   /** Open agent streams, closed when a client is suspended or removed. */
   readonly streams: StreamRegistry;
+  /** Tells the projects of the client's grants that their active agents changed. */
+  readonly events: ProjectEventPublisher;
   /** The audit log. */
   readonly auditLogs: AuditLogRepository;
   /** The time of the change. */
@@ -99,7 +103,7 @@ async function changeClient(
 /** Approves a pending client, or reinstates a suspended one, so users can grant it access. */
 export class ApproveAgentClientUseCase {
   /**
-   * @param deps - Clients, grants, streams, audit and clock.
+   * @param deps - Clients, grants, project events, audit and clock.
    */
   constructor(private readonly deps: ManageAgentClientsDependencies) {}
 
@@ -111,16 +115,21 @@ export class ApproveAgentClientUseCase {
    * @throws {Error} Only on a storage failure.
    */
   async execute(action: AgentClientAction): Promise<Result<AgentClient, ClientChangeError>> {
-    return changeClient(
+    const result = await changeClient(
       this.deps,
       action,
       (client, at) => (client.state === 'SUSPENDED' ? client.reinstate(at) : client.approve(at)),
       AUDIT_AGENT_CLIENT_APPROVED,
     );
+    if (result.success) announceAgentsChanged(this.deps.events, await this.deps.grants.listForClient(action.agentClientId));
+    return result;
   }
 }
 
-/** Suspends an approved client: its tokens stop working at once and its open streams close. */
+/**
+ * Suspends an approved client: its tokens stop working at once, its open streams close, and the projects
+ * of its grants are told, so its agents leave the lists of active agents.
+ */
 export class SuspendAgentClientUseCase {
   /**
    * @param deps - Clients, grants, streams, audit and clock.
@@ -136,7 +145,9 @@ export class SuspendAgentClientUseCase {
    */
   async execute(action: AgentClientAction): Promise<Result<AgentClient, ClientChangeError>> {
     const result = await changeClient(this.deps, action, (client, at) => client.suspend(at), AUDIT_AGENT_CLIENT_SUSPENDED);
-    if (result.success) this.deps.streams.close({ kind: 'client', agentClientId: action.agentClientId }, 'client_not_allowed');
+    if (!result.success) return result;
+    this.deps.streams.close({ kind: 'client', agentClientId: action.agentClientId }, 'client_not_allowed');
+    announceAgentsChanged(this.deps.events, await this.deps.grants.listForClient(action.agentClientId));
     return result;
   }
 }

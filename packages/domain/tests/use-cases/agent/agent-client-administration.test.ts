@@ -33,6 +33,7 @@ function administration(world: OAuthWorld) {
     grants: world.grants,
     endAgentGrant: world.endAgentGrant,
     streams: world.streams,
+    events: world.events,
     auditLogs: world.auditLogs,
     clock: world.clock,
   };
@@ -150,6 +151,23 @@ describe('approving, suspending and removing a client', () => {
     const closed = openStream(world, grant.id);
     await administration(world).suspend.execute({ actorId: ADMIN, agentClientId: PUBLIC_CLIENT });
     expect(closed).toEqual(['client_not_allowed']);
+  });
+
+  it.each(['suspended', 'reinstated', 'removed'])('tells the projects of its grants, a paused one included, when it is %s', async (change) => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    await world.endAgentGrant.pause(grant.id, 'USER', { actorId: USER });
+    const { approve, suspend, remove } = administration(world);
+    const action = { actorId: ADMIN, agentClientId: PUBLIC_CLIENT };
+    if (change === 'reinstated') await suspend.execute(action);
+    world.events.published.length = 0;
+    if (change === 'suspended') await suspend.execute(action);
+    if (change === 'reinstated') await approve.execute(action);
+    if (change === 'removed') {
+      const client = await world.clients.findById(PUBLIC_CLIENT);
+      await remove.execute({ ...action, updatedAt: client?.updatedAt ?? NOW, grantCount: 1 });
+    }
+    expect(world.events.published).toEqual(grant.liveProjectIds().map((id) => ({ projectId: id.value, event: { type: 'agents-changed' } })));
   });
 
   it('removes a client as shown, revoking every grant of it and closing its streams', async () => {
