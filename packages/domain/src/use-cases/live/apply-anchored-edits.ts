@@ -10,6 +10,7 @@ import type {
   ApplyAnchoredEditsRequest,
   ApplyAnchoredEditsResult,
   DeletionThreshold,
+  HeldChange,
   EditAnchor,
   FollowingRange,
 } from '../../ports/storage/collaborative-document-service';
@@ -62,6 +63,20 @@ function withLiveLineBreaks(anchor: EditAnchor): EditAnchor {
   return anchor.kind === 'occurrence' ? { ...anchor, text: withUnixLineEndings(anchor.text) } : anchor;
 }
 
+/** The changes of a batch whose anchors followed the text; no other kind can be found without a version. */
+function followed(edits: readonly AnchoredEdit[]): Search {
+  const found: FoundChange[] = [];
+  const lost: AnchoredEditOutcome[] = [];
+  for (const [index, { anchor, expected, replacement }] of edits.entries()) {
+    if (anchor.kind === 'followed') {
+      found.push({ index, anchor: anchor.anchor, expected: withUnixLineEndings(expected), replacement: withUnixLineEndings(replacement) });
+    } else {
+      lost.push({ index, status: 'changed', current: null });
+    }
+  }
+  return { kind: 'found', found, lost };
+}
+
 /** Finds two changes that share a character, or go to the same spot, where their order would decide. */
 function overlapOf(places: readonly { readonly index: number; readonly range: TextRange }[]): readonly [number, number] | null {
   const ordered = places.toSorted((a, b) => a.range.from - b.range.from || a.range.to - b.range.to);
@@ -108,6 +123,12 @@ function sortOut(
   return { clean, refused };
 }
 
+/** Anchors changes that wait for a person, with the line each is on. */
+function holdBack(live: LiveTextDocument, text: string, clean: readonly CleanChange[]): HeldChange[] {
+  const places = new TextPlaces(text, () => []);
+  return clean.map(({ index, range }) => ({ index, anchor: live.anchorFor(range), line: places.lineAt(range.from) }));
+}
+
 /** Puts the changes in, the last one first, and anchors what is new so that people can be shown it. */
 function putIn(live: LiveTextDocument, clean: readonly CleanChange[]): AnchoredEditOutcome[] {
   const ordered = clean.toSorted((a, b) => a.range.from - b.range.from || a.range.to - b.range.to);
@@ -145,9 +166,9 @@ export class ApplyAnchoredEditsUseCase {
    * Applies the batch.
    *
    * @param request - The document, the version the agent read, the changes, how much they may remove,
-   *   who they are attributed to and the deadline.
+   *   whether to hold them, who they are attributed to and the deadline.
    * @returns What became of each change; or, with nothing applied, that the version is older than the
-   *   journal, that the batch removes too much, that two changes overlap, that the deadline passed, or
+   *   journal, that the batch is held for a person, that two changes overlap, that the deadline passed, or
    *   "unavailable" when typing never paused long enough to find the places.
    * @throws {Error} When the document cannot be loaded, or on a storage failure.
    */
@@ -155,7 +176,7 @@ export class ApplyAnchoredEditsUseCase {
     request: ApplyAnchoredEditsRequest,
   ): Promise<Result<ApplyAnchoredEditsResult, DeadlineExceededError | CollaborativeDocumentUnavailableError>> {
     const { journal, gateway, claims, clock } = this.deps;
-    const { document, attribution, mode, deletionThreshold, deadline } = request;
+    const { document, attribution, mode, deletionThreshold, hold, deadline } = request;
     const late = (): boolean => clock.now().getTime() > deadline.getTime();
     return gateway.exclusive(document, async () => {
       if (late()) return { success: false, error: new DeadlineExceededError() };
@@ -176,14 +197,15 @@ export class ApplyAnchoredEditsUseCase {
           removedChars: applying.reduce((sum, change) => sum + removedCharacters(change.expected, change.replacement), 0),
           documentChars: text.length,
         };
-        if (deletionThreshold !== null && exceeds(deletionThreshold, size.removedChars, size.documentChars)) {
-          return { kind: 'over_threshold' as const, ...size };
+        const overThreshold = deletionThreshold !== null && exceeds(deletionThreshold, size.removedChars, size.documentChars);
+        if (applying.length > 0 && (hold || overThreshold)) {
+          return { kind: 'held' as const, overThreshold, held: holdBack(live, text, applying), refused: failed, ...size };
         }
         const outcomes = [...failed, ...putIn(live, applying)].toSorted((a, b) => a.index - b.index);
         return { kind: 'evaluated' as const, outcomes, ...size };
       });
       if (landed === null) return { success: false, error: new DeadlineExceededError() };
-      if (landed.kind === 'over_threshold') return { success: true, value: landed };
+      if (landed.kind === 'held') return { success: true, value: landed };
       const version = await journal.current(document, clock.now());
       return { success: true, value: { ...landed, version: version.value } };
     });
@@ -195,6 +217,7 @@ export class ApplyAnchoredEditsUseCase {
    */
   private async find({ document, baseVersion, edits }: ApplyAnchoredEditsRequest): Promise<Search | null> {
     const { journal, gateway, clock } = this.deps;
+    if (baseVersion === null) return followed(edits);
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
       const since = await journal.since(document, baseVersion, clock.now());
       if (since.kind === 'too_old') return { kind: 'too_old', version: since.version.value };
@@ -214,7 +237,7 @@ export class ApplyAnchoredEditsUseCase {
     const lost: AnchoredEditOutcome[] = [];
     const placed: (Change & { readonly range: TextRange })[] = [];
     for (const [index, edit] of edits.entries()) {
-      const range = places.resolve(withLiveLineBreaks(edit.anchor));
+      const range = edit.anchor.kind === 'followed' ? null : places.resolve(withLiveLineBreaks(edit.anchor));
       if (range === null) lost.push({ index, status: 'changed', current: null });
       else placed.push({ index, range, expected: withUnixLineEndings(edit.expected), replacement: withUnixLineEndings(edit.replacement) });
     }

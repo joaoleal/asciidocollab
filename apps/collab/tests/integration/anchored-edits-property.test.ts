@@ -250,6 +250,7 @@ async function run(seed: number) {
         baseVersion: read.value.version,
         mode: random() < 0.5 ? 'atomic' : 'partial',
         deletionThreshold: null,
+        hold: false,
         attribution: { userId: USER, grantId, agentName: 'Claude' },
         edits: batch.edits,
         deadline: new Date(clock.now().getTime() + 60_000),

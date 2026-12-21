@@ -15,7 +15,7 @@ import type {
   CollaborativeReadError,
   CollaborativeWriteError,
   DocumentRevision,
-  EditAnchor,
+  LiveEditAnchor,
   FollowingRange,
   LiveDocumentKey,
   RefusedClaim,
@@ -250,8 +250,9 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     if (scripted !== null && scripted !== 'apply_then_lose') return { success: false, error: scripted };
     const live = this.require(request.document);
     const text = live.content ?? '';
-    const base = live.baseContent.get(request.baseVersion);
-    if (request.baseVersion < live.journalFrom || base === undefined) {
+    const from = request.baseVersion ?? live.version;
+    const base = request.baseVersion === null ? text : live.baseContent.get(from);
+    if (from < live.journalFrom || base === undefined) {
       return { success: true, value: { kind: 'too_old', version: live.version } };
     }
     const ranges = request.edits.map((edit) => this.resolve(live, base, edit.anchor));
@@ -259,7 +260,7 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
       const first = ranges.slice(0, second).findIndex((other) => other !== null && range !== null && overlaps(other, range));
       if (first !== -1) return { success: true, value: { kind: 'overlapping', indexes: [first, second] } };
     }
-    const revisions = live.revisions.filter((revision) => revision.version > request.baseVersion).map((revision) => revision.edits);
+    const revisions = live.revisions.filter((revision) => revision.version > from).map((revision) => revision.edits);
     const outcomes: AnchoredEditOutcome[] = [];
     const clean: { index: number; edit: TextEdit }[] = [];
     for (const [index, edit] of request.edits.entries()) {
@@ -284,11 +285,14 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     const removedChars = applying.reduce((sum, { edit }) => sum + removedCharacters(text.slice(edit.from, edit.to), edit.insert), 0);
     const documentChars = text.length;
     const threshold = request.deletionThreshold;
-    if (
-      threshold !== null &&
-      (removedChars > threshold.chars || removedChars * 100 > threshold.percent * documentChars)
-    ) {
-      return { success: true, value: { kind: 'over_threshold', removedChars, documentChars } };
+    const overThreshold = threshold !== null && (removedChars > threshold.chars || removedChars * 100 > threshold.percent * documentChars);
+    if (applying.length > 0 && (request.hold || overThreshold)) {
+      const held = applying.map(({ index, edit }) => ({
+        index,
+        anchor: fakeFollowingRange(edit.from, edit.to),
+        line: text.slice(0, edit.from).split('\n').length,
+      }));
+      return { success: true, value: { kind: 'held', overThreshold, held, refused: outcomes, removedChars, documentChars } };
     }
     let version = live.version;
     if (applying.length > 0) {
@@ -429,7 +433,8 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     return held?.heldBy ?? null;
   }
 
-  private resolve(live: StoredDocument, base: string, anchor: EditAnchor): { from: number; to: number } | null {
+  private resolve(live: StoredDocument, base: string, anchor: LiveEditAnchor): { from: number; to: number } | null {
+    if (anchor.kind === 'followed') return readFollowingRange(anchor.anchor);
     if (anchor.kind === 'lines') return lineRange(base, anchor.from, anchor.to);
     if (anchor.kind === 'occurrence') return occurrenceRange(base, anchor.text, anchor.n);
     const section = live.sections.get(anchor.id);

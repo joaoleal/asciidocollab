@@ -109,10 +109,20 @@ export type EditAnchor =
       readonly n: number;
     };
 
+/** Where a change applies: as an agent names it, or by the anchor it was held with for a person's approval. */
+export type LiveEditAnchor =
+  | EditAnchor
+  | {
+      /** An anchor that has followed the text since the change was held. */
+      readonly kind: 'followed';
+      /** The anchor. */
+      readonly anchor: FollowingRange;
+    };
+
 /** One change of an agent's batch. */
 export interface AnchoredEdit {
   /** Where it applies. */
-  readonly anchor: EditAnchor;
+  readonly anchor: LiveEditAnchor;
   /** The text the agent saw there; the change applies only when it is still there. */
   readonly expected: string;
   /** The text that replaces it. */
@@ -141,12 +151,17 @@ export interface DeletionThreshold {
 export interface ApplyAnchoredEditsRequest {
   /** The document. */
   readonly document: LiveDocumentKey;
-  /** The version the agent read; anchors resolve there and are carried over later revisions. */
-  readonly baseVersion: ContentVersionNumber;
+  /**
+   * The version the agent read; anchors resolve there and are carried over later revisions. Null when
+   * every change has an anchor that followed the text, which needs no version and outlives the journal.
+   */
+  readonly baseVersion: ContentVersionNumber | null;
   /** `atomic`: all changes or none; `partial`: every change that still matches. */
   readonly mode: 'atomic' | 'partial';
-  /** When set, a batch removing more than this is refused whole, nothing applied. */
+  /** When set, a batch removing more than this is held whole, nothing applied. */
   readonly deletionThreshold: DeletionThreshold | null;
+  /** Whether to hold the batch whatever it removes, because a person must approve it. */
+  readonly hold: boolean;
   /** Who the changes are attributed to. */
   readonly attribution: ChangeAttribution;
   /** The changes, in request order. */
@@ -193,6 +208,16 @@ export interface ClaimHolder {
   readonly onBehalfOf: string;
 }
 
+/** A change that waits for a person's approval. */
+export interface HeldChange {
+  /** Position in the request. */
+  readonly index: number;
+  /** Follows the text it expects through later edits, also after the live side restarted. */
+  readonly anchor: FollowingRange;
+  /** The first line it is on now, from 1. */
+  readonly line: number;
+}
+
 /** The answer to an edit batch. */
 export type ApplyAnchoredEditsResult =
   | {
@@ -217,8 +242,14 @@ export type ApplyAnchoredEditsResult =
       readonly version: ContentVersionNumber;
     }
   | {
-      /** The batch would remove more than the threshold; nothing applied. */
-      readonly kind: 'over_threshold';
+      /** The batch fits but waits for a person: it removes more than the threshold, or was to be held. Nothing applied. */
+      readonly kind: 'held';
+      /** Whether it removes more than the threshold. */
+      readonly overThreshold: boolean;
+      /** Each change that fits, with an anchor that follows its text until it is decided. */
+      readonly held: readonly HeldChange[];
+      /** The changes that do not fit, in partial mode; empty in atomic mode. */
+      readonly refused: readonly AnchoredEditOutcome[];
       /** Characters it would remove. */
       readonly removedChars: number;
       /** Length of the document. */
@@ -422,7 +453,7 @@ export interface CollaborativeDocumentService {
    * Applies an agent's anchored edit batch, checking each expected text inside the transaction.
    *
    * @param request - The batch, its base version, mode, threshold, attribution and deadline.
-   * @returns The per-change outcomes, "too old", "over threshold", "overlapping", or a write error.
+   * @returns The per-change outcomes, "too old", "held", "overlapping", or a write error.
    * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
    */
   applyAnchoredEdits(request: ApplyAnchoredEditsRequest): Promise<Result<ApplyAnchoredEditsResult, CollaborativeWriteError>>;

@@ -138,7 +138,7 @@ describe('Prisma mention and agent request stores', () => {
         mentions: new PrismaReviewMentionRepository(prisma),
         requests: new PrismaAgentRequestRepository(prisma),
       },
-      { project: PROJECTS.first, document: documents.first, grants: GRANTS, userId: USER.value, otherUserId: OTHER_USER.value },
+      { project: PROJECTS.first, document: documents.first, grants: GRANTS, userId: USER.value },
     );
   });
 });
@@ -177,7 +177,7 @@ describe('Prisma store of what an agent has waiting', () => {
         reviews: new PrismaReviewCommentRepository(prisma),
         pendingActions: new PrismaPendingActionRepository(prisma),
       },
-      { projects: PROJECTS, documents, grants: GRANTS, userId: USER.value, otherUserId: OTHER_USER.value },
+      { projects: PROJECTS, documents, grants: GRANTS, userId: USER.value },
     );
   });
 });

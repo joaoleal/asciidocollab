@@ -10,7 +10,7 @@ import type {
   SuggestionApplicationOutcome,
   UndoAcceptedChangesUseCase,
 } from '@asciidocollab/domain';
-import { INVALID, isCount, isRecord, parseDocument, parseJson, parseList, toBase64, UUID_REGEX, type EndpointAnswer } from './endpoint-body.js';
+import { BASE64_REGEX, INVALID, isCount, isRecord, parseDocument, parseJson, parseList, toBase64, UUID_REGEX, type EndpointAnswer } from './endpoint-body.js';
 
 /** Path of the internal endpoint the API calls for anchors that follow the places suggestions change. */
 export const ANCHOR_PLACES_PATH = '/internal/collab/anchor-places';
@@ -27,8 +27,6 @@ export interface SuggestionUseCases {
   /** Takes back accepted ones. */
   undoAcceptedChanges: Pick<UndoAcceptedChangesUseCase, 'execute'>;
 }
-
-const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
 
 function parsePlace(value: unknown): PlaceToFollow | null {
   if (!isRecord(value)) return null;

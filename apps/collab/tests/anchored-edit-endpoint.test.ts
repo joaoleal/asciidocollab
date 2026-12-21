@@ -175,6 +175,13 @@ describe('parsing anchored edit requests', () => {
       deadline: new Date(5),
     });
     expect(parseApplyAnchoredEditsBody(JSON.stringify(body))?.deletionThreshold).toBeNull();
+    expect(parseApplyAnchoredEditsBody(JSON.stringify(body))?.hold).toBe(false);
+    const held = { ...body, baseVersion: undefined, hold: true, edits: [{ ...body.edits[0], anchor: { relPos: 'AQID' } }] };
+    expect(parseApplyAnchoredEditsBody(JSON.stringify(held))).toMatchObject({
+      baseVersion: null,
+      hold: true,
+      edits: [{ anchor: { kind: 'followed', anchor: new Uint8Array([1, 2, 3]) } }],
+    });
     expect(parseApplyAnchoredEditsBody(JSON.stringify({ ...body, attribution: { userId: USER_ID } }))?.attribution).toMatchObject({ grantId: null, agentName: null });
   });
 
@@ -182,6 +189,8 @@ describe('parsing anchored edit requests', () => {
     ['no JSON', '{'],
     ['another document id', JSON.stringify({ ...body, yjsStateId: 'y' })],
     ['no version', JSON.stringify({ ...body, baseVersion: undefined })],
+    ['a hold that is no flag', JSON.stringify({ ...body, hold: 'yes' })],
+    ['an anchor that is not base64', JSON.stringify({ ...body, edits: [{ ...body.edits[0], anchor: { relPos: '%' } }] })],
     ['another mode', JSON.stringify({ ...body, mode: 'force' })],
     ['no deadline', JSON.stringify({ ...body, deadline: undefined })],
     ['no attribution', JSON.stringify({ ...body, attribution: undefined })],
@@ -207,7 +216,24 @@ describe('answering anchored edit requests', () => {
 
   it.each<[string, ApplyAnchoredEditsResult, Record<string, unknown>]>([
     ['too old', { kind: 'too_old', version: 7 }, { tooOld: true, version: 7 }],
-    ['over threshold', { kind: 'over_threshold', removedChars: 9, documentChars: 10 }, { overThreshold: true, removedChars: 9, documentChars: 10 }],
+    [
+      'held',
+      {
+        kind: 'held',
+        overThreshold: true,
+        held: [{ index: 1, anchor: new Uint8Array([1, 2, 3]), line: 4 }],
+        refused: [{ index: 0, status: 'changed', current: 'x' }],
+        removedChars: 9,
+        documentChars: 10,
+      },
+      {
+        overThreshold: true,
+        held: [{ index: 1, relPos: 'AQID', line: 4 }],
+        refused: [{ index: 0, status: 'changed', current: 'x' }],
+        removedChars: 9,
+        documentChars: 10,
+      },
+    ],
     ['overlapping', { kind: 'overlapping', indexes: [0, 2] }, { overlapping: [0, 2] }],
   ])('writes "%s"', async (_case, value, wire) => {
     expect(await answerApplyAnchoredEdits(raw, answering({ success: true, value }))).toEqual({ status: 200, body: wire });

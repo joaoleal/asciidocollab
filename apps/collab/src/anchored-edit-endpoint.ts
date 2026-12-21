@@ -6,9 +6,9 @@ import type {
   ApplyAnchoredEditsUseCase,
   ChangeAttribution,
   DeletionThreshold,
-  EditAnchor,
+  LiveEditAnchor,
 } from '@asciidocollab/domain';
-import { INVALID, isCount, isRecord, parseDocument, parseJson, parseList, toBase64, UUID_REGEX, type EndpointAnswer } from './endpoint-body.js';
+import { BASE64_REGEX, INVALID, isCount, isRecord, parseDocument, parseJson, parseList, toBase64, UUID_REGEX, type EndpointAnswer } from './endpoint-body.js';
 
 /** Path of the internal endpoint the API calls to apply an agent's edit batch. */
 export const APPLY_ANCHORED_EDITS_PATH = '/internal/collab/apply-anchored-edits';
@@ -19,8 +19,12 @@ export interface AnchoredEditUseCases {
   applyAnchoredEdits: Pick<ApplyAnchoredEditsUseCase, 'execute'>;
 }
 
-function parseAnchor(value: unknown): EditAnchor | null {
+function parseAnchor(value: unknown): LiveEditAnchor | null {
   if (!isRecord(value)) return null;
+  if (value.relPos !== undefined) {
+    if (typeof value.relPos !== 'string' || !BASE64_REGEX.test(value.relPos)) return null;
+    return { kind: 'followed', anchor: new Uint8Array(Buffer.from(value.relPos, 'base64')) };
+  }
   if (Array.isArray(value.lines)) {
     const [from, to]: unknown[] = value.lines;
     return value.lines.length === 2 && isCount(from) && isCount(to) ? { kind: 'lines', from, to } : null;
@@ -65,11 +69,14 @@ export function parseApplyAnchoredEditsBody(raw: string): ApplyAnchoredEditsRequ
   const attribution = parseAttribution(json.attribution);
   const edits = parseList(json.edits, parseEdit);
   const deletionThreshold = parseThreshold(json.deletionThreshold);
-  const { baseVersion, mode, deadline } = json;
+  const { baseVersion = null, hold = false, mode, deadline } = json;
   if (document === null || attribution === null || edits === null) return null;
   if (json.deletionThreshold !== undefined && deletionThreshold === null) return null;
-  if (!isCount(baseVersion) || !isCount(deadline) || (mode !== 'atomic' && mode !== 'partial')) return null;
-  return { document, baseVersion, mode, deletionThreshold, attribution, edits, deadline: new Date(deadline) };
+  // Only an anchor that followed the text can be found without a version.
+  if (baseVersion !== null && !isCount(baseVersion)) return null;
+  if (baseVersion === null && edits.some(({ anchor }) => anchor.kind !== 'followed')) return null;
+  if (typeof hold !== 'boolean' || !isCount(deadline) || (mode !== 'atomic' && mode !== 'partial')) return null;
+  return { document, baseVersion, mode, deletionThreshold, hold, attribution, edits, deadline: new Date(deadline) };
 }
 
 function outcomeToWire(outcome: AnchoredEditOutcome): Record<string, unknown> {
@@ -96,8 +103,10 @@ export async function answerApplyAnchoredEdits(raw: string, { applyAnchoredEdits
     case 'too_old': {
       return { status: 200, body: { tooOld: true, version: value.version } };
     }
-    case 'over_threshold': {
-      return { status: 200, body: { overThreshold: true, removedChars: value.removedChars, documentChars: value.documentChars } };
+    case 'held': {
+      const { overThreshold, held, refused, removedChars, documentChars } = value;
+      const changes = held.map(({ index, anchor, line }) => ({ index, relPos: toBase64(anchor), line }));
+      return { status: 200, body: { overThreshold, held: changes, refused: refused.map((outcome) => outcomeToWire(outcome)), removedChars, documentChars } };
     }
     case 'overlapping': {
       return { status: 200, body: { overlapping: value.indexes } };

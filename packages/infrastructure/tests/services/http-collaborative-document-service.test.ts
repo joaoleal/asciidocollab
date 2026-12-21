@@ -67,6 +67,7 @@ const request = () => ({
   baseVersion: 41,
   mode: 'atomic' as const,
   deletionThreshold: { percent: 20, chars: 2000 },
+  hold: false,
   attribution: { userId, grantId, agentName: 'Helper' },
   edits: [
     { anchor: { kind: 'lines' as const, from: 2, to: 3 }, expected: 'a', replacement: 'b' },
@@ -220,12 +221,36 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
       expect(await broken.applyAnchoredEdits(request())).toEqual({ success: false, error: new ApplyOutcomeUnknownError() });
     });
 
-    it('reads an over-threshold answer', async () => {
-      const { adapter } = adapterAnswering(() => Response.json({ overThreshold: true, removedChars: 900, documentChars: 1000 }));
-      expect(await adapter.applyAnchoredEdits(request())).toEqual({
+    it('asks for a batch to be held and reads where its changes are', async () => {
+      const { adapter, sent } = adapterAnswering(() =>
+        Response.json({
+          held: [{ index: 1, relPos: rangeOnWire, line: 7 }],
+          refused: [{ index: 0, status: 'changed', current: null }],
+          overThreshold: true,
+          removedChars: 900,
+          documentChars: 1000,
+        }),
+      );
+      expect(await adapter.applyAnchoredEdits({ ...request(), hold: true })).toEqual({
         success: true,
-        value: { kind: 'over_threshold', removedChars: 900, documentChars: 1000 },
+        value: {
+          kind: 'held',
+          overThreshold: true,
+          held: [{ index: 1, anchor: range, line: 7 }],
+          refused: [{ index: 0, status: 'changed', current: null }],
+          removedChars: 900,
+          documentChars: 1000,
+        },
       });
+      expect(sent[0]?.body).toMatchObject({ hold: true });
+    });
+
+    it('sends the anchors changes were held with, without a version', async () => {
+      const { adapter, sent } = adapterAnswering(() => Response.json({ held: 'x' }));
+      const edits = [{ anchor: { kind: 'followed' as const, anchor: range }, expected: 'a', replacement: 'b' }];
+      expect(await adapter.applyAnchoredEdits({ ...request(), baseVersion: null, edits })).toEqual({ success: false, error: new ApplyOutcomeUnknownError() });
+      expect(sent[0]?.body).toMatchObject({ edits: [{ anchor: { relPos: rangeOnWire } }] });
+      expect(sent[0]?.body).not.toHaveProperty('baseVersion');
     });
 
     it.each([

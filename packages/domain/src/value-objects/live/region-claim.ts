@@ -41,7 +41,7 @@ export class RegionClaim {
   /**
    * Makes a claim.
    *
-   * @param properties - The holder, the place and the holder's last request.
+   * @param properties - Who holds which place, and when they last asked.
    * @returns The claim.
    * @throws {ValidationError} When the range is not two whole offsets in order.
    */

@@ -32,6 +32,7 @@ function setup() {
     baseVersion: base,
     mode: 'atomic',
     deletionThreshold: null,
+    hold: false,
     attribution: { userId: USER, grantId: GRANT, agentName: 'Helper' },
     edits: [{ anchor: { kind: 'lines', from: 2, to: 2 }, expected: 'beta', replacement: 'BETA' }],
     deadline: new Date(clock.now().getTime() + 5000),
@@ -109,7 +110,7 @@ describe('InMemoryCollaborativeDocumentService', () => {
       deletionThreshold: { percent: 10, chars: 2000 },
       edits: [{ anchor: { kind: 'lines', from: 1, to: 3 }, expected: 'alpha\nbeta\ngamma', replacement: '' }],
     }));
-    expect(result).toEqual({ success: true, value: { kind: 'over_threshold', removedChars: 16, documentChars: 16 } });
+    expect(result).toEqual({ success: true, value: { kind: 'held', overThreshold: true, held: [{ index: 0, anchor: expect.anything(), line: 1 }], refused: [], removedChars: 16, documentChars: 16 } });
     expect(service.contentOf(document)).toBe('alpha\nbeta\ngamma');
   });
 

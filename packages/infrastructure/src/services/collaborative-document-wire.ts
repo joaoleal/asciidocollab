@@ -12,7 +12,8 @@ import type {
   ApplySuggestionsResult,
   ChangesSince,
   DocumentRevision,
-  EditAnchor,
+  HeldChange,
+  LiveEditAnchor,
   RefusedClaim,
   SuggestionApplicationOutcome,
   TextEdit,
@@ -72,10 +73,10 @@ function rangeFromWire(value: unknown): Uint8Array | null {
 /**
  * Builds the wire shape of an edit anchor.
  *
- * @param anchor - Lines, section or occurrence.
+ * @param anchor - Lines, section, occurrence, or an anchor that followed the text.
  * @returns The JSON anchor of the internal contract.
  */
-function anchorToWire(anchor: EditAnchor): JsonRecord {
+function anchorToWire(anchor: LiveEditAnchor): JsonRecord {
   switch (anchor.kind) {
     case 'lines': {
       return { lines: [anchor.from, anchor.to] };
@@ -85,6 +86,9 @@ function anchorToWire(anchor: EditAnchor): JsonRecord {
     }
     case 'occurrence': {
       return { occurrence: { text: anchor.text, n: anchor.n } };
+    }
+    case 'followed': {
+      return { relPos: rangeToWire(anchor.anchor) };
     }
   }
 }
@@ -174,8 +178,9 @@ export function anchoredEditsToWire(request: ApplyAnchoredEditsRequest): JsonRec
   return {
     projectId: request.document.projectId.value,
     yjsStateId: request.document.yjsStateId.value,
-    baseVersion: request.baseVersion,
+    ...(request.baseVersion === null ? {} : { baseVersion: request.baseVersion }),
     mode: request.mode,
+    ...(request.hold ? { hold: true } : {}),
     ...(request.deletionThreshold === null ? {} : { deletionThreshold: request.deletionThreshold }),
     attribution: {
       userId: request.attribution.userId.value,
@@ -222,6 +227,18 @@ function anchoredOutcomeFromWire(value: unknown): AnchoredEditOutcome | null {
 }
 
 /**
+ * Reads one change that waits for a person.
+ *
+ * @param value - The JSON change.
+ * @returns The change, or null when malformed.
+ */
+function heldChangeFromWire(value: unknown): HeldChange | null {
+  if (!isRecord(value) || !isCount(value.index) || !isCount(value.line)) return null;
+  const anchor = rangeFromWire(value.relPos);
+  return anchor === null ? null : { index: value.index, anchor, line: value.line };
+}
+
+/**
  * Reads the answer to an anchored-edits request.
  *
  * @param body - The parsed JSON body.
@@ -235,7 +252,12 @@ export function anchoredEditsResultFromWire(body: unknown): ApplyAnchoredEditsRe
     return isCount(first) && isCount(second) ? { kind: 'overlapping', indexes: [first, second] } : null;
   }
   if (!isCount(body.removedChars) || !isCount(body.documentChars)) return null;
-  if (body.overThreshold === true) return { kind: 'over_threshold', removedChars: body.removedChars, documentChars: body.documentChars };
+  if (body.held !== undefined) {
+    const held = listFromWire(body.held, heldChangeFromWire);
+    const refused = listFromWire(body.refused, anchoredOutcomeFromWire);
+    if (held === null || refused === null || typeof body.overThreshold !== 'boolean') return null;
+    return { kind: 'held', overThreshold: body.overThreshold, held, refused, removedChars: body.removedChars, documentChars: body.documentChars };
+  }
   const outcomes = listFromWire(body.outcomes, anchoredOutcomeFromWire);
   if (!isCount(body.version) || outcomes === null) return null;
   return { kind: 'evaluated', version: body.version, outcomes, removedChars: body.removedChars, documentChars: body.documentChars };

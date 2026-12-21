@@ -57,6 +57,7 @@ async function opened(text: string) {
       baseVersion: version.value,
       mode: 'atomic',
       deletionThreshold: null,
+      hold: false,
       attribution: ATTRIBUTION,
       edits,
       deadline: new Date(world.clock.now().getTime() + 10_000),
@@ -150,11 +151,14 @@ describe('ApplyAnchoredEditsUseCase', () => {
     const { world, apply, text } = await opened(`${'x'.repeat(50)}\n${'y'.repeat(48)}\n`);
     const cut = [lines(1, 1, 'x'.repeat(50), 'x'.repeat(29))];
     expect(await apply(cut, { deletionThreshold: { percent: 20, chars: 2000 } })).toEqual({
-      kind: 'over_threshold',
+      kind: 'held',
+      overThreshold: true,
+      held: [{ index: 0, anchor: expect.anything(), line: 1 }],
+      refused: [],
       removedChars: 21,
       documentChars: 100,
     });
-    expect(await apply(cut, { deletionThreshold: { percent: 100, chars: 20 } })).toMatchObject({ kind: 'over_threshold' });
+    expect(await apply(cut, { deletionThreshold: { percent: 100, chars: 20 } })).toMatchObject({ kind: 'held' });
     expect(world.gateway.changes).toEqual([]);
     expect(text()).toHaveLength(100);
     expect(await apply(cut, { deletionThreshold: { percent: 21, chars: 21 } })).toMatchObject({ kind: 'evaluated', removedChars: 21, documentChars: 100 });
@@ -163,7 +167,35 @@ describe('ApplyAnchoredEditsUseCase', () => {
   it('counts text that is replaced by as much other text as removed', async () => {
     const { apply } = await opened('some words of a person\n');
     const result = await apply([lines(1, 1, 'some words of a person', 'NOTHING LIKE IT AT ALL')], { deletionThreshold: { percent: 50, chars: 2000 } });
-    expect(result).toMatchObject({ kind: 'over_threshold', removedChars: 22 });
+    expect(result).toMatchObject({ kind: 'held', removedChars: 22 });
+  });
+
+  it('holds a batch a person must approve, and applies it later wherever its text is by then', async () => {
+    const { world, type, apply, text } = await opened('one\ntwo\nthree\n');
+    const edits = [lines(2, 2, 'two', 'dos'), lines(3, 3, 'three', '3')];
+    const answer = await apply(edits, { hold: true });
+    if (answer.kind !== 'held') throw new Error(answer.kind);
+    expect(answer).toMatchObject({ overThreshold: false, refused: [], held: [{ index: 0, line: 2 }, { index: 1, line: 3 }] });
+    expect(text()).toBe('one\ntwo\nthree\n');
+
+    await type(0, 0, 'zero\n');
+    await world.journal.discard(DOCUMENT);
+    const later = answer.held.map(({ index, anchor }) => ({ ...edits[index], anchor: { kind: 'followed' as const, anchor } }));
+    expect(statuses(await apply(later, { baseVersion: null }))).toEqual(['0 applied', '1 applied']);
+    expect(text()).toBe('zero\none\ndos\n3\n');
+    expect(await apply(later, { baseVersion: null })).toMatchObject({ kind: 'evaluated', outcomes: [{ status: 'changed' }, { status: 'changed' }] });
+  });
+
+  it('holds only what fits, and nothing at all when a change of a whole batch does not', async () => {
+    const { apply } = await opened('one\ntwo\n');
+    const edits = [lines(1, 1, 'eins', '1'), lines(2, 2, 'two', '2')];
+    expect(await apply(edits, { hold: true, mode: 'partial' })).toMatchObject({ kind: 'held', held: [{ index: 1 }], refused: [{ index: 0, status: 'changed' }] });
+    expect(statuses(await apply(edits, { hold: true }))).toEqual(['0 changed']);
+  });
+
+  it('finds a named place only in a version', async () => {
+    const { apply } = await opened('one\n');
+    expect(statuses(await apply([lines(1, 1, 'one', 'uno')], { baseVersion: null }))).toEqual(['0 changed']);
   });
 
   it('reports conflicts rather than the size of a batch that applies nothing anyway', async () => {

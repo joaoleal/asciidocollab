@@ -19,11 +19,11 @@ export interface MarkerSnapshot {
 
 /** Drives one adapter on behalf of the contract. */
 export interface AgentChangeMarkerContractDriver {
-  /** Calls `saveAll` with new marks in one document. */
+  // Calls `saveAll` with new marks in one document.
   save(document: MarkedDocument, markers: readonly MarkerSnapshot[]): Promise<void>;
-  /** Calls `listForDocument`. */
+  // Calls `listForDocument`.
   list(document: MarkedDocument, limit: number): Promise<MarkerSnapshot[]>;
-  /** Calls `expireBefore`. */
+  // Calls `expireBefore`.
   expireBefore(cutoff: Date): Promise<number>;
 }
 

@@ -31,8 +31,11 @@ or `{ tooOld: true, version }`.
 Inside `exclusive`: read the journal and claims, resolve anchors at `baseVersion` and carry them over later
 revisions; then in one `transact`, compare `expected` and apply right to left (research D7, D23). Response:
 `{ version, outcomes: [{ index, status: "applied" | "changed" | "claimed", current?, heldBy?, range? }], removedChars, documentChars }`.
-`baseVersion` too old → `{ tooOld: true, version }`, nothing applied. A `deletionThreshold` in the request makes the answer
-`{ overThreshold: true, removedChars, documentChars }` with nothing applied (research D7). `removedChars` counts the
+`baseVersion` too old → `{ tooOld: true, version }`, nothing applied. A batch that removes more than the
+`deletionThreshold`, or any batch sent with `hold: true` (a person must approve it), is held: nothing is applied and the
+answer is `{ overThreshold, held: [{ index, relPos, line }], refused: [outcome…], removedChars, documentChars }` (research D7).
+Each `relPos` follows the text the change expects, so an approval up to 24 hours later sends the changes with
+`"anchor": { "relPos": "…" }` and no `baseVersion`: it needs no journal and works after a restart; `expected` is compared as always. `removedChars` counts the
 characters of the document that disappear, however much is added; lines that only move are not counted. Two changes that
 reach into the same text → `{ overlapping: [i, j] }`, nothing applied. In `atomic` mode with a change that cannot land,
 only the changes that failed are listed. `503` when people typed during every attempt to find the places. The

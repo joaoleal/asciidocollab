@@ -13,6 +13,9 @@ export interface EndpointAnswer {
 /** The form of every id on the wire. */
 export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** The form of an anchor on the wire. */
+export const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
+
 /** The answer to a body that cannot be read. */
 export const INVALID: EndpointAnswer = { status: 400, body: { error: 'Invalid body' } };
 

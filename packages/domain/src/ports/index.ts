@@ -161,6 +161,8 @@ export type {
   DocumentRevision,
   ChangesSince,
   EditAnchor,
+  HeldChange,
+  LiveEditAnchor,
   AnchoredEdit,
   ChangeAttribution,
   DeletionThreshold,
