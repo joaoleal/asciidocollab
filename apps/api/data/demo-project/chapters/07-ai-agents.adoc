@@ -88,6 +88,54 @@ to a <<git,git repository>>, and if the repository is disconnected they turn bac
 into choices a person reviews.
 ====
 
+[#ai-suggestions]
+=== Suggestions and proposals
+
+An agent that may suggest changes sends them as *suggestions*. Each one replaces,
+inserts or deletes one passage, and changes nothing in the document until a person
+accepts it. Suggestions that belong together arrive as one *proposal*, which has a
+title and the agent's reason.
+
+You find them in two places:
+
+* in the file, where the passage is marked in the editor and the comments rail
+  shows a card with the old and new wording;
+* in the list behind the *Waiting for review* button in the project header, which
+  collects the suggestions of every file and filters them by agent and by file.
+
+Every member sees suggestions. Editors and owners decide on them:
+
+Accept:: The tick on the card puts the new text into the document in one click.
+You do not have to open the file.
+Reject:: The cross closes the suggestion. *Reject with a reason* also tells the
+agent why, so its next attempt can take that into account.
+Accept or reject several:: The bar above the cards decides on all the suggestions
+shown, or on one proposal. It covers only what is on your screen; a suggestion
+that arrives while you read is left alone.
+Undo:: After you accept, a notice offers *Undo* for 20 seconds. It puts the old
+text back and opens the suggestion again.
+
+If somebody edits the passage before you decide, the suggestion is marked
+*Outdated* and cannot be accepted. The card shows the text as it is now, so that
+you can still make the change by hand.
+
+[#ai-ask]
+=== Asking an agent for work
+
+You can ask a connected agent for work where the work is. Select a passage, write a
+comment and type `@`. The list offers the people in the project and, apart from
+them, the agents, each named with the member it works for, such as "Writer for
+Ana". A task can also be assigned to an agent, like to any member.
+
+The comment then says whether the agent was asked. By default an agent takes
+requests only from the member it works for. That member can let the project's
+other editors ask it too, when approving the agent. An agent cannot ask another
+agent, and one that is paused or has no access to the file is not asked; the
+comment gives the reason.
+
+The agent answers in the same thread and links its suggestions to it. Accepting the
+last open suggestion that answers a task closes the task.
+
 [#ai-safety]
 === The safety model
 

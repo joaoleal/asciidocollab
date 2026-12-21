@@ -60,13 +60,20 @@ TIP: These features light up only when a main file is set. This tour ships with
 `index.adoc` already designated, which is why the cross-file links throughout
 these chapters resolve.
 
-=== Review comments and tasks
+[#review]
+=== Comments, tasks and suggestions
 
 Reviewers do not have to edit prose to give feedback. Editors and owners can
 attach *review comments* to specific spans of the document and convert them into
 *tasks* to track follow-up. Comments live in a side rail anchored to the text
 they discuss, so a conversation stays pinned to the exact sentence it is about —
-even as the surrounding document changes.
+even as the surrounding document changes. Type `@` in a comment to name a member,
+who is then notified.
 
-You have now met the collaboration model. The final chapter covers getting your
+To propose other wording without changing the text, select the passage, start a
+comment and switch to *Suggest a change*. The suggestion marks the words
+that go and the words that come, and an editor or owner accepts it with one click
+or rejects it. <<ai-suggestions,AI agents>> use the same suggestions.
+
+You have now met the collaboration model. The next chapter covers getting your
 work out of the browser: <<exporting,exporting and themes>>.

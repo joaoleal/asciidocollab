@@ -33,12 +33,15 @@ build step — just write.
 
 {product-name} projects have three roles:
 
-Viewer:: Read-only access. Can open files, browse the outline, search, and
-export to PDF — but cannot change the text.
-Editor:: Everything a viewer can do, plus editing content and leaving review
-comments.
+Viewer:: Read-only access. Can open files, browse the outline, search, see
+comments and suggestions, and export to PDF — but cannot change the text.
+Editor:: Everything a viewer can do, plus editing content, leaving review
+comments, suggesting changes, and accepting or rejecting suggestions.
 Owner:: Full control, including project settings, the render configuration, the
 main-file designation, and inviting collaborators.
+
+An AI agent has no role of its own. It works for one member, within that member's
+role and the <<ai-agents,limits the member and the owners set>>.
 
 [IMPORTANT]
 ====
@@ -60,13 +63,16 @@ editing, create your own project and paste in snippets you like from here.
 | Multi-file documents, tables, and conditional content.
 
 | <<collaborating,Collaborating>>
-| Real-time editing, presence, outline, search, and review.
+| Real-time editing, presence, outline, search, comments, and suggested changes.
 
 | <<exporting,Exporting & Themes>>
 | PDF export, render configuration, code callouts, and live math.
 
 | <<git,Working with Git>>
 | Connecting a remote, everyday sync, branches, history, and merge conflicts.
+
+| <<ai-agents,Working with AI agents>>
+| Connecting an agent, asking it for work, and deciding on what it suggests.
 |===
 
 Ready? Let's start with the language. Continue to
