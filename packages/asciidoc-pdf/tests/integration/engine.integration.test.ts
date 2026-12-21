@@ -83,6 +83,7 @@ interface HarnessSummary {
   readonly determinism: HarnessDeterminism;
   readonly sourceMap: HarnessSourceMap;
   readonly alignment: HarnessAlignment;
+  readonly chapterPages: { readonly heading: number; readonly body: number; readonly before: number };
   readonly suggestedWarmBudgetMs: number;
 }
 
@@ -141,6 +142,7 @@ function parseSummary(value: unknown): HarnessSummary {
   const sizes = record(root['sizes'], 'sizes');
   const highlighting = record(root['highlighting'], 'highlighting');
   const determinism = record(root['determinism'], 'determinism');
+  const chapterPages = record(root['chapterPages'], 'chapterPages');
   const sourceMap = record(root['sourceMap'], 'sourceMap');
   return {
     ran: true,
@@ -196,6 +198,11 @@ function parseSummary(value: unknown): HarnessSummary {
       sample: sourceMapSample(sourceMap['sample'], 'sourceMap.sample'),
     },
     alignment: parseAlignment(root['alignment']),
+    chapterPages: {
+      heading: numberAt(chapterPages['heading'], 'chapterPages.heading'),
+      body: numberAt(chapterPages['body'], 'chapterPages.body'),
+      before: numberAt(chapterPages['before'], 'chapterPages.before'),
+    },
     suggestedWarmBudgetMs: numberAt(root['suggestedWarmBudgetMs'], 'suggestedWarmBudgetMs'),
   };
 }
@@ -374,6 +381,12 @@ describe('Asciidoctor-PDF engine (real wasm)', () => {
     expect(summary.alignment.pageCount).toBeGreaterThan(0);
     expect(summary.alignment.maxMappedPage).toBeLessThanOrEqual(summary.alignment.pageCount);
     expect(summary.alignment.pagesWithinDocument).toBe(true);
+  });
+
+  it('maps a chapter heading to the page it is printed on, after its page break', () => {
+    expect(summary.chapterPages.before).toBeGreaterThan(0);
+    expect(summary.chapterPages.body).toBeGreaterThan(summary.chapterPages.before);
+    expect(summary.chapterPages.heading).toBe(summary.chapterPages.body);
   });
 
   it('records each list line at its own layout position, not a shared approximation', () => {

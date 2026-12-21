@@ -678,7 +678,7 @@ const PAGE_COUNT_GLOBAL = '$__asciidocollab_page_count';
  * the current page and the block's TOP as a fraction of page height from the top (Prawn's `y` is the
  * absolute position measured up from the page bottom, so `(page_height - y) / page_height` is the
  * distance down from the top). Capture happens BEFORE `super` lays the block out, so `y`/`page` are the
- * block's starting position. Every step is wrapped so a hook failure can never break the render — a
+ * block's starting position; a heading is captured after its page break instead. Every step is wrapped so a hook failure can never break the render — a
  * failed capture simply omits that entry. The prepend is guarded so re-running on the warm VM is inert.
  */
 const SOURCEMAP_SHIM = [
@@ -687,9 +687,28 @@ const SOURCEMAP_SHIM = [
   // exactly once per warm VM (Ruby forbids `def <Const::Path>.method`, so an ancestor check is the guard).
   'module ::AsciidocollabSourceMap',
   // `convert` fires for every block node. Record the node's own line at its top position.
+  //
+  // A heading is the exception: laying it out may first break to a new page (a chapter always does), so
+  // the position before `super` is where the previous text ended. It is recorded by the destination hook
+  // below, and the earlier position only backs up a section that prints no heading.
   '  def convert(node, *rest)',
-  '    __asciidocollab_record_node(node)',
+  '    unless __asciidocollab_heading?(node)',
+  '      __asciidocollab_record_node(node)',
+  '      return super',
+  '    end',
+  '    pos = __asciidocollab_position',
+  '    result = super',
+  '    __asciidocollab_emit(__asciidocollab_lineno_of(node), pos[0], pos[1]) if pos',
+  '    result',
+  '  end',
+  // The engine registers a heading's link destination right after any page break and right before inking
+  // the heading, so the live cursor is then where the heading is printed.
+  '  def add_dest_for_block(node, *rest, **opts)',
+  '    __asciidocollab_record_node(node) if __asciidocollab_heading?(node)',
   '    super',
+  '  end',
+  '  def __asciidocollab_heading?(node)',
+  '    node.respond_to?(:context) && (node.context == :section || node.context == :floating_title)',
   '  end',
   // `traverse_list_item` is the single choke point that lays out list-item principal text (ulist,
   // olist, colist), dlist descriptions, and qanda terms/answers — none of which pass through

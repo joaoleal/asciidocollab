@@ -678,6 +678,17 @@ async function main() {
   const paddingInert = bytesEqual(alignResult.bytes, unpaddedResult.bytes);
   log(`Alignment padding inert (padded vs stripped render byte-identical): ${paddingInert}`);
 
+  // A chapter starts on a page of its own, and the page break belongs to the chapter's own layout: its
+  // heading has to be mapped to the page it is printed on, not to where the text before it ended.
+  const chapterLines = ['= Book', ':doctype: book', '', '== First', '', 'One.', '', '== Second', '', 'Two.'];
+  vm.writeFile(`/project/${ALIGN_ROOT}`, new TextEncoder().encode(chapterLines.join('\n')));
+  const chapterResult = await invokeConvert({ vm, request: alignRequest });
+  if (!chapterResult.ok) throw new Error(`Chapter convert failed: ${chapterResult.error.message}`);
+  const chapterPageOf = (text) =>
+    chapterResult.sourceMap?.find((entry) => entry.line === chapterLines.indexOf(text) + 1)?.page ?? 0;
+  const chapterPages = { heading: chapterPageOf('== Second'), body: chapterPageOf('Two.'), before: chapterPageOf('One.') };
+  log(`Chapter heading pages: ${JSON.stringify(chapterPages)}`);
+
   // Suggested warm re-render budget: the measured warm time plus generous headroom, rounded up to a
   // clean ceiling so it is a stable, assertable number rather than a moving measurement.
   const suggestedWarmBudgetMs = Math.max(500, Math.ceil((warmReconvertMs * 2) / 500) * 500);
@@ -735,6 +746,7 @@ async function main() {
       entryCount: alignMap.length,
       rows: alignmentRows,
     },
+    chapterPages,
     suggestedWarmBudgetMs,
   };
 
