@@ -84,7 +84,7 @@ function serverMisuses(): string[] {
       const specifier = ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement) ? statement.moduleSpecifier : undefined;
       if (specifier === undefined || !ts.isStringLiteral(specifier)) continue;
       const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
-      if (clause?.isTypeOnly === true) continue;
+      if (clause?.phaseModifier === ts.SyntaxKind.TypeKeyword) continue;
       const target = resolveModule(file, specifier.text);
       if (target === null) continue;
       if (!isClientModule(parse(target))) {
