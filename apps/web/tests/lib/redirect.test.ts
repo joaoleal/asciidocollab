@@ -21,6 +21,22 @@ describe('isInternalPath', () => {
     expect(isInternalPath('//evil.com')).toBe(false);
   });
 
+  test('a path a browser reads as another host is not internal', () => {
+    // Browsers treat a backslash like a slash, and drop tabs and line breaks from an address.
+    for (const path of ['/\\evil.com', '/\\/evil.com', '\\\\evil.com', '/\t/evil.com', '/\n/evil.com', '/\r\\evil.com', '/..//evil.com', '/.//evil.com']) {
+      expect(isInternalPath(path)).toBe(false);
+    }
+  });
+
+  test('a path holding a backslash or a control character anywhere is not internal', () => {
+    for (const path of ['/dashboard\\x', '/dash\u0000board', '/dashboard?x=\u007F', '/a\u0085b']) expect(isInternalPath(path)).toBe(false);
+  });
+
+  test('a path with a query and a fragment is internal, encoded characters included', () => {
+    expect(isInternalPath('/oauth/authorize?redirect_uri=https%3A%2F%2Fa.example%2Fcb&state=%5C#x')).toBe(true);
+    expect(isInternalPath('/dashboard?next=//elsewhere')).toBe(true);
+  });
+
   test("empty string is not internal", () => {
     expect(isInternalPath('')).toBe(false);
   });

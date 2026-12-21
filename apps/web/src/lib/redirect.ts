@@ -1,11 +1,21 @@
+/** Resolves a path the way a browser does; the host is never contacted. */
+const PLACEHOLDER_ORIGIN = 'http://internal.invalid';
+
+/** A backslash, which browsers read as a slash, or a control character, which they drop from an address. */
+const MISREAD_CHARACTERS = /[\\\p{Cc}]/u;
+
 /**
- * Returns true for same-origin paths, rejecting absolute URLs and protocol-relative URLs.
+ * Tells whether a redirect target stays in this app: it resolves, as a browser resolves it, to a path of
+ * the same origin. A path a browser could read as another host is refused.
  *
  * @param path - The redirect target to validate.
- * @returns True when the path starts with `/` but not `//`.
+ * @returns True only for a path starting with a single `/` that keeps the origin.
  */
 export function isInternalPath(path: string): boolean {
-  return path.startsWith('/') && !path.startsWith('//');
+  if (!path.startsWith('/') || path.startsWith('//') || MISREAD_CHARACTERS.test(path)) return false;
+  if (!URL.canParse(path, PLACEHOLDER_ORIGIN)) return false;
+  const resolved = new URL(path, PLACEHOLDER_ORIGIN);
+  return resolved.origin === PLACEHOLDER_ORIGIN && !resolved.pathname.startsWith('//');
 }
 
 /** The API path an agent authorization returns to after sign-in. */
