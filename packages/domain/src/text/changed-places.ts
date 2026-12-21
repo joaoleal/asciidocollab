@@ -1,10 +1,13 @@
 import type { TextRange } from '@asciidocollab/asciidoc-core';
 import type { RevisionAuthor } from '../ports/storage/collaborative-document-service';
-import { rangeAfter, type TextEdit } from './carry-over';
+import { moverOver, type TextEdit } from './carry-over';
 import { TextPlaces } from './text-anchor';
 
 /** Most places told apart; whoever is that far behind reads the document again. */
 export const CHANGED_PLACES_MAX = 1000;
+
+/** Most steps taken to find the places: each revision takes one per place so far and one per edit of its own. */
+export const CHANGED_PLACES_WORK_MAX = 200_000;
 
 /** One revision, as far as its places go. */
 export interface PlacedRevision {
@@ -26,21 +29,32 @@ export interface ChangedPlace {
   readonly range: TextRange;
 }
 
-function sameAuthor(a: RevisionAuthor, b: RevisionAuthor): boolean {
-  if (a.grantId === null || b.grantId === null) return a.grantId === b.grantId && a.userId.equals(b.userId);
-  return a.grantId.equals(b.grantId);
+/** Tells authors apart: an agent from the person it acts for, and two agents of one person. */
+function keyOf({ grantId, userId }: RevisionAuthor): string {
+  return grantId === null ? `user ${userId.value}` : `grant ${grantId.value}`;
 }
 
-/** Adds a place, joined with those of the same author it touches. */
-function add(places: readonly ChangedPlace[], added: ChangedPlace): ChangedPlace[] {
-  let { from, to } = added.range;
-  const apart = places.filter(({ author, range }) => {
-    if (!sameAuthor(author, added.author) || range.from > to || range.to < from) return true;
-    from = Math.min(from, range.from);
-    to = Math.max(to, range.to);
-    return false;
-  });
-  return [...apart, { ...added, range: { from, to } }];
+function inTextOrder(places: readonly ChangedPlace[]): ChangedPlace[] {
+  return places.toSorted((a, b) => a.range.from - b.range.from || a.range.to - b.range.to);
+}
+
+/** Joins the places of the same author that touch. */
+function joined(places: readonly ChangedPlace[]): ChangedPlace[] {
+  const apart: ChangedPlace[] = [];
+  const lastOf = new Map<string, number>();
+  for (const place of inTextOrder(places)) {
+    const key = keyOf(place.author);
+    const index = lastOf.get(key);
+    const last = index === undefined ? undefined : apart[index];
+    if (index === undefined || last === undefined || last.range.to < place.range.from) {
+      lastOf.set(key, apart.length);
+      apart.push(place);
+    } else {
+      const range = { from: last.range.from, to: Math.max(last.range.to, place.range.to) };
+      apart[index] = { author: place.author, at: new Date(Math.max(last.at.getTime(), place.at.getTime())), range };
+    }
+  }
+  return apart;
 }
 
 /** The places the edits of a revision fill in the text after it. */
@@ -59,18 +73,23 @@ function placesOf({ author, at, edits }: PlacedRevision): ChangedPlace[] {
  *
  * @param revisions - The revisions, the oldest first.
  * @param reported - Whose changes are asked about; the others only move the places.
- * @returns The places from the start of the text to its end, or null when there are too many to list.
+ * @returns The places from the start of the text to its end, or null when there are too many to list or finding them
+ *   takes too long.
  */
 export function changedPlaces(revisions: readonly PlacedRevision[], reported: (author: RevisionAuthor) => boolean): ChangedPlace[] | null {
   let places: ChangedPlace[] = [];
+  let work = 0;
   for (const revision of revisions) {
-    places = places.map((place) => ({ ...place, range: rangeAfter(place.range, revision.edits) }));
+    work += places.length + revision.edits.length;
+    if (work > CHANGED_PLACES_WORK_MAX) return null;
+    const move = moverOver(revision.edits);
+    places = places.map(({ author, at, range }) => ({ author, at, range: move(range) }));
     if (!reported(revision.author)) continue;
     if (places.length + revision.edits.length > 2 * CHANGED_PLACES_MAX) return null;
-    for (const place of placesOf(revision)) places = add(places, place);
+    places = joined([...places, ...placesOf(revision)]);
     if (places.length > CHANGED_PLACES_MAX) return null;
   }
-  return places.toSorted((a, b) => a.range.from - b.range.from || a.range.to - b.range.to);
+  return inTextOrder(places);
 }
 
 /**

@@ -20,8 +20,9 @@ covers the content returned.
 `{ version, changes: [{ by: { kind: "user" | "agent", userId, grantId? }, at, lines: [from, to], text, overlapsClaim }] }`
 or `{ tooOld: true, version, overlapsClaim }`. One entry per author and place, joined over all their revisions, with
 `at` the last one's ISO time. `lines` count in the current text and `text` is what those lines say now. The text that
-was removed is journaled for collab's own use and never leaves it. More than 1000 places, or typing that never pauses
-long enough to read, answer `tooOld` and `503`. `overlapsClaim` is always false here; see `session-changes`.
+was removed is journaled for collab's own use and never leaves it. More than 1000 places, or more than
+200,000 steps to find them (each revision takes one per place found so far and one per edit of its own), answer
+`tooOld`; typing that never pauses long enough to read answers `503`. `overlapsClaim` is always false here; see `session-changes`.
 
 ## `POST /internal/collab/session-changes`
 
@@ -30,7 +31,8 @@ long enough to read, answer `tooOld` and `503`. `overlapsClaim` is always false 
 agent's request, whatever the number of its sessions (at most 5, of at most 10 files each): it renews each session's
 entry and claims, and tells what others changed in each document since the version the agent last saw, with
 `overlapsClaim` for the lines of that session's own claims. With `mayClaim: false` (the grant may no longer edit or
-suggest in that project) the session's claims are released instead of renewed.
+suggest in that project) the session's claims are released instead of renewed. A document several sessions saw at the same version is read once,
+and no further document is read once the deadline passed: the answer is then `deadlineExceeded`.
 
 ## `POST /internal/collab/apply-anchored-edits`
 

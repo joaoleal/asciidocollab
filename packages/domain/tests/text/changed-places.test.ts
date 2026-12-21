@@ -1,5 +1,5 @@
 import { AgentGrantId, UserId } from '../../src';
-import { CHANGED_PLACES_MAX, changedPlaces, linesChanged } from '../../src/text/changed-places';
+import { CHANGED_PLACES_MAX, CHANGED_PLACES_WORK_MAX, changedPlaces, linesChanged } from '../../src/text/changed-places';
 import type { TextEdit } from '../../src/text/carry-over';
 import type { RevisionAuthor } from '../../src/ports/storage/collaborative-document-service';
 
@@ -9,6 +9,23 @@ const AGENT: RevisionAuthor = { kind: 'agent', userId: ANNA.userId, grantId: Age
 const at = (minute: number): Date => new Date(Date.UTC(2026, 11, 10, 10, minute));
 const everyone = (): boolean => true;
 const revision = (author: RevisionAuthor, minute: number, ...edits: TextEdit[]) => ({ author, at: at(minute), edits });
+
+/** Edits that count how often they are looked at. */
+function counted() {
+  const looks = { count: 0 };
+  const edit = (from: number, insert: string): TextEdit => ({
+    get from() {
+      looks.count += 1;
+      return from;
+    },
+    to: from,
+    insert,
+  });
+  return { looks, edit };
+}
+const spread = (edit: (from: number, insert: string) => TextEdit, start: number) =>
+  Array.from({ length: CHANGED_PLACES_MAX }, (_, index) => edit(start + index * 10, 'x'));
+const byPeople = ({ kind }: RevisionAuthor): boolean => kind === 'user';
 
 describe('changedPlaces', () => {
   it('finds where each change is after the later ones', () => {
@@ -48,6 +65,34 @@ describe('changedPlaces', () => {
     const edits = Array.from({ length: CHANGED_PLACES_MAX + 1 }, (_, index) => ({ from: index * 10, to: index * 10, insert: 'x' }));
     expect(changedPlaces([revision(ANNA, 1, ...edits)], everyone)).toBeNull();
     expect(changedPlaces([revision(ANNA, 1, ...edits.slice(1))], everyone)).toHaveLength(CHANGED_PLACES_MAX);
+  });
+
+  describe('the work it does', () => {
+    it('does not grow with the places times the edits', () => {
+      const { looks, edit } = counted();
+      const places = changedPlaces([revision(ANNA, 1, ...spread(edit, 0)), revision(AGENT, 2, ...spread(edit, 5))], byPeople);
+      expect(places).toHaveLength(CHANGED_PLACES_MAX);
+      expect(looks.count).toBeLessThan(50 * CHANGED_PLACES_MAX);
+    });
+
+    it('stops before a revision that would take more than it may do', () => {
+      const { looks, edit } = counted();
+      const first = revision(ANNA, 1, ...spread(edit, 0));
+      const later = Math.floor(CHANGED_PLACES_WORK_MAX / CHANGED_PLACES_MAX);
+      const revisions = Array.from({ length: later - 2 }, () => revision(AGENT, 2, { from: 0, to: 0, insert: 'x' }));
+      expect(changedPlaces([first, ...revisions], byPeople)).toHaveLength(CHANGED_PLACES_MAX);
+      looks.count = 0;
+      expect(changedPlaces([first, ...revisions, revision(AGENT, 3, edit(1, 'x')), revision(AGENT, 3, edit(1, 'x')), revision(AGENT, 3, edit(1, 'x'))], byPeople)).toBeNull();
+      const whole = looks.count;
+      looks.count = 0;
+      expect(changedPlaces([first, ...revisions, ...Array.from({ length: 5000 }, () => revision(AGENT, 3, edit(1, 'x')))], byPeople)).toBeNull();
+      expect(looks.count).toBeLessThanOrEqual(whole);
+    });
+
+    it('allows any number of changes in one place', () => {
+      const typing = Array.from({ length: 20_000 }, (_, index) => revision(ANNA, 1, { from: index, to: index, insert: 'x' }));
+      expect(changedPlaces(typing, everyone)).toEqual([{ author: ANNA, at: at(1), range: { from: 0, to: 20_000 } }]);
+    });
   });
 });
 

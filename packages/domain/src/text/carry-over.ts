@@ -277,11 +277,16 @@ export function carryRange(range: TextRange, revisions: readonly (readonly TextE
   return current;
 }
 
-/** How much longer edits make a text. */
-function growth(edits: readonly TextEdit[]): number {
-  let sum = 0;
-  for (const { from, to, insert } of edits) sum += insert.length - (to - from);
-  return sum;
+/** The place of the first item a test holds for, when it holds for every item after it too; the length when for none. */
+function firstIndex<T>(items: readonly T[], holds: (item: T) => boolean): number {
+  let low = 0;
+  let high = items.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (holds(items[middle])) high = middle;
+    else low = middle + 1;
+  }
+  return low;
 }
 
 /**
@@ -293,11 +298,31 @@ function growth(edits: readonly TextEdit[]): number {
  * @returns The range in the text after them.
  */
 export function rangeAfter(range: TextRange, edits: readonly TextEdit[]): TextRange {
-  const touching = edits.filter((edit) => touches(edit, range));
-  const from = Math.min(range.from, ...touching.slice(0, 1).map((edit) => edit.from));
-  const to = Math.max(range.to, ...touching.slice(-1).map((edit) => edit.to));
-  const shift = growth(edits.filter((edit) => edit.to <= from && !touches(edit, range)));
-  return { from: from + shift, to: to + shift + growth(touching) };
+  return moverOver(edits)(range);
+}
+
+/**
+ * Prepares to carry many ranges over the same edits, so that each takes a search among them instead of a
+ * walk over all.
+ *
+ * @param edits - The edits, ordered and not overlapping.
+ * @returns What {@link rangeAfter} answers for a range and these edits.
+ */
+export function moverOver(edits: readonly TextEdit[]): (range: TextRange) => TextRange {
+  // How much longer the text is after the edits before each index.
+  const growth = [0];
+  for (const { from, to, insert } of edits) growth.push((growth.at(-1) ?? 0) + insert.length - (to - from));
+  return (range) => {
+    let first = firstIndex(edits, ({ to }) => to >= range.from);
+    let end = firstIndex(edits, ({ from }) => from > range.to);
+    while (first < end && !touches(edits[first], range)) first += 1;
+    while (first < end && !touches(edits[end - 1], range)) end -= 1;
+    if (first >= end) {
+      const shift = growth[firstIndex(edits, ({ to }) => to > range.from)];
+      return { from: range.from + shift, to: range.to + shift };
+    }
+    return { from: Math.min(range.from, edits[first].from) + growth[first], to: Math.max(range.to, edits[end - 1].to) + growth[end] };
+  };
 }
 
 /** Finds what is where a range was, after revisions that may have touched it. */
