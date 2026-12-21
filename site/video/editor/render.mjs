@@ -20,7 +20,10 @@ const BUILD = path.resolve(HERE, '../build');
 const OUT = path.join(BUILD, 'out');
 const CACHE = process.env.HYPERFRAMES_CACHE_DIR ?? path.join(os.homedir(), '.hyperframes-cache');
 mkdirSync(CACHE, { recursive: true, mode: 0o700 });
-const env = { ...process.env, HYPERFRAMES_CACHE_DIR: CACHE, HYPERFRAMES_NO_TELEMETRY: '1', DO_NOT_TRACK: '1', HYPERFRAMES_NO_UPDATE_CHECK: '1', HYPERFRAMES_SKIP_SKILLS: '1' };
+// A clip's extracted frames take several gigabytes, which a /tmp held in memory cannot spare.
+const TMP = path.join(BUILD, 'tmp');
+mkdirSync(TMP, { recursive: true });
+const env = { ...process.env, TMPDIR: TMP, HYPERFRAMES_CACHE_DIR: CACHE, HYPERFRAMES_NO_TELEMETRY: '1', DO_NOT_TRACK: '1', HYPERFRAMES_NO_UPDATE_CHECK: '1', HYPERFRAMES_SKIP_SKILLS: '1' };
 
 execFileSync('node', [path.join(HERE, 'build.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', env });
 mkdirSync(OUT, { recursive: true });

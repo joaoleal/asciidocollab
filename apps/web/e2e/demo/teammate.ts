@@ -31,7 +31,15 @@ function authedUrl(name: string): string {
   return `http://teammate:${DEV_REMOTE_TOKEN}@127.0.0.1:${PORT}/${name}.git`;
 }
 
-function git(cwd: string, gitArguments: readonly string[]): string {
+/** Who a commit is by. */
+export interface Author {
+  readonly name: string;
+  readonly email: string;
+}
+
+const RITA: Author = { name: 'Rita Teammate', email: 'rita@example.com' };
+
+function git(cwd: string, gitArguments: readonly string[], author = RITA): string {
   return execFileSync('git', ['-c', 'credential.helper=', '-c', 'commit.gpgsign=false', ...gitArguments], {
     cwd,
     env: {
@@ -40,10 +48,10 @@ function git(cwd: string, gitArguments: readonly string[]): string {
       // SSH_ASKPASS dialog, and terminal prompts are off. A refused push fails instead.
       GIT_ASKPASS: '',
       GIT_TERMINAL_PROMPT: '0',
-      GIT_AUTHOR_NAME: 'Rita Teammate',
-      GIT_AUTHOR_EMAIL: 'rita@example.com',
-      GIT_COMMITTER_NAME: 'Rita Teammate',
-      GIT_COMMITTER_EMAIL: 'rita@example.com',
+      GIT_AUTHOR_NAME: author.name,
+      GIT_AUTHOR_EMAIL: author.email,
+      GIT_COMMITTER_NAME: author.name,
+      GIT_COMMITTER_EMAIL: author.email,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   }).toString();
@@ -65,8 +73,9 @@ interface WorkingCopy {
  * @param branch - Branch to change.
  * @param message - Commit message.
  * @param edit - Receives the working copy; reads/writes files there.
+ * @param author - Who the commit is by; the teammate by default.
  */
-export function pushChangesTo(remoteUrl: string, branch: string, message: string, edit: (files: WorkingCopy) => void): void {
+export function pushChangesTo(remoteUrl: string, branch: string, message: string, edit: (files: WorkingCopy) => void, author = RITA): void {
   const work = mkdtempSync(path.join(tmpdir(), 'adc-teammate-'));
   try {
     git(work, ['clone', '--quiet', '--branch', branch, remoteUrl, 'repo']);
@@ -81,7 +90,7 @@ export function pushChangesTo(remoteUrl: string, branch: string, message: string
       move: (from, to) => renameSync(path.join(root, from), path.join(root, to)),
     });
     git(root, ['add', '-A']);
-    git(root, ['commit', '--quiet', '-m', message]);
+    git(root, ['commit', '--quiet', '-m', message], author);
     git(root, ['push', '--quiet', 'origin', branch]);
   } finally {
     rmSync(work, { recursive: true, force: true });

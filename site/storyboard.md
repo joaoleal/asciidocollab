@@ -64,7 +64,7 @@ a diagram, and both previews update. No narration, no captions.
 | 2 | Wendy's comment appears in the panel on the right, linked to the highlighted passage | The comment stays on that passage, even when the text around it changes. | Comments stay on their passage |
 | 3 | Ana Rita replies, fixes the sentence, and resolves the thread | Ana Rita replies, fixes the sentence, and resolves the thread. | Reply and resolve |
 | 4 | Wendy turns another comment into a task, assigned to Peter with a due date | Another comment becomes a task for Peter, with a due date. | Turn a comment into a task |
-| 5 | The list of open comments and tasks across every file; click one to jump to it | Everything still open across the guide is in one list. | Every open item in one list |
+| 5 | The list of comments and tasks across every file; click one to jump to it | All comments and tasks across the guide are in one list. | All comments and tasks in one list |
 
 ## 5. PDF (about 50 s)
 

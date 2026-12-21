@@ -37,6 +37,9 @@ export const CAST = {
 /** The project's name, as the dashboard shows it. */
 export const PROJECT_NAME = "Tidewater Operator's Guide";
 
+/** Names and product terms in the guide, which the project's dictionary accepts. */
+const DICTIONARY = ['Chidinma', 'Okafor', 'Lindqvist', 'Northgate', 'Tomás', 'Vásquez', 'Fernhill', 'RHEL', 'chrony', 'tcp', 'S3', 'Mats', 'Haldane', 'Tidewater'];
+
 /**
  * Path of a person's saved session, for opening their recorded window already signed in.
  *
@@ -76,7 +79,8 @@ export async function prepareCast(browser: Browser): Promise<void> {
     await page.getByLabel(/password/i).fill(PASSWORD);
     await page.getByRole('button', { name: /sign in/i }).click();
     await page.waitForURL(/\/dashboard/);
-    const me: { avatarKey?: string | null; displayName?: string } = await (await page.request.get(`${API_URL}/auth/me`)).json();
+    const meResponse = await page.request.get(`${API_URL}/auth/me`);
+    const me: { avatarKey?: string | null; displayName?: string } = await meResponse.json();
     if (me.avatarKey === person.avatarKey && me.displayName === person.name) {
       await context.storageState({ path: sessionOf(person) });
       await context.close();
@@ -201,10 +205,35 @@ export async function clearProjects(page: Page): Promise<void> {
  * @param members - People to add, with their project role.
  * @returns The project's id.
  */
-export async function stageProject(page: Page, members: readonly { person: Person; role: 'editor' | 'viewer' }[]): Promise<string> {
+export async function stageProject(page: Page, members: readonly { person: Person; role: 'owner' | 'editor' | 'viewer' }[]): Promise<string> {
   await clearProjects(page);
   const projectId = await importViaUi(page, remoteFor(publishSampleProject()));
   await expect(page.getByTestId('tree-node-guide.adoc')).toBeVisible({ timeout: 30_000 });
+  await settleProject(page, projectId);
+  for (const { person, role } of members) await addMember(page, projectId, person, role);
+  return projectId;
+}
+
+/**
+ * Adds a person to a project.
+ *
+ * @param page - An owner's page.
+ * @param projectId - The project.
+ * @param person - Who to add.
+ * @param role - Their role in it.
+ */
+export async function addMember(page: Page, projectId: string, person: Person, role: 'owner' | 'editor' | 'viewer'): Promise<void> {
+  const added = await page.request.post(`${API_URL}/api/projects/${projectId}/members`, { data: { email: person.email, role } });
+  if (!added.ok()) throw new Error(`Adding ${person.name} failed: ${added.status()} ${await added.text()}`);
+}
+
+/**
+ * Names a freshly imported sample project, sets its main file and fills its dictionary.
+ *
+ * @param page - Ana Rita's page.
+ * @param projectId - The project.
+ */
+export async function settleProject(page: Page, projectId: string): Promise<void> {
   const tree = await page.request.get(`${API_URL}/projects/${projectId}/files`);
   if (tree.ok()) {
     const main = findNode(await tree.json(), 'guide.adoc');
@@ -212,11 +241,10 @@ export async function stageProject(page: Page, members: readonly { person: Perso
   }
   const renamed = await page.request.patch(`${API_URL}/api/projects/${projectId}`, { data: { name: PROJECT_NAME } });
   if (!renamed.ok()) throw new Error(`Renaming the project failed: ${renamed.status()} ${await renamed.text()}`);
-  for (const { person, role } of members) {
-    const added = await page.request.post(`${API_URL}/api/projects/${projectId}/members`, { data: { email: person.email, role } });
-    if (!added.ok()) throw new Error(`Adding ${person.name} failed: ${added.status()} ${await added.text()}`);
+  for (const term of DICTIONARY) {
+    const accepted = await page.request.post(`${API_URL}/api/projects/${projectId}/dictionary`, { data: { term } });
+    if (!accepted.ok()) throw new Error(`Adding "${term}" to the dictionary failed: ${accepted.status()} ${await accepted.text()}`);
   }
-  return projectId;
 }
 
 /** Depth-first search of a file-tree response for the node named `name`. */

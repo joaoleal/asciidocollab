@@ -99,9 +99,9 @@
         },
         {
           "id": "s5",
-          "onScreen": "The list of open comments and tasks across every file; click one to jump to it",
-          "narration": "Everything still open across the guide is in one list.",
-          "caption": "Every open item in one list"
+          "onScreen": "The list of comments and tasks across every file; click one to jump to it",
+          "narration": "All comments and tasks across the guide are in one list.",
+          "caption": "All comments and tasks in one list"
         }
       ]
     },

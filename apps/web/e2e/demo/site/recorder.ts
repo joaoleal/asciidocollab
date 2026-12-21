@@ -12,7 +12,7 @@ import { path as ghostPath } from 'ghost-cursor';
  * footage into the finished clip.
  */
 
-/** Size of every recorded page, in CSS pixels. */
+/** Size of a recorded page, in CSS pixels, unless its clip asks for another. */
 export const PAGE_SIZE = { width: 1280, height: 800 };
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../..');
@@ -20,6 +20,9 @@ const REPO_ROOT = path.resolve(__dirname, '../../../../..');
 export const VIDEO_ROOT = path.join(REPO_ROOT, 'site/video');
 const PUBLIC_ROOT = path.join(VIDEO_ROOT, 'build/public');
 const FRAMES_ROOT = path.join(VIDEO_ROOT, 'build/frames');
+
+/** How long the windows are captured before the clip's clock starts. */
+const WARM_UP_MS = 2000;
 
 /** Pause after a narration line before the next step starts. */
 const AFTER_LINE_MS = 700;
@@ -29,8 +32,21 @@ interface Script {
   readonly clips: Record<string, { readonly title: string; readonly steps: readonly { readonly id: string; readonly caption: string }[] }>;
 }
 
-/** How the frame is laid out during a step. */
-export type Layout = { readonly kind: 'single'; readonly actor: string } | { readonly kind: 'split'; readonly actors: readonly [string, string] };
+/** A rectangle of a recorded page, in CSS pixels. */
+export interface Area {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * How the frame is laid out during a step. Two windows side by side show only the `view` area of their
+ * pages, so their text stays large enough to read; without one they show the whole page.
+ */
+export type Layout =
+  | { readonly kind: 'single'; readonly actor: string }
+  | { readonly kind: 'split'; readonly actors: readonly [string, string]; readonly view?: Area };
 
 interface Sample {
   t: number;
@@ -58,18 +74,39 @@ interface FocusRecord {
 }
 
 interface Frame {
-  wallMs: number;
+  /** When the frame was drawn, on the clip's clock. */
+  t: number;
   file: string;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const random = (low: number, high: number) => low + Math.random() * (high - low);
 
+/** What must never be on screen: checker marks, error messages, warning notes and diagnostics. */
+const WARNINGS = [
+  '.cm-lintRange',
+  '.cm-lint-marker',
+  '[role="alert"]',
+  '[aria-label="PDF export diagnostics"]',
+  '[class*="border-destructive"]',
+  '[class*="bg-destructive/"]',
+].join(', ');
+
+/** How often a window on screen is checked for warnings. */
+const GUARD_EVERY_MS = 400;
+
+/** How long a person pauses after a keystroke: longest after a line, longer after a word. */
+function pauseAfter(character: string): number {
+  if (character === '\n') return random(260, 420);
+  return /[\s.,;:]/.test(character) ? random(110, 200) : random(45, 105);
+}
+
 /** One recorded person: their window, its screencast, and their pointer. */
 export class Actor {
   private readonly frames: Frame[] = [];
+  private captured = 0;
   private screencast: CDPSession | undefined;
-  private position = { x: PAGE_SIZE.width / 2, y: PAGE_SIZE.height / 2 };
+  private position: { x: number; y: number };
   readonly samples: Sample[] = [];
   readonly clicks: Sample[] = [];
 
@@ -87,7 +124,9 @@ export class Actor {
     readonly context: BrowserContext,
     /** The window that is recorded. */
     readonly page: Page,
-  ) {}
+  ) {
+    this.position = { x: clip.page.width / 2, y: clip.page.height / 2 };
+  }
 
   private get frameDirectory(): string {
     return path.join(FRAMES_ROOT, this.clip.name, this.slug);
@@ -95,7 +134,7 @@ export class Actor {
 
   /** File-safe form of the person's name. */
   get slug(): string {
-    return this.name.normalize('NFD').replaceAll(/[^A-Za-z]+/g, '-').toLowerCase();
+    return this.name.normalize('NFD').replaceAll(/[\u0300-\u036F]/g, '').replaceAll(/[^A-Za-z]+/g, '-').toLowerCase();
   }
 
   /**
@@ -107,36 +146,50 @@ export class Actor {
     mkdirSync(this.frameDirectory, { recursive: true });
     const session = await this.context.newCDPSession(this.page);
     session.on('Page.screencastFrame', (event) => {
-      const file = path.join(this.frameDirectory, `${String(this.frames.length).padStart(6, '0')}.jpg`);
+      const file = path.join(this.frameDirectory, `${String(this.captured++).padStart(6, '0')}.jpg`);
       writeFileSync(file, Buffer.from(event.data, 'base64'));
-      this.frames.push({ wallMs: (event.metadata.timestamp ?? Date.now() / 1000) * 1000, file });
+      const t = this.clip.at((event.metadata.timestamp ?? Date.now() / 1000) * 1000);
+      if (t !== null) this.frames.push({ t, file });
       session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
     });
     await session.send('Page.startScreencast', {
       format: 'jpeg',
       quality: 92,
-      maxWidth: PAGE_SIZE.width * 2,
-      maxHeight: PAGE_SIZE.height * 2,
+      maxWidth: this.clip.page.width * 2,
+      maxHeight: this.clip.page.height * 2,
       everyNthFrame: 1,
     });
     this.screencast = session;
   }
 
   /**
+   * Has the page draw one more frame, so the footage shows its state now.
+   */
+  async refresh(): Promise<void> {
+    await this.page.evaluate(() => new Promise<void>((resolve) => {
+      const speck = document.createElement('div');
+      speck.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;background:rgb(0 0 0 / 1%);z-index:9999';
+      document.body.append(speck);
+      requestAnimationFrame(() => requestAnimationFrame(() => { speck.remove(); resolve(); }));
+    })).catch(() => undefined);
+    await sleep(80);
+  }
+
+  /**
    * Stops capturing and encodes the frames into constant-rate footage.
    *
-   * @param untilWallMs - Wall-clock time the footage must last until.
+   * @param until - Time on the clip's clock the footage must last until.
    * @returns The footage's file name and how much of it lies before the clip's start.
    */
-  async finishCapture(untilWallMs: number): Promise<{ video: string; trimMs: number }> {
+  async finishCapture(until: number): Promise<{ video: string; trimMs: number }> {
     await this.screencast?.send('Page.stopScreencast').catch(() => undefined);
     if (this.frames.length === 0) throw new Error(`No frames were captured for ${this.name}.`);
     const lines: string[] = [];
-    this.frames.forEach((frame, index) => {
-      const next = this.frames[index + 1]?.wallMs ?? untilWallMs;
-      lines.push(`file '${frame.file}'`, `duration ${Math.max(0.001, (next - frame.wallMs) / 1000).toFixed(4)}`);
-    });
-    lines.push(`file '${this.frames[this.frames.length - 1].file}'`);
+    for (const [index, frame] of this.frames.entries()) {
+      const next = this.frames[index + 1]?.t ?? until;
+      lines.push(`file '${frame.file}'`, `duration ${Math.max(0.001, (next - frame.t) / 1000).toFixed(4)}`);
+    }
+    lines.push(`file '${this.frames.at(-1)?.file}'`);
     const list = path.join(this.frameDirectory, 'frames.txt');
     writeFileSync(list, `${lines.join('\n')}\n`);
     const video = `${this.slug}.mp4`;
@@ -145,7 +198,25 @@ export class Actor {
       '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list,
       '-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-crf', '14', '-preset', 'slow', output,
     ]);
-    return { video, trimMs: Math.max(0, this.clip.zeroWallMs - this.frames[0].wallMs) };
+    return { video, trimMs: Math.max(0, -this.frames[0].t) };
+  }
+
+  /**
+   * The warnings showing in this window now.
+   *
+   * @returns One description per warning on screen.
+   */
+  async warnings(): Promise<string[]> {
+    const found = await this.page
+      .evaluate((selector) => [...document.querySelectorAll(selector)]
+        .filter((element) => {
+          const box = element.getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight && element.checkVisibility();
+        })
+        .map((element) => `${element.className.toString().slice(0, 60)}: ${(element.textContent ?? '').slice(0, 120)}`), WARNINGS)
+      // The window is between two pages: there is nothing to read, and the next check covers it.
+      .catch(() => []);
+    return found.map((warning) => `${this.name}: ${warning}`);
   }
 
   /**
@@ -204,13 +275,28 @@ export class Actor {
    * @param options - `modifiers` to hold during the click.
    */
   async click(target: Locator, options: { modifiers?: ('Control' | 'Shift')[] } = {}): Promise<void> {
-    const point = await this.moveTo(target);
-    for (const key of options.modifiers ?? []) await this.page.keyboard.down(key);
+    await this.press(await this.moveTo(target), options.modifiers ?? []);
+  }
+
+  /**
+   * Moves to a page coordinate and clicks there.
+   *
+   * @param point - Where to click, in CSS pixels.
+   * @param options - `modifiers` to hold during the click.
+   */
+  async clickAt(point: { x: number; y: number }, options: { modifiers?: ('Control' | 'Shift')[] } = {}): Promise<void> {
+    await this.glide(point);
+    await this.press(point, options.modifiers ?? []);
+  }
+
+  /** Presses and releases the mouse button at `point`, where the pointer already is. */
+  private async press(point: { x: number; y: number }, modifiers: readonly ('Control' | 'Shift')[]): Promise<void> {
+    for (const key of modifiers ?? []) await this.page.keyboard.down(key);
     await this.page.mouse.down();
     this.clicks.push({ t: this.clip.now(), x: point.x, y: point.y });
     await sleep(random(70, 120));
     await this.page.mouse.up();
-    for (const key of options.modifiers ?? []) await this.page.keyboard.up(key);
+    for (const key of modifiers) await this.page.keyboard.up(key);
     await sleep(random(350, 500));
   }
 
@@ -221,10 +307,8 @@ export class Actor {
    */
   async type(text: string): Promise<void> {
     for (const character of text) {
-      if (character === '\n') await this.page.keyboard.press('Enter');
-      else await this.page.keyboard.type(character);
-      const pause = character === '\n' ? random(260, 420) : /[\s.,;:]/.test(character) ? random(110, 200) : random(45, 105);
-      await sleep(pause);
+      await (character === '\n' ? this.page.keyboard.press('Enter') : this.page.keyboard.type(character));
+      await sleep(pauseAfter(character));
     }
     await sleep(350);
   }
@@ -232,12 +316,12 @@ export class Actor {
   /**
    * Has the editor zoom on `target` from now until `holdMs` after `action` finishes.
    *
-   * @param target - Region to zoom on.
+   * @param target - Element or area of the page to zoom on.
    * @param action - What happens there.
    * @param holdMs - How long to stay zoomed after it.
    */
-  async focusOn(target: Locator, action: () => Promise<void>, holdMs = 900): Promise<void> {
-    const box = await target.boundingBox();
+  async focusOn(target: Locator | Area, action: () => Promise<void>, holdMs = 900): Promise<void> {
+    const box = 'boundingBox' in target ? await target.boundingBox() : target;
     const from = this.clip.now();
     await action();
     await sleep(holdMs);
@@ -254,15 +338,22 @@ export class Clip {
   readonly focus: FocusRecord[] = [];
   /** Wall-clock time the clip starts. */
   zeroWallMs = 0;
+  private captureWallMs = 0;
+  /** Spans of waiting removed from the clip, in wall-clock time. */
+  private readonly cuts: { from: number; until: number }[] = [];
+  private readonly seenWarnings = new Set<string>();
   private readonly script: Script;
   private readonly durations: Record<string, Record<string, number>>;
 
   /**
    * @param name - The clip's id in `site/video/script.json`.
+   * @param page - Size of every window in the clip, in CSS pixels.
    */
   constructor(
     /** The clip's id in `site/video/script.json`. */
     readonly name: string,
+    /** Size of every window in the clip, in CSS pixels. */
+    readonly page: { readonly width: number; readonly height: number } = PAGE_SIZE,
   ) {
     this.script = JSON.parse(readFileSync(path.join(VIDEO_ROOT, 'script.json'), 'utf8'));
     this.durations = JSON.parse(readFileSync(path.join(VIDEO_ROOT, 'build/audio/durations.json'), 'utf8'));
@@ -281,7 +372,55 @@ export class Clip {
    * @returns Elapsed time on the clip's clock.
    */
   now(): number {
-    return Date.now() - this.zeroWallMs;
+    const now = Date.now();
+    return this.at(now) ?? now - this.zeroWallMs - this.removedBefore(now);
+  }
+
+  /**
+   * A wall-clock time on the clip's clock.
+   *
+   * @param wallMs - The wall-clock time.
+   * @returns The time in the clip, or null when that moment was cut out of it.
+   */
+  at(wallMs: number): number | null {
+    // Capture starts before the clip does: until then, the clock counts down to a start that is not set.
+    if (this.zeroWallMs === 0) return wallMs - this.captureWallMs - WARM_UP_MS;
+    if (this.cuts.some((cut) => wallMs >= cut.from && wallMs < cut.until)) return null;
+    return wallMs - this.zeroWallMs - this.removedBefore(wallMs);
+  }
+
+  private removedBefore(wallMs: number): number {
+    return this.cuts.reduce((sum, cut) => sum + Math.max(0, Math.min(wallMs, cut.until) - cut.from), 0);
+  }
+
+  /**
+   * Waits for something slow without showing the wait: the clip jumps from before it to after it.
+   *
+   * @param wait - What to wait for.
+   */
+  async cut(wait: () => Promise<unknown>): Promise<void> {
+    const cut = { from: Date.now(), until: Number.POSITIVE_INFINITY };
+    this.cuts.push(cut);
+    await wait();
+    cut.until = Date.now();
+    // The next frame may only come with the next change on screen, so ask for one: what the wait led to
+    // must be in the footage from here on.
+    await Promise.all(this.actors.map((actor) => actor.refresh()));
+  }
+
+  /** Watches the windows on screen for warnings until `done` resolves. */
+  private async guard(layout: Layout, done: Promise<void>): Promise<void> {
+    const names = layout.kind === 'single' ? [layout.actor] : layout.actors;
+    const onScreen = this.actors.filter((actor) => names.includes(actor.name));
+    let running = true;
+    const stop = () => { running = false; };
+    void done.then(stop, stop);
+    while (running) {
+      const cutting = this.at(Date.now()) === null;
+      const found = await Promise.all(onScreen.map((actor) => actor.warnings()));
+      if (!cutting) for (const warning of found.flat()) this.seenWarnings.add(warning);
+      await sleep(GUARD_EVERY_MS);
+    }
   }
 
   /**
@@ -296,11 +435,23 @@ export class Clip {
   async addActor(browser: Browser, name: string, storageState: string, url: string): Promise<Actor> {
     const context = await browser.newContext({
       storageState,
-      viewport: PAGE_SIZE,
-      deviceScaleFactor: 2,
+      // The window's own size and scale, set by the launch arguments: the screencast captures at 1x
+      // when the scale is emulated.
+      viewport: null,
       colorScheme: 'light',
     });
     const page = await context.newPage();
+    if (this.page !== PAGE_SIZE) {
+      const session = await context.newCDPSession(page);
+      const { windowId } = await session.send('Browser.getWindowForTarget');
+      await session.send('Browser.setWindowBounds', { windowId, bounds: { width: this.page.width, height: this.page.height } });
+      await page.waitForFunction((width) => innerWidth === width, this.page.width);
+      await session.detach();
+    }
+    const window = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, scale: devicePixelRatio }));
+    if (window.width !== this.page.width || window.height !== this.page.height || window.scale !== 2) {
+      throw new Error(`The recorded window is ${window.width}x${window.height} at ${window.scale}x, not ${this.page.width}x${this.page.height} at 2x.`);
+    }
     await page.goto(url);
     const actor = new Actor(this, name, context, page);
     this.actors.push(actor);
@@ -309,9 +460,10 @@ export class Clip {
 
   /** Starts every window's capture and then the clip's clock, a moment later so no window starts mid-frame. */
   async start(): Promise<void> {
+    this.captureWallMs = Date.now();
     for (const actor of this.actors) await actor.startCapture();
-    await sleep(1200);
-    this.zeroWallMs = Date.now();
+    await sleep(Math.max(0, this.captureWallMs + WARM_UP_MS - Date.now()));
+    this.zeroWallMs = this.captureWallMs + WARM_UP_MS;
     await sleep(600);
   }
 
@@ -326,7 +478,9 @@ export class Clip {
     const definition = this.script.clips[this.name]?.steps.find((step) => step.id === id);
     const lineMs = (this.durations[this.name]?.[id] ?? 0) * 1000;
     const startMs = this.now();
-    await action();
+    const running = action();
+    await this.guard(layout, running);
+    await running;
     const due = startMs + lineMs + AFTER_LINE_MS;
     if (this.now() < due) await sleep(due - this.now());
     this.steps.push({
@@ -348,20 +502,23 @@ export class Clip {
    */
   async scene(id: string, layout: Layout, action: () => Promise<void>): Promise<void> {
     const startMs = this.now();
-    await action();
+    const running = action();
+    await this.guard(layout, running);
+    await running;
     this.steps.push({ id, startMs, endMs: this.now(), layout, caption: '', audio: null });
   }
 
   /** Stops every capture, encodes the footage and writes the timeline the editor reads. */
   async finish(): Promise<void> {
     await sleep(800);
-    const endWall = Date.now();
+    const end = this.now();
     const actors = [];
-    for (const actor of this.actors) actors.push({ name: actor.name, ...(await actor.finishCapture(endWall)) });
+    for (const actor of this.actors) actors.push({ name: actor.name, ...(await actor.finishCapture(end)) });
     const timeline = {
       clip: this.name,
       title: this.script.clips[this.name]?.title ?? this.name,
-      durationMs: endWall - this.zeroWallMs,
+      durationMs: end,
+      page: this.page,
       actors,
       steps: this.steps,
       pointers: this.actors.map((actor) => ({ actor: actor.name, samples: actor.samples, clicks: actor.clicks })),
@@ -369,5 +526,8 @@ export class Clip {
     };
     writeFileSync(path.join(this.outputDirectory, 'timeline.json'), `${JSON.stringify(timeline, null, 2)}\n`);
     for (const actor of this.actors) await actor.context.close();
+    if (this.seenWarnings.size > 0) {
+      throw new Error(`The clip shows warnings, so it cannot be used:\n${[...this.seenWarnings].join('\n')}`);
+    }
   }
 }

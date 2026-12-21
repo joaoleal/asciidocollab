@@ -25,8 +25,8 @@ const HF = path.join(BUILD, 'hf');
 const FONTS = path.resolve(HERE, '../../ui/font');
 export const CLIPS = ['hero', 'writing', 'collaboration', 'review', 'pdf', 'git'];
 
-/** The recorded browser window, in CSS pixels; every coordinate in a timeline is in this space. */
-const PAGE = { width: 1280, height: 800 };
+/** The recorded browser window in CSS pixels, unless the timeline names another size; every coordinate in a timeline is in this space. */
+const DEFAULT_PAGE = { width: 1280, height: 800 };
 /** The video frame. 1.5× the page, so a 1.7× zoom still reads sharp from a 2× recording. */
 const CANVAS = { width: 1920, height: 1200 };
 const MUSIC_LEVEL = 0.12;
@@ -66,6 +66,7 @@ function musicEnvelope(steps, durations, total) {
 function buildClip(clip) {
   const source = path.join(PUBLIC, clip);
   const timeline = JSON.parse(readFileSync(path.join(source, 'timeline.json'), 'utf8'));
+  const PAGE = timeline.page ?? DEFAULT_PAGE;
   const audioDurations = JSON.parse(readFileSync(path.join(BUILD, 'audio', 'durations.json'), 'utf8'))[clip] ?? {};
   const total = seconds(timeline.durationMs);
   const out = path.join(HF, clip);

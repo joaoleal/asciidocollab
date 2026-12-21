@@ -14,7 +14,8 @@
   const LAYOUT_S = 0.6;
   const CAPTION_FADE_S = 0.3;
   const RIPPLE_S = 0.6;
-  const SPLIT = { width: 924, gap: 36, nameSpace: 70 };
+  const SPLIT = { width: 924, gap: 36, top: 50 };
+  const WHOLE_PAGE = { x: 0, y: 0, width: PAGE.width, height: PAGE.height };
   const total = timeline.durationMs / 1000;
 
   const slug = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -66,9 +67,10 @@
       return places;
     }
     const width = SPLIT.width;
-    const height = (width * PAGE.height) / PAGE.width;
+    const view = layout.view ?? WHOLE_PAGE;
+    const height = (width * view.height) / view.width;
     const left = (CANVAS.width - (2 * width + SPLIT.gap)) / 2;
-    const top = (CANVAS.height - height - SPLIT.nameSpace) / 2;
+    const top = layout.view ? SPLIT.top : (CANVAS.height - height - 70) / 2;
     for (const actor of actors) {
       const index = layout.actors.indexOf(actor.name);
       places.set(
@@ -114,6 +116,16 @@
     return { scale, cx, cy };
   }
 
+  /** What a layout shows of an actor's page: the scale on the canvas, and the page point at the window's centre. */
+  function shot(layout, place, name, ms) {
+    if (layout.kind === 'single') {
+      const { scale, cx, cy } = camera(name, ms);
+      return { scale: (place.width / PAGE.width) * scale, cx, cy };
+    }
+    const view = layout.view ?? WHOLE_PAGE;
+    return { scale: place.width / view.width, cx: view.x + view.width / 2, cy: view.y + view.height / 2 };
+  }
+
   /** The pointer's position at `ms`, interpolated between the recorded samples. */
   function pointerAt(samples, ms) {
     if (samples.length === 0) return null;
@@ -136,7 +148,6 @@
     const k = previous === current ? 1 : ease(into);
     const from = placement(previous.layout);
     const to = placement(current.layout);
-    const zoomed = current.layout.kind === 'single';
 
     for (const actor of actors) {
       const a = from.get(actor.name);
@@ -150,10 +161,11 @@
       actor.glass.style.boxShadow = b.radius > 0 ? `0 18px 50px rgb(24 38 43 / ${(0.18 * k).toFixed(3)})` : 'none';
       actor.label.style.opacity = String(mix(a.named, b.named, k));
 
-      const fit = box.width / PAGE.width;
-      const view = zoomed ? camera(actor.name, ms) : { scale: 1, cx: PAGE.width / 2, cy: PAGE.height / 2 };
+      const before = shot(previous.layout, a, actor.name, ms);
+      const after = shot(current.layout, b, actor.name, ms);
+      const view = { scale: mix(before.scale, after.scale, k), cx: mix(before.cx, after.cx, k), cy: mix(before.cy, after.cy, k) };
       actor.stage.style.transform =
-        `scale(${fit}) translate(${PAGE.width / 2}px, ${PAGE.height / 2}px) scale(${view.scale}) translate(${-view.cx}px, ${-view.cy}px)`;
+        `translate(${box.width / 2}px, ${box.height / 2}px) scale(${view.scale}) translate(${-view.cx}px, ${-view.cy}px)`;
 
       const position = pointerAt(actor.samples, ms);
       actor.pointer.style.opacity = position ? '1' : '0';
