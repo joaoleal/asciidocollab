@@ -150,6 +150,14 @@ describe('lineNumberAt', () => {
 });
 
 describe('resolveAnchorLine', () => {
+  it('resolves no position that names another part of the document, and adds nothing to it', () => {
+    const document = makeDocument('one');
+    const names = [...document.share.keys()];
+    const crafted = Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(new Y.Doc().getText('made-up'), 0));
+    expect(resolveAnchorLine(packRelativePositionPair(crafted, crafted), document, 'one')).toBeNull();
+    expect([...document.share.keys()]).toEqual(names);
+  });
+
   it('resolves a real captured anchor to its current line after an edit above it', () => {
     const document = makeDocument('alpha\nbeta\ngamma\n');
     const passageStart = document.getText(CODEMIRROR_TEXT).toString().indexOf('gamma');

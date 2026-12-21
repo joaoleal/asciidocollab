@@ -2,6 +2,7 @@ import { Server, type Extension } from '@hocuspocus/server';
 import * as Y from 'yjs';
 import { AgentGrantId, FileNodeId, ProjectId, UserId, YjsStateId } from '@asciidocollab/domain';
 import type { LiveDocumentKey } from '@asciidocollab/domain';
+import { packRelativePositionPair } from '@asciidocollab/shared';
 import { describeLiveDocumentGatewayContract } from '../../../packages/domain/tests/ports/live/live-document-gateway.contract';
 import { liveContractFixtures } from '../../../packages/domain/tests/ports/live/live-contract-fixtures';
 import { LIVE_ATTRIBUTION_CONTEXT_KEY, YjsLiveDocumentGateway, roomNameOf } from '../src/yjs-live-document-gateway';
@@ -112,6 +113,27 @@ describe('YjsLiveDocumentGateway', () => {
       Y.applyUpdate(saved, world.states.get(roomNameOf(document)) ?? new Uint8Array());
       expect(saved.getText('codemirror').toString()).toBe('A b C');
     } finally {
+      await world.server.destroy();
+    }
+  });
+
+  it('resolves no position that names another part of the document, and adds nothing to it', async () => {
+    const world = gatewayWorld();
+    const editor = await world.server.hocuspocus.openDirectConnection(roomNameOf(document));
+    try {
+      await editor.transact((live) => live.getText('codemirror').insert(0, 'text'));
+      const live = world.server.hocuspocus.documents.get(roomNameOf(document));
+      if (live === undefined) throw new Error('not loaded');
+      const names = [...live.share.keys()];
+      const crafted = Array.from({ length: 20 }, (_, index) => {
+        const position = Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(new Y.Doc().getText(`made-up-${index}`), 0));
+        return packRelativePositionPair(position, position);
+      });
+      expect(await world.gateway.transact(document, null, (text) => crafted.map((anchor) => text.resolve(anchor)))).toEqual(crafted.map(() => null));
+      expect([...live.share.keys()]).toEqual(names);
+      expect(await world.gateway.transact(document, null, (text) => text.resolve(text.anchorFor({ from: 0, to: 4 })))).toEqual({ from: 0, to: 4 });
+    } finally {
+      await editor.disconnect();
       await world.server.destroy();
     }
   });

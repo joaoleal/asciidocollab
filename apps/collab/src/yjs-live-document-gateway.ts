@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import type { Hocuspocus } from '@hocuspocus/server';
-import { packRelativePositionPair, unpackRelativePositionPair } from '@asciidocollab/shared';
+import { packRelativePositionPair } from '@asciidocollab/shared';
 import type {
   ChangeAttribution,
   FollowingRange,
@@ -10,9 +10,7 @@ import type {
   LiveTextDocument,
   YjsStateStore,
 } from '@asciidocollab/domain';
-
-/** The Y.Text name the editor binding and persistence use for document content. */
-const CODEMIRROR_TEXT = 'codemirror';
+import { CODEMIRROR_TEXT, resolveAnchorRange } from './anchor-positions.js';
 
 /**
  * Key of the direct-connection context that carries who a change is attributed to; the revision
@@ -28,22 +26,6 @@ export const LIVE_ATTRIBUTION_CONTEXT_KEY = 'liveAttribution';
  */
 export function roomNameOf(document: LiveDocumentKey): string {
   return `${document.projectId.value}/${document.yjsStateId.value}`;
-}
-
-/**
- * Turns an opaque anchor back into a pair of relative positions.
- *
- * @param anchor - Bytes from {@link YjsLiveText.anchorFor}.
- * @returns The two positions, or null when the bytes are malformed.
- */
-function decodeAnchor(anchor: FollowingRange): { start: Y.RelativePosition; end: Y.RelativePosition } | null {
-  const unpacked = unpackRelativePositionPair(anchor);
-  if (unpacked === null) return null;
-  try {
-    return { start: Y.decodeRelativePosition(unpacked.start), end: Y.decodeRelativePosition(unpacked.end) };
-  } catch {
-    return null;
-  }
 }
 
 /** The live text of one Y.Doc inside one transaction (or one read). */
@@ -66,12 +48,7 @@ class YjsLiveText implements LiveTextDocument {
   }
 
   resolve(anchor: FollowingRange): LiveRange | null {
-    const positions = decodeAnchor(anchor);
-    if (positions === null) return null;
-    const start = Y.createAbsolutePositionFromRelativePosition(positions.start, this.document);
-    const end = Y.createAbsolutePositionFromRelativePosition(positions.end, this.document);
-    if (start === null || end === null || start.type !== this.ytext || end.type !== this.ytext) return null;
-    return { from: Math.min(start.index, end.index), to: Math.max(start.index, end.index) };
+    return resolveAnchorRange(anchor, this.document);
   }
 
   anchorFor(range: LiveRange): FollowingRange {
