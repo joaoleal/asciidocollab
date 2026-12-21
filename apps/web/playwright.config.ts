@@ -89,6 +89,7 @@ const PREFERENCE_SPECS = [
 // fails it. Same remedy as the preferences: one worker over the group, alongside `chromium`.
 const AGENT_SETTING_SPECS = [
   '**/agent-connect.spec.ts',
+  '**/agent-edits.spec.ts',
   '**/agent-oversight.spec.ts',
   '**/agent-policy.spec.ts',
   '**/agent-requests.spec.ts',
