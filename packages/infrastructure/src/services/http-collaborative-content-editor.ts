@@ -11,6 +11,8 @@ import type {
   AgentPresenceResult,
   ApplyAnchoredEditsRequest,
   ApplyAnchoredEditsResult,
+  AnchorPlacesRequest,
+  AnchorPlacesResult,
   ApplySuggestionsRequest,
   ApplySuggestionsResult,
   ChangesSince,
@@ -38,6 +40,8 @@ import {
   presenceResultFromWire,
   presenceToWire,
   suggestionsResultFromWire,
+  placesResultFromWire,
+  placesToWire,
   suggestionsToWire,
   versionedContentFromWire,
 } from './collaborative-document-wire';
@@ -63,6 +67,9 @@ export const COLLAB_CHANGES_SINCE_PATH = '/internal/collab/changes-since';
 
 /** Path of the internal anchored-edits endpoint on the collaboration server. */
 export const COLLAB_APPLY_ANCHORED_EDITS_PATH = '/internal/collab/apply-anchored-edits';
+
+/** Path of the internal anchor-places endpoint on the collaboration server. */
+export const COLLAB_ANCHOR_PLACES_PATH = '/internal/collab/anchor-places';
 
 /** Path of the internal apply-suggestions endpoint on the collaboration server. */
 export const COLLAB_APPLY_SUGGESTIONS_PATH = '/internal/collab/apply-suggestions';
@@ -374,6 +381,20 @@ export class HttpCollaborativeContentEditor
    */
   async applyAnchoredEdits(request: ApplyAnchoredEditsRequest): Promise<Result<ApplyAnchoredEditsResult, CollaborativeWriteError>> {
     return this.write(COLLAB_APPLY_ANCHORED_EDITS_PATH, anchoredEditsToWire(request), request.deadline, anchoredEditsResultFromWire);
+  }
+
+  /**
+   * Asks for anchors that follow places in a live document.
+   *
+   * @param request - The places, at the version they were read at.
+   * @returns The anchors, the text now at places that changed, "too old", or "unavailable".
+   * @throws {Error} Never; failures are returned.
+   */
+  async anchorPlaces(request: AnchorPlacesRequest): Promise<Result<AnchorPlacesResult, CollaborativeReadError>> {
+    return this.read(COLLAB_ANCHOR_PLACES_PATH, placesToWire(request), (answer) => {
+      const result = placesResultFromWire(answer);
+      return result?.kind === 'evaluated' && result.places.length !== request.places.length ? null : result;
+    });
   }
 
   /**

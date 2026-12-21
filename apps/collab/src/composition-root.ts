@@ -21,7 +21,10 @@ import {
 import {
   OpenCollaborationSessionUseCase,
   CloseCollaborationSessionUseCase,
+  AnchorPlacesUseCase,
+  ApplySuggestionsUseCase,
   ReadVersionedDocumentUseCase,
+  UndoAcceptedChangesUseCase,
   RecordAgentFileActivityUseCase,
   ListActiveAgentsUseCase,
   RecordRevisionUseCase,
@@ -159,6 +162,9 @@ export async function compositionRoot() {
   const live = {
     readVersioned: new ReadVersionedDocumentUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
     recordAgentFileActivity: new RecordAgentFileActivityUseCase({ activity: agentFileActivity, documents: documentRepository, clock }),
+    anchorPlaces: new AnchorPlacesUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
+    applySuggestions: new ApplySuggestionsUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
+    undoAcceptedChanges: new UndoAcceptedChangesUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
     listActiveAgents: new ListActiveAgentsUseCase({ activity: agentFileActivity, clock }),
     releaseIdleJournals: new ReleaseIdleJournalsUseCase({ journal: revisionJournal, activity: agentFileActivity, gateway: liveGateway, clock }),
   };

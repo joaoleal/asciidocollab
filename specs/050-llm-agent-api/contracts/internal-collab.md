@@ -36,21 +36,35 @@ revisions; then in one `transact`, compare `expected` and apply right to left (r
 applied revision is journaled with the attribution, and the applied ranges are returned as relative position pairs
 for change markers (research D12).
 
+## `POST /internal/collab/anchor-places`
+
+```json
+{ "projectId": "…", "yjsStateId": "…", "baseVersion": 1797800000412, "places": [{ "from": 120, "to": 168, "expected": "…" }] }
+```
+
+Turns the places a proposal changes into anchors that follow the text, before the suggestions are stored. `from` and
+`to` count characters at `baseVersion` and are carried over later changes; the text there must still equal `expected`.
+Response: `{ places: [{ status: "anchored", relPos: "<base64>" } | { status: "changed", current: string | null }] }`, in
+request order, or `{ tooOld: true, version }`. Read-only: no `deadline`, no attribution. `503` when the document cannot
+be read.
+
 ## `POST /internal/collab/apply-suggestions`
 
 ```json
-{ "projectId": "…", "yjsStateId": "…", "attribution": { "userId": "…" },
-  "items": [{ "id": "…", "anchor": { "relPos": ["<base64>", "<base64>"] }, "expected": "…", "replacement": "…" }] }
+{ "projectId": "…", "yjsStateId": "…", "deadline": 1797800030000, "attribution": { "userId": "…" },
+  "items": [{ "id": "…", "anchor": { "relPos": "<base64>" }, "expected": "…", "replacement": "…" }] }
 ```
 
-Applies accepted suggestions to the live document, loading it when no one has it open (research D9). Each anchor is a
-relative-position pair resolved in the live document; the expected-text check is the shared rule from
-`packages/domain` (D7). Matching items are applied in one transaction attributed to the accepting user; a suggestion is
-never partly applied. Response: `{ version, outcomes: [{ id, status: "applied" | "changed", current?, range?,
-replaced? }] }`, where `range` (relative positions) and `replaced` (the old text) let the accept notice offer Undo.
-Undo uses the `undo` item shape, which has no suggestion id (the suggestions are deleted):
-`{ "undo": { "anchor": { "relPos": […] }, "expected": "<accepted text>", "replacement": "<replaced>" } }`. The API
-has already checked that the document belongs to the project.
+Applies accepted suggestions to the live document, loading it when no one has it open (research D9). `relPos` is both
+ends of the place packed into one opaque value, resolved in the live document; the expected-text check is the shared
+rule from `packages/domain` (D7). Matching items are applied in one transaction attributed to the accepting user; a
+suggestion is never partly applied. Response: `{ version, outcomes: [{ id, status: "applied", range, replaced } |
+{ id, status: "changed", current }] }`, where `range` (packed like `relPos`) and `replaced` (the old text) let the
+accept notice offer Undo. Undo uses the `undo` item shape, which has no suggestion id (the suggestions are deleted):
+`{ "undo": { "anchor": { "relPos": "<range>" }, "expected": "<accepted text>", "replacement": "<replaced>" } }`; its
+outcomes come in request order without an id. One request holds either accepts or undos: a mix answers `400`. The API
+has already checked that the document belongs to the project. An accept whose text would not fit the 4 MiB body cap
+reaches a document in several calls of at most 1.5 MB of text each.
 
 ## `POST /internal/collab/agent-presence`
 

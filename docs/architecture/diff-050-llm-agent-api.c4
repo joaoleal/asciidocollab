@@ -106,7 +106,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       }
       ucLive = usecases 'live' {
         summary 'Run in collab: versions, anchored edits, claims.'
-        description 'ApplyAnchoredEdits, ApplySuggestions, UndoAcceptedChanges, ReadChangesSince, RecordRevision, TakeRegionClaims, ReleaseIdleJournals.'
+        description 'ApplyAnchoredEdits, AnchorPlaces, ApplySuggestions, UndoAcceptedChanges, ReadChangesSince, RecordRevision, TakeRegionClaims, ReleaseIdleJournals.'
       }
       ucSweeps = usecases 'sweeps' {
         description 'One per expiry rule, over expireBefore(now): pending actions, stuck accepts, change markers, replay rows, staged assets, idle grants, outdated suggestions.'
@@ -181,6 +181,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       ucAgent -> contentChecks
       ucAgent -> clock
       ucReview -> collabDocService 'applies accepts through'
+      ucReview -> gitWriteGuard 'accepts and undoes inside'
       ucLive -> journalStore 'appends changes, reads since a version'
       ucLive -> claimStore 'takes and checks claims in'
       ucLive -> activityStore 'records and reads agent use in'
@@ -189,6 +190,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       ucLive -> carryOver
       ucLive -> clock
       ucSweeps -> agentRepos 'expires rows in'
+      ucSweeps -> reviewRepos 'expires suggestions in'
     }
 
     extend asciidocollab.infrastructure {
@@ -248,7 +250,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
     asciidocollab.api.agentAccountRoutes -> asciidocollab.domain.ucReview
     asciidocollab.api.streamRegistry -[implements]-> asciidocollab.domain.eventPorts 'implements'
     asciidocollab.api.sweepTimers -> asciidocollab.domain.ucSweeps 'runs'
-    asciidocollab.infrastructure.collabDocClient -[calls]-> asciidocollab.collab.editServer 'reads versions, applies edits and accepts, claims through'
+    asciidocollab.infrastructure.collabDocClient -[calls]-> asciidocollab.collab.editServer 'reads versions, anchors proposals, applies edits and accepts, claims through'
     asciidocollab.collab.editServer -> asciidocollab.domain.ucLive 'translates each endpoint into'
     asciidocollab.collab.liveDocGateway -[implements]-> asciidocollab.domain.liveDocument 'implements'
     asciidocollab.collab.agentPresence -[implements]-> asciidocollab.domain.presencePort 'implements'
@@ -307,6 +309,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       asciidocollab.web.browser.agentUi -> asciidocollab.api.agentAccountRoutes 'POST suggestions/accept (ids, updatedAt)'
       asciidocollab.api.agentAccountRoutes -> asciidocollab.domain.ucReview 'AcceptSuggestions'
       asciidocollab.domain.ucReview -> asciidocollab.domain.reviewRepos 'claimForAccept: OPEN → ACCEPTING'
+      asciidocollab.domain.ucReview -> asciidocollab.domain.gitWriteGuard 'hold the write announcement'
       asciidocollab.domain.ucReview -> asciidocollab.domain.collabDocService 'apply suggestions (deadline)'
       asciidocollab.infrastructure.collabDocClient -> asciidocollab.collab.editServer 'POST apply-suggestions'
       asciidocollab.collab.editServer -> asciidocollab.domain.ucLive 'ApplySuggestions'

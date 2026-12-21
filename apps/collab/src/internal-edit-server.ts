@@ -29,6 +29,7 @@ import {
   type ReadContentRequest,
   type StructuredApplyRequest,
 } from './apply-edits.js';
+import { SUGGESTION_ENDPOINTS, type SuggestionUseCases } from './suggestion-endpoints.js';
 import { flushProjectWritebacks, type FlushWritebacksRequest } from './flush-writebacks.js';
 
 /** Path of the internal endpoint the API calls to rewrite references in live documents. */
@@ -68,6 +69,7 @@ const KNOWN_PATHS: ReadonlySet<string> = new Set([
   READ_VERSIONED_PATH,
   AGENT_PRESENCE_PATH,
   AGENT_ACTIVITY_PATH,
+  ...SUGGESTION_ENDPOINTS.keys(),
 ]);
 
 /** A plain request by an agent, reported so collab lists the agent as active and keeps the journal of a file it read. */
@@ -389,6 +391,8 @@ export interface ApplyEditsHandlerDeps {
    * @returns One entry per grant, most recently active first.
    */
   listActiveAgents: (request: AgentActivityRequest) => Promise<AgentActivityWire[]>;
+  /** The use cases behind the suggestion endpoints. */
+  suggestions: SuggestionUseCases;
   /** Current time in epoch ms, for deadlines; tests pass a fixed one. */
   now?: () => number;
   /** Optional shared secret; when set, requests without a matching header are rejected (401). */
@@ -505,6 +509,18 @@ export function createApplyEditsRequestHandler(
       return;
     }
 
+    const suggestionEndpoint = SUGGESTION_ENDPOINTS.get(path);
+    if (suggestionEndpoint) {
+      try {
+        const { status, body } = await suggestionEndpoint(raw, deps.suggestions);
+        response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+      } catch (error) {
+        deps.logger.error({ err: error, path }, 'suggestion endpoint failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'suggestion endpoint failed' }));
+      }
+      return;
+    }
+
     if (path === FLUSH_WRITEBACKS_PATH) {
       const parsed = parseFlushWritebacksBody(raw);
       if (!parsed) {
@@ -585,7 +601,7 @@ export interface InternalEditServerOptions {
   /** Linear-time (RE2) engine used by the structured-apply endpoint to re-match a regex query. */
   regexEngine: RegexEngine;
   /** The live use cases the agent endpoints call into. */
-  live: {
+  live: SuggestionUseCases & {
     /** Reads a document with its version. */
     readVersioned: Pick<ReadVersionedDocumentUseCase, 'execute'>;
     /** Records an agent's use of a file. */
@@ -637,6 +653,7 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
         lastActivityAt: agent.lastActivityAt.toISOString(),
       }));
     },
+    suggestions: options.live,
     ...(options.secret ? { secret: options.secret } : {}),
     logger: options.logger,
   });

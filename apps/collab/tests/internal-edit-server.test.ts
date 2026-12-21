@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream';
 import * as Y from 'yjs';
 import { Server as CollabServer, type Extension } from '@hocuspocus/server';
 import type { Logger } from 'pino';
-import { AgentGrantId, FileNodeId } from '@asciidocollab/domain';
+import { AgentGrantId, DeadlineExceededError, FileNodeId } from '@asciidocollab/domain';
 import type { ActiveAgent, AgentFileActivityReport, LiveDocumentKey, ProjectId } from '@asciidocollab/domain';
 import { Re2RegexEngine } from '@asciidocollab/infrastructure';
 import {
@@ -26,6 +26,7 @@ import {
   startInternalEditServer,
   type ApplyEditsHandlerDeps,
 } from '../src/internal-edit-server';
+import { ANCHOR_PLACES_PATH } from '../src/suggestion-endpoints';
 
 const PROJECT_ID = '770e8400-e29b-41d4-a716-446655440003';
 const YJS_STATE_ID = '11111111-e29b-41d4-a716-446655440111';
@@ -59,6 +60,7 @@ interface HandlerDoubles {
   readVersioned: jest.Mock;
   recordAgentActivity: jest.Mock;
   listActiveAgents: jest.Mock;
+  suggestions: ReturnType<typeof idleSuggestions>;
   now: () => number;
   logger: { info: jest.Mock; error: jest.Mock };
   secret?: string;
@@ -112,6 +114,7 @@ function handlerDoubles(): HandlerDoubles {
     readVersioned: jest.fn(async () => ({ success: true, value: { content: 'live-text', version: 1_797_768_000_000 } })),
     recordAgentActivity: jest.fn(async () => undefined),
     listActiveAgents: jest.fn(async () => []),
+    suggestions: idleSuggestions(),
     now: () => 1_797_768_000_000,
     logger: fakeLogger(),
   };
@@ -138,9 +141,21 @@ async function handle(
   return response;
 }
 
+const deadlineExceeded = async () => ({ success: false as const, error: new DeadlineExceededError() });
+
+// Suggestion use cases, whose endpoints have tests of their own.
+function idleSuggestions() {
+  return {
+    anchorPlaces: { execute: async () => ({ success: true as const, value: { kind: 'evaluated' as const, places: [] } }) },
+    applySuggestions: { execute: deadlineExceeded },
+    undoAcceptedChanges: { execute: deadlineExceeded },
+  };
+}
+
 // Live use cases that are never reached by the tests that start the whole server.
 function idleLive() {
   return {
+    ...idleSuggestions(),
     readVersioned: { execute: jest.fn(async (_document: LiveDocumentKey) => ({ success: true as const, value: { content: '', version: 1 } })) },
     recordAgentFileActivity: { execute: jest.fn(async (_report: AgentFileActivityReport) => undefined) },
     listActiveAgents: {
@@ -1171,6 +1186,17 @@ describe('agent endpoints', () => {
       throw new Error('store down');
     });
     const response = await handle(doubles, fakeRequest('POST', AGENT_ACTIVITY_PATH), recordingResponse(), JSON.stringify({ projectId: PROJECT_ID }));
+    expect(response.statusCode).toBe(500);
+    expect(doubles.logger.error).toHaveBeenCalled();
+  });
+
+  it('logs and answers 500 when a suggestion use case fails', async () => {
+    const doubles = handlerDoubles();
+    doubles.suggestions.anchorPlaces.execute = async () => {
+      throw new Error('store down');
+    };
+    const body = JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, baseVersion: 1, places: [] });
+    const response = await handle(doubles, fakeRequest('POST', ANCHOR_PLACES_PATH), recordingResponse(), body);
     expect(response.statusCode).toBe(500);
     expect(doubles.logger.error).toHaveBeenCalled();
   });

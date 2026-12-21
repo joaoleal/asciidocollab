@@ -13,6 +13,7 @@ import {
   COLLAB_AGENT_ACTIVITY_PATH,
   COLLAB_AGENT_PRESENCE_PATH,
   COLLAB_APPLY_ANCHORED_EDITS_PATH,
+  COLLAB_ANCHOR_PLACES_PATH,
   COLLAB_APPLY_SUGGESTIONS_PATH,
   COLLAB_CHANGES_SINCE_PATH,
   COLLAB_READ_VERSIONED_PATH,
@@ -250,6 +251,39 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
     ])('answers the right error when %s', async (_name, reply, error) => {
       const { adapter } = adapterAnswering(reply);
       expect(await adapter.applyAnchoredEdits(request())).toEqual({ success: false, error });
+    });
+  });
+
+  describe('anchorPlaces', () => {
+    const places = [{ from: 0, to: 3, expected: 'old' }, { from: 5, to: 5, expected: '' }];
+
+    it('sends the places with the version they were read at and reads the anchors', async () => {
+      const { adapter, sent } = adapterAnswering(() =>
+        Response.json({ places: [{ status: 'anchored', relPos: rangeOnWire }, { status: 'changed', current: 'now' }] }),
+      );
+      const result = await adapter.anchorPlaces({ document, baseVersion: 40, places });
+      expect(sent[0]?.url).toBe(`http://collab:4003${COLLAB_ANCHOR_PLACES_PATH}`);
+      expect(sent[0]?.body).toEqual({ projectId: document.projectId.value, yjsStateId: document.yjsStateId.value, baseVersion: 40, places });
+      expect(result).toEqual({
+        success: true,
+        value: { kind: 'evaluated', places: [{ status: 'anchored', anchor: range }, { status: 'changed', current: 'now' }] },
+      });
+    });
+
+    it('says the version is too old', async () => {
+      const { adapter } = adapterAnswering(() => Response.json({ tooOld: true, version: 60 }));
+      expect(await adapter.anchorPlaces({ document, baseVersion: 40, places })).toEqual({ success: true, value: { kind: 'too_old', version: 60 } });
+    });
+
+    it.each([
+      ['a place without its anchor', { places: [{ status: 'anchored' }, { status: 'changed' }] }],
+      ['fewer places than asked for', { places: [{ status: 'changed', current: null }] }],
+      ['no places', {}],
+      ['a too-old note without a version', { tooOld: true }],
+    ])('answers unavailable for %s', async (_case, body) => {
+      const { adapter } = adapterAnswering(() => Response.json(body));
+      const result = await adapter.anchorPlaces({ document, baseVersion: 40, places });
+      expect(result).toEqual({ success: false, error: new CollaborativeDocumentUnavailableError() });
     });
   });
 

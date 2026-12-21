@@ -3,6 +3,9 @@ import type {
   ActiveAgent,
   AgentPresenceRequest,
   AnchoredEditOutcome,
+  AnchoredPlace,
+  AnchorPlacesRequest,
+  AnchorPlacesResult,
   ApplyAnchoredEditsRequest,
   ApplyAnchoredEditsResult,
   ApplySuggestionsRequest,
@@ -232,6 +235,47 @@ export function anchoredEditsResultFromWire(body: unknown): ApplyAnchoredEditsRe
   const outcomes = listFromWire(body.outcomes, anchoredOutcomeFromWire);
   if (!isCount(body.version) || outcomes === null) return null;
   return { kind: 'evaluated', version: body.version, outcomes, removedChars: body.removedChars, documentChars: body.documentChars };
+}
+
+/**
+ * Builds the body of an anchor-places request.
+ *
+ * @param request - The domain's request.
+ * @returns The JSON body of the internal contract.
+ */
+export function placesToWire(request: AnchorPlacesRequest): JsonRecord {
+  return {
+    projectId: request.document.projectId.value,
+    yjsStateId: request.document.yjsStateId.value,
+    baseVersion: request.baseVersion,
+    places: request.places.map(({ from, to, expected }) => ({ from, to, expected })),
+  };
+}
+
+/**
+ * Reads what became of one place.
+ *
+ * @param value - The JSON outcome.
+ * @returns The outcome, or null when malformed.
+ */
+function placeFromWire(value: unknown): AnchoredPlace | null {
+  if (!isRecord(value)) return null;
+  if (value.status === 'changed') return { status: 'changed', current: typeof value.current === 'string' ? value.current : null };
+  const anchor = value.status === 'anchored' ? rangeFromWire(value.relPos) : null;
+  return anchor === null ? null : { status: 'anchored', anchor };
+}
+
+/**
+ * Reads the answer to an anchor-places request.
+ *
+ * @param body - The parsed JSON body.
+ * @returns The places or a "too old" note, or null when malformed.
+ */
+export function placesResultFromWire(body: unknown): AnchorPlacesResult | null {
+  if (!isRecord(body)) return null;
+  if (body.tooOld === true) return isCount(body.version) ? { kind: 'too_old', version: body.version } : null;
+  const places = listFromWire(body.places, placeFromWire);
+  return places === null ? null : { kind: 'evaluated', places };
 }
 
 /**
