@@ -13,6 +13,7 @@ import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ReviewItemNotFoundError } from '../../errors/review/review-item-not-found';
+import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
 import { AUDIT_REVIEW_EDITED } from '../../audit-actions';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
 import { requireProjectEditor, REVIEW_RESOURCE_TYPE } from './review-authorization';
@@ -83,6 +84,10 @@ export class EditReviewItemUseCase {
       return { success: false, error: new PermissionDeniedError('Only the author can edit this item', REVIEW_RESOURCE_TYPE, reviewItemId.value, 'not_author') };
     }
 
+    if (item.isSuggestion()) {
+      return { success: false, error: new ReviewOperationInvalidError('a suggestion is replaced, not edited') };
+    }
+
     const body = command.body.trim();
     if (body.length === 0) {
       return { success: false, error: new ValidationError('review body must be non-empty') };
@@ -101,7 +106,7 @@ export class EditReviewItemUseCase {
         action: AUDIT_REVIEW_EDITED,
         resourceType: 'ReviewComment',
         resourceId: item.id.value,
-        metadata: { documentId: item.documentId.value },
+        metadata: { documentId: item.documentId?.value ?? null },
         context,
       },
       this.logger,

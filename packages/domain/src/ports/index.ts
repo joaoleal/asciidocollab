@@ -195,7 +195,16 @@ export type { SystemSettingRepository } from './admin/system-setting.repository'
 export type { Logger } from './observability/logger';
 
 // review/
-export type { ReviewCommentRepository, ListByDocumentOptions, ListByProjectFilters } from './review/review-comment.repository';
+export type {
+  ReviewCommentRepository,
+  ListByDocumentOptions,
+  ListByProjectFilters,
+  SuggestionExpiry,
+  SuggestionFilters,
+  SuggestionKey,
+  SuggestionVersion,
+} from './review/review-comment.repository';
+export type { ProposalRepository, ProposalWrite, SuggestionReplacement } from './review/proposal.repository';
 export type { ReviewReactionRepository } from './review/review-reaction.repository';
 
 // pdf-extensions/

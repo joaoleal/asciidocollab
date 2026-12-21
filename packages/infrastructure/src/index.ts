@@ -63,6 +63,7 @@ export { PrismaAssetRepository } from './persistence/file-tree/prisma-asset.repo
 // review/
 export { PrismaReviewCommentRepository } from './persistence/review/prisma-review-comment.repository';
 export { PrismaReviewReactionRepository } from './persistence/review/prisma-review-reaction.repository';
+export { PrismaProposalRepository } from './persistence/review/prisma-proposal.repository';
 
 // persistence/agent/
 export { PrismaAgentClientRepository } from './persistence/agent/prisma-agent-client.repository';

@@ -113,7 +113,7 @@ export class ReanchorReviewItemUseCase {
         action: AUDIT_REVIEW_REANCHORED,
         resourceType: 'ReviewComment',
         resourceId: item.id.value,
-        metadata: { documentId: item.documentId.value, state: item.anchor?.state },
+        metadata: { documentId: item.documentId?.value ?? null, state: item.anchor?.state },
         context,
       },
       this.logger,

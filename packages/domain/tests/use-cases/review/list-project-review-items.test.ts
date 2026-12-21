@@ -80,7 +80,7 @@ describe('ListProjectReviewItemsUseCase', () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.value.items).toHaveLength(1);
-      expect(result.value.items[0].documentId.equals(DOC_B)).toBe(true);
+      expect(result.value.items[0].documentId?.equals(DOC_B)).toBe(true);
     }
   });
 

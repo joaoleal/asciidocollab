@@ -22,6 +22,7 @@ export { DocumentId } from './ids/document-id';
 export { AgentClientId } from './ids/agent-client-id';
 export { AgentGrantId } from './ids/agent-grant-id';
 export { PendingActionId } from './ids/pending-action-id';
+export { ProposalId } from './ids/proposal-id';
 export { NotificationId } from './ids/notification-id';
 export { GitRepositoryId } from './ids/git-repository-id';
 export { GitOperationId } from './ids/git-operation-id';
@@ -68,6 +69,11 @@ export { ReviewCommentId } from './ids/review-comment-id';
 export { ReviewReactionId } from './ids/review-reaction-id';
 export { ReviewAnchor } from './review/review-anchor';
 export type { AnchorQuote } from './review/review-anchor';
+export {
+  REJECT_REASON_MAX_LENGTH,
+  SUGGESTION_TEXT_MAX_BYTES,
+  type SuggestionDetails,
+} from './review/suggestion-details';
 
 // agent/
 export * from './agent';

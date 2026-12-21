@@ -54,7 +54,7 @@ describe('ReplyToThreadUseCase', () => {
     if (result.success) {
       expect(result.value.reply.isReply()).toBe(true);
       expect(result.value.reply.parentId?.equals(ROOT)).toBe(true);
-      expect(result.value.reply.documentId.equals(DOCUMENT)).toBe(true);
+      expect(result.value.reply.documentId?.equals(DOCUMENT)).toBe(true);
       expect(result.value.reply.kind).toBe('comment');
       expect(result.value.reply.authorId?.equals(EDITOR)).toBe(true);
     }

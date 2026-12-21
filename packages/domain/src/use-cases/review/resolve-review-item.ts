@@ -91,7 +91,7 @@ export class ResolveReviewItemUseCase {
         action: reopen ? AUDIT_REVIEW_REOPENED : AUDIT_REVIEW_RESOLVED,
         resourceType: 'ReviewComment',
         resourceId: item.id.value,
-        metadata: { documentId: item.documentId.value },
+        metadata: { documentId: item.documentId?.value ?? null },
         context,
       },
       this.logger,

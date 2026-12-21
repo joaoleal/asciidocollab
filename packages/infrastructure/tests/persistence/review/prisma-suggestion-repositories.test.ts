@@ -1,0 +1,118 @@
+import * as domain from '@asciidocollab/domain';
+import type { PrismaClient } from '@prisma/client';
+import { PrismaAgentClientRepository } from '../../../src/persistence/agent/prisma-agent-client.repository';
+import { PrismaAgentGrantRepository } from '../../../src/persistence/agent/prisma-agent-grant.repository';
+import { PrismaDocumentRepository } from '../../../src/persistence/file-tree/prisma-document.repository';
+import { PrismaFileNodeRepository } from '../../../src/persistence/file-tree/prisma-file-node.repository';
+import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
+import { PrismaProposalRepository } from '../../../src/persistence/review/prisma-proposal.repository';
+import { PrismaReviewCommentRepository } from '../../../src/persistence/review/prisma-review-comment.repository';
+import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
+import { describeSuggestionRepositoriesContract } from '../../../../domain/tests/ports/review/suggestion-repositories.contract';
+import { suggestionDriver } from '../../helpers/suggestion-driver';
+import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
+import { createTestDocument, createTestFileNode, createTestProject, createTestUser } from '../../helpers/test-data';
+
+const uuid = (n: number): string => `550e8400-e29b-41d4-a716-4466554400${String(n).padStart(2, '0')}`;
+const PROJECTS = { first: uuid(1), second: uuid(2) };
+const GRANTS = { agent: uuid(5), 'other-agent': uuid(6) };
+const USER = domain.UserId.create(uuid(7));
+const CLIENT = domain.AgentClientId.create(uuid(8));
+const SEEDED = new Date('2026-11-01T00:00:00Z');
+
+let container: TestContainer;
+let prisma: PrismaClient;
+
+beforeAll(async () => {
+  container = await startTestContainer();
+  prisma = container.client;
+});
+
+afterAll(async () => {
+  await stopTestContainer(container);
+});
+
+/** Empties the tables the contract touches and seeds the member, the grants and the projects. */
+async function seed(): Promise<Record<keyof typeof PROJECTS, string>> {
+  await prisma.reviewComment.deleteMany();
+  await prisma.proposal.deleteMany();
+  await prisma.document.deleteMany();
+  await prisma.fileNode.deleteMany();
+  await prisma.agentGrantProject.deleteMany();
+  await prisma.agentGrant.deleteMany();
+  await prisma.agentClient.deleteMany();
+  await prisma.project.deleteMany();
+  await prisma.user.deleteMany();
+
+  await new PrismaUserRepository(prisma).save(createTestUser({ id: USER }));
+  await new PrismaAgentClientRepository(prisma).save(
+    domain.AgentClient.create(
+      {
+        id: CLIENT,
+        clientId: 'contract-agent',
+        name: 'Contract agent',
+        ownerUserId: null,
+        redirectUris: ['http://127.0.0.1/cb'],
+        grantTypes: ['authorization_code', 'refresh_token'],
+        secretHash: null,
+        state: 'PENDING',
+        createdVia: 'ADMIN',
+      },
+      new domain.Timestamps(SEEDED, SEEDED),
+    ),
+  );
+  const documents = { first: '', second: '' };
+  for (const project of ['first', 'second'] as const) {
+    const projectId = domain.ProjectId.create(PROJECTS[project]);
+    await new PrismaProjectRepository(prisma).save(createTestProject({ id: projectId }));
+    const root = createTestFileNode(projectId, { type: domain.FileNodeType.create('folder'), path: domain.FilePath.create('/') });
+    await new PrismaFileNodeRepository(prisma).save(root);
+    const file = createTestFileNode(projectId, { parentId: root.id, name: 'doc.adoc', path: domain.FilePath.create('/doc.adoc') });
+    await new PrismaFileNodeRepository(prisma).save(file);
+    const document = createTestDocument(file.id);
+    await new PrismaDocumentRepository(prisma).save(document);
+    documents[project] = document.id.value;
+  }
+  for (const id of Object.values(GRANTS)) {
+    await new PrismaAgentGrantRepository(prisma).save(
+      domain.AgentGrant.create(
+        {
+          id: domain.AgentGrantId.create(id),
+          userId: USER,
+          agentClientId: CLIENT,
+          scopes: ['review:write'],
+          pathPatterns: [],
+          allowRequestsFromEditors: false,
+          expiresAt: new Date('2027-01-01T00:00:00Z'),
+          lastUsedAt: SEEDED,
+          state: 'ACTIVE',
+          pauseReason: null,
+          revokedReason: null,
+          quotas: { editsPerDay: 10, openSuggestionsPerProject: 20, suggestionsPerProposal: 30 },
+          projects: Object.values(PROJECTS).map((project) => ({
+            projectId: domain.ProjectId.create(project),
+            removedAt: null,
+            removedReason: null,
+          })),
+        },
+        new domain.Timestamps(SEEDED, SEEDED),
+      ),
+    );
+  }
+  return documents;
+}
+
+describe('Prisma suggestion stores', () => {
+  describeSuggestionRepositoriesContract(async () => {
+    const documents = await seed();
+    return suggestionDriver(domain, new PrismaReviewCommentRepository(prisma), new PrismaProposalRepository(prisma), {
+      projects: PROJECTS,
+      documents,
+      grants: GRANTS,
+      userId: USER.value,
+      deleteDocument: async (id) => {
+        await prisma.document.delete({ where: { id } });
+      },
+    });
+  });
+});

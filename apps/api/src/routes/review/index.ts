@@ -104,7 +104,7 @@ async function buildDocumentFileReferences(
   items: ReviewComment[],
 ): Promise<Map<string, ReviewItemFileReference>> {
   const references = new Map<string, ReviewItemFileReference>();
-  const distinctDocumentIds = [...new Set(items.map((item) => item.documentId.value))];
+  const distinctDocumentIds = [...new Set(items.flatMap((item) => item.documentId?.value ?? []))];
   await Promise.all(
     distinctDocumentIds.map(async (documentId) => {
       const document = await request.server.repos.document.findById(DocumentId.create(documentId));
@@ -263,7 +263,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         requestContextFrom(request),
       );
       if (!result.success) return sendReviewError(reply, result.error);
-      emitReviewChanged(request, projectId.value, result.value.reply.documentId.value);
+      emitReviewChanged(request, projectId.value, result.value.reply.documentId?.value ?? null);
       const dto = await singleItemDto(request, result.value.reply, actorOf(request).value);
       return reply.status(201).send({ data: dto });
     },
@@ -298,7 +298,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         request.body?.reopen === true,
       );
       if (!result.success) return sendReviewError(reply, result.error);
-      emitReviewChanged(request, projectId.value, result.value.item.documentId.value);
+      emitReviewChanged(request, projectId.value, result.value.item.documentId?.value ?? null);
       const dto = await singleItemDto(request, result.value.item, actorOf(request).value);
       return reply.status(200).send({ data: dto });
     },
@@ -334,7 +334,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       if (!result.success) return sendReviewError(reply, result.error);
       // The item is unchanged by a reaction; fetch it once for the change event's documentId.
       const item = await request.server.repos.reviewComment.findById(projectId, reviewItemId);
-      if (item) emitReviewChanged(request, projectId.value, item.documentId.value);
+      if (item) emitReviewChanged(request, projectId.value, item.documentId?.value ?? null);
       return reply.status(200).send({ data: { reactions: toReactionSummaries(result.value.reactions, actorOf(request).value) } });
     },
   );
@@ -415,7 +415,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         }
       }
       if (!result.success) return sendReviewError(reply, result.error);
-      emitReviewChanged(request, projectId.value, result.value.item.documentId.value);
+      emitReviewChanged(request, projectId.value, result.value.item.documentId?.value ?? null);
       const dto = await singleItemDto(request, result.value.item, actor.value);
       return reply.status(200).send({ data: dto });
     },
@@ -461,7 +461,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         requestContextFrom(request),
       );
       if (!result.success) return sendReviewError(reply, result.error);
-      emitReviewChanged(request, projectId.value, result.value.item.documentId.value);
+      emitReviewChanged(request, projectId.value, result.value.item.documentId?.value ?? null);
       const dto = await singleItemDto(request, result.value.item, actorOf(request).value);
       return reply.status(200).send({ data: dto });
     },
@@ -503,7 +503,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       return reply.status(200).send({
         data: {
           items: items.map((item) =>
-            toReviewItemDto(item, [], lookup, actorOf(request).value, fileReferenceByDocumentId.get(item.documentId.value)),
+            toReviewItemDto(item, [], lookup, actorOf(request).value, fileReferenceByDocumentId.get(item.documentId?.value ?? '')),
           ),
         },
       });
@@ -535,7 +535,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       );
       const result = await useCase.execute(actorOf(request), projectId, reviewItemId, requestContextFrom(request));
       if (!result.success) return sendReviewError(reply, result.error);
-      if (existing) emitReviewChanged(request, projectId.value, existing.documentId.value);
+      if (existing) emitReviewChanged(request, projectId.value, existing.documentId?.value ?? null);
       return reply.status(200).send({ data: { deleted: true } });
     },
   );

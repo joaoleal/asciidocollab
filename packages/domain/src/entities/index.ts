@@ -28,6 +28,7 @@ export { ProjectDictionaryTerm } from './project-dictionary-term';
 export { IgnoredLint } from './ignored-lint';
 export { ReviewComment } from './review-comment';
 export { ReviewReaction } from './review-reaction';
+export { Proposal, PROPOSAL_TITLE_MAX_LENGTH, PROPOSAL_RATIONALE_MAX_LENGTH, type ProposalData } from './proposal';
 export { AgentClient, AGENT_CLIENT_NAME_MAX_LENGTH, type AgentClientData } from './agent/agent-client';
 export {
   AgentGrant,

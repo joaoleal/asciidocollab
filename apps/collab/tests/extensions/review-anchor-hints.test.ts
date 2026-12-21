@@ -88,7 +88,7 @@ function makeReviewRepo(items: ReviewComment[]) {
     findById: jest.fn(),
     listByDocument: jest.fn().mockResolvedValue(items),
     listByProject: jest.fn(),
-    update: jest.fn().mockResolvedValue(undefined),
+    saveLineHint: jest.fn().mockResolvedValue(true),
     delete: jest.fn(),
     deleteByDocument: jest.fn(),
     deleteByProject: jest.fn(),
@@ -224,8 +224,8 @@ describe('ReviewAnchorHintExtension.onStoreDocument', () => {
     );
     expect(drifted.anchor?.lineHint).toBe(5);
     expect(unchanged.anchor?.lineHint).toBe(3);
-    expect(reviewCommentRepo.update).toHaveBeenCalledTimes(1);
-    expect(reviewCommentRepo.update).toHaveBeenCalledWith(drifted);
+    expect(reviewCommentRepo.saveLineHint).toHaveBeenCalledTimes(1);
+    expect(reviewCommentRepo.saveLineHint).toHaveBeenCalledWith(drifted);
   });
 
   it('writes nothing when no hint moved', async () => {
@@ -242,7 +242,7 @@ describe('ReviewAnchorHintExtension.onStoreDocument', () => {
 
     await extension.onStoreDocument(storePayload(DOCUMENT_NAME, document));
 
-    expect(reviewCommentRepo.update).not.toHaveBeenCalled();
+    expect(reviewCommentRepo.saveLineHint).not.toHaveBeenCalled();
   });
 
   it('skips replies and roots with no relative-position pair', async () => {
@@ -258,7 +258,7 @@ describe('ReviewAnchorHintExtension.onStoreDocument', () => {
 
     await extension.onStoreDocument(storePayload(DOCUMENT_NAME, document));
 
-    expect(reviewCommentRepo.update).not.toHaveBeenCalled();
+    expect(reviewCommentRepo.saveLineHint).not.toHaveBeenCalled();
     // The stale hint is LEFT ALONE rather than nulled: a last-known line beats no line at all.
     expect(hintless.anchor?.lineHint).toBe(7);
   });
@@ -278,7 +278,7 @@ describe('ReviewAnchorHintExtension.onStoreDocument', () => {
     await extension.onStoreDocument(storePayload(DOCUMENT_NAME, makeDocument('alpha\nbeta\ngamma')));
 
     expect(item.anchor?.lineHint).toBe(4);
-    expect(reviewCommentRepo.update).not.toHaveBeenCalled();
+    expect(reviewCommentRepo.saveLineHint).not.toHaveBeenCalled();
   });
 
   it('does nothing for a presence room (it has no backing document)', async () => {
@@ -420,13 +420,13 @@ describe('ReviewAnchorHintExtension.onStoreDocument', () => {
     ).resolves.toBeUndefined();
 
     expect(logger.warn).not.toHaveBeenCalled();
-    expect(reviewCommentRepo.update).not.toHaveBeenCalled();
+    expect(reviewCommentRepo.saveLineHint).not.toHaveBeenCalled();
     expect(hintless.anchor?.lineHint).toBe(7);
   });
 
   it('counts exactly the hints it rewrote', async () => {
     // `refreshHints` returns that count and `onStoreDocument` discards it, so the tally is only
-    // observable here. It is the number of `update` calls, which is why the assertion is on the
+    // observable here. It is the number of `saveLineHint` calls, which is why the assertion is on the
     // exact value rather than on "some number changed".
     const document = makeDocument('alpha\nbeta\ngamma\n');
     const text = document.getText(CODEMIRROR_TEXT);
@@ -453,7 +453,7 @@ describe('ReviewAnchorHintExtension.onStoreDocument', () => {
     }).refreshHints.bind(extension);
 
     await expect(refresh(ProjectId.create(PROJECT_ID), DocumentId.create(DOCUMENT_ID), document)).resolves.toBe(2);
-    expect(reviewCommentRepo.update).toHaveBeenCalledTimes(2);
+    expect(reviewCommentRepo.saveLineHint).toHaveBeenCalledTimes(2);
     expect(driftedAlpha.anchor?.lineHint).toBe(2);
     expect(driftedBeta.anchor?.lineHint).toBe(3);
     expect(current.anchor?.lineHint).toBe(4);

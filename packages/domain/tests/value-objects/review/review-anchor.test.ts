@@ -29,8 +29,9 @@ describe('ReviewAnchor', () => {
     expect(anchor.state).toBe('located');
   });
 
-  test('rejects an empty quote exact', () => {
-    expect(() => new ReviewAnchor(null, { prefix: '', exact: '', suffix: '' }, 1, null)).toThrow(/exact/);
+  test('an empty passage marks a place between two characters', () => {
+    const anchor = new ReviewAnchor(null, { prefix: 'a', exact: '', suffix: 'b' }, 1, null);
+    expect(anchor.quote).toEqual({ prefix: 'a', exact: '', suffix: 'b' });
   });
 
   test('derives new states while preserving the other fields', () => {

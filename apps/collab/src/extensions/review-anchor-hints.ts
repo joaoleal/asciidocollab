@@ -148,8 +148,8 @@ export class ReviewAnchorHintExtension implements Extension {
       const line = resolveAnchorLine(relativePos, ydoc, text);
       if (line === null) continue;
       if (!item.refreshAnchorLineHint(line)) continue;
-      await this.reviewCommentRepo.update(item);
-      updated += 1;
+      // Only the hint, and only on the version read: a reviewer may decide this item at the same moment.
+      if (await this.reviewCommentRepo.saveLineHint(item)) updated += 1;
     }
     return updated;
   }

@@ -78,6 +78,11 @@ export class ReplyToThreadUseCase {
       };
     }
 
+    const { documentId } = root;
+    if (documentId === null) {
+      return { success: false, error: new ReviewOperationInvalidError('a suggestion without a document has no thread') };
+    }
+
     const body = command.body.trim();
     if (body.length === 0) {
       return { success: false, error: new ValidationError('review body must be non-empty') };
@@ -89,7 +94,7 @@ export class ReplyToThreadUseCase {
     const reply = new ReviewComment(
       ReviewCommentId.create(randomUUID()),
       projectId,
-      root.documentId,
+      documentId,
       root.id,
       'comment',
       body,
@@ -105,7 +110,7 @@ export class ReplyToThreadUseCase {
         action: AUDIT_REVIEW_REPLIED,
         resourceType: 'ReviewComment',
         resourceId: reply.id.value,
-        metadata: { rootId: root.id.value, documentId: root.documentId.value },
+        metadata: { rootId: root.id.value, documentId: documentId.value },
         context,
       },
       this.logger,

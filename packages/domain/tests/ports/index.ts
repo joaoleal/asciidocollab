@@ -43,6 +43,7 @@ export { InMemorySystemSettingRepository } from './admin/in-memory-system-settin
 
 // review/
 export { InMemoryReviewCommentRepository } from './review/in-memory-review-comment.repository';
+export { InMemoryProposalRepository } from './review/in-memory-proposal.repository';
 export { InMemoryReviewReactionRepository } from './review/in-memory-review-reaction.repository';
 
 // project/

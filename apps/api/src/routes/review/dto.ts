@@ -57,6 +57,8 @@ export interface ReviewItemFileReference {
 /**
  * Maps one domain review item to its wire DTO. `fileReference` is passed only by the project-wide list so
  * a cross-document view can label each item by file and open it; document-scoped reads omit it.
+ *
+ * @throws {Error} For a suggestion without a document: only the review queue lists those.
  */
 export function toReviewItemDto(
   item: ReviewComment,
@@ -65,6 +67,7 @@ export function toReviewItemDto(
   callerId: string,
   fileReference?: ReviewItemFileReference,
 ): ReviewItemDto {
+  if (item.documentId === null) throw new Error(`Review item ${item.id.value} has no document`);
   const status = item.status;
   const assigneeId = item.assigneeId?.value ?? null;
   const dueDate = item.dueDate;
