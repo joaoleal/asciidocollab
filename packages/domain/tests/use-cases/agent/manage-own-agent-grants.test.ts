@@ -50,6 +50,7 @@ async function ownDependencies(world: OAuthWorld): Promise<{ deps: OwnAgentGrant
       settings: world.settings,
       usage,
       endAgentGrant: world.endAgentGrant,
+      events: world.events,
       auditLogs: world.auditLogs,
       clock: world.clock,
     },
@@ -145,9 +146,13 @@ describe('the user’s own agent grants', () => {
     const paused = await change.pause(USER, grant.id);
     if (!paused.success) throw paused.error;
     expect(paused.value.state).toBe('PAUSED');
+    world.events.published.length = 0;
     const resumed = await change.resume(USER, grant.id);
     if (!resumed.success) throw resumed.error;
     expect(resumed.value.state).toBe('ACTIVE');
+    expect(world.events.published).toEqual(
+      grant.liveProjectIds().map((projectId) => ({ projectId: projectId.value, event: { type: 'agents-changed' } })),
+    );
     const recorded = await world.auditLogs.findAll();
     expect(recorded.map((entry) => entry.action)).toContain(AUDIT_AGENT_GRANT_RESUMED);
   });
@@ -192,6 +197,7 @@ describe('the user’s own agent grants', () => {
       clients: world.clients,
       tokens: world.tokens,
       streams: world.streams,
+      events: world.events,
       notifyUsers: new NotifyUsersUseCase(world.notifications, world.clock),
       auditLogs: world.auditLogs,
       clock: world.clock,

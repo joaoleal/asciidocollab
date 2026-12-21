@@ -18,6 +18,7 @@ import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-
 import { InMemoryAgentTokenRepository } from '../../ports/agent/in-memory-agent-token.repository';
 import { InMemoryAgentUsageRepository } from '../../ports/agent/in-memory-agent-usage.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
+import { InMemoryProjectEventPublisher } from '../../ports/events/in-memory-project-event-publisher';
 import { InMemoryStreamRegistry } from '../../ports/events/in-memory-stream-registry';
 import { InMemoryNotificationRepository } from '../../ports/notification/in-memory-notification.repository';
 import { InMemoryClock } from '../../ports/time/in-memory-clock';
@@ -81,6 +82,7 @@ async function world(editsPerDay = 2) {
     clients,
     tokens: new InMemoryAgentTokenRepository(),
     streams,
+    events: new InMemoryProjectEventPublisher(),
     notifyUsers: new NotifyUsersUseCase(notifications, clock),
     auditLogs: new InMemoryAuditLogRepository(),
     clock,

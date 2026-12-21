@@ -17,6 +17,7 @@ import { InMemoryAgentClientRepository } from '../ports/agent/in-memory-agent-cl
 import { InMemoryAgentGrantRepository } from '../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryAgentTokenRepository } from '../ports/agent/in-memory-agent-token.repository';
 import { InMemoryAuditLogRepository } from '../ports/admin/in-memory-audit-log.repository';
+import { InMemoryProjectEventPublisher } from '../ports/events/in-memory-project-event-publisher';
 import { InMemoryStreamRegistry } from '../ports/events/in-memory-stream-registry';
 import { InMemoryNotificationRepository } from '../ports/notification/in-memory-notification.repository';
 import { InMemoryClock } from '../ports/time/in-memory-clock';
@@ -54,6 +55,7 @@ export async function agentRevocationWorld() {
     clients,
     tokens,
     streams,
+    events: new InMemoryProjectEventPublisher(),
     notifyUsers: new NotifyUsersUseCase(notifications, clock),
     auditLogs,
     clock,

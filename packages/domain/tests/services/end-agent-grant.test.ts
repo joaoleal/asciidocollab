@@ -19,6 +19,7 @@ import { InMemoryAgentClientRepository } from '../ports/agent/in-memory-agent-cl
 import { InMemoryAgentGrantRepository } from '../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryAgentTokenRepository } from '../ports/agent/in-memory-agent-token.repository';
 import { InMemoryAuditLogRepository } from '../ports/admin/in-memory-audit-log.repository';
+import { InMemoryProjectEventPublisher } from '../ports/events/in-memory-project-event-publisher';
 import { InMemoryStreamRegistry } from '../ports/events/in-memory-stream-registry';
 import { InMemoryNotificationRepository } from '../ports/notification/in-memory-notification.repository';
 import { InMemoryClock } from '../ports/time/in-memory-clock';
@@ -28,6 +29,8 @@ const GRANTED = new Date('2026-12-01T10:00:00Z');
 const USER = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 const OTHER_USER = UserId.create('550e8400-e29b-41d4-a716-446655440002');
 const PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440011');
+const SECOND_PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440012');
+const LEFT_PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440013');
 const CLIENT = AgentClientId.create('550e8400-e29b-41d4-a716-446655440021');
 const GRANT = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440031');
 const SECOND_GRANT = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440032');
@@ -85,6 +88,7 @@ async function world() {
   const notifications = new InMemoryNotificationRepository();
   const audit = new InMemoryAuditLogRepository();
   const clock = new InMemoryClock(NOW);
+  const events = new InMemoryProjectEventPublisher();
   await grants.save(grant());
   await grants.save(grant({ id: SECOND_GRANT }));
   await clients.save(
@@ -125,11 +129,12 @@ async function world() {
     clients,
     tokens,
     streams,
+    events,
     notifyUsers: new NotifyUsersUseCase(notifications, clock),
     auditLogs: audit,
     clock,
   });
-  return { service, grants, tokens, streams, notifications, audit, closed };
+  return { service, grants, tokens, streams, notifications, audit, closed, events };
 }
 
 describe('EndAgentGrant', () => {
@@ -237,5 +242,53 @@ describe('EndAgentGrant', () => {
     await service.settleRevoked(swept, { actorId: null, idleDays: 30 });
     expect(tokens.all()).toEqual([]);
     expect(notifications.all().map((each) => each.kind)).toEqual(['AGENT_IDLE_REVOKED', 'AGENT_IDLE_REVOKED']);
+  });
+
+  describe('telling the people in the projects', () => {
+    const ACROSS = {
+      projects: [
+        { projectId: PROJECT, removedAt: null, removedReason: null },
+        { projectId: SECOND_PROJECT, removedAt: null, removedReason: null },
+        { projectId: LEFT_PROJECT, removedAt: GRANTED, removedReason: 'USER_NARROWED' },
+      ],
+    } satisfies Partial<AgentGrantData>;
+    const BOTH_CHANGED = [PROJECT, SECOND_PROJECT].map((projectId) => ({ projectId: projectId.value, event: { type: 'agents-changed' } }));
+
+    it.each<[string, (service: EndAgentGrant) => Promise<unknown>]>([
+      ['pausing', (service) => service.pause(GRANT, 'USER', { actorId: USER })],
+      ['revoking', (service) => service.revoke(GRANT, 'USER', { actorId: USER })],
+    ])('announces %s an agent without a stream once on every project the grant still covers', async (_name, act) => {
+      const { service, grants, streams, events } = await world();
+      await grants.save(grant(ACROSS));
+      streams.unregister('stream-1');
+      await act(service);
+      expect(events.published).toEqual(BOTH_CHANGED);
+    });
+
+    it('announces each project once when several grants on it are revoked together', async () => {
+      const { service, grants, events } = await world();
+      await grants.save(grant(ACROSS));
+      await service.revokeAllForUser(USER, 'PASSWORD_CHANGED', { actorId: USER });
+      expect(events.published).toEqual(BOTH_CHANGED);
+    });
+
+    it('announces only the project a member left, even when it was the grant’s last', async () => {
+      const { service, grants, events } = await world();
+      await grants.save(grant(ACROSS));
+      await service.removeMember(USER, PROJECT, { actorId: USER });
+      expect(await grants.findById(SECOND_GRANT)).toMatchObject({ state: 'REVOKED' });
+      expect(events.published).toEqual([{ projectId: PROJECT.value, event: { type: 'agents-changed' } }]);
+    });
+
+    it('announces nothing when nothing changed', async () => {
+      const { service, events } = await world();
+      await service.revoke(MISSING, 'USER', { actorId: USER });
+      await service.removeMember(OTHER_USER, PROJECT, { actorId: USER });
+      await service.revoke(GRANT, 'USER', { actorId: USER });
+      events.published.length = 0;
+      await service.revoke(GRANT, 'USER', { actorId: USER });
+      await service.pause(GRANT, 'USER', { actorId: USER });
+      expect(events.published).toEqual([]);
+    });
   });
 });

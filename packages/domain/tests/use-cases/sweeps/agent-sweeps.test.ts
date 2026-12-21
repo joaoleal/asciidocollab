@@ -18,6 +18,7 @@ function grantSweep(world: OAuthWorld): SweepAgentGrantsUseCase {
   return new SweepAgentGrantsUseCase({
     grants: world.grants,
     endAgentGrant: world.endAgentGrant,
+    events: world.events,
     settings: world.settings,
     auditLogs: world.auditLogs,
     clock: world.clock,
@@ -80,8 +81,12 @@ describe('sweeping agent grants', () => {
     await world.endAgentGrant.pause(grant.id, 'QUOTA', { actorId: null });
     expect(await grantSweep(world).execute()).toMatchObject({ resumed: 0 });
     world.clock.set(new Date(Math.floor(NOW.getTime() / DAY_MS) * DAY_MS + DAY_MS));
+    world.events.published.length = 0;
     expect(await grantSweep(world).execute()).toMatchObject({ resumed: 1 });
     expect(await world.grants.findById(grant.id)).toMatchObject({ state: 'ACTIVE', pauseReason: null });
+    expect(world.events.published).toEqual(
+      grant.liveProjectIds().map((projectId) => ({ projectId: projectId.value, event: { type: 'agents-changed' } })),
+    );
     const entries = await world.auditLogs.findAll();
     expect(entries.map((entry) => entry.action)).toContain(AUDIT_AGENT_GRANT_RESUMED);
   });

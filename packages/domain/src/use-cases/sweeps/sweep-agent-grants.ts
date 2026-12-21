@@ -1,8 +1,10 @@
 import { AUDIT_AGENT_GRANT_RESUMED } from '../../audit-actions';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
+import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
 import type { Logger } from '../../ports/observability/logger';
 import type { Clock } from '../../ports/time/clock';
+import { announceAgentsChanged } from '../../services/announce-agents-changed';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import { recordAuditSuccess } from '../audit-recording';
@@ -26,6 +28,8 @@ export interface SweepAgentGrantsDependencies {
   readonly grants: AgentGrantRepository;
   /** Settles each revoked grant: credentials, streams, notice and audit. */
   readonly endAgentGrant: EndAgentGrant;
+  /** Tells the people in a resumed grant's projects that their agents changed. */
+  readonly events: ProjectEventPublisher;
   /** The idle period. */
   readonly settings: InstanceAgentSettings;
   /** The audit log, for resumed grants. */
@@ -63,6 +67,7 @@ export class SweepAgentGrantsUseCase {
     await this.deps.endAgentGrant.settleRevoked(idle, { actorId: null, idleDays: defaults.idleRevokeDays });
     const startOfDay = new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS);
     const resumed = await this.deps.grants.resumeQuotaPausedBefore(startOfDay, now);
+    announceAgentsChanged(this.deps.events, resumed);
     for (const grant of resumed) {
       await recordAuditSuccess(
         this.deps.auditLogs,

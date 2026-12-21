@@ -7,6 +7,7 @@ import { ProjectNotFoundError } from '../../errors/project/project-not-found';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
+import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
 import type { StreamRegistry } from '../../ports/events/stream-registry';
 import type { Logger } from '../../ports/observability/logger';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
@@ -40,6 +41,8 @@ export interface ProjectAgentsDependencies {
   readonly users: Pick<UserRepository, 'findById'>;
   /** Open agent streams, closed on the project when an agent is disconnected from it. */
   readonly streams: Pick<StreamRegistry, 'close'>;
+  /** Tells the people in the project that an agent left it. */
+  readonly events: ProjectEventPublisher;
   /** Finishes a grant left with no project: tokens, streams, notice and audit. */
   readonly endAgentGrant: Pick<EndAgentGrant, 'settleRevoked'>;
   /** The notification centre. */
@@ -214,6 +217,7 @@ export class DisconnectAgentFromProjectUseCase {
     const changed = grant.removeProject(projectId, reason, clock.now());
     await grants.save(changed);
     this.dependencies.streams.close({ kind: 'grantInProject', grantId, projectId }, own ? 'grant_state' : 'role');
+    this.dependencies.events.publish(projectId, { type: 'agents-changed' });
     await recordAuditSuccess(
       auditLogs,
       {

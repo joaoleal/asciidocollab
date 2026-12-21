@@ -108,7 +108,7 @@ async function policyWorld() {
   const grants = new InMemoryAgentGrantRepository();
   const clients = new InMemoryAgentClientRepository();
   const tokens = new InMemoryAgentTokenRepository();
-  const endAgentGrant = new EndAgentGrant({ grants, clients, tokens, streams, notifyUsers, auditLogs, clock });
+  const endAgentGrant = new EndAgentGrant({ grants, clients, tokens, streams, events, notifyUsers, auditLogs, clock });
   await projects.save(new Project(PROJECT, ProjectName.create('Book'), null, [], FileNodeId.create('550e8400-e29b-41d4-a716-446655440101')));
   await projects.save(
     new Project(OTHER_PROJECT, ProjectName.create('Articles'), null, [], FileNodeId.create('550e8400-e29b-41d4-a716-446655440102')),
@@ -157,6 +157,7 @@ async function policyWorld() {
     clients,
     users,
     streams,
+    events,
     endAgentGrant,
     notifyUsers,
     auditLogs,
@@ -457,6 +458,7 @@ describe('DisconnectAgentFromProjectUseCase', () => {
     expect(await actions(world)).toContain(AUDIT_AGENT_DISCONNECTED_BY_OWNER);
     const [notice] = await world.notifications.listForUser(EDITOR, { unreadOnly: true, limit: 5 });
     expect(notice?.text).toBe('Olga disconnected Writer from Book.');
+    expect(world.events.published).toEqual([{ projectId: PROJECT.value, event: { type: 'agents-changed' } }]);
   });
 
   it('lets the grant’s user narrow it, without a notice', async () => {

@@ -10,9 +10,11 @@ import type { AgentClientRepository } from '../../ports/agent/agent-client.repos
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import { utcDay, type AgentUsageRepository } from '../../ports/agent/agent-usage.repository';
 import type { ProjectAgentPolicyRepository } from '../../ports/agent/project-agent-policy.repository';
+import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
 import type { Logger } from '../../ports/observability/logger';
 import type { ProjectRepository } from '../../ports/project/project.repository';
 import type { Clock } from '../../ports/time/clock';
+import { announceAgentsChanged } from '../../services/announce-agents-changed';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { RequestContext } from '../../types/request-context';
@@ -39,6 +41,8 @@ export interface OwnAgentGrantsDependencies {
   readonly usage: Pick<AgentUsageRepository, 'usedOn'>;
   /** Pauses and revokes with their side effects: streams closed, tokens revoked, audit. */
   readonly endAgentGrant: Pick<EndAgentGrant, 'pause' | 'revoke' | 'revokeListed'>;
+  /** Tells the people in a resumed grant's projects that their agents changed. */
+  readonly events: ProjectEventPublisher;
   /** Where resumes are recorded. */
   readonly auditLogs: AuditLogRepository;
   /** Time for today's usage and transitions. */
@@ -283,6 +287,7 @@ export class ChangeOwnAgentGrantUseCase {
     }
     const resumed = found.value.resume(this.dependencies.clock.now());
     await this.dependencies.grants.save(resumed);
+    announceAgentsChanged(this.dependencies.events, [resumed]);
     await recordAuditSuccess(
       this.dependencies.auditLogs,
       {

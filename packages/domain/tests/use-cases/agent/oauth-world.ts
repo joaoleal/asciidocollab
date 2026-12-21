@@ -44,6 +44,7 @@ import { InMemoryDpopNonceIssuer } from '../../ports/agent/in-memory-dpop-nonce-
 import { InMemoryDpopReplayCache } from '../../ports/agent/in-memory-dpop-replay-cache';
 import { FakeDpopProofVerifier, fakeDpopProof, accessTokenHash } from '../../ports/agent/fake-dpop-proof-verifier';
 import { InMemoryProjectAgentPolicyRepository } from '../../ports/agent/in-memory-project-agent-policy.repository';
+import { InMemoryProjectEventPublisher } from '../../ports/events/in-memory-project-event-publisher';
 import { InMemoryStreamRegistry } from '../../ports/events/in-memory-stream-registry';
 import { InMemoryNotificationRepository } from '../../ports/notification/in-memory-notification.repository';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
@@ -186,11 +187,13 @@ export async function oauthWorld() {
       ),
     );
   }
+  const events = new InMemoryProjectEventPublisher();
   const endAgentGrant = new EndAgentGrant({
     grants,
     clients,
     tokens,
     streams,
+    events,
     notifyUsers: new NotifyUsersUseCase(notifications, clock),
     auditLogs,
     clock,
@@ -215,6 +218,7 @@ export async function oauthWorld() {
     policies,
     members,
     streams,
+    events,
     notifications,
     auditLogs,
     settings,

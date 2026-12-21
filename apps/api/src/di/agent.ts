@@ -324,6 +324,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     clients,
     tokens,
     streams,
+    events: input.events,
     notifyUsers,
     auditLogs,
     clock,
@@ -391,6 +392,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     settings,
     usage,
     endAgentGrant,
+    events: input.events,
     auditLogs,
     clock,
     logger,
@@ -420,7 +422,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     clock,
     logger,
   };
-  const projectAgents = { projects: input.projects, members, grants, clients, users: input.users, streams, endAgentGrant, notifyUsers, auditLogs, clock, logger };
+  const projectAgents = { projects: input.projects, members, grants, clients, users: input.users, streams, events: input.events, endAgentGrant, notifyUsers, auditLogs, clock, logger };
   const activeAgents = {
     projects: input.projects,
     members,
@@ -463,7 +465,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     removeClient: new RemoveAgentClientUseCase(manage),
     listClients: new ListAgentClientsUseCase(clients, grants),
     sweepCredentials: new SweepAgentCredentialsUseCase({ codes, devices, attempts, replays, tokens, clock }),
-    sweepGrants: new SweepAgentGrantsUseCase({ grants, endAgentGrant, settings, auditLogs, clock, logger }),
+    sweepGrants: new SweepAgentGrantsUseCase({ grants, endAgentGrant, events: input.events, settings, auditLogs, clock, logger }),
     authorizer,
     listProjects: new ListGrantedProjectsUseCase(reads),
     getProject: new GetGrantedProjectUseCase(reads),

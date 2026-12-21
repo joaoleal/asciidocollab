@@ -7,11 +7,13 @@ import type { AgentClientRepository } from '../ports/agent/agent-client.reposito
 import type { AgentGrantRepository } from '../ports/agent/agent-grant.repository';
 import type { AgentTokenRepository } from '../ports/agent/agent-token.repository';
 import type { AuditLogRepository } from '../ports/admin/audit-log.repository';
+import type { ProjectEventPublisher } from '../ports/events/project-event-publisher';
 import type { StreamRegistry } from '../ports/events/stream-registry';
 import type { Logger } from '../ports/observability/logger';
 import type { Clock } from '../ports/time/clock';
 import type { Result } from '../types/result';
 import type { RequestContext } from '../types/request-context';
+import { announceAgentsChanged } from './announce-agents-changed';
 import { recordAuditSuccess } from '../use-cases/audit-recording';
 import type { AgentRevokedCause, NotificationContent, NotifyUsersUseCase } from '../use-cases/notifications/notify-users';
 import type { AgentGrantId } from '../value-objects/ids/agent-grant-id';
@@ -28,6 +30,8 @@ export interface EndAgentGrantDependencies {
   readonly tokens: AgentTokenRepository;
   /** Open event streams, closed at once on this server. */
   readonly streams: StreamRegistry;
+  /** Tells the people in the grant's projects that their agents changed. */
+  readonly events: ProjectEventPublisher;
   /** The notification centre. */
   readonly notifyUsers: NotifyUsersUseCase;
   /** The audit log. */
@@ -60,12 +64,13 @@ const REVOKED_NOTICES: Partial<Record<AgentGrantRevokedReason, AgentRevokedCause
 
 /**
  * The one path that ends or pauses an agent's access. It changes the grant, revokes its credentials
- * (on revocation), closes its open streams on this server at once, tells the user where the notice
- * list says so, and audits. Revoking an already revoked grant changes and repeats nothing.
+ * (on revocation), closes its open streams on this server at once, tells the people in its projects that
+ * their agents changed, tells the user where the notice list says so, and audits. Revoking an already
+ * revoked grant changes and repeats nothing.
  */
 export class EndAgentGrant {
   /**
-   * @param deps - Grants, clients, tokens, streams, notices, audit and clock.
+   * @param deps - Grants, clients, tokens, streams, project events, notices, audit and clock.
    */
   constructor(private readonly deps: EndAgentGrantDependencies) {}
 
@@ -142,7 +147,7 @@ export class EndAgentGrant {
 
   /**
    * Finishes grants already stored as revoked by a bulk repository operation (a sweep, a member's
-   * removal): revokes their credentials, closes their streams, notifies and audits.
+   * removal): revokes their credentials, closes their streams, tells their projects, notifies and audits.
    *
    * @param grants - The grants the bulk operation revoked, as it returned them.
    * @param options - Who acts and from where; `idleDays` for an idle sweep.
@@ -150,6 +155,7 @@ export class EndAgentGrant {
    * @throws {Error} Only on a storage failure while revoking credentials.
    */
   async settleRevoked(grants: readonly AgentGrant[], options: EndAgentGrantOptions): Promise<void> {
+    announceAgentsChanged(this.deps.events, grants);
     for (const grant of grants) {
       await this.deps.tokens.revokeAllForGrant(grant.id);
       this.deps.streams.close({ kind: 'grant', grantId: grant.id }, 'grant_state');
@@ -175,6 +181,7 @@ export class EndAgentGrant {
   async removeMember(userId: UserId, projectId: ProjectId, options: EndAgentGrantOptions): Promise<AgentGrant[]> {
     const changed = await this.deps.grants.markProjectRemoved(userId, projectId, 'MEMBER_REMOVED', this.deps.clock.now());
     this.deps.streams.close({ kind: 'member', userId, projectId }, 'role');
+    if (changed.length > 0) this.deps.events.publish(projectId, { type: 'agents-changed' });
     await this.settleRevoked(
       changed.filter((grant) => grant.state === 'REVOKED'),
       options,
@@ -204,6 +211,7 @@ export class EndAgentGrant {
     const paused = grant.pause(reason, this.deps.clock.now());
     await this.deps.grants.save(paused);
     this.deps.streams.close({ kind: 'grant', grantId }, reason === 'QUOTA' ? 'quota' : 'grant_state');
+    announceAgentsChanged(this.deps.events, [paused]);
     if (reason === 'QUOTA') {
       await this.notify(paused, {
         kind: 'AGENT_PAUSED_QUOTA',
