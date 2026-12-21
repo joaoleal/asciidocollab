@@ -386,19 +386,27 @@ const URL_BOUNDARIES = new Set([...'<>()[];"\''].map((char) => char.codePointAt(
 /** The chars a bare URL never ends with: sentence punctuation and a closing parenthesis stay prose. */
 const URL_TRAILING = new Set([...',.?!)'].map((char) => char.codePointAt(0)));
 
+/** The char codes that end the table cell a span sits in: the separator of every table open there. */
+export type CellStops = readonly number[];
+
+/** Whether the cell a span sits in ends at `offset`: an unescaped separator of any open table. */
+function endsCellAt(input: PeekInput, offset: number, stops: CellStops | undefined): boolean {
+  return stops !== undefined && stops.includes(input.peek(offset)) && input.peek(offset - 1) !== BACKSLASH;
+}
+
 /**
  * The length of a bare URL at the cursor (`https://example.org/a`), by Asciidoctor's rule: a scheme
  * after a line start, whitespace or one of `<>()[];"'`, then any run without whitespace, `[`, `]` or
  * `<`, never ending in `,.?!)`. One followed by `[` is a link macro with a label, read elsewhere.
  *
  * @param input - The look-ahead view, at the URL's first char (`peek(-1)` is the char before it).
- * @param boundary - A char the URL may also follow, and ends at (a table's cell separator), if any.
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
  * @param endsAt - Whether the URL must end at an offset (a description-list term's separator).
  * @returns The URL's length, or `null` when none starts here.
  */
-export function bareUrlLength(input: PeekInput, boundary: number | undefined, endsAt: (offset: number) => boolean): number | null {
+export function bareUrlLength(input: PeekInput, stops: CellStops | undefined, endsAt: (offset: number) => boolean): number | null {
   const before = input.peek(-1);
-  if (!(before === -1 || before === NEWLINE || before === SPACE || before === TAB || before === boundary ||
+  if (!(before === -1 || before === NEWLINE || before === SPACE || before === TAB || stops?.includes(before) === true ||
       URL_BOUNDARIES.has(before))) return null;
   const scheme = URL_SCHEMES.find((candidate) => [...candidate].every((char, index) => input.peek(index) === char.codePointAt(0)));
   if (scheme === undefined) return null;
@@ -406,7 +414,7 @@ export function bareUrlLength(input: PeekInput, boundary: number | undefined, en
   for (;;) {
     const code = input.peek(end);
     if (code === -1 || code === NEWLINE || code === SPACE || code === TAB || code === LBRACK || code === RBRACK ||
-        code === LANGLE || code === boundary || (before === LANGLE && code === 62) || endsAt(end)) break;
+        code === LANGLE || stops?.includes(code) === true || (before === LANGLE && code === 62) || endsAt(end)) break;
     end++;
   }
   if (input.peek(end) === LBRACK) return null;
@@ -724,6 +732,37 @@ function lineWraps(input: PeekInput): boolean {
   return !(first === DOT && input.peek(back + 1) !== SPACE && input.peek(back + 1) !== DOT);
 }
 
+/** A block title, an attribute entry or an admonition label at a line's start. */
+const ENDS_TERM_LINE_TEXT_RE = /^(?:\.[^\s.[]|:!?[\p{L}\p{N}_][\p{L}\p{N}_-]*!?:(?:\s|$)|(?:NOTE|TIP|WARNING|IMPORTANT|CAUTION): )/u;
+
+/**
+ * Whether the line at `offset` ends a definition written on its term's line, when it comes right below:
+ * there Asciidoctor still looks for a title, an attribute entry or an admonition.
+ *
+ * @param input - The look-ahead view over the input.
+ * @param offset - The first char of the line.
+ * @returns `true` for such a line.
+ */
+export function endsTermLineText(input: PeekInput, offset: number): boolean {
+  return ENDS_TERM_LINE_TEXT_RE.test(lineAt(input, offset));
+}
+
+/**
+ * Whether the line above the one at `offset` holds a description-list term and text after it.
+ *
+ * @param input - The look-ahead view over the input.
+ * @param offset - The first char of a line.
+ * @returns `true` right below a definition written on its term's line.
+ */
+export function isUnderTermText(input: PeekInput, offset: number): boolean {
+  if (input.peek(offset - 1) !== NEWLINE) return false;
+  let start = offset - 1;
+  while (input.peek(start - 1) !== NEWLINE && input.peek(start - 1) !== -1) start--;
+  const term = findDescriptionTerm({ peek: (at: number): number => input.peek(start + at) });
+  if (term === null || startsListMarker(input, start)) return false;
+  return lineAt(input, start + term.termLength).replace(/^[:;]+/, '').trim() !== '';
+}
+
 /**
  * Scan forward for a closer, crossing line ends only into the same paragraph's next line.
  *
@@ -740,8 +779,10 @@ function findCloser(input: PeekInput, from: number, closesAt: (offset: number) =
     const code = input.peek(offset);
     if (code === -1 || ends(offset)) return { closer: null, end: offset };
     if (code === NEWLINE) {
+      const isFirstLine = wraps === undefined;
       wraps ??= lineWraps(input);
-      if (!wraps || !continuesInline(input, offset + 1)) return { closer: null, end: offset };
+      if (!wraps || !continuesInline(input, offset + 1) ||
+          (isFirstLine && endsTermLineText(input, offset + 1) && isUnderTermText(input, offset + 1))) return { closer: null, end: offset };
       continue;
     }
     if (closesAt(offset)) return { closer: offset, end: offset };
@@ -777,16 +818,16 @@ function rememberedCloser(input: PeekInput, from: number, key: string,
  * sit on a later line of the same paragraph.
  *
  * @param input - The look-ahead view (cursor on the first `(`).
- * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
  * @param memo - The parse's scan memo and the cursor's absolute position.
  * @returns The term's length and whether it is hidden, or `null` when none starts here.
  */
-export function indexTermAt(input: PeekInput, stop?: number, memo?: { memo: SpanScanMemo; position: number }):
+export function indexTermAt(input: PeekInput, stops?: CellStops, memo?: { memo: SpanScanMemo; position: number }):
   { length: number; concealed: boolean } | null {
   if (input.peek(0) !== 40 || input.peek(1) !== 40) return null;
-  const closer = rememberedCloser(input, 2, `((${stop ?? ''}`, memo,
+  const closer = rememberedCloser(input, 2, `((${stops ?? ''}`, memo,
     (offset) => input.peek(offset) === 41 && input.peek(offset + 1) === 41 && input.peek(offset + 2) !== 41,
-    (offset) => stop !== undefined && input.peek(offset) === stop && input.peek(offset - 1) !== BACKSLASH);
+    (offset) => endsCellAt(input, offset, stops));
   if (closer === null || closer <= 2) return null;
   return { length: closer + 2, concealed: input.peek(2) === 40 && input.peek(closer - 1) === 41 };
 }
@@ -813,11 +854,11 @@ export type InlineMacroKind = 'footnote' | 'stem' | 'macro';
  * button macros stay on their line, as Asciidoctor reads them, and are left to the grammar.
  *
  * @param input - The look-ahead view (cursor on the macro name's first letter).
- * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
  * @param memo - The parse's scan memo and the cursor's absolute position.
  * @returns The macro's length and kind, or `null` when none opens here.
  */
-export function inlineMacroAt(input: PeekInput, stop: number | undefined,
+export function inlineMacroAt(input: PeekInput, stops: CellStops | undefined,
   memo?: { memo: SpanScanMemo; position: number }): { length: number; kind: InlineMacroKind } | null {
   const first = input.peek(0) | 32; // lower-cased
   if (first < 97 || first > 122 || input.peek(-1) === BACKSLASH) return null;
@@ -846,14 +887,14 @@ export function inlineMacroAt(input: PeekInput, stop: number | undefined,
   if (!MULTILINE_MACROS.has(name)) {
     let at = open;
     while (!(input.peek(at) === RBRACK && input.peek(at - 1) !== BACKSLASH)) {
-      if (input.peek(at) === NEWLINE || input.peek(at) === -1 || (stop !== undefined && input.peek(at) === stop)) return null;
+      if (input.peek(at) === NEWLINE || input.peek(at) === -1 || endsCellAt(input, at, stops)) return null;
       at++;
     }
     return { length: at + 1, kind };
   }
-  const closer = rememberedCloser(input, open, `macro]${stop ?? ''}`, memo,
+  const closer = rememberedCloser(input, open, `macro]${stops ?? ''}`, memo,
     (at) => input.peek(at) === RBRACK && input.peek(at - 1) !== BACKSLASH,
-    (at) => stop !== undefined && input.peek(at) === stop && input.peek(at - 1) !== BACKSLASH);
+    (at) => endsCellAt(input, at, stops));
   if (closer === null || (kind === 'stem' && closer === open)) return null;
   return { length: closer + 1, kind };
 }
@@ -863,15 +904,15 @@ export function inlineMacroAt(input: PeekInput, stop: number | undefined,
  * `+++`, which may sit on a later line of the same paragraph, as for the other spans.
  *
  * @param input - The look-ahead view (cursor on the first `+`).
- * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
  * @param memo - The parse's scan memo and the cursor's absolute position.
  * @returns The length, or `null` when no `+++` closes it or nothing is inside.
  */
-export function triplePassthroughLength(input: PeekInput, stop: number | undefined,
+export function triplePassthroughLength(input: PeekInput, stops: CellStops | undefined,
   memo?: { memo: SpanScanMemo; position: number }): number | null {
-  const closer = rememberedCloser(input, 3, '+++', memo,
+  const closer = rememberedCloser(input, 3, `+++${stops ?? ''}`, memo,
     (offset) => input.peek(offset) === PLUS && input.peek(offset + 1) === PLUS && input.peek(offset + 2) === PLUS,
-    (offset) => stop !== undefined && input.peek(offset) === stop);
+    (offset) => endsCellAt(input, offset, stops));
   return closer !== null && closer > 3 ? closer + 3 : null;
 }
 
@@ -896,18 +937,18 @@ export function triplePassthroughLength(input: PeekInput, stop: number | undefin
  * @param input - The look-ahead view over the input (cursor on the first mark char).
  * @param mark - The delimiter char code.
  * @param before - The char code immediately before the cursor (`-1` at line start).
- * @param stop - A table's cell separator, when the mark sits in a table cell: an unescaped one ends the
+ * @param stops - The open tables' cell separators, when the mark sits in a table cell: an unescaped one ends the
  *   cell, so no span crosses it.
  * @param memo - The parse's scan memo and the cursor's absolute position, so a run of unclosed marks
  *   costs one scan, not one per mark.
  * @returns The {@link InlineMarkSpan} to consume, or `null` when no valid span forms here.
  */
-export function scanInlineMark(input: PeekInput, mark: number, before: number, stop?: number,
+export function scanInlineMark(input: PeekInput, mark: number, before: number, stops?: CellStops,
   memo?: { memo: SpanScanMemo; position: number }): InlineMarkSpan | null {
-  const endsCell = (offset: number): boolean => input.peek(offset) === stop && input.peek(offset - 1) !== BACKSLASH;
+  const endsCell = (offset: number): boolean => endsCellAt(input, offset, stops);
   // ── Unconstrained `XX…XX` (doubled mark) — matches anywhere, including mid-word. ──
   if (input.peek(1) === mark) {
-    const closer = rememberedCloser(input, 2, `${mark}:2`, memo,
+    const closer = rememberedCloser(input, 2, `${mark}:2${stops ?? ''}`, memo,
       (offset) => input.peek(offset) === mark && input.peek(offset + 1) === mark, endsCell);
     return closer !== null && closer > 2 ? { length: closer + 2, unconstrained: true } : null;
   }
@@ -920,7 +961,7 @@ export function scanInlineMark(input: PeekInput, mark: number, before: number, s
   // (whitespace, line-end, or non-word punctuation — never a word char, which would make it an
   // in-word mark). A run of marks is read in pairs, which are no closer: only the last mark of an
   // odd-length run can close.
-  const closer = rememberedCloser(input, 1, `${mark}:1`, memo, (offset) => {
+  const closer = rememberedCloser(input, 1, `${mark}:1${stops ?? ''}`, memo, (offset) => {
     if (input.peek(offset) !== mark || input.peek(offset + 1) === mark) return false;
     let run = 1;
     while (input.peek(offset - run) === mark) run++;
@@ -939,14 +980,14 @@ export function scanInlineMark(input: PeekInput, mark: number, before: number, s
  *
  * @param input - The look-ahead view (cursor on the opening mark).
  * @param mark - The mark's char code.
- * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
  * @returns The span's length, marks included, or `null` when no closing mark follows.
  */
-export function scanScriptMark(input: PeekInput, mark: number, stop?: number): number | null {
+export function scanScriptMark(input: PeekInput, mark: number, stops?: CellStops): number | null {
   for (let offset = 1; ; offset++) {
     const code = input.peek(offset);
     if (code === mark) return offset > 1 ? offset + 1 : null;
-    if (code === -1 || code === NEWLINE || code === SPACE || code === TAB || (code === stop && input.peek(offset - 1) !== BACKSLASH)) return null;
+    if (code === -1 || code === NEWLINE || code === SPACE || code === TAB || endsCellAt(input, offset, stops)) return null;
   }
 }
 
@@ -956,16 +997,16 @@ export function scanScriptMark(input: PeekInput, mark: number, stop?: number): n
  * running on through the following blocks.
  *
  * @param input - The look-ahead view (cursor on the first `<`).
- * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
  * @param memo - The parse's scan memo and the cursor's absolute position.
  * @returns Whether a cross-reference opens here.
  */
-export function opensCrossReference(input: PeekInput, stop?: number, memo?: { memo: SpanScanMemo; position: number }): boolean {
+export function opensCrossReference(input: PeekInput, stops?: CellStops, memo?: { memo: SpanScanMemo; position: number }): boolean {
   if (input.peek(0) !== LANGLE || input.peek(1) !== LANGLE) return false;
   const first = input.peek(2);
   if (first === SPACE || first === TAB || first === NEWLINE || first === -1 || first === LANGLE || first === 62) return false;
-  const endsCell = (offset: number): boolean => input.peek(offset) === stop && input.peek(offset - 1) !== BACKSLASH;
-  return rememberedCloser(input, 3, 'xref', memo,
+  const endsCell = (offset: number): boolean => endsCellAt(input, offset, stops);
+  return rememberedCloser(input, 3, `xref${stops ?? ''}`, memo,
     (offset) => input.peek(offset) === 62 && input.peek(offset + 1) === 62, endsCell) !== null;
 }
 

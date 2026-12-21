@@ -45,14 +45,12 @@ export const HEADER_IN_SETEXT_TITLE = 4;
 
 /** No list item's chain is open here. */
 export const LIST_NONE = 0;
-/** A list item just ended (blank lines may follow): a `+` here still continues it. */
-export const LIST_AFTER_ITEM = 1;
+/** In a list item, a block attached to it, or text glued under either: a `+` goes on with the item. */
+export const LIST_OPEN = 1;
 /** A `+` was just read: the next block, past its title and attribute lines, attaches to the item. */
 export const LIST_ATTACHING = 2;
-/** Inside a block attached to a list item. */
-export const LIST_IN_ATTACHED = 3;
-/** A block attached to a list item just ended: a `+` here attaches the next one. */
-export const LIST_AFTER_ATTACHED = 4;
+/** Blank lines followed the item or what it holds: only a `+` still goes on with it. */
+export const LIST_AFTER_BLANK = 3;
 
 /**
  * A table open at a position: its fence, cell separator and column styles, and where its next cell
@@ -124,7 +122,7 @@ export interface BlockContext {
   readonly pending: PendingAttributes | null;
   /** The fence line of the open verbatim block (`------`), which only the same line closes; `null` outside one. */
   readonly verbatim: string | null;
-  /** The list continuation state at the current level: {@link LIST_NONE} … {@link LIST_AFTER_ATTACHED}. */
+  /** The list continuation state at the current level: {@link LIST_NONE} … {@link LIST_AFTER_BLANK}. */
   readonly list: number;
   /** The list continuation state of the level outside each open frame, saved when it opened. */
   readonly outerLists: readonly number[];
@@ -175,7 +173,7 @@ export function pendingStyle(context: BlockContext): string | null {
  * Where the current level stands to a list item's continuation chain.
  *
  * @param context - The parse context.
- * @returns One of {@link LIST_NONE} … {@link LIST_AFTER_ATTACHED}.
+ * @returns One of {@link LIST_NONE} … {@link LIST_AFTER_BLANK}.
  */
 export function listState(context: BlockContext): number {
   return context.list;
@@ -256,8 +254,17 @@ export function openTable(context: BlockContext): { table: TableFrame; innermost
  * @returns The separators; empty outside a nested table.
  */
 export function outerCellSeparators(context: BlockContext): readonly string[] {
-  const separators = context.frames.flatMap((frame) => (typeof frame === 'string' ? [] : [frame.separator]));
-  return separators.slice(0, -1).toReversed();
+  return cellSeparators(context).slice(1);
+}
+
+/**
+ * The cell separators of every table open at a context, innermost first.
+ *
+ * @param context - The parse context.
+ * @returns The separators; empty outside a table.
+ */
+export function cellSeparators(context: BlockContext): readonly string[] {
+  return context.frames.flatMap((frame) => (typeof frame === 'string' ? [] : [frame.separator])).toReversed();
 }
 
 /** A cell specifier: how many copies of the cell, the columns and rows it spans, and its style. */
@@ -476,14 +483,14 @@ function readFence(input: InputStream, canonical: string): string {
   return canonical[0].repeat(length);
 }
 
-/** The list continuation state inside a block opening at the current level. */
+/** What a block opening at the current level keeps of the list state: whether a `+` attaches it. */
 function enteredList(list: number): number {
-  return list === LIST_ATTACHING ? LIST_IN_ATTACHED : LIST_NONE;
+  return list === LIST_ATTACHING ? LIST_ATTACHING : LIST_NONE;
 }
 
 /** The list continuation state after a block closes, from the state it opened in. */
 function leftList(list: number): number {
-  return list === LIST_IN_ATTACHED ? LIST_AFTER_ATTACHED : LIST_NONE;
+  return list === LIST_ATTACHING ? LIST_OPEN : LIST_NONE;
 }
 
 /**
@@ -501,52 +508,33 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     exampleDelim, sidebarDelim, quoteDelim, openDelim, tableDelim,
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
     listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim,
-    listContinuationToken, attachedContinuationToken, continuationLineToken, paragraphLineToken, itemCommentToken,
+    listContinuationToken, attachedContinuationToken, itemCommentToken,
     conditionalToken, diagramDeclToken, admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken,
     admonImportantAttrToken, admonCautionAttrToken,
   } = T;
   const continuations = new Set([listContinuationToken, attachedContinuationToken]);
-  // The lines that describe the block below rather than start it.
-  const metadata = new Set([blockTitleToken, blockAttrToken, blockAnchorToken, stemAttrToken, blockColsToken, diagramDeclToken,
-    admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken]);
-  // Lines Asciidoctor drops or resolves before it reads blocks: a comment, a conditional directive.
-  const preprocessed = new Set([commentLineToken, itemCommentToken, conditionalToken]);
-  // Zero-width marks a list item's or a paragraph's next line opens with: the line goes on the open block.
-  const lineKeepers = new Set([continuationLineToken, paragraphLineToken]);
+  // The lines that describe the block below rather than start it, and those Asciidoctor drops or
+  // resolves before it reads blocks.
+  const leadsBlock = new Set([blockTitleToken, blockAttrToken, blockAnchorToken, stemAttrToken, blockColsToken, diagramDeclToken,
+    admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken,
+    commentLineToken, itemCommentToken, conditionalToken]);
   const listMarkers = new Set([T.unorderedMarker, T.orderedMarker, T.checkDoneMarker, T.checkTodoMarker,
     T.calloutListMarker, T.descListToken]);
-  const listItems = new Set(['UnorderedListItem', 'OrderedListItem', 'CalloutListItem', 'CheckDoneItem', 'CheckTodoItem',
-    'DescriptionList'].map((name) => T[name]));
-  // The blocks a `+` attaches that end without a fence of their own.
-  const unfencedBlocks = new Set(['Paragraph', 'VerbatimParagraph', 'CommentParagraph', 'QuoteParagraph', 'BlockMacro',
-    'AdmonitionNoteParagraph', 'AdmonitionTipParagraph', 'AdmonitionWarningParagraph', 'AdmonitionImportantParagraph',
-    'AdmonitionCautionParagraph'].map((name) => T[name]));
 
-  /** The list continuation state after a token at the current level. */
+  /**
+   * The list continuation state after a token at the current level. It moves on tokens alone: lezer
+   * marks a cached node with the context its tokens left, but not with one a reduction leaves.
+   */
   function listAfter(list: number, term: number, input: InputStream | null): number {
     if (continuations.has(term)) return LIST_ATTACHING;
+    if (listMarkers.has(term)) return LIST_OPEN;
     if (list === LIST_NONE || input === null) return list;
     // A token inside a line belongs to the line's block.
-    const atLineStart = input.pos === 0 || input.peek(-1) === 10;
-    if (!atLineStart || preprocessed.has(term)) return list;
-    // After blank lines, which end any attached block, only a `+` goes on with the item.
-    if (input.peek(0) === 10 || term === blankLineToken) return list === LIST_ATTACHING ? list : LIST_AFTER_ITEM;
-    switch (list) {
-      case LIST_ATTACHING: {
-        return metadata.has(term) ? list : LIST_IN_ATTACHED;
-      }
-      case LIST_IN_ATTACHED: {
-        return listMarkers.has(term) ? LIST_NONE : list;
-      }
-      // Text glued under an attached block is the item's too, as Asciidoctor reads it; a titled or
-      // delimited block or a new list item there is not.
-      case LIST_AFTER_ATTACHED: {
-        return metadata.has(term) || listMarkers.has(term) ? LIST_NONE : LIST_IN_ATTACHED;
-      }
-      default: {
-        return lineKeepers.has(term) ? list : LIST_NONE;
-      }
-    }
+    if (input.pos > 0 && input.peek(-1) !== 10) return list;
+    const isBlank = input.peek(0) === 10 || term === blankLineToken;
+    if (list === LIST_ATTACHING) return isBlank || leadsBlock.has(term) ? list : LIST_OPEN;
+    if (isBlank) return LIST_AFTER_BLANK;
+    return list === LIST_OPEN || term === conditionalToken ? list : LIST_NONE;
   }
 
   const verbatimFences = new Set([listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim]);
@@ -664,15 +652,6 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
       // Most tokens change nothing: keep the very same context rather than build and hash a new one.
       if (header === state.header && pending === state.pending && list === state.list) return state;
       return contextOf(header, frames, pending, state.verbatim, list, state.outerLists);
-    },
-    reduce(context, term) {
-      // A list item ends where its text does, unless a `+` it ends with attaches the next block; an
-      // attached paragraph ends where a `+` may attach the next one.
-      let list = context.list;
-      if (listItems.has(term)) list = list === LIST_ATTACHING ? LIST_ATTACHING : LIST_AFTER_ITEM;
-      else if (unfencedBlocks.has(term) && list === LIST_IN_ATTACHED) list = LIST_AFTER_ATTACHED;
-      if (list === context.list) return context;
-      return contextOf(context.header, context.frames, context.pending, context.verbatim, list, context.outerLists);
     },
     // Kept strict (the default) so a cached tree node from a different header position, block depth,
     // table column or pending block attributes is never reused during an incremental reparse.

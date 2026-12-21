@@ -18,6 +18,9 @@ import {
   triplePassthroughLength,
   indexTermAt,
   inlineMacroAt,
+  endsTermLineText,
+  isUnderTermText,
+  type CellStops,
   isSpaceOrEdge,
   type InlineMacroKind,
   isFencedCodeLine,
@@ -40,7 +43,7 @@ import {
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
-  openVerbatimFence, pendingStyle, pendingTableFormat, listState, outerCellSeparators, LIST_NONE, LIST_ATTACHING,
+  openVerbatimFence, pendingStyle, pendingTableFormat, listState, cellSeparators, outerCellSeparators, LIST_NONE, LIST_ATTACHING,
 } from './asciidoc-block-context-logic';
 
 /**
@@ -107,19 +110,20 @@ function cellMarkLength(input: InputStream, separator: number): number {
  * line's end.
  *
  * @param input - The token position, inside a literal cell.
- * @param separator - The table's cell separator.
- * @returns The number of characters of literal text.
+ * @param separators - The open tables' cell separators.
+ * @param from - The offset the text starts at.
+ * @returns The offset the text ends at.
  */
-function literalRunLength(input: InputStream, separator: number): number {
-  let offset = 0;
+function literalRunLength(input: InputStream, separators: CellStops, from = 0): number {
+  let offset = from;
   for (;;) {
     const code = input.peek(offset);
     if (code === NEWLINE || code === -1) return offset;
-    if (code === separator && input.peek(offset - 1) !== BACKSLASH) {
+    if (separators.includes(code) && input.peek(offset - 1) !== BACKSLASH) {
       let start = offset;
-      while (start > 0 && isCellSpecChar(input.peek(start - 1))) start--;
+      while (start > from && isCellSpecChar(input.peek(start - 1))) start--;
       const lead = input.peek(start - 1);
-      const specStarts = start > 0 && start < offset && (lead === SPACE || lead === TAB) &&
+      const specStarts = start > from && start < offset && (lead === SPACE || lead === TAB) &&
         parseCellSpec(readText(input, offset, start)) !== null;
       return specStarts ? start : offset;
     }
@@ -385,9 +389,19 @@ function startsBlockAttributesAt(input: InputStream, offset: number): boolean {
  *
  * @param input - The token position.
  * @param offset - The first char of the paragraph's first line.
+ * @param stops - The open tables' cell separators, in a table cell.
  * @returns The paragraph's length, its last newline included.
  */
-function paragraphLength(input: InputStream, offset: number): number {
+function paragraphLength(input: InputStream, offset: number, stops?: CellStops): number {
+  if (stops !== undefined) {
+    // In a table cell the text ends with the cell, wherever on its line the next one starts.
+    const whole = paragraphLength(input, offset);
+    for (let line = offset; line < offset + whole; line = nextLineOffset(input, line)) {
+      const end = literalRunLength(input, stops, line);
+      if (input.peek(end) !== NEWLINE && input.peek(end) !== -1) return end - offset;
+    }
+    return whole;
+  }
   let at = nextLineOffset(input, offset);
   while (input.peek(at) !== -1 && !isBlankLine(input, at) && !startsDelimitedBlock(input, at) &&
       !startsBlockAttributesAt(input, at) && !isPlusLine(input, at)) at = nextLineOffset(input, at);
@@ -512,28 +526,29 @@ function roleAttributeLength(input: InputStream): number {
  * else `++raw++` or `+raw+` by the bold rules, as Asciidoctor matches them.
  *
  * @param input - The token position, on the first `+`.
- * @param stop - A table's cell separator, when the cursor sits in a table cell.
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
  * @param memo - The parse's scan memo and the cursor's absolute position.
  * @returns The passthrough's length, marks included, or `null`.
  */
-function passthroughLength(input: InputStream, stop: number | undefined, memo: { memo: SpanScanMemo; position: number }): number | null {
+function passthroughLength(input: InputStream, stops: CellStops | undefined, memo: { memo: SpanScanMemo; position: number }): number | null {
   if (input.peek(1) === PLUS && input.peek(2) === PLUS) {
-    const length = triplePassthroughLength(input, stop, memo);
+    const length = triplePassthroughLength(input, stops, memo);
     if (length !== null) return length;
   }
-  return scanInlineMark(input, PLUS, input.peek(-1), stop, memo)?.length ?? null;
+  return scanInlineMark(input, PLUS, input.peek(-1), stops, memo)?.length ?? null;
 }
 
 /**
- * The separator that ends the table cell the stack stands in, so no span runs past it. Asciidoctor
+ * The separators that end the table cell the stack stands in, so no span runs past it. Asciidoctor
  * splits a table's text into cells before it reads any of them, so it ends a cell even where a block
  * inside the cell is open.
  *
  * @param stack - The parse stack, whose context knows the open table.
- * @returns The separator's char code, or `undefined` outside a table.
+ * @returns The char codes of every open table's separator, or `undefined` outside a table.
  */
-function cellStopAt(stack: Stack): number | undefined {
-  return openTable(stack.context)?.table.separator.codePointAt(0);
+function cellStopsAt(stack: Stack): CellStops | undefined {
+  const separators = cellSeparators(stack.context);
+  return separators.length === 0 ? undefined : separators.map((separator) => separator.codePointAt(0) ?? PIPE);
 }
 
 /** One scan memo per parse: each parse reads its own input, so positions never mean other text. */
@@ -670,7 +685,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     const styled = styledBodyTokens.get(style);
     if (styled !== undefined && stack.canShift(styled) &&
         startsStyledBody(input, LIST_VERBATIM_STYLES.has(style), openFences(stack.context).length === 0)) {
-      input.advance(isOpenFenceLine(input, 0) ? openBlockLength(input, 0) : paragraphLength(input, 0));
+      input.advance(isOpenFenceLine(input, 0) ? openBlockLength(input, 0) : paragraphLength(input, 0, cellStopsAt(stack)));
       input.acceptToken(styled);
       return true;
     }
@@ -990,7 +1005,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
       // A footnote opening the line, its text possibly closing on a later line.
       if (!continuesItem && peekString(input, 'footnote:')) {
-        const macro = inlineMacroAt(input, cellStopAt(stack), scanMemo(input));
+        const macro = inlineMacroAt(input, cellStopsAt(stack), scanMemo(input));
         if (macro !== null) {
           input.advance(macro.length);
           return acceptBlockToken(input, stack, footnoteToken);
@@ -1018,7 +1033,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
       // An inline macro opening the line (`link:…[…]`, `stem:[…]`), its text possibly closing on a later line.
       if (!continuesItem && nameLength > 0 && input.peek(nameLength) === COLON && input.peek(nameLength + 1) !== COLON) {
-        const macro = inlineMacroAt(input, cellStopAt(stack), scanMemo(input));
+        const macro = inlineMacroAt(input, cellStopsAt(stack), scanMemo(input));
         if (macro !== null) {
           input.advance(macro.length);
           return acceptBlockToken(input, stack, macroTokens[macro.kind]);
@@ -1082,7 +1097,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // parses, so the mark token names the style. Inside an AsciiDoc cell a separator also ends what
     // is open there: an unclosed block inside the cell closes first, and a paragraph line ends.
     const tableAt = openTable(stack.context);
-    const cellStop = cellStopAt(stack);
+    const cellStops = cellStopsAt(stack);
     // A `!===` line is a fence only where a table may open, or in the nested table it closes; in any
     // other cell it is the cell's text.
     const atFence = isLineStart(input) && isTableFenceLine(input) &&
@@ -1125,7 +1140,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         }
       }
       if (markLength === 0 && stack.canShift(literalCellText)) {
-        const length = literalRunLength(input, separator);
+        const length = literalRunLength(input, cellStops ?? [separator]);
         if (length > 0) {
           advanceBy(input, length);
           input.acceptToken(literalCellText);
@@ -1158,7 +1173,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // Read after what owns the line, like the marks below.
     if (URL_SCHEME_STARTS.has(input.next) && stack.canShift(bareUrlToken) && !startsOwnLineAt(input, stack)) {
       const inTerm = stack.canShift(descTermSeparator);
-      const length = bareUrlLength(input, cellStop,
+      const length = bareUrlLength(input, cellStops,
         (offset) => inTerm && descTermSeparatorLength({ peek: (at: number): number => input.peek(offset + at) }) > 0);
       if (length !== null) {
         input.advance(length);
@@ -1195,7 +1210,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       const token = mark === PLUS ? passthroughMarkToken : (mark === HASH ? roleSpanToken : emphasisTokens.get(mark));
       const view = { peek: (offset: number): number => input.peek(rolePrefix + offset) };
       const span = token !== undefined && stack.canShift(token)
-        ? scanInlineMark(view, mark, input.peek(-1), cellStop, { memo: scanMemo(input).memo, position: input.pos + rolePrefix })
+        ? scanInlineMark(view, mark, input.peek(-1), cellStops, { memo: scanMemo(input).memo, position: input.pos + rolePrefix })
         : null;
       if (token !== undefined && span !== null) {
         input.advance(rolePrefix + span.length);
@@ -1206,7 +1221,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
     // An inline macro, `name:target[text]`, whose text may close on a later line of the paragraph.
     if (!startsOwnLineAt(input, stack)) {
-      const macro = inlineMacroAt(input, cellStop, scanMemo(input));
+      const macro = inlineMacroAt(input, cellStops, scanMemo(input));
       const token = macro === null ? undefined : macroTokens[macro.kind];
       if (macro !== null && token !== undefined && stack.canShift(token)) {
         input.advance(macro.length);
@@ -1217,7 +1232,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
     // An index term, `((term))` or `(((hidden)))`.
     if (input.next === 40 && input.peek(1) === 40 && !startsOwnLineAt(input, stack) && stack.canShift(indexTermToken)) {
-      const term = indexTermAt(input, cellStop, scanMemo(input));
+      const term = indexTermAt(input, cellStops, scanMemo(input));
       if (term !== null) {
         input.advance(term.length);
         input.acceptToken(term.concealed ? concealedIndexTermToken : indexTermToken);
@@ -1228,7 +1243,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // An inline passthrough: `+++raw+++`, `++raw++`, or `+raw+` at word boundaries.
     if (input.next === PLUS && !startsOwnLineAt(input, stack) && stack.canShift(passthroughMarkToken) &&
         !(isLineStart(input) && startsDelimitedBlock(input))) {
-      const length = passthroughLength(input, cellStop, scanMemo(input));
+      const length = passthroughLength(input, cellStops, scanMemo(input));
       if (length !== null) {
         input.advance(length);
         input.acceptToken(passthroughMarkToken);
@@ -1246,7 +1261,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (emphasis !== undefined && !startsOwnLine && !opensBlock) {
       const token = emphasis;
       if (stack.canShift(token)) {
-        const span = scanInlineMark(input, input.next, input.peek(-1), cellStop, scanMemo(input));
+        const span = scanInlineMark(input, input.next, input.peek(-1), cellStops, scanMemo(input));
         if (span !== null) {
           for (let index = 0; index < span.length; index++) input.advance();
           input.acceptToken(token);
@@ -1258,7 +1273,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // A sub- or superscript: a spaceless run between two of its marks.
     const script = input.next === TILDE ? subscriptMarkToken : (input.next === CARET ? superscriptMarkToken : undefined);
     if (script !== undefined && !startsOwnLine && stack.canShift(script)) {
-      const length = scanScriptMark(input, input.next, cellStop);
+      const length = scanScriptMark(input, input.next, cellStops);
       if (length !== null) {
         input.advance(length);
         input.acceptToken(script);
@@ -1268,7 +1283,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
     // A cross-reference, once its `>>` is known to follow in the same paragraph.
     if (input.next === LANGLE && stack.canShift(xrefOpen) &&
-        !startsOwnLine && opensCrossReference(input, cellStop, scanMemo(input))) {
+        !startsOwnLine && opensCrossReference(input, cellStops, scanMemo(input))) {
       input.advance(3);
       input.acceptToken(xrefOpen);
       return;
@@ -1408,7 +1423,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         input.acceptToken(itemCommentToken);
         return;
       }
-      if (!endsItemText(input) && !titlesAttachedBlock(input, listState(stack.context) === LIST_ATTACHING)) {
+      if (!endsItemText(input) && !(endsTermLineText(input, 0) && isUnderTermText(input, 0)) &&
+          !titlesAttachedBlock(input, listState(stack.context) === LIST_ATTACHING)) {
         input.acceptToken(continuationLineToken);
         return;
       }
@@ -1433,7 +1449,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // An indented line that starts a block is a literal paragraph (an indented line inside a paragraph
     // or a list item's text was absorbed above).
     if ((firstChar === SPACE || firstChar === TAB) && stack.canShift(verbatimParagraphToken)) {
-      input.acceptTokenTo(verbatimParagraphToken, lineStart + paragraphLength(input, lineStart - input.pos));
+      input.acceptTokenTo(verbatimParagraphToken, lineStart + paragraphLength(input, lineStart - input.pos, cellStopsAt(stack)));
     }
   };
 }

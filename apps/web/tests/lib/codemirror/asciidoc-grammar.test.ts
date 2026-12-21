@@ -1261,6 +1261,41 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(collectNodes(tree, 'Paragraph')).toEqual([{ from: 28, to: 34 }]);
   });
 
+  test.each(['!*a\n|b* c\n', '!link:x[a\n|b]\n', '!((a\n|b))\n', '!+a\n|b+ c\n'])('a span in a nested cell holding %j ends at the outer cell', (cells) => {
+    const tree = parseDocument(`|===\na|\n!===\n${cells}|===\n`);
+    expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
+    for (const node of ['Bold', 'InlineMacro', 'IndexTerm', 'Passthrough']) expect(collectNodes(tree, node)).toEqual([]);
+  });
+
+  test('a styled paragraph in an AsciiDoc cell ends with the cell', () => {
+    const tree = parseDocument('|===\na|\n[source]\n*foo* bar\n|next\n|===\n');
+    expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 17, to: 27 }]);
+    expect(collectNodes(tree, 'TableCell')).toEqual([{ from: 27, to: 33 }]);
+  });
+
+  test('a title, an attribute entry or an admonition right under a definition on its term line ends it', () => {
+    for (const line of ['NOTE: y* c', '.Usage x* y', ':x: y* c']) {
+      const tree = parseDocument(`Term:: a *b\n${line}\n`);
+      expect(collectNodes(tree, 'Bold')).toEqual([]);
+      expect(collectNodes(tree, 'DescriptionList')).toEqual([{ from: 0, to: 12 }]);
+    }
+  });
+
+  test('once a definition runs on, or starts under its term, such a line is its text', () => {
+    expect(collectNodes(parseDocument('Term::\na *b\nNOTE: y* c\n'), 'Bold')).toHaveLength(1);
+    expect(collectNodes(parseDocument('Term:: a\nplain *b\nNOTE: y* c\n'), 'Bold')).toHaveLength(1);
+    expect(collectNodes(parseDocument('Term:: a *b\n== c* d\n'), 'Bold')).toHaveLength(1);
+  });
+
+  test('an edit above a long list item leaves its continuation as a full parse reads it', () => {
+    const filler = `====\n${'Example text here.\n'.repeat(50)}====\n\n`;
+    const document = `${filler}* i\n${'more text of the item\n'.repeat(60)}\n+\n====\nx\n====\n\nEnd.\n`;
+    const edited = document.slice(0, 10) + document.slice(12);
+    const fragments = TreeFragment.applyChanges(TreeFragment.addTree(parser.parse(document)),
+      [{ fromA: 10, toA: 12, fromB: 10, toB: 10 }]);
+    expect(parser.parse(edited, fragments).toString()).toBe(parser.parse(edited).toString());
+  });
+
   test('an index term never runs past its cell', () => {
     const tree = parseDocument('|===\n|a ((x\n|b)) c\n|===\n');
     expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
@@ -1320,6 +1355,10 @@ describe('AsciiDoc Lezer Grammar', () => {
     ['* a\n+\n[mermaid]\n----\nx\n----\n+\nz\n', 28],
     ['* item\n+\n----\nx\n----\n// c\n+\nsecond\n', 26],
     ['* item\n+\n// c\n----\nx\n----\n+\nText\n', 26],
+    ['* a\n+\nimage::x[]\n.T\nimage::y[]\n+\nText\n', 31],
+    ['* a\n+\n----\nc\n----\n[NOTE]\nPara\n+\nText\n', 30],
+    ['* a\n\nifndef::x[]\n+\nText\nendif::[]\n', 17],
+    ['* a\n+\n\n----\nc\n----\n+\nText\n', 19],
     ['* item\nifndef::x[]\n+\nsecond\nendif::[]\n', 19],
     ['* item\n+\nifndef::x[]\n----\nx\n----\nendif::[]\n+\nsecond\n', 43],
   ])('a `+` after a block attached to a list item in %j attaches the next one too', (source, from) => {
@@ -1359,6 +1398,8 @@ describe('AsciiDoc Lezer Grammar', () => {
     '----\nkey:: value\n----\nText\n+\nMore\n',
     '* item\n+\n----\nx\n----\n....\ny\n....\n+\nText\n',
     '* item\n\nPara\n+\nmore\n',
+    '* a\n\n// c\n+\nText\n',
+    '* a\n+\n----\nc\n----\n\n// c\n+\nText\n',
     "* a\n+\n----\nx\n----\n'''\n\nPara\n\n+\nText\n",
   ])('a `+` line in %j that no list item owns is paragraph text', (source) => {
     expect(collectNodes(parseDocument(source), 'AttachedContinuation')).toEqual([]);
