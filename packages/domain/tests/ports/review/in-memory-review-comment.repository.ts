@@ -216,6 +216,27 @@ export class InMemoryReviewCommentRepository implements ReviewCommentRepository 
     }
   }
 
+  /**
+   * Reads, in one step, the suggestions of an agent that wait for a decision.
+   *
+   * @param grantId - The agent's grant.
+   * @returns Open and outdated ones, in every project.
+   */
+  undecidedOf(grantId: AgentGrantId): ReviewComment[] {
+    return [...this.storage.values()]
+      .filter(({ suggestion }) => suggestion?.grantId?.value === grantId.value && suggestion.outcome !== 'ACCEPTING')
+      .map((item) => copyOf(item));
+  }
+
+  /**
+   * Deletes, in one step, suggestions with their threads.
+   *
+   * @param items - The suggestions.
+   */
+  discard(items: readonly ReviewComment[]): void {
+    for (const { id } of items) this.remove(id.value);
+  }
+
   /** The stored item itself, not a copy, when it is still in the version somebody saw. */
   private versioned(projectId: ProjectId, version: { id: ReviewCommentId; updatedAt: Date }): ReviewComment | undefined {
     const stored = this.storage.get(version.id.value);

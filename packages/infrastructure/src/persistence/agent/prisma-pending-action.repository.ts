@@ -24,9 +24,9 @@ function toEffects(row: PendingActionRow): string[] {
  * Rebuilds an action from its row, through the entity's own validation.
  *
  * @param row - The stored row.
- * @returns The action.
+ * @returns The pending action it holds, as the domain knows it.
  */
-function toDomain(row: PendingActionRow): PendingAction {
+export function toDomainPendingAction(row: PendingActionRow): PendingAction {
   return PendingAction.create({
     id: PendingActionId.create(row.id),
     projectId: ProjectId.create(row.projectId),
@@ -94,7 +94,7 @@ export class PrismaPendingActionRepository implements PendingActionRepository {
    */
   async findById(projectId: ProjectId, id: PendingActionId): Promise<PendingAction | null> {
     const row = await this.prisma.pendingAction.findFirst({ where: { id: id.value, projectId: projectId.value } });
-    return row === null ? null : toDomain(row);
+    return row === null ? null : toDomainPendingAction(row);
   }
 
   /**
@@ -107,7 +107,7 @@ export class PrismaPendingActionRepository implements PendingActionRepository {
       where: { projectId: projectId.value, state: 'PENDING' },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
-    return rows.map((row) => toDomain(row));
+    return rows.map((row) => toDomainPendingAction(row));
   }
 
   /**
@@ -140,7 +140,7 @@ export class PrismaPendingActionRepository implements PendingActionRepository {
       where: { projectId: projectId.value, state: 'PENDING' },
       data: { state: 'CANCELLED' },
     });
-    return rows.map((row) => toDomain(row));
+    return rows.map((row) => toDomainPendingAction(row));
   }
 
   /**
@@ -153,6 +153,6 @@ export class PrismaPendingActionRepository implements PendingActionRepository {
       where: { state: 'PENDING', expiresAt: { lte: at } },
       data: { state: 'EXPIRED' },
     });
-    return rows.map((row) => toDomain(row));
+    return rows.map((row) => toDomainPendingAction(row));
   }
 }

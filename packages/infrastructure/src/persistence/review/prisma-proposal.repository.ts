@@ -1,24 +1,8 @@
-import { Prisma } from '@prisma/client';
 import type { PrismaClient, Proposal as ProposalRow } from '@prisma/client';
 import { AgentGrantId, ProjectId, Proposal, ProposalId, ReviewCommentId, UserId } from '@asciidocollab/domain';
 import type { ProposalRepository, ProposalWrite, ReviewComment, SuggestionReplacement } from '@asciidocollab/domain';
+import { serializable } from '../serializable-transaction';
 import { countOpenSuggestions, toDomainReviewComment, toPersistenceReviewComment } from './prisma-review-comment.repository';
-
-/** How often a transaction that lost against a concurrent one is tried again before it is an error. */
-const MAX_ATTEMPTS = 10;
-
-/**
- * Tells whether the database refused a transaction because of a concurrent one. Prisma reports it with
- * its own code during a query, and as the driver's bare error when the refusal comes at the commit.
- *
- * @param error - What the transaction failed with.
- * @returns True when running it again can succeed.
- */
-function lostToAnother(error: unknown): boolean {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === 'P2034';
-  if (!(error instanceof Error) || typeof error.cause !== 'object' || error.cause === null) return false;
-  return 'kind' in error.cause && error.cause.kind === 'TransactionWriteConflict';
-}
 
 /**
  * Rebuilds a proposal from its row, through the entity's own validation.
@@ -60,7 +44,7 @@ export class PrismaProposalRepository implements ProposalRepository {
    * @throws {Error} Only on a storage failure.
    */
   async create(proposal: Proposal, suggestions: readonly ReviewComment[], openLimit: number): Promise<ProposalWrite> {
-    return this.serializable(async (transaction) => {
+    return serializable(this.prisma, async (transaction) => {
       const open = await countOpenSuggestions(transaction, proposal.projectId, proposal.grantId);
       if (open + suggestions.length > openLimit) return { kind: 'limit', open };
       await transaction.proposal.create({
@@ -87,7 +71,7 @@ export class PrismaProposalRepository implements ProposalRepository {
    * @throws {Error} Only on a storage failure.
    */
   async replaceSuggestion({ projectId, grantId, outdated, suggestions, openLimit }: SuggestionReplacement): Promise<ProposalWrite> {
-    return this.serializable(async (transaction) => {
+    return serializable(this.prisma, async (transaction) => {
       const row = await transaction.reviewComment.findFirst({
         where: {
           id: outdated.id.value,
@@ -118,16 +102,5 @@ export class PrismaProposalRepository implements ProposalRepository {
       where: { id: { in: ids.map((id) => id.value) }, projectId: projectId.value },
     });
     return rows.map((row) => toDomain(row));
-  }
-
-  /** Runs work as if no other transaction ran at the same time, again when the database found one that did. */
-  private async serializable<T>(work: (transaction: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await this.prisma.$transaction(work, { isolationLevel: 'Serializable' });
-      } catch (error) {
-        if (!lostToAnother(error) || attempt === MAX_ATTEMPTS) throw error;
-      }
-    }
   }
 }

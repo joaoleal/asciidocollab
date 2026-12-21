@@ -7,13 +7,17 @@ import { PrismaFileNodeRepository } from '../../../src/persistence/file-tree/pri
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
 import { PrismaProposalRepository } from '../../../src/persistence/review/prisma-proposal.repository';
 import { PrismaAgentRequestRepository } from '../../../src/persistence/agent/prisma-agent-request.repository';
+import { PrismaPendingActionRepository } from '../../../src/persistence/agent/prisma-pending-action.repository';
+import { PrismaAgentWaitingItemsRepository } from '../../../src/persistence/review/prisma-agent-waiting-items.repository';
 import { PrismaReviewMentionRepository } from '../../../src/persistence/review/prisma-review-mention.repository';
 import { PrismaReviewCommentRepository } from '../../../src/persistence/review/prisma-review-comment.repository';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
 import { describeSuggestionRepositoriesContract } from '../../../../domain/tests/ports/review/suggestion-repositories.contract';
 import { describeMentionRepositoriesContract } from '../../../../domain/tests/ports/review/mention-repositories.contract';
+import { describeAgentWaitingItemsContract } from '../../../../domain/tests/ports/review/agent-waiting-items.contract';
 import { mentionDriver } from '../../helpers/mention-driver';
 import { suggestionDriver } from '../../helpers/suggestion-driver';
+import { waitingItemsDriver } from '../../helpers/waiting-items-driver';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
 import { createTestDocument, createTestFileNode, createTestProject, createTestUser } from '../../helpers/test-data';
 
@@ -40,6 +44,7 @@ afterAll(async () => {
 async function seed(): Promise<Record<keyof typeof PROJECTS, string>> {
   await prisma.reviewComment.deleteMany();
   await prisma.proposal.deleteMany();
+  await prisma.pendingAction.deleteMany();
   await prisma.document.deleteMany();
   await prisma.fileNode.deleteMany();
   await prisma.agentGrantProject.deleteMany();
@@ -157,5 +162,20 @@ describe('agents in stored review items', () => {
     expect([stored?.assigneeId, stored?.assigneeGrantId?.value, stored?.authorGrantId]).toEqual([null, GRANTS.agent, null]);
     const reply = await reviews.findById(projectId, replyId);
     expect([reply?.authorGrantId?.value, reply?.suggestion]).toEqual([GRANTS.agent, null]);
+  });
+});
+
+describe('Prisma store of what an agent has waiting', () => {
+  describeAgentWaitingItemsContract(async () => {
+    const documents = await seed();
+    return waitingItemsDriver(
+      domain,
+      {
+        waiting: new PrismaAgentWaitingItemsRepository(prisma),
+        reviews: new PrismaReviewCommentRepository(prisma),
+        pendingActions: new PrismaPendingActionRepository(prisma),
+      },
+      { projects: PROJECTS, documents, grants: GRANTS, userId: USER.value },
+    );
   });
 });

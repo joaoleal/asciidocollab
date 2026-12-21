@@ -1,4 +1,6 @@
 import { PendingAction } from '../../../src/entities/agent/pending-action';
+import type { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
+import type { UserId } from '../../../src/value-objects/ids/user-id';
 import { PendingActionId } from '../../../src/value-objects/ids/pending-action-id';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import {
@@ -54,6 +56,35 @@ export class InMemoryPendingActionRepository implements PendingActionRepository 
       (action) => action.isOpen() && action.expiresAt.getTime() <= at.getTime(),
       (action) => action.expire(at),
     );
+  }
+
+  /**
+   * Reads, in one step, the actions of an agent that wait for a decision.
+   *
+   * @param grantId - The agent's grant.
+   * @param at - Now.
+   * @returns The undecided, unexpired ones, in every project.
+   */
+  waitingOf(grantId: AgentGrantId, at: Date): PendingAction[] {
+    return [...this.storage.values()].filter(
+      (action) => action.grantId.equals(grantId) && action.isOpen() && action.expiresAt.getTime() > at.getTime(),
+    );
+  }
+
+  /**
+   * Rejects actions in one step.
+   *
+   * @param actions - Undecided actions.
+   * @param by - Who rejects.
+   * @param at - When.
+   * @returns The actions as decided.
+   */
+  rejectAll(actions: readonly PendingAction[], by: UserId, at: Date): PendingAction[] {
+    return actions.map((action) => {
+      const rejected = action.reject(by, at);
+      this.storage.set(rejected.id.value, rejected);
+      return rejected;
+    });
   }
 
   private changeEach(

@@ -208,6 +208,14 @@ export type {
   SuggestionKey,
   SuggestionVersion,
 } from './review/review-comment.repository';
+export type {
+  AgentWaitingItem,
+  AgentWaitingItemKind,
+  AgentWaitingItemsRepository,
+  AgentWaitingItemVersion,
+  AgentWaitingScope,
+  DeclinedAgentItems,
+} from './review/agent-waiting-items.repository';
 export type { ProposalRepository, ProposalWrite, SuggestionReplacement } from './review/proposal.repository';
 export type { ReviewReactionRepository } from './review/review-reaction.repository';
 export type { ReviewMentionRepository } from './review/review-mention.repository';

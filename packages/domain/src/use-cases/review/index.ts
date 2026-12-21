@@ -73,6 +73,7 @@ export * from './create-suggestion';
 export * from './accept-suggestions';
 export * from './undo-accept';
 export * from './reject-suggestions';
+export * from './decline-all-for-agent';
 export type { SkippedSuggestion, SkipReason, SuggestionAuditDependencies } from './suggestion-decisions';
 export { describeSuggestions } from './describe-suggestions';
 export type { DescribedSuggestion, DescribeSuggestionsDependencies } from './describe-suggestions';
