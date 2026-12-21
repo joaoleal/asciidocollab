@@ -46,6 +46,7 @@ jest.mock('@codemirror/view', () => ({
 }));
 
 jest.mock('@/lib/codemirror/suggestion-decorations', () => ({ suggestionDecorations: () => ({}), setSuggestionsEffect: { of: () => ({}) } }));
+jest.mock('@/lib/codemirror/agent-change-markers', () => ({ agentChangeMarkers: () => ({}), setAgentChangesEffect: { of: () => ({}) } }));
 jest.mock('@codemirror/language-data', () => ({ languages: [] }));
 jest.mock('@codemirror/lint', () => ({ linter: () => ({}), lintGutter: () => ({}) }));
 jest.mock('@codemirror/state', () => ({

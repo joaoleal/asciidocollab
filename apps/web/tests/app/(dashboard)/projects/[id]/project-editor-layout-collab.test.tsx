@@ -105,6 +105,8 @@ jest.mock('@/hooks/use-editor-preferences', () => ({
 
 // Review wiring (feature 038): stub the review hook + members API so a bare mock Y.Doc never
 // reaches the real anchor resolution during these collab-focused layout tests.
+// The marks on text agents changed have their own suite; the shared document here is a stub.
+jest.mock('@/hooks/use-agent-changes', () => ({ useAgentChanges: () => [] }));
 jest.mock('@/hooks/use-review-items', () => ({
   useReviewItems: () => ({
     threads: [], ranges: [], anchorStates: new Map(),

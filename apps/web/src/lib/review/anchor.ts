@@ -170,13 +170,25 @@ export function captureSuggestionAnchor(
  * @returns The range, or null when the place is gone.
  */
 export function resolveSuggestionRange(anchor: AnchorDto, ydoc: Y.Doc, insertion: boolean): { from: number; to: number } | null {
-  const decoded = anchor.relPos ? decodeRelativePositions(anchor.relPos) : null;
+  const range = anchor.relPos ? resolveRelativeRange(anchor.relPos, ydoc) : null;
+  return range !== null && range.from === range.to && !insertion ? null : range;
+}
+
+/**
+ * Finds where a stored pair of positions stands now.
+ *
+ * @param encoded - The pair as stored.
+ * @param ydoc - The shared document.
+ * @returns The range, empty when its text is gone or it never had any; null when the pair names no place in
+ *   the document.
+ */
+export function resolveRelativeRange(encoded: string, ydoc: Y.Doc): { from: number; to: number } | null {
+  const decoded = decodeRelativePositions(encoded);
   if (decoded === null) return null;
   const start = Y.createAbsolutePositionFromRelativePosition(decoded.start, ydoc);
   const end = Y.createAbsolutePositionFromRelativePosition(decoded.end, ydoc);
   if (start === null || end === null) return null;
-  const range = { from: Math.min(start.index, end.index), to: Math.max(start.index, end.index) };
-  return range.from === range.to && !insertion ? null : range;
+  return { from: Math.min(start.index, end.index), to: Math.max(start.index, end.index) };
 }
 
 /**

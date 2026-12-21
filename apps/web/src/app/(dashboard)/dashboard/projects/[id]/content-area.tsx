@@ -130,6 +130,8 @@ interface ContentAreaProperties {
   suggestions?: EditorReviewProperties['suggestions'];
   /** Called when a suggestion shown in the text is accepted or rejected there. */
   onDecideSuggestion?: EditorReviewProperties['onDecideSuggestion'];
+  /** The text agents changed directly, marked with who changed it. */
+  agentChanges?: EditorReviewProperties['agentChanges'];
 }
 
 /**
@@ -179,6 +181,7 @@ export function ContentArea({
   onReviewMarkerHover,
   onCreateCommentFromSelection,
   suggestions,
+  agentChanges,
   onDecideSuggestion,
   onGrammarStateChange,
 }: ContentAreaProperties) {
@@ -284,6 +287,7 @@ export function ContentArea({
       onReviewMarkerClick={onReviewMarkerClick}
       onCreateCommentFromSelection={onCreateCommentFromSelection}
       suggestions={suggestions}
+      agentChanges={agentChanges}
       onDecideSuggestion={onDecideSuggestion}
     />
   );

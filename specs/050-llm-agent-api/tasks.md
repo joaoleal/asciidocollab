@@ -340,8 +340,8 @@ change landed once) (quickstart 7–10).
 - [X] T130 [US4] Add the `PendingAction` use cases `ApprovePendingAction` (approver is the grant's user or a project owner; re-runs `AgentAuthorizer` for the agent's user and the payload's preconditions at run time; `APPLIED` or `FAILED` with the reason; executors for `OVERSIZE_EDIT` and `DIRECT_WRITE`), `RejectPendingAction` and the 24-hour expiry sweep in `packages/domain/src/use-cases/agent/`, each publishing `pending-action-changed` (the waiting notice is sent once, by `CreatePendingAction`); each executor runs inside `GitWriteGuard.during` and is added to `writes-during-git.test.ts`.
 - [X] T131 [US4] Add `POST /agent/v1/projects/{p}/files/{f}/edits` and `GET …/pending-actions/{id}` in `apps/api/src/routes/agent/v1/edits.ts`, and `POST /projects/:projectId/pending-actions/:id/approve|reject` in `apps/api/src/routes/projects/pending-actions.ts`; a pending action touching paths outside the grant answers 404.
 - [X] T132 [US4] Add `ListAgentChangeMarkers` in `packages/domain/src/use-cases/agent/` and `GET /projects/:projectId/files/:fileId/agent-changes` in `apps/api/src/routes/projects/agent-changes.ts`.
-- [ ] T133 [US4] Add the agent change markers to the editor in `apps/web/src/lib/codemirror/agent-change-markers.ts` (marker on the range while it resolves; hover names agent, user and time; accessible name) fed by `GET /projects/:projectId/files/:fileId/agent-changes`.
-- [ ] T134 [US4] Add the pending action card `apps/web/src/components/review/pending-action-card.tsx` in the review queue (effects listed exactly, "asked by", approve and reject with the suggestion buttons).
+- [X] T133 [US4] Add the agent change markers to the editor in `apps/web/src/lib/codemirror/agent-change-markers.ts` (marker on the range while it resolves; hover names agent, user and time; accessible name) fed by `GET /projects/:projectId/files/:fileId/agent-changes`.
+- [X] T134 [US4] Add the pending action card `apps/web/src/components/review/pending-action-card.tsx` in the review queue (effects listed exactly, "asked by", approve and reject with the suggestion buttons).
 
 **Checkpoint**: User Story 4 works on its own
 

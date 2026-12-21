@@ -42,6 +42,7 @@ type EditorProperties = {
   onCreateCommentFromSelection?: (anchor: unknown, changed: unknown, answer: 'comment' | 'suggestion') => void;
   suggestions?: { suggestions: { id: string }[]; canDecide: boolean };
   onDecideSuggestion?: (id: string, decision: 'accept' | 'reject') => void;
+  agentChanges?: readonly { id: string }[];
   onGrammarStateChange?: (state: unknown) => void;
 };
 jest.mock('@/components/editor/asciidoc-editor', () => ({
@@ -69,6 +70,7 @@ jest.mock('@/components/editor/asciidoc-editor', () => ({
         suggest for selection
       </button>
       <span data-testid="shown-suggestions">{JSON.stringify(properties.suggestions ?? null)}</span>
+      <span data-testid="shown-agent-changes">{(properties.agentChanges ?? []).map(({ id }) => id).join(' ')}</span>
       <button onClick={() => properties.onDecideSuggestion?.('s1', 'accept')}>accept in text</button>
       <button onClick={() => properties.onDecideSuggestion?.('s1', 'reject')}>reject in text</button>
       {properties.onGrammarStateChange && (
@@ -204,6 +206,8 @@ jest.mock('@/hooks/use-review-items', () => ({
     setIncludeResolved: jest.fn(),
   }),
 }));
+const mockAgentChanges = jest.fn();
+jest.mock('@/hooks/use-agent-changes', () => ({ useAgentChanges: (...asked: unknown[]) => mockAgentChanges(...asked) }));
 // Document order is asserted through the layout's stepping, not through the sorter itself.
 jest.mock('@/lib/review/order', () => ({
   sortThreadsByDocumentOrder: (threads: { root: { id: string } }[]) => threads,
@@ -299,6 +303,7 @@ beforeEach(() => {
   mockRanges = [{ id: 't1' }, { id: 't2' }];
   mockAnchorStates = new Map<string, string>();
   mockMembersResponse = Promise.resolve({ data: { members: [] } });
+  mockAgentChanges.mockReset().mockReturnValue([]);
   mockRefetchReview.mockClear();
   mockReanchor.mockClear();
   sessionStorage.clear();
@@ -516,6 +521,15 @@ function serve(answers: Record<string, unknown>): jest.Mock {
   globalThis.fetch = fetchMock as never;
   return fetchMock;
 }
+
+describe('ProjectEditorLayout — text agents changed', () => {
+  test('hands the editor the changes in the open file', () => {
+    mockAgentChanges.mockReturnValue([{ id: 'a1' }]);
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('shown-agent-changes')).toHaveTextContent('a1');
+    expect(mockAgentChanges).toHaveBeenCalledWith('p1', 'f1', mockManaged.editorCollab?.doc);
+  });
+});
 
 describe('ProjectEditorLayout — suggested changes', () => {
   beforeEach(() => {

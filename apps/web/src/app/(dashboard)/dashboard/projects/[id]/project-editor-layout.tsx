@@ -38,6 +38,7 @@ import { ReviewViewStateProvider, SuggestionDecisionsProvider } from '@/componen
 import type { PassageAnswer, SuggestionTarget, TaskMember } from '@/components/review';
 import { useReviewItems } from '@/hooks/use-review-items';
 import { useSuggestionAccept } from '@/hooks/use-suggestion-accept';
+import { useAgentChanges } from '@/hooks/use-agent-changes';
 import { useEditorSuggestions } from '@/hooks/use-editor-suggestions';
 import { sortThreadsByDocumentOrder } from '@/lib/review/order';
 import { reanchorReviewItem } from '@/lib/api/review';
@@ -249,6 +250,7 @@ export function ProjectEditorLayout({
   // One set of accept, reject and undo for the editor, the rail and the project's review list.
   const suggestionDecisions = useSuggestionAccept(projectId, reviewItems.refetch);
   const { suggestions, decideSuggestion } = useEditorSuggestions(reviewItems, suggestionDecisions, canEdit);
+  const agentChanges = useAgentChanges(projectId, selectedFile?.nodeId ?? null, editorCollab?.doc ?? null);
 
   // Two-way editor↔rail linkage state, owned here so both the rail (explicit props) and the editor
   // decorations (activeReviewId prop) read the same active/hovered ids.
@@ -714,6 +716,7 @@ export function ProjectEditorLayout({
               onReviewMarkerHover={commentsAvailable ? setHoveredItemId : undefined}
               onCreateCommentFromSelection={commentsAvailable ? handleCreateCommentFromSelection : undefined}
               suggestions={commentsAvailable ? suggestions : undefined}
+              agentChanges={agentChanges}
               onDecideSuggestion={decideSuggestion}
             />
           </Panel>

@@ -3,9 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ClipboardCheck } from "lucide-react";
 import type { ReviewQueueEntryDto } from "@asciidocollab/shared";
-import { AgentBadge } from "@/components/agents/agent-badge";
 import { DeclineAllDialog } from "@/components/agents/decline-all-dialog";
-import { HostedSuggestionNotice, SuggestionBulkBar, SuggestionCard } from "@/components/review";
+import { HostedSuggestionNotice, PendingActionCard, SuggestionBulkBar, SuggestionCard, type PendingActionNotice } from "@/components/review";
 import { useSuggestionDecisions } from "@/components/review/suggestion-decisions";
 import { AppDialog } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
@@ -48,32 +47,32 @@ function toOptions(everything: string, choices: ReadonlyMap<string, string>) {
   return [{ value: ANY, label: everything }, ...named];
 }
 
+/** Properties of one row of the list. */
+interface QueueRowProperties {
+  /** What waits for a decision. */
+  entry: ReviewQueueEntryDto;
+  /**
+   * Learns what came of a decision about an agent's request.
+   *
+   * @param notice - The outcome, in words to show.
+   */
+  onDecided: (notice: PendingActionNotice) => void;
+}
+
 /**
- * One item waiting for a decision: a suggestion as its card, or an action with who asks for it, for
- * whom, and exactly what approving it does.
+ * One item waiting for a decision, as its card.
  *
- * @param props - The queue entry.
- * @param props.entry - What waits for a decision.
+ * @param props - The queue entry and who learns of its decision.
  * @returns The list row.
  */
-function QueueRow({ entry }: { entry: ReviewQueueEntryDto }) {
-  if (entry.kind === "suggestion") {
-    return (
-      <li>
-        <SuggestionCard suggestion={entry.suggestion} showFile />
-      </li>
-    );
-  }
-  const { pendingAction } = entry;
-  return (
-    <li aria-label={pendingAction.summary} className="flex flex-col gap-1 rounded-md border p-3 text-sm">
-      <AgentBadge agentName={pendingAction.agent.displayName} userName={pendingAction.actsFor} className="self-start" />
-      <ul className="list-disc pl-5">
-        {pendingAction.effects.map((effect) => (
-          <li key={effect}>{effect}</li>
-        ))}
-      </ul>
-      <span className="text-xs text-muted-foreground">Expires {new Date(pendingAction.expiresAt).toLocaleString()}</span>
+function QueueRow({ entry, onDecided }: QueueRowProperties) {
+  return entry.kind === "suggestion" ? (
+    <li>
+      <SuggestionCard suggestion={entry.suggestion} showFile />
+    </li>
+  ) : (
+    <li aria-label={entry.pendingAction.summary}>
+      <PendingActionCard action={entry.pendingAction} onDecided={onDecided} />
     </li>
   );
 }
@@ -101,6 +100,7 @@ export function ReviewQueueDialog({ projectId, onClose }: ReviewQueueDialogPrope
   const [file, setFile] = useState(ANY);
   const [choices, setChoices] = useState(NO_CHOICES);
   const [decliningAll, setDecliningAll] = useState(false);
+  const [decided, setDecided] = useState<PendingActionNotice | null>(null);
   const { canDecide } = useSuggestionDecisions();
   const [loadingMore, setLoadingMore] = useState(false);
   const latest = useRef(0);
@@ -158,6 +158,12 @@ export function ReviewQueueDialog({ projectId, onClose }: ReviewQueueDialogPrope
     }
   };
 
+  const settle = (notice: PendingActionNotice) => {
+    setDecided(notice);
+    void load();
+  };
+
+  const failure = decided?.failed === true ? decided.text : null;
   const filtered = agent !== ANY || file !== ANY;
   const suggestions = queue.kind === "ready" ? queue.entries.flatMap((entry) => (entry.kind === "suggestion" ? [entry.suggestion] : [])) : [];
 
@@ -172,7 +178,7 @@ export function ReviewQueueDialog({ projectId, onClose }: ReviewQueueDialogPrope
       title="Waiting for review"
       description="Changes suggested in this project, and what AI agents ask a person to decide."
       dismissal="escape-or-outside"
-      error={queue.kind === "error" ? "Could not read what waits for review. Close and open this list to try again." : null}
+      error={queue.kind === "error" ? "Could not read what waits for review. Close and open this list to try again." : failure}
       footer={
         <Button size="form" variant="outline" onClick={onClose}>
           Close
@@ -181,6 +187,9 @@ export function ReviewQueueDialog({ projectId, onClose }: ReviewQueueDialogPrope
       data-testid="review-queue"
     >
       <HostedSuggestionNotice />
+      <p role="status" className="text-sm empty:hidden">
+        {decided?.failed === false && decided.text}
+      </p>
       {(choices.agents.size > 0 || choices.files.size > 0) && (
         <div className="grid grid-cols-2 gap-2">
           <Select size="toolbar" aria-label="Filter by agent" value={agent} options={toOptions("All agents and people", choices.agents)} onChange={setAgent} />
@@ -208,7 +217,7 @@ export function ReviewQueueDialog({ projectId, onClose }: ReviewQueueDialogPrope
       {queue.kind === "ready" && queue.total > 0 && (
         <ul className="flex flex-col gap-2">
           {queue.entries.map((entry) => (
-            <QueueRow key={entry.kind === "suggestion" ? entry.suggestion.id : entry.pendingAction.id} entry={entry} />
+            <QueueRow key={entry.kind === "suggestion" ? entry.suggestion.id : entry.pendingAction.id} entry={entry} onDecided={settle} />
           ))}
         </ul>
       )}

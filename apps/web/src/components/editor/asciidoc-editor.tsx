@@ -17,6 +17,7 @@ import {
 } from '@/lib/codemirror/review-decorations';
 import { setBlameCommitOpenerEffect, setBlameLinesEffect, type BlameCommitReference } from '@/lib/codemirror/blame-gutter';
 import { useBlame } from '@/hooks/use-blame';
+import { setAgentChangesEffect, type PlacedAgentChange } from '@/lib/codemirror/agent-change-markers';
 import { setSuggestionsEffect, type SuggestionsInView } from '@/lib/codemirror/suggestion-decorations';
 import type { SuggestionDecider } from '@/lib/codemirror/suggestion-widgets';
 import { captureAnchor, captureSuggestionAnchor } from '@/lib/review/anchor';
@@ -322,6 +323,8 @@ interface AsciiDocEditorProperties {
   suggestions?: SuggestionsInView;
   /** Called when a suggestion shown in the text is accepted or rejected there. */
   onDecideSuggestion?: SuggestionDecider;
+  /** The text agents changed directly, marked with who changed it. */
+  agentChanges?: readonly PlacedAgentChange[];
 }
 
 /** Live collaboration binding passed to the editor when a file is a collaborative document. */
@@ -391,6 +394,7 @@ export function AsciiDocEditor({
   onReviewMarkerHover,
   onCreateCommentFromSelection,
   suggestions,
+  agentChanges,
   onDecideSuggestion,
 }: AsciiDocEditorProperties) {
   // The file is on the collab path whenever a binding is present OR a connection state is set —
@@ -666,6 +670,10 @@ export function AsciiDocEditor({
   useEffect(() => {
     viewReference.current?.dispatch({ effects: setSuggestionsEffect.of(suggestions ?? { suggestions: [], canDecide: false }) });
   }, [suggestions, viewReference]);
+
+  useEffect(() => {
+    viewReference.current?.dispatch({ effects: setAgentChangesEffect.of(agentChanges ?? []) });
+  }, [agentChanges, viewReference]);
 
   // Push the resolved per-line blame map into the gutter's backing field whenever it changes — a
   // fresh fetch when blame is toggled on, a refetch on a file switch, or null when toggled off (which

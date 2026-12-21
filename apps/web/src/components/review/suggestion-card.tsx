@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, FileText, MessageSquareQuote, X } from 'lucide-react';
+import { AlertTriangle, Check, FileText, X } from 'lucide-react';
 import type { SuggestionDto } from '@asciidocollab/shared';
 import { AgentBadge } from '@/components/agents/agent-badge';
 import { Button, IconButton } from '@/components/ui/button';
@@ -10,6 +10,8 @@ import { Pressable } from '@/components/ui/pressable';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 import { changeOf } from '@/lib/review/suggestion-diff';
 import { cn } from '@/lib/utilities';
+import { AskedBy } from './asked-by';
+import { focusNeighbour } from './focus-neighbour';
 import { useSuggestionDecisions } from './suggestion-decisions';
 import { SuggestionDiffView, VisibleText } from './suggestion-diff-view';
 
@@ -47,16 +49,6 @@ export interface SuggestionCardProperties {
   onSelect?: (id: string) => void;
 }
 
-/** Moves the focus to the next card, or the one before: this one goes away with the decision. */
-function focusNeighbour(card: HTMLElement | null): void {
-  if (card === null) return;
-  // Only within its own list: the rail behind an open dialog cannot take the focus.
-  const list = card.closest('[role="dialog"], section') ?? document;
-  const cards = [...list.querySelectorAll<HTMLElement>('[data-suggestion-card]')];
-  const index = cards.indexOf(card);
-  (cards.at(index + 1) ?? (index > 0 ? cards.at(index - 1) : undefined))?.focus();
-}
-
 /** Who made the suggestion, and who asked for it. */
 function Origin({ suggestion }: { suggestion: SuggestionDto }) {
   const { author, actsFor, askedBy, createdAt } = suggestion;
@@ -70,12 +62,7 @@ function Origin({ suggestion }: { suggestion: SuggestionDto }) {
       <time className="shrink-0 text-[11px] text-muted-foreground" dateTime={createdAt}>
         {formatRelativeTime(createdAt)}
       </time>
-      {askedBy !== null && (
-        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          <MessageSquareQuote className="h-3 w-3" aria-hidden="true" />
-          asked by {askedBy}
-        </span>
-      )}
+      {askedBy !== null && <AskedBy name={askedBy} />}
     </div>
   );
 }

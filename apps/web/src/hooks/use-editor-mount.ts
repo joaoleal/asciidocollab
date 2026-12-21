@@ -38,6 +38,7 @@ import { loadFileLanguage } from '@/lib/codemirror/file-language';
 import { DEFAULT_GRAMMAR_DIALECT, type GrammarDialect } from '@/lib/codemirror/harper/dialect';
 import { grammarDiagnosticsListener, type PositionedGrammarDiagnostic } from '@/lib/codemirror/harper/grammar-diagnostics';
 import type { LintScope } from '@/lib/codemirror/harper/harper-linter-source';
+import { agentChangeMarkers } from '@/lib/codemirror/agent-change-markers';
 import { suggestionDecorations } from '@/lib/codemirror/suggestion-decorations';
 import type { SuggestionDecider } from '@/lib/codemirror/suggestion-widgets';
 import { reviewDecorations } from '@/lib/codemirror/review-decorations';
@@ -645,6 +646,8 @@ export function useEditorMount({
           reviewMarkerHoverHandler(() => onReviewMarkerHoverReference.current),
           // Suggested changes, drawn over the text they change. Inert until some are pushed.
           suggestionDecorations(() => onDecideSuggestionReference.current),
+          // Text agents changed directly. Inert until some is pushed.
+          agentChangeMarkers(),
           // Surface grammar issues to the panel + status bar. Inert (fires with an empty set) until the
           // grammar lint source produces diagnostics, so it is safe to register on every editor instance.
           grammarDiagnosticsListener((diagnostics) => onGrammarDiagnosticsReference.current?.(diagnostics)),

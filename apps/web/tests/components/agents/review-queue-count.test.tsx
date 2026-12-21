@@ -56,6 +56,8 @@ const PAGE: ReviewQueuePageDto = {
         grantId: 'g1',
         agent: { displayName: 'Writer', kind: 'agent' },
         actsFor: 'Eddie',
+        askedBy: null,
+        mayDecide: true,
         decidedBy: null,
         failureReason: null,
         createdAt: '2026-12-20T12:00:00.000Z',
@@ -116,6 +118,19 @@ describe('ReviewQueueCount', () => {
     const row = await within(dialog).findByRole('listitem', { name: /Deletes install.adoc/ });
     expect(row).toHaveTextContent('Writer for Eddie');
     expect(row).toHaveTextContent('Removes its 3 review comments');
+  });
+
+  it('decides a request from the list and says in the dialog what came of it', async () => {
+    const decided = { ok: true, status: 200, json: async () => ({ state: 'FAILED', failureReason: 'The text was changed.' }) };
+    const empty = { ok: true, status: 200, json: async () => ({ entries: [], total: 0, nextCursor: null }) };
+    const fetchMock = serve(count(1), QUEUE, decided, empty);
+    renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Waiting for review: 1/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve request' }));
+
+    expect(await screen.findByText(/was not made: The text was changed\./)).toBeInTheDocument();
+    expect(await screen.findByText('Nothing waits for a decision.')).toBeInTheDocument();
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain('/projects/p1/pending-actions/a1/approve');
   });
 
   it('says nothing waits when the queue is empty', async () => {

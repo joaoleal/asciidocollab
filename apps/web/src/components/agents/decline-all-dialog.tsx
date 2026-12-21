@@ -27,8 +27,8 @@ function WaitingItemRow({ item, withProject }: { item: AgentWaitingItemDto; with
       <li className="rounded-md border p-2 text-sm [content-visibility:auto]">
         <span className="text-xs text-muted-foreground"><VisibleText text={`${project}asks for approval`} /></span>
         <ul className="list-disc pl-5">
-          {item.effects.map((effect) => (
-            <li key={effect}>
+          {item.effects.map((effect, index) => (
+            <li key={index} className="whitespace-pre-wrap break-words">
               <VisibleText text={effect} />
             </li>
           ))}

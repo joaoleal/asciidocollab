@@ -141,6 +141,8 @@ jest.mock('@codemirror/view', () => {
 });
 
 jest.mock('@/lib/codemirror/suggestion-decorations', () => ({ suggestionDecorations: () => ({}), setSuggestionsEffect: { of: () => ({}) } }));
+const mockShowAgentChanges = jest.fn((_changes: unknown) => ({}));
+jest.mock('@/lib/codemirror/agent-change-markers', () => ({ agentChangeMarkers: () => ({}), setAgentChangesEffect: { of: (changes: unknown) => mockShowAgentChanges(changes) } }));
 jest.mock('@codemirror/language-data', () => ({ languages: [] }));
 
 // `forceLinting` is reached once grammar actually activates (refreshGrammarLints calls it after a rule
@@ -790,6 +792,14 @@ describe('AsciiDocEditor grammar state lifetime', () => {
 
       expect(engineSetLintConfig.mock.calls.at(-1)![0]).toEqual({ RuleA: null, RuleB: null, RuleC: null });
     });
+  });
+
+  test('shows the text agents changed, and clears the marks when there is none', () => {
+    const changes = [{ id: 'a1', from: 0, to: 1, agentName: 'Writer', actsFor: 'Ana', appliedAt: '2026-12-20T10:00:00.000Z' }];
+    const { rerender } = render(<AsciiDocEditor content="x" canEdit agentChanges={changes} />);
+    expect(mockShowAgentChanges).toHaveBeenLastCalledWith(changes);
+    rerender(<AsciiDocEditor content="x" canEdit />);
+    expect(mockShowAgentChanges).toHaveBeenLastCalledWith([]);
   });
 
   test('offers dismissal only when there is a document to store it against', () => {
