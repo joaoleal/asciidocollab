@@ -112,6 +112,7 @@ describe('GET /projects/:projectId/review-queue', () => {
             state: 'PENDING',
             summary: 'Deletes install.adoc',
             effects: ['Deletes install.adoc', 'Removes its 3 review comments'],
+            grantId: '550e8400-e29b-41d4-a716-446655440003',
             agent: { displayName: 'Writer', kind: 'agent' },
             actsFor: 'Eddie',
             decidedBy: null,
