@@ -465,6 +465,10 @@ test.each([
   ['image::x.png[a:: b]\n== Two\n', [2]],
   ['.Using std::\nimage::x.png[]\n\n== Two\n', [4]],
   ['[quote]\nusing std::\n\n== Text\n', []],
+  ['* item\n\n[source,cpp]\nusing std::\n\n== Three\n', [6]],
+  ['x:: y\n[source,cpp]\nusing std::\n\n== Three\n', [5]],
+  ['x:: y\n[.r]\nusing std::\n\n== Text\n', []],
+  ['[verse]\n== Title\n\nterm::\n\n== Text\n', [2]],
 ])('a line that only looks like a list term opens no list, in %j', (content, expected) => {
   expect(computeHeadingLevels(content).map(({ line }) => line)).toEqual(expected);
 });

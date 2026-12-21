@@ -49,7 +49,7 @@ import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notati
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
   openVerbatimFence, pendingStyle, pendingTableFormat, listState, markerEndsParagraph, markerEndsLiteral, continuesOpenList, standsInList, cellSeparators, outerCellSeparators,
-  LIST_NONE, LIST_ATTACHING, LIST_AFTER_BLANK, LIST_ATTACHED, LIST_BARE_TERM, LIST_METADATA, LIST_TEXT_METADATA, LIST_WRAPPED,
+  LIST_NONE, LIST_ATTACHING, LIST_ATTACHING_LED, LIST_AFTER_BLANK, LIST_ATTACHED, LIST_BARE_TERM, LIST_METADATA, LIST_TEXT_METADATA, LIST_WRAPPED,
   openDataTable, dataCellStyle,
   type BlockContext, type DataTableFrame,
 } from './asciidoc-block-context-logic';
@@ -1124,9 +1124,12 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         return acceptBlockToken(input, stack, orderedMarker);
       }
 
-      // Conditional preprocessor directives — distinct from generic block macros.
+      // Conditional preprocessor directives — distinct from generic block macros. A table cell that
+      // holds no blocks took the directives alone on their line before (see `droppedLineToken`): an `ifdef::x[text]`
+      // there leaves its text to the cells, and a block macro is text.
+      const isCellText = cellStopsAt(stack) !== undefined && !stack.canShift(commentBlockDelim);
       for (const directive of CONDITIONAL_DIRECTIVES) {
-        if (peekString(input, directive)) { consumeToEOL(input); return acceptBlockToken(input, stack, conditionalToken); }
+        if (!isCellText && peekString(input, directive)) { consumeToEOL(input); return acceptBlockToken(input, stack, conditionalToken); }
       }
 
       // A term comes before what else the line might open (`NOTE: x:: y` is a term), as Asciidoctor
@@ -1186,7 +1189,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
           if (code === 93) lastClosePosition = offset;
           offset++;
         }
-        if (lastClosePosition === offset - 1) {
+        if (lastClosePosition === offset - 1 && !isCellText) {
           consumeToEOL(input); return acceptBlockToken(input, stack, blockMacroToken);
         }
       }
@@ -1596,14 +1599,15 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       }
       // Right under a `+`, or under a definition written on its term's line, Asciidoctor still looks for
       // an attribute entry (dropped), a title or an admonition.
-      const looksForBlock = listState(stack.context) === LIST_ATTACHING || isUnderTermText(input, 0);
+      const isAttached = listState(stack.context) === LIST_ATTACHING || listState(stack.context) === LIST_ATTACHING_LED;
+      const looksForBlock = isAttached || isUnderTermText(input, 0);
       if (looksForBlock && stack.canShift(itemAttributeToken) && isAttributeEntryLine(input, 0)) {
         consumeAttributeEntry(input);
         input.acceptToken(itemAttributeToken);
         return;
       }
       // An indented line right under a `+` is a literal paragraph.
-      if (listState(stack.context) === LIST_ATTACHING && (firstChar === SPACE || firstChar === TAB) &&
+      if (isAttached && (firstChar === SPACE || firstChar === TAB) &&
           listMarkerKey(input, 0) === null && stack.canShift(verbatimParagraphToken)) {
         input.acceptTokenTo(verbatimParagraphToken, lineStart + paragraphLength(input, 0, cellStopsAt(stack), (line) => endsLiteral(input, stack, line)));
         return;

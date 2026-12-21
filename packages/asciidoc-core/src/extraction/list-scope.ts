@@ -54,11 +54,8 @@ export class ListScope {
    * @returns Whether it belongs to a list item, an item of a list already open included.
    */
   read(line: string): boolean {
-    if (this.place === 'outside') {
-      if (PARAGRAPH_STYLE_RE.test(line)) this.isParagraphNext = true;
-      return false;
-    }
-    this.place = this.placeAfter(line);
+    if (this.place !== 'outside') this.place = this.placeAfter(line);
+    if ((this.place === 'outside' || this.place === 'attributes') && PARAGRAPH_STYLE_RE.test(line)) this.isParagraphNext = true;
     return this.place !== 'outside';
   }
 
@@ -77,6 +74,11 @@ export class ListScope {
     this.isParagraphNext = false;
   }
 
+  /** Take a section title or an include in: the attribute lines above describe it, and nothing below. */
+  passBlock(): void {
+    this.isParagraphNext = false;
+  }
+
   /** Take the opening fence of a delimited block in: it ends every list no `+` attaches it to. */
   openBlock(): void {
     this.isParagraphNext = false;
@@ -91,6 +93,8 @@ export class ListScope {
       if (place === 'attributes') return 'outside';
       return place === 'attaching' ? 'inside' : 'attaching';
     }
+    // Below the style of a paragraph that ended a description list, a line like a term is that paragraph.
+    if (place === 'attributes' && this.isParagraphNext && isTermLine(line)) return 'outside';
     if (isListItemLine(line)) return placeInItem(line);
     const isAttributes = BLOCK_ATTRIBUTES_RE.test(line);
     switch (place) {

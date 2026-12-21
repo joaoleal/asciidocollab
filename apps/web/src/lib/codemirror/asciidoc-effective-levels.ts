@@ -358,6 +358,7 @@ export function computeHeadingLevels(
           }
         }
         pendingDiscrete = false;
+        list.passBlock();
         cursor += line.length + 1;
         continue;
       }
@@ -391,6 +392,7 @@ export function computeHeadingLevels(
         ...(heading.underlined ? { underlined: true } : {}),
       });
       underline = heading.underlined;
+      list.passBlock();
       pendingDiscrete = false;
       cursor += line.length + 1;
       continue;

@@ -106,8 +106,8 @@ export function isCommentLine(input: LookAhead, offset: number): boolean {
   return input.peek(offset) === SLASH && input.peek(offset + 1) === SLASH && input.peek(offset + 2) !== SLASH;
 }
 
-/** A preprocessor directive alone on its line, but an escaped one. */
-const DIRECTIVE_RE = /^(ifn?def|ifeval|endif|include)::.*\][ \t]*$/;
+/** A preprocessor directive alone on its line; the text of an `ifdef::x[text]` stands in the table when the condition holds. */
+const DIRECTIVE_RE = /^(ifn?def(?=::[^[]*\[\])|ifeval|endif|include)::.*\][ \t]*$/;
 
 /**
  * The preprocessor directive the line at `offset` holds, which Asciidoctor resolves before it reads any table.
@@ -163,7 +163,7 @@ export function dataCellEnd(input: LookAhead, format: DataTableFormat, lineLimit
       // A line ends the cell, unless its quote is open or an escaped separator was the line's last character.
       if (!(format.quoted ? quotes.isOpen() : escapedLast)) return at;
       let next = at + 1;
-      while (isCommentLine(input, next)) next = pastLine(input, next);
+      while (isCommentLine(input, next) || directiveAt(input, next) !== null) next = pastLine(input, next);
       if (endsDataAt(input, next, format)) return at;
       at = next - 1;
       limit = lineLimit?.(next) ?? Number.POSITIVE_INFINITY;

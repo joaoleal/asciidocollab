@@ -1060,6 +1060,12 @@ function bracketedLength(input: PeekInput, stops: CellStops | undefined, memo?: 
   const isReference = mark === LANGLE;
   const first = input.peek(2);
   if (first === -1 || !(isReference ? /[\p{L}\p{N}_#/.:{]/u : /[\p{L}_:]/u).test(String.fromCodePoint(first))) return 0;
+  if (!isReference) {
+    // An anchor's id ends at its `]]` or at the comma before its text.
+    let end = 3;
+    while (input.peek(end) !== -1 && /[\p{L}\p{N}_\-:.]/u.test(String.fromCodePoint(input.peek(end)))) end++;
+    if (input.peek(end) !== COMMA) return input.peek(end) === RBRACK && input.peek(end + 1) === RBRACK ? end + 2 : 0;
+  }
   const close = isReference ? 62 : RBRACK;
   const closer = rememberedCloser(input, 3, `${close}:pair${stops ?? ''}`, memo,
     (offset) => input.peek(offset) === close && input.peek(offset + 1) === close, (offset) => endsCellAt(input, offset, stops));

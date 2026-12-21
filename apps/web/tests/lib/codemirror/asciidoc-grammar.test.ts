@@ -3090,3 +3090,24 @@ test('many open marks in a footnote cost one scan', () => {
   parseDocument(`x footnote:[${'<<a '.repeat(8000)}\n`);
   expect(performance.now() - started).toBeLessThan(2000);
 });
+
+test('a block is attached past any number of attribute entries under the plus', () => {
+  expect(hasNode(parseDocument('* item\n+\n:a: 1\n:b: 2\nNOTE: text\n'), 'AdmonitionNoteParagraph')).toBe(true);
+  expect(hasNode(parseDocument('* item\n+\n:a: 1\n  literal\n'), 'VerbatimParagraph')).toBe(true);
+});
+
+test('a directive in a quoted cell closes no quote, and a conditional\'s own text is cells', () => {
+  const quoted = parseDocument(',===\na,"one\nifeval::["{backend}" == "html5"]\ntwo, three"\nendif::[]\n,===\n');
+  expect(collectNodes(quoted, 'DataCell')).toHaveLength(2);
+  expect(collectNodes(parseDocument('|===\n|A |x\nifdef::pro[|B |y]\n|===\n'), 'TableCell')).toHaveLength(4);
+});
+
+test('a footnote ends at its bracket when double brackets in it hold no anchor', () => {
+  const source = 'A footnote:[see m[[row one] here] and prose with [[anchor]] text [x] end.\n';
+  expect(nodeAt(parseDocument(source), 'Footnote', source.indexOf('prose'))).toBe(false);
+});
+
+test('a block macro in a cell that holds no blocks is its text', () => {
+  expect(hasNode(parseDocument('|===\n|a\nimage::a.png[]\n|===\n'), 'BlockMacro')).toBe(false);
+  expect(hasNode(parseDocument('|===\na|\nimage::a.png[]\n|===\n'), 'BlockMacro')).toBe(true);
+});

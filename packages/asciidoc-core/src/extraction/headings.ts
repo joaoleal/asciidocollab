@@ -135,6 +135,7 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
     if (title !== null && (!isInItem || (isDiscrete && !isItem))) {
       titles.set(start, { ...title, length: line.length });
       underline = title.underlined;
+      list.passBlock();
       isDiscrete = false;
       continue;
     }

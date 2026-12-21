@@ -1547,6 +1547,10 @@ test.each([
   ['image::x.png[a:: b]\n== Two\n', ['_two']],
   ['.Using std::\nimage::x.png[]\n\n== Two\n', ['_two']],
   ['[quote]\nusing std::\n\n== Text\n', []],
+  ['* item\n\n[source,cpp]\nusing std::\n\n== Three\n', ['_three']],
+  ['x:: y\n[source,cpp]\nusing std::\n\n== Three\n', ['_three']],
+  ['x:: y\n[.r]\nusing std::\n\n== Text\n', []],
+  ['[verse]\n== Title\n\nterm::\n\n== Text\n', ['_title']],
 ])('a line that only looks like a list term opens no list, in %j', (content, expected) => {
   expect(sections(content)).toEqual(expected);
 });
