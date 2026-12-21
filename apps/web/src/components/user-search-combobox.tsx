@@ -56,7 +56,8 @@ export function UserSearchCombobox({
 
   const handleSelect = (user: UserSearchResult) => {
     onChange(user);
-    setQuery(user.displayName);
+    // The field shows the selection from here on; once that is cleared, it starts empty for the next person.
+    setQuery("");
     setOpen(false);
     setResults([]);
   };

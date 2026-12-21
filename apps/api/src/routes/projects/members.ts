@@ -142,6 +142,7 @@ export async function memberRoutes(app: FastifyInstance): Promise<void> {
         userId: invitedUser.id.value,
         email: invitedUser.email.value,
         displayName: invitedUser.displayName,
+        avatarKey: invitedUser.avatarKey ?? null,
         role: role,
         joinedAt: member.joinedAt.toISOString(),
       },
