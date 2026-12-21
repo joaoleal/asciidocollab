@@ -13,6 +13,10 @@ jest.mock('@/lib/api', () => ({
   },
 }));
 
+jest.mock('@/components/avatar', () => ({
+  Avatar: ({ avatarKey }: { avatarKey: string | null }) => <span data-testid="avatar" data-avatar-key={avatarKey ?? ''} />,
+}));
+
 const makeMember = (overrides: Partial<ProjectMember> = {}): ProjectMember => ({
   userId: 'u1',
   email: 'alice@example.com',
@@ -47,6 +51,19 @@ describe('MemberList', () => {
     expect(screen.getByText('Olivia')).toBeInTheDocument();
     expect(screen.getByText('alice@example.com')).toBeInTheDocument();
     expect(screen.getByText('(you)')).toBeInTheDocument();
+  });
+
+  test('shows the avatar each member chose', () => {
+    render(
+      <MemberList
+        projectId="p1"
+        members={[owner, { ...editor, avatarKey: 'lorelei:9' }]}
+        currentUserId="owner"
+        currentUserRole="owner"
+      />,
+    );
+    expect(within(rowFor('Alice')).getByTestId('avatar')).toHaveAttribute('data-avatar-key', 'lorelei:9');
+    expect(within(rowFor('Olivia')).getByTestId('avatar')).toHaveAttribute('data-avatar-key', '');
   });
 
   test('non-owners see roles as static text, not selectable controls', () => {

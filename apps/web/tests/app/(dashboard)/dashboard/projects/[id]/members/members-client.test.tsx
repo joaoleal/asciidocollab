@@ -13,6 +13,7 @@ interface InviteFormProperties {
   onSuccess?: (member: { userId: string; email: string; displayName: string; role: string; joinedAt: string }) => void;
 }
 
+jest.mock('@/components/avatar', () => ({ Avatar: () => <span data-testid="avatar" /> }));
 jest.mock('@/components/member-list', () => ({
   MemberList: ({ members, onUpdateRole, onRemove }: MemberListProperties) => (
     <div data-testid="member-list">
