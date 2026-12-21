@@ -1,4 +1,5 @@
 import {
+  AgentGrantId,
   AgentStateTransitionError,
   ApprovePendingAction,
   EditAgentFile,
@@ -10,6 +11,8 @@ import {
   PendingActionId,
   PendingActionNotFoundError,
   PermissionDeniedError,
+  mayApprovePendingAction,
+  mayRejectPendingAction,
   ProjectMember,
   RejectPendingAction,
   Role,
@@ -23,6 +26,7 @@ import {
   AUDIT_AGENT_PENDING_ACTION_REJECTED,
   AUDIT_AUTHZ_DENIED,
 } from '../../../src/audit-actions';
+import type { AgentEditInput } from '../../../src';
 import { GRANT, NOW, OTHER_PROJECT, PROJECT, USER, uuid } from './agent-read-world';
 import { editWorld, OWNER, type EditWorld } from './agent-edit-world';
 import { EDITOR, VIEWER } from '../review/decision-world';
@@ -40,7 +44,7 @@ interface WaitingWorld extends EditWorld {
 }
 
 /** A world where an agent asked to remove a large part of a chapter. */
-async function waitingWorld(setup: Parameters<typeof editWorld>[0] = {}): Promise<WaitingWorld> {
+async function waitingWorld(setup: Parameters<typeof editWorld>[0] = {}, more: AgentEditInput['edits'] = []): Promise<WaitingWorld> {
   const world = await editWorld(setup);
   const file = await world.textFile(PROJECT, 'chapters/one.adoc', CHAPTER, 500);
   const asked = await new EditAgentFile(world.direct).execute(
@@ -50,7 +54,7 @@ async function waitingWorld(setup: Parameters<typeof editWorld>[0] = {}): Promis
       fileNodeId: file,
       baseVersion: NOW.getTime(),
       mode: 'atomic',
-      edits: [{ anchor: { kind: 'lines', from: 3, to: 3 }, expected: 'The old text, quite long.', replacement: 'New.' }],
+      edits: [{ anchor: { kind: 'lines', from: 3, to: 3 }, expected: 'The old text, quite long.', replacement: 'New.' }, ...more],
     },
   );
   if (!asked.success || asked.value.kind !== 'pending') throw new Error('expected a pending action');
@@ -162,6 +166,43 @@ describe('ApprovePendingAction', () => {
     expect(states(world)).toEqual(['FAILED']);
     expect(await entryOf(world, AUDIT_AGENT_EDITED)).toBeUndefined();
     expect(await entryOf(world, AUDIT_AGENT_PENDING_ACTION_APPROVED)).toMatchObject({ metadata: { outcome: 'FAILED' } });
+  });
+
+  it('makes all of the approved changes or none of them', async () => {
+    const world = await waitingWorld({}, [{ anchor: { kind: 'lines', from: 5, to: 5 }, expected: 'The last line.', replacement: 'The end.' }]);
+    const { live } = await key(world);
+    world.collaboration.type(live, HUMAN, [{ from: CHAPTER.length - 5, to: CHAPTER.length - 1, insert: 'word' }]);
+    expect(await world.approve()).toMatchObject({ value: { state: 'FAILED' } });
+    expect(await world.text(world.file)).toBe('= Book\n\nThe old text, quite long.\n\nThe last word.');
+  });
+
+  it('changes nothing in a place another agent has claimed meanwhile, and says so', async () => {
+    const world = await waitingWorld();
+    const { live } = await key(world);
+    await world.collaboration.updateAgentPresence({
+      projectId: PROJECT,
+      sessionId: 's1',
+      touch: null,
+      upsert: {
+        grantId: AgentGrantId.create(uuid(32)),
+        agentName: 'Codex',
+        onBehalfOf: 'Rui',
+        yjsStateId: live.yjsStateId,
+        fileNodeId: world.file,
+        activity: 'EDITING',
+        claims: [{ yjsStateId: live.yjsStateId, from: 0, to: CHAPTER.length }],
+      },
+      remove: false,
+      deadline: new Date(world.clock.now().getTime() + 5000),
+    });
+    expect(await world.approve()).toMatchObject({ value: { state: 'FAILED', failureReason: expect.stringContaining('Another agent') } });
+    expect(await world.text(world.file)).toBe(CHAPTER);
+  });
+
+  it('is for nobody outside the project, whatever the grant says', () => {
+    const grant = { userId: USER };
+    expect(mayApprovePendingAction(USER, null, grant)).toBe(false);
+    expect(mayRejectPendingAction(USER, null, grant)).toBe(false);
   });
 
   describe('checks the agent’s access again when it runs', () => {

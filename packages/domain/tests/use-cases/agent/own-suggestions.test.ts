@@ -103,13 +103,48 @@ describe('ReplaceSuggestionUseCase', () => {
     expect(anchored).not.toHaveBeenCalled();
   });
 
+  it('keeps the outdated suggestion and pauses the agent when it has as many open suggestions as it may', async () => {
+    const world = await setUp({ grant: { quotas: { editsPerDay: 10, openSuggestionsPerProject: 1, suggestionsPerProposal: 10 } } });
+    await world.suggest(world.file, 'More', 'Less');
+    const outdated = await world.suggest(world.file, 'old', 'new', { outcome: 'OUTDATED' });
+    const result = await world.replace.execute(REQUEST, { projectId: PROJECT, suggestionId: outdated.id, change: correction(world.file) });
+    expect(result).toMatchObject({ success: false, error: { refusal: { reason: 'quota' } } });
+    expect(await world.grants.findById(GRANT)).toMatchObject({ state: 'PAUSED', pauseReason: 'QUOTA' });
+    expect(await world.reviews.findSuggestions(PROJECT, [outdated.id])).toHaveLength(1);
+    expect(await world.reviews.countOpenSuggestions(PROJECT, GRANT)).toBe(1);
+  });
+
+  it('is replaced once when two corrections of it arrive together', async () => {
+    const world = await setUp();
+    const outdated = await world.suggest(world.file, 'old', 'new', { outcome: 'OUTDATED' });
+    const send = () => world.replace.execute(REQUEST, { projectId: PROJECT, suggestionId: outdated.id, change: correction(world.file) });
+    const results = await Promise.all([send(), send()]);
+    expect(results.filter(({ success }) => success)).toHaveLength(1);
+    expect(results.find(({ success }) => !success)).toMatchObject({ error: { name: 'ReviewOperationInvalidError' } });
+    expect(await world.reviews.countOpenSuggestions(PROJECT, GRANT)).toBe(1);
+  });
+
+  it('stores nothing when the agent loses its access while its correction is being anchored', async () => {
+    const world = await setUp();
+    const outdated = await world.suggest(world.file, 'old', 'new', { outcome: 'OUTDATED' });
+    const grant = await world.grants.findById(GRANT);
+    if (grant === null) throw new Error('no grant');
+    world.collaboration.beforeAnchoring = () => void world.grants.save(grant.revoke('USER', world.clock.now()));
+    const result = await world.replace.execute(REQUEST, { projectId: PROJECT, suggestionId: outdated.id, change: correction(world.file) });
+    expect(result).toMatchObject({ success: false, error: { refusal: { reason: 'grant_state' } } });
+    expect(await world.reviews.findSuggestions(PROJECT, [outdated.id])).toHaveLength(1);
+    expect(await world.reviews.countOpenSuggestions(PROJECT, GRANT)).toBe(0);
+  });
+
   it('refuses an open suggestion, and answers not found for another agent’s or a missing one', async () => {
     const world = await setUp();
     const open = await world.suggest(world.file, 'old', 'new');
     const foreign = await world.suggest(world.file, 'text', 'words', { grantId: OTHER_GRANT, outcome: 'OUTDATED' });
     const change = correction(world.file);
+    const anchored = jest.spyOn(world.collaboration, 'anchorPlaces');
     const onOpen = await world.replace.execute(REQUEST, { projectId: PROJECT, suggestionId: open.id, change });
     expect(onOpen).toMatchObject({ success: false, error: { name: 'ReviewOperationInvalidError' } });
+    expect(anchored).not.toHaveBeenCalled();
     for (const suggestionId of [foreign.id, ReviewCommentId.create(uuid(800))]) {
       const result = await world.replace.execute(REQUEST, { projectId: PROJECT, suggestionId, change });
       expect(result).toMatchObject({ success: false, error: { refusal: { reason: 'not_in_grant' } } });

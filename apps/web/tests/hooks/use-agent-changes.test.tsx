@@ -75,6 +75,46 @@ describe('useAgentChanges', () => {
     await waitFor(() => expect(result.current).toHaveLength(1));
   });
 
+  it('shows the latest read when an earlier one is answered after it', async () => {
+    const doc = shared('One two three.');
+    const answers: ((changes: AgentChangeDto[]) => void)[] = [];
+    globalThis.fetch = jest.fn(() => new Promise((resolve) => {
+      answers.push((changes) => resolve({ ok: true, status: 200, json: async () => ({ changes }) }));
+    }));
+    const { result, rerender } = run(doc);
+    act(() => eventHandlers.onAgentWorkChanged?.());
+    await act(async () => answers[1]([record(doc, 4, 7, 'new')]));
+    await act(async () => answers[0]([record(doc, 0, 3, 'old')]));
+    expect(result.current.map(({ id }) => id)).toEqual(['new']);
+
+    act(() => eventHandlers.onAgentWorkChanged?.());
+    rerender({ doc, fileNodeId: 'f2' });
+    await act(async () => answers[3]([record(doc, 8, 13, 'other-file')]));
+    await act(async () => answers[2]([record(doc, 0, 3, 'late')]));
+    expect(result.current.map(({ id }) => id)).toEqual(['other-file']);
+  });
+
+  it('gives the same list while no change moved, so the editor is not redrawn', async () => {
+    const doc = shared('One two three.');
+    const fetchMock = serve(record(doc, 4, 7));
+    const { result } = run(doc);
+    await waitFor(() => expect(result.current).toHaveLength(1));
+    const shown = result.current;
+    await act(async () => eventHandlers.onAgentWorkChanged?.());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current).toBe(shown);
+  });
+
+  it('stops listening to the text once the file is closed', () => {
+    const doc = shared('One two three.');
+    serve(record(doc, 4, 7));
+    const text = doc.getText(COLLAB_YTEXT_KEY);
+    const observe = jest.spyOn(text, 'observe');
+    const unobserve = jest.spyOn(text, 'unobserve');
+    run(doc).unmount();
+    expect(unobserve).toHaveBeenCalledWith(observe.mock.calls[0][0]);
+  });
+
   it('leaves out a record that names no place', async () => {
     const doc = shared('One two three.');
     serve({ ...record(doc, 4, 7, 'broken'), relPos: 'AAAA' }, record(doc, 0, 3, 'good'));
@@ -126,6 +166,7 @@ describe('useAgentChanges', () => {
     fetchMock.mockClear();
     rerender({ doc: null, fileNodeId: 'f2' });
     expect(result.current).toEqual([]);
+    rerender({ doc, fileNodeId: null });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

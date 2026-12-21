@@ -21,13 +21,15 @@ function keyOf(document: LiveDocumentKey): string {
 }
 
 /**
- * Moves a tracked range over one replacement: before it, unchanged; after it, shifted; overlapping a
- * removed stretch, gone.
+ * Moves a tracked range over one replacement: before it, unchanged; after it, shifted; inside it, grown or
+ * shrunk; reaching over one of its ends, gone.
  */
 function follow(range: LiveRange, from: number, to: number, insertLength: number): LiveRange | null {
   const delta = insertLength - (to - from);
   if (range.to <= from) return range;
   if (range.from >= to) return { from: range.from + delta, to: range.to + delta };
+  // Inside it, the range keeps covering what is there now.
+  if (range.from < from && to < range.to) return { from: range.from, to: range.to + delta };
   return null;
 }
 

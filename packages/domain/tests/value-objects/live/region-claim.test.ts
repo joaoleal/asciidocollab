@@ -26,6 +26,15 @@ describe('RegionClaim', () => {
     expect(claim.isLive(later(300_000))).toBe(false);
   });
 
+  it('does not change when the date it was made with does', () => {
+    const lastRequestAt = new Date(NOW);
+    const claim = RegionClaim.create({
+      id: 'claim-1', sessionId: 'session-1', grantId: GRANT, holder: { agentName: 'Claude', onBehalfOf: 'Alice' }, anchor: new Uint8Array(), range: { from: 0, to: 1 }, lastRequestAt,
+    });
+    lastRequestAt.setFullYear(1999);
+    expect(claim.expiresAt).toEqual(later(300_000));
+  });
+
   it('starts its five minutes again when its agent makes another request', () => {
     const renewed = claimOver(10, 20).renewed(later(60_000));
     expect(renewed.expiresAt).toEqual(later(360_000));
@@ -65,7 +74,7 @@ describe('RegionClaim', () => {
     expect(claim.isHeldBy(null)).toBe(false);
   });
 
-  it.each([{ from: -1, to: 2 }, { from: 3, to: 2 }, { from: 0.5, to: 2 }])('refuses the malformed range %j', (range) => {
+  it.each([{ from: -1, to: 2 }, { from: 3, to: 2 }, { from: 0.5, to: 2 }, { from: 0, to: 2.5 }])('refuses the malformed range %j', (range) => {
     expect(() => claimOver(range.from, range.to)).toThrow('range');
   });
 });

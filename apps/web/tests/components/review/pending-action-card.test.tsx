@@ -49,6 +49,7 @@ describe('PendingActionCard', () => {
     const card = screen.getByRole('group', { name: 'Request of Writer' });
     expect(card).toHaveTextContent('Writer for Eddie');
     expect(card).toHaveTextContent('asked by Vera');
+    expect(card).toHaveTextContent(`Expires ${new Date('2026-12-21T12:00:00.000Z').toLocaleString()}`);
     const effects = within(card).getAllByRole('listitem').map(({ textContent }) => textContent);
     expect(effects).toEqual(['Changes docs/a.adoc in 1 place and removes 900 of its 1000 characters.', 'Line 3: removes “Old\ntext”']);
   });
@@ -86,6 +87,16 @@ describe('PendingActionCard', () => {
     fireEvent.click(approve);
     await waitFor(() => expect(onDecided).toHaveBeenCalledWith({ text: expect.stringMatching(message), failed: true }));
     await waitFor(() => expect(approve).not.toHaveAttribute('aria-disabled', 'true'));
+  });
+
+  it('hands the focus to the next request, which stays when this one goes away', async () => {
+    renderCard({}, answered('REJECTED'));
+    render(<PendingActionCard action={action({ id: 'a2', agent: { displayName: 'Reviewer', kind: 'agent' } })} onDecided={jest.fn()} />);
+    const reject = within(screen.getByRole('group', { name: 'Request of Writer' })).getByRole('button', { name: 'Reject request' });
+    reject.focus();
+    fireEvent.click(reject);
+    await waitFor(() => expect(onDecided).toHaveBeenCalled());
+    expect(screen.getByRole('group', { name: 'Request of Reviewer' })).toHaveFocus();
   });
 
   it('sends one decision however often it is pressed', async () => {

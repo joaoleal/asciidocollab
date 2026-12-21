@@ -101,6 +101,20 @@ export function describeLiveDocumentGatewayContract<P, Y, U, G, F>(
       expect(found).toBe('two');
     });
 
+    it('makes anchors that keep covering their range when it is typed into or partly removed', async () => {
+      await subject.seed(GATEWAY_CONTRACT_DOCUMENT, 'one two three');
+      const anchor = await subject.gateway.transact(GATEWAY_CONTRACT_DOCUMENT, null, (live) => live.anchorFor({ from: 4, to: 7 }));
+      const covered = () =>
+        subject.gateway.transact(GATEWAY_CONTRACT_DOCUMENT, null, (live) => {
+          const range = live.resolve(anchor);
+          return range === null ? null : live.text().slice(range.from, range.to);
+        });
+      await subject.gateway.transact(GATEWAY_CONTRACT_DOCUMENT, PERSON, (live) => live.replace({ from: 5, to: 5 }, 'ypedin'));
+      expect(await covered()).toBe('typedinwo');
+      await subject.gateway.transact(GATEWAY_CONTRACT_DOCUMENT, PERSON, (live) => live.replace({ from: 5, to: 11 }, ''));
+      expect(await covered()).toBe('two');
+    });
+
     it('answers null for an anchor that does not resolve', async () => {
       await subject.seed(GATEWAY_CONTRACT_DOCUMENT, 'text');
       const range = await subject.gateway.transact(GATEWAY_CONTRACT_DOCUMENT, null, (live) => live.resolve(new Uint8Array([1, 2, 3])));

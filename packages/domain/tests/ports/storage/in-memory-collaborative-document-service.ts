@@ -255,7 +255,7 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     if (from < live.journalFrom || base === undefined) {
       return { success: true, value: { kind: 'too_old', version: live.version } };
     }
-    const ranges = request.edits.map((edit) => this.resolve(live, base, edit.anchor));
+    const ranges = request.edits.map((edit) => this.resolve(live, base, request.baseVersion, edit.anchor));
     for (const [second, range] of ranges.entries()) {
       const first = ranges.slice(0, second).findIndex((other) => other !== null && range !== null && overlaps(other, range));
       if (first !== -1) return { success: true, value: { kind: 'overlapping', indexes: [first, second] } };
@@ -264,7 +264,7 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     const outcomes: AnchoredEditOutcome[] = [];
     const clean: { index: number; edit: TextEdit }[] = [];
     for (const [index, edit] of request.edits.entries()) {
-      const anchored = this.resolve(live, base, edit.anchor);
+      const anchored = this.resolve(live, base, request.baseVersion, edit.anchor);
       if (anchored === null) {
         outcomes.push({ index, status: 'changed', current: null });
         continue;
@@ -433,7 +433,9 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     return held?.heldBy ?? null;
   }
 
-  private resolve(live: StoredDocument, base: string, anchor: LiveEditAnchor): { from: number; to: number } | null {
+  private resolve(live: StoredDocument, base: string, baseVersion: number | null, anchor: LiveEditAnchor): { from: number; to: number } | null {
+    // Only an anchor that follows the text stands without a version, and only without one.
+    if ((anchor.kind === 'followed') !== (baseVersion === null)) return null;
     if (anchor.kind === 'followed') return readFollowingRange(anchor.anchor);
     if (anchor.kind === 'lines') return lineRange(base, anchor.from, anchor.to);
     if (anchor.kind === 'occurrence') return occurrenceRange(base, anchor.text, anchor.n);

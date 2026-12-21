@@ -77,6 +77,39 @@ describe('text an agent changed', () => {
     expect(marked()).toEqual(['two']);
   });
 
+  it('does not claim what people type right before or behind it', () => {
+    open('One two three.');
+    show(change(4, 7));
+    view.dispatch({ changes: { from: 7, insert: '!' } });
+    view.dispatch({ changes: { from: 4, insert: '?' } });
+    expect(view.state.doc.toString()).toBe('One ?two! three.');
+    expect(hover(4, 1)).toBeNull();
+    expect(hover(5, 1)).not.toBeNull();
+    expect(hover(8, 1)).toBeNull();
+  });
+
+  it('keeps standing at its point when somebody writes there', () => {
+    open('One three.');
+    show(change(4, 4));
+    view.dispatch({ changes: { from: 4, insert: 'two ' } });
+    expect(hover(4)).toHaveLength(1);
+    expect(hover(8)).toBeNull();
+  });
+
+  it('stands at a point once a person wrote over it and the text around it', () => {
+    open('One two three.');
+    show(change(4, 7));
+    view.dispatch({ changes: { from: 2, to: 9, insert: 'yy' } });
+    expect(hover(4)).toHaveLength(1);
+    expect(hover(3)).toBeNull();
+  });
+
+  it('is marked as far as the longest change that starts at one place', () => {
+    open('One two three.');
+    show(change(4, 5, { id: 'late' }), change(4, 7, { id: 'early' }));
+    expect(marked()).toEqual(['two']);
+  });
+
   it('is marked at a point when the change removed text', () => {
     open('One three.');
     show(change(4, 4));

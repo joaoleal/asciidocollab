@@ -136,6 +136,13 @@ describe('ApplyAnchoredEditsUseCase', () => {
     expect(text()).toBe('>> one\ntwo\nthree\n');
   });
 
+  it('never holds up a person', async () => {
+    const { claim, apply } = await opened('one\ntwo\n');
+    await claim('two');
+    const person = { userId: ALICE.userId, grantId: null, agentName: null };
+    expect(statuses(await apply([lines(2, 2, 'two', 'dos')], { attribution: person }))).toEqual(['0 applied']);
+  });
+
   it('lets an agent edit its own claim, and lets a claim lapse', async () => {
     const own = await opened('one\ntwo\n');
     await own.claim('two', GRANT);
@@ -214,7 +221,10 @@ describe('ApplyAnchoredEditsUseCase', () => {
     const { world, apply, text } = await opened('one\n');
     const deadline = world.clock.now();
     world.clock.advance(1);
+    const looked = jest.fn();
+    world.gateway.beforeTransact = looked;
     await expect(apply([lines(1, 1, 'one', 'uno')], { deadline })).rejects.toThrow(DeadlineExceededError);
+    expect(looked).not.toHaveBeenCalled();
     world.gateway.beforeTransact = () => world.clock.advance(6000);
     await expect(apply([lines(1, 1, 'one', 'uno')])).rejects.toThrow(DeadlineExceededError);
     expect(text()).toBe('one\n');
@@ -240,6 +250,21 @@ describe('ApplyAnchoredEditsUseCase', () => {
     expect(same.text()).toBe('one\nttypedwo\nthree\n');
   });
 
+  it('looks for the places again when a person typed while it was looking', async () => {
+    const { world, type, apply, text } = await opened('one\ntwo\n');
+    const since = world.journal.since.bind(world.journal);
+    let looks = 0;
+    world.journal.since = async (...asked) => {
+      looks += 1;
+      const answer = await since(...asked);
+      if (looks < 5) await type(0, 0, 'x');
+      return answer;
+    };
+    expect(statuses(await apply([lines(2, 2, 'two', 'dos')]))).toEqual(['0 applied']);
+    expect(looks).toBe(5);
+    expect(text()).toBe('xxxxone\ndos\n');
+  });
+
   it('gives up when typing never pauses long enough to find the places', async () => {
     const { world, type, apply } = await opened('one\n');
     world.gateway.beforeTransact = () => void type(0, 0, 'x');
@@ -253,6 +278,14 @@ describe('ApplyAnchoredEditsUseCase', () => {
       indexes: [1, 2],
     });
     expect(text()).toBe('one\ntwo\nthree\n');
+  });
+
+  it('refuses two changes that go to the same empty place, and takes two that only touch', async () => {
+    const empty = await opened('one\n\ntwo\n');
+    expect(await empty.apply([lines(2, 2, '', 'a'), lines(2, 2, '', 'b')])).toEqual({ kind: 'overlapping', indexes: [0, 1] });
+    const touching = await opened('onetwo\n');
+    expect(statuses(await touching.apply([occurrence('two', 1, 'dos'), occurrence('one', 1, 'uno')]))).toEqual(['0 applied', '1 applied']);
+    expect(touching.text()).toBe('unodos\n');
   });
 
   it('follows each applied change, and replaces no more than what differs', async () => {
