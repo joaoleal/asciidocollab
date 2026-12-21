@@ -77,6 +77,7 @@ async function suggestionWorld(text: string) {
       anchorPlaces: new AnchorPlacesUseCase(live),
       applySuggestions: new ApplySuggestionsUseCase(live),
       undoAcceptedChanges: new UndoAcceptedChangesUseCase(live),
+      applyAnchoredEdits: { execute: unused },
     },
     host: '127.0.0.1',
     port: 0,

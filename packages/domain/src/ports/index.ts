@@ -279,3 +279,4 @@ export type { Clock } from './time/clock';
 export type { RevisionJournalStore, JournalChange, JournalSince } from './live/revision-journal-store';
 export type { AgentFileActivityStore, AgentFileTouch, ActiveAgent } from './live/agent-file-activity-store';
 export type { LiveDocumentGateway, LiveTextDocument, LiveRange } from './live/live-document-gateway';
+export type { RegionClaimStore, ClaimAttempt } from './live/region-claim-store';

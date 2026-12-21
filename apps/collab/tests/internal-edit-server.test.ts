@@ -60,7 +60,7 @@ interface HandlerDoubles {
   readVersioned: jest.Mock;
   recordAgentActivity: jest.Mock;
   listActiveAgents: jest.Mock;
-  suggestions: ReturnType<typeof idleSuggestions>;
+  liveEdits: ReturnType<typeof idleLiveEdits>;
   now: () => number;
   logger: { info: jest.Mock; error: jest.Mock };
   secret?: string;
@@ -114,7 +114,7 @@ function handlerDoubles(): HandlerDoubles {
     readVersioned: jest.fn(async () => ({ success: true, value: { content: 'live-text', version: 1_797_768_000_000 } })),
     recordAgentActivity: jest.fn(async () => undefined),
     listActiveAgents: jest.fn(async () => []),
-    suggestions: idleSuggestions(),
+    liveEdits: idleLiveEdits(),
     now: () => 1_797_768_000_000,
     logger: fakeLogger(),
   };
@@ -143,19 +143,20 @@ async function handle(
 
 const deadlineExceeded = async () => ({ success: false as const, error: new DeadlineExceededError() });
 
-// Suggestion use cases, whose endpoints have tests of their own.
-function idleSuggestions() {
+// Use cases on live text, whose endpoints have tests of their own.
+function idleLiveEdits() {
   return {
     anchorPlaces: { execute: async () => ({ success: true as const, value: { kind: 'evaluated' as const, places: [] } }) },
     applySuggestions: { execute: deadlineExceeded },
     undoAcceptedChanges: { execute: deadlineExceeded },
+    applyAnchoredEdits: { execute: deadlineExceeded },
   };
 }
 
 // Live use cases that are never reached by the tests that start the whole server.
 function idleLive() {
   return {
-    ...idleSuggestions(),
+    ...idleLiveEdits(),
     readVersioned: { execute: jest.fn(async (_document: LiveDocumentKey) => ({ success: true as const, value: { content: '', version: 1 } })) },
     recordAgentFileActivity: { execute: jest.fn(async (_report: AgentFileActivityReport) => undefined) },
     listActiveAgents: {
@@ -1192,7 +1193,7 @@ describe('agent endpoints', () => {
 
   it('logs and answers 500 when a suggestion use case fails', async () => {
     const doubles = handlerDoubles();
-    doubles.suggestions.anchorPlaces.execute = async () => {
+    doubles.liveEdits.anchorPlaces.execute = async () => {
       throw new Error('store down');
     };
     const body = JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, baseVersion: 1, places: [] });

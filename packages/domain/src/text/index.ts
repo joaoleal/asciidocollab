@@ -2,11 +2,13 @@
 export {
   carryOver,
   carryRange,
+  changedMiddle,
   expectedTextAtAnchor,
   expectedTextHolds,
   findEdits,
   findLineEdits,
   holdsChange,
+  removedCharacters,
   type AnchorCheck,
   type AnchoredExpectation,
   type TextEdit,

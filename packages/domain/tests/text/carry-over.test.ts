@@ -1,8 +1,23 @@
-import { carryOver, carryRange, expectedTextAtAnchor, expectedTextHolds, findEdits, holdsChange, type TextEdit } from '../../src/text/carry-over';
+import {
+  carryOver,
+  carryRange,
+  changedMiddle,
+  expectedTextAtAnchor,
+  expectedTextHolds,
+  findEdits,
+  holdsChange,
+  removedCharacters,
+  type TextEdit,
+} from '../../src/text/carry-over';
 
 /** Applies edits that are in descending order, as the caller of {@link carryOver} does. */
 function apply(text: string, edits: readonly TextEdit[]): string {
   return edits.reduce((result, { from, to, insert }) => result.slice(0, from) + insert + result.slice(to), text);
+}
+
+/** Applies one revision, whose edits are in ascending order and all in the coordinates of `text`. */
+function applyAll(text: string, edits: readonly TextEdit[]): string {
+  return apply(text, edits.toReversed());
 }
 
 function carried(base: string, target: string, live: string): string {
@@ -150,12 +165,63 @@ describe('the expected text is still at its anchor', () => {
         live: 'abc dEf ghi',
         expected: 'def',
       });
-      expect(result).toEqual({ kind: 'touched' });
+      expect(result).toEqual({ kind: 'touched', range: { from: 4, to: 7 }, actual: 'dEf' });
+    });
+
+    it.each<[string, readonly (readonly TextEdit[])[], string]>([
+      ['typing inside it', [[insertAt(5, 'XX')]], 'dXXef'],
+      ['a replacement across its start', [[{ from: 2, to: 5, insert: '-' }]], '-ef'],
+      ['a replacement across its end', [[{ from: 6, to: 9, insert: '--' }]], 'de--'],
+      ['a removal covering it', [[{ from: 0, to: 9, insert: '' }]], ''],
+      ['several edits, one before it', [[insertAt(0, '>>'), { from: 5, to: 6, insert: 'E' }], [insertAt(7, '!')]], 'd!Ef'],
+      ['typing right beside it, then inside', [[insertAt(4, 'a'), insertAt(7, 'z')], [insertAt(6, '+')]], 'd+ef'],
+    ])('shows what is there now after %s', (_case, revisions, actual) => {
+      const live = revisions.reduce(applyAll, 'abc def ghi');
+      const result = expectedTextAtAnchor({ range: { from: 4, to: 7 }, revisions, live, expected: 'def' });
+      expect(result).toMatchObject({ kind: 'touched', actual });
+    });
+
+    it('shows what was typed at an empty place', () => {
+      const result = expectedTextAtAnchor({ range: { from: 3, to: 3 }, revisions: [[insertAt(3, 'new')]], live: 'abcnew', expected: '' });
+      expect(result).toMatchObject({ kind: 'touched', actual: 'new' });
     });
 
     it('reports different text at an untouched anchor as a mismatch', () => {
       const result = expectedTextAtAnchor({ range: { from: 4, to: 7 }, revisions: [], live: 'abc xyz ghi', expected: 'def' });
       expect(result).toEqual({ kind: 'mismatch', range: { from: 4, to: 7 }, actual: 'xyz' });
+    });
+  });
+
+  describe('removedCharacters', () => {
+    it.each([
+      ['one word changed in a line', 'a long line with words', 'a long line with wards', 1],
+      ['a line taken out', 'one\ntwo\nthree\n', 'one\nthree\n', 4],
+      ['only additions', 'one\nthree\n', 'one\ntwo\nthree\n!', 0],
+      ['everything taken out', 'one\ntwo', '', 7],
+      ['a line rewritten and as much added', 'gone\n', 'other text of any length\n', 4],
+      ['lines moved', 'one\ntwo\nthree\n', 'three\none\ntwo\n', 0],
+      ['two lines changed at once', 'the cat\nsame\nthe dog\n', 'the car\nsame\nthe fog\n', 2],
+      ['nothing', 'same', 'same', 0],
+    ])('counts what %s loses', (_case, before, after, removed) => {
+      expect(removedCharacters(before, after)).toBe(removed);
+    });
+
+    it('counts repeated lines as often as they go', () => {
+      expect(removedCharacters('x\nx\nx\nend\n', 'x\nEND\n')).toBe(7);
+    });
+  });
+
+  describe('changedMiddle', () => {
+    it('leaves out what stays at both ends', () => {
+      expect(changedMiddle('the cat sat', 'the dog sat')).toEqual({ from: 4, to: 7, insert: 'dog' });
+      expect(changedMiddle('aaa', 'aa')).toEqual({ from: 2, to: 3, insert: '' });
+      expect(changedMiddle('same', 'same')).toEqual({ from: 4, to: 4, insert: '' });
+    });
+
+    it('never cuts a character in two, whichever half two characters share', () => {
+      expect(changedMiddle('a\u{1F600}b', 'a\u{1F63A}b')).toEqual({ from: 1, to: 3, insert: '\u{1F63A}' });
+      expect(changedMiddle('a\u{1F600}b', 'a\u{1FA00}b')).toEqual({ from: 1, to: 3, insert: '\u{1FA00}' });
+      expect(changedMiddle('\u{1F600}\u{1F600}', '\u{1F600}')).toEqual({ from: 2, to: 4, insert: '' });
     });
   });
 });

@@ -205,7 +205,7 @@ export type ApplyAnchoredEditsResult =
       readonly version: ContentVersionNumber;
       /** Outcomes in request order. */
       readonly outcomes: readonly AnchoredEditOutcome[];
-      /** Characters the applied changes removed. */
+      /** Characters the applied changes made disappear, whatever they added. */
       readonly removedChars: number;
       /** Length of the document before the batch. */
       readonly documentChars: number;
@@ -223,6 +223,12 @@ export type ApplyAnchoredEditsResult =
       readonly removedChars: number;
       /** Length of the document. */
       readonly documentChars: number;
+    }
+  | {
+      /** Two changes of the batch reach into the same text; nothing applied. */
+      readonly kind: 'overlapping';
+      /** Their positions in the request. */
+      readonly indexes: readonly [number, number];
     };
 
 /** A place in a document at a known version, and the text the caller read there. */
@@ -259,7 +265,7 @@ export type AnchoredPlace =
   | {
       /** The text was changed since it was read. */
       readonly status: 'changed';
-      /** What is there now, or null when that cannot be told. */
+      /** What is there now, with everything written into it since; null when that cannot be told. */
       readonly current: string | null;
     };
 
@@ -416,7 +422,7 @@ export interface CollaborativeDocumentService {
    * Applies an agent's anchored edit batch, checking each expected text inside the transaction.
    *
    * @param request - The batch, its base version, mode, threshold, attribution and deadline.
-   * @returns The per-change outcomes, "too old", "over threshold", or a write error.
+   * @returns The per-change outcomes, "too old", "over threshold", "overlapping", or a write error.
    * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
    */
   applyAnchoredEdits(request: ApplyAnchoredEditsRequest): Promise<Result<ApplyAnchoredEditsResult, CollaborativeWriteError>>;

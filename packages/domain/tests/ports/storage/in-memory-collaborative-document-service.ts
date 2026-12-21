@@ -30,7 +30,7 @@ import { InMemoryAgentFileActivityStore } from '../live/in-memory-agent-file-act
 import type { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
 import type { Result } from '../../../src/types/result';
 import type { TextEdit } from '../../../src/text/carry-over';
-import { expectedTextAtAnchor } from '../../../src/text/carry-over';
+import { expectedTextAtAnchor, removedCharacters } from '../../../src/text/carry-over';
 import { ApplyOutcomeUnknownError } from '../../../src/errors/content/apply-outcome-unknown';
 import { DeadlineExceededError } from '../../../src/errors/content/deadline-exceeded';
 import { CollaborativeDocumentUnavailableError } from '../../../src/errors/content/collaborative-document-unavailable';
@@ -254,6 +254,11 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     if (request.baseVersion < live.journalFrom || base === undefined) {
       return { success: true, value: { kind: 'too_old', version: live.version } };
     }
+    const ranges = request.edits.map((edit) => this.resolve(live, base, edit.anchor));
+    for (const [second, range] of ranges.entries()) {
+      const first = ranges.slice(0, second).findIndex((other) => other !== null && range !== null && overlaps(other, range));
+      if (first !== -1) return { success: true, value: { kind: 'overlapping', indexes: [first, second] } };
+    }
     const revisions = live.revisions.filter((revision) => revision.version > request.baseVersion).map((revision) => revision.edits);
     const outcomes: AnchoredEditOutcome[] = [];
     const clean: { index: number; edit: TextEdit }[] = [];
@@ -265,7 +270,7 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
       }
       const check = expectedTextAtAnchor({ range: anchored, revisions, live: text, expected: edit.expected });
       if (check.kind !== 'holds') {
-        outcomes.push({ index, status: 'changed', current: check.kind === 'mismatch' ? check.actual : null });
+        outcomes.push({ index, status: 'changed', current: check.actual });
         continue;
       }
       const holder = this.claimHolderOver(request.document.yjsStateId.value, check.range, request.attribution.grantId);
@@ -276,12 +281,12 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
       clean.push({ index, edit: { from: check.range.from, to: check.range.to, insert: edit.replacement } });
     }
     const applying = request.mode === 'atomic' && outcomes.length > 0 ? [] : clean;
-    const removedChars = applying.reduce((sum, { edit }) => sum + Math.max(0, edit.to - edit.from - edit.insert.length), 0);
+    const removedChars = applying.reduce((sum, { edit }) => sum + removedCharacters(text.slice(edit.from, edit.to), edit.insert), 0);
     const documentChars = text.length;
     const threshold = request.deletionThreshold;
     if (
       threshold !== null &&
-      (removedChars > threshold.chars || removedChars * 100 > threshold.percent * Math.max(documentChars, 1))
+      (removedChars > threshold.chars || removedChars * 100 > threshold.percent * documentChars)
     ) {
       return { success: true, value: { kind: 'over_threshold', removedChars, documentChars } };
     }
@@ -315,7 +320,7 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     const revisions = live.revisions.filter((revision) => revision.version > request.baseVersion).map((revision) => revision.edits);
     const places = request.places.map((place): AnchoredPlace => {
       const check = expectedTextAtAnchor({ range: place, revisions, live: text, expected: place.expected });
-      if (check.kind !== 'holds') return { status: 'changed', current: check.kind === 'mismatch' ? check.actual : null };
+      if (check.kind !== 'holds') return { status: 'changed', current: check.actual };
       return { status: 'anchored', anchor: fakeFollowingRange(check.range.from, check.range.to) };
     });
     return { success: true, value: { kind: 'evaluated', places } };

@@ -6,3 +6,4 @@ export * from './record-agent-file-activity';
 export * from './list-active-agents';
 export * from './anchor-places';
 export * from './apply-suggestions';
+export * from './apply-anchored-edits';

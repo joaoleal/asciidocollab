@@ -230,6 +230,10 @@ function anchoredOutcomeFromWire(value: unknown): AnchoredEditOutcome | null {
 export function anchoredEditsResultFromWire(body: unknown): ApplyAnchoredEditsResult | null {
   if (!isRecord(body)) return null;
   if (body.tooOld === true) return isCount(body.version) ? { kind: 'too_old', version: body.version } : null;
+  if (Array.isArray(body.overlapping)) {
+    const [first, second]: unknown[] = body.overlapping;
+    return isCount(first) && isCount(second) ? { kind: 'overlapping', indexes: [first, second] } : null;
+  }
   if (!isCount(body.removedChars) || !isCount(body.documentChars)) return null;
   if (body.overThreshold === true) return { kind: 'over_threshold', removedChars: body.removedChars, documentChars: body.documentChars };
   const outcomes = listFromWire(body.outcomes, anchoredOutcomeFromWire);

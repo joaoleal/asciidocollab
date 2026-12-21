@@ -32,7 +32,7 @@ describe('AnchorPlacesUseCase', () => {
     expect(found).toBe('two');
   });
 
-  it('reports a place whose text changed, with what is there now when that is known', async () => {
+  it('reports a place whose text changed, with what is there now', async () => {
     const { version, type, useCase } = await opened('one two');
     await type(4, 5, 'T');
     const result = await useCase.execute({
@@ -48,7 +48,7 @@ describe('AnchorPlacesUseCase', () => {
       success: true,
       value: {
         kind: 'evaluated',
-        places: [{ status: 'changed', current: null }, { status: 'changed', current: 'one' }, { status: 'anchored' }],
+        places: [{ status: 'changed', current: 'Two' }, { status: 'changed', current: 'one' }, { status: 'anchored' }],
       },
     });
   });

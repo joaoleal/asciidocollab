@@ -32,7 +32,10 @@ Inside `exclusive`: read the journal and claims, resolve anchors at `baseVersion
 revisions; then in one `transact`, compare `expected` and apply right to left (research D7, D23). Response:
 `{ version, outcomes: [{ index, status: "applied" | "changed" | "claimed", current?, heldBy?, range? }], removedChars, documentChars }`.
 `baseVersion` too old → `{ tooOld: true, version }`, nothing applied. A `deletionThreshold` in the request makes the answer
-`{ overThreshold: true, removedChars, documentChars }` with nothing applied (research D7). The
+`{ overThreshold: true, removedChars, documentChars }` with nothing applied (research D7). `removedChars` counts the
+characters of the document that disappear, however much is added; lines that only move are not counted. Two changes that
+reach into the same text → `{ overlapping: [i, j] }`, nothing applied. In `atomic` mode with a change that cannot land,
+only the changes that failed are listed. `503` when people typed during every attempt to find the places. The
 applied revision is journaled with the attribution, and the applied ranges are returned as relative position pairs
 for change markers (research D12).
 

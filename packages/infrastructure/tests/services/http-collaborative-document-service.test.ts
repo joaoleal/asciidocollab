@@ -213,6 +213,13 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
       expect(sent[0]?.body).not.toHaveProperty('deletionThreshold');
     });
 
+    it('reads which changes of a batch overlap', async () => {
+      const { adapter } = adapterAnswering(() => Response.json({ overlapping: [0, 2] }));
+      expect(await adapter.applyAnchoredEdits(request())).toEqual({ success: true, value: { kind: 'overlapping', indexes: [0, 2] } });
+      const { adapter: broken } = adapterAnswering(() => Response.json({ overlapping: [0] }));
+      expect(await broken.applyAnchoredEdits(request())).toEqual({ success: false, error: new ApplyOutcomeUnknownError() });
+    });
+
     it('reads an over-threshold answer', async () => {
       const { adapter } = adapterAnswering(() => Response.json({ overThreshold: true, removedChars: 900, documentChars: 1000 }));
       expect(await adapter.applyAnchoredEdits(request())).toEqual({

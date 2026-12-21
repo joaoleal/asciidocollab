@@ -15,6 +15,7 @@ import {
   verifyDatabaseCredentials,
   InMemoryAgentFileActivityStore,
   DEFAULT_MAX_REVISIONS_PER_DOCUMENT,
+  InMemoryRegionClaimStore,
   InMemoryRevisionJournalStore,
   SystemClock,
 } from '@asciidocollab/infrastructure';
@@ -22,6 +23,7 @@ import {
   OpenCollaborationSessionUseCase,
   CloseCollaborationSessionUseCase,
   AnchorPlacesUseCase,
+  ApplyAnchoredEditsUseCase,
   ApplySuggestionsUseCase,
   ReadVersionedDocumentUseCase,
   UndoAcceptedChangesUseCase,
@@ -130,11 +132,12 @@ export async function compositionRoot() {
     ...(mtlsFetch && { fetch: mtlsFetch }),
   });
 
-  // The live side: the revision journal and agent activity in this process's memory, fed by the
+  // The live side: the revision journal, agent activity and region claims in this process's memory, fed by the
   // recorder from every change of a loaded room, behind the domain's ports.
   const clock = new SystemClock();
   const revisionJournal = new InMemoryRevisionJournalStore(DEFAULT_MAX_REVISIONS_PER_DOCUMENT, config.get('journalMaxBytesPerDocument'));
   const agentFileActivity = new InMemoryAgentFileActivityStore();
+  const regionClaims = new InMemoryRegionClaimStore();
   const revisionRecorder = new RevisionRecorderExtension({ recordRevision: new RecordRevisionUseCase(revisionJournal, clock), logger });
 
   const server = await createCollabServer(
@@ -165,6 +168,7 @@ export async function compositionRoot() {
     anchorPlaces: new AnchorPlacesUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
     applySuggestions: new ApplySuggestionsUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
     undoAcceptedChanges: new UndoAcceptedChangesUseCase({ journal: revisionJournal, gateway: liveGateway, clock }),
+    applyAnchoredEdits: new ApplyAnchoredEditsUseCase({ journal: revisionJournal, gateway: liveGateway, claims: regionClaims, clock }),
     listActiveAgents: new ListActiveAgentsUseCase({ activity: agentFileActivity, clock }),
     releaseIdleJournals: new ReleaseIdleJournalsUseCase({ journal: revisionJournal, activity: agentFileActivity, gateway: liveGateway, clock }),
   };

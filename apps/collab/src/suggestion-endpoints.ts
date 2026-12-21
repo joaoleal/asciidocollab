@@ -1,16 +1,16 @@
-import { MAX_PLACES_TO_FOLLOW, ProjectId, UserId, YjsStateId } from '@asciidocollab/domain';
+import { MAX_PLACES_TO_FOLLOW, UserId } from '@asciidocollab/domain';
 import type {
   AnchoredPlace,
   AnchorPlacesRequest,
   AnchorPlacesUseCase,
   ApplySuggestionsRequest,
   ApplySuggestionsUseCase,
-  LiveDocumentKey,
   PlaceToFollow,
   SuggestionApplication,
   SuggestionApplicationOutcome,
   UndoAcceptedChangesUseCase,
 } from '@asciidocollab/domain';
+import { INVALID, isCount, isRecord, parseDocument, parseJson, parseList, toBase64, UUID_REGEX, type EndpointAnswer } from './endpoint-body.js';
 
 /** Path of the internal endpoint the API calls for anchors that follow the places suggestions change. */
 export const ANCHOR_PLACES_PATH = '/internal/collab/anchor-places';
@@ -28,53 +28,7 @@ export interface SuggestionUseCases {
   undoAcceptedChanges: Pick<UndoAcceptedChangesUseCase, 'execute'>;
 }
 
-/** An answer to write to the caller. */
-export interface EndpointAnswer {
-  /** HTTP status. */
-  status: number;
-  /** JSON body. */
-  body: Record<string, unknown>;
-}
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
-
-const INVALID: EndpointAnswer = { status: 400, body: { error: 'Invalid body' } };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-function parseJson(raw: string): Record<string, unknown> | null {
-  try {
-    const json: unknown = JSON.parse(raw);
-    return isRecord(json) ? json : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Reads each entry of a list, or null when it is no list or one entry is malformed. */
-function parseList<T>(value: unknown, parse: (entry: unknown) => T | null): T[] | null {
-  if (!Array.isArray(value)) return null;
-  const parsed: T[] = [];
-  for (const entry of value) {
-    const item = parse(entry);
-    if (item === null) return null;
-    parsed.push(item);
-  }
-  return parsed;
-}
-
-function parseDocument({ projectId, yjsStateId }: Record<string, unknown>): LiveDocumentKey | null {
-  if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
-  if (typeof yjsStateId !== 'string' || !UUID_REGEX.test(yjsStateId)) return null;
-  return { projectId: ProjectId.create(projectId), yjsStateId: YjsStateId.create(yjsStateId) };
-}
 
 function parsePlace(value: unknown): PlaceToFollow | null {
   if (!isRecord(value)) return null;
@@ -147,10 +101,6 @@ export function parseApplySuggestionsBody(raw: string): ParsedApplySuggestions |
       deadline: new Date(json.deadline),
     },
   };
-}
-
-function toBase64(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString('base64');
 }
 
 function placeToWire(place: AnchoredPlace): Record<string, unknown> {

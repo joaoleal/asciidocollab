@@ -118,3 +118,4 @@ export {
   DEFAULT_MAX_REVISIONS_PER_DOCUMENT,
 } from './live/in-memory-revision-journal-store';
 export { InMemoryAgentFileActivityStore } from './live/in-memory-agent-file-activity-store';
+export { InMemoryRegionClaimStore } from './live/in-memory-region-claim-store';

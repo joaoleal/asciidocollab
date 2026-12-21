@@ -24,6 +24,8 @@ interface Difference {
  */
 const MAX_CHANGES = 1500;
 
+const HIGH_HALF = /[\uD800-\uDBFF]/;
+const LOW_HALF = /[\uDC00-\uDFFF]/;
 const LINES = /[^\n]*\n|[^\n]+/g;
 const WORDS = /[\p{L}\p{N}_]+|\n|[^\S\n]+|[^\p{L}\p{N}_\s]/gu;
 const CHARACTERS = /[\s\S]/gu;
@@ -276,6 +278,88 @@ export function carryRange(range: TextRange, revisions: readonly (readonly TextE
 }
 
 /**
+ * Finds what is where an anchored range was, after revisions that may have touched it: the range grows
+ * over every edit that reached into it, so that whoever wrote there finds their text in it.
+ */
+function rangeNow(range: TextRange, revisions: readonly (readonly TextEdit[])[]): TextRange {
+  let current = range;
+  for (const edits of revisions) {
+    const before = current;
+    const touching = edits.filter((edit) => touches(edit, before));
+    const from = Math.min(current.from, ...touching.slice(0, 1).map((edit) => edit.from));
+    const to = Math.max(current.to, ...touching.slice(-1).map((edit) => edit.to));
+    const growth = (list: readonly TextEdit[]): number => list.reduce((sum, edit) => sum + edit.insert.length - (edit.to - edit.from), 0);
+    const shift = growth(edits.filter((edit) => edit.to <= from && !touches(edit, before)));
+    current = { from: from + shift, to: to + shift + growth(touching) };
+  }
+  return current;
+}
+
+/** How long the beginning two texts share is, whole characters only. */
+function sharedStart(before: string, after: string): number {
+  const limit = Math.min(before.length, after.length);
+  let length = 0;
+  while (length < limit && before[length] === after[length]) length += 1;
+  return length > 0 && HIGH_HALF.test(before[length - 1]) ? length - 1 : length;
+}
+
+/** How long the end two texts share is, up to `limit`, whole characters only. */
+function sharedEnd(before: string, after: string, limit: number): number {
+  let length = 0;
+  while (length < limit && before[before.length - 1 - length] === after[after.length - 1 - length]) length += 1;
+  return length > 0 && LOW_HALF.test(before[before.length - length]) ? length - 1 : length;
+}
+
+/**
+ * Narrows a replacement to the stretch that differs, so that applying it leaves alone what stays at
+ * both ends, with the cursors and comments that are there.
+ *
+ * @param before - The text that is there.
+ * @param after - The text that should be there.
+ * @returns One edit in the coordinates of `before`; it never cuts a character of two code units in two.
+ */
+export function changedMiddle(before: string, after: string): TextEdit {
+  const start = sharedStart(before, after);
+  const end = sharedEnd(before, after, Math.min(before.length, after.length) - start);
+  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
+}
+
+/** The lines of one text left when each line of another has taken away one like it. */
+function linesLeft(lines: readonly string[], others: readonly string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const line of others) counts.set(line, (counts.get(line) ?? 0) + 1);
+  return lines.filter((line) => {
+    const count = counts.get(line) ?? 0;
+    if (count > 0) counts.set(line, count - 1);
+    return count === 0;
+  });
+}
+
+/**
+ * Counts the characters a replacement makes disappear, however much it adds. Lines that only move are
+ * not lost; a line rewritten in place loses the stretch that changed; when lines come and go the lost
+ * ones count whole. Takes time in proportion to the texts, whatever is in them.
+ *
+ * @param before - The text that is there.
+ * @param after - The text that should be there.
+ * @returns How many characters of `before` go.
+ */
+export function removedCharacters(before: string, after: string): number {
+  const old = before.match(LINES) ?? [];
+  const fresh = after.match(LINES) ?? [];
+  const gone = linesLeft(old, fresh);
+  const come = linesLeft(fresh, old);
+  const lost = (one: string, other: string): number => {
+    const { from, to } = changedMiddle(one, other);
+    return to - from;
+  };
+  const byLine = gone.length === come.length
+    ? gone.reduce((sum, line, index) => sum + lost(line, come[index]), 0)
+    : gone.reduce((sum, line) => sum + line.length, 0);
+  return Math.min(byLine, lost(before, after));
+}
+
+/**
  * The rule direct edits and accepted suggestions share: a change applies only where the text it was
  * made against is still exactly there.
  *
@@ -299,6 +383,10 @@ export type AnchorCheck =
   | {
       /** A later revision changed the anchored text. */
       readonly kind: 'touched';
+      /** Where the anchored text was, with everything that was changed in it since. */
+      readonly range: TextRange;
+      /** What the live text holds there. */
+      readonly actual: string;
     }
   | {
       /** Nothing touched the anchor, yet the live text there differs from the expected text. */
@@ -330,7 +418,10 @@ export interface AnchoredExpectation {
  */
 export function expectedTextAtAnchor(input: AnchoredExpectation): AnchorCheck {
   const range = carryRange(input.range, input.revisions);
-  if (range === null) return { kind: 'touched' };
+  if (range === null) {
+    const now = rangeNow(input.range, input.revisions);
+    return { kind: 'touched', range: now, actual: input.live.slice(now.from, now.to) };
+  }
   if (expectedTextHolds(input.live, range, input.expected)) return { kind: 'holds', range };
   return { kind: 'mismatch', range, actual: input.live.slice(range.from, range.to) };
 }

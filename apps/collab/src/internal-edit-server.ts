@@ -29,6 +29,8 @@ import {
   type ReadContentRequest,
   type StructuredApplyRequest,
 } from './apply-edits.js';
+import { answerApplyAnchoredEdits, APPLY_ANCHORED_EDITS_PATH, type AnchoredEditUseCases } from './anchored-edit-endpoint.js';
+import type { EndpointAnswer } from './endpoint-body.js';
 import { SUGGESTION_ENDPOINTS, type SuggestionUseCases } from './suggestion-endpoints.js';
 import { flushProjectWritebacks, type FlushWritebacksRequest } from './flush-writebacks.js';
 
@@ -60,6 +62,15 @@ export const AGENT_PRESENCE_PATH = '/internal/collab/agent-presence';
 export const AGENT_ACTIVITY_PATH = '/internal/collab/agent-activity';
 
 /** Every path the internal server answers. */
+/** The use cases behind the endpoints that change or anchor live text for agents and accepted suggestions. */
+type LiveEditUseCases = SuggestionUseCases & AnchoredEditUseCases;
+
+/** Those endpoints by path; each only translates between the wire and one use case. */
+const LIVE_EDIT_ENDPOINTS: ReadonlyMap<string, (raw: string, useCases: LiveEditUseCases) => Promise<EndpointAnswer>> = new Map([
+  ...SUGGESTION_ENDPOINTS,
+  [APPLY_ANCHORED_EDITS_PATH, answerApplyAnchoredEdits],
+]);
+
 const KNOWN_PATHS: ReadonlySet<string> = new Set([
   APPLY_EDITS_PATH,
   APPLY_STRUCTURED_REPLACEMENT_PATH,
@@ -69,7 +80,7 @@ const KNOWN_PATHS: ReadonlySet<string> = new Set([
   READ_VERSIONED_PATH,
   AGENT_PRESENCE_PATH,
   AGENT_ACTIVITY_PATH,
-  ...SUGGESTION_ENDPOINTS.keys(),
+  ...LIVE_EDIT_ENDPOINTS.keys(),
 ]);
 
 /** A plain request by an agent, reported so collab lists the agent as active and keeps the journal of a file it read. */
@@ -391,8 +402,8 @@ export interface ApplyEditsHandlerDeps {
    * @returns One entry per grant, most recently active first.
    */
   listActiveAgents: (request: AgentActivityRequest) => Promise<AgentActivityWire[]>;
-  /** The use cases behind the suggestion endpoints. */
-  suggestions: SuggestionUseCases;
+  /** The use cases behind the endpoints that change or anchor live text. */
+  liveEdits: LiveEditUseCases;
   /** Current time in epoch ms, for deadlines; tests pass a fixed one. */
   now?: () => number;
   /** Optional shared secret; when set, requests without a matching header are rejected (401). */
@@ -509,14 +520,14 @@ export function createApplyEditsRequestHandler(
       return;
     }
 
-    const suggestionEndpoint = SUGGESTION_ENDPOINTS.get(path);
-    if (suggestionEndpoint) {
+    const liveEditEndpoint = LIVE_EDIT_ENDPOINTS.get(path);
+    if (liveEditEndpoint) {
       try {
-        const { status, body } = await suggestionEndpoint(raw, deps.suggestions);
+        const { status, body } = await liveEditEndpoint(raw, deps.liveEdits);
         response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
       } catch (error) {
-        deps.logger.error({ err: error, path }, 'suggestion endpoint failed');
-        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'suggestion endpoint failed' }));
+        deps.logger.error({ err: error, path }, 'live edit endpoint failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'live edit endpoint failed' }));
       }
       return;
     }
@@ -601,7 +612,7 @@ export interface InternalEditServerOptions {
   /** Linear-time (RE2) engine used by the structured-apply endpoint to re-match a regex query. */
   regexEngine: RegexEngine;
   /** The live use cases the agent endpoints call into. */
-  live: SuggestionUseCases & {
+  live: LiveEditUseCases & {
     /** Reads a document with its version. */
     readVersioned: Pick<ReadVersionedDocumentUseCase, 'execute'>;
     /** Records an agent's use of a file. */
@@ -653,7 +664,7 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
         lastActivityAt: agent.lastActivityAt.toISOString(),
       }));
     },
-    suggestions: options.live,
+    liveEdits: options.live,
     ...(options.secret ? { secret: options.secret } : {}),
     logger: options.logger,
   });

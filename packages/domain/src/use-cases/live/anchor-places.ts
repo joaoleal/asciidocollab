@@ -28,7 +28,7 @@ export interface AnchorPlacesDependencies {
 function anchorPlace(live: LiveTextDocument, text: string, place: PlaceToFollow, revisions: readonly (readonly TextEdit[])[]): AnchoredPlace {
   const check = expectedTextAtAnchor({ range: place, revisions, live: text, expected: place.expected });
   if (check.kind === 'holds') return { status: 'anchored', anchor: live.anchorFor(check.range) };
-  return { status: 'changed', current: check.kind === 'mismatch' ? check.actual : null };
+  return { status: 'changed', current: check.actual };
 }
 
 /**

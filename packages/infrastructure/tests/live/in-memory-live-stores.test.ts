@@ -1,15 +1,18 @@
-import { AgentGrantId, FileNodeId, ProjectId, UserId, YjsStateId } from '@asciidocollab/domain';
+import { AgentGrantId, FileNodeId, ProjectId, RegionClaim, UserId, YjsStateId } from '@asciidocollab/domain';
 import type { LiveDocumentKey } from '@asciidocollab/domain';
 import { describeAgentFileActivityStoreContract } from '../../../domain/tests/ports/live/agent-file-activity-store.contract';
 import { liveContractFixtures } from '../../../domain/tests/ports/live/live-contract-fixtures';
+import { describeRegionClaimStoreContract } from '../../../domain/tests/ports/live/region-claim-store.contract';
 import { describeRevisionJournalStoreContract } from '../../../domain/tests/ports/live/revision-journal-store.contract';
 import { InMemoryAgentFileActivityStore } from '../../src/live/in-memory-agent-file-activity-store';
+import { InMemoryRegionClaimStore } from '../../src/live/in-memory-region-claim-store';
 import { InMemoryRevisionJournalStore } from '../../src/live/in-memory-revision-journal-store';
 
 const fixtures = liveContractFixtures({ ProjectId, YjsStateId, UserId, AgentGrantId, FileNodeId });
 
 describeRevisionJournalStoreContract(fixtures, async () => new InMemoryRevisionJournalStore());
 describeAgentFileActivityStoreContract(fixtures, async () => new InMemoryAgentFileActivityStore());
+describeRegionClaimStoreContract(fixtures, (properties) => RegionClaim.create(properties), async () => new InMemoryRegionClaimStore());
 
 /**
  * Reads whether a journal still reaches back to a version.
