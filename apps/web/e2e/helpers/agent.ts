@@ -91,7 +91,7 @@ export interface AgentAnswer {
  *
  * @param request - A request context WITHOUT the browser's cookies.
  * @param agent - The agent sending it.
- * @param method - `GET` or `POST`.
+ * @param method - The HTTP method.
  * @param path - The request path.
  * @param options - A form body for the token endpoint, or an access token for the agent API.
  * @param options.form - Form fields, sent url-encoded.
@@ -103,7 +103,7 @@ export interface AgentAnswer {
 export async function agentRequest(
   request: APIRequestContext,
   agent: DemoAgent,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   options: { form?: Record<string, string>; accessToken?: string; json?: object; timeout?: number } = {},
 ): Promise<AgentAnswer> {

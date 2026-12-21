@@ -92,6 +92,7 @@ const AGENT_SETTING_SPECS = [
   '**/agent-edits.spec.ts',
   '**/agent-oversight.spec.ts',
   '**/agent-policy.spec.ts',
+  '**/agent-presence.spec.ts',
   '**/agent-requests.spec.ts',
   '**/agent-suggestions.spec.ts',
   '**/agent-visibility.spec.ts',
