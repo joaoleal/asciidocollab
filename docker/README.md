@@ -103,6 +103,22 @@ You provide a domain and SMTP credentials. Everything else is derived:
   service URL are derived from your domain.
 - The database schema is applied on first start by a one-shot `migrate` job.
 
+### Behind another proxy or a load balancer
+
+The included proxy takes the address of whoever connects to it as the client's, and ignores
+`X-Forwarded-For` from everyone, private addresses included: rate limits and the audit log use that
+address, so a client must not be able to choose it. If you put your own load balancer or proxy in
+front, every client would then share its address. Name it in `docker/.env`, as addresses or CIDR
+ranges separated by spaces, and run `docker compose -f docker/docker-compose.prod.yml up -d`:
+
+```sh
+# docker/.env
+ADC_TRUSTED_PROXIES=10.0.0.5 10.0.1.0/24
+```
+
+List only addresses that belong to your proxies. Anyone who connects from a listed address can name
+any client address.
+
 ### Git sync settings
 
 Git sync works without any settings: users connect GitHub, GitLab, Bitbucket Cloud

@@ -6,7 +6,8 @@
 # compiles it. Without this job a broken image or compose file surfaces at deploy time.
 #
 # SCOPE, so a pass is not over-read: this proves that every image builds and that every service of
-# docker-compose.prod.yml starts and passes its health check with generated secrets. It sends no user
+# docker-compose.prod.yml starts and passes its health check with generated secrets, and that a caller
+# cannot choose the client address the api sees. It sends no other user
 # requests; the e2e job covers behaviour, against the dev build rather than these images.
 #
 # The images are built with buildx rather than by compose, so CI can pass its layer cache.
@@ -88,5 +89,15 @@ for service in api collab git-worker; do
   mounted="$(compose exec -T "$service" ls /run/pki | tr -d '\r' | sort)"
   [ "$mounted" = "$expected" ] || die "$service can read these files in /run/pki: $(echo "$mounted" | tr '\n' ' ')"
 done
+
+# Rate limits and the audit log use the client address, so nobody may choose it: not even a caller with a
+# private address, which is what every client on the same network has.
+step "Checking that a caller cannot name its own address …"
+spoofed="203.0.113.77"
+compose exec -T caddy wget -qO- --no-check-certificate --header "X-Forwarded-For: $spoofed" \
+  "https://stack-check.internal/auth/me?forwarded-check" >/dev/null 2>&1 || true
+api_log="$(compose logs --no-log-prefix api)"
+grep -q "forwarded-check" <<<"$api_log" || die "The request for the address check never reached the api."
+if grep -q "$spoofed" <<<"$api_log"; then die "The api believed the X-Forwarded-For a caller sent."; fi
 
 ok "All production images built (${TARGETS[*]}) and the stack they form is healthy."

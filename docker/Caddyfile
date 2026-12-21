@@ -20,13 +20,26 @@
 	# IP/LAN ones.
 	default_sni {$ADC_DOMAIN}
 
-	# Only trust X-Forwarded-* headers when they arrive from a private address —
-	# i.e. from our own containers. A client on the internet has a public source
-	# address, so it cannot spoof its way into the client IP the api uses for
-	# rate limiting and audit logging.
+	# Whose X-Forwarded-* headers to believe. Nobody's by default: this proxy is the
+	# outermost one, so whoever connects is the client. Private addresses are no
+	# exception. A person on the same network has one, and so does every client whose
+	# connection Docker relays through its own gateway, and either could otherwise
+	# name any address to the rate limits and the audit log.
+	#
+	# Behind a load balancer or another proxy, set ADC_TRUSTED_PROXIES in docker/.env
+	# to that proxy's own addresses. Strict mode reads the forwarded list from its
+	# last, newest entry back, so an address a client wrote itself is never used.
 	servers {
-		trusted_proxies static private_ranges
+		trusted_proxies static {$ADC_TRUSTED_PROXIES}
+		trusted_proxies_strict
 	}
+}
+
+# The one client address every service behind this proxy sees. The api believes the
+# first entry of X-Forwarded-For, so it gets a header holding only the address worked
+# out above, never a list a client could have started.
+(client_address) {
+	header_up X-Forwarded-For {client_ip}
 }
 
 {$ADC_DOMAIN} {
@@ -93,23 +106,33 @@
 	# document name in-protocol, so stripping the prefix here is safe.
 	handle /collab* {
 		uri strip_prefix /collab
-		reverse_proxy collab:4002
+		reverse_proxy collab:4002 {
+			import client_address
+		}
 	}
 
 	# ─── API ──────────────────────────────────────────────────────────────────
 	# /health is deliberately NOT routed: it is for container healthchecks on the
 	# internal network, not for the public internet.
 	handle /api* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
 	}
 	handle /auth* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
 	}
 	handle /admin* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
 	}
 	handle /projects* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
 	}
 
 	# ─── Agents ───────────────────────────────────────────────────────────────
@@ -119,18 +142,26 @@
 	# the consent page leaves by script navigation, never by a form post to a
 	# third-party redirect URI, so form-action 'self' still holds.
 	handle /oauth* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
 	}
 	handle /.well-known/oauth-* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
 	}
 	handle /agent/v1* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
 	}
 
 	# ─── Web application ──────────────────────────────────────────────────────
 	handle {
-		reverse_proxy web:3000
+		reverse_proxy web:3000 {
+			import client_address
+		}
 	}
 
 	# Reject oversized bodies at the edge instead of streaming them to the api.

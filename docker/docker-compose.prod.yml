@@ -504,6 +504,9 @@ services:
       # Either an email address (Let's Encrypt) or the literal "internal"
       # (self-signed, for IP/LAN deployments). Never blank — see the Caddyfile.
       ADC_TLS: ${ADC_TLS:?run ./docker/generate-secrets.sh first}
+      # Addresses of proxies in front of this one, space separated. Empty: this is the
+      # outermost proxy, so forwarded headers from anyone are ignored.
+      ADC_TRUSTED_PROXIES: ${ADC_TRUSTED_PROXIES:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # ACME account keys and issued certificates. Losing this volume means
