@@ -5,7 +5,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import { MessagesSquare } from 'lucide-react';
-import type { CollabAuthRole, CreateAnchorInput, ThreadDto } from '@asciidocollab/shared';
+import type { CollabAuthRole, CreateAnchorInput, SuggestionDto, ThreadDto } from '@asciidocollab/shared';
 import { useReviewItems } from '@/hooks/use-review-items';
 import { useFlipOnRemoval } from '@/hooks/use-flip-on-removal';
 import { sortThreadsByDocumentOrder } from '@/lib/review/order';
@@ -198,6 +198,12 @@ export function CommentRail({
   const shownCards = useFlipOnRemoval(cardList, cards, threadKey);
 
   const suggestions = visible.flatMap(({ root }) => root.suggestion ?? []);
+  const rootBodies = new Map(threads.map(({ root }) => [root.id, root.body]));
+  /** The thread a suggestion was made for, when it is on the rail. */
+  const threadAnsweredBy = ({ answersThreadId: id }: SuggestionDto) => {
+    const body = id === null ? undefined : rootBodies.get(id);
+    return id === null || body === undefined ? undefined : { id, body };
+  };
   const answered = () => {
     handleRefetch();
     onPendingResolved?.();
@@ -319,6 +325,7 @@ export function CommentRail({
               {thread.root.suggestion ? (
                 <SuggestionCard
                   suggestion={thread.root.suggestion}
+                  answers={threadAnsweredBy(thread.root.suggestion)}
                   currentText={currentTexts.get(thread.root.id)}
                   hovered={effectiveHovered === thread.root.id}
                   active={effectiveActive === thread.root.id}

@@ -9,6 +9,7 @@ import {
   type DiscussionItemKind,
 } from '@asciidocollab/shared';
 import { createReviewItem, replyToThread, editReviewItem } from '@/lib/api/review';
+import { useMentionPicker } from './mention-picker';
 import { cn } from '@/lib/utilities';
 import { Button, IconButton } from '@/components/ui/button';
 import { Pressable } from '@/components/ui/pressable';
@@ -29,7 +30,7 @@ interface CommonComposerProperties {
   /** Placeholder text for the textarea. */
   placeholder?: string;
   /**
-   * Sets the active thread id when the textarea gains focus (FR-028 linkage).
+   * Sets the active thread id when the textarea gains focus.
    *
    * @param id - The thread id to activate, or null to clear it.
    */
@@ -83,8 +84,8 @@ export type CommentComposerProperties =
  * root comment/task on a captured anchor via {@link createReviewItem}; in `reply`
  * mode it appends to a thread via {@link replyToThread}. The body is capped at
  * {@link REVIEW_BODY_MAX_LEN} with a live counter, an emoji-insert popover appends
- * emoji at the caret, and focusing the field publishes the active thread id
- * (FR-028). On success the field clears and `onSubmitted` fires.
+ * emoji at the caret, typing `@` offers the project's people and agents (their targets go with
+ * the text), and focusing the field publishes the active thread id. On success the field clears and `onSubmitted` fires.
  */
 export function CommentComposer(props: CommentComposerProperties) {
   const {
@@ -99,6 +100,14 @@ export function CommentComposer(props: CommentComposerProperties) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const textareaReference = useRef<HTMLTextAreaElement>(null);
+
+  // Only new text can address someone: an edit asks nobody.
+  const mentions = useMentionPicker({
+    projectId: props.mode === 'edit' ? null : props.projectId,
+    field: textareaReference,
+    text: body,
+    onText: (next) => setBody(next.slice(0, REVIEW_BODY_MAX_LEN)),
+  });
 
   const trimmed = body.trim();
   const canSubmit = trimmed.length > 0 && trimmed.length <= REVIEW_BODY_MAX_LEN && !submitting;
@@ -125,20 +134,26 @@ export function CommentComposer(props: CommentComposerProperties) {
     if (!canSubmit) return;
     setSubmitting(true);
     setError(null);
+    const named = mentions.named();
+    const addressed = named.length > 0 ? { mentions: named } : {};
     try {
       if (props.mode === 'new') {
         await createReviewItem(props.projectId, props.documentId, {
           kind: props.kind ?? 'comment',
           body: trimmed,
           anchor: props.anchor,
+          ...addressed,
         });
       } else if (props.mode === 'reply') {
-        await replyToThread(props.projectId, props.rootId, { body: trimmed });
+        await replyToThread(props.projectId, props.rootId, { body: trimmed, ...addressed });
       } else {
         await editReviewItem(props.projectId, props.itemId, { body: trimmed });
       }
       // Keep the edited text in place; other modes clear for the next entry.
-      if (props.mode !== 'edit') setBody('');
+      if (props.mode !== 'edit') {
+        setBody('');
+        mentions.reset();
+      }
       onSubmitted?.();
     } catch (error_) {
       setError(error_ instanceof Error ? error_.message : 'Failed to submit');
@@ -163,8 +178,15 @@ export function CommentComposer(props: CommentComposerProperties) {
         maxLength={REVIEW_BODY_MAX_LEN}
         autoFocus={autoFocus}
         onFocus={handleFocus}
-        onChange={(event) => setBody(event.target.value)}
+        {...mentions.fieldProperties}
+        onChange={(event) => {
+          setBody(event.target.value);
+          mentions.look();
+        }}
+        onSelect={mentions.look}
+        onBlur={mentions.close}
         onKeyDown={(event) => {
+          if (mentions.onKeyDown(event)) return;
           // Ctrl/Cmd+Enter submits; Escape cancels.
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
             event.preventDefault();
@@ -177,6 +199,7 @@ export function CommentComposer(props: CommentComposerProperties) {
         className="min-h-[64px] w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
       />
 
+      {mentions.popup}
       {error && <p className="text-xs text-destructive">{error}</p>}
 
       <div className="flex items-center gap-1">

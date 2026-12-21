@@ -54,6 +54,14 @@ describe('SuggestionCard', () => {
     expect(within(card).queryByRole('button', { name: 'Reject with a reason' })).toBeNull();
   });
 
+  it('leads to the comment it answers', () => {
+    const onSelect = jest.fn();
+    show(suggestionDto({ answersThreadId: 't1' }), { answers: { id: 't1', body: 'Please shorten this' }, onSelect });
+    fireEvent.click(screen.getByRole('button', { name: 'Answers “Please shorten this”' }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith('t1');
+  });
+
   it('reads nothing an agent sends as markup, and names characters nobody can see', () => {
     show(suggestionDto({ rationale: untrusted('<b>bold</b> *strong*'), text: untrusted(`The new${RLO} text`) }));
     expect(screen.getByTestId('suggestion-rationale')).toHaveTextContent('<b>bold</b> *strong*');

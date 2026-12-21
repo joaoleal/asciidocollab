@@ -21,6 +21,7 @@ jest.mock('@/lib/api/review', () => ({
   resolveReviewItem: jest.fn(),
   createReviewItem: jest.fn(),
   replyToThread: jest.fn(),
+  listMentionCandidates: jest.fn().mockResolvedValue({ members: [], agents: [] }),
 }));
 
 jest.mock('@/lib/api/suggestions', () => ({ suggestionsApi: { create: jest.fn(), accept: jest.fn(), reject: jest.fn(), undoAccept: jest.fn() } }));

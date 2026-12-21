@@ -12,6 +12,7 @@ import { sortReviewItemsByDocumentOrder } from '@/lib/review/order';
 import { STATUS_LABELS, STATUS_VARIANTS } from '@/lib/review/status';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 import { cn } from '@/lib/utilities';
+import { AgentBadge } from '@/components/agents/agent-badge';
 import { Badge } from '@/components/ui/badge';
 import {
   DropdownMenu,
@@ -314,9 +315,13 @@ export function TaskPanel({
                   <span className="truncate text-xs text-muted-foreground" title={documentName(item.documentId)}>
                     {documentName(item.documentId)}
                   </span>
-                  <span className="ml-auto flex items-center gap-1" title={item.assignee?.displayName ?? 'Unassigned'}>
-                    <ReviewAvatar user={item.assignee ?? null} size={20} />
-                  </span>
+                  {item.assigneeAgent ? (
+                    <AgentBadge agentName={item.assigneeAgent.agentName} userName={item.assigneeAgent.userName} className="ml-auto" />
+                  ) : (
+                    <span className="ml-auto flex items-center gap-1" title={item.assignee?.displayName ?? 'Unassigned'}>
+                      <ReviewAvatar user={item.assignee ?? null} size={20} />
+                    </span>
+                  )}
                 </div>
 
                 {item.anchor?.quote?.exact && (

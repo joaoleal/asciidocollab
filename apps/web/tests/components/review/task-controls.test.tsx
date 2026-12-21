@@ -2,12 +2,13 @@ import React from 'react';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { ReviewItemDto } from '@asciidocollab/shared';
 import { ReviewStatusControl, ReviewTaskControls, RevertTaskAction } from '@/components/review/task-controls';
-import { assignTask, convertReviewItem, setTaskStatus } from '@/lib/api/review';
+import { assignTask, convertReviewItem, listMentionCandidates, setTaskStatus } from '@/lib/api/review';
 
 jest.mock('@/lib/api/review', () => ({
   assignTask: jest.fn().mockResolvedValue({}),
   convertReviewItem: jest.fn().mockResolvedValue({}),
   setTaskStatus: jest.fn().mockResolvedValue({}),
+  listMentionCandidates: jest.fn(),
 }));
 
 jest.mock('@/components/avatar', () => ({
@@ -29,6 +30,8 @@ jest.mock('@/components/ui/dropdown-menu', () => ({
 
 const mockSetStatus = setTaskStatus as jest.MockedFunction<typeof setTaskStatus>;
 const mockAssign = assignTask as jest.MockedFunction<typeof assignTask>;
+const mockCandidates = jest.mocked(listMentionCandidates);
+const writer = { grantId: 'g1', agentName: 'Writer', userName: 'Ana' };
 const mockConvert = convertReviewItem as jest.MockedFunction<typeof convertReviewItem>;
 
 const task = (overrides: Partial<ReviewItemDto> = {}): ReviewItemDto => ({
@@ -47,6 +50,7 @@ const task = (overrides: Partial<ReviewItemDto> = {}): ReviewItemDto => ({
 
 describe('ReviewTaskControls', () => {
   beforeEach(() => {
+    mockCandidates.mockReset().mockResolvedValue({ members: [], agents: [] });
     mockSetStatus.mockClear();
     mockAssign.mockClear();
     mockConvert.mockClear();
@@ -195,6 +199,41 @@ describe('ReviewTaskControls', () => {
       throw new Error('requires user activation');
     };
     expect(() => fireEvent.click(input)).not.toThrow();
+  });
+});
+
+describe('ReviewTaskControls with agents', () => {
+  beforeEach(() => {
+    mockAssign.mockClear();
+    mockCandidates.mockReset().mockResolvedValue({ members: [], agents: [writer] });
+  });
+
+  test('a task can be assigned to a connected agent, named with the member it acts for', async () => {
+    render(<ReviewTaskControls projectId="p1" item={task({ dueDate: '2026-09-15' })} members={[{ id: 'u2', displayName: 'Bob' }]} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Writer for Ana' }));
+    expect(screen.getByText('AI agents')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockAssign).toHaveBeenCalledWith('p1', 't1', { assigneeId: null, assigneeGrantId: 'g1', dueDate: '2026-09-15' }),
+    );
+  });
+
+  test('changing only the due date keeps the agent', async () => {
+    render(<ReviewTaskControls projectId="p1" item={task({ assigneeAgent: writer })} />);
+    expect(screen.getByTestId('task-controls-assignee')).toHaveAttribute('aria-label', 'Assignee: Writer for Ana');
+    fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '2026-09-15' } });
+    await waitFor(() =>
+      expect(mockAssign).toHaveBeenCalledWith('p1', 't1', { assigneeId: null, assigneeGrantId: 'g1', dueDate: '2026-09-15' }),
+    );
+  });
+
+  test.each([
+    ['the server refuses', new Error('500')],
+    ['the network fails', new TypeError('Failed to fetch')],
+  ])('people can still be picked when the agents do not load because %s', async (_case, failure) => {
+    mockCandidates.mockRejectedValue(failure);
+    render(<ReviewTaskControls projectId="p1" item={task()} members={[{ id: 'u2', displayName: 'Bob' }]} />);
+    expect(await screen.findByText('The AI agents could not be loaded.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Bob' })).toBeInTheDocument();
   });
 });
 

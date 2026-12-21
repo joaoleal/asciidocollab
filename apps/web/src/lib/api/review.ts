@@ -21,6 +21,7 @@ import type {
   BulkDeleteDocumentInput,
   BulkDeleteProjectInput,
   BulkDeleteResultDto,
+  MentionCandidatesDto,
   ReviewItemStatus,
 } from '@asciidocollab/shared';
 import { apiRequest } from './transport';
@@ -109,6 +110,14 @@ export async function replyToThread(
   const { data } = await apiRequest<{ data: ReviewItemDto }>(
     `/projects/${projectId}/review-items/${id}/replies`,
     { method: 'POST', body: JSON.stringify(input) },
+  );
+  return data;
+}
+
+/** Finds the members and connected agents a comment or task can be addressed to, by a part of their name. */
+export async function listMentionCandidates(projectId: string, query = ''): Promise<MentionCandidatesDto> {
+  const { data } = await apiRequest<{ data: MentionCandidatesDto }>(
+    `/projects/${projectId}/mention-candidates${toQueryString({ q: query === '' ? undefined : query })}`,
   );
   return data;
 }

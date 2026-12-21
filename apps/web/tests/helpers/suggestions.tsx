@@ -25,6 +25,7 @@ export function suggestionDto(changes: Partial<SuggestionDto> = {}): SuggestionD
     author: { displayName: 'Writer', kind: 'agent' },
     actsFor: 'Eddie',
     askedBy: null,
+    answersThreadId: null,
     createdAt: '2026-12-20T12:00:00.000Z',
     updatedAt: '2026-12-20T12:00:00.000Z',
     ...changes,

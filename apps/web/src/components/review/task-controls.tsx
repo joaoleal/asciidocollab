@@ -1,9 +1,9 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { Calendar, ListChecks, MessageSquare, UserRound } from 'lucide-react';
-import type { ReviewItemDto, ReviewItemStatus } from '@asciidocollab/shared';
-import { assignTask, convertReviewItem, setTaskStatus } from '@/lib/api/review';
+import { useEffect, useRef, useState } from 'react';
+import { Bot, Calendar, ListChecks, MessageSquare, UserRound } from 'lucide-react';
+import type { AssignTaskInput, ReviewAgentDto, ReviewItemDto, ReviewItemStatus } from '@asciidocollab/shared';
+import { assignTask, convertReviewItem, listMentionCandidates, setTaskStatus } from '@/lib/api/review';
 import { classifyDueDate, dueDateTextClass, DUE_DATE_TITLE, formatDueDate } from '@/lib/review/due-date';
 import { STATUS_LABELS, STATUS_OPTIONS, STATUS_VARIANTS } from '@/lib/review/status';
 import { cn } from '@/lib/utilities';
@@ -45,6 +45,48 @@ export interface ReviewTaskControlsProperties {
   onChanged?: () => void;
 }
 
+/** Names an agent with the member it acts for. */
+function agentLabel({ agentName, userName }: ReviewAgentDto): string {
+  return `${agentName} for ${userName}`;
+}
+
+/** The connected agents of the assignee menu, read when the menu opens. */
+function AgentAssignees({ projectId, assignedTo, onPick }: { projectId: string; assignedTo: string | null; onPick: (grantId: string) => void }) {
+  const [agents, setAgents] = useState<ReviewAgentDto[] | 'failed'>([]);
+
+  useEffect(() => {
+    let current = true;
+    void listMentionCandidates(projectId).then(
+      (found) => {
+        if (current) setAgents(found.agents);
+      },
+      () => {
+        if (current) setAgents('failed');
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [projectId]);
+
+  if (agents === 'failed') {
+    return <p className="px-2 py-1.5 text-xs text-muted-foreground">The AI agents could not be loaded.</p>;
+  }
+  if (agents.length === 0) return null;
+  return (
+    <div role="group" aria-label="AI agents" className="mt-1 border-t pt-1">
+      <span aria-hidden="true" className="block px-2 py-1 text-[11px] font-medium text-muted-foreground">
+        AI agents
+      </span>
+      {agents.map((agent) => (
+        <DropdownMenuItem key={agent.grantId} data-active={assignedTo === agent.grantId || undefined} onSelect={() => onPick(agent.grantId)}>
+          {agentLabel(agent)}
+        </DropdownMenuItem>
+      ))}
+    </div>
+  );
+}
+
 /** Stops a click from bubbling to the card (which would activate the thread) before running `run`. */
 function halt(event: React.MouseEvent, run: () => void): void {
   event.stopPropagation();
@@ -66,8 +108,8 @@ function openDatePicker(input: HTMLInputElement | null): void {
 
 /**
  * The task affordances rendered into {@link ReviewThreadCard}'s `taskControls` slot. For a comment it
- * offers a single "Convert to task" action; for a task it offers an assignee picker (project members
- * plus "Unassigned") and a due-date field. The status picker lives in the card header
+ * offers a single "Convert to task" action; for a task it offers an assignee picker (project members,
+ * connected agents and "Unassigned") and a due-date field. The status picker lives in the card header
  * ({@link ReviewStatusControl}) and revert-to-comment in the overflow menu ({@link RevertTaskAction}),
  * so this row stays to two chips. Every mutation goes through the frozen {@link convertReviewItem} /
  * {@link assignTask} client fns and calls `onChanged` on success. The whole set is hidden when
@@ -97,7 +139,10 @@ export function ReviewTaskControls({
 
   const isTask = item.kind === 'task';
   const assigneeId = item.assignee?.id ?? null;
-  const assigneeLabel = item.assignee?.displayName ?? UNASSIGNED_LABEL;
+  const assigneeGrantId = item.assigneeAgent?.grantId ?? null;
+  const assigneeLabel = item.assigneeAgent ? agentLabel(item.assigneeAgent) : (item.assignee?.displayName ?? UNASSIGNED_LABEL);
+  const personIcon = item.assignee ? <ReviewAvatar user={item.assignee} size={16} /> : <UserRound />;
+  const assigneeIcon = item.assigneeAgent ? <Bot /> : personIcon;
   const dueStatus = item.dueDate ? classifyDueDate(item.dueDate) : null;
 
   /** Runs `mutation`, guarding against overlap and refetching on success. */
@@ -118,11 +163,18 @@ export function ReviewTaskControls({
   const handleConvert = (kind: 'comment' | 'task') =>
     run(() => convertReviewItem(projectId, item.id, { kind }));
 
-  const handleAssign = (nextAssigneeId: string | null) =>
-    run(() => assignTask(projectId, item.id, { assigneeId: nextAssigneeId, dueDate: item.dueDate ?? null }));
+  const handleAssign = (assignee: Omit<AssignTaskInput, 'dueDate'>) =>
+    run(() => assignTask(projectId, item.id, { ...assignee, dueDate: item.dueDate ?? null }));
 
+  // The server replaces the whole assignment, so whoever has the task goes along with a new date.
   const handleDueDate = (value: string) =>
-    run(() => assignTask(projectId, item.id, { assigneeId, dueDate: value || null }));
+    run(() =>
+      assignTask(projectId, item.id, {
+        assigneeId,
+        ...(assigneeGrantId !== null && { assigneeGrantId }),
+        dueDate: value || null,
+      }),
+    );
 
   if (!isTask) {
     return (
@@ -151,7 +203,7 @@ export function ReviewTaskControls({
           <Button
             size="compact"
             variant="ghost"
-            icon={item.assignee ? <ReviewAvatar user={item.assignee} size={16} /> : <UserRound />}
+            icon={assigneeIcon}
             opens="menu"
             busy={pending}
             aria-label={`Assignee: ${assigneeLabel}`}
@@ -162,8 +214,8 @@ export function ReviewTaskControls({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
           <DropdownMenuItem
-            data-active={assigneeId === null || undefined}
-            onSelect={() => void handleAssign(null)}
+            data-active={(assigneeId === null && assigneeGrantId === null) || undefined}
+            onSelect={() => void handleAssign({ assigneeId: null })}
           >
             {UNASSIGNED_LABEL}
           </DropdownMenuItem>
@@ -171,11 +223,12 @@ export function ReviewTaskControls({
             <DropdownMenuItem
               key={member.id}
               data-active={assigneeId === member.id || undefined}
-              onSelect={() => void handleAssign(member.id)}
+              onSelect={() => void handleAssign({ assigneeId: member.id })}
             >
               {member.displayName}
             </DropdownMenuItem>
           ))}
+          <AgentAssignees projectId={projectId} assignedTo={assigneeGrantId} onPick={(grantId) => void handleAssign({ assigneeId: null, assigneeGrantId: grantId })} />
         </DropdownMenuContent>
       </DropdownMenu>
 

@@ -6,6 +6,7 @@ import type { SuggestionDto } from '@asciidocollab/shared';
 import { AgentBadge } from '@/components/agents/agent-badge';
 import { Button, IconButton } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Pressable } from '@/components/ui/pressable';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 import { changeOf } from '@/lib/review/suggestion-diff';
 import { cn } from '@/lib/utilities';
@@ -24,6 +25,8 @@ export interface SuggestionCardProperties {
    * accept that found it outdated. Null when the place is gone, undefined when nobody knows.
    */
   currentText?: string | null;
+  /** The comment or task it answers, where that is on the same list. */
+  answers?: { id: string; body: string };
   /** Names the file and line, on a list that spans files. */
   showFile?: boolean;
   /** Whether it is the item pointed at, here or in the editor. */
@@ -39,7 +42,7 @@ export interface SuggestionCardProperties {
   /**
    * Tells which item was selected.
    *
-   * @param id - The suggestion.
+   * @param id - The suggestion, or the comment it answers.
    */
   onSelect?: (id: string) => void;
 }
@@ -108,7 +111,7 @@ function OutdatedText({ currentText, expected }: { currentText: string | null | 
  * @param props - The suggestion and what is known about its place.
  * @returns The change with its author, reason and place, and the decisions its reader may take.
  */
-export function SuggestionCard({ suggestion, currentText: textInDocument, showFile = false, hovered = false, active = false, onHover, onSelect }: SuggestionCardProperties) {
+export function SuggestionCard({ suggestion, currentText: textInDocument, answers, showFile = false, hovered = false, active = false, onHover, onSelect }: SuggestionCardProperties) {
   const { canDecide, busy, accept, reject, currentTexts } = useSuggestionDecisions();
   const { id, proposal, rationale, outcome, filePath, line, author } = suggestion;
   const change = useMemo(() => changeOf(suggestion), [suggestion]);
@@ -154,6 +157,17 @@ export function SuggestionCard({ suggestion, currentText: textInDocument, showFi
       )}
     >
       <Origin suggestion={suggestion} />
+      {answers !== undefined && (
+        <Pressable
+          className="truncate rounded-sm text-left text-xs text-muted-foreground underline-offset-2 hover:underline"
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelect?.(answers.id);
+          }}
+        >
+          Answers “{answers.body}”
+        </Pressable>
+      )}
       {showFile && (
         <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
           <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
