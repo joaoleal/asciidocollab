@@ -25,6 +25,18 @@ The first account to register becomes the administrator, so do it straight away.
 
 The script generates every password, key and internal certificate. Caddy obtains the HTTPS certificate, and the database schema is applied on first start.
 
+== Your first document
+
+After you sign in, the dashboard lists your projects. One is there already: the Guided Tour, a short document about AsciiDoc and the editor that you can open and read.
+
+For your own work, create an empty project or import a repository that already has AsciiDoc files.
+
+image::start-dashboard.webp["The dashboard with a project and the Guided Tour, and buttons to create a project or import one from Git.",1280,330]
+
+. Open the project and select a file, or create one. The preview appears beside it.
+. If the document is split across files, choose the main one in the project's options. The outline and the exports then cover all of it.
+. Add the people you work with from the project's members page. Invite them to the server first if they have no account.
+
 == Next
 
 * {repo-url}/blob/main/docker/README.md[Deployment guide]: deploying without a domain, backups, upgrades, and the security measures in the stack.

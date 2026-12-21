@@ -23,7 +23,7 @@ const BUILD = path.resolve(HERE, '../build');
 const PUBLIC = path.join(BUILD, 'public');
 const HF = path.join(BUILD, 'hf');
 const FONTS = path.resolve(HERE, '../../ui/font');
-export const CLIPS = ['hero', 'writing', 'collaboration', 'review', 'pdf', 'git'];
+export const CLIPS = ['hero', 'writing', 'collaboration', 'review', 'export', 'git'];
 
 /** The recorded browser window in CSS pixels, unless the timeline names another size; every coordinate in a timeline is in this space. */
 const DEFAULT_PAGE = { width: 1280, height: 800 };

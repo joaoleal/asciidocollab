@@ -66,14 +66,15 @@ a diagram, and both previews update. No narration, no captions.
 | 4 | Wendy turns another comment into a task, assigned to Peter with a due date | Another comment becomes a task for Peter, with a due date. | Turn a comment into a task |
 | 5 | The list of comments and tasks across every file; click one to jump to it | All comments and tasks across the guide are in one list. | All comments and tasks in one list |
 
-## 5. PDF (about 50 s)
+## 5. Export (about 60 s)
 
 | Step | On screen | Narration | Caption |
 |---|---|---|---|
 | 1 | Click Export PDF; the PDF opens and scrolls past diagrams and formulas | Export the guide to PDF. It's made in your browser, so nothing is sent to a server, and diagrams and formulas look as they do in the preview. | Export to PDF in your browser |
-| 2 | Open the PDF preview beside the editor; rename a chapter; the preview follows | Keep a PDF preview open while you write. It follows your edits. | The preview follows your edits |
-| 3 | In the theme editor, change a colour and a font; the sample updates | The theme sets the colours and fonts. Change one and the sample updates. | Style it with your own theme |
-| 4 | Turn on numbered paragraphs; the numbers appear in the PDF | Extensions add things like numbered paragraphs. | Turn on numbered paragraphs |
+| 2 | Click Export to HTML; the web page opens and scrolls past a diagram | You can also export it as a web page: one HTML file, with the images, diagrams and formulas inside. | Or export one HTML file |
+| 3 | Open the PDF preview beside the editor; rename a chapter; the preview follows | Keep a PDF preview open while you write. It follows your edits. | The preview follows your edits |
+| 4 | In the theme editor, change a colour and a font; the sample updates | The theme sets the colours and fonts. Change one and the sample updates. | Style it with your own theme |
+| 5 | Turn on numbered paragraphs; the numbers appear in the PDF | Extensions add things like numbered paragraphs. | Turn on numbered paragraphs |
 
 ## 6. Git (about 60 s)
 

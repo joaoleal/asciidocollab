@@ -39,7 +39,7 @@ function toWebm(from, to) {
 }
 
 const wanted = process.argv.slice(2);
-const clips = (wanted.length > 0 ? wanted : ['hero', 'writing', 'collaboration', 'review', 'pdf', 'git']).filter((clip) =>
+const clips = (wanted.length > 0 ? wanted : ['hero', 'writing', 'collaboration', 'review', 'export', 'git']).filter((clip) =>
   existsSync(path.join(BUILD, 'hf', clip, 'index.html')),
 );
 for (const clip of clips) {

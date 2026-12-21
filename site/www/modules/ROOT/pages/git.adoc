@@ -6,13 +6,41 @@ Connect a project to a repository on GitHub, GitLab or Bitbucket. Your writers c
 
 video::{media}/git.mp4[poster={media}/git.jpg,width=1280,height=800]
 
-== What you can do
+== Bring in a repository
 
-* Import an existing repository, or start a new one from a project.
-* Commit, pull, push, create and switch branches from the editor's toolbar.
-* Undo a pull or a branch switch with one click. A conflict is resolved file by file in the editor, or abandoned back to where you started, and uncommitted work is kept.
-* Read the history of a file, and who last changed each line.
-* Connect with a personal access token, or with OAuth when your administrator turns it on. Bitbucket Data Center servers work too.
+Paste the repository's address and an access token, and its files become a project. If you have a project but no repository yet, you can start one from the project's settings.
+
+You can also sign in to GitHub, GitLab or Bitbucket in place of a token when your administrator turns that on. Bitbucket Data Center servers work too.
+
+image::git-import.webp["The Import a repository dialog, asking for the provider, the address and an access token.",448,584]
+
+== Send your changes
+
+A commit records a set of changes with a short message, and a push sends it to the repository. Before you commit, you see which files changed and what changed in them.
+
+image::git-commit.webp["The Commit changes dialog, with the changed file and a message.",768,350]
+
+== Get everyone else's
+
+When someone changes the repository from outside, the editor's header says how many changes are waiting. You see what they are before you pull them in, and one click undoes the pull if you change your mind. Your uncommitted work is kept.
+
+image::git-pull.webp["The Pull from remote dialog, listing two of Peter's commits.",768,645]
+
+== When two people changed the same line
+
+Git can't decide which version is right, so it asks you. Both versions are shown side by side, and you keep one, the other, or some of each. If it isn't the moment to sort it out, go back to where you started.
+
+image::git-conflict.webp["The merge editor, with your version and the incoming version of the same sentence and the result.",1248,928]
+
+== Look back
+
+The history lists each commit with its author and what it changed. Turn on blame to see who last changed each line of a file, and when.
+
+image::git-history.webp["The Commit history dialog, listing commits by Ana Rita and Peter.",768,704]
+
+image::git-blame.webp["A file with the author's avatar beside each line.",948,420]
+
+Branches work from the same place: create one, switch to it, and go back.
 
 .Limits today
 ****

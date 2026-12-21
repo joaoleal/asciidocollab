@@ -105,8 +105,8 @@
         }
       ]
     },
-    "pdf": {
-      "title": "PDF",
+    "export": {
+      "title": "Export",
       "steps": [
         {
           "id": "s1",
@@ -116,18 +116,24 @@
         },
         {
           "id": "s2",
+          "onScreen": "Click Export to HTML; the web page opens and scrolls past a diagram",
+          "narration": "You can also export it as a web page: one HTML file, with the images, diagrams and formulas inside.",
+          "caption": "Or export one HTML file"
+        },
+        {
+          "id": "s3",
           "onScreen": "Open the PDF preview beside the editor; rename a chapter; the preview follows",
           "narration": "Keep a PDF preview open while you write. It follows your edits.",
           "caption": "The preview follows your edits"
         },
         {
-          "id": "s3",
+          "id": "s4",
           "onScreen": "In the theme editor, change a colour and a font; the sample updates",
           "narration": "The theme sets the colours and fonts. Change one and the sample updates.",
           "caption": "Style it with your own theme"
         },
         {
-          "id": "s4",
+          "id": "s5",
           "onScreen": "Turn on numbered paragraphs; the numbers appear in the PDF",
           "narration": "Extensions add things like numbered paragraphs.",
           "caption": "Turn on numbered paragraphs"

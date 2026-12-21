@@ -119,9 +119,10 @@ code { font-size: 0.86em; }
 .doc p { margin: 0 0 1rem; }
 .paragraph.lead p { font-size: var(--step-1); line-height: 1.45; color: var(--ink); font-weight: 350; }
 .ulist ul { padding-left: 1.1rem; margin: 0; }
-.ulist li { margin: 0.45rem 0; padding-left: 0.2rem; }
+.olist ol { padding-left: 1.4rem; margin: 0; }
+.ulist li, .olist li { margin: 0.45rem 0; padding-left: 0.2rem; }
 .ulist li::marker { color: var(--muted); }
-.ulist li p { margin: 0; }
+.ulist li p, .olist li p { margin: 0; }
 .listingblock pre {
   background: var(--source); color: var(--ink); padding: 1rem 1.2rem; border-radius: 6px;
   overflow-x: auto; line-height: 1.55; font-size: 0.92rem;
@@ -133,6 +134,16 @@ code { font-size: 0.86em; }
   width: 100%; aspect-ratio: 16 / 10; border-radius: 8px;
   border: 1px solid var(--rule); background: var(--source);
 }
+
+/* A screenshot is drawn at the size of the part of the app it shows, up to the column's width. */
+.doc .imageblock { margin: 1.4rem 0 2.6rem; }
+.doc .imageblock img { border: 1px solid var(--rule); border-radius: 8px; }
+
+/* Roles and other short definitions */
+.dlist dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1.4rem; margin: 0 0 1.2rem; }
+.dlist dt { font-weight: 600; }
+.dlist dd { margin: 0; }
+.dlist dd p { margin: 0; }
 
 /* "Limits today": set like a printed note, not a coloured box */
 .sidebarblock {

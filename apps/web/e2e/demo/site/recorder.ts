@@ -92,6 +92,24 @@ const WARNINGS = [
   '[class*="bg-destructive/"]',
 ].join(', ');
 
+/**
+ * What a window shows that must never be on screen.
+ *
+ * @param page - The window.
+ * @returns One line for each warning, or none.
+ */
+export async function warningsOn(page: Page): Promise<string[]> {
+  return page
+    .evaluate((selector) => [...document.querySelectorAll(selector)]
+      .filter((element) => {
+        const box = element.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight && element.checkVisibility();
+      })
+      .map((element) => `${element.className.toString().slice(0, 60)}: ${(element.textContent ?? '').slice(0, 120)}`), WARNINGS)
+    // The window is between two pages: there is nothing to read, and the next check covers it.
+    .catch(() => []);
+}
+
 /** How often a window on screen is checked for warnings. */
 const GUARD_EVERY_MS = 400;
 
@@ -207,15 +225,7 @@ export class Actor {
    * @returns One description per warning on screen.
    */
   async warnings(): Promise<string[]> {
-    const found = await this.page
-      .evaluate((selector) => [...document.querySelectorAll(selector)]
-        .filter((element) => {
-          const box = element.getBoundingClientRect();
-          return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight && element.checkVisibility();
-        })
-        .map((element) => `${element.className.toString().slice(0, 60)}: ${(element.textContent ?? '').slice(0, 120)}`), WARNINGS)
-      // The window is between two pages: there is nothing to read, and the next check covers it.
-      .catch(() => []);
+    const found = await warningsOn(this.page);
     return found.map((warning) => `${this.name}: ${warning}`);
   }
 

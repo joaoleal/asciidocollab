@@ -1,6 +1,6 @@
 = AsciiDoCollab
 :page-layout: home
-:description: A self-hosted editor where a team writes AsciiDoc together, previews it live, exports PDF and keeps it in Git.
+:description: A self-hosted editor where a team writes AsciiDoc together, previews it live, exports PDF and HTML, and keeps it in Git.
 
 [.hero]
 --
@@ -32,8 +32,8 @@ The editor, its live preview, diagrams and math
 Several people in one document at the same time
 * xref:review.adoc[Review] +
 Comments on passages, replies and tasks
-* xref:pdf.adoc[PDF] +
-Export in the browser, styled by your own theme
+* xref:export.adoc[Export] +
+PDF and HTML from the same source
 * xref:git.adoc[Git] +
 Pull, commit and push without leaving the editor
 * xref:self-host.adoc[Running it] +

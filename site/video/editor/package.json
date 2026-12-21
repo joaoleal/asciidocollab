@@ -9,7 +9,7 @@
     "hyperframes": "0.10.52"
   },
   "scripts": {
-    "build": "node build.mjs",
+    "compose": "node build.mjs",
     "preview": "HYPERFRAMES_NO_TELEMETRY=1 DO_NOT_TRACK=1 HYPERFRAMES_NO_UPDATE_CHECK=1 HYPERFRAMES_SKIP_SKILLS=1 HYPERFRAMES_CACHE_DIR=${HYPERFRAMES_CACHE_DIR:-$HOME/.hyperframes-cache} hyperframes preview",
     "check": "HYPERFRAMES_NO_TELEMETRY=1 DO_NOT_TRACK=1 HYPERFRAMES_NO_UPDATE_CHECK=1 HYPERFRAMES_SKIP_SKILLS=1 HYPERFRAMES_CACHE_DIR=${HYPERFRAMES_CACHE_DIR:-$HOME/.hyperframes-cache} hyperframes check",
     "render": "node render.mjs"

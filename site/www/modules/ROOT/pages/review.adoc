@@ -6,14 +6,28 @@ Reviewers comment on the exact passage they mean, and the writer answers in the 
 
 video::{media}/review.mp4[poster={media}/review.jpg,width=1280,height=800]
 
-== What you can do
+== Comment on the words you mean
 
-* Select a passage and comment on it. The comment stays attached to that passage as the text around it changes.
-* Reply, react, and resolve a thread when it's done. Reopen it if it isn't.
-* Turn a comment into a task, assign it to someone, and give it a due date.
-* See every open comment and task across the project in one list, and jump to any of them.
+Select a passage and press the comment button beside the line. The passage stays highlighted, and the comment follows it when the text around it changes.
+
+The writer replies in the same thread, edits the text and resolves it. A resolved thread can be reopened. For a quick "`agreed`", react with an emoji.
+
+image::review-thread.webp["A highlighted passage in the editor with its comment thread beside it: a question from Wendy and a reply from Ana Rita.",1280,480]
+
+== Turn a comment into a task
+
+When a comment needs work, convert it to a task, give it to someone and set a due date. The discussion stays with it.
+
+image::review-task.webp["A comment turned into a task, with Peter as its assignee and a due date.",309,146]
+
+== Know what is left
+
+One list holds the comments and tasks of every file. Filter it by status, by document, or to what is assigned to you. Selecting an entry opens the file at that passage.
+
+image::review-list.webp["The list of comments and tasks across the project, with filters above it.",315,450]
 
 .Limits today
 ****
 * Comments and tasks stay in AsciiDoCollab. They are not written into your `.adoc` files or pushed to Git.
+* Viewers can read comments, but not write them.
 ****

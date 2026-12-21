@@ -3,7 +3,7 @@
 ** xref:writing.adoc[Writing]
 ** xref:collaboration.adoc[Working together]
 ** xref:review.adoc[Review]
-** xref:pdf.adoc[PDF]
+** xref:export.adoc[Export]
 ** xref:git.adoc[Git]
 * xref:self-host.adoc[Self-host]
 * xref:status.adoc[Status]

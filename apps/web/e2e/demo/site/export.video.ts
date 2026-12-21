@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { CAST, PROJECT_NAME, backstage, prepareCast, sessionOf, stageProject } from './cast';
@@ -37,7 +38,7 @@ async function pdfArea(page: Page): Promise<Area> {
   return { x: box.x, y: box.y, width: box.width, height: 330 };
 }
 
-test('pdf', async ({ browser }) => {
+test('export', async ({ browser }) => {
   test.setTimeout(400_000);
   await prepareCast(browser);
   const owner = await backstage(browser, CAST.anaRita);
@@ -45,7 +46,7 @@ test('pdf', async ({ browser }) => {
   await owner.context().close();
   const url = `/dashboard/projects/${projectId}`;
 
-  const clip = new Clip('pdf');
+  const clip = new Clip('export');
   const ana = await clip.addActor(browser, 'Ana Rita', sessionOf(CAST.anaRita), url);
   const { page } = ana;
   const openChapter = async (heading: string): Promise<void> => {
@@ -88,6 +89,33 @@ test('pdf', async ({ browser }) => {
   });
   await clip.cut(async () => {
     await openChapter(HEADING);
+    await page.waitForTimeout(2500);
+  });
+
+  await clip.step('s2', only, async () => {
+    const download = page.waitForEvent('download', { timeout: 120_000 });
+    await ana.click(page.getByRole('button', { name: /export to html/i }));
+    await page.waitForTimeout(700);
+    await clip.cut(async () => {
+      const html = path.join(VIDEO_ROOT, 'build/guide.html');
+      const exported = await download;
+      await exported.saveAs(html);
+      await page.goto(pathToFileURL(html).href);
+      await page.waitForLoadState('load');
+      await page.waitForTimeout(800);
+    });
+    await page.waitForTimeout(1500);
+    await ana.click(page.getByRole('link', { name: /How an event moves/ }).first());
+    await page.waitForTimeout(700);
+    await ana.glide({ x: 760, y: 480 });
+    for (let turn = 0; turn < 60; turn++) {
+      await page.mouse.wheel(0, 14);
+      await page.waitForTimeout(24);
+    }
+    await page.waitForTimeout(900);
+  });
+  await clip.cut(async () => {
+    await openChapter(HEADING);
     await page.getByTestId('preview-mode-pdf').click();
     // The preview stays on the chapter's first page while its title is typed.
     await page.getByRole('button', { name: 'disable scroll sync' }).click();
@@ -95,7 +123,7 @@ test('pdf', async ({ browser }) => {
     await turnTo(page, 29);
   });
 
-  await clip.step('s2', only, async () => {
+  await clip.step('s3', only, async () => {
     await select(ana, `== ${HEADING}`, HEADING);
     await page.waitForTimeout(300);
     await ana.type(NEW_HEADING);
@@ -103,7 +131,7 @@ test('pdf', async ({ browser }) => {
     await ana.focusOn(await pdfArea(page), () => page.waitForTimeout(1500));
   });
 
-  await clip.step('s3', only, async () => {
+  await clip.step('s4', only, async () => {
     await ana.click(page.getByTestId(`tree-node-${THEME}`));
     await clip.cut(async () => {
       await expect(lineWith(page, 'PDF theme for')).toBeVisible({ timeout: 30_000 });
@@ -129,7 +157,7 @@ test('pdf', async ({ browser }) => {
     await page.waitForTimeout(800);
   });
 
-  await clip.step('s4', only, async () => {
+  await clip.step('s5', only, async () => {
     const option = page.getByRole('checkbox', { name: /Paragraph numbering/ });
     await ana.click(option);
     await expect(option).toBeChecked();

@@ -1,20 +1,49 @@
-= PDF
-:description: PDF export and a live PDF preview, produced in your browser by Asciidoctor PDF.
+= Export
+:description: Export a document to PDF or HTML from your browser, with your own look.
 
 [.lead]
-Export a PDF, or keep a PDF preview open while you write. It is made in your browser by Asciidoctor PDF, the same converter you would run on the command line.
+Turn your document into a PDF to print and send, or into HTML to publish and read on a screen. Both come from the same source, with one click each.
 
-video::{media}/pdf.mp4[poster={media}/pdf.jpg,width=1280,height=800]
+video::{media}/export.mp4[poster={media}/export.jpg,width=1280,height=800]
 
-== What you can do
+== A PDF for print and email
 
-* Export with one click. Nothing is uploaded to a server to be converted.
-* Include your images, fonts, citations, math and diagrams.
-* Edit the project's PDF theme beside a sample document, with completion and documentation for each setting.
-* Turn on optional layout extensions per project: numbered paragraphs, a licence page, multi-column sections, landscape pages for wide tables, and more.
+The PDF has a cover, a table of contents and page numbers, along with your images, citations, diagrams and formulas. It is made by Asciidoctor PDF, the converter you would run on the command line, inside your browser. Your document is not uploaded to be converted.
+
+image::export-pdf.webp["Three pages of an exported PDF: the cover, a page with text and a page with formulas.",1113,516]
+
+== HTML for the web
+
+An HTML export is one file with everything inside it: images, diagrams, formulas and styling. Send it to someone and it opens in any browser, even offline.
+
+If you are putting it on a website, export a zip instead. It keeps the images and the stylesheet as separate files.
+
+image::export-html.webp["The exported HTML file open in a browser, with its table of contents and a diagram.",1000,620]
+
+The project's settings hold the format, the style and whether the page is light, dark or follows the reader's system.
+
+image::export-html-settings.webp["The HTML Export settings: one self-contained file, or a zip with a separate assets folder.",940,728]
+
+== See the pages before you export
+
+Switch the preview to PDF and it shows the real pages while you write, so you can fix a badly placed page break on the spot.
+
+image::export-preview.webp["The source of a chapter on the left and its PDF pages on the right.",1280,800]
+
+== Give the PDF your own look
+
+Colours, fonts, margins, headers and footers come from a theme file in your project. Edit it beside a sample document and each change shows as you make it. The editor suggests the settings and explains what each one does.
+
+image::export-theme.webp["A PDF theme open in the editor, with a sample document drawn beside it.",1280,800]
+
+== Add what your documents need
+
+Some documents need numbered paragraphs, a licence page, a list of figures, or a landscape page for a wide table. Turn on the ones you want in the project's settings.
+
+image::export-extensions.webp["The PDF Extensions settings, a list of options with a description of each.",940,700]
 
 .Limits today
 ****
-* The first export downloads the PDF engine to your browser, so it takes longer than the ones after it.
-* Extensions beyond the bundled ones are added by the server's administrator, not from inside a project.
+* The first PDF export downloads the PDF engine to your browser, so it takes longer than the ones after it.
+* PDF extensions beyond the bundled ones are added by the server's administrator, not from inside a project.
 ****
