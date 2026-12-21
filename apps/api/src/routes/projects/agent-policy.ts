@@ -119,7 +119,7 @@ export async function projectAgentPolicyRoutes(app: FastifyInstance): Promise<vo
           context: requestContextFrom(request),
         });
         if (!result.success) return sendPolicyFailure(reply, result.error);
-        return reply.send(policyDto(result.value));
+        return policyDto(result.value);
       } catch (error) {
         if (error instanceof ValidationError) {
           return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: error.message } });

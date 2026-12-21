@@ -107,7 +107,7 @@ export async function agentProjectsRoutes(app: FastifyInstance): Promise<void> {
         ProjectId.create(request.params.projectId),
       );
       if (!result.success) return sendAgentError(reply, result.error);
-      return reply.send(projectBody(result.value));
+      return projectBody(result.value);
     },
   );
 }

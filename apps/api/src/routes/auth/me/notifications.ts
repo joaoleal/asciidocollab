@@ -80,6 +80,6 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     if (!result.success) {
       return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'The notifications could not be marked read' } });
     }
-    return reply.send(result.value);
+    return result.value;
   });
 }

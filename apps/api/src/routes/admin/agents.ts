@@ -125,7 +125,7 @@ export async function adminAgentsRoute(app: FastifyInstance): Promise<void> {
           requestContextFrom(request),
         );
         if (!result.success) return reply.status(403).send(NOT_ADMIN);
-        return reply.send(settingsDto(result.value));
+        return settingsDto(result.value);
       } catch (error) {
         if (error instanceof ValidationError) {
           return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: error.message } });
