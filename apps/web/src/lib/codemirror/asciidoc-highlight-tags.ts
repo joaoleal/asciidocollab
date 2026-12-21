@@ -21,6 +21,17 @@ export const ad = {
   diagramDecl:   Tag.define(),
 } as const;
 
+/** The tag of each inline formatting span, by its node name. */
+export const SPAN_TAGS: Readonly<Record<string, Tag>> = {
+  Bold:        t.strong,
+  Italic:      t.emphasis,
+  Monospace:   t.monospace,
+  Highlight:   t.special(t.string),
+  RoleSpan:    t.special(t.string),
+  Subscript:   t.number,
+  Superscript: t.special(t.number),
+};
+
 /**
  * Maps AsciiDoc Lezer node types to highlight tags.
  *
@@ -44,9 +55,7 @@ export const asciidocHighlightTags = styleTags({
   Heading5:           t.heading6,
 
   // ── Inline emphasis ──────────────────────────────────────────────────────
-  Bold:               t.strong,
-  Italic:             t.emphasis,
-  Monospace:          t.monospace,
+  ...SPAN_TAGS,
 
   // ── Block wrappers — body is foreground; fences and annotations recede ────
   // Named `XxxFence` wrapper rules allow fence tokens to carry ad.markup
@@ -161,10 +170,6 @@ export const asciidocHighlightTags = styleTags({
   HardBreak:          t.escape,
 
   // ── Document structure ────────────────────────────────────────────────────
-  Highlight:          t.special(t.string),
-  Subscript:          t.number,
-  Superscript:        t.special(t.number),
-  RoleSpan:           t.special(t.string),
   CommentLine:        t.lineComment,
   CommentBlock:       t.blockComment,
   CommentParagraph:   t.blockComment,

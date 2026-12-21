@@ -1312,6 +1312,48 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(hasNode(parseDocument('[quote, Me]\n- Hello\n- Goodbye\n'), 'UnorderedListItem')).toBe(true);
   });
 
+  test.each(['stem', 'latexmath', 'asciimath'])('a [%s] line makes no math of a plain paragraph', (style) => {
+    const tree = parseDocument(`[${style}]\nSome *bold* text\n`);
+    expect(hasNode(tree, 'VerbatimParagraph')).toBe(false);
+    expect(hasNode(tree, 'Bold')).toBe(true);
+  });
+
+  test.each([['image::a.png[]', 'BlockMacro'], ["'''", 'ThematicBreak'], ['<<<', 'PageBreak']])(
+    'the line %s is the text of a listing or a verse, and of no other style', (line, node) => {
+      for (const style of ['source', 'verse']) expect(hasNode(parseDocument(`[${style}]\n${line}\n`), node)).toBe(false);
+      for (const style of ['pass', 'comment', 'quote']) expect(hasNode(parseDocument(`[${style}]\n${line}\n`), node)).toBe(true);
+    });
+
+  test.each(['== Hi\n----\ncode\n----\n', '## Hi\n----\ncode\n----\n'])('the title in %j keeps its marker over a fence of its length', (source) => {
+    const tree = parseDocument(source);
+    expect(hasNode(tree, 'Heading1')).toBe(true);
+    expect(collectNodes(tree, 'ListingBlock')).toEqual([{ from: 6, to: source.length }]);
+  });
+
+  test.each([["'''", 'ThematicBreak'], ['* * *', 'ThematicBreak'], ['---', 'ThematicBreak'], ['<<<', 'PageBreak'], ['> quote', 'QuoteParagraph']])(
+    'the line %s right under a definition or a `+` is a block', (line, node) => {
+      expect(hasNode(parseDocument(`Term:: text\n${line}\n`), node)).toBe(true);
+      expect(hasNode(parseDocument(`* a\n+\n${line}\n`), node)).toBe(true);
+      expect(hasNode(parseDocument(`* a\n${line === '* * *' ? 'b' : line}\n`), node)).toBe(false);
+    });
+
+  test.each(['== T\n', '## T\n', 'Title\n-----\n'])('a discrete title %j is a heading inside a block and a list item', (title) => {
+    for (const style of ['discrete', 'float']) {
+      for (const [open, close] of [['****\n', '****\n'], ['* a\n+\n', ''], ['|===\na|\n', '|===\n']]) {
+        expect(hasNode(parseDocument(`${open}[${style}]\n${title}${close}`), 'Heading1')).toBe(true);
+      }
+    }
+    expect(hasNode(parseDocument(`****\n${title}****\n`), 'Heading1')).toBe(false);
+  });
+
+  test('a block macro ends the first line of an item, and is text below a second', () => {
+    for (const first of ['* a\n', 'x:: y\n', 'x::\n']) {
+      expect(hasNode(parseDocument(`${first}image::a.png[]\n`), 'BlockMacro')).toBe(true);
+      expect(hasNode(parseDocument(`${first}more\nimage::a.png[]\n`), 'BlockMacro')).toBe(false);
+    }
+    expect(hasNode(parseDocument('* a\nmore\n\nimage::a.png[]\n'), 'BlockMacro')).toBe(true);
+  });
+
   test('an indented paragraph is literal unless a style says otherwise', () => {
     expect(hasNode(parseDocument('[quote]\n  text\n'), 'VerbatimParagraph')).toBe(false);
     expect(hasNode(parseDocument('[.lead]\n  text\n'), 'VerbatimParagraph')).toBe(true);
@@ -2062,7 +2104,7 @@ example block
   // `Stack.canShift`, so these lines fall through to the grammar's `rawBodyLine` instead.
   describe('A verbatim style over a paragraph or open block makes it verbatim', () => {
     test.each([
-      ['[source,bash]'], ['[listing]'], ['[literal]'], ['[pass]'], ['[stem]'],
+      ['[source,bash]'], ['[listing]'], ['[literal]'], ['[pass]'],
     ])('%s over a paragraph', (line) => {
       const tree = parseDocument(`${line}\ntidectl flow list --sort lag\nsecond line\n\nProse below.\n`);
       expect(collectNodes(tree, 'VerbatimParagraph')).toHaveLength(1);
@@ -2132,8 +2174,13 @@ example block
       expect(collectNodes(tree, 'ExampleBlock')).toEqual([{ from: 0, to: 24 }]);
     });
 
-    test('a [stem] paragraph ends at a block attribute line', () => {
-      const tree = parseDocument('[stem]\nx^2\n[NOTE]\nA real note.\n');
+    test('a style reaches the paragraph below a comment block', () => {
+      const tree = parseDocument('[source]\n////\nnote\n////\ncode\n');
+      expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 24, to: 29 }]);
+    });
+
+    test('a [pass] paragraph ends at a block attribute line', () => {
+      const tree = parseDocument('[pass]\nx^2\n[NOTE]\nA real note.\n');
       expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 7, to: 11 }]);
       expect(hasNode(tree, 'BlockAttributeLine')).toBe(true);
     });

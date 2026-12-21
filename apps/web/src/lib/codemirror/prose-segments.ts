@@ -1,4 +1,4 @@
-import type { Tree, SyntaxNode } from '@lezer/common';
+import type { SyntaxNode, SyntaxNodeRef, Tree } from '@lezer/common';
 import { attributeEntryLineRanges, builtInCharacterAttribute, verbatimRanges } from '@asciidocollab/asciidoc-core';
 import { isRevisionLineText } from './asciidoc-block-token-helpers';
 
@@ -253,7 +253,12 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
   const startSegment = (offset: number, fragment: boolean): void => {
     segmentStarts.set(offset, (segmentStarts.get(offset) ?? false) || fragment);
   };
-  tree.cursor().iterate((node) => {
+  /** Classify the markup nested in a formatting span's text, which starts at `from`. */
+  const visitNested = (span: SyntaxNodeRef, from: number): void => {
+    const nested = span.node.enter(from, 1);
+    if (nested?.type.isTop === true) nested.cursor().iterate(visit);
+  };
+  const visit = (node: SyntaxNodeRef): boolean | void => {
     if (node.name === 'AttributeReference') {
       // A built-in character attribute reads as what it renders: `{nbsp}` a space, `{empty}` nothing,
       // `{apos}` an apostrophe. One the document or its include tree redefines, or any other value, is
@@ -357,7 +362,8 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       const width = doubles && text[from + 1] === mark ? 2 : 1;
       for (let index = from; index < from + width; index++) cls[index] = DROP;
       for (let index = node.to - width; index < node.to; index++) cls[index] = DROP;
-      return; // keep descending: a construct inside is classified below
+      visitNested(node, from + width);
+      return;
     }
     if (HEADING_NODES.has(node.name)) {
       // A heading is a unit of its own, and its `==` marker is markup.
@@ -422,6 +428,7 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       const bodyTo = node.from + spanText.length - hashes; // first trailing `#`
       for (let index = node.from; index < bodyFrom; index++) cls[index] = DROP; // `[.role]##` prefix
       for (let index = bodyTo; index < node.to; index++) cls[index] = DROP; // `##` suffix
+      visitNested(node, bodyFrom);
       return; // body chars stay KEEP so they join the surrounding prose
     }
     if (node.name === ESCAPE_NODE) {
@@ -436,7 +443,8 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
     if (SPELLCHECK_SKIP_NODES.has(node.name)) {
       for (let index = node.from; index < node.to; index++) cls[index] = BOUNDARY;
     }
-  });
+  };
+  tree.cursor().iterate(visit);
 
   // Verbatim regions (listing / literal / passthrough / comment blocks, fences included, plus `//`
   // line comments) are code samples, never prose. The node rules above already skip a TOP-LEVEL

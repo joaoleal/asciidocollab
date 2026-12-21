@@ -746,12 +746,12 @@ export function isAttributeEntryLine(input: PeekInput, offset: number): boolean 
   return input.peek(offset) === COLON && ATTRIBUTE_ENTRY_RE.test(lineAt(input, offset));
 }
 
-/** A block title, an attribute entry or an admonition label at a line's start. */
-const ENDS_TERM_LINE_TEXT_RE = /^(?:\.[^\s.[]|:!?[\p{L}\p{N}_][\p{L}\p{N}_-]*!?:(?:\s|$)|(?:NOTE|TIP|WARNING|IMPORTANT|CAUTION): )/u;
+/** A block title, an attribute entry, an admonition label, a Markdown quote, or a thematic or page break. */
+const ENDS_TERM_LINE_TEXT_RE = /^(?:> |'{3,}[ \t]*$|<{3,}[ \t]*$|([-*_])( *)\1\2\1[ \t]*$|\.[^\s.[]|:!?[\p{L}\p{N}_][\p{L}\p{N}_-]*!?:(?:\s|$)|(?:NOTE|TIP|WARNING|IMPORTANT|CAUTION): )/u;
 
 /**
  * Whether the line at `offset` ends a definition written on its term's line, when it comes right below:
- * there Asciidoctor still looks for a title, an attribute entry or an admonition.
+ * there Asciidoctor still looks for a title, an attribute entry, an admonition, a quote or a break.
  *
  * @param input - The look-ahead view over the input.
  * @param offset - The first char of the line.
@@ -912,6 +912,42 @@ const MULTILINE_MACROS = new Set(['link', 'mailto', 'xref', 'image', 'icon', 'fo
 /** The math macros: their brackets hold a formula, read by the stem rules. */
 const STEM_MACROS = new Set(['stem', 'latexmath', 'asciimath']);
 
+/** A macro Asciidoctor matches with no boundary before its name, at the end of a run of letters. */
+const GLUED_MACRO_RE = /(?:link|mailto|xref|image|icon|footnote|pass|stem|latexmath|asciimath|indexterm2?|kbd|btn)$/;
+
+/** Longer than any macro name. */
+const MAX_MACRO_NAME = 16;
+
+/** The characters that end a word, as the grammar's `inlineWord` reads one. */
+const ENDS_WORD = new Set([...'\n *\t_`#~^{<\\+[(&"\'.,;:!?)'].map((char) => char.codePointAt(0)));
+
+/**
+ * The length of the word at the cursor that a macro follows with nothing between them, as in
+ * `claimfootnote:[Source]` or `詳細はlink:a[ここ]`: Asciidoctor matches these names anywhere in a word.
+ *
+ * @param input - The look-ahead view (cursor on the word's first letter).
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
+ * @param memo - The parse's scan memo and the cursor's absolute position.
+ * @returns The length of the word before the macro's name, or `null` when none is glued to it.
+ */
+export function wordBeforeMacro(input: PeekInput, stops: CellStops | undefined,
+  memo?: { memo: SpanScanMemo; position: number }): number | null {
+  let end = 0;
+  while (input.peek(end) !== -1 && !ENDS_WORD.has(input.peek(end))) end++;
+  if (input.peek(end) !== COLON) return null;
+  let tail = '';
+  for (let offset = Math.max(0, end - MAX_MACRO_NAME); offset < end; offset++) tail += String.fromCodePoint(input.peek(offset));
+  const name = GLUED_MACRO_RE.exec(tail)?.[0] ?? '';
+  const length = end - name.length;
+  if (name === '' || length === 0) return null;
+  if (name === 'kbd' || name === 'btn') {
+    return /^:\[[^\]]+\]/.test(lineAt(input, end)) ? length : null;
+  }
+  const view: PeekInput = { peek: (offset) => input.peek(length + offset) };
+  const macro = inlineMacroAt(view, stops, memo === undefined ? undefined : { memo: memo.memo, position: memo.position + length });
+  return macro === null ? null : length;
+}
+
 /** What kind of inline macro opens at the cursor, which picks its token. */
 export type InlineMacroKind = 'footnote' | 'stem' | 'macro';
 
@@ -1015,8 +1051,10 @@ export function scanInlineMark(input: PeekInput, mark: number, before: number, s
   const endsCell = (offset: number): boolean => endsCellAt(input, offset, stops);
   // ── Unconstrained `XX…XX` (doubled mark) — matches anywhere, including mid-word. ──
   if (input.peek(1) === mark) {
+    // Of three marks in a row the first closes a single mark opened inside (`**see *that***`).
     const closer = rememberedCloser(input, 2, `${mark}:2${stops ?? ''}`, memo,
-      (offset) => input.peek(offset) === mark && input.peek(offset + 1) === mark, endsCell);
+      (offset) => input.peek(offset) === mark && input.peek(offset + 1) === mark &&
+        (input.peek(offset + 2) !== mark || input.peek(offset + 3) === mark), endsCell);
     return closer !== null && closer > 2 ? { length: closer + 2, unconstrained: true } : null;
   }
 

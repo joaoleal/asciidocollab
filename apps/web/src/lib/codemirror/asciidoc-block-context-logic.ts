@@ -58,6 +58,8 @@ export const LIST_ATTACHING_AFTER_BLANK = 4;
 export const LIST_ATTACHED = 5;
 /** After a term with no text on its line: the next line of text, past any blank lines, is its definition. */
 export const LIST_BARE_TERM = 6;
+/** In an item's text past its first line, where a block macro is text; else as {@link LIST_OPEN}. */
+export const LIST_WRAPPED = 7;
 
 /**
  * A table open at a position: its fence, cell separator and column styles, and where its next cell
@@ -93,7 +95,7 @@ export interface TableFrame {
 
 /** The lists open at a level and where the level stands to their items' continuation chain. */
 export interface ListChain {
-  /** The continuation state: {@link LIST_NONE} … {@link LIST_BARE_TERM}. */
+  /** The continuation state: {@link LIST_NONE} … {@link LIST_WRAPPED}. */
   readonly state: number;
   /** The marker of each open list, outermost first, as {@link listMarkerKey} names it. */
   readonly markers: readonly string[];
@@ -191,7 +193,7 @@ export function pendingStyle(context: BlockContext): string | null {
  * Where the current level stands to a list item's continuation chain.
  *
  * @param context - The parse context.
- * @returns One of {@link LIST_NONE} … {@link LIST_BARE_TERM}.
+ * @returns One of {@link LIST_NONE} … {@link LIST_WRAPPED}.
  */
 export function listState(context: BlockContext): number {
   return context.list.state;
@@ -207,7 +209,8 @@ export function listState(context: BlockContext): number {
  * @returns `true` when a list item starts at the marker.
  */
 export function markerEndsParagraph(context: BlockContext, marker: string): boolean {
-  return context.list.state === LIST_OPEN || continuesOpenList(context, marker);
+  const { state } = context.list;
+  return state === LIST_OPEN || state === LIST_WRAPPED || continuesOpenList(context, marker);
 }
 
 /**
@@ -617,6 +620,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     }
     if (state === LIST_BARE_TERM && (isBlank || term === commentLineToken || term === conditionalToken)) return state;
     if (isBlank) return LIST_AFTER_BLANK;
+    if (term === T.continuationLineToken) return state === LIST_ATTACHED ? LIST_ATTACHED : LIST_WRAPPED;
     // An indented literal paragraph below blank lines is the item's still.
     if (term === verbatimParagraphToken && (input.peek(0) === 32 || input.peek(0) === 9)) return LIST_OPEN;
     if (state === LIST_BARE_TERM) return listStateAfterBareTerm(term);
@@ -716,7 +720,9 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
         const line = stream === null ? '' : readLine(stream).text.trimEnd();
         const fence = state.verbatim === null ? (line.startsWith('```') ? '```' : line) : null;
         const list = fence === null ? leftList(state.list) : enteredList(state.list);
-        return contextOf(frames.length === 0 ? BODY : state.header, frames, null, fence, list, state.outerLists);
+        // A comment block is dropped, so the attributes above it still describe the block below.
+        const pending = term === commentBlockDelim ? state.pending : null;
+        return contextOf(frames.length === 0 ? BODY : state.header, frames, pending, fence, list, state.outerLists);
       }
       // Nothing inside a verbatim block's body is a block.
       if (state.verbatim !== null) return state;

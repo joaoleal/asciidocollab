@@ -1,0 +1,98 @@
+import { highlightTree } from '@lezer/highlight';
+import { asciidocLanguage } from '@/lib/codemirror/asciidoc-language';
+import { spanTextRange } from '@/lib/codemirror/asciidoc-inline-nesting';
+import { asciidocHighlightStyle } from '@/lib/codemirror/asciidoc-theme';
+import { extractProseSegments } from '@/lib/codemirror/prose-segments';
+
+/** The names of the nodes around `needle` in `source`, innermost first. */
+function nodesAt(source: string, needle: string): string[] {
+  const names: string[] = [];
+  let node: { name: string; parent: typeof node } | null =
+    asciidocLanguage.parser.parse(source).resolveInner(source.indexOf(needle) + 1, 1);
+  for (; node !== null; node = node.parent) names.push(node.name);
+  return names;
+}
+
+/** The highlight classes on the first char of `needle` in `source`. */
+function classesAt(source: string, needle: string): string[] {
+  const position = source.indexOf(needle);
+  let found = '';
+  highlightTree(asciidocLanguage.parser.parse(source), asciidocHighlightStyle, (from, to, classes) => {
+    if (from <= position && to > position) found = classes;
+  });
+  return found.split(' ');
+}
+
+/** What the spell and grammar checkers read in `source`. */
+function prose(source: string): string[] {
+  return extractProseSegments(asciidocLanguage.parser.parse(source), source).map(({ text }) => text);
+}
+
+describe('markup nested in a formatting span', () => {
+  test.each([
+    ['A *see _this_ now* b.\n', '_this_', 'Italic', 'Bold'],
+    ['A _see *this* now_ b.\n', '*this*', 'Bold', 'Italic'],
+    ['A *see link:a.html[page]* b.\n', 'link:', 'InlineMacro', 'Bold'],
+    ['A *see\nlink:a.html[page]* b.\n', 'link:', 'InlineMacro', 'Bold'],
+    ['A `{name}` b.\n', '{name}', 'AttributeReference', 'Monospace'],
+    ['A [.big]#see <<x>># b.\n', '<<x>>', 'CrossReference', 'RoleSpan'],
+    ['* a *b `c`* d\n', '`c`', 'Monospace', 'Bold'],
+    ['|===\n|a *b `c`* |d\n|===\n', '`c`', 'Monospace', 'Bold'],
+  ])('%j holds, at %s, a %s in a %s', (source, needle, inner, outer) => {
+    const names = nodesAt(source, needle);
+    expect(names).toContain(inner);
+    expect(names.indexOf(outer)).toBeGreaterThan(names.indexOf(inner));
+  });
+
+  test('nests to any depth', () => {
+    const names = nodesAt('A *b _c `d {e}` f_ g* h.\n', '{e}');
+    expect(names.filter((name) => ['AttributeReference', 'Monospace', 'Italic', 'Bold'].includes(name)))
+      .toEqual(['AttributeReference', 'Monospace', 'Italic', 'Bold']);
+  });
+
+  test('keeps the style of the span around it', () => {
+    const source = 'A *see _this_ now* b _it_.\n';
+    const [bold] = classesAt(source, 'see');
+    const [italic] = classesAt(source, '_it_');
+    expect(bold).not.toBe('');
+    expect(classesAt(source, '_this_')).toEqual(expect.arrayContaining([bold, italic]));
+  });
+
+  test.each([
+    ['A *see _the_ link:a.html[guide page] here*.\n', 'A see the guide page here.'],
+    ['A _see <<setup,the setup section>> first_.\n', 'A see the setup section first.'],
+    ['A #marked `code` text# here.\n', 'A marked Code text here.'],
+    ['A [.big]#large *bold* text# here.\n', 'A large bold text here.'],
+    ['A **see _this_ and *that***.\n', 'A see this and that.'],
+    ['A *plain* word.\n', 'A plain word.'],
+  ])('reaches the checkers as %j reads', (source, text) => {
+    expect(prose(source)).toEqual([text]);
+  });
+
+  test.each([
+    ['Bold', '*a*', { from: 1, to: 2 }],
+    ['Bold', '**a**', { from: 2, to: 3 }],
+    ['Italic', '[.r]__a__', { from: 6, to: 7 }],
+    ['Subscript', '~a~', { from: 1, to: 2 }],
+    ['Link', 'http://a', null],
+  ])('the text of a %s %s lies between its marks', (name, span, range) => {
+    expect(spanTextRange(name, span)).toEqual(range);
+  });
+});
+
+describe('a macro glued to the word before it', () => {
+  test.each([
+    ['A claimfootnote:[The source.] here.\n', 'footnote:', 'Footnote', 'A claim here.'],
+    ['claimfootnote:[The source.] here.\n', 'footnote:', 'Footnote', 'claim here.'],
+    ['* claimfootnote:[The source.]\n', 'footnote:', 'Footnote', 'claim'],
+    ['詳細はlink:foo[ここ]を参照\n', 'link:', 'InlineMacro', '詳細はここを参照'],
+    ['|===\n|claimfootnote:[a] |b\n|===\n', 'footnote:', 'Footnote', 'claim'],
+  ])('is read in %j', (source, needle, node, text) => {
+    expect(nodesAt(source, needle)[0]).toBe(node);
+    expect(prose(source)[0]).toBe(text);
+  });
+
+  test('needs a macro after the word', () => {
+    expect(prose('A footnote: the hyperlink: x, a claimfootnote:[open\n\nmore\n')[0]).toBe('A footnote: the hyperlink: x, a claimfootnote:[open');
+  });
+});

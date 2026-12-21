@@ -18,6 +18,7 @@ import {
   triplePassthroughLength,
   indexTermAt,
   inlineMacroAt,
+  wordBeforeMacro,
   endsTermLineText,
   isUnderTermText,
   startsCalloutMarker,
@@ -46,7 +47,7 @@ import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notati
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
   openVerbatimFence, pendingStyle, pendingTableFormat, listState, markerEndsParagraph, continuesOpenList, cellSeparators, outerCellSeparators,
-  LIST_NONE, LIST_ATTACHING, LIST_AFTER_BLANK, LIST_ATTACHED, LIST_BARE_TERM,
+  LIST_NONE, LIST_ATTACHING, LIST_AFTER_BLANK, LIST_ATTACHED, LIST_BARE_TERM, LIST_WRAPPED,
 } from './asciidoc-block-context-logic';
 
 /**
@@ -245,25 +246,45 @@ const BLOCK_MACRO_START_RE = /^[\p{L}\p{N}_-]+::[^\s[]*\[/u;
 /**
  * Whether the line at the cursor ends the text of the list item or description above it rather than
  * continuing it: a list marker of any kind, a block attribute line or anchor, a delimiter, a block
- * macro, a `+` alone or a preprocessor directive, as Asciidoctor reads list text.
+ * macro, a `+` alone or a preprocessor directive, as Asciidoctor reads list text. Past the text's first
+ * line a block macro is more text.
  *
  * @param input - The token position, at a non-blank line start.
+ * @param isWrapped - Whether the text above has already run past its first line.
  * @returns `true` when the line starts something of its own.
  */
-function endsItemText(input: InputStream): boolean {
+function endsItemText(input: InputStream, isWrapped = false): boolean {
   let indent = 0;
   while (input.peek(indent) === SPACE || input.peek(indent) === TAB) indent++;
   if (startsListMarker(input, indent) || startsCalloutMarker(input, 0) || findDescriptionTerm(input) !== null) return true;
   if (startsBlockAttributesAt(input, 0) || startsDelimitedBlock(input) || isPlusLine(input, 0)) return true;
   if (startsConditionalDirective(input) || peekString(input, 'include::')) return true;
+  return !isWrapped && isBlockMacroLine(input);
+}
+
+/** Whether the line at the cursor is a block macro alone on it. */
+function isBlockMacroLine(input: InputStream): boolean {
   let length = 0;
   while (input.peek(length) !== NEWLINE && input.peek(length) !== -1 && length < 2000) length++;
   const line = readText(input, length).trimEnd();
   return BLOCK_MACRO_START_RE.test(line) && line.endsWith(']');
 }
 
+/** Whether the line at the cursor is a thematic break (`'''`, `---`, `* * *`) or a page break (`<<<`). */
+function isThematicOrPageBreak(input: InputStream): boolean {
+  return isMarkdownBreakLine(input) || isBreakLine(input, APOSTROPHE, 3) || isBreakLine(input, LANGLE, 3);
+}
+
 /** The styles under which Asciidoctor reads a list's lines as the verbatim text of a paragraph. */
 const LIST_VERBATIM_STYLES = new Set(['source', 'listing', 'literal']);
+
+/** The styles that make a title a heading of its own, which may stand inside a block, unlike a section's. */
+const DISCRETE_STYLES = new Set(['discrete', 'float']);
+
+/** Whether a title may stand at the stack: outside every delimited block, or anywhere when it is discrete. */
+function titleMayStand(stack: Stack): boolean {
+  return openFences(stack.context).length === 0 || DISCRETE_STYLES.has(pendingStyle(stack.context) ?? '');
+}
 
 /** The styles that make a paragraph a block of their own, whose text an admonition label or a list marker is part of. */
 const PARAGRAPH_STYLES = new Set(['quote', 'verse', 'abstract', 'partintro', 'example', 'sidebar', 'open']);
@@ -496,10 +517,11 @@ function startsList(input: InputStream): boolean {
  * Whether the line at the cursor is the body a pending style applies to: a paragraph line or an open
  * block's fence, not more metadata (an attribute line, an anchor, a title, a comment, a directive), another delimited
  * block, which takes the style its own way, or a section title. As in Asciidoctor, only a verbatim style
- * (`source`, `listing`, `literal`) turns a list into its text; under any other a list stays a list.
+ * (`source`, `listing`, `literal`, `verse`) turns a list, a break or a block macro into its text; under
+ * any other each stays what it is.
  *
  * @param input - The token position, at a line start.
- * @param verbatim - Whether the pending style is one that reads a list as verbatim text.
+ * @param verbatim - Whether the pending style is one that reads any of those as its text.
  * @param sectionsAllowed - Whether a section title may stand here (outside every delimited block).
  * @returns `true` when the style turns this line's block verbatim.
  */
@@ -509,8 +531,8 @@ function startsStyledBody(input: InputStream, verbatim: boolean, sectionsAllowed
   if (first === SLASH && input.peek(1) === SLASH) return false;
   if (first === DOT && input.peek(1) !== SPACE && input.peek(1) !== DOT && input.peek(1) !== NEWLINE) return false;
   if (first === COLON || startsConditionalDirective(input)) return false;
-  if (sectionsAllowed && (startsSectionTitle(input) || setextTitleLevel(input) !== null)) return false;
-  if (!verbatim && startsList(input)) return false;
+  if (sectionsAllowed && (startsSectionTitle(input) || markdownTitleMarkerLength(input) > 0 || setextTitleLevel(input) !== null)) return false;
+  if (!verbatim && (startsList(input) || isThematicOrPageBreak(input) || isBlockMacroLine(input))) return false;
   return isOpenFenceLine(input, 0) || !startsDelimitedBlock(input);
 }
 
@@ -603,7 +625,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     conditionalToken,
     blockAttrToken: blockAttributeToken, blockAnchorToken,
     checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker, calloutListMarker,
-    inlineMacroToken, footnoteToken, inlineStemToken,
+    inlineMacroToken, footnoteToken, inlineStemToken, wordBeforeMacroToken,
     blockTitleToken,
     thematicBreakToken, pageBreakToken, hardBreakToken,
     continuationLineToken, paragraphLineToken, verbatimParagraphToken, commentParagraphToken,
@@ -653,7 +675,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
   // The styles that make a paragraph or an open block verbatim, and the one that makes it a comment.
   const styledBodyTokens = new Map([
-    ...['source', 'listing', 'literal', 'pass', 'stem', 'latexmath', 'asciimath'].map((style): [string, number] => [style, verbatimParagraphToken]),
+    ...['source', 'listing', 'literal', 'pass'].map((style): [string, number] => [style, verbatimParagraphToken]),
     ['comment', commentParagraphToken],
   ]);
   const macroTokens: Record<InlineMacroKind, number> = { footnote: footnoteToken, stem: inlineStemToken, macro: inlineMacroToken };
@@ -687,13 +709,13 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
    * both before it reads any inline markup, so this runs before the inline branches too.
    */
   function acceptStyledBodyOrTitle(input: InputStream, stack: Stack): boolean {
+    const style = pendingStyle(stack.context) ?? '';
     // A section stands in no block and in no list, which goes on past blank lines when a marker follows.
     const list = listState(stack.context);
-    const sectionsAllowed = openFences(stack.context).length === 0 &&
-      (list === LIST_NONE || (list === LIST_AFTER_BLANK && listMarkerKey(input, 0) === null));
+    const sectionsAllowed = titleMayStand(stack) &&
+      (list === LIST_NONE || DISCRETE_STYLES.has(style) || (list === LIST_AFTER_BLANK && listMarkerKey(input, 0) === null));
     // A verbatim style above (`[source,bash]`, `[literal]`, `[comment]`) makes the paragraph or the
     // `--` open block below verbatim. Checked before any marker, which such a body does not have.
-    const style = pendingStyle(stack.context) ?? '';
     const styled = styledBodyTokens.get(style);
     if (styled !== undefined && stack.canShift(styled) && !startsOpenListItem(input, stack, 0) &&
         startsStyledBody(input, LIST_VERBATIM_STYLES.has(style), sectionsAllowed)) {
@@ -709,8 +731,9 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     }
 
     // A two-line section title, which Asciidoctor looks for before any block: its underline is never a
-    // fence.
-    if (sectionsAllowed && !stack.canShift(continuationLineToken)) {
+    // fence. A title with its own marker comes first (`== Hi` over `----`).
+    if (sectionsAllowed && !startsSectionTitle(input) && markdownTitleMarkerLength(input) === 0 &&
+        !stack.canShift(continuationLineToken)) {
       const level = setextTitleLevel(input);
       if (level !== null && acceptBlockToken(input, stack, setextTitleTokens[level])) return true;
     }
@@ -727,7 +750,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     }
     const style = pendingStyle(stack.context) ?? '';
     if (!PARAGRAPH_STYLES.has(style) || startsOpenListItem(input, stack, 0)) return false;
-    if (style === 'verse' && startsList(input)) return true;
+    if (style === 'verse') return startsStyledBody(input, true, titleMayStand(stack)) && !isOpenFenceLine(input, 0);
     return ADMONITION_LABELS.some((label) => peekString(input, label));
   }
 
@@ -760,7 +783,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     }
     // A Markdown `#` title, which Asciidoctor reads as the `=` title of the same level.
     const hashes = markdownTitleMarkerLength(input);
-    if (hashes > 0 && openFences(stack.context).length === 0) {
+    if (hashes > 0 && titleMayStand(stack)) {
       let count = 0;
       while (input.peek(count) === HASH) count++;
       if (stack.canShift(titleTokens[count - 1])) {
@@ -794,7 +817,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       const afterEquals = input.peek(count);
 
       // Asciidoctor allows no section inside a delimited block: `== Inside` there is a paragraph.
-      if ((afterEquals === SPACE || afterEquals === TAB) && openFences(stack.context).length === 0) {
+      if ((afterEquals === SPACE || afterEquals === TAB) && titleMayStand(stack)) {
         const afterSpace = input.peek(count + 1);
         // The marker is separated from the title by a space OR a tab (Asciidoctor `[ \t]+`). A section
         // title must have actual title text: skip the run of spaces/tabs after the marker and require a
@@ -1251,8 +1274,15 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       }
     }
 
-    // An inline macro, `name:target[text]`, whose text may close on a later line of the paragraph.
+    // An inline macro, `name:target[text]`, whose text may close on a later line of the paragraph; first
+    // the word it may be glued to, so the macro starts a token of its own.
     if (!startsOwnLineAt(input, stack)) {
+      const word = stack.canShift(wordBeforeMacroToken) ? wordBeforeMacro(input, cellStops, scanMemo(input)) : null;
+      if (word !== null) {
+        input.advance(word);
+        input.acceptToken(wordBeforeMacroToken);
+        return;
+      }
       const macro = inlineMacroAt(input, cellStops, scanMemo(input));
       const token = macro === null ? undefined : macroTokens[macro.kind];
       if (macro !== null && token !== undefined && stack.canShift(token)) {
@@ -1473,8 +1503,9 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       }
       // Text a `+` attached runs on over the marker of a list that is not open.
       const marker = listState(stack.context) === LIST_ATTACHED ? listMarkerKey(input, 0) : null;
+      const isWrapped = listState(stack.context) === LIST_WRAPPED || listState(stack.context) === LIST_ATTACHED;
       const runsOnOverMarker = marker !== null && !markerEndsParagraph(stack.context, marker);
-      if (runsOnOverMarker || (!endsItemText(input) && !(looksForBlock && endsTermLineText(input, 0)))) {
+      if (runsOnOverMarker || (!endsItemText(input, isWrapped) && !(looksForBlock && endsTermLineText(input, 0)))) {
         input.acceptToken(continuationLineToken);
         return;
       }

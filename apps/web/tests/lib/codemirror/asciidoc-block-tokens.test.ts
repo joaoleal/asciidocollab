@@ -65,7 +65,7 @@ const TOKEN_NAMES = [
   'stemAttrToken', 'admonAttrToken',
   'conditionalToken', 'blockAttrToken', 'blockAnchorToken',
   'checkDoneMarker', 'checkTodoMarker', 'unorderedMarker', 'orderedMarker',
-  'inlineMacroToken', 'footnoteToken', 'inlineStemToken',
+  'inlineMacroToken', 'footnoteToken', 'inlineStemToken', 'wordBeforeMacroToken',
   'blockTitleToken',
   'thematicBreakToken', 'pageBreakToken', 'hardBreakToken',
   'continuationLineToken', 'paragraphLineToken',
