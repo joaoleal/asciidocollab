@@ -10,6 +10,24 @@ import { setextTitleLevel } from './headings';
 /** A Markdown code fence line: three backticks and an optional language. */
 const FENCED_CODE_RE = /^```[^`]*$/;
 
+/** The fence of a block that holds other blocks, or of a table. */
+const COMPOUND_FENCE_RE = /^(={4,}|\*{4,}|_{4,}|--|[|,:!]===)[ \t]*$/;
+
+/** A section title written with its own marker, which no underline turns into another. */
+const MARKED_TITLE_RE = /^(?:={1,6}|#{1,6})[ \t]+\S/;
+
+// A bulleted, numbered, lettered or callout item: its text is a block of its own when it opens a block or
+// continues a list.
+const LIST_MARKER_RE = /^[ \t]*(?:[*-]+|\.+|\d+\.|[A-Za-z]\.|[ivxIVX]+\)|<(?:\d+|\.)>)[ \t]+\S/;
+
+/** The separator after a description-list term. */
+const TERM_SEPARATOR_RE = /[^:\s]:{2,4}(?:[ \t]|$)|[^;\s];;(?:[ \t]|$)/;
+
+/** Whether a line starts a list item of any kind, a description-list entry included. */
+function isListItemLine(line: string): boolean {
+  return LIST_MARKER_RE.test(line) || (!line.startsWith('//') && TERM_SEPARATOR_RE.test(line));
+}
+
 /** A half-open character span `[from, to)` within a document. */
 export interface TextSpan {
   /** Start offset, inclusive. */
@@ -43,13 +61,19 @@ export function verbatimRanges(content: string): TextSpan[] {
   // The line before, when it stood where a block may start (so it may be a two-line title's text).
   let blockStartLine: string | null = null;
   let atBlockStart = true;
+  // The fences of the open compound blocks and tables. No section stands in one, so no two-line title.
+  const enclosing: string[] = [];
+  let inList = false; // a list goes on past blank lines, so its next item is no title either
   for (const line of content.split('\n')) {
     const start = cursor;
     const lineEnd = cursor + line.length;
     cursor += line.length + 1; // account for the consumed newline
     const titleLine = blockStartLine;
     const blank = line.trim() === '';
-    blockStartLine = open === null && atBlockStart && !blank ? line : null;
+    const isItem = isListItemLine(line);
+    const mayBeTitle = enclosing.length === 0 && !(inList && isItem) && !MARKED_TITLE_RE.test(line);
+    blockStartLine = open === null && atBlockStart && !blank && mayBeTitle ? line : null;
+    if (open === null && !blank && (isItem || atBlockStart)) inList = isItem;
     atBlockStart = blank || (open === null && atBlockStart && BOUNDARY_CONSTRUCT_RE.test(line.trim()));
     // Match the RAW line (not trimmed): fences and `//` comments are only recognized at column 0.
     // The underline of a two-line section title is no fence.
@@ -75,6 +99,14 @@ export function verbatimRanges(content: string): TextSpan[] {
       atBlockStart = false;
       continue;
     }
+    const compound = COMPOUND_FENCE_RE.exec(line)?.[1];
+    if (compound !== undefined) {
+      const opened = enclosing.lastIndexOf(compound);
+      if (opened === -1) enclosing.push(compound);
+      else enclosing.length = opened;
+      atBlockStart = true;
+      continue;
+    }
     // `//` line comment at column 0 (a 4+ `////` fence was already handled as a block delimiter).
     if (line.startsWith('//')) ranges.push({ from: start, to: lineEnd });
   }
@@ -94,8 +126,6 @@ const ATTRIBUTE_SUBS = new Set(['a', 'attributes', 'n', 'normal']);
 /** The first letters of the macro names, so the pattern runs only where a macro can start. */
 const MACRO_INITIALS = new Set(['s', 'l', 'a', 'p']);
 
-// A list item line: its text is a block of its own when it opens a block or continues a list.
-const LIST_ITEM_LINE_RE = /^[ \t]*(?:[*-]+|\.+|\d+\.)[ \t]+\S/;
 
 // A heading, block title or block attribute line: a block of its own, but only where a block may start
 // (inside a paragraph, Asciidoctor reads such a line as paragraph text).
@@ -192,7 +222,7 @@ function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSp
       around();
       blockStart = true;
       inList = false;
-    } else if (LIST_ITEM_LINE_RE.test(line) && (blockStart || inList)) {
+    } else if (isListItemLine(line) && (blockStart || inList)) {
       boundaries.push({ from: lineStart, to: lineStart });
       blockStart = false;
       inList = true;

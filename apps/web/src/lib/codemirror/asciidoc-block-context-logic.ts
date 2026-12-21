@@ -403,7 +403,7 @@ export function placeNextCell(table: TableFrame): TableFrame {
 /** The table after a cell with `spec` has been placed at its next position. */
 function placeCell(table: TableFrame, spec: CellSpec): TableFrame {
   let next = table;
-  for (let copy = 0; copy < spec.factor; copy++) {
+  for (let copy = 0; copy < Math.min(MAX_COPIES, spec.factor); copy++) {
     next = placeNextCell(next);
     const end = Math.min(next.styles.length, next.column + spec.colspan);
     const below = next.below.map((rows, column) =>
@@ -429,10 +429,16 @@ export function cellStyle(table: TableFrame, spec: CellSpec): string {
 
 const STYLE_LETTERS = new Set(['a', 'd', 'e', 'h', 'l', 'm', 's', 'v']);
 
+/** More columns than any table has; a number an author mistypes must not size the parser's work. */
+const MAX_COLUMNS = 200;
+
+/** The most copies of a cell (`3*|`) that are placed one by one. */
+const MAX_COPIES = 500;
+
 /** The column styles a `cols` value declares (`1,l`, `3*`, `2*>m,1`, `3`). */
 function columnStyles(cols: string): string[] {
   const trimmed = cols.trim();
-  if (/^\d+$/.test(trimmed)) return Array.from({ length: Number.parseInt(trimmed, 10) }, () => 'd');
+  if (/^\d+$/.test(trimmed)) return Array.from({ length: Math.min(MAX_COLUMNS, Number.parseInt(trimmed, 10)) }, () => 'd');
   const styles: string[] = [];
   for (const entry of trimmed.split(/[,;]/)) {
     const spec = entry.trim();
@@ -441,7 +447,7 @@ function columnStyles(cols: string): string[] {
     const copies = multiplier === null ? 1 : Number.parseInt(multiplier[1], 10);
     const last = spec.at(-1) ?? '';
     const style = STYLE_LETTERS.has(last) ? last : 'd';
-    for (let copy = 0; copy < copies; copy++) styles.push(style);
+    for (let copy = 0; copy < copies && styles.length < MAX_COLUMNS; copy++) styles.push(style);
   }
   return styles;
 }
@@ -537,7 +543,7 @@ function openTableFrame(input: InputStream, fence: string, attributes: PendingAt
   }
   const cols = attributes?.cols ?? null;
   const declared = cols === null ? [] : columnStyles(cols);
-  const columns = declared.length > 0 ? declared.length : Math.max(1, first === null ? 1 : countCells(first, separator));
+  const columns = declared.length > 0 ? declared.length : Math.min(MAX_COLUMNS, Math.max(1, first === null ? 1 : countCells(first, separator)));
   const styles = declared.length > 0 ? declared : Array.from({ length: columns }, () => 'd');
   const implicit = first !== null && blankAfterFirst && afterFirst !== null && startsCell(afterFirst, separator) &&
     afterFirst.trim() !== fence;

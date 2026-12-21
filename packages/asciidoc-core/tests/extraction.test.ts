@@ -23,7 +23,29 @@ const read = (files: Record<string, string>) => (id: string) => files[id] ?? nul
 /** Resolves every include target to its own id (content availability is decided separately by the reader). */
 const resolveToSelfId = (_from: string, target: string): string | null => target;
 
+/** The targets of every reference in `content`, in order. */
+const targets = (content: string): string[] => extractReferences('f1', content).map((reference) => reference.target);
+
 describe('extractReferences', () => {
+  test.each([
+    ['an example block', '====\nIntro.\n\nRun:\n----\n{x} <<foo>>\n----\n====\n'],
+    ['a sidebar', '****\nRun:\n----\n{x} <<foo>>\n----\n****\n'],
+    ['a table cell', '|===\na|\n\nRun:\n----\n{x} <<foo>>\n----\n|===\n'],
+    ['a list', '* one\n\n* two\n-----\n{x} <<foo>>\n-----\n'],
+    ['a marked title', '== Hi\n----\n{x} <<foo>>\n----\n'],
+  ])('a listing under a line of its length in %s hides its own references alone', (_where, block) => {
+    expect(targets(`${block}\nSee <<real>> and {name}.\n`).toSorted()).toEqual(['name', 'real']);
+  });
+
+  test('a two-line title after a closed block still is one', () => {
+    expect(targets('====\nIn.\n====\n\nTitle\n-----\n\nSee <<real>>.\n')).toEqual(['real']);
+  });
+
+  test.each(['speed:: +5 {unit}\nrange:: 3+\n', '<1> +5 {unit}\n<2> 3+\n', 'a. +5 {unit}\nb. 3+\n', 'i) +5 {unit}\nii) 3+\n'])(
+    'a plus in one item of %j pairs with none in the next', (content) => {
+      expect(targets(content)).toEqual(['unit']);
+    });
+
   test('extracts xref, include, image, and attributeRef', () => {
     const content = 'See <<intro>> and xref:other[].\ninclude::part.adoc[]\nimage::pic.png[]\nVersion {ver}.\n';
     const kinds = extractReferences('f1', content).map((r) => `${r.kind}:${r.target}`);

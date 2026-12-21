@@ -1,4 +1,5 @@
 import type { SyntaxNode, SyntaxNodeRef, Tree } from '@lezer/common';
+import { labelRange } from './asciidoc-inline-nesting';
 import { attributeEntryLineRanges, builtInCharacterAttribute, verbatimRanges } from '@asciidocollab/asciidoc-core';
 import { isRevisionLineText } from './asciidoc-block-token-helpers';
 
@@ -134,9 +135,6 @@ const PLACEHOLDER_NODES = new Set([
   'Callout',
   'UiMacro',
 ]);
-
-/** An inline macro whose bracketed text is the words the reader sees: a link, an email link, an xref. */
-const LABELLED_MACRO_RE = /^(?:link:|mailto:|xref:|(?:https?|ftp|irc):\/\/)/;
 
 /** A display formula block (`[stem]` / `[latexmath]` / `[asciimath]` over a `++++` fence). */
 const DISPLAY_FORMULA_NODE = 'StemBlock';
@@ -283,10 +281,13 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       return false;
     }
     if (PLACEHOLDER_NODES.has(node.name)) {
-      const label = visibleLabel(node.node, text);
-      if (label !== null) {
+      const labelled = node.name === 'CrossReference' ? node.node.getChild('XrefLabel') : node.node;
+      const range = labelled === null ? null : labelRange(labelled.name, text.slice(labelled.from, labelled.to));
+      if (labelled !== null && range !== null) {
+        const label = { from: labelled.from + range.from, to: labelled.from + range.to };
         for (let index = node.from; index < label.from; index++) cls[index] = DROP;
         for (let index = label.to; index < node.to; index++) cls[index] = DROP;
+        visitNested(labelled, label.from);
         return false;
       }
       const macroName = /^([A-Za-z][\w-]*):/.exec(text.slice(node.from, node.to))?.[1];
@@ -563,46 +564,6 @@ function documentHeaderEnd(text: string, entryRanges: ReadonlyArray<{ from: numb
     position = skipEntriesAndComments(nextLineAt(position));
   }
   return position;
-}
-
-/**
- * The label a link or cross-reference shows in place of its target (`<<id,the guide>>`,
- * `link:url[the guide^]`, `https://url[the guide,window=_blank]`), or `null` when it shows none.
- *
- * @param node - A placeholder construct.
- * @param text - The full document text.
- * @returns The label's document range, without quotes, the `^` new-window mark or trailing attributes.
- */
-function visibleLabel(node: SyntaxNode, text: string): { from: number; to: number } | null {
-  if (node.name === 'CrossReference') {
-    const label = node.getChild('XrefLabel');
-    return label === null ? null : trimmedRange(text, label.from, label.to);
-  }
-  if (node.name !== 'InlineMacro') return null;
-  const source = text.slice(node.from, node.to);
-  if (!LABELLED_MACRO_RE.test(source) || !source.endsWith(']')) return null;
-  const open = source.indexOf('[');
-  const from = node.from + open + 1;
-  let to = node.to - 1;
-  if (text[from] === '"') {
-    const close = text.indexOf('"', from + 1);
-    if (close === -1 || close >= to) return null;
-    return trimmedRange(text, from + 1, close);
-  }
-  const content = text.slice(from, to);
-  const comma = content.indexOf(',');
-  if (comma !== -1 && content.includes('=')) to = from + comma;
-  if (text[to - 1] === '^') to--;
-  return trimmedRange(text, from, to);
-}
-
-/** `[from, to)` without surrounding whitespace, or `null` when nothing else is left. */
-function trimmedRange(text: string, from: number, to: number): { from: number; to: number } | null {
-  let start = from;
-  let end = to;
-  while (start < end && isSpace(text[start])) start++;
-  while (end > start && isSpace(text[end - 1])) end--;
-  return start === end ? null : { from: start, to: end };
 }
 
 /** True for a letter or digit, which glues onto an adjacent placeholder as part of one word. */

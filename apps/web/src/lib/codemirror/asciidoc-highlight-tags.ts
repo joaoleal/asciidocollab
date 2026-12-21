@@ -21,7 +21,7 @@ export const ad = {
   diagramDecl:   Tag.define(),
 } as const;
 
-/** The tag of each inline formatting span, by its node name. */
+/** The tag of each inline node whose text is parsed for nested markup, by its name: spans and link labels. */
 export const SPAN_TAGS: Readonly<Record<string, Tag>> = {
   Bold:        t.strong,
   Italic:      t.emphasis,
@@ -30,6 +30,8 @@ export const SPAN_TAGS: Readonly<Record<string, Tag>> = {
   RoleSpan:    t.special(t.string),
   Subscript:   t.number,
   Superscript: t.special(t.number),
+  InlineMacro: t.link,
+  XrefLabel:   ad.xrefLabel,
 };
 
 /**
@@ -155,10 +157,8 @@ export const asciidocHighlightTags = styleTags({
 
   // ── Inline references & special constructs ────────────────────────────────
   Link:               t.link,
-  InlineMacro:        t.link,
   CrossReference:     t.link,
   XrefTarget:         t.link,
-  XrefLabel:          ad.xrefLabel,
   AttributeReference: ad.attrRef,
   CounterReference:   ad.attrRef,
   AttributeEntry:     t.meta,

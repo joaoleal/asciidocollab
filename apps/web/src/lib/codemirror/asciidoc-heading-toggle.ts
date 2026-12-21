@@ -1,4 +1,4 @@
-import type { ChangeSpec, EditorState, TransactionSpec } from '@codemirror/state';
+import type { ChangeSpec, EditorState, Line, TransactionSpec } from '@codemirror/state';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { isVerbatimAt } from './asciidoc-verbatim';
 
@@ -32,6 +32,16 @@ function setextUnderlineOf(state: EditorState, lineFrom: number): { from: number
   return null;
 }
 
+/** The line the main cursor is on, or a two-line title's first line when that is its underline. */
+function titleLineAt(state: EditorState): Line {
+  const line = state.doc.lineAt(state.selection.main.head);
+  const tree = ensureSyntaxTree(state, line.to) ?? syntaxTree(state);
+  for (let node = tree.resolveInner(line.from, 1); node.parent !== null; node = node.parent) {
+    if (node.name === 'SetextUnderline') return state.doc.lineAt(node.parent.from);
+  }
+  return line;
+}
+
 /**
  * The number of `=` markers of the heading on the main cursor's line (for a two-line title, the count its
  * underline stands for), or 0 when that line is not a heading.
@@ -43,7 +53,7 @@ function setextUnderlineOf(state: EditorState, lineFrom: number): { from: number
  * @returns 1 for a document title, 2–6 for section headings, 0 otherwise.
  */
 export function headingLevelAt(state: EditorState): number {
-  const line = state.doc.lineAt(state.selection.main.head);
+  const line = titleLineAt(state);
   const tree = ensureSyntaxTree(state, line.to) ?? syntaxTree(state);
   for (let node = tree.resolveInner(line.from, 1); node.parent !== null; node = node.parent) {
     const count = MARKER_COUNT[node.name];
@@ -62,7 +72,7 @@ export function headingLevelAt(state: EditorState): number {
  * @returns The transaction to dispatch.
  */
 export function setHeadingLevel(state: EditorState, level: number): TransactionSpec {
-  const line = state.doc.lineAt(state.selection.main.head);
+  const line = titleLineAt(state);
   const marker = '='.repeat(level);
   const underline = setextUnderlineOf(state, line.from);
   if (underline !== null) {

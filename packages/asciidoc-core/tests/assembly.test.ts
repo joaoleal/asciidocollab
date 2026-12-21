@@ -747,6 +747,14 @@ describe('assembleIncludes hide mode without a provenance map', () => {
     expect(result.unresolved[0].reason).toBe('remote');
   });
 
+  it('shows no placeholder for an include commented out above the title', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '////\ninclude::old.adoc[]\n////\n\nBody text.',
+      'old.adoc': 'Old.',
+    }), hide);
+    expect(result.content).toBe('////\n////\n\nBody text.');
+  });
+
   it('emits a placeholder for a not-found target', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::gone.adoc[]',

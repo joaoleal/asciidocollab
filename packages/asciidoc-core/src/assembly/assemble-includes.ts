@@ -273,6 +273,15 @@ class HeaderWalk {
   }
 
   /**
+   * Whether the walk is inside a comment block, where an include shows nothing.
+   *
+   * @returns `true` between the fences of a comment block in or above the header.
+   */
+  isInComment(): boolean {
+    return this.commentFence !== null;
+  }
+
+  /**
    * Whether the walk is inside the document header: under the title, or in the run of entries an
    * untitled document opens with.
    *
@@ -496,9 +505,9 @@ export function assembleIncludes(
     };
 
     // The hide-mode placeholder for one include, attributed to its directive line; nothing where it
-    // would break the document header, and held back above the title.
+    // would break the document header or stand in a comment block, and held back above the title.
     const placeholder = (target: string, directiveLine: number): string[] => {
-      if (header?.isInHeader()) return [];
+      if (header?.isInHeader() || header?.isInComment()) return [];
       const block = buildPlaceholder(target);
       if (header?.isAboveTitle()) {
         pending.push({ block, directiveLine, at: out.length });

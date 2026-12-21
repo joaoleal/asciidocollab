@@ -82,6 +82,12 @@ describe('setHeadingLevel on a two-line title', () => {
     expect(choose('Intro.\n\nTi‸tle\n-----\n\nText.', 3)).toBe('Intro.\n\n=== Title\n\nText.');
   });
 
+  test('works from the underline as from the title', () => {
+    expect(headingLevelAt(asciidocState('Intro.\n\nTitle\n--‸---\n\nText.'))).toBe(2);
+    expect(choose('Intro.\n\nTitle\n--‸---\n\nText.', 3)).toBe('Intro.\n\n=== Title\n\nText.');
+    expect(choose('Intro.\n\nTitle\n--‸---\n\nText.', 2)).toBe('Intro.\n\nTitle\n\nText.');
+  });
+
   test('the same level drops the underline, leaving the text', () => {
     expect(choose('Intro.\n\nTi‸tle\n-----\n\nText.', 2)).toBe('Intro.\n\nTitle\n\nText.');
   });

@@ -1297,6 +1297,16 @@ describe('AsciiDoc Lezer Grammar', () => {
       expect(hasNode(tree, 'Heading1')).toBe(false);
     });
 
+  test.each(['99999999*|a |b\n', '|a |b\n999999*|c\n', '999999*|a\n'])('the cell count in %j costs no more than a table does', (rows) => {
+    const started = performance.now();
+    parseDocument(`|===\n${rows}|===\n`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  test.each(['9999999999', '99999999*', '9999999*a,1'])('a table of `cols="%s"` parses', (cols) => {
+    expect(hasNode(parseDocument(`[cols="${cols}"]\n|===\n|a\n|===\n`), 'TableBlock')).toBe(true);
+  });
+
   test('a two-line title after a list still is one', () => {
     expect(hasNode(parseDocument('* a\n\nbcd\n----\n\nText\n'), 'Heading1')).toBe(true);
   });

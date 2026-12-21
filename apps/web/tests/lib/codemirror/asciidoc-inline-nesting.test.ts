@@ -89,6 +89,9 @@ describe('markup nested in a formatting span', () => {
     ['A #marked `code` text# here.\n', 'A marked Code text here.'],
     ['A [.big]#large *bold* text# here.\n', 'A large bold text here.'],
     ['A **see _this_ and *that***.\n', 'A see this and that.'],
+    ['See link:u[`daemon` docs] and <<a,the `foo` *bar*>>.\n', 'See Code docs and the Code bar.'],
+    ['See https://x.y[the {product} guide].\n', 'See the Code guide.'],
+    ['Ask mailto:a@b.c[the team,Subj hre,Body hre].\n', 'Ask the team.'],
     ['A *plain* word.\n', 'A plain word.'],
   ])('reaches the checkers as %j reads', (source, text) => {
     expect(prose(source)).toEqual([text]);
