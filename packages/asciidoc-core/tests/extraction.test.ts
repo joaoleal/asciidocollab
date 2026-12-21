@@ -1551,6 +1551,10 @@ test.each([
   ['x:: y\n[source,cpp]\nusing std::\n\n== Three\n', ['_three']],
   ['x:: y\n[.r]\nusing std::\n\n== Text\n', []],
   ['[verse]\n== Title\n\nterm::\n\n== Text\n', ['_title']],
+  ['x:: y\n[source]\n* item\n\n[.lead]\nterm::\n\n== Text\n', []],
+  ['[source]\n[quote]\nusing std::\n\n== Text\n', []],
+  ['[source]\n[.lead]\nusing std::\n\n== Three\n', ['_three']],
+  ['foo::x[a:: b]\n== Text\n', []],
 ])('a line that only looks like a list term opens no list, in %j', (content, expected) => {
   expect(sections(content)).toEqual(expected);
 });

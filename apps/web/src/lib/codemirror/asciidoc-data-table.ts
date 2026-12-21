@@ -107,7 +107,7 @@ export function isCommentLine(input: LookAhead, offset: number): boolean {
 }
 
 /** A preprocessor directive alone on its line; the text of an `ifdef::x[text]` stands in the table when the condition holds. */
-const DIRECTIVE_RE = /^(ifn?def(?=::[^[]*\[\])|ifeval|endif|include)::.*\][ \t]*$/;
+const DIRECTIVE_RE = /^(?:(ifn?def)::[^\s[]+\[\]|(ifeval)::\[.+\]|(endif)::[^\s[]*\[.*\]|(include)::(?!\s)[^[]+(?<!\s)\[.*\])$/;
 
 /**
  * The preprocessor directive the line at `offset` holds, which Asciidoctor resolves before it reads any table.
@@ -121,7 +121,7 @@ export function directiveAt(input: LookAhead, offset: number): string | null {
   if (first !== 105 && first !== 101) return null;
   let line = '';
   for (let at = offset; input.peek(at) !== NEWLINE && input.peek(at) !== -1; at++) line += String.fromCodePoint(input.peek(at));
-  return DIRECTIVE_RE.exec(line)?.[1] ?? null;
+  return DIRECTIVE_RE.exec(line.trimEnd())?.slice(1).find((name) => name !== undefined) ?? null;
 }
 
 /** Whether nothing but whitespace follows an offset on its line, which Asciidoctor strips: a tab there separates nothing. */

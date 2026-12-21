@@ -34,10 +34,13 @@ export function keepsBlockAttributes(line: string): boolean {
 }
 
 /** A block macro alone on its line, which Asciidoctor looks for before a list. */
-const BLOCK_MACRO_RE = /^[\p{L}\p{N}_-]+::[^\s[]*\[.*\][ \t]*$/u;
+const BLOCK_MACRO_RE = /^(?:(?:image|video|audio)::[^\s[][^[]*|toc::|include::[^\s[][^[]*)\[.*\][ \t]*$/;
 
-/** An attribute line whose style makes the paragraph below it one block, whatever its lines look like. */
-const PARAGRAPH_STYLE_RE = /^\[(?:source|listing|literal|verse)(?=[\],.#%])[^\]]*\][ \t]*$/;
+/** The style an attribute line names; a later line's replaces it. */
+const STYLE_RE = /^\[([A-Za-z][\w-]*)(?=[\],.#%])/;
+
+/** The styles that make the paragraph below one block, whatever its lines look like. */
+const PARAGRAPH_STYLES = new Set(['source', 'listing', 'literal', 'verse']);
 
 /** Follows a document line by line and tells the lines a list item holds from those after every list. */
 export class ListScope {
@@ -55,7 +58,12 @@ export class ListScope {
    */
   read(line: string): boolean {
     if (this.place !== 'outside') this.place = this.placeAfter(line);
-    if ((this.place === 'outside' || this.place === 'attributes') && PARAGRAPH_STYLE_RE.test(line)) this.isParagraphNext = true;
+    if (this.place === 'outside' || this.place === 'attributes') {
+      const style = BLOCK_ATTRIBUTES_RE.test(line) ? STYLE_RE.exec(line)?.[1] : undefined;
+      if (style !== undefined) this.isParagraphNext = PARAGRAPH_STYLES.has(style);
+    } else {
+      this.isParagraphNext = false;
+    }
     return this.place !== 'outside';
   }
 

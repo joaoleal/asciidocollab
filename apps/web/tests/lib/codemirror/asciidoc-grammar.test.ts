@@ -3111,3 +3111,10 @@ test('a block macro in a cell that holds no blocks is its text', () => {
   expect(hasNode(parseDocument('|===\n|a\nimage::a.png[]\n|===\n'), 'BlockMacro')).toBe(false);
   expect(hasNode(parseDocument('|===\na|\nimage::a.png[]\n|===\n'), 'BlockMacro')).toBe(true);
 });
+
+test.each(['include::[]', 'include:: x[]', 'ifdef::x y[]'])('%s is no directive but the text of its cell', (line) => {
+  const tree = parseDocument(`|===\n|a\n${line}\n|b\n|===\n`);
+  expect(hasNode(tree, 'BlockMacro')).toBe(false);
+  expect(hasNode(tree, 'Conditional')).toBe(false);
+  expect(collectNodes(parseDocument(`,===\na\n${line}\n,===\n`), 'DataCell')).toHaveLength(2);
+});
