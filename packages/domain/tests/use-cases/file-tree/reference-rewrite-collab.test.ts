@@ -583,6 +583,17 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     expect(await read(chapterPath)).toBe('== Chapter\n\nimage::photo.png[]\n');
   });
 
+  it.each([true, false])('rewrites an image against the imagesdir a file included above it sets (main file set: %s)', async (hasMainFile) => {
+    if (hasMainFile) await useMainFile();
+    await write(mainPath, '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::pic.png[]\n');
+    await write(chapterPath, ':imagesdir: images\n');
+
+    const result = await rewrite([['images/pic.png', 'images/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe('= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::photo.png[]\n');
+  });
+
   it('leaves an image alone when the renamed file only sits beside the referencing file', async () => {
     await useMainFile();
     await write(mainPath, '= Main\n:imagesdir: images\n\ninclude::docs/parts/chapter.adoc[]\n');

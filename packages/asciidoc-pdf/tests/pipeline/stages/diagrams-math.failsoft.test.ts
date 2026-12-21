@@ -186,7 +186,7 @@ describe('createDiagramsMathStage fail-soft across mixed block failures', () => 
     const diags = ctx.diagnostics.all();
 
     // The valid block became an image:: reference and its source is gone.
-    expect(rewritten).toContain('image::.gen/');
+    expect(rewritten).toContain('image::/project/.gen/');
     expect(rewritten).not.toContain(VALID_SOURCE);
 
     // The three failing blocks are left in place untouched (fail-soft).

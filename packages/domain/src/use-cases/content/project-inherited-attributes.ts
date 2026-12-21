@@ -1,4 +1,4 @@
-import { buildIncludeGraphWithInheritance, readsAsUri } from '@asciidocollab/asciidoc-core';
+import { buildIncludeGraphWithInheritance, readsAsUri, type IncludedFileReader } from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
 
 /** A project AsciiDoc document paired with the content the scan parses. */
@@ -47,6 +47,12 @@ export interface InheritedScopes {
   readonly attributes: Map<string, ReadonlyMap<string, string>>;
   /** File id → the names its includers unset above its include point, which also unset a render option. */
   readonly unsets: Map<string, ReadonlySet<string>>;
+  /**
+   * Reads the files a document includes, whether or not a main file is set.
+   *
+   * @param fileId - The document whose includes to follow.
+   */
+  readonly includesOf: (fileId: string) => IncludedFileReader;
 }
 
 /**
@@ -55,13 +61,11 @@ export interface InheritedScopes {
  *
  * @param documents - Every AsciiDoc document in the project, with its resolved content.
  * @param mainFileId - The configured main file id, or null when none is set.
- * @returns Both maps; empty when there is no main file or it is not among `documents`.
+ * @returns Both maps, empty when there is no main file or it is not among `documents`, and the reader
+ *   of included files.
  */
 export function projectInheritedScopes(documents: readonly ScannedDocument[], mainFileId: string | null): InheritedScopes {
-  const none: InheritedScopes = { attributes: new Map(), unsets: new Map() };
-  if (mainFileId === null) return none;
   const byId = new Map(documents.map((document) => [document.fileId, document]));
-  if (!byId.has(mainFileId)) return none;
   const byPath = new Map(documents.map((document) => [document.path, document.fileId]));
 
   const readContent = (fileId: string): string | null => byId.get(fileId)?.content ?? null;
@@ -74,6 +78,9 @@ export function projectInheritedScopes(documents: readonly ScannedDocument[], ma
     return sandboxed.ok ? (byPath.get(sandboxed.path) ?? null) : null;
   };
 
+  const includesOf = (fileId: string): IncludedFileReader => ({ fileId, readContent, resolveInclude });
+  if (mainFileId === null || !byId.has(mainFileId)) return { attributes: new Map(), unsets: new Map(), includesOf };
+
   const { inheritedAttributes, inheritedUnsets } = buildIncludeGraphWithInheritance(mainFileId, readContent, resolveInclude);
-  return { attributes: inheritedAttributes, unsets: inheritedUnsets };
+  return { attributes: inheritedAttributes, unsets: inheritedUnsets, includesOf };
 }

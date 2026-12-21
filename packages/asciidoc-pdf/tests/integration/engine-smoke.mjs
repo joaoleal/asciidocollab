@@ -141,6 +141,8 @@ const ALIGN_INCLUDED_PATH = 'chapter/one.adoc';
 
 const ALIGN_DOC_SOURCE = [
   '= Coordinate Alignment Fixture',
+  // The generated diagram and formula images must embed whatever folder the author's own images are in.
+  ':imagesdir: images',
   '',
   'Opening paragraph, before anything the pipeline rewrites.',
   '',
@@ -600,6 +602,10 @@ async function main() {
       `Alignment convert failed: ${alignResult.error.phase}/${alignResult.error.code}: ${alignResult.error.message}`,
     );
   }
+  const generatedImagesEmbedded =
+    stage.generated.length > 0 &&
+    !alignResult.diagnostics.some((diagnostic) => JSON.stringify(diagnostic).includes('.gen/'));
+  log(`Alignment generated images: embedded=${generatedImagesEmbedded}`);
   const alignMap = Array.isArray(alignResult.sourceMap) ? alignResult.sourceMap : [];
 
   // The document's real page count, published by the hook's convert_document wrapper. Read through the
@@ -723,6 +729,7 @@ async function main() {
       scratchCapturesExcluded,
       pagesWithinDocument,
       paddingInert,
+      generatedImagesEmbedded,
       pageCount: alignPageCount,
       maxMappedPage,
       entryCount: alignMap.length,

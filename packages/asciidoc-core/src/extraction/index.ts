@@ -42,6 +42,7 @@ export {
   resolveAttributeScopesAt,
   resolveRenderedAttributeScopesAt,
   type DocumentStartAttributes,
+  type IncludedFileReader,
   type ResolvedAttributeReference,
 } from './attribute-scope';
 export {

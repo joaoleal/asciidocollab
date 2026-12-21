@@ -230,7 +230,7 @@ describe('pipeline malformed/exotic-input resilience', () => {
 
     // The malformed block is left verbatim (never rewritten to a `.gen` image), and none was written.
     expect(run.rootInVfs).toContain('!!!not a graph!!!');
-    expect(run.rootInVfs).not.toContain('image::.gen/');
+    expect(run.rootInVfs).not.toContain('image::/project/.gen/');
     expect(run.genAssets).toHaveLength(0);
   });
 
@@ -362,7 +362,7 @@ describe('pipeline malformed/exotic-input resilience', () => {
     expect(run.rootInVfs).toContain('!!!not a graph!!!');
     expect(run.rootInVfs).toContain(String.raw`\frac{1}{`);
     expect(run.rootInVfs).toContain('@startuml');
-    expect(run.rootInVfs).not.toContain('image::.gen/');
+    expect(run.rootInVfs).not.toContain('image::/project/.gen/');
     expect(run.genAssets).toHaveLength(0);
   });
 });

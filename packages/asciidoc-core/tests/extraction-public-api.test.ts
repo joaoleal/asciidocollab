@@ -273,6 +273,21 @@ describe('resolveAttributeScopesAt', () => {
   });
 });
 
+/** The `imagesdir` in effect at the image of `main.adoc`, following its includes through `files`. */
+function scopeAfter(files: Record<string, string>): string | undefined {
+  const main = files['main.adoc'];
+  const [scope] = resolveRenderedAttributeScopesAt(main, [main.indexOf('image::x.png')], {
+    projectDefaults: new Map([['imagesdir', 'proj']]),
+    includes: {
+      fileId: 'main.adoc',
+      readContent: (id) => files[id] ?? null,
+      resolveInclude: (_from, target) => (target in files ? target : null),
+      seedAttributes: new Map([['backend-html5', '']]),
+    },
+  });
+  return scope.get('imagesdir');
+}
+
 describe('resolveRenderedAttributeScopesAt', () => {
   // Asciidoctor.js 4.0.8, render option `imagesdir=proj@`, main.adoc `:imagesdir: a`, include of
   // ch.adoc, which holds `image::x.png[]`, `:imagesdir: c`, `image::y.png[]`: the sources are
@@ -310,6 +325,45 @@ describe('resolveRenderedAttributeScopesAt', () => {
       inheritedUnsets: graph.inheritedUnsets.get('ch.adoc'),
     });
     expect(scope.get('imagesdir')).toBe(expected);
+  });
+
+  describe('with the files the document includes', () => {
+    test('a value set by a file included above the position applies', () => {
+      expect(scopeAfter({
+        'main.adoc': '= T\ninclude::settings.adoc[]\n\nimage::x.png[]\n',
+        'settings.adoc': 'include::deeper.adoc[]\n',
+        'deeper.adoc': ':imagesdir: images\n',
+      })).toBe('images');
+    });
+
+    test('a file included below the position does not apply', () => {
+      expect(scopeAfter({
+        'main.adoc': 'image::x.png[]\n\ninclude::settings.adoc[]\n',
+        'settings.adoc': ':imagesdir: images\n',
+      })).toBe('proj');
+    });
+
+    test('the include target may use an attribute set above it', () => {
+      expect(scopeAfter({
+        'main.adoc': ':part: settings\ninclude::{part}.adoc[]\n\nimage::x.png[]\n',
+        'settings.adoc': ':imagesdir: images\n',
+      })).toBe('images');
+    });
+
+    test('an include in an inactive conditional region does not apply', () => {
+      expect(scopeAfter({
+        'main.adoc': 'ifdef::draft[]\ninclude::a.adoc[]\nendif::[]\nifdef::backend-html5[]\ninclude::b.adoc[]\nendif::[]\nimage::x.png[]\n',
+        'a.adoc': ':part: a\n:imagesdir: wrong\n',
+        'b.adoc': ':imagesdir: {part}images\n',
+      })).toBe('{part}images');
+    });
+
+    test('files that include each other, and an unknown file, end the walk', () => {
+      expect(scopeAfter({
+        'main.adoc': 'include::gone.adoc[]\ninclude::a.adoc[]\n\nimage::x.png[]\n',
+        'a.adoc': ':imagesdir: images\ninclude::main.adoc[]\ninclude::a.adoc[]\n',
+      })).toBe('images');
+    });
   });
 
   test('names are matched without regard to case', () => {

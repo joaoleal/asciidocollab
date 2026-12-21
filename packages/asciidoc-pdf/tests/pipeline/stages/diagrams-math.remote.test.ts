@@ -311,7 +311,7 @@ describe('createDiagramsMathStage remote-resource skipping', () => {
     expect(vega).not.toHaveBeenCalled();
 
     const rewritten = vfs.readText(ROOT_VFS_PATH) ?? '';
-    expect(rewritten).toContain('image::.gen/');
+    expect(rewritten).toContain('image::/project/.gen/');
     expect(rewritten).not.toContain('graph TD');
     // The remote block is left in place with a located warning.
     expect(rewritten).toContain('https://example.com/data.json');

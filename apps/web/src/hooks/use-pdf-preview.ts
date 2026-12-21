@@ -308,7 +308,7 @@ export function usePdfPreview({
 
     const delta = changedPathsReference.current;
     void prerendererReference.current!
-      .prerender(documentTextOf(pending), { signal: controller.signal })
+      .prerender(documentTextOf(pending).text, { signal: controller.signal })
       // The pre-pass is main-thread work that can fail on its own terms — the mermaid engine failing
       // to load, a block the detector chokes on. Its failure must not take the render with it: the
       // render is posted anyway, simply with nothing pre-seeded, and the worker's own mermaid handling

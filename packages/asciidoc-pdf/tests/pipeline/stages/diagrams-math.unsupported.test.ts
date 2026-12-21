@@ -176,7 +176,7 @@ describe('createDiagramsMathStage unsupported-offline diagnostics', () => {
     const gen = vfs.list(GEN_PREFIX);
     expect(gen).toHaveLength(1);
     const rewritten = vfs.readText(ROOT_VFS_PATH) ?? '';
-    expect(rewritten).toContain('image::.gen/');
+    expect(rewritten).toContain('image::/project/.gen/');
     expect(rewritten).not.toContain('graph TD');
     // The plantuml block is skipped, left in place, with a located warning naming mermaid.
     expect(rewritten).toContain('Alice -> Bob');

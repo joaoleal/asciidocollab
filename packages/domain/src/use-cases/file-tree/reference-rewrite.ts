@@ -201,6 +201,7 @@ export async function rewriteReferencesForPathChanges(
       projectDefaults: projectSeed,
       inherited: inherited.attributes.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES,
       inheritedUnsets: inherited.unsets.get(node.id.value),
+      includes: inherited.includesOf(node.id.value),
     });
 
     const edits: ReferenceEdit[] = [];

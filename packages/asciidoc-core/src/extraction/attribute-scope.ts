@@ -9,7 +9,9 @@
 import type { DocumentOrderEvent, ResolvedAttributeScope } from '../types';
 import { ATTR_REF_RE, ATTR_DEF_VALUE_RE } from './grammar';
 import { verbatimRanges, isInRanges } from './text-ranges';
-import { documentOrderEvents, applyAttributeEvent, applyOwnAttributes, attributeEntryValueRanges, stripReservedAttributes, RESERVED_LEVELOFFSET } from './document-order';
+import { documentOrderEvents, applyAttributeEvent, applyOwnAttributes, attributeEntryValueRanges, stripReservedAttributes, RESERVED_LEVELOFFSET, type WalkEvent } from './document-order';
+import { ConditionalRegionStack } from '../conditional-regions';
+import { substitutePathAttributes } from '../attribute-substitution';
 import { buildIncludeGraphWithInheritance } from './include-graph';
 
 /** Options shared by the project-aware resolvers that walk the include graph from a root file. */
@@ -184,6 +186,63 @@ export function resolveAttributeScope(arguments_: ProjectScopeArguments): Resolv
   return { fileId, values, origin };
 }
 
+/** How a scope reads the files a document includes, for {@link resolveRenderedAttributeScopesAt}. */
+export interface IncludedFileReader {
+  /** The file the positions belong to: include targets resolve from it, and it is never read again. */
+  readonly fileId: string;
+  /**
+   * Returns a file's content, or null if unavailable.
+   *
+   * @param fileId - The file to read.
+   */
+  readonly readContent: (fileId: string) => string | null;
+  /**
+   * Resolves an include target to a file id, or null; it must sandbox the target.
+   *
+   * @param fromFileId - The file that holds the include.
+   * @param target - The target, with its attributes replaced.
+   */
+  readonly resolveInclude: (fromFileId: string, target: string) => string | null;
+  /** Attributes the renderer sets outside the source, used only to decide conditional regions. */
+  readonly seedAttributes?: ReadonlyMap<string, string>;
+}
+
+/**
+ * A step that folds one document-order event into `attributes`. An include applies what the included
+ * file sets, once per file as in the include graph, unless a conditional region leaves it out.
+ */
+function attributeFolder(attributes: Map<string, string>, includes: IncludedFileReader | undefined): (event: WalkEvent) => void {
+  const visited = new Set(includes === undefined ? [] : [includes.fileId]);
+  const folderFor = (fileId: string | undefined): ((event: WalkEvent) => void) => {
+    const regions = new ConditionalRegionStack();
+    return (event) => {
+      if (event.kind === 'attribute' || event.kind === 'inline-set') {
+        applyAttributeEvent(event, attributes);
+        return;
+      }
+      if (includes === undefined || fileId === undefined) return;
+      if (event.kind === 'region-open') {
+        regions.open(event.line, new Map([...(includes.seedAttributes ?? []), ...attributes]));
+        return;
+      }
+      if (event.kind === 'region-close') {
+        regions.close();
+        return;
+      }
+      if (!regions.isActive()) return;
+      const target = substitutePathAttributes(event.match[1].trim(), attributes);
+      const includedId = includes.resolveInclude(fileId, target);
+      if (includedId === null || visited.has(includedId)) return;
+      visited.add(includedId);
+      const included = includes.readContent(includedId);
+      if (included === null) return;
+      const applyIncluded = folderFor(includedId);
+      for (const inner of documentOrderEvents(included)) applyIncluded(inner);
+    };
+  };
+  return folderFor(includes?.fileId);
+}
+
 /**
  * The attribute scope in effect at each of several positions in one file, in a single document-order
  * pass. A position sees the `seed` (what the file inherits) plus every definition that starts before
@@ -193,25 +252,26 @@ export function resolveAttributeScope(arguments_: ProjectScopeArguments): Resolv
  * @param content - The file's full text.
  * @param positions - Character offsets into `content`, in any order.
  * @param seed - Attributes in effect before the file's first line (lowercase name → value).
+ * @param includes - Reads the files this one includes, so a value an included file sets applies below
+ *   its include; without it only the file's own lines count.
  * @returns One attribute map per position, in the order of `positions`.
  */
 export function resolveAttributeScopesAt(
   content: string,
   positions: readonly number[],
   seed: ReadonlyMap<string, string> = new Map(),
+  includes?: IncludedFileReader,
 ): Array<ReadonlyMap<string, string>> {
   const attributes = new Map<string, string>();
   for (const [name, value] of seed) attributes.set(name.toLowerCase(), value);
-  const events = documentOrderEvents(content).filter(
-    (event): event is Extract<DocumentOrderEvent, { kind: 'attribute' | 'inline-set' }> =>
-      event.kind === 'attribute' || event.kind === 'inline-set',
-  );
+  const events = documentOrderEvents(content);
+  const apply = attributeFolder(attributes, includes);
   const order = positions.map((position, index) => ({ position, index })).toSorted((a, b) => a.position - b.position);
   const scopes: Array<ReadonlyMap<string, string>> = Array.from({ length: positions.length }, () => new Map());
   let nextEvent = 0;
   for (const { position, index } of order) {
     while (nextEvent < events.length && events[nextEvent].pos < position) {
-      applyAttributeEvent(events[nextEvent], attributes);
+      apply(events[nextEvent]);
       nextEvent += 1;
     }
     scopes[index] = stripReservedAttributes(attributes);
@@ -237,12 +297,14 @@ export interface DocumentStartAttributes {
    * as Asciidoctor lets a document unset an option that ends in the soft-default `@`.
    */
   readonly inheritedUnsets?: ReadonlySet<string>;
+  /** Reads the files the document includes, so what they set applies below each include. */
+  readonly includes?: IncludedFileReader;
 }
 
 /**
  * The attributes Asciidoctor renders each position of a file with: the project's render options, then
  * what the main file and the includers set above the include point, then the file's own lines above
- * the position. This is the one composition every reader of an `image::` target uses (the editor's
+ * the position and, when `includes` is given, the files those lines include. This is the one composition every reader of an `image::` target uses (the editor's
  * navigation, completion and drop, the PDF asset scan, the server's rename rewrite), so they resolve
  * the target against the same `imagesdir` the preview renders it with.
  *
@@ -261,5 +323,5 @@ export function resolveRenderedAttributeScopesAt(
     if (!start.inheritedUnsets?.has(name.toLowerCase())) seed.set(name.toLowerCase(), value);
   }
   for (const [name, value] of start.inherited ?? []) seed.set(name.toLowerCase(), value);
-  return resolveAttributeScopesAt(content, positions, seed);
+  return resolveAttributeScopesAt(content, positions, seed, start.includes);
 }

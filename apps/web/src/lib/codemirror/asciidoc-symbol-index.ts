@@ -68,7 +68,7 @@ export interface ProjectSymbolIndex {
   /**
    * The attributes Asciidoctor renders each position of a file with: the project's render options,
    * then what the includers set above the file's include point, then the file's own lines above the
-   * position. This is the scope an `image::` target resolves against, so the editor finds the file the
+   * position and the files those lines include. This is the scope an `image::` target resolves against, so the editor finds the file the
    * preview shows. A file included from several places takes the include point the walk from the
    * main file reaches first, the first place the preview shows it.
    *
@@ -232,6 +232,7 @@ export function buildProjectSymbolIndex(
         projectDefaults: projectAttributes(),
         inherited: inheritedAttributesOf(fileId),
         inheritedUnsets: inheritedUnsets.get(fileId),
+        includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: RENDER_INTRINSIC_ATTRIBUTES },
       }),
     resolveXref: (target) =>
       resolveReference({ kind: 'xref', target, fileId: rootFileId, range: { from: 0, to: 0 } }, symbols),

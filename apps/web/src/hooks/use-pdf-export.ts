@@ -19,7 +19,7 @@ import {
   type MermaidPrerenderDiagnostic,
   type MermaidPrerenderer,
 } from '@/lib/pdf/prerender-mermaid';
-import { documentTextOf } from '@/lib/pdf/document-text';
+import { documentTextOf, type SourceLine } from '@/lib/pdf/document-text';
 import { exportFileName } from '@/lib/export-file-name';
 
 /** Extension of the artifact this hook produces. */
@@ -41,13 +41,13 @@ const DIAGRAM_PREPASS_PHASE: RenderPhase = 'diagrams-math';
  */
 function toRenderDiagnostic(
   diagnostic: MermaidPrerenderDiagnostic,
-  documentPath: string,
+  { path, line }: SourceLine,
 ): RenderDiagnostic {
   return {
     severity: diagnostic.severity ?? 'error',
     code: diagnostic.code ?? 'malformed-diagram',
-    resource: documentPath,
-    location: { path: documentPath, line: diagnostic.line },
+    resource: path,
+    location: { path, line },
     message: diagnostic.message,
   };
 }
@@ -225,18 +225,16 @@ export function usePdfExport(deps: UsePdfExportDeps = {}): UsePdfExportResult {
     // the resulting content-addressed assets to the worker to pre-seed as cache hits.
     void (async () => {
       // Scan the RENDER-ROOT file (matching the preview): the worker assembles the document from the
-      // root, so root-document mermaid must be pre-rendered here or it drops from the export. Only the
-      // top-level root text is scanned — includes aren't resolved on the main thread, so mermaid inside
-      // an included file isn't pre-seeded and degrades to a surfaced worker render diagnostic.
-      const documentPath = snapshot.rootPath;
-      const text = documentTextOf(snapshot);
+      // root, so its mermaid, included files and all, must be pre-rendered here or it drops from the
+      // export.
+      const { text, originOf } = documentTextOf(snapshot);
       const prepass = await prerenderer.prerender(text, { signal: abort.signal });
 
       // A newer export superseded this one while its pre-pass ran; drop it silently.
       if (latestRequestIdReference.current !== requestId) return;
 
       const prepassDiagnostics = prepass.diagnostics.map((diagnostic) =>
-        toRenderDiagnostic(diagnostic, documentPath),
+        toRenderDiagnostic(diagnostic, originOf(diagnostic.line)),
       );
       prepassDiagnosticsReference.current = prepassDiagnostics;
       if (prepassDiagnostics.length > 0) setDiagnostics(prepassDiagnostics);

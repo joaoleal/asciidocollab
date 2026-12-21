@@ -223,6 +223,14 @@ describe('makeIncludeResolver (Constitution IX sandbox)', () => {
 });
 
 describe('buildProjectSymbolIndex attribute scopes', () => {
+  test('an imagesdir set by a file included in the header applies to the images below it', () => {
+    const files: Record<string, string> = { main: '= T\ninclude::chapter1.adoc[]\n\nimage::x.png[]\n', chapter1: ':imagesdir: images\n' };
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf);
+
+    const [scope] = index.attributeScopesAt('main', [files.main.indexOf('image::')]);
+    expect(scope.get('imagesdir')).toBe('images');
+  });
+
   test('an imagesdir the main file unsets above the include unsets the project render option too', () => {
     // Asciidoctor.js 4.0.8 with the render option `imagesdir=proj@` renders the chapter's
     // `image::x.png[]` as `src="x.png"` when main.adoc unsets imagesdir above the include.

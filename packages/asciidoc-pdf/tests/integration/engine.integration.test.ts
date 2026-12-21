@@ -69,6 +69,7 @@ interface HarnessAlignment {
   readonly scratchCapturesExcluded: boolean;
   readonly pagesWithinDocument: boolean;
   readonly paddingInert: boolean;
+  readonly generatedImagesEmbedded: boolean;
   readonly pageCount: number;
   readonly maxMappedPage: number;
   readonly rows: readonly HarnessAlignmentRow[];
@@ -215,6 +216,7 @@ function parseAlignment(value: unknown): HarnessAlignment {
     ),
     pagesWithinDocument: booleanAt(source['pagesWithinDocument'], 'alignment.pagesWithinDocument'),
     paddingInert: booleanAt(source['paddingInert'], 'alignment.paddingInert'),
+    generatedImagesEmbedded: booleanAt(source['generatedImagesEmbedded'], 'alignment.generatedImagesEmbedded'),
     pageCount: numberAt(source['pageCount'], 'alignment.pageCount'),
     maxMappedPage: numberAt(source['maxMappedPage'], 'alignment.maxMappedPage'),
     rows: rows.map((item, index) => {
@@ -348,6 +350,10 @@ describe('Asciidoctor-PDF engine (real wasm)', () => {
     // Preserving the line span must cost nothing in fidelity: the filler is an AsciiDoc line comment,
     // which the reader drops before any block is built, so stripping it cannot change the output.
     expect(summary.alignment.paddingInert).toBe(true);
+  });
+
+  it('embeds the generated diagram and formula images in a document that sets imagesdir', () => {
+    expect(summary.alignment.generatedImagesEmbedded).toBe(true);
   });
 
   it('stamps the exact source origin on the right side of an include boundary', () => {

@@ -440,6 +440,31 @@ describe('usePdfExport', () => {
     expect(lastRenderRequest().generatedAssets).toEqual([MERMAID_ASSET]);
   });
 
+  it('scans the diagrams of included files, and reports one against the file it is written in', async () => {
+    const { prerenderer, prerender } = fakePrerenderer({
+      assets: [MERMAID_ASSET],
+      diagnostics: [{ line: 6, message: 'Parse error.' }],
+      aborted: false,
+    });
+    const { result } = renderExport({ createPrerenderer: () => prerenderer });
+    const snapshot: ProjectSnapshot = {
+      files: {
+        'book.adoc': '= Book\n\ninclude::chapter.adoc[]\n',
+        'chapter.adoc': '== Chapter\n\nText.\n\n[mermaid]\n....\ngraph TD; A-->B;\n....\n',
+      },
+      binaryAssets: {},
+      rootPath: 'book.adoc',
+      openPath: 'book.adoc',
+      fontPaths: [],
+      attributes: {},
+    };
+
+    await exportAndSettle(result.current.exportPdf, snapshot);
+
+    expect(prerender.mock.calls[0][0]).toContain('graph TD; A-->B;');
+    expect(result.current.diagnostics[0].location).toEqual({ path: 'chapter.adoc', line: 4 });
+  });
+
   it('records pre-pass diagnostics against the render-root path when the open file differs', async () => {
     const { prerenderer } = fakePrerenderer({
       assets: [],

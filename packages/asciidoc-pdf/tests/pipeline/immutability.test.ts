@@ -237,15 +237,15 @@ describe('pipeline shared-content immutability', () => {
     expect(snapshot.files[ROOT_PATH]).toContain(INCLUDE_DIRECTIVE);
     expect(snapshot.files[ROOT_PATH]).toContain('graph TD; A-->B;');
     expect(snapshot.files[ROOT_PATH]).toContain('cite:[knuth1984]');
-    expect(snapshot.files[ROOT_PATH]).not.toContain('image::.gen/');
+    expect(snapshot.files[ROOT_PATH]).not.toContain('image::/project/.gen/');
 
     // Every rewrite landed in the VFS instead.
     const rootInVfs = vfs.readText(ROOT_VFS_PATH) ?? '';
     expect(rootInVfs).toContain(CHAPTER_BODY.slice(0, 12)); // include inlined
     expect(rootInVfs).not.toContain(INCLUDE_DIRECTIVE);
     expect(rootInVfs).toContain(REFERENCE_MARKER); // citation rewrite
-    expect(rootInVfs).toContain('image::.gen/'); // block diagram/math rewritten
-    expect(rootInVfs).toContain('image:.gen/'); // inline math rewritten
+    expect(rootInVfs).toContain('image::/project/.gen/'); // block diagram/math rewritten
+    expect(rootInVfs).toContain('image:/project/.gen/'); // inline math rewritten
     expect(rootInVfs).not.toContain('graph TD; A-->B;');
 
     const genAssets = vfs.list(GEN_PREFIX);
