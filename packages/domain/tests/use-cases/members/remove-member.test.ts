@@ -1,3 +1,4 @@
+import { InMemoryProjectEventPublisher } from '../../ports/events/in-memory-project-event-publisher';
 import { agentRevocationWorld } from '../../services/agent-revocation-world';
 import { RemoveMemberUseCase } from '../../../src/use-cases/members/remove-member';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
@@ -26,14 +27,16 @@ describe('RemoveMemberUseCase', () => {
   const nonMemberId = UserId.create('550e8400-e29b-41d4-a716-446655440004');
   const projectId = ProjectId.create('660e8400-e29b-41d4-a716-446655440001');
   const otherProjectId = ProjectId.create('660e8400-e29b-41d4-a716-446655440002');
+  let events: InMemoryProjectEventPublisher;
   let agents: Awaited<ReturnType<typeof agentRevocationWorld>>;
 
   beforeEach(async () => {
     agents = await agentRevocationWorld();
+    events = new InMemoryProjectEventPublisher();
     projectRepo = new InMemoryProjectRepository();
     projectMemberRepo = new InMemoryProjectMemberRepository();
     auditLogRepo = new InMemoryAuditLogRepository();
-    useCase = new RemoveMemberUseCase(projectRepo, projectMemberRepo, auditLogRepo, agents.endAgentGrant);
+    useCase = new RemoveMemberUseCase(projectRepo, projectMemberRepo, auditLogRepo, agents.endAgentGrant, events);
 
     const project = new Project(
       projectId, ProjectName.create('Test Project'), null, [], null,
@@ -52,6 +55,20 @@ describe('RemoveMemberUseCase', () => {
     expect(member).toBeNull();
     const logs = await auditLogRepo.findByProjectId(projectId);
     expect(logs.some((l) => l.action === 'member.removed')).toBe(true);
+  });
+
+  test('tells the project its members changed, once the membership is gone, and only when it is', async () => {
+    let membersWhenTold: number | undefined;
+    const publish = events.publish.bind(events);
+    events.publish = (id, event) => {
+      void projectMemberRepo.findByProjectId(id).then((members) => (membersWhenTold = members.length));
+      publish(id, event);
+    };
+    await useCase.execute(editorId, projectId, viewerId);
+    expect(events.published).toEqual([]);
+    await useCase.execute(ownerId, projectId, editorId);
+    expect(events.published).toEqual([{ projectId: projectId.value, event: { type: 'members-changed' } }]);
+    expect(membersWhenTold).toBe(2);
   });
 
   test('member.removed records request origin in audit metadata when context is provided', async () => {
@@ -175,7 +192,7 @@ describe('RemoveMemberUseCase', () => {
   test('a failed audit write does NOT fail the operation and is logged', async () => {
     const throwingAudit = { save: jest.fn().mockRejectedValue(new Error('audit db down')) } as never;
     const logger = { warn: jest.fn() };
-    useCase = new RemoveMemberUseCase(projectRepo, projectMemberRepo, throwingAudit, agents.endAgentGrant, logger);
+    useCase = new RemoveMemberUseCase(projectRepo, projectMemberRepo, throwingAudit, agents.endAgentGrant, events, logger);
     const result = await useCase.execute(ownerId, projectId, editorId);
     expect(result.success).toBe(true);
     expect(logger.warn).toHaveBeenCalled();

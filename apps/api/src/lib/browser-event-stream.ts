@@ -1,24 +1,51 @@
 import type { ServerResponse } from 'node:http';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { flushFastifyHeadersToRaw } from './flush-fastify-headers';
+import { recheckGuard } from './recheck-guard';
 
 const KEEPALIVE_INTERVAL_MS = 30_000;
 
-/** Holds one browser's event stream open until the browser leaves or the server closes. */
+/** One browser's open event stream, as its route sees it. */
+export interface BrowserEventStream<Event> {
+  /**
+   * Sends one event; does nothing once the stream has ended.
+   *
+   * @param event - The payload, sent as JSON.
+   */
+  send(event: Event): void;
+  /** Ends the response; a browser connects again by itself and is then answered afresh. */
+  end(): void;
+  /**
+   * Asks again whether the person may listen, at once, and ends the stream when not. Does nothing for a
+   * stream opened without `mayListen`.
+   */
+  recheck(): void;
+}
+
+/** How long a browser's stream may last. */
+export interface BrowserEventStreamOptions {
+  /** Longest the stream stays open, in milliseconds; omitted, it has no end of its own. */
+  readonly maxAgeMs?: number;
+  /** Whether the person may still listen, asked with every keepalive; omitted, it is never asked. */
+  readonly mayListen?: () => Promise<boolean>;
+}
+
+/** Holds one browser's event stream open until the browser leaves, the stream ends or the server closes. */
 export type ServeBrowserEventStream<Event> = (
   request: FastifyRequest,
   reply: FastifyReply,
-  subscribe: (send: (event: Event) => void) => () => void,
+  subscribe: (stream: BrowserEventStream<Event>) => () => void,
+  options?: BrowserEventStreamOptions,
 ) => Promise<FastifyReply>;
 
 /**
  * Gives a route scope its browser event streams: server-sent events with a keepalive comment, released
- * when the browser leaves, and ended when the server closes. A stream never ends by itself, so without
- * that last part a shutdown would wait for every browser to leave.
+ * when the browser leaves, and ended when the server closes, when the person may no longer listen or at
+ * the stream's age limit. Without the server's part a shutdown would wait for every browser to leave.
  *
  * @param app - The scope whose routes serve streams.
  * @returns Serves one stream: given the request, its reply and how to subscribe, it resolves once the
- *   browser has left. `subscribe` receives the function that sends an event and returns its unsubscribe.
+ *   stream is over. `subscribe` receives the stream and returns its unsubscribe.
  */
 export function browserEventStreams<Event>(app: FastifyInstance): ServeBrowserEventStream<Event> {
   const openStreams = new Set<ServerResponse>();
@@ -29,7 +56,7 @@ export function browserEventStreams<Event>(app: FastifyInstance): ServeBrowserEv
     }
   });
 
-  return async (request, reply, subscribe) => {
+  return async (request, reply, subscribe, options = {}) => {
     const { raw } = reply;
     raw.setHeader('Content-Type', 'text/event-stream');
     raw.setHeader('Cache-Control', 'no-cache');
@@ -39,21 +66,46 @@ export function browserEventStreams<Event>(app: FastifyInstance): ServeBrowserEv
     raw.flushHeaders();
     openStreams.add(raw);
 
-    const unsubscribe = subscribe((event) => {
-      // An event still being prepared when the stream ended has nowhere to go.
-      if (openStreams.has(raw) && !raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    const end = (): void => {
+      if (openStreams.has(raw) && !raw.writableEnded) raw.end();
+    };
+    const { mayListen, maxAgeMs } = options;
+    const recheck =
+      mayListen === undefined
+        ? () => undefined
+        : recheckGuard({
+            check: async () => {
+              if (!(await mayListen())) end();
+            },
+            failed: (error, givingUp) => {
+              request.log.warn({ err: error, givingUp }, "a browser event stream's re-check failed");
+              if (givingUp) end();
+            },
+          });
+    const unsubscribe = subscribe({
+      send: (event) => {
+        // An event still being prepared when the stream ended has nowhere to go.
+        if (openStreams.has(raw) && !raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`);
+      },
+      end,
+      recheck: () => void recheck(),
     });
     const keepalive = setInterval(() => {
-      raw.write(': keepalive\n\n');
+      if (!raw.writableEnded) raw.write(': keepalive\n\n');
+      void recheck();
     }, KEEPALIVE_INTERVAL_MS).unref();
+    const expiry = maxAgeMs === undefined ? undefined : setTimeout(end, maxAgeMs).unref();
 
     await new Promise<void>((resolve) => {
-      request.raw.on('close', () => {
+      const release = (): void => {
+        if (!openStreams.delete(raw)) return;
         clearInterval(keepalive);
+        clearTimeout(expiry);
         unsubscribe();
-        openStreams.delete(raw);
         resolve();
-      });
+      };
+      request.raw.on('close', release);
+      raw.on('close', release);
     });
     return reply;
   };

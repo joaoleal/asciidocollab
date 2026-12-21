@@ -324,29 +324,45 @@ export class SummarizeProjectAgentsUseCase {
   }
 }
 
+/** A project's agent summary with the people it may be told to. */
+export interface MemberProjectAgentsSummary {
+  /** Those of the people asked about who are members of the project. */
+  readonly memberIds: readonly UserId[];
+  /** The summary, the same for each of them. */
+  readonly summary: ProjectAgentsSummary;
+}
+
 /**
- * Summarizes a project's agents for one person, checking they are a member at that moment. A long-lived
- * listener asks it for every change, so a person removed from a project learns nothing more of it.
+ * Summarizes a project's agents for many people at once, checking who is a member at that moment. The
+ * listeners of a server ask it once for every change, whoever listens, so a person removed from a
+ * project learns nothing more of it and one more listener costs no further read.
  */
-export class SummarizeMemberProjectAgentsUseCase {
+export class SummarizeProjectAgentsForMembersUseCase {
   private readonly summarize: SummarizeProjectAgentsUseCase;
 
   /**
-   * @param dependencies - The memberships, and the stores and services the summary reads.
+   * @param dependencies - The stores and services the summary reads.
+   * @param members - The project's memberships, read once for everyone.
    */
-  constructor(private readonly dependencies: ListActiveProjectAgentsDependencies) {
+  constructor(
+    dependencies: ListActiveProjectAgentsDependencies,
+    private readonly members: Pick<ProjectMemberRepository, 'findByProjectId'>,
+  ) {
     this.summarize = new SummarizeProjectAgentsUseCase(dependencies);
   }
 
   /**
-   * Summarizes one project for one person.
+   * Summarizes one project for the people listening.
    *
-   * @param input - The person, and the project that changed.
-   * @returns The summary, or null when the person is not a member of the project.
+   * @param projectId - The project that changed.
+   * @param listenerIds - Everyone who listens, members or not.
+   * @returns The members among them and the summary, or null when none of them is a member.
    * @throws {Error} Only on a storage failure.
    */
-  async execute(input: ListActiveProjectAgentsInput): Promise<ProjectAgentsSummary | null> {
-    const member = await this.dependencies.members.findByCompositeKey(input.projectId, input.actorId);
-    return member === null ? null : this.summarize.execute(input.projectId);
+  async execute(projectId: ProjectId, listenerIds: readonly UserId[]): Promise<MemberProjectAgentsSummary | null> {
+    const members = await this.members.findByProjectId(projectId);
+    const inProject = new Set(members.map((member) => member.userId.value));
+    const memberIds = listenerIds.filter((listenerId) => inProject.has(listenerId.value));
+    return memberIds.length === 0 ? null : { memberIds, summary: await this.summarize.execute(projectId) };
   }
 }

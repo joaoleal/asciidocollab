@@ -118,7 +118,8 @@ export class AuthorizeStreamEventUseCase {
         return { name: 'request', requestId: event.requestId, threadId: event.threadId, from: event.from, text: event.text };
       }
       case 'agent-policy-changed':
-      case 'agents-changed': {
+      case 'agents-changed':
+      case 'members-changed': {
         return null;
       }
     }

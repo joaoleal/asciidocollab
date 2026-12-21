@@ -10,78 +10,52 @@ declare module 'fastify' {
   }
 }
 
+/** The events whose words are for one agent; browsers get their identifiers only. */
+type WordedEvent = Extract<ProjectEvent, { type: 'proposal-changed' | 'agent-request' }>;
+
+/** What the project event bus carries: every browser event, the worded ones with their words. */
+export type ProjectBusEvent = Exclude<ProjectEventDto, { type: WordedEvent['type'] }> | WordedEvent;
+
 /**
- * Converts a domain event to its wire form. Every domain event has a wire twin with the same fields,
- * so this is a field-by-field copy that the compiler checks.
+ * Writes an event as browsers receive it: a request's text, who asked, and a rejection's reason are left
+ * out, since every member's browser hears the event and only the agent it addresses needs them.
  *
- * @param event - The event a use case published.
- * @returns The event the project stream carries.
+ * @param event - An event from the project event bus.
+ * @returns The event with identifiers only.
  */
-function toWire(event: ProjectEvent): ProjectEventDto {
+export function toBrowserEvent(event: ProjectBusEvent): ProjectEventDto {
   switch (event.type) {
-    case 'content-changed': {
-      return { type: event.type, fileNodeId: event.fileNodeId };
-    }
-    case 'review-items-changed': {
-      return { type: event.type, documentId: event.documentId };
-    }
     case 'proposal-changed': {
-      return {
-        type: event.type,
-        proposalId: event.proposalId,
-        grantId: event.grantId,
-        suggestionIds: [...event.suggestionIds],
-        reason: event.reason,
-      };
-    }
-    case 'pending-action-changed': {
-      return { type: event.type, pendingActionId: event.pendingActionId, state: event.state, grantId: event.grantId };
+      return { type: event.type, proposalId: event.proposalId, grantId: event.grantId, suggestionIds: [...event.suggestionIds] };
     }
     case 'agent-request': {
-      return {
-        type: event.type,
-        requestId: event.requestId,
-        grantId: event.grantId,
-        threadId: event.threadId,
-        from: { displayName: event.from.displayName, kind: event.from.kind },
-        text: event.text,
-      };
+      return { type: event.type, requestId: event.requestId, grantId: event.grantId, threadId: event.threadId };
     }
-    case 'agent-policy-changed':
-    case 'agents-changed': {
-      return { type: event.type };
+    default: {
+      return event;
     }
   }
 }
 
 /**
- * Reads a project stream event back as the domain event it came from, for the agent streams, which
- * filter domain events. Events only browsers act on (the file tree, the main file, git) have no domain
- * twin and give null.
+ * Reads an event of the bus as the domain event it is, for the agent streams, which filter domain
+ * events. Events only browsers act on (the file tree, the main file, git) have no domain twin and give
+ * null.
  *
- * @param wire - An event from the project event bus.
+ * @param event - An event from the project event bus.
  * @returns The domain event, or null.
  */
-export function fromWire(wire: ProjectEventDto): ProjectEvent | null {
-  switch (wire.type) {
-    case 'content-changed': {
-      return { type: wire.type, fileNodeId: wire.fileNodeId };
-    }
-    case 'review-items-changed': {
-      return { type: wire.type, documentId: wire.documentId };
-    }
-    case 'proposal-changed': {
-      return { type: wire.type, proposalId: wire.proposalId, grantId: wire.grantId, suggestionIds: wire.suggestionIds, reason: wire.reason };
-    }
-    case 'pending-action-changed': {
-      return { type: wire.type, pendingActionId: wire.pendingActionId, state: wire.state, grantId: wire.grantId };
-    }
-    case 'agent-request': {
-      return { type: wire.type, requestId: wire.requestId, grantId: wire.grantId, threadId: wire.threadId, from: wire.from, text: wire.text };
-    }
+export function toDomainEvent(event: ProjectBusEvent): ProjectEvent | null {
+  switch (event.type) {
+    case 'content-changed':
+    case 'review-items-changed':
+    case 'proposal-changed':
+    case 'pending-action-changed':
+    case 'agent-request':
     case 'agent-policy-changed':
-    case 'agents-changed': {
-      return { type: wire.type };
+    case 'agents-changed':
+    case 'members-changed': {
+      return event;
     }
     default: {
       return null;
@@ -94,12 +68,12 @@ export function fromWire(wire: ProjectEventDto): ProjectEvent | null {
  * browser and agent stream of this API process.
  *
  * @param bus - The in-process bus every browser and agent stream of this process listens on.
- * @returns A publisher that converts each event to its wire form and emits it on the bus.
+ * @returns A publisher that emits each event on the bus.
  */
 export function createProjectEventPublisher(bus: FileTreeEventBus): ProjectEventPublisher {
   return {
     publish(projectId: ProjectId, event: ProjectEvent): void {
-      bus.emit(projectId.value, toWire(event));
+      bus.emit(projectId.value, event);
     },
   };
 }

@@ -1,4 +1,5 @@
 import {
+  AgentActivityNews,
   AgentAuthorizer,
   AgentClient,
   AgentClientId,
@@ -222,6 +223,7 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
     fileStore,
     collaboration,
     events,
+    activityNews: new AgentActivityNews(),
     settings,
     auditLog: audit,
     clock,

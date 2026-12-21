@@ -193,7 +193,7 @@ describe('ProjectEvent DTOs', () => {
       { type: 'review-items-changed', documentId: null },
       { type: 'tree-changed' },
       { type: 'git-state-changed' },
-      { type: 'proposal-changed', proposalId: '550e8400-e29b-41d4-a716-446655440005', grantId: null, suggestionIds: [], reason: null },
+      { type: 'proposal-changed', proposalId: '550e8400-e29b-41d4-a716-446655440005', grantId: null, suggestionIds: [] },
       {
         type: 'pending-action-changed',
         pendingActionId: '550e8400-e29b-41d4-a716-446655440006',
@@ -205,11 +205,10 @@ describe('ProjectEvent DTOs', () => {
         requestId: '550e8400-e29b-41d4-a716-446655440007',
         grantId: '550e8400-e29b-41d4-a716-446655440008',
         threadId: '550e8400-e29b-41d4-a716-446655440009',
-        from: { displayName: 'Ana', kind: 'person' },
-        text: 'Please tighten chapter 2',
       },
       { type: 'agent-policy-changed' },
       { type: 'agents-changed' },
+      { type: 'members-changed' },
     ];
 
     const types = events.map((event) => event.type);
@@ -225,6 +224,7 @@ describe('ProjectEvent DTOs', () => {
       'agent-request',
       'agent-policy-changed',
       'agents-changed',
+      'members-changed',
     ]);
 
     for (const event of events) {
@@ -244,7 +244,8 @@ describe('ProjectEvent DTOs', () => {
         case 'tree-changed':
         case 'git-state-changed':
         case 'agent-policy-changed':
-        case 'agents-changed': {
+        case 'agents-changed':
+        case 'members-changed': {
           expect(Object.keys(event)).toEqual(['type']);
           break;
         }
@@ -257,7 +258,7 @@ describe('ProjectEvent DTOs', () => {
           break;
         }
         case 'agent-request': {
-          expect(event.grantId).toBeDefined();
+          expect(Object.keys(event)).toEqual(['type', 'requestId', 'grantId', 'threadId']);
           break;
         }
         default: {

@@ -15,6 +15,7 @@ import type { CollaborativeDocumentService } from '../../ports/storage/collabora
 import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
 import type { ProjectFileStore } from '../../ports/storage/project-file-store';
 import type { Clock } from '../../ports/time/clock';
+import type { AgentActivityNews } from '../../services/agent-activity-news';
 import type { AgentAuthorizationAllowed, AgentAuthorizer, AgentPrincipal } from '../../services/agent-authorizer';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { RequestContext } from '../../types/request-context';
@@ -78,6 +79,8 @@ export interface AgentReadDependencies {
   readonly collaboration: CollaborativeDocumentService;
   /** Tells the people in a project an agent is working there, so their lists of active agents refresh. */
   readonly events: ProjectEventPublisher;
+  /** Tells which requests change what those people see. */
+  readonly activityNews: AgentActivityNews;
   /** The instance's read limits. */
   readonly settings: Pick<InstanceAgentSettings, 'defaults'>;
   /** Where reads are recorded. */
@@ -178,12 +181,12 @@ export async function readLiveText(
 }
 
 /** What reporting an agent's activity needs. */
-export type ActivityReportDependencies = Pick<AgentReadDependencies, 'collaboration' | 'events' | 'clock' | 'logger'>;
+export type ActivityReportDependencies = Pick<AgentReadDependencies, 'collaboration' | 'events' | 'activityNews' | 'clock' | 'logger'>;
 
 /**
  * Tells collab the agent made an authorized request in a project, so the people in it see the agent
- * there, and tells the project's listeners its active agents changed. Never called for a refused or
- * not-found request. A failure is logged and never fails the request.
+ * there, and tells the project's listeners its active agents changed when what they see did. Never
+ * called for a refused or not-found request. A failure is logged and never fails the request.
  *
  * @param dependencies - The collaboration service, the publisher, the clock and the logger.
  * @param grant - The agent's grant.
@@ -209,7 +212,9 @@ export async function reportActivity(
     dependencies.logger?.warn("could not report an agent's activity", { error: reported.error.name });
     return;
   }
-  dependencies.events.publish(projectId, { type: 'agents-changed' });
+  if (dependencies.activityNews.isNews(grant.id, projectId, file?.id ?? null, dependencies.clock.now())) {
+    dependencies.events.publish(projectId, { type: 'agents-changed' });
+  }
 }
 
 /** A successful agent read inside one project. */

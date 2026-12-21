@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import pino from 'pino';
 import {
+  AgentActivityNews,
   AgentAuthorizer,
   AgentPolicyGitFallback,
   ApproveAgentClientUseCase,
@@ -26,7 +27,7 @@ import {
   ListOwnGrantProjectsUseCase,
   ListProjectAgentsUseCase,
   ListActiveProjectAgentsUseCase,
-  SummarizeMemberProjectAgentsUseCase,
+  SummarizeProjectAgentsForMembersUseCase,
   SummarizeProjectAgentsUseCase,
   GetReviewQueueUseCase,
   CountReviewQueueUseCase,
@@ -209,8 +210,8 @@ export interface AgentContainer {
   readonly listActiveProjectAgents: ListActiveProjectAgentsUseCase;
   /** Gives a project's agent policy and its active agents, for its card. */
   readonly summarizeProjectAgents: SummarizeProjectAgentsUseCase;
-  /** The same for one person, or nothing when they are not in the project, for their event stream. */
-  readonly summarizeMemberProjectAgents: SummarizeMemberProjectAgentsUseCase;
+  /** The same with which of the listening people are in the project, for their event streams. */
+  readonly summarizeForMembers: SummarizeProjectAgentsForMembersUseCase;
   /** Lists what waits for a person's decision in a project. */
   readonly getReviewQueue: GetReviewQueueUseCase;
   /** Counts what waits for a person's decision in a project. */
@@ -381,6 +382,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     fileStore: input.fileStore,
     collaboration,
     events: input.events,
+    activityNews: new AgentActivityNews(),
     settings,
     auditLog: auditLogs,
     clock,
@@ -496,7 +498,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     disconnectProjectAgent: new DisconnectAgentFromProjectUseCase(projectAgents),
     listActiveProjectAgents: new ListActiveProjectAgentsUseCase(activeAgents),
     summarizeProjectAgents: new SummarizeProjectAgentsUseCase(activeAgents),
-    summarizeMemberProjectAgents: new SummarizeMemberProjectAgentsUseCase(activeAgents),
+    summarizeForMembers: new SummarizeProjectAgentsForMembersUseCase(activeAgents, members),
     getReviewQueue: new GetReviewQueueUseCase(reviewQueue),
     countReviewQueue: new CountReviewQueueUseCase(reviewQueue),
     getInstanceSettings: new GetInstanceAgentSettingsUseCase(instanceSettings),

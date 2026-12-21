@@ -4,6 +4,7 @@ import { ProjectId } from '../../value-objects/ids/project-id';
 import { ProjectRepository } from '../../ports/project/project.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
+import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
 import { Logger } from '../../ports/observability/logger';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ProjectNotFoundError } from '../../errors/project/project-not-found';
@@ -22,12 +23,20 @@ import { recordAuthorizationDenial, recordAuditSuccess } from '../audit-recordin
  * - The last owner cannot be removed (CannotRemoveLastOwnerError).
  */
 export class RemoveMemberUseCase {
-  /** Creates a new RemoveMemberUseCase instance. */
+  /**
+   * @param projectRepo - Tells a missing project apart.
+   * @param projectMemberRepo - The memberships checked and removed.
+   * @param auditLogRepo - Records the removal and refused attempts.
+   * @param endAgentGrant - Takes the project out of the member's agents' grants.
+   * @param events - Tells the project's listeners that its members changed.
+   * @param logger - Receives an audit write that failed.
+   */
   constructor(
     private readonly projectRepo: ProjectRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
     private readonly endAgentGrant: EndAgentGrant,
+    private readonly events: ProjectEventPublisher,
     private readonly logger?: Logger,
   ) {}
 
@@ -92,6 +101,9 @@ export class RemoveMemberUseCase {
       actorId,
       ...(context === undefined ? {} : { context }),
     });
+
+    // Whoever holds the project's event stream checks its membership again, so theirs ends.
+    this.events.publish(projectId, { type: 'members-changed' });
 
     await recordAuditSuccess(
       this.auditLogRepo,

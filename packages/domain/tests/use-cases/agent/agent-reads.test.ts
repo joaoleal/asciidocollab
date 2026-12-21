@@ -354,6 +354,15 @@ describe('agent reads', () => {
       expect(left(w)).toEqual(WORKED);
     });
 
+    it('tells the project’s listeners once of an agent repeating a read, while collab hears of each', async () => {
+      const w = await readWorld();
+      const id = await w.textFile(PROJECT, 'a.adoc', 'one', 200);
+      const read = new ReadAgentFileUseCase(w.dependencies);
+      for (let count = 0; count < 3; count += 1) await read.execute(REQUEST, { projectId: PROJECT, fileNodeId: id });
+      expect(w.collaboration.touches).toHaveLength(3);
+      expect(w.events.published).toHaveLength(1);
+    });
+
     it('counts an authorized request whose question was malformed', async () => {
       const w = await readWorld();
       const pattern = await search(w).execute(REQUEST, PROJECT, { text: '(', mode: 'regex', caseSensitive: false, wholeWord: false });

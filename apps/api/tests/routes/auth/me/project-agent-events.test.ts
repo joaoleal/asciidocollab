@@ -1,19 +1,31 @@
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
-import type { ProjectAgentsSummary } from '@asciidocollab/domain';
+import type { MemberProjectAgentsSummary, ProjectAgentsSummary, ProjectId, UserId } from '@asciidocollab/domain';
 import { fileTreeEventBusPlugin } from '../../../../src/plugins/file-tree-event-bus';
 import { requireAuth } from '../../../../src/plugins/require-auth';
 import { projectAgentEventsRoutes } from '../../../../src/routes/auth/me/project-agent-events';
 import { decorateApp } from '../../../helpers/decorate-app';
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440001';
+const COLLEAGUE_ID = '550e8400-e29b-41d4-a716-446655440002';
+const STRANGER_ID = '550e8400-e29b-41d4-a716-446655440003';
 const BOOK = '550e8400-e29b-41d4-a716-446655440011';
 const ARTICLES = '550e8400-e29b-41d4-a716-446655440012';
 const URL_PATH = '/auth/me/project-agent-events';
 const ALLOWED: ProjectAgentsSummary = { policyMode: 'SUGGEST_ONLY', activeUntil: [new Date('2026-12-20T12:00:00.000Z'), null] };
 const SENT = { policyMode: 'SUGGEST_ONLY', activeUntil: ['2026-12-20T12:00:00.000Z', null] };
 
-const summarize = jest.fn<Promise<ProjectAgentsSummary | null>, [{ actorId: { value: string }; projectId: { value: string } }]>();
+const summarize = jest.fn<Promise<MemberProjectAgentsSummary | null>, [ProjectId, readonly UserId[]]>();
+
+/**
+ * Answers a read with every listener a member.
+ *
+ * @param summary - What the project's card shows.
+ * @returns The answer to script the shared read with.
+ */
+function toEveryone(summary: ProjectAgentsSummary) {
+  return async (_projectId: ProjectId, listenerIds: readonly UserId[]): Promise<MemberProjectAgentsSummary> => ({ memberIds: listenerIds, summary });
+}
 
 /**
  * Starts a listening server with the route behind the session check.
@@ -21,19 +33,27 @@ const summarize = jest.fn<Promise<ProjectAgentsSummary | null>, [{ actorId: { va
  * @param options - How the server differs from a signed-in one with a generous limit.
  * @param options.signedIn - Whether requests carry a session.
  * @param options.rateLimitMax - Streams the limiter lets one address open per minute.
+ * @param options.perUserCap - Streams one person may hold open.
+ * @param options.maxAgeMs - How long a stream lasts.
  * @returns The server and its address.
  */
-async function startServer({ signedIn = true, rateLimitMax = 100 }: { signedIn?: boolean; rateLimitMax?: number } = {}) {
+async function startServer({
+  signedIn = true,
+  rateLimitMax = 100,
+  perUserCap = 10,
+  maxAgeMs = 60_000,
+}: { signedIn?: boolean; rateLimitMax?: number; perUserCap?: number; maxAgeMs?: number } = {}) {
   const app = Fastify();
   await app.register(rateLimit, { global: false });
   await app.register(fileTreeEventBusPlugin);
   app.decorateRequest('session');
   app.addHook('onRequest', async (request) => {
-    Object.assign(request, { session: signedIn ? { userId: USER_ID } : {} });
+    const asked = request.headers['x-user'];
+    Object.assign(request, { session: signedIn ? { userId: typeof asked === 'string' ? asked : USER_ID } : {} });
   });
   app.addHook('preHandler', requireAuth);
-  decorateApp(app, 'config', { agent: { browser: { projectAgentEvents: { rateLimitMax, rateLimitWindow: 60_000 } } } });
-  decorateApp(app, 'agent', { summarizeMemberProjectAgents: { execute: summarize } });
+  decorateApp(app, 'config', { agent: { browser: { projectAgentEvents: { rateLimitMax, rateLimitWindow: 60_000 } }, browserStreams: { perUserCap, maxAgeMs } } });
+  decorateApp(app, 'agent', { summarizeForMembers: { execute: summarize } });
   await app.register(projectAgentEventsRoutes);
   const address = await app.listen({ port: 0, host: '127.0.0.1' });
   return { app, url: `${address}${URL_PATH}` };
@@ -43,11 +63,12 @@ async function startServer({ signedIn = true, rateLimitMax = 100 }: { signedIn?:
  * Opens the stream and reads its events one at a time.
  *
  * @param url - The route's address.
+ * @param userId - Whose session opens it.
  * @returns The response, a reader of the next event and a way to disconnect.
  */
-async function openStream(url: string) {
+async function openStream(url: string, userId = USER_ID) {
   const controller = new AbortController();
-  const response = await fetch(url, { signal: controller.signal });
+  const response = await fetch(url, { signal: controller.signal, headers: { 'x-user': userId } });
   const reader = response.body?.getReader();
   if (reader === undefined) throw new Error('the stream has no body');
   let buffered = '';
@@ -72,7 +93,7 @@ async function openStream(url: string) {
 }
 
 beforeEach(() => {
-  summarize.mockReset().mockResolvedValue(ALLOWED);
+  summarize.mockReset().mockImplementation(toEveryone(ALLOWED));
 });
 
 describe('GET /auth/me/project-agent-events', () => {
@@ -85,7 +106,10 @@ describe('GET /auth/me/project-agent-events', () => {
     expect(await stream.next()).toEqual({ projectId: BOOK, agents: SENT });
     app.fileTreeEventBus.emit(ARTICLES, { type: 'agent-policy-changed' });
     expect(await stream.next()).toEqual({ projectId: ARTICLES, agents: SENT });
-    expect(summarize.mock.calls.map(([input]) => [input.actorId.value, input.projectId.value])).toEqual([[USER_ID, BOOK], [USER_ID, ARTICLES]]);
+    expect(summarize.mock.calls.map(([projectId, listeners]) => [projectId.value, listeners.map((id) => id.value)])).toEqual([
+      [BOOK, [USER_ID]],
+      [ARTICLES, [USER_ID]],
+    ]);
     stream.close();
     await app.close();
   });
@@ -100,14 +124,14 @@ describe('GET /auth/me/project-agent-events', () => {
   it('sends nothing of a project the person is not in, and stops once they are removed from one', async () => {
     const { app, url } = await startServer();
     const stream = await openStream(url);
-    summarize.mockImplementation(async (input) => (input.projectId.value === BOOK ? null : ALLOWED));
+    summarize.mockImplementation(async (projectId, listenerIds) => (projectId.value === BOOK ? null : { memberIds: listenerIds, summary: ALLOWED }));
     app.fileTreeEventBus.emit(BOOK, { type: 'agents-changed' });
     app.fileTreeEventBus.emit(ARTICLES, { type: 'agents-changed' });
     expect(await stream.next()).toEqual({ projectId: ARTICLES, agents: SENT });
     summarize.mockResolvedValue(null);
     app.fileTreeEventBus.emit(ARTICLES, { type: 'agents-changed' });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    summarize.mockResolvedValue(ALLOWED);
+    summarize.mockImplementation(toEveryone(ALLOWED));
     app.fileTreeEventBus.emit(BOOK, { type: 'agents-changed' });
     // The next event is of the project they were added to: nothing of the one they left came between.
     expect(await stream.next()).toEqual({ projectId: BOOK, agents: SENT });
@@ -131,7 +155,7 @@ describe('GET /auth/me/project-agent-events', () => {
     const { app, url } = await startServer();
     const stream = await openStream(url);
     const reading = Promise.withResolvers<ProjectAgentsSummary>();
-    summarize.mockImplementationOnce(() => reading.promise);
+    summarize.mockImplementationOnce(async (_projectId, listenerIds) => ({ memberIds: listenerIds, summary: await reading.promise }));
     for (let count = 0; count < 5; count += 1) app.fileTreeEventBus.emit(BOOK, { type: 'agents-changed' });
     reading.resolve({ policyMode: 'SUGGEST_ONLY', activeUntil: [] });
     expect(await stream.next()).toEqual({ projectId: BOOK, agents: { policyMode: 'SUGGEST_ONLY', activeUntil: [] } });
@@ -160,6 +184,56 @@ describe('GET /auth/me/project-agent-events', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     app.fileTreeEventBus.emit(BOOK, { type: 'agents-changed' });
     expect(summarize).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('reads a changed project once for every open stream, and sends it only to its members', async () => {
+    const { app, url } = await startServer();
+    const first = await openStream(url);
+    const second = await openStream(url);
+    const colleague = await openStream(url, COLLEAGUE_ID);
+    const stranger = await openStream(url, STRANGER_ID);
+    summarize.mockImplementation(async (_projectId, listenerIds) => ({
+      memberIds: listenerIds.filter((id) => id.value !== STRANGER_ID),
+      summary: ALLOWED,
+    }));
+    app.fileTreeEventBus.emit(BOOK, { type: 'agents-changed' });
+    for (const stream of [first, second, colleague]) expect(await stream.next()).toEqual({ projectId: BOOK, agents: SENT });
+    expect(summarize).toHaveBeenCalledTimes(1);
+    expect(summarize.mock.calls[0][1].map((id) => id.value)).toEqual([USER_ID, COLLEAGUE_ID, STRANGER_ID]);
+    summarize.mockImplementation(toEveryone(ALLOWED));
+    app.fileTreeEventBus.emit(ARTICLES, { type: 'agents-changed' });
+    // The stranger's first event is of another project: nothing of the one they are not in came before.
+    expect(await stranger.next()).toEqual({ projectId: ARTICLES, agents: SENT });
+    for (const stream of [first, second, colleague, stranger]) stream.close();
+    await app.close();
+  });
+
+  it('refuses a person holding their most streams until one closes, leaving others alone', async () => {
+    const { app, url } = await startServer({ perUserCap: 2 });
+    const first = await openStream(url);
+    const second = await openStream(url);
+    const refused = await fetch(url);
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe('30');
+    expect(await refused.json()).toMatchObject({ error: { code: 'TOO_MANY_STREAMS' } });
+    const colleague = await openStream(url, COLLEAGUE_ID);
+    expect(colleague.response.status).toBe(200);
+    first.close();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const again = await openStream(url);
+    expect(again.response.status).toBe(200);
+    for (const stream of [second, colleague, again]) stream.close();
+    await app.close();
+  });
+
+  it('ends a stream at its age limit, and gives its place back', async () => {
+    const { app, url } = await startServer({ perUserCap: 1, maxAgeMs: 30 });
+    const stream = await openStream(url);
+    await expect(stream.next()).rejects.toThrow('the stream ended');
+    const again = await openStream(url);
+    expect(again.response.status).toBe(200);
+    again.close();
     await app.close();
   });
 

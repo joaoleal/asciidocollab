@@ -63,6 +63,27 @@ function events(body: string): Array<{ name: string; data: unknown }> {
     }));
 }
 
+/**
+ * Opens a stream that is re-checked every 5 ms and reads it to its end.
+ *
+ * @param server - The server whose stubs are scripted.
+ * @param outcomes - What each re-check finds, in order.
+ * @returns The finished response.
+ */
+async function streamRechecking(server: AgentV1Server, outcomes: readonly ('allowed' | 'fails' | 'refused')[]) {
+  server.app.config.agent.streams.recheckPeriodMs = 5;
+  void openSucceeds(server);
+  const script = [...outcomes];
+  server.stubs.recheckStream.mockImplementation(async (stream: { entry: AgentStreamEntry }) => {
+    const outcome = script.shift();
+    if (outcome === 'fails') throw new Error('the database is away');
+    if (outcome === 'allowed') return access();
+    stream.entry.close('role');
+    return null;
+  });
+  return server.app.inject({ method: 'GET', url: URL, headers: AGENT_HEADERS });
+}
+
 describe('GET /agent/v1/projects/:projectId/events', () => {
   let server: AgentV1Server;
 
@@ -169,6 +190,21 @@ describe('GET /agent/v1/projects/:projectId/events', () => {
     const response = await responding;
     expect(events(response.body)).toEqual([{ name: 'access-revoked', data: { reason: 'project_policy' } }]);
     expect(server.stubs.authorizeStreamEvent).not.toHaveBeenCalled();
+  });
+
+  describe('when a periodic re-check cannot be made', () => {
+    it('goes on checking, so access that ended meanwhile still closes the stream', async () => {
+      const response = await streamRechecking(server, ['fails', 'fails', 'allowed', 'fails', 'fails', 'refused']);
+      expect(events(response.body)).toEqual([{ name: 'access-revoked', data: { reason: 'role' } }]);
+      expect(server.stubs.recheckStream).toHaveBeenCalledTimes(6);
+    });
+
+    it('ends the stream after three failures in a row, saying nothing of revoked access', async () => {
+      const response = await streamRechecking(server, ['allowed', 'fails', 'fails', 'fails', 'refused']);
+      expect(events(response.body)).toEqual([]);
+      expect(server.stubs.recheckStream).toHaveBeenCalledTimes(4);
+      expect(server.stubs.unregisterStream).toHaveBeenCalled();
+    });
   });
 
   it('ends at its deadline without a revocation when access still holds, and leaves the registry', async () => {

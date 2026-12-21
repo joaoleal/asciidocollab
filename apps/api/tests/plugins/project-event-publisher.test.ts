@@ -1,9 +1,9 @@
 import Fastify from 'fastify';
 import { ProjectId } from '@asciidocollab/domain';
 import type { ProjectEvent } from '@asciidocollab/domain';
-import type { ProjectEventDto } from '@asciidocollab/shared';
 import { fileTreeEventBusPlugin } from '../../src/plugins/file-tree-event-bus';
-import { fromWire, projectEventPublisherPlugin } from '../../src/plugins/project-event-publisher';
+import { projectEventPublisherPlugin, toBrowserEvent, toDomainEvent } from '../../src/plugins/project-event-publisher';
+import type { ProjectBusEvent } from '../../src/plugins/project-event-publisher';
 
 const PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440011');
 
@@ -24,10 +24,11 @@ describe('project event publisher', () => {
     { type: 'agent-request', requestId: 'r1', grantId: 'g1', threadId: 't1', from: { displayName: 'Ana', kind: 'person' }, text: 'Fix it' },
     { type: 'agent-policy-changed' },
     { type: 'agents-changed' },
-  ])('carries a $type event to the project’s stream unchanged', async (event) => {
+    { type: 'members-changed' },
+  ])('carries a $type event to the project’s listeners unchanged', async (event) => {
     const app = await buildTestServer();
-    const received: ProjectEventDto[] = [];
-    app.fileTreeEventBus.subscribe(PROJECT.value, (wire) => received.push(wire));
+    const received: ProjectBusEvent[] = [];
+    app.fileTreeEventBus.subscribe(PROJECT.value, (event) => received.push(event));
     app.projectEvents.publish(PROJECT, event);
     expect(received).toEqual([event]);
     await app.close();
@@ -35,8 +36,8 @@ describe('project event publisher', () => {
 
   it('reads every published event back as the domain event, and browser-only events as null', async () => {
     const app = await buildTestServer();
-    const received: ProjectEventDto[] = [];
-    app.fileTreeEventBus.subscribe(PROJECT.value, (wire) => received.push(wire));
+    const received: ProjectBusEvent[] = [];
+    app.fileTreeEventBus.subscribe(PROJECT.value, (event) => received.push(event));
     const events: ProjectEvent[] = [
       { type: 'content-changed', fileNodeId: 'f1' },
       { type: 'review-items-changed', documentId: 'd1' },
@@ -47,16 +48,35 @@ describe('project event publisher', () => {
       { type: 'agents-changed' },
     ];
     for (const event of events) app.projectEvents.publish(PROJECT, event);
-    expect(received.map((wire) => fromWire(wire))).toEqual(events);
-    expect(fromWire({ type: 'tree-changed' })).toBeNull();
-    expect(fromWire({ type: 'main-file-changed', mainFileNodeId: null })).toBeNull();
+    expect(received.map((event) => toDomainEvent(event))).toEqual(events);
+    expect(toDomainEvent({ type: 'tree-changed' })).toBeNull();
+    expect(toDomainEvent({ type: 'main-file-changed', mainFileNodeId: null })).toBeNull();
     await app.close();
+  });
+
+  it('gives browsers the identifiers of a request and of a rejected proposal, and none of the words', () => {
+    expect(toBrowserEvent({ type: 'proposal-changed', proposalId: 'p1', grantId: 'g1', suggestionIds: ['s1'], reason: 'Too long' })).toEqual({
+      type: 'proposal-changed',
+      proposalId: 'p1',
+      grantId: 'g1',
+      suggestionIds: ['s1'],
+    });
+    const request: ProjectEvent = {
+      type: 'agent-request',
+      requestId: 'r1',
+      grantId: 'g1',
+      threadId: 't1',
+      from: { displayName: 'Ana', kind: 'person' },
+      text: 'Fix it',
+    };
+    expect(toBrowserEvent(request)).toEqual({ type: 'agent-request', requestId: 'r1', grantId: 'g1', threadId: 't1' });
+    expect(toBrowserEvent({ type: 'content-changed', fileNodeId: 'f1' })).toEqual({ type: 'content-changed', fileNodeId: 'f1' });
   });
 
   it('reaches no other project', async () => {
     const app = await buildTestServer();
-    const received: ProjectEventDto[] = [];
-    app.fileTreeEventBus.subscribe('550e8400-e29b-41d4-a716-446655440012', (wire) => received.push(wire));
+    const received: ProjectBusEvent[] = [];
+    app.fileTreeEventBus.subscribe('550e8400-e29b-41d4-a716-446655440012', (event) => received.push(event));
     app.projectEvents.publish(PROJECT, { type: 'agent-policy-changed' });
     expect(received).toEqual([]);
     await app.close();

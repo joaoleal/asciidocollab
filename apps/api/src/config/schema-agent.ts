@@ -105,6 +105,14 @@ export interface AgentStreamsConfig {
   recheckPeriodMs: number;
 }
 
+/** Limits on the browser stream of the agents in a person's projects. */
+export interface AgentBrowserStreamsConfig {
+  /** Streams one person may hold open at once, across browsers and devices. */
+  perUserCap: number;
+  /** Longest a stream stays open before the browser connects again, in milliseconds. */
+  maxAgeMs: number;
+}
+
 /** Configuration of the agent interface, its authorization server and the agent browser routes. */
 export interface AgentConfig {
   /** Per-endpoint limits of the OAuth authorization server. */
@@ -123,6 +131,8 @@ export interface AgentConfig {
   defaults: AgentDefaultsConfig;
   /** Event stream limits. */
   streams: AgentStreamsConfig;
+  /** Limits on the project list's stream of agent changes. */
+  browserStreams: AgentBrowserStreamsConfig;
   /** How long the API waits for a collab call before giving up, in milliseconds; also each write's deadline. */
   collabCallDeadlineMs: number;
   /** HMAC key for DPoP nonces; required in production, shared by every API process. */
@@ -328,6 +338,18 @@ export const agentSchema: convict.Schema<AgentConfig> = {
       'STREAM_RECHECK_PERIOD_MS',
       'How often an open agent event stream re-runs its authorization, in milliseconds.',
       30_000,
+    ),
+  },
+  browserStreams: {
+    perUserCap: positiveInt(
+      'BROWSER_STREAM_PER_USER_CAP',
+      'Streams of agent changes for the project list one person may hold open at once; a browser holds one for all its tabs.',
+      10,
+    ),
+    maxAgeMs: positiveInt(
+      'BROWSER_STREAM_MAX_AGE_MS',
+      "Longest a project list's stream of agent changes stays open before the browser connects again, in milliseconds.",
+      2 * HOUR_MS,
     ),
   },
   collabCallDeadlineMs: positiveInt(

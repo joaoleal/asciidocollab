@@ -1,17 +1,17 @@
 import fp from 'fastify-plugin';
 import type { FastifyInstance } from 'fastify';
 import pino from 'pino';
-import type { ProjectEventDto } from '@asciidocollab/shared';
+import type { ProjectBusEvent } from './project-event-publisher';
 
-type Listener = (event: ProjectEventDto) => void;
+type Listener = (event: ProjectBusEvent) => void;
 
 /** Hears every project's events, each with the id of its project. */
-type AnyProjectListener = (projectId: string, event: ProjectEventDto) => void;
+type AnyProjectListener = (projectId: string, event: ProjectBusEvent) => void;
 
 const logger = pino({ name: 'file-tree-event-bus' });
 
 /**
- * Per-project event bus broadcasting the full {@link ProjectEventDto} union — structural file-tree
+ * Per-project event bus broadcasting the full {@link ProjectBusEvent} union — structural file-tree
  * changes plus content-changed and main-file-changed signals — to SSE subscribers. Subscribers
  * discriminate on `event.type`.
  */
@@ -22,7 +22,7 @@ export interface FileTreeEventBus {
    * @param projectId - The project whose subscribers receive the event.
    * @param event - The project event payload (file-tree, content-changed, or main-file-changed).
    */
-  emit(projectId: string, event: ProjectEventDto): void;
+  emit(projectId: string, event: ProjectBusEvent): void;
   /**
    * Registers a listener for project events and returns an unsubscribe function.
    *
@@ -53,7 +53,7 @@ export const fileTreeEventBusPlugin = fp(async function (app: FastifyInstance) {
   const anyProjectListeners = new Set<AnyProjectListener>();
 
   const bus: FileTreeEventBus = {
-    emit(projectId: string, event: ProjectEventDto) {
+    emit(projectId: string, event: ProjectBusEvent) {
       targets.get(projectId)?.dispatchEvent(new CustomEvent('event', { detail: event }));
       for (const listener of anyProjectListeners) {
         try {

@@ -21,7 +21,7 @@ import {
   ProjectName,
   ProjectNotFoundError,
   Role,
-  SummarizeMemberProjectAgentsUseCase,
+  SummarizeProjectAgentsForMembersUseCase,
   SummarizeProjectAgentsUseCase,
   Timestamps,
   User,
@@ -415,18 +415,23 @@ describe('SummarizeProjectAgentsUseCase', () => {
   });
 });
 
-describe('SummarizeMemberProjectAgentsUseCase', () => {
-  it('summarizes the project for a member of any role', async () => {
+describe('SummarizeProjectAgentsForMembersUseCase', () => {
+  it('names the members among the people listening and summarizes the project once for them all', async () => {
     const world = await activeWorld();
-    const summary = await new SummarizeMemberProjectAgentsUseCase(world.dependencies).execute({ actorId: VIEWER, projectId: PROJECT });
-    expect(summary).toEqual({ policyMode: 'DISABLED', activeUntil: [] });
+    const findByProjectId = jest.spyOn(world.members, 'findByProjectId');
+    const summarize = new SummarizeProjectAgentsForMembersUseCase(world.dependencies, world.members);
+    expect(await summarize.execute(PROJECT, [VIEWER, STRANGER, OWNER])).toEqual({
+      memberIds: [VIEWER, OWNER],
+      summary: { policyMode: 'DISABLED', activeUntil: [] },
+    });
+    expect(findByProjectId).toHaveBeenCalledTimes(1);
   });
 
-  it('gives nothing to someone who is not a member, or no longer is', async () => {
+  it('gives nothing when none of them is a member, or no longer is', async () => {
     const world = await activeWorld();
-    const summarize = new SummarizeMemberProjectAgentsUseCase(world.dependencies);
-    expect(await summarize.execute({ actorId: VIEWER, projectId: MISSING_PROJECT })).toBeNull();
+    const summarize = new SummarizeProjectAgentsForMembersUseCase(world.dependencies, world.members);
+    expect(await summarize.execute(MISSING_PROJECT, [VIEWER])).toBeNull();
     await world.members.removeMember(PROJECT, VIEWER);
-    expect(await summarize.execute({ actorId: VIEWER, projectId: PROJECT })).toBeNull();
+    expect(await summarize.execute(PROJECT, [VIEWER, STRANGER])).toBeNull();
   });
 });

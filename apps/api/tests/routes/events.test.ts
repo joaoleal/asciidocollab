@@ -11,6 +11,7 @@ jest.mock('../../src/plugins/require-auth', () => ({
   getAuthenticatedUserId: jest.fn(() => '550e8400-e29b-41d4-a716-446655440001'),
 }));
 
+const PROJECT_ID = '770e8400-e29b-41d4-a716-446655440003';
 const openRequests: IncomingMessage[] = [];
 const openReplies: ServerResponse[] = [];
 
@@ -131,6 +132,59 @@ describe('GET /projects/:projectId/events', () => {
     expect(response.body).toContain(': keepalive');
     expect(response.body).not.toContain('node-after-close');
 
+    setIntervalSpy.mockRestore();
+    await app.close();
+  });
+
+  it('sends an agent request without its text or who asked', async () => {
+    const app = await buildTestServer(true);
+    const pending = app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/events` });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    app.fileTreeEventBus.emit(PROJECT_ID, {
+      type: 'agent-request',
+      requestId: 'r1',
+      grantId: 'g1',
+      threadId: 't1',
+      from: { displayName: 'Ana', kind: 'person' },
+      text: 'Fix it',
+    });
+    openReplies[0].end();
+    const response = await pending;
+    expect(response.body).toContain('data: {"type":"agent-request","requestId":"r1","grantId":"g1","threadId":"t1"}\n\n');
+    await app.close();
+  });
+
+  it('ends a removed member’s stream when the members change, and no one else’s', async () => {
+    const app = await buildTestServer(true);
+    const url = `/projects/${PROJECT_ID}/events`;
+    const removed = app.inject({ method: 'GET', url });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    app.fileTreeEventBus.emit(PROJECT_ID, { type: 'members-changed' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(openReplies[0].writableEnded).toBe(false);
+
+    jest.mocked(app.repos.projectMember.findByCompositeKey).mockResolvedValue(null);
+    app.fileTreeEventBus.emit(PROJECT_ID, { type: 'members-changed' });
+    const response = await removed;
+    app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: 'node-after-removal' });
+    expect(response.body).not.toContain('node-after-removal');
+    await app.close();
+  });
+
+  it('checks the membership with every keepalive, ending the stream after three checks in a row failed', async () => {
+    const app = await buildTestServer(true);
+    const setIntervalSpy = jest.spyOn(globalThis, 'setInterval');
+    const pending = app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/events` });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const keepalive = setIntervalSpy.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    if (keepalive === undefined) throw new Error('no keepalive');
+    jest.mocked(app.repos.projectMember.findByCompositeKey).mockRejectedValue(new Error('the database is away'));
+    for (let failures = 1; failures <= 3; failures += 1) {
+      expect(openReplies[0].writableEnded).toBe(false);
+      keepalive();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await expect(pending).resolves.toMatchObject({ statusCode: 200 });
     setIntervalSpy.mockRestore();
     await app.close();
   });

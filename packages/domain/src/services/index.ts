@@ -62,3 +62,4 @@ export {
   newUserCode,
   normaliseUserCode,
 } from './agent-credentials';
+export { AGENT_ACTIVITY_REANNOUNCE_MS, AgentActivityNews } from './agent-activity-news';

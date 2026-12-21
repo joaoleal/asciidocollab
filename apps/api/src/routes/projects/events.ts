@@ -4,12 +4,18 @@ import {
   ProjectId,
 } from '@asciidocollab/domain';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
+import { toBrowserEvent } from '../../plugins/project-event-publisher';
 import type { ProjectEventDto } from '@asciidocollab/shared';
 import { browserEventStreams } from '../../lib/browser-event-stream';
 
-/** Registers the SSE endpoint for file tree events. */
+/**
+ * Registers a project's browser event stream, for its members. A membership is checked again with every
+ * keepalive and whenever the project's members change, so a removed member's stream ends.
+ *
+ * @param app - The verified-session scope the route joins.
+ */
 export async function eventsRoutes(app: FastifyInstance): Promise<void> {
-  // Every ProjectEventDto union member is sent verbatim; the client discriminates on `type`.
+  // Every ProjectEventDto union member is sent; the client discriminates on `type`.
   const serveStream = browserEventStreams<ProjectEventDto>(app);
 
   app.get<{ Params: { projectId: string } }>(
@@ -18,17 +24,26 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const actorId = UserId.create(getAuthenticatedUserId(request));
       const projectId = ProjectId.create(request.params.projectId);
+      const { repos, fileTreeEventBus, gitOperationWatcher } = request.server;
+      const isMember = async (): Promise<boolean> => (await repos.projectMember.findByCompositeKey(projectId, actorId)) !== null;
 
-      const member = await request.server.repos.projectMember.findByCompositeKey(projectId, actorId);
-      if (!member) {
+      if (!(await isMember())) {
         return reply.status(403).send({ error: { code: 'FORBIDDEN', message: 'Not a project member' } });
       }
 
-      return serveStream(request, reply, (send) => {
-        const unsubscribe = request.server.fileTreeEventBus.subscribe(projectId.value, send);
-        void request.server.gitOperationWatcher.watchActive(projectId);
-        return unsubscribe;
-      });
+      return serveStream(
+        request,
+        reply,
+        (stream) => {
+          const unsubscribe = fileTreeEventBus.subscribe(projectId.value, (event) => {
+            if (event.type === 'members-changed') stream.recheck();
+            stream.send(toBrowserEvent(event));
+          });
+          void gitOperationWatcher.watchActive(projectId);
+          return unsubscribe;
+        },
+        { mayListen: isMember },
+      );
     },
   );
 }

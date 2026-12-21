@@ -2,8 +2,9 @@ import type { PendingActionState } from '@asciidocollab/primitives';
 import { ProjectId } from '../../value-objects/ids/project-id';
 
 /**
- * A change the people and agents watching a project are told about. Each carries identifiers only;
- * a listener re-reads what it is allowed to see.
+ * A change the people and agents watching a project are told about. A listener re-reads what it is
+ * allowed to see from the identifiers. The words of a request and of a rejection travel too, for the
+ * agent they are addressed to; whoever passes an event on to anyone else leaves them out.
  */
 export type ProjectEvent =
   | {
@@ -61,6 +62,10 @@ export type ProjectEvent =
   | {
       /** An agent started or stopped working in the project, or used another file. */
       readonly type: 'agents-changed';
+    }
+  | {
+      /** Someone left the project or was removed from it; whoever listens there checks it still may. */
+      readonly type: 'members-changed';
     };
 
 /** Tells everyone watching a project about a change a use case made. */

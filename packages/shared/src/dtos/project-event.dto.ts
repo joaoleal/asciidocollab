@@ -72,8 +72,6 @@ export interface ProposalChangedEventDto {
   grantId: string | null;
   /** The suggestions whose state changed. */
   suggestionIds: string[];
-  /** The reviewer's reason, on a rejection; null otherwise. */
-  reason: string | null;
 }
 
 /** Emitted via SSE when an agent's pending action was requested or decided. */
@@ -88,7 +86,7 @@ export interface PendingActionChangedEventDto {
   grantId: string;
 }
 
-/** Emitted via SSE when an editor sent an agent a request in the project. */
+/** Emitted via SSE when an editor sent an agent a request in the project; the client re-reads the thread for its text. */
 export interface AgentRequestEventDto {
   /** Discriminator identifying this as an agent request. */
   type: 'agent-request';
@@ -98,10 +96,6 @@ export interface AgentRequestEventDto {
   grantId: string;
   /** The comment or task carrying the request. */
   threadId: string;
-  /** Who asked, by display name only. */
-  from: { displayName: string; kind: 'person' | 'agent' };
-  /** The request's text as written. */
-  text: string;
 }
 
 /** Emitted via SSE when the project's agent policy changed; the header re-reads it. */
@@ -120,6 +114,15 @@ export interface AgentsChangedEventDto {
 }
 
 /**
+ * Emitted via SSE when someone left the project or was removed from it. It names nobody; a removed
+ * member's own stream ends.
+ */
+export interface MembersChangedEventDto {
+  /** Discriminator identifying this as a change to the project's members. */
+  type: 'members-changed';
+}
+
+/**
  * The discriminated union of every event carried by the per-project SSE stream
  * (`GET /projects/:projectId/events`). Consumers discriminate on `type`: existing
  * structural changes ({@link FileTreeEventDto}), content changes
@@ -127,7 +130,8 @@ export interface AgentsChangedEventDto {
  * ({@link MainFileChangedEventDto}), review-item changes
  * ({@link ReviewItemsChangedEventDto}), whole-tree changes ({@link TreeChangedEventDto}), and
  * git-only changes ({@link GitStateChangedEventDto}), and the agent changes (proposals, pending actions,
- * requests, the agent policy, the active agents) share one transport.
+ * requests, the agent policy, the active agents) and {@link MembersChangedEventDto} share one transport.
+ * An event names what changed and carries none of the text people or agents wrote.
  */
 export type ProjectEventDto =
   | FileTreeEventDto
@@ -140,4 +144,5 @@ export type ProjectEventDto =
   | PendingActionChangedEventDto
   | AgentRequestEventDto
   | AgentPolicyChangedEventDto
-  | AgentsChangedEventDto;
+  | AgentsChangedEventDto
+  | MembersChangedEventDto;
