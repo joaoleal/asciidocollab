@@ -1290,6 +1290,25 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(collectNodes(tree, 'AttachedContinuation')).toEqual([{ from: 14, to: 16 }]);
   });
 
+  test.each(['  * cost:: 5\nNOTE: x\n', '<1> foo:: bar\nNOTE: x\n', '  * cost:: 5\n:a: 1\nmore\n'])(
+    'the text of the item %j is no definition, whatever `::` it holds', (source) => {
+      const tree = parseDocument(source);
+      expect(hasNode(tree, 'AdmonitionNoteParagraph')).toBe(false);
+      expect(hasNode(tree, 'AttributeEntry')).toBe(false);
+      expect(hasNode(tree, 'Continuation')).toBe(true);
+    });
+
+  test.each(['[caption="Use format=csv here"]', '[format=CSV]', "[title='a, format=csv']"])('%s leaves a table its `|` cells', (line) => {
+    const tree = parseDocument(`${line}\n|===\n|a b |c d\n|===\n`);
+    expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
+  });
+
+  test('a caption that names `cols` or `separator` sets neither', () => {
+    const tree = parseDocument('[caption="x cols=1l separator=! y"]\n|===\n|a |b\n|===\n');
+    expect(collectNodes(tree, 'TableCell')).toHaveLength(2);
+    expect(hasNode(tree, 'LiteralTableCell')).toBe(false);
+  });
+
   test('an attribute entry right under a definition on its term line is dropped from its text', () => {
     const tree = parseDocument('Term:: text *b\n:a: 1\n:b: 2* x\nmore\n');
     expect(collectNodes(tree, 'AttributeEntry')).toEqual([{ from: 15, to: 21 }, { from: 21, to: 30 }]);
@@ -1379,6 +1398,8 @@ describe('AsciiDoc Lezer Grammar', () => {
     ['* item\n+\n----\nx\n----\nText\n\n+\nMore\n', 27],
     ['* a\n+\n[NOTE]\n====\nx\n====\n+\nz\n', 25],
     ['* a\n+\n[mermaid]\n----\nx\n----\n+\nz\n', 28],
+    ['* a\n\n  $ cmd\n+\nText\n', 13],
+    ['* a\n+\n----\nx\n----\n\n  $ cmd\n+\nText\n', 27],
     ['* item\n+\n----\nx\n----\n// c\n+\nsecond\n', 26],
     ['* item\n+\n:n: v\n----\ny\n----\n+\nlast\n', 27],
     ['* item\n+\n\nText\n+\nlast\n', 15],
@@ -1426,6 +1447,7 @@ describe('AsciiDoc Lezer Grammar', () => {
     '* item\n+\n----\nx\n----\n....\ny\n....\n+\nText\n',
     '* item\n\nPara\n+\nmore\n',
     '* a\n\n// c\n+\nText\n',
+    '* a\n\n[source]\ncmd\n+\nText\n',
     '* item\n+\n// c\n----\nx\n----\n+\nlast\n',
     '* item\n+\n\n\n----\nx\n----\n+\nlast\n',
     '* item\n+\n\n\nText\n+\nlast\n',

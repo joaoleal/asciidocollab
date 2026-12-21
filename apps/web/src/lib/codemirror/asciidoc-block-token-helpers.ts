@@ -762,6 +762,21 @@ export function endsTermLineText(input: PeekInput, offset: number): boolean {
 }
 
 /**
+ * Whether the line at `offset` starts a callout list item: `<1> text` or `<.> text`.
+ *
+ * @param input - The look-ahead view over the input.
+ * @param offset - The first char of the line.
+ * @returns `true` for a callout marker.
+ */
+export function startsCalloutMarker(input: PeekInput, offset: number): boolean {
+  if (input.peek(offset) !== LANGLE) return false;
+  let close = offset + 1;
+  while (input.peek(close) >= 48 && input.peek(close) <= 57) close++;
+  if (close === offset + 1 && input.peek(close) === DOT) close++;
+  return close > offset + 1 && input.peek(close) === 62 && (input.peek(close + 1) === SPACE || input.peek(close + 1) === TAB);
+}
+
+/**
  * Whether the line above the one at `offset` holds a description-list term and text after it.
  *
  * @param input - The look-ahead view over the input.
@@ -777,7 +792,9 @@ export function isUnderTermText(input: PeekInput, offset: number): boolean {
     while (input.peek(start - 1) !== NEWLINE && input.peek(start - 1) !== -1) start--;
   } while (isAttributeEntryLine(input, start));
   const term = findDescriptionTerm({ peek: (at: number): number => input.peek(start + at) });
-  if (term === null || startsListMarker(input, start)) return false;
+  let marker = start;
+  while (input.peek(marker) === SPACE || input.peek(marker) === TAB) marker++;
+  if (term === null || startsListMarker(input, marker) || startsCalloutMarker(input, start)) return false;
   return lineAt(input, start + term.termLength).replace(/^[:;]+/, '').trim() !== '';
 }
 

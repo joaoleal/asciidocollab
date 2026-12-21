@@ -185,7 +185,7 @@ export function listState(context: BlockContext): number {
  * The data format the attribute lines above the next table give it.
  *
  * @param context - The parse context.
- * @returns The format (`csv`, `tsv`, `dsv`, `psv`), lower-cased, or `null` when none is pending.
+ * @returns The format (`csv`, `tsv`, `dsv`, `psv`), or `null` when none is pending.
  */
 export function pendingTableFormat(context: BlockContext): string | null {
   return context.pending?.format ?? null;
@@ -373,25 +373,35 @@ function columnStyles(cols: string): string[] {
   return styles;
 }
 
+/** The named attributes of an attribute line (`cols="1,l"`), read in order, so a name inside a quoted value is none. */
+function namedAttributes(line: string): ReadonlyMap<string, string> {
+  const named = new Map<string, string>();
+  for (const match of line.matchAll(/(?<![\w-])([\w-]+)[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)'|([^\s"',\]][^,\]]*)?)/g)) {
+    named.set(match[1], (match[2] ?? match[3] ?? match[4] ?? '').trim());
+  }
+  return named;
+}
+
 /** What an attribute line (`[source,bash]`, `[cols="1,l", options="header"]`) says about the block below it, merged into what earlier lines said. */
 function readBlockAttributes(line: string, pending: PendingAttributes | null): PendingAttributes | null {
   const first = line.startsWith('[') ? line.slice(1).split(/[,\]]/, 1)[0].trim() : '';
   // A named attribute (`cols="1,l"`) is not a style; a style may carry shorthands (`source#id.role`).
   const style = first.includes('=') ? null : (/^[A-Za-z][\w-]*/.exec(first)?.[0] ?? null);
-  const cols = /(?:^|[\s,[])cols\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]*))/.exec(line);
-  const separator = /(?:^|[\s,[])separator\s*=\s*(?:"(.)"|'(.)'|([^\s,\]"']))/u.exec(line);
-  const optionsMatch = /(?:^|[\s,[])opt(?:ion)?s\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]*))/.exec(line);
-  const options = new Set((optionsMatch?.[1] ?? optionsMatch?.[2] ?? optionsMatch?.[3] ?? '').split(',').map((option) => option.trim()));
+  const named = namedAttributes(line);
+  const cols = named.get('cols') ?? null;
+  const separator = named.get('separator') ?? null;
+  const format = named.get('format') ?? null;
+  const options = new Set((named.get('options') ?? named.get('opts') ?? '').split(',').map((option) => option.trim()));
   const noHeader = line.includes('%noheader') || options.has('noheader');
   const header = /%header(?![\w-])/.test(line) || options.has('header');
-  const format = /(?:^|[\s,[])format\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,\]"']*))/u.exec(line);
   if (style === null && cols === null && separator === null && format === null && !noHeader && !header) return pending;
   return {
     style: style ?? pending?.style ?? null,
-    cols: cols === null ? (pending?.cols ?? null) : (cols[1] ?? cols[2] ?? cols[3] ?? '').trim(),
+    cols: cols ?? pending?.cols ?? null,
     header: noHeader ? false : (header ? true : (pending?.header ?? null)),
-    separator: separator === null ? (pending?.separator ?? null) : (separator[1] ?? separator[2] ?? separator[3]),
-    format: format === null ? (pending?.format ?? null) : (format[1] ?? format[2] ?? format[3]).trim().toLowerCase(),
+    // The tokenizer follows one-character separators only.
+    separator: separator !== null && [...separator].length === 1 ? separator : (pending?.separator ?? null),
+    format: format ?? pending?.format ?? null,
   };
 }
 
@@ -510,7 +520,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     exampleDelim, sidebarDelim, quoteDelim, openDelim, tableDelim,
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
     listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim,
-    listContinuationToken, attachedContinuationToken, itemAttributeToken,
+    listContinuationToken, attachedContinuationToken, itemAttributeToken, verbatimParagraphToken,
     conditionalToken, diagramDeclToken, admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken,
     admonImportantAttrToken, admonCautionAttrToken,
   } = T;
@@ -539,6 +549,8 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
       return leadsBlock.has(term) ? list : LIST_OPEN;
     }
     if (isBlank) return LIST_AFTER_BLANK;
+    // An indented literal paragraph below blank lines is the item's still.
+    if (term === verbatimParagraphToken && (input.peek(0) === 32 || input.peek(0) === 9)) return LIST_OPEN;
     return list === LIST_OPEN || term === conditionalToken ? list : LIST_NONE;
   }
 

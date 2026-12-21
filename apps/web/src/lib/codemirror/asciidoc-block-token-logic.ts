@@ -20,9 +20,9 @@ import {
   inlineMacroAt,
   endsTermLineText,
   isUnderTermText,
+  startsCalloutMarker,
   isAttributeEntryLine,
   type CellStops,
-  isSpaceOrEdge,
   type InlineMacroKind,
   isFencedCodeLine,
   isMarkdownBreakLine,
@@ -251,7 +251,7 @@ const BLOCK_MACRO_START_RE = /^[\p{L}\p{N}_-]+::[^\s[]*\[/u;
 function endsItemText(input: InputStream): boolean {
   let indent = 0;
   while (input.peek(indent) === SPACE || input.peek(indent) === TAB) indent++;
-  if (startsListMarker(input, indent) || startsCalloutMarker(input) || findDescriptionTerm(input) !== null) return true;
+  if (startsListMarker(input, indent) || startsCalloutMarker(input, 0) || findDescriptionTerm(input) !== null) return true;
   if (startsBlockAttributesAt(input, 0) || startsDelimitedBlock(input) || isPlusLine(input, 0)) return true;
   if (startsConditionalDirective(input) || peekString(input, 'include::')) return true;
   let length = 0;
@@ -430,15 +430,6 @@ function startsSectionTitle(input: InputStream): boolean {
   return !endsLine(input, count);
 }
 
-/** Whether a callout list marker (`<1> `, `<.> `) starts the line at the cursor. */
-function startsCalloutMarker(input: InputStream): boolean {
-  if (input.peek(0) !== LANGLE) return false;
-  let close = 1;
-  while (input.peek(close) >= 48 && input.peek(close) <= 57) close++;
-  if (close === 1 && input.peek(1) === DOT) close = 2;
-  return close > 1 && input.peek(close) === 62 && (input.peek(close + 1) === SPACE || input.peek(close + 1) === TAB);
-}
-
 /**
  * Whether the line at the cursor starts a list of any kind (bulleted, numbered, lettered, a description
  * list or callouts), its marker maybe indented.
@@ -449,7 +440,7 @@ function startsCalloutMarker(input: InputStream): boolean {
 function startsList(input: InputStream): boolean {
   let indent = 0;
   while (input.peek(indent) === SPACE || input.peek(indent) === TAB) indent++;
-  return startsListMarker(input, indent) || startsCalloutMarker(input) || findDescriptionTerm(input) !== null;
+  return startsListMarker(input, indent) || startsCalloutMarker(input, 0) || findDescriptionTerm(input) !== null;
 }
 
 /**
