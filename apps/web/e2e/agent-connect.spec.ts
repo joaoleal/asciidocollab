@@ -1,5 +1,5 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test';
-import { DEVICE_GRANT, agentRequest, newDemoAgent, pollForTokens, removeClient, required, stringAt } from './helpers/agent';
+import { agentRequest, newDemoAgent, pollForTokens, removeClient, required, stringAt } from './helpers/agent';
 import { ensureTestUser, loginAdminViaApi } from './helpers/test-user';
 import { cleanupProject, createProject, createTestFile } from './helpers/test-project';
 
@@ -51,7 +51,7 @@ test('an agent connects by device code for one project, reads only it, and loses
     const registered = await required(
       'register the client',
       await page.request.post(`${API_URL}/admin/agents/clients`, {
-        data: { name: clientName, redirectUris: [], grantTypes: [DEVICE_GRANT, 'refresh_token'], confidential: false },
+        data: { name: clientName, redirectUris: [], grantTypes: ['device_code', 'refresh_token'], confidential: false },
       }),
     );
     const clientId = stringAt(registered, 'client', 'clientId');

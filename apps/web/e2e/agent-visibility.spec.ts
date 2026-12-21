@@ -1,6 +1,5 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test';
 import {
-  DEVICE_GRANT,
   agentRequest,
   newDemoAgent,
   pollForTokens,
@@ -52,7 +51,7 @@ test('an agent’s first request shows to people already on the page, and it lea
     const registered = await required(
       'register the client',
       await page.request.post(`${API_URL}/admin/agents/clients`, {
-        data: { name: clientName, redirectUris: [], grantTypes: [DEVICE_GRANT, 'refresh_token'], confidential: false },
+        data: { name: clientName, redirectUris: [], grantTypes: ['device_code', 'refresh_token'], confidential: false },
       }),
     );
     const clientId = stringAt(registered, 'client', 'clientId');

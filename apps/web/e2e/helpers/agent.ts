@@ -119,8 +119,8 @@ export async function agentRequest(
   }
 }
 
-/** The device authorization grant type. */
-export const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+/** The device authorization grant type, as the token endpoint names it; client registration by an administrator says `device_code`. */
+const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 
 /** The API address the specs reach. */
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';

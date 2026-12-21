@@ -67,5 +67,5 @@ for an unknown, expired or other user's request). Its project picker uses
 |---|---|
 | `GET` / `PATCH /admin/agents/settings` | `{ mode, clientSelfRegistration, defaults }` (FR-086) |
 | `GET /admin/agents/clients?q=&state=&cursor=` | |
-| `POST /admin/agents/clients` | register `{ name, redirectUris, grantTypes, confidential }` → client id (and secret once) |
+| `POST /admin/agents/clients` | register `{ name, redirectUris, grantTypes, confidential }` → client id (and secret once); `grantTypes` uses the names of data-model.md (`authorization_code`, `device_code`, `refresh_token`, `token_exchange`), not the OAuth URNs that `POST /oauth/register` and the token endpoint take |
 | `POST /admin/agents/clients/:id/approve` / `suspend` / `remove` | `remove`: `{ updatedAt, grantCount }` as shown; refused when the client or its live grant count changed |
