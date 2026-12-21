@@ -20,6 +20,7 @@ import {
   inlineMacroAt,
   endsTermLineText,
   isUnderTermText,
+  isAttributeEntryLine,
   type CellStops,
   isSpaceOrEdge,
   type InlineMacroKind,
@@ -123,7 +124,7 @@ function literalRunLength(input: InputStream, separators: CellStops, from = 0): 
       let start = offset;
       while (start > from && isCellSpecChar(input.peek(start - 1))) start--;
       const lead = input.peek(start - 1);
-      const specStarts = start > from && start < offset && (lead === SPACE || lead === TAB) &&
+      const specStarts = start < offset && (start > from ? lead === SPACE || lead === TAB : lead === NEWLINE) &&
         parseCellSpec(readText(input, offset, start)) !== null;
       return specStarts ? start : offset;
     }
@@ -408,39 +409,6 @@ function paragraphLength(input: InputStream, offset: number, stops?: CellStops):
   return at - offset;
 }
 
-/** Whether the line at `offset` is a block title or a block attribute line: metadata of the block below. */
-function isBlockMetadataLine(input: InputStream, offset: number): boolean {
-  if (startsBlockAttributesAt(input, offset)) return true;
-  const after = input.peek(offset + 1);
-  return input.peek(offset) === DOT && after !== DOT && !isSpaceOrEdge(after) && after !== LBRACK;
-}
-
-/**
- * The first line past the block metadata (titles, attribute lines) starting at `offset`.
- *
- * @param input - The token position.
- * @param offset - The first char of a line.
- * @returns The offset of the first line that is no metadata.
- */
-function skipBlockMetadata(input: InputStream, offset: number): number {
-  let at = offset;
-  while (input.peek(at) !== -1 && isBlockMetadataLine(input, at)) at = nextLineOffset(input, at);
-  return at;
-}
-
-/**
- * Whether the line at the cursor, a block title right under a list continuation, titles the delimited
- * block it attaches to the list item, rather than running on the item's text. Asciidoctor reads the
- * line after a `+` as the start of a block.
- *
- * @param input - The token position, at a line start.
- * @param attaching - Whether a `+` was the last line read, by the parse context.
- * @returns `true` when the line is the title of an attached delimited block.
- */
-function titlesAttachedBlock(input: InputStream, attaching: boolean): boolean {
-  return attaching && input.next === DOT && isBlockMetadataLine(input, 0) && startsDelimitedBlock(input, skipBlockMetadata(input, 0));
-}
-
 /**
  * The length of the `--` open block starting at `offset`, through its closing `--` (or to the end).
  *
@@ -578,7 +546,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     docTitleToken: documentTitleToken,
     heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
     setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
-    setextUnderlineToken, quoteMarkToken, itemCommentToken, roleSpanToken,
+    setextUnderlineToken, quoteMarkToken, itemCommentToken, itemAttributeToken, roleSpanToken,
     indexTermToken, concealedIndexTermToken,
     attrEntryToken: attributeEntryToken,
     commentBlockDelim, commentLineToken, blockMacroToken, descListToken, descTermSeparator, bareUrlToken,
@@ -1423,8 +1391,15 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         input.acceptToken(itemCommentToken);
         return;
       }
-      if (!endsItemText(input) && !(endsTermLineText(input, 0) && isUnderTermText(input, 0)) &&
-          !titlesAttachedBlock(input, listState(stack.context) === LIST_ATTACHING)) {
+      // Right under a `+`, or under a definition written on its term's line, Asciidoctor still looks for
+      // an attribute entry (dropped), a title or an admonition.
+      const looksForBlock = listState(stack.context) === LIST_ATTACHING || isUnderTermText(input, 0);
+      if (looksForBlock && stack.canShift(itemAttributeToken) && isAttributeEntryLine(input, 0)) {
+        consumeAttributeEntry(input);
+        input.acceptToken(itemAttributeToken);
+        return;
+      }
+      if (!endsItemText(input) && !(looksForBlock && endsTermLineText(input, 0))) {
         input.acceptToken(continuationLineToken);
         return;
       }

@@ -17,7 +17,7 @@
   docTitleToken,
   heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
   setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
-  setextUnderlineToken, quoteMarkToken, itemCommentToken, roleSpanToken,
+  setextUnderlineToken, quoteMarkToken, itemCommentToken, itemAttributeToken, roleSpanToken,
   indexTermToken, concealedIndexTermToken,
   attrEntryToken,
   commentBlockDelim, commentLineToken,
@@ -128,7 +128,7 @@ BlockMacro        { blockMacroToken }
 // markup. So `descListToken` is only the term's indent (often zero-width), the term is inline text, and
 // `descTermSeparator` is the separator; any definition on the same line is `inlineContent`, body text
 // like a wrapped continuation line.
-DescriptionList   { DescTerm inlineContent? lineEnd (DescriptionContinuation | ListContinuation | ItemComment)* }
+DescriptionList   { DescTerm inlineContent? lineEnd (DescriptionContinuation | ListContinuation | ItemComment | ItemAttribute)* }
 DescTerm          { descListToken inline* descTermSeparator }
 // A block title `.Title`: the token is the leading `.`, and the title text carries inline markup.
 BlockTitle        { blockTitleToken inlineContent? lineEnd }
@@ -173,9 +173,11 @@ Continuation            { continuationLineToken continuationText }
 ListContinuation        { listContinuationToken }
 // A `+` after a block attached to a list item, which attaches the next block too.
 AttachedContinuation    { attachedContinuationToken }
-itemContinuation        { Continuation | ListContinuation | ItemComment }
+itemContinuation        { Continuation | ListContinuation | ItemComment | ItemAttribute }
 // A comment line inside a list item's or a description's text: Asciidoctor drops it and the text goes on.
 ItemComment[@name=CommentLine] { itemCommentToken }
+// An attribute entry right under a `+`, or under a definition written on its term's line, is dropped too.
+ItemAttribute[@name=AttributeEntry] { itemAttributeToken }
 DescriptionContinuation { continuationLineToken continuationText }
 
 // ── Delimited blocks ──────────────────────────────────────────────────────────

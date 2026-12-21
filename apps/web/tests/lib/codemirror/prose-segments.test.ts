@@ -894,6 +894,10 @@ describe('extractProseSegments — paragraphs with no blank line between', () =>
     expect(segmentTexts('Text\n****\nside\n****\n')).toEqual(['Text', 'side']);
   });
 
+  test('a definition an attribute entry cuts through is one text', () => {
+    expect(segmentTexts('Term:: text\n:note: x\nmore\n')).toEqual(['Term', 'text\nmore']);
+  });
+
   test('a sentence a conditional directive cuts through is one text', () => {
     expect(segmentTexts('The text here\nifdef::x[]\ncontinues here\nendif::[]\nand ends.\n')).toHaveLength(1);
   });

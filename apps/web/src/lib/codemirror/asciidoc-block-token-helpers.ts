@@ -732,6 +732,20 @@ function lineWraps(input: PeekInput): boolean {
   return !(first === DOT && input.peek(back + 1) !== SPACE && input.peek(back + 1) !== DOT);
 }
 
+/** An attribute entry, `:name: value` or either way to unset one. */
+const ATTRIBUTE_ENTRY_RE = /^:!?[\p{L}\p{N}_][\p{L}\p{N}_-]*!?:(?:\s|$)/u;
+
+/**
+ * Whether the line at `offset` is an attribute entry.
+ *
+ * @param input - The look-ahead view over the input.
+ * @param offset - The first char of the line.
+ * @returns `true` for `:name: value`, `:name!:` or `:!name:`.
+ */
+export function isAttributeEntryLine(input: PeekInput, offset: number): boolean {
+  return input.peek(offset) === COLON && ATTRIBUTE_ENTRY_RE.test(lineAt(input, offset));
+}
+
 /** A block title, an attribute entry or an admonition label at a line's start. */
 const ENDS_TERM_LINE_TEXT_RE = /^(?:\.[^\s.[]|:!?[\p{L}\p{N}_][\p{L}\p{N}_-]*!?:(?:\s|$)|(?:NOTE|TIP|WARNING|IMPORTANT|CAUTION): )/u;
 
@@ -755,9 +769,13 @@ export function endsTermLineText(input: PeekInput, offset: number): boolean {
  * @returns `true` right below a definition written on its term's line.
  */
 export function isUnderTermText(input: PeekInput, offset: number): boolean {
-  if (input.peek(offset - 1) !== NEWLINE) return false;
-  let start = offset - 1;
-  while (input.peek(start - 1) !== NEWLINE && input.peek(start - 1) !== -1) start--;
+  let start = offset;
+  // Attribute entries between are dropped, so the line below them is still right under the definition.
+  do {
+    if (input.peek(start - 1) !== NEWLINE) return false;
+    start--;
+    while (input.peek(start - 1) !== NEWLINE && input.peek(start - 1) !== -1) start--;
+  } while (isAttributeEntryLine(input, start));
   const term = findDescriptionTerm({ peek: (at: number): number => input.peek(start + at) });
   if (term === null || startsListMarker(input, start)) return false;
   return lineAt(input, start + term.termLength).replace(/^[:;]+/, '').trim() !== '';

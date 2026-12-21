@@ -51,6 +51,8 @@ export const LIST_OPEN = 1;
 export const LIST_ATTACHING = 2;
 /** Blank lines followed the item or what it holds: only a `+` still goes on with it. */
 export const LIST_AFTER_BLANK = 3;
+/** One blank line followed a `+`: the next block still attaches, but after a second one the item is over. */
+export const LIST_ATTACHING_AFTER_BLANK = 4;
 
 /**
  * A table open at a position: its fence, cell separator and column styles, and where its next cell
@@ -122,7 +124,7 @@ export interface BlockContext {
   readonly pending: PendingAttributes | null;
   /** The fence line of the open verbatim block (`------`), which only the same line closes; `null` outside one. */
   readonly verbatim: string | null;
-  /** The list continuation state at the current level: {@link LIST_NONE} … {@link LIST_AFTER_BLANK}. */
+  /** The list continuation state at the current level: {@link LIST_NONE} … {@link LIST_ATTACHING_AFTER_BLANK}. */
   readonly list: number;
   /** The list continuation state of the level outside each open frame, saved when it opened. */
   readonly outerLists: readonly number[];
@@ -173,7 +175,7 @@ export function pendingStyle(context: BlockContext): string | null {
  * Where the current level stands to a list item's continuation chain.
  *
  * @param context - The parse context.
- * @returns One of {@link LIST_NONE} … {@link LIST_AFTER_BLANK}.
+ * @returns One of {@link LIST_NONE} … {@link LIST_ATTACHING_AFTER_BLANK}.
  */
 export function listState(context: BlockContext): number {
   return context.list;
@@ -485,7 +487,7 @@ function readFence(input: InputStream, canonical: string): string {
 
 /** What a block opening at the current level keeps of the list state: whether a `+` attaches it. */
 function enteredList(list: number): number {
-  return list === LIST_ATTACHING ? LIST_ATTACHING : LIST_NONE;
+  return list === LIST_ATTACHING || list === LIST_ATTACHING_AFTER_BLANK ? LIST_ATTACHING : LIST_NONE;
 }
 
 /** The list continuation state after a block closes, from the state it opened in. */
@@ -508,16 +510,16 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     exampleDelim, sidebarDelim, quoteDelim, openDelim, tableDelim,
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
     listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim,
-    listContinuationToken, attachedContinuationToken, itemCommentToken,
+    listContinuationToken, attachedContinuationToken, itemAttributeToken,
     conditionalToken, diagramDeclToken, admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken,
     admonImportantAttrToken, admonCautionAttrToken,
   } = T;
   const continuations = new Set([listContinuationToken, attachedContinuationToken]);
-  // The lines that describe the block below rather than start it, and those Asciidoctor drops or
-  // resolves before it reads blocks.
+  // The lines that describe the block below rather than start it, and those resolved before it is read.
+  // A comment is not one of them: a delimited block below it no longer attaches, though text does.
   const leadsBlock = new Set([blockTitleToken, blockAttrToken, blockAnchorToken, stemAttrToken, blockColsToken, diagramDeclToken,
     admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken,
-    commentLineToken, itemCommentToken, conditionalToken]);
+    attrEntryToken, itemAttributeToken, conditionalToken]);
   const listMarkers = new Set([T.unorderedMarker, T.orderedMarker, T.checkDoneMarker, T.checkTodoMarker,
     T.calloutListMarker, T.descListToken]);
 
@@ -532,7 +534,10 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     // A token inside a line belongs to the line's block.
     if (input.pos > 0 && input.peek(-1) !== 10) return list;
     const isBlank = input.peek(0) === 10 || term === blankLineToken;
-    if (list === LIST_ATTACHING) return isBlank || leadsBlock.has(term) ? list : LIST_OPEN;
+    if (list === LIST_ATTACHING || list === LIST_ATTACHING_AFTER_BLANK) {
+      if (isBlank) return list === LIST_ATTACHING ? LIST_ATTACHING_AFTER_BLANK : LIST_NONE;
+      return leadsBlock.has(term) ? list : LIST_OPEN;
+    }
     if (isBlank) return LIST_AFTER_BLANK;
     return list === LIST_OPEN || term === conditionalToken ? list : LIST_NONE;
   }

@@ -1273,12 +1273,38 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(collectNodes(tree, 'TableCell')).toEqual([{ from: 27, to: 33 }]);
   });
 
-  test('a title, an attribute entry or an admonition right under a definition on its term line ends it', () => {
-    for (const line of ['NOTE: y* c', '.Usage x* y', ':x: y* c']) {
+  test('a title or an admonition right under a definition on its term line ends it', () => {
+    for (const line of ['NOTE: y* c', '.Usage x* y']) {
       const tree = parseDocument(`Term:: a *b\n${line}\n`);
       expect(collectNodes(tree, 'Bold')).toEqual([]);
       expect(collectNodes(tree, 'DescriptionList')).toEqual([{ from: 0, to: 12 }]);
     }
+  });
+
+  test.each([
+    ['* a\n+\nNOTE: n\n+\nlast\n', 'AdmonitionNoteParagraph', { from: 6, to: 14 }],
+    ['* a\n+\n.T\nPara\n+\nlast\n', 'BlockTitle', { from: 6, to: 9 }],
+  ])('the line after a `+` in %j starts a block, here a %s', (source, node, range) => {
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, node)).toEqual([range]);
+    expect(collectNodes(tree, 'AttachedContinuation')).toEqual([{ from: 14, to: 16 }]);
+  });
+
+  test('an attribute entry right under a definition on its term line is dropped from its text', () => {
+    const tree = parseDocument('Term:: text *b\n:a: 1\n:b: 2* x\nmore\n');
+    expect(collectNodes(tree, 'AttributeEntry')).toEqual([{ from: 15, to: 21 }, { from: 21, to: 30 }]);
+    expect(collectNodes(tree, 'DescriptionList')).toEqual([{ from: 0, to: 35 }]);
+    expect(collectNodes(tree, 'Bold')).toEqual([]);
+    expect(hasNode(parseDocument('Term:: text\n:a: 1\nNOTE: n\n'), 'AdmonitionNoteParagraph')).toBe(true);
+  });
+
+  test.each([
+    ['2+|wide', { from: 27, to: 35 }, 'TableCell'],
+    ['a|next', { from: 27, to: 34 }, 'AsciidocTableCell'],
+  ])('a styled paragraph in a cell leaves %j its specifier', (cell, range, node) => {
+    const tree = parseDocument(`|===\na|\n[source]\ncode here\n${cell}\n|===\n`);
+    expect(collectNodes(tree, 'VerbatimParagraph')).toEqual([{ from: 17, to: 27 }]);
+    expect(collectNodes(tree, node)).toContainEqual(range);
   });
 
   test('once a definition runs on, or starts under its term, such a line is its text', () => {
@@ -1354,7 +1380,8 @@ describe('AsciiDoc Lezer Grammar', () => {
     ['* a\n+\n[NOTE]\n====\nx\n====\n+\nz\n', 25],
     ['* a\n+\n[mermaid]\n----\nx\n----\n+\nz\n', 28],
     ['* item\n+\n----\nx\n----\n// c\n+\nsecond\n', 26],
-    ['* item\n+\n// c\n----\nx\n----\n+\nText\n', 26],
+    ['* item\n+\n:n: v\n----\ny\n----\n+\nlast\n', 27],
+    ['* item\n+\n\nText\n+\nlast\n', 15],
     ['* a\n+\nimage::x[]\n.T\nimage::y[]\n+\nText\n', 31],
     ['* a\n+\n----\nc\n----\n[NOTE]\nPara\n+\nText\n', 30],
     ['* a\n\nifndef::x[]\n+\nText\nendif::[]\n', 17],
@@ -1399,6 +1426,10 @@ describe('AsciiDoc Lezer Grammar', () => {
     '* item\n+\n----\nx\n----\n....\ny\n....\n+\nText\n',
     '* item\n\nPara\n+\nmore\n',
     '* a\n\n// c\n+\nText\n',
+    '* item\n+\n// c\n----\nx\n----\n+\nlast\n',
+    '* item\n+\n\n\n----\nx\n----\n+\nlast\n',
+    '* item\n+\n\n\nText\n+\nlast\n',
+    '* item\n+\n.T\n// c\n----\ny\n----\n+\nlast\n',
     '* a\n+\n----\nc\n----\n\n// c\n+\nText\n',
     "* a\n+\n----\nx\n----\n'''\n\nPara\n\n+\nText\n",
   ])('a `+` line in %j that no list item owns is paragraph text', (source) => {
