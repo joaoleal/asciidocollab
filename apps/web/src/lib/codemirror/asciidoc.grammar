@@ -457,8 +457,10 @@ HardBreak     { hardBreakToken }
 
   // Generic mid-line inline macro `name:target[args]` (link/mailto/menu/xref/image/…). A SINGLE
   // colon after the name (the char after it is not `:`/`[`/space) keeps block macros (`name::`)
-  // and the immediate-`[` UI/math macros out; it requires `[args]` so a plain `note:foo` stays text.
-  inlineMacroMark { $[a-zA-Z] $[a-zA-Z0-9-]* ":" ![:\[ \t\n] ![\[\n]* "[" ![\]\n]* "]" }
+  // and the immediate-`[` UI/math macros out; it requires `[args]` so a plain `note:foo` stays text. The
+  // target holds no space (`Note:see the docs [sic]` is prose); the few macros whose target may are
+  // read by the external tokenizer.
+  inlineMacroMark { $[a-zA-Z] $[a-zA-Z0-9-]* ":" ![:\[ \t\n] ![\[ \t\n]* "[" ![\]\n]* "]" }
   // The inline macros whose target is empty, so `inlineMacroMark` (which needs one) misses them:
   // index terms and the inline passthrough. Unparsed, an `indexterm:[…]` reached the checker as text.
   targetlessMacroMark { ("indexterm:" | "indexterm2:" | "pass:") "[" ![\]\n]* "]" }

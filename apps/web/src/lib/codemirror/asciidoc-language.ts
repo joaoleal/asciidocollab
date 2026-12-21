@@ -3,6 +3,7 @@ import { parseMixed, type Parser } from '@lezer/common';
 import { styleTags } from '@lezer/highlight';
 import type { LRParser } from '@lezer/lr';
 import { parser } from './asciidoc-parser.js';
+import { createNestedContext } from './asciidoc-block-context-logic';
 import { asciidocHighlightTags, SPAN_TAGS } from './asciidoc-highlight-tags';
 import { nestInlineMarkup } from './asciidoc-inline-nesting';
 import { nestSourceBody } from './asciidoc-source-highlight';
@@ -12,20 +13,26 @@ const LANGUAGE_DATA = { commentTokens: { line: '//' } };
 // The nested text is AsciiDoc too: commands that ask for its language data (toggle comment) find it.
 const nestedLanguageData = defineLanguageFacet(LANGUAGE_DATA);
 
+const plainContext = createNestedContext(-1);
+const italicContext = createNestedContext('_'.codePointAt(0) ?? -1);
+
 /** The parsers for text nested in formatting spans, by the names of the spans around it. */
 const nestedParsers = new Map<string, Parser>();
 
 /**
- * The AsciiDoc parser for the text inside `spans`. The highlighter starts a nested tree unstyled, so the
+ * The AsciiDoc parser for the text inside `spans`, `innermost` the one right around it. The highlighter starts a nested tree unstyled, so the
  * parser styles its whole text as the spans around it do.
  */
-function nestedParser(spans: ReadonlySet<string>): Parser {
-  const key = [...spans].toSorted().join(' ');
+function nestedParser(spans: ReadonlySet<string>, innermost: string): Parser {
+  // Only an italic span's mark counts as part of a word, so only it changes what may stand against it.
+  const inItalic = innermost === 'Italic';
+  const key = `${[...spans].toSorted().join(' ')} ${inItalic}`;
   const known = nestedParsers.get(key);
   if (known !== undefined) return known;
   const tags = [...spans].flatMap((span) => SPAN_TAGS[span] ?? []);
   const built = withNestedParsers(spans).configure({
     top: 'InlineText',
+    contextTracker: inItalic ? italicContext : plainContext,
     props: [styleTags({ 'InlineText/...': tags }), languageDataProp.add({ InlineText: nestedLanguageData })],
   });
   nestedParsers.set(key, built);
@@ -41,7 +48,7 @@ function withNestedParsers(spans: ReadonlySet<string>): LRParser {
   return parser.configure({
     props: [asciidocHighlightTags],
     wrap: parseMixed((node, input) => nestSourceBody(node, input) ??
-      nestInlineMarkup(node, input, (span) => nestedParser(new Set([...spans, span])))),
+      nestInlineMarkup(node, input, (span) => nestedParser(new Set([...spans, span]), span))),
   });
 }
 

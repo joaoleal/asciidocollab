@@ -1393,6 +1393,29 @@ describe('AsciiDoc Lezer Grammar', () => {
       }
     });
 
+  // Each case: a document, the node of the indented or attributed block, and its text.
+  test.each([
+    ['a:: b\n+\n  t\nc:: d\n', 'VerbatimParagraph', '  t\n'],
+    ['a:: b\n\n  t\nc:: d\n', 'VerbatimParagraph', '  t\n'],
+    ['a:: b\n+\n  t\n* d\n', 'VerbatimParagraph', '  t\n* d\n'],
+    ['* a\n+\n  t\n* b\n', 'VerbatimParagraph', '  t\n* b\n'],
+    ['* a\n+\n....\nx\n....\n  t\n* b\n', 'VerbatimParagraph', '  t\n'],
+    ['a:: b\n[NOTE]\nx\nc:: d\n', 'Paragraph', 'x\nc:: d\n'],
+    ['a:: b\n[source]\nx\nc:: d\n', 'VerbatimParagraph', 'x\nc:: d\n'],
+    ['a:: b\n[source]\nc:: d\n', 'VerbatimParagraph', 'c:: d\n'],
+    ['a:: b\n+\n[NOTE]\nx\nc:: d\n', 'Paragraph', 'x\n'],
+    ['* a\n[NOTE]\nx\n. c\n* b\n', 'Paragraph', 'x\n. c\n'],
+    ['* a\n[.lead]\nx\n. c\n* b\n', 'Paragraph', 'x\n'],
+    ['* a\nx:: b\n[NOTE]\ny\n* c\n', 'Paragraph', 'y\n'],
+  ])('in %j the %s ends where Asciidoctor ends it', (source, node, text) => {
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, node).map(({ from, to }) => source.slice(from, to))).toEqual([text]);
+  });
+
+  test('a list below attribute lines nests in the entry above', () => {
+    expect(collectNodes(parseDocument('a:: b\n[loweralpha]\n. c\nd:: e\n'), 'DescriptionList')).toHaveLength(2);
+  });
+
   test('the marker of a list outside an attached block is text inside it', () => {
     const source = '* a\n+\n====\n. x\n+\ny\n* z\n====\n';
     const tree = parseDocument(source);

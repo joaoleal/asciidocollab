@@ -46,8 +46,9 @@ import {
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
-  openVerbatimFence, pendingStyle, pendingTableFormat, listState, markerEndsParagraph, continuesOpenList, cellSeparators, outerCellSeparators,
+  openVerbatimFence, pendingStyle, pendingTableFormat, listState, markerEndsParagraph, markerEndsLiteral, continuesOpenList, standsInList, cellSeparators, outerCellSeparators,
   LIST_NONE, LIST_ATTACHING, LIST_AFTER_BLANK, LIST_ATTACHED, LIST_BARE_TERM, LIST_WRAPPED,
+  type BlockContext,
 } from './asciidoc-block-context-logic';
 
 /**
@@ -413,11 +414,27 @@ function startsBlockAttributesAt(input: InputStream, offset: number): boolean {
   return isBlockAnchorLine(line) || isBlockAttributeLine(line);
 }
 
+/**
+ * The char outside a nested text that a mark at its edge abuts. Asciidoctor reads bold, code and passthroughs before
+ * the marks that hold them turn into tags, so the `_` of `_*a*_` stands against the `*`; a highlight, a
+ * later one, sees no mark there.
+ */
+function edgeAt(stack: Stack, mark: number): number {
+  const context: BlockContext = stack.context;
+  return mark === STAR || mark === BACKTICK || mark === PLUS ? (context.edge ?? -1) : -1;
+}
+
 /** Whether the line at `offset` is the next item of a list that is still open. */
 function startsOpenListItem(input: InputStream, stack: Stack, offset: number): boolean {
   if (listState(stack.context) === LIST_NONE) return false;
   const marker = listMarkerKey(input, offset);
   return marker !== null && continuesOpenList(stack.context, marker);
+}
+
+/** Whether the line at `offset`, in an indented literal paragraph of a list item, starts the next item. */
+function endsLiteral(input: InputStream, stack: Stack, offset: number): boolean {
+  const marker = listState(stack.context) === LIST_NONE ? null : listMarkerKey(input, offset);
+  return marker !== null && markerEndsLiteral(stack.context, marker);
 }
 
 /** Whether the line at `offset`, in a paragraph of a list item, starts the next item instead of running on. */
@@ -558,14 +575,16 @@ function roleAttributeLength(input: InputStream): number {
  * @param input - The token position, on the first `+`.
  * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
  * @param memo - The parse's scan memo and the cursor's absolute position.
+ * @param edge - The char outside the input, when it is text nested in a span.
  * @returns The passthrough's length, marks included, or `null`.
  */
-function passthroughLength(input: InputStream, stops: CellStops | undefined, memo: { memo: SpanScanMemo; position: number }): number | null {
+function passthroughLength(input: InputStream, stops: CellStops | undefined, memo: { memo: SpanScanMemo; position: number },
+  edge: number): number | null {
   if (input.peek(1) === PLUS && input.peek(2) === PLUS) {
     const length = triplePassthroughLength(input, stops, memo);
     if (length !== null) return length;
   }
-  return scanInlineMark(input, PLUS, input.peek(-1), stops, memo)?.length ?? null;
+  return scanInlineMark(input, PLUS, input.peek(-1), stops, memo, edge)?.length ?? null;
 }
 
 /**
@@ -713,14 +732,14 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // A section stands in no block and in no list, which goes on past blank lines when a marker follows.
     const list = listState(stack.context);
     const sectionsAllowed = titleMayStand(stack) &&
-      (list === LIST_NONE || DISCRETE_STYLES.has(style) || (list === LIST_AFTER_BLANK && listMarkerKey(input, 0) === null));
+      (!standsInList(stack.context) || DISCRETE_STYLES.has(style) || (list === LIST_AFTER_BLANK && listMarkerKey(input, 0) === null));
     // A verbatim style above (`[source,bash]`, `[literal]`, `[comment]`) makes the paragraph or the
     // `--` open block below verbatim. Checked before any marker, which such a body does not have.
     const styled = styledBodyTokens.get(style);
     if (styled !== undefined && stack.canShift(styled) && !startsOpenListItem(input, stack, 0) &&
         startsStyledBody(input, LIST_VERBATIM_STYLES.has(style), sectionsAllowed)) {
       // An item's lines end at a fence no `+` joins to it.
-      const inList = list !== LIST_NONE;
+      const inList = standsInList(stack.context);
       const endsItem = (line: number): boolean => startsOpenListItem(input, stack, line) || (inList && startsDelimitedBlock(input, line));
       const length = LIST_VERBATIM_STYLES.has(style)
         ? verbatimBodyLength(input, openFences(stack.context), cellStopsAt(stack), endsItem)
@@ -1265,7 +1284,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       const token = mark === PLUS ? passthroughMarkToken : (mark === HASH ? roleSpanToken : emphasisTokens.get(mark));
       const view = { peek: (offset: number): number => input.peek(rolePrefix + offset) };
       const span = token !== undefined && stack.canShift(token)
-        ? scanInlineMark(view, mark, input.peek(-1), cellStops, { memo: scanMemo(input).memo, position: input.pos + rolePrefix })
+        ? scanInlineMark(view, mark, input.peek(-1), cellStops, { memo: scanMemo(input).memo, position: input.pos + rolePrefix }, edgeAt(stack, mark))
         : null;
       if (token !== undefined && span !== null) {
         input.advance(rolePrefix + span.length);
@@ -1305,7 +1324,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // An inline passthrough: `+++raw+++`, `++raw++`, or `+raw+` at word boundaries.
     if (input.next === PLUS && !startsOwnLineAt(input, stack) && stack.canShift(passthroughMarkToken) &&
         !(isLineStart(input) && startsDelimitedBlock(input))) {
-      const length = passthroughLength(input, cellStops, scanMemo(input));
+      const length = passthroughLength(input, cellStops, scanMemo(input), edgeAt(stack, PLUS));
       if (length !== null) {
         input.advance(length);
         input.acceptToken(passthroughMarkToken);
@@ -1323,7 +1342,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (emphasis !== undefined && !startsOwnLine && !opensBlock) {
       const token = emphasis;
       if (stack.canShift(token)) {
-        const span = scanInlineMark(input, input.next, input.peek(-1), cellStops, scanMemo(input));
+        const span = scanInlineMark(input, input.next, input.peek(-1), cellStops, scanMemo(input), edgeAt(stack, input.next));
         if (span !== null) {
           for (let index = 0; index < span.length; index++) input.advance();
           input.acceptToken(token);
@@ -1498,7 +1517,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       // An indented line right under a `+` is a literal paragraph.
       if (listState(stack.context) === LIST_ATTACHING && (firstChar === SPACE || firstChar === TAB) &&
           listMarkerKey(input, 0) === null && stack.canShift(verbatimParagraphToken)) {
-        input.acceptTokenTo(verbatimParagraphToken, lineStart + paragraphLength(input, 0, cellStopsAt(stack)));
+        input.acceptTokenTo(verbatimParagraphToken, lineStart + paragraphLength(input, 0, cellStopsAt(stack), (line) => endsLiteral(input, stack, line)));
         return;
       }
       // Text a `+` attached runs on over the marker of a list that is not open.
@@ -1530,7 +1549,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // An indented line that starts a block is a literal paragraph (an indented line inside a paragraph
     // or a list item's text was absorbed above); under a style it is a paragraph of that style.
     if ((firstChar === SPACE || firstChar === TAB) && pendingStyle(stack.context) === null && stack.canShift(verbatimParagraphToken)) {
-      input.acceptTokenTo(verbatimParagraphToken, lineStart + paragraphLength(input, lineStart - input.pos, cellStopsAt(stack)));
+      input.acceptTokenTo(verbatimParagraphToken, lineStart + paragraphLength(input, lineStart - input.pos, cellStopsAt(stack),
+        (line) => endsLiteral(input, stack, line)));
     }
   };
 }

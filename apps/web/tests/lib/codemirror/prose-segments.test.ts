@@ -69,6 +69,18 @@ describe('extractProseSegments', () => {
     expect(segments[0]).toBe('Visit Code now');
   });
 
+  test.each(['Note:see the docs [sic] for more', 'The ratio:one to two [1] holds', 'An image:x [alt] here'])(
+    '%s holds no macro, for its target would hold a space', (text) => {
+      expect(segmentTexts(`${text}\n`)).toEqual([text]);
+    });
+
+  test.each([
+    ['See image:my pic.png[alt] now', 'See Code now'], ['See menu:My File[Save] now', 'See Code now'],
+    ['See xref:my sec[the section] now', 'See the section now'],
+  ])('%s names a target with a space in it', (text, visible) => {
+    expect(segmentTexts(`${text}\n`)).toEqual([visible]);
+  });
+
   test('the sentence punctuation after a bare URL stays prose', () => {
     expect(segmentTexts('Visit https://x.org/a. Then (https://x.org/b), done.\n')).toEqual(['Visit Code. Then (Code), done.']);
   });

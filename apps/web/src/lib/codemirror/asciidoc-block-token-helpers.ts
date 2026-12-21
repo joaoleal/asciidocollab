@@ -720,11 +720,14 @@ export function continuesInline(input: PeekInput, offset: number): boolean {
  * attribute entry are a line each, so a span on them ends with the line.
  *
  * @param input - The look-ahead view over the input.
+ * @param position - The cursor's absolute position, when known.
  * @returns `true` when the cursor's line belongs to wrappable text.
  */
-function lineWraps(input: PeekInput): boolean {
+function lineWraps(input: PeekInput, position = 0): boolean {
   let back = 0;
   while (input.peek(back - 1) !== NEWLINE && input.peek(back - 1) !== -1) back--;
+  // The input starts past the document's start: it is the text of a span, which wraps wherever it does.
+  if (input.peek(back - 1) === -1 && position + back > 0) return true;
   const first = input.peek(back);
   if (first === EQUALS || first === COLON || first === LBRACK) return false;
   // A two-line section title is one line: its underline follows.
@@ -837,17 +840,18 @@ export function isUnderTermText(input: PeekInput, offset: number): boolean {
  * @param from - The offset the closer may start at.
  * @param closesAt - Whether a closer starts at an offset.
  * @param ends - Whether the text ends at an offset (a cell separator), with no closer.
+ * @param position - The cursor's absolute position, when known.
  * @returns The closer's offset, or `null` when the text ends first.
  */
 function findCloser(input: PeekInput, from: number, closesAt: (offset: number) => boolean,
-  ends: (offset: number) => boolean): { closer: number | null; end: number } {
+  ends: (offset: number) => boolean, position?: number): { closer: number | null; end: number } {
   let wraps: boolean | undefined;
   for (let offset = from; ; offset++) {
     const code = input.peek(offset);
     if (code === -1 || ends(offset)) return { closer: null, end: offset };
     if (code === NEWLINE) {
       const isFirstLine = wraps === undefined;
-      wraps ??= lineWraps(input);
+      wraps ??= lineWraps(input, position);
       if (!wraps || !continuesInline(input, offset + 1) ||
           (isFirstLine && endsTermLineText(input, offset + 1) && isUnderTermText(input, offset + 1))) return { closer: null, end: offset };
       continue;
@@ -874,7 +878,7 @@ function rememberedCloser(input: PeekInput, from: number, key: string,
     const known = memo.memo.lookup(key, memo.position + from);
     if (known !== undefined) return known === null ? null : known - memo.position;
   }
-  const { closer, end } = findCloser(input, from, closesAt, ends);
+  const { closer, end } = findCloser(input, from, closesAt, ends, memo?.position);
   memo?.memo.remember(key, memo.position + from, memo.position + end, closer !== null);
   return closer;
 }
@@ -908,6 +912,9 @@ const TARGETLESS_MACROS = new Set(['footnote', 'footnoteref', 'pass', 'stem', 'l
  */
 const MULTILINE_MACROS = new Set(['link', 'mailto', 'xref', 'image', 'icon', 'footnote', 'footnoteref', 'pass', 'stem',
   'latexmath', 'asciimath', 'indexterm', 'indexterm2', 'http', 'https', 'ftp', 'irc', 'file']);
+
+/** The macros whose target may hold spaces (`image:my photo.png[]`, `menu:My File[Save]`). */
+const SPACED_TARGET_MACROS = new Set(['image', 'icon', 'menu', 'xref']);
 
 /** The math macros: their brackets hold a formula, read by the stem rules. */
 const STEM_MACROS = new Set(['stem', 'latexmath', 'asciimath']);
@@ -975,10 +982,13 @@ export function inlineMacroAt(input: PeekInput, stops: CellStops | undefined,
   offset++;
   const targetStart = offset;
   if (input.peek(offset) !== LBRACK) {
-    // A target: no space, never opening with a colon, running up to the `[`.
-    if (input.peek(offset) === COLON) return null;
-    while (offset < 4000 && !isSpaceOrEdge(input.peek(offset)) && input.peek(offset) !== LBRACK) offset++;
-    if (input.peek(offset) !== LBRACK) return null;
+    // A target: never opening with a colon or a space, running up to the `[`, with no space in it but
+    // for the macros that name a file or a title, where one may not stand before the `[`.
+    if (input.peek(offset) === COLON || isSpaceOrEdge(input.peek(offset))) return null;
+    const allowsSpaces = SPACED_TARGET_MACROS.has(name);
+    while (offset < 4000 && input.peek(offset) !== LBRACK && !endsCellAt(input, offset, stops) &&
+        (!isSpaceOrEdge(input.peek(offset)) || (allowsSpaces && isSpaceOrTab(input.peek(offset))))) offset++;
+    if (input.peek(offset) !== LBRACK || (name !== 'xref' && isSpaceOrTab(input.peek(offset - 1)))) return null;
   }
   const targetless = offset === targetStart;
   const kind: InlineMacroKind = name === 'footnote' || name === 'footnoteref'
@@ -1019,6 +1029,16 @@ export function triplePassthroughLength(input: PeekInput, stops: CellStops | und
   return closer !== null && closer > 3 ? closer + 3 : null;
 }
 
+/** Whether the text of a doubled-mark span, up to `end`, opens a single mark it does not close. */
+function opensInnerMark(input: PeekInput, mark: number, end: number): boolean {
+  let isOpen = false;
+  for (let offset = 2; offset < end; offset++) {
+    if (input.peek(offset) !== mark || input.peek(offset - 1) === mark || input.peek(offset + 1) === mark) continue;
+    isOpen = !isOpen && isConstrainedOpenBoundary(input.peek(offset - 1), mark) && !isSpaceOrEdge(input.peek(offset + 1));
+  }
+  return isOpen;
+}
+
 /**
  * Scan an inline emphasis span (`*bold*`/`_italic_`/`` `mono` ``) starting at the current cursor,
  * applying AsciiDoc's constrained/unconstrained boundary rules so an in-word mark (`a*b*c`,
@@ -1044,22 +1064,24 @@ export function triplePassthroughLength(input: PeekInput, stops: CellStops | und
  *   cell, so no span crosses it.
  * @param memo - The parse's scan memo and the cursor's absolute position, so a run of unclosed marks
  *   costs one scan, not one per mark.
+ * @param edge - The char standing outside the input, when it is text nested in another span.
  * @returns The {@link InlineMarkSpan} to consume, or `null` when no valid span forms here.
  */
 export function scanInlineMark(input: PeekInput, mark: number, before: number, stops?: CellStops,
-  memo?: { memo: SpanScanMemo; position: number }): InlineMarkSpan | null {
+  memo?: { memo: SpanScanMemo; position: number }, edge = -1): InlineMarkSpan | null {
   const endsCell = (offset: number): boolean => endsCellAt(input, offset, stops);
   // ── Unconstrained `XX…XX` (doubled mark) — matches anywhere, including mid-word. ──
   if (input.peek(1) === mark) {
-    // Of three marks in a row the first closes a single mark opened inside (`**see *that***`).
     const closer = rememberedCloser(input, 2, `${mark}:2${stops ?? ''}`, memo,
-      (offset) => input.peek(offset) === mark && input.peek(offset + 1) === mark &&
-        (input.peek(offset + 2) !== mark || input.peek(offset + 3) === mark), endsCell);
-    return closer !== null && closer > 2 ? { length: closer + 2, unconstrained: true } : null;
+      (offset) => input.peek(offset) === mark && input.peek(offset + 1) === mark, endsCell);
+    if (closer === null || closer <= 2) return null;
+    // Of three marks in a row the first closes a single mark opened inside (`**see *that***`).
+    const closesInner = input.peek(closer + 2) === mark && input.peek(closer + 3) !== mark && opensInnerMark(input, mark, closer);
+    return { length: closer + (closesInner ? 3 : 2), unconstrained: true };
   }
 
   // ── Constrained single mark — strict boundary rules. ──
-  if (!isConstrainedOpenBoundary(before, mark)) return null;
+  if (!isConstrainedOpenBoundary(before === -1 ? edge : before, mark)) return null;
   const afterOpen = input.peek(1);
   if (isSpaceOrEdge(afterOpen) || afterOpen === mark) return null; // no space/empty after opener
   // The closer must not abut whitespace on its inner side and must be followed by a boundary
@@ -1072,7 +1094,8 @@ export function scanInlineMark(input: PeekInput, mark: number, before: number, s
     while (input.peek(offset - run) === mark) run++;
     if (run % 2 === 0) return false;
     const beforeClose = input.peek(offset - 1);
-    const afterClose = input.peek(offset + 1);
+    const next = input.peek(offset + 1);
+    const afterClose = next === -1 ? edge : next;
     return beforeClose !== SPACE && beforeClose !== TAB && beforeClose !== NEWLINE &&
       (isSpaceOrEdge(afterClose) || isConstrainedCloseBoundary(afterClose, mark));
   }, endsCell);

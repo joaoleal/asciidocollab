@@ -1,5 +1,5 @@
 import { ContextTracker, type InputStream } from '@lezer/lr';
-import { listMarkerKey } from './asciidoc-block-token-helpers';
+import { isLineStart, listMarkerKey } from './asciidoc-block-token-helpers';
 
 /**
  * Document-header position tracking for the block tokenizer — the parse context that decides where an
@@ -60,6 +60,8 @@ export const LIST_ATTACHED = 5;
 export const LIST_BARE_TERM = 6;
 /** In an item's text past its first line, where a block macro is text; else as {@link LIST_OPEN}. */
 export const LIST_WRAPPED = 7;
+/** Below an attribute line or an anchor written straight under an item's text. */
+export const LIST_METADATA = 8;
 
 /**
  * A table open at a position: its fence, cell separator and column styles, and where its next cell
@@ -95,7 +97,7 @@ export interface TableFrame {
 
 /** The lists open at a level and where the level stands to their items' continuation chain. */
 export interface ListChain {
-  /** The continuation state: {@link LIST_NONE} … {@link LIST_WRAPPED}. */
+  /** The continuation state: {@link LIST_NONE} … {@link LIST_METADATA}. */
   readonly state: number;
   /** The marker of each open list, outermost first, as {@link listMarkerKey} names it. */
   readonly markers: readonly string[];
@@ -146,6 +148,8 @@ export interface BlockContext {
   readonly list: ListChain;
   /** The lists open at the level outside each open frame, saved when it opened. */
   readonly outerLists: readonly ListChain[];
+  /** The char standing just outside a nested text, at both its ends; absent in a document. */
+  readonly edge?: number;
   /** The context's hash; the five plain header states hash to their own number. */
   readonly hash: number;
 }
@@ -193,7 +197,7 @@ export function pendingStyle(context: BlockContext): string | null {
  * Where the current level stands to a list item's continuation chain.
  *
  * @param context - The parse context.
- * @returns One of {@link LIST_NONE} … {@link LIST_WRAPPED}.
+ * @returns One of {@link LIST_NONE} … {@link LIST_METADATA}.
  */
 export function listState(context: BlockContext): number {
   return context.list.state;
@@ -222,7 +226,32 @@ export function markerEndsParagraph(context: BlockContext, marker: string): bool
  * @returns `true` when a list of that kind is open.
  */
 export function continuesOpenList(context: BlockContext, marker: string): boolean {
-  return context.list.state !== LIST_NONE && context.list.markers.includes(marker);
+  const { state, markers } = listBelowMetadata(context.list, pendingStyle(context));
+  return state !== LIST_NONE && markers.includes(marker);
+}
+
+/**
+ * Whether the block that starts here stands in a list item.
+ *
+ * @param context - The parse context.
+ * @returns `false` outside every list, also where the attribute line above ends the only ones open.
+ */
+export function standsInList(context: BlockContext): boolean {
+  return listBelowMetadata(context.list, pendingStyle(context)).state !== LIST_NONE;
+}
+
+/**
+ * Whether a list marker ends the indented literal paragraph above it. Asciidoctor reads one under an
+ * item's `+` or past a blank line over any marker but the next term of the innermost description list;
+ * one straight below a block ends at every marker.
+ *
+ * @param context - The parse context.
+ * @param marker - The marker, as {@link listMarkerKey} names it.
+ * @returns `true` when a list item starts at the marker.
+ */
+export function markerEndsLiteral(context: BlockContext, marker: string): boolean {
+  const { state, markers } = context.list;
+  return state === LIST_OPEN || (state !== LIST_NONE && isTermSeparator(marker) && markers.at(-1) === marker);
 }
 
 /**
@@ -539,6 +568,27 @@ function readFence(input: InputStream, canonical: string): string {
   return canonical[0].repeat(length);
 }
 
+/** Whether a list's kind is a description list's. */
+function isTermSeparator(marker: string): boolean {
+  return marker.startsWith('::') || marker === ';;';
+}
+
+/** The styles that make the paragraph below them a block; under any other it is an item's text. */
+const BLOCK_STYLES = new Set(['quote', 'verse', 'abstract', 'partintro', 'example', 'sidebar', 'open', 'source', 'listing',
+  'literal', 'pass', 'comment', 'normal', 'NOTE', 'TIP', 'WARNING', 'IMPORTANT', 'CAUTION']);
+
+/**
+ * The lists open for a block below attribute lines that stand right under an item's text: the lines end
+ * a description list, while a bulleted or numbered item goes on.
+ */
+function listBelowMetadata(list: ListChain, style: string | null): ListChain {
+  if (list.state !== LIST_METADATA) return list;
+  const markers = list.markers.slice(0, list.markers.findLastIndex((marker) => !isTermSeparator(marker)) + 1);
+  if (markers.length === 0) return NO_LIST;
+  const isBlock = markers.length < list.markers.length || (style !== null && BLOCK_STYLES.has(style));
+  return { state: isBlock ? LIST_ATTACHED : LIST_OPEN, markers };
+}
+
 /** What a block opening at the current level keeps of its lists: they stay open only when a `+` attaches it. */
 function enteredList(list: ListChain): ListChain {
   return list.state === LIST_ATTACHING || list.state === LIST_ATTACHING_AFTER_BLANK ? { ...list, state: LIST_ATTACHING } : NO_LIST;
@@ -590,6 +640,8 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken,
     attrEntryToken, itemAttributeToken, conditionalToken]);
   const commentLines = new Set([commentLineToken, T.itemCommentToken]);
+  const attributeLines = new Set([blockAttrToken, blockAnchorToken, stemAttrToken, blockColsToken, diagramDeclToken,
+    admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken]);
   const listMarkers = new Set([T.unorderedMarker, T.orderedMarker, T.checkDoneMarker, T.checkTodoMarker,
     T.calloutListMarker, T.descListToken]);
 
@@ -597,9 +649,14 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
    * The lists open after a token at the current level. They move on tokens alone: lezer marks a cached
    * node with the context its tokens left, but not with one a reduction leaves.
    */
-  function listAfter(list: ListChain, term: number, input: InputStream | null): ListChain {
+  function listAfter(before: BlockContext, term: number, input: InputStream | null): ListChain {
+    const { list } = before;
     if (listMarkers.has(term)) return markedList(list, input === null ? null : listMarkerKey(input, 0));
     if (term === T.descTermSeparator && input !== null && endsTermLine(input)) return { ...list, state: LIST_BARE_TERM };
+    if (list.state === LIST_METADATA && input !== null && isLineStart(input) && input.peek(0) !== 10 &&
+        term !== blankLineToken && !leadsBlock.has(term) && !commentLines.has(term)) {
+      return listBelowMetadata(list, pendingStyle(before));
+    }
     const state = listStateAfter(list.state, term, input);
     if (state === list.state) return list;
     return state === LIST_NONE ? NO_LIST : { ...list, state };
@@ -610,7 +667,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     if (continuations.has(term)) return LIST_ATTACHING;
     if (state === LIST_NONE || input === null) return state;
     // A token inside a line belongs to the line's block.
-    if (input.pos > 0 && input.peek(-1) !== 10) return state;
+    if (!isLineStart(input)) return state;
     const isBlank = input.peek(0) === 10 || term === blankLineToken;
     if (state === LIST_ATTACHING || state === LIST_ATTACHING_AFTER_BLANK) {
       if (isBlank) return state === LIST_ATTACHING ? LIST_ATTACHING_AFTER_BLANK : LIST_NONE;
@@ -623,6 +680,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     if (term === T.continuationLineToken) return state === LIST_ATTACHED ? LIST_ATTACHED : LIST_WRAPPED;
     // An indented literal paragraph below blank lines is the item's still.
     if (term === verbatimParagraphToken && (input.peek(0) === 32 || input.peek(0) === 9)) return LIST_OPEN;
+    if (attributeLines.has(term) && state !== LIST_AFTER_BLANK && state !== LIST_ATTACHED) return LIST_METADATA;
     if (state === LIST_BARE_TERM) return listStateAfterBareTerm(term);
     return state !== LIST_AFTER_BLANK || term === conditionalToken ? state : LIST_NONE;
   }
@@ -746,7 +804,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
         return contextOf(BODY, [...frames.slice(0, -1), placeCell(innermost, spec)], null, null, NO_LIST, state.outerLists);
       }
       const pending = pendingAfter(state, term, stream);
-      const list = listAfter(state.list, term, stream);
+      const list = listAfter(state, term, stream);
       // Most tokens change nothing: keep the very same context rather than build and hash a new one.
       if (header === state.header && pending === state.pending && list === state.list) return state;
       return contextOf(header, frames, pending, state.verbatim, list, state.outerLists);
@@ -762,4 +820,16 @@ function readCellSpecText(input: InputStream, separator: string): string {
   const { text } = readLine(input);
   const at = text.indexOf(separator);
   return at === -1 ? '' : text.slice(0, at);
+}
+
+/**
+ * Build the context tracker for text nested in a formatting span. No block opens in it, so its context
+ * never changes; it only names the char at the text's ends, which the nested parse cannot see.
+ *
+ * @param edge - The char outside the text.
+ * @returns The tracker for the nested parser.
+ */
+export function createNestedContext(edge: number): ContextTracker<BlockContext> {
+  const start: BlockContext = { ...headerContext(BODY), edge };
+  return new ContextTracker<BlockContext>({ start, hash: (context) => context.hash });
 }

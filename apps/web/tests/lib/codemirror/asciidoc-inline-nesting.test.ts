@@ -34,6 +34,8 @@ describe('markup nested in a formatting span', () => {
     ['A _see *this* now_ b.\n', '*this*', 'Bold', 'Italic'],
     ['A *see link:a.html[page]* b.\n', 'link:', 'InlineMacro', 'Bold'],
     ['A *see\nlink:a.html[page]* b.\n', 'link:', 'InlineMacro', 'Bold'],
+    ['A *[.big]#one\ntwo# three* b.\n', 'one', 'RoleSpan', 'Bold'],
+    ['A *.NET _core\nruntime_ x* b.\n', '_core', 'Italic', 'Bold'],
     ['A `{name}` b.\n', '{name}', 'AttributeReference', 'Monospace'],
     ['A [.big]#see <<x>># b.\n', '<<x>>', 'CrossReference', 'RoleSpan'],
     ['* a *b `c`* d\n', '`c`', 'Monospace', 'Bold'],
@@ -48,6 +50,29 @@ describe('markup nested in a formatting span', () => {
     const names = nodesAt('A *b _c `d {e}` f_ g* h.\n', '{e}');
     expect(names.filter((name) => ['AttributeReference', 'Monospace', 'Italic', 'Bold'].includes(name)))
       .toEqual(['AttributeReference', 'Monospace', 'Italic', 'Bold']);
+  });
+
+  test.each(['x _*a*_ y\n', 'x _*a* b_ y\n', 'x _b *a*_ y\n', 'x __*a*__ y\n', 'x _`a`_ y\n', 'x [.r]_*a*_ y\n', 'x *b _`a`_* y\n'])(
+    'the underscore keeps the marks against it in %j plain text', (source) => {
+      const names = nodesAt(source, 'a');
+      expect(names).toContain('Italic');
+      expect(names.indexOf('Italic')).toBe(names.indexOf('InlineText') + 1);
+    });
+
+  test.each([['x _#a#_ y\n', 'Highlight'], ['x _**a**_ y\n', 'Bold'], ['x *_a_* y\n', 'Italic'], ['x `*a*` y\n', 'Bold']])(
+    'other marks against each other in %j nest', (source, inner) => {
+      expect(nodesAt(source, 'a').slice(0, 2)).toContain(inner);
+    });
+
+  test.each([
+    ['x **bold*** y\n', '**bold**'], ['x __init___ y\n', '__init__'], ['x **b *c* d*** y\n', '**b *c* d**'],
+    ['x **see *that*** y\n', '**see *that***'],
+  ])('a third mark in %j belongs to the span only when it closes one inside', (source, span) => {
+    const tree = asciidocLanguage.parser.parse(source);
+    const node = tree.resolveInner(3, 1);
+    let outer = node;
+    while (outer.parent !== null && outer.name !== 'Bold' && outer.name !== 'Italic') outer = outer.parent;
+    expect(source.slice(outer.from, outer.to)).toBe(span);
   });
 
   test('keeps the style of the span around it', () => {
