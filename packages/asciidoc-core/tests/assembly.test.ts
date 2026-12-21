@@ -901,3 +901,24 @@ describe('assembleIncludes tag-filter selector tokens', () => {
     expect(runTagFilter('**;!*')).toBe('before\nbetween\nafter');
   });
 });
+
+describe('assembleIncludes hide mode under the entries of an untitled document', () => {
+  const hide = { showIncludes: false } as const;
+
+  it('shows a placeholder for each include that holds text', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\ninclude::ch1.adoc[]\ninclude::ch2.adoc[]\n',
+      'ch1.adoc': '== One',
+      'ch2.adoc': ':b: 1\n\nText',
+    }), hide);
+    expect(result.content.trimEnd()).toBe(':toc:\n:b: 1\n[placeholder ch1.adoc]\n[placeholder ch2.adoc]');
+  });
+
+  it('shows none when a title follows', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\ninclude::ch1.adoc[]\n= Guide\n\nText',
+      'ch1.adoc': 'Text',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder');
+  });
+});

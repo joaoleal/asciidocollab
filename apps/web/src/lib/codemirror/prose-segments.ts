@@ -239,6 +239,29 @@ function resumesAfterDirective(paragraph: SyntaxNode): boolean {
   return below !== paragraph && above !== null && PARAGRAPH_NODES.has(above.name) && above.to === below.from;
 }
 
+/** An inline passthrough: `+++…+++`, `pass:[…]` or `pass:subs[…]`, its body captured. */
+const PASSTHROUGH_RE = /^(?:\+\+\+([^]*)\+\+\+|pass:[a-z,]*\[([^]*)\])$/u;
+
+/** A run of HTML tags and nothing else. */
+const HTML_TAGS_RE = /^(?:<\/?[a-z][^<>]*>\s*)+$/iu;
+
+/** The HTML tags that style the text around them and part no word. */
+const STYLING_TAG_RE = /^<\/?(?:a|abbr|b|bdi|bdo|cite|code|del|dfn|em|font|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|tt|u|var|wbr)\b/iu;
+
+/**
+ * How a passthrough that holds only HTML tags reads (`+++<u>+++word+++</u>+++`): the tags are markup, so the
+ * words they touch stay words.
+ *
+ * @param source - The construct as written.
+ * @returns The class of its characters, or `null` for any other construct.
+ */
+function passedTags(source: string): number | null {
+  const found = PASSTHROUGH_RE.exec(source);
+  const body = (found?.[1] ?? found?.[2] ?? '').trim();
+  if (!HTML_TAGS_RE.test(body)) return null;
+  return (body.match(/<[^<>]*>/gu) ?? []).every((tag) => STYLING_TAG_RE.test(tag)) ? DROP : BOUNDARY;
+}
+
 /** Classify every document character as KEEP (prose), DROP (removed markup), or BOUNDARY (skipped). */
 function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: ReadonlySet<string>): Classification {
   const cls = new Uint8Array(text.length); // 0 = KEEP by default
@@ -281,6 +304,11 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       return false;
     }
     if (PLACEHOLDER_NODES.has(node.name)) {
+      const tags = passedTags(text.slice(node.from, node.to));
+      if (tags !== null) {
+        for (let index = node.from; index < node.to; index++) cls[index] = tags;
+        return false;
+      }
       const labelled = node.name === 'CrossReference' ? node.node.getChild('XrefLabel') : node.node;
       const range = labelled === null ? null : labelRange(labelled.name, text.slice(labelled.from, labelled.to));
       if (labelled !== null && range !== null) {

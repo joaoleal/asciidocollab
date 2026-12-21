@@ -38,7 +38,10 @@ export interface ParsedTable {
 /** The `|` that starts a cell; an escaped one is a cell's text. */
 export const CELL_SEPARATOR_RE = /(?<!\\)\|/;
 
-/** A cell specifier (`a`, `2+`, `.2+^.>s`) at the end of the text before a separator. */
+/**
+ * A cell specifier (`a`, `2+`, `.2+^.>s`) at the end of the text before a separator: past whitespace, or the
+ * whole of a line's text before its first cell. `x` in `|x|5` is a cell's text.
+ */
 const CELL_SPECIFIER_RE = /(?:^|[ \t])((?:(?:\d+(?:\.\d+)?|\.\d+)[+*])?(?:[<^>](?:\.[<^>])?|\.[<^>])?[a-z]?)$/;
 
 function parseCells(line: string): string[] {
@@ -64,7 +67,10 @@ interface SpecifiedCell {
  */
 function specifiedCells(line: string): { lead: string; cells: SpecifiedCell[] } {
   const parts = line.split(CELL_SEPARATOR_RE);
-  const specifiers = parts.slice(0, -1).map((part) => CELL_SPECIFIER_RE.exec(part)?.[1] ?? '');
+  const specifiers = parts.slice(0, -1).map((part, index) => {
+    const found = CELL_SPECIFIER_RE.exec(part);
+    return found === null || (index > 0 && found.index === 0 && !/^[ \t]/.test(part)) ? '' : found[1];
+  });
   const texts = parts.map((part, index) => part.slice(0, part.length - (specifiers[index] ?? '').length).trim());
   return { lead: texts[0], cells: specifiers.map((specifier, index) => ({ specifier, text: texts[index + 1] })) };
 }

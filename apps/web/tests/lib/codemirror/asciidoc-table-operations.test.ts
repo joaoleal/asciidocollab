@@ -435,3 +435,11 @@ describe('text the row and column tools do not touch', () => {
     expect(moved.ok && moved.value).toBe('|===\ns|y a|x\n|===');
   });
 });
+
+describe('a one-letter cell with no space around it', () => {
+  test('is text, not the next cell\'s specifier', () => {
+    expect(formatTable('|===\n|Name|Qty\n\n|x|5\n|===')).toBe('|===\n|Name |Qty\n\n|x    |5  \n|===');
+    const moved = moveColumn('|===\n|a|b\n|===', 0, 'right');
+    expect(moved.ok && moved.value).toBe('|===\n|b |a\n|===');
+  });
+});

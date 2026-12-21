@@ -180,6 +180,19 @@ const COMMENT_LINE_RE = /^\/\/(?!\/)/;
 // The fence of a comment block: four or more slashes and nothing else. The block ends at the same line.
 const COMMENT_FENCE_RE = /^\/{4,}$/;
 
+/**
+ * True when an included file holds more than a document header may: text, or an include of its own, which may
+ * bring some. A file of attribute entries belongs to the header it is included in.
+ */
+function holdsBody(content: string): boolean {
+  let continues = false;
+  return content.split('\n').some((line) => {
+    const isValue = continues;
+    continues = (isValue || ATTR_ENTRY_RE.test(line)) && VALUE_CONTINUATION_RE.test(line);
+    return !isValue && line.trim() !== '' && !isHeaderMetadataLine(line);
+  });
+}
+
 /** True when a piece of output holds an attribute entry; a hidden include's entries come as one piece. */
 function holdsAttributeEntry(piece: string): boolean {
   return piece.split('\n').some((line) => ATTR_ENTRY_RE.test(line));
@@ -513,8 +526,10 @@ export function assembleIncludes(
 
     // The hide-mode placeholder for one include, attributed to its directive line; nothing where it
     // would break the document header or stand in a comment block, and held back above the title.
-    const placeholder = (target: string, directiveLine: number): string[] => {
-      if (header?.isInHeader() || header?.isInComment()) return [];
+    // In the entries an untitled document opens with, an include that brings text stands in the body, unless a title follows.
+    const placeholder = (target: string, directiveLine: number, included?: string): string[] => {
+      if (header?.isInComment()) return [];
+      if (header?.isInHeader() && !(header.isAboveTitle() && included !== undefined && holdsBody(included))) return [];
       const block = buildPlaceholder(target);
       if (header?.isAboveTitle()) {
         pending.push({ block, directiveLine, at: out.length });
@@ -616,7 +631,7 @@ export function assembleIncludes(
         const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, false, null);
         const lines: string[] = [];
         // The placeholder block comes first, ending any paragraph above it before the child's entries.
-        if (hideMode && emit) lines.push(...placeholder(resolved.path, directiveLine));
+        if (hideMode && emit) lines.push(...placeholder(resolved.path, directiveLine, childSource));
         if (childOffset !== offset) {
           lines.push(`:leveloffset: ${absolute(childOffset)}`);
           if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });

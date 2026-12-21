@@ -1016,3 +1016,15 @@ describe('extractProseSegments — markup that does not change the rendered word
     expect(segmentTexts(marked)).toEqual(segmentTexts(plain));
   });
 });
+
+describe('a passthrough that holds only HTML tags', () => {
+  test.each([
+    ['This is +++<u>+++underlind+++</u>+++ text.', 'This is underlind text.'],
+    ['+++<u>+++Very imporant text+++</u>+++ here.', 'Very imporant text here.'],
+    ['An pass:[<b>]odd wrd pass:[</b>]here.', 'An odd wrd here.'],
+    ['One+++<br>+++two.', 'One two.'],
+    ['Press +++<b>x</b>+++ now.', 'Press Code now.'],
+  ])('%s', (source, expected) => {
+    expect(segmentTexts(`${source}\n`)).toEqual([expected]);
+  });
+});
