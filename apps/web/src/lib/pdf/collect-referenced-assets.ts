@@ -55,6 +55,9 @@ const FONT_FILE_EXTENSIONS: readonly string[] = ['.ttf', '.otf', '.woff', '.woff
  */
 const RENDERER_FONT_DIR_PLACEHOLDERS: readonly string[] = ['GEM_FONTS_DIR'];
 
+/** The name of an attribute entry, at the start of the line that sets it. */
+const ATTRIBUTE_ENTRY = /^:[\w][\w-]*:/;
+
 /** Plain, React-free inputs to {@link collectReferencedAssetPaths}. */
 export interface CollectReferencedAssetsInput {
   /** The reachable project text files (project-relative path → content) to scan for asset references. */
@@ -104,6 +107,18 @@ interface ImageMacro {
 }
 
 /**
+ * The position whose attributes an image macro resolves against. That is the macro itself, unless it is
+ * the value of an attribute entry (`:title-logo-image: image:logo.svg[]`): the engine reads that value
+ * once the whole header is done, so the `imagesdir` that counts is the one at the header's end.
+ */
+function scopePosition(content: string, position: number): number {
+  const lineStart = content.lastIndexOf('\n', position - 1) + 1;
+  if (!ATTRIBUTE_ENTRY.test(content.slice(lineStart, position))) return position;
+  const blankLine = /\r?\n[ \t]*(?:\r?\n|$)/.exec(content.slice(position));
+  return blankLine === null ? content.length : position + blankLine.index + blankLine[0].length;
+}
+
+/**
  * Every image macro in each file, with the attributes its target resolves against: those in effect
  * at the macro when `attributesAt` is given, otherwise the render seed.
  */
@@ -116,7 +131,7 @@ function imageMacros(input: CollectReferencedAssetsInput): ImageMacro[] {
     for (let match = IMAGE_MACRO_PATTERN.exec(content); match !== null; match = IMAGE_MACRO_PATTERN.exec(content)) {
       if (match.index > 0 && WORD_CHARACTER.test(content.charAt(match.index - 1))) continue;
       const target = match[2].trim();
-      if (target.length > 0) found.push({ position: match.index, target });
+      if (target.length > 0) found.push({ position: scopePosition(content, match.index), target });
     }
     if (found.length === 0) continue;
     const scopes = input.attributesAt?.(path, content, found.map(({ position }) => position));

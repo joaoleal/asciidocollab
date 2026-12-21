@@ -37,6 +37,28 @@ describe('collectReferencedAssetPaths', () => {
       expect(paths).toEqual(['a/x.png', 'c/y.png']);
     });
 
+    it('resolves a title-page image under the imagesdir the finished header sets', () => {
+      // Asciidoctor-PDF reads `:title-logo-image:` when it draws the title page, so an `imagesdir` set
+      // further down the header applies to it.
+      const paths = collectReferencedAssetPaths({
+        files: { 'main.adoc': '= T\n:title-logo-image: image:logo.svg[]\n:imagesdir: images\n\nText.\n' },
+        attributes: attributes(),
+        attributesAt: (_path, content, positions) =>
+          resolveRenderedAttributeScopesAt(content, positions, { projectDefaults: attributes(), inherited: attributes() }),
+      });
+      expect(paths).toEqual(['images/logo.svg']);
+    });
+
+    it('resolves a title-page image in a header that runs to the end of the file', () => {
+      const paths = collectReferencedAssetPaths({
+        files: { 'main.adoc': '= T\n:title-logo-image: image:logo.svg[]\n:imagesdir: images' },
+        attributes: attributes(),
+        attributesAt: (_path, content, positions) =>
+          resolveRenderedAttributeScopesAt(content, positions, { projectDefaults: attributes(), inherited: attributes() }),
+      });
+      expect(paths).toEqual(['images/logo.svg']);
+    });
+
     it.each([
       ['no per-position scope is given', undefined],
       ['the include tree is not known yet', () => undefined],

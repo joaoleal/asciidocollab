@@ -24,6 +24,16 @@ const mockExportHtml = jest.fn();
 jest.mock('@/hooks/use-html-export', () => ({
   useHtmlExport: () => ({ exportHtml: mockExportHtml, isExporting: false, failures: [] }),
 }));
+// The theme is not reachable by include, so it comes from its own cache rather than the symbol index.
+let mockAuxiliaryFiles: Record<string, string> = {};
+jest.mock('@/hooks/use-auxiliary-text-cache', () => ({
+  useProjectAuxiliaryTextCache: () => ({ getAuxiliaryFiles: () => mockAuxiliaryFiles, auxiliaryVersion: 1 }),
+}));
+const mockFetchAsset = jest.fn(async (_projectId: string, _path: string): Promise<Uint8Array | null> => new Uint8Array([1]));
+jest.mock('@/lib/pdf/fetch-project-asset', () => ({
+  fetchProjectAsset: (projectId: string, path: string) => mockFetchAsset(projectId, path),
+}));
+
 jest.mock('@/hooks/use-project-render-config', () => ({
   useProjectRenderConfig: () => ({ config: {}, loading: false, saving: false, error: null, save: jest.fn() }),
 }));
@@ -375,6 +385,8 @@ beforeEach(() => {
   mockGetFiles.mockReset();
   mockGetFiles.mockReturnValue({});
   mockExportPdf.mockReset();
+  mockAuxiliaryFiles = {};
+  mockFetchAsset.mockClear();
   mockExportHtml.mockReset();
   mockGetCollabInfo.mockReset();
   mockGetDocumentContent.mockReset();
@@ -475,6 +487,18 @@ describe('ProjectEditorLayout — PDF export', () => {
     // asset fetch and hands the resulting snapshot to the render hook.
     await waitFor(() => expect(mockExportPdf).toHaveBeenCalledTimes(1));
     expect(mockExportPdf.mock.calls[0][0]).toEqual(expect.objectContaining({ rootPath: expect.any(String) }));
+  });
+
+  test('the export embeds the fonts the project theme names, with only a document open', async () => {
+    mockAuxiliaryFiles = { 'themes/house-theme.yml': 'font:\n  catalog:\n    House:\n      normal: House.ttf\n' };
+    render(<ProjectEditorLayout {...defaultProps} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /export to pdf/i }));
+    });
+    await waitFor(() => expect(mockExportPdf).toHaveBeenCalledTimes(1));
+    expect(mockExportPdf.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ themePath: 'themes/house-theme.yml', fontPaths: ['themes/House.ttf'] }),
+    );
   });
 
   // Race guard: the render root's content is fetched asynchronously by the symbol index, so it can be

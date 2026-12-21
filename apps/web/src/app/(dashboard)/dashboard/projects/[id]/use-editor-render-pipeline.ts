@@ -344,6 +344,16 @@ export function useEditorRenderPipeline({
     ],
   );
 
+  // Every text file a page-formatted render reads: the document's own files, plus the theme and `.bib`
+  // no include reaches. Auxiliary files first so a path the editor is also holding live (an open theme)
+  // wins: the preview must show what is on screen, not the last-fetched copy. The snapshot and the list
+  // of binary files to fetch for it both come from here; listing them from the document's files alone
+  // left out the theme's fonts, and the engine refuses a theme whose font is missing.
+  const getRenderFiles = useCallback(
+    (): Record<string, string> => ({ ...getAuxiliaryFiles(), ...getProjectFiles() }),
+    [getAuxiliaryFiles, getProjectFiles],
+  );
+
   // Shared snapshot builder: the single seam that captures the editor's project state into an
   // immutable render snapshot. Both the one-click export and the live preview build from it so the
   // exported PDF and the on-screen preview render exactly the same document, given the same binary
@@ -359,12 +369,8 @@ export function useEditorRenderPipeline({
       // Text project files (AsciiDoc, YAML theme, .bib) from the symbol index's content cache, plus the
       // fetched binary assets keyed by the SAME project-relative path the engine resolves them to (so
       // `image::` targets — including paths with spaces, e.g. `New Folder/x.png` — find their bytes).
-      // Auxiliary files first so a path the editor is also holding live (an open theme) wins — the
-      // preview must show what is on screen, not the last-fetched copy.
-      const textFiles: SnapshotFile[] = Object.entries({
-        ...getAuxiliaryFiles(),
-        ...getProjectFiles(),
-      }).map(([path, content]): SnapshotFile => ({ path, kind: 'text', content }));
+      const textFiles: SnapshotFile[] = Object.entries(getRenderFiles())
+        .map(([path, content]): SnapshotFile => ({ path, kind: 'text', content }));
       const { snapshot } = buildProjectSnapshot({
         files: [...textFiles, ...binaryFiles],
         mainPath: snapshotMainPath,
@@ -380,8 +386,7 @@ export function useEditorRenderPipeline({
       exportOpenPath,
       projectRenderAttributes,
       projectExtensionIds,
-      getProjectFiles,
-      getAuxiliaryFiles,
+      getRenderFiles,
       auxiliaryVersion,
       imageScopes,
     ],
@@ -421,14 +426,14 @@ export function useEditorRenderPipeline({
     if (exportOpenPath === null) return;
     await ensureRootLoaded();
 
-    const assetPaths = collectReferencedAssetPaths({ files: getProjectFiles(), attributes: exportAttributes, ...imageScopes });
+    const assetPaths = collectReferencedAssetPaths({ files: getRenderFiles(), attributes: exportAttributes, ...imageScopes });
     const binaryFiles = await loadAssets(assetPaths);
     // The export/download ALWAYS renders from the configured main document (root = exportMainPath, or the
     // open file when no main is configured) — never the preview's per-open-file root.
     const snapshot = buildSnapshot(binaryFiles, exportMainPath, exportAttributes);
     if (snapshot === null) return;
     exportPdf(snapshot);
-  }, [exportOpenPath, getProjectFiles, exportAttributes, imageScopes, exportMainPath, loadAssets, buildSnapshot, exportPdf, ensureRootLoaded]);
+  }, [exportOpenPath, getRenderFiles, exportAttributes, imageScopes, exportMainPath, loadAssets, buildSnapshot, exportPdf, ensureRootLoaded]);
 
   // ── Export to HTML ──────────────────────────────────────────────────────────────────────────
   // The same whole-document scope as the PDF export, rendered by the engine that already draws the
@@ -508,7 +513,7 @@ export function useEditorRenderPipeline({
   // always-main root.
   const capturePreviewSnapshot = useCallback((): ProjectSnapshot | null => {
     const referencedAssets = collectReferencedAssetPaths({
-      files: getProjectFiles(),
+      files: getRenderFiles(),
       attributes: previewAttributes,
       ...imageScopes,
     });
@@ -529,7 +534,7 @@ export function useEditorRenderPipeline({
     // binary-arrival signal, that must refresh this callback's identity even though the functions it
     // calls are referentially stable across them (see the outline memo for the same repopulate
     // pattern) — the identity change is what schedules the next render.
-  }, [buildSnapshot, getAssets, ensureAssets, assetsSettled, getProjectFiles, previewSnapshotMainPath, previewAttributes, imageScopes, liveOverlayContent, reachableDocVersion, assetVersion]);
+  }, [buildSnapshot, getAssets, ensureAssets, assetsSettled, getRenderFiles, previewSnapshotMainPath, previewAttributes, imageScopes, liveOverlayContent, reachableDocVersion, assetVersion]);
   const {
     pdf: previewPdf,
     isRendering: isPreviewRendering,
