@@ -70,7 +70,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       }
       agentAccountRoutes = module 'Agent account routes' {
         summary 'Connected agents, notifications, consent, policy, review queue.'
-        description 'Under /auth/me and /projects: connected agents, notifications, the consent picker, the project agent policy, suggestions and pending actions.'
+        description 'Under /auth/me and /projects: connected agents, their activity and narrowing, notifications, the consent picker, the project agent policy, suggestions, pending actions and decline-all.'
       }
       streamRegistry = module 'Stream registry' {
         summary 'Open agent streams, closed on revocation.'
@@ -102,7 +102,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
     extend asciidocollab.domain {
       ucAgent = usecases 'agent' {
         summary 'Grants, tokens, agent reads and writes, streams.'
-        description 'Consent, device, token, refresh, revoke, AuthenticateAgentRequest, read, search, propose, edit, files, git, sessions, ReportConcurrentChanges, AuthorizeStreamEvent, RecheckStream, decline-all.'
+        description 'Consent, device, token, refresh, revoke, AuthenticateAgentRequest, read, search, propose, edit, files, git, sessions, ReportConcurrentChanges, AuthorizeStreamEvent, RecheckStream, narrowing a grant, agent activity.'
       }
       ucLive = usecases 'live' {
         summary 'Run in collab: versions, anchored edits, claims.'
@@ -123,7 +123,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       }
       agentRepos = port 'Agent repositories' {
         summary 'Clients, grants, tokens, policy, sessions.'
-        description 'Clients, grants, tokens, codes, policy, edit sessions, pending actions, staged assets, change markers, notifications.'
+        description 'Clients, grants, tokens, codes, policy, edit sessions, pending actions, requests from comments, everything waiting for a decision, staged assets, change markers, notifications.'
       }
       usageCounters = port 'Quota counters' {
         technology 'AgentUsageRepository'
@@ -182,6 +182,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       ucAgent -> clock
       ucReview -> collabDocService 'applies accepts through'
       ucReview -> gitWriteGuard 'accepts and undoes inside'
+      ucReview -> agentRepos 'records requests to agents, declines what waits in'
       ucLive -> journalStore 'appends changes, reads since a version'
       ucLive -> claimStore 'takes and checks claims in'
       ucLive -> activityStore 'records and reads agent use in'

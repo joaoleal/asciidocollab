@@ -13,10 +13,8 @@ import { updateProjectAgentPolicySchema } from '@asciidocollab/shared';
 import type { ProjectAgentPolicyDto, UpdateProjectAgentPolicyInput } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
+import { UUID_V4 } from '../../lib/uuid-v4';
 import { routeRateLimit } from '../oauth/oauth-http';
-
-/** A UUID v4, the only form an agent client id takes. */
-const UUID_V4 = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
 
 const projectParameters = {
   type: 'object',

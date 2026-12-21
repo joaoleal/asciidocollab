@@ -10,10 +10,10 @@ declare module 'fastify' {
   }
 }
 
-/** The events whose words are for one agent; browsers get their identifiers only. */
-type WordedEvent = Extract<ProjectEvent, { type: 'proposal-changed' | 'agent-request' }>;
+/** The events that carry something meant for agent streams; browsers get the rest. */
+type WordedEvent = Extract<ProjectEvent, { type: 'proposal-changed' | 'agent-request' | 'agents-changed' }>;
 
-/** What the project event bus carries: every browser event, the worded ones with their words. */
+/** What the project event bus carries: every browser event, some with a part only agent streams act on. */
 export type ProjectBusEvent = Exclude<ProjectEventDto, { type: WordedEvent['type'] }> | WordedEvent;
 
 /**
@@ -30,6 +30,9 @@ export function toBrowserEvent(event: ProjectBusEvent): ProjectEventDto {
     }
     case 'agent-request': {
       return { type: event.type, requestId: event.requestId, grantId: event.grantId, threadId: event.threadId };
+    }
+    case 'agents-changed': {
+      return { type: event.type };
     }
     default: {
       return event;

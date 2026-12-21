@@ -1,11 +1,16 @@
 import { AgentGrantNotFoundError, AuditLog, AuditLogId, FileNodeId, ListAgentActivityUseCase, PermissionDeniedError, Project, ProjectName } from '../../../src';
-import type { ActiveProjectAgentRow, AgentActivityCursor, ListActiveProjectAgentsInput, ProjectId } from '../../../src';
+import type { ActiveProjectAgentRow, AgentActivityCursor, AgentWaitingItem, ListActiveProjectAgentsInput, ProjectId } from '../../../src';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
 import { connectedAgent, NOW, oauthWorld, OTHER_USER, PROJECT, SECOND_PROJECT, USER } from './oauth-world';
 
 const ROOT = FileNodeId.create('550e8400-e29b-41d4-a716-446655440111');
 const OTHER_GRANT = '550e8400-e29b-41d4-a716-446655440777';
+
+/** Something waiting in a project. */
+function item(kind: AgentWaitingItem['kind'], projectId: ProjectId): AgentWaitingItem {
+  return { id: 'x', kind, projectId, updatedAt: NOW };
+}
 
 /** The world with one connected agent, an empty audit log, and what each project says is active now. */
 async function setUp() {
@@ -27,12 +32,14 @@ async function setUp() {
   };
   const active: ActiveProjectAgentRow[] = [];
   const asked: string[] = [];
+  const waiting: AgentWaitingItem[] = [];
   const useCase = new ListAgentActivityUseCase({
     grants: world.grants,
     projects,
     auditLogs,
     streams: world.streams,
     clock: world.clock,
+    waiting: { list: async () => waiting },
     activeAgents: {
       execute: async ({ projectId }: ListActiveProjectAgentsInput) => {
         asked.push(projectId.value);
@@ -48,6 +55,7 @@ async function setUp() {
     record,
     active,
     asked,
+    waiting,
     list: (after: AgentActivityCursor | null = null, limit = 50, userId = USER) => useCase.execute({ userId, grantId: grant.id, after, limit }),
   };
 }
@@ -116,6 +124,19 @@ describe('ListAgentActivityUseCase', () => {
     world.streams.tryRegister({ id: 's', grantId, userId, projectId: SECOND_PROJECT, agentClientId, close: () => undefined }, 5);
     expect(await world.list()).toMatchObject({ success: true, value: { now: [] } });
     expect(world.asked).toEqual([SECOND_PROJECT.value]);
+  });
+
+  it('names the project with the most suggestions waiting, not counting actions', async () => {
+    const world = await setUp();
+    expect(await world.list()).toMatchObject({ value: { mostOpenSuggestions: null } });
+    world.waiting.push(
+      item('suggestion', PROJECT),
+      item('pending-action', PROJECT),
+      item('pending-action', PROJECT),
+      item('suggestion', SECOND_PROJECT),
+      item('suggestion', SECOND_PROJECT),
+    );
+    expect(await world.list()).toMatchObject({ value: { mostOpenSuggestions: { projectName: 'Articles', count: 2 } } });
   });
 
   it('answers another user’s grant as missing', async () => {

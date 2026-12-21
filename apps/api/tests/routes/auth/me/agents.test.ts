@@ -2,10 +2,14 @@ import Fastify from 'fastify';
 import {
   AgentGrantNotFoundError,
   AgentGrantsChangedError,
+  AgentItemsChangedError,
   AgentStateTransitionError,
+  PermissionDeniedError,
   ProjectId,
+  ValidationError,
 } from '@asciidocollab/domain';
 import { ownAgentsRoutes } from '../../../../src/routes/auth/me/agents';
+import { agentWaitingItemsRoutes } from '../../../../src/routes/auth/me/agent-waiting-items';
 import { decorateApp } from '../../../helpers/decorate-app';
 import { authenticatedAgent, GRANT_ID, PROJECT_ID } from '../../agent/v1/agent-v1-server';
 
@@ -21,6 +25,10 @@ const pause = jest.fn();
 const resume = jest.fn();
 const revoke = jest.fn();
 const revokeAll = jest.fn();
+const narrow = jest.fn();
+const listActivity = jest.fn();
+const listWaiting = jest.fn();
+const declineAll = jest.fn();
 
 /**
  * Builds the routes with scripted use cases.
@@ -30,14 +38,19 @@ const revokeAll = jest.fn();
 async function buildTestServer() {
   const app = Fastify();
   decorateApp(app, 'config', {
-    agent: { browser: { grantPause: MINUTE, grantResume: MINUTE, grantRevoke: MINUTE, grantRevokeAll: MINUTE } },
+    agent: { browser: { grantPause: MINUTE, grantResume: MINUTE, grantRevoke: MINUTE, grantRevokeAll: MINUTE, grantNarrow: MINUTE, grantDeclineAll: MINUTE } },
   });
   decorateApp(app, 'agent', {
     listOwnGrants: { execute: listOwnGrants },
     listOwnGrantProjects: { execute: listOwnGrantProjects },
     changeOwnGrant: { pause, resume, revoke, revokeAll },
+    narrowGrant: { execute: narrow },
+    listAgentActivity: { execute: listActivity },
+    listWaitingItems: { execute: listWaiting },
+    declineAllForAgent: { execute: declineAll },
   });
   await app.register(ownAgentsRoutes);
+  await app.register(agentWaitingItemsRoutes);
   await app.ready();
   return app;
 }
@@ -56,7 +69,7 @@ const { grant } = authenticatedAgent();
  */
 async function statusOf(
   app: Awaited<ReturnType<typeof buildTestServer>>,
-  options: { method: 'GET' | 'POST'; url: string; payload?: object },
+  options: { method: 'GET' | 'POST' | 'PATCH'; url: string; payload?: object },
 ): Promise<number> {
   const response = await app.inject(options);
   return response.statusCode;
@@ -83,6 +96,7 @@ describe('GET /auth/me/agents', () => {
           expiresAt: '2027-01-01T00:00:00.000Z',
           projectCount: 2,
           editsToday: 4,
+          quotas: { editsPerDay: 50, openSuggestionsPerProject: 20, suggestionsPerProposal: 10 },
           updatedAt: grant.updatedAt.toISOString(),
         }),
       ],
@@ -195,6 +209,161 @@ describe('POST /auth/me/agents/revoke-all', () => {
   it('refuses a body without the list', async () => {
     const app = await buildTestServer();
     expect(await statusOf(app, { method: 'POST', url: '/auth/me/agents/revoke-all', payload: {} })).toBe(400);
+    await app.close();
+  });
+});
+
+describe('PATCH /auth/me/agents/:grantId', () => {
+  const url = `/auth/me/agents/${GRANT_ID}`;
+
+  it('narrows the grant and answers it as stored', async () => {
+    narrow.mockResolvedValue({ success: true, value: grant });
+    const app = await buildTestServer();
+    const payload = {
+      projects: [PROJECT_ID],
+      scopes: ['files:read'],
+      paths: ['docs/**'],
+      expiresAt: '2026-12-31T00:00:00.000Z',
+      allowRequestsFromEditors: false,
+    };
+    const response = await app.inject({ method: 'PATCH', url, payload });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data.id).toBe(GRANT_ID);
+    expect(narrow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        change: {
+          projectIds: [ProjectId.create(PROJECT_ID)],
+          scopes: ['files:read'],
+          pathPatterns: ['docs/**'],
+          expiresAt: new Date('2026-12-31T00:00:00.000Z'),
+          allowRequestsFromEditors: false,
+        },
+      }),
+    );
+    await app.close();
+  });
+
+  it.each([
+    ['nothing to change', {}],
+    ['an unknown member', { owner: true }],
+    ['a malformed project id', { projects: ['550e8400-e29b-11d4-a716-446655440002'] }],
+  ])('refuses %s', async (_what, payload) => {
+    const app = await buildTestServer();
+    expect(await statusOf(app, { method: 'PATCH', url, payload })).toBe(400);
+    expect(narrow).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it.each([
+    [400, new ValidationError('An agent grant can only be narrowed')],
+    [404, new AgentGrantNotFoundError()],
+    [409, new AgentStateTransitionError('revoked')],
+  ])('answers %i for a refusal', async (status, error) => {
+    narrow.mockResolvedValue({ success: false, error });
+    const app = await buildTestServer();
+    expect(await statusOf(app, { method: 'PATCH', url, payload: { scopes: ['files:read'] } })).toBe(status);
+    await app.close();
+  });
+});
+
+describe('GET /auth/me/agents/:grantId/activity', () => {
+  const url = `/auth/me/agents/${GRANT_ID}/activity`;
+  const until = new Date('2026-12-20T12:00:00.000Z');
+
+  it('answers a page and goes on from its cursor', async () => {
+    const at = new Date('2026-12-20T11:00:00.000Z');
+    const entry = { id: 'e1', action: 'agent.read', at, byAgent: true, projectId: ProjectId.create(PROJECT_ID), projectName: 'Book', operation: 'file', path: 'a.adoc', reason: null };
+    listActivity.mockResolvedValue({
+      success: true,
+      value: { items: [entry], total: 80, next: { page: 2, until }, now: [], mostOpenSuggestions: { projectName: 'Book', count: 3 } },
+    });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url });
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body).toEqual({
+      data: [{ id: 'e1', action: 'agent.read', at: at.toISOString(), byAgent: true, projectName: 'Book', operation: 'file', path: 'a.adoc', reason: null }],
+      total: 80,
+      nextCursor: expect.any(String),
+      now: [],
+      mostOpenSuggestions: { projectName: 'Book', count: 3 },
+    });
+    expect(listActivity).toHaveBeenLastCalledWith(expect.objectContaining({ after: null, limit: 50 }));
+    expect(await statusOf(app, { method: 'GET', url: `${url}?cursor=${body.nextCursor}` })).toBe(200);
+    expect(listActivity).toHaveBeenLastCalledWith(expect.objectContaining({ after: { page: 2, until } }));
+    await app.close();
+  });
+
+  it('refuses a malformed cursor and answers another user’s grant with 404', async () => {
+    listActivity.mockResolvedValue({ success: false, error: new AgentGrantNotFoundError() });
+    const app = await buildTestServer();
+    expect(await statusOf(app, { method: 'GET', url: `${url}?cursor=0_1` })).toBe(400);
+    expect(await statusOf(app, { method: 'GET', url })).toBe(404);
+    await app.close();
+  });
+});
+
+describe('everything an agent has waiting', () => {
+  const ITEM_ID = '550e8400-e29b-41d4-a716-446655440555';
+  const updatedAt = '2026-12-20T11:00:00.000Z';
+  const waitingUrl = `/auth/me/agents/${GRANT_ID}/waiting`;
+  const declineUrl = `/auth/me/agents/${GRANT_ID}/decline-all`;
+  const payload = { items: [{ id: ITEM_ID, kind: 'suggestion', updatedAt }] };
+
+  it('lists it with versions, for every project or for one', async () => {
+    const item = { id: ITEM_ID, kind: 'suggestion', projectName: 'Book', filePath: 'a.adoc', line: 3, operation: 'REPLACE', before: 'a', after: 'b' };
+    listWaiting.mockResolvedValue({
+      success: true,
+      value: { agentName: 'Writer', userName: 'Ada', items: [{ ...item, updatedAt: new Date(updatedAt) }], total: 1 },
+    });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: waitingUrl });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ agentName: 'Writer', userName: 'Ada', data: [{ ...item, updatedAt }], total: 1 });
+    expect(listWaiting).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: null }));
+    await app.inject({ method: 'GET', url: `${waitingUrl}?projectId=${PROJECT_ID}` });
+    expect(listWaiting).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: ProjectId.create(PROJECT_ID) }));
+    await app.close();
+  });
+
+  it('declines exactly the list sent', async () => {
+    declineAll.mockResolvedValue({ success: true, value: { suggestions: 1, pendingActions: 0 } });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'POST', url: declineUrl, payload: { ...payload, projectId: PROJECT_ID } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ suggestions: 1, pendingActions: 0 });
+    expect(declineAll).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: ProjectId.create(PROJECT_ID),
+        items: [{ id: ITEM_ID, kind: 'suggestion', updatedAt: new Date(updatedAt) }],
+      }),
+    );
+    await app.close();
+  });
+
+  it.each([
+    [403, new PermissionDeniedError(), 'FORBIDDEN'],
+    [404, new AgentGrantNotFoundError(), 'NOT_FOUND'],
+    [409, new AgentItemsChangedError(), 'ITEMS_CHANGED'],
+  ])('answers %i for a refusal', async (status, error, code) => {
+    declineAll.mockResolvedValue({ success: false, error });
+    listWaiting.mockResolvedValue({ success: false, error });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'POST', url: declineUrl, payload });
+    expect(response.statusCode).toBe(status);
+    expect(response.json().error.code).toBe(code);
+    expect(await statusOf(app, { method: 'GET', url: waitingUrl })).toBe(status);
+    await app.close();
+  });
+
+  it.each([
+    ['an empty list', { items: [] }],
+    ['a malformed item id', { items: [{ ...payload.items[0], id: '550e8400-e29b-11d4-a716-446655440555' }] }],
+    ['a malformed project id', { ...payload, projectId: '550e8400-e29b-11d4-a716-446655440002' }],
+  ])('refuses %s', async (_what, body) => {
+    const app = await buildTestServer();
+    expect(await statusOf(app, { method: 'POST', url: declineUrl, payload: body })).toBe(400);
+    expect(declineAll).not.toHaveBeenCalled();
     await app.close();
   });
 });

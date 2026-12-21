@@ -31,15 +31,13 @@ import {
   problemResponse,
   sendAgentError,
 } from './agent-http';
+import { UUID_V4 } from '../../../lib/uuid-v4';
 
 /** Most bytes a proposal or a replacement may take; the instance's quotas limit how many suggestions fit. */
 const PROPOSAL_BODY_MAX_BYTES = 3 * 1024 * 1024;
 
 /** The operations on a text file; the ones about whole files are not offered yet. */
 const TEXT_OPERATIONS = { REPLACE: 'REPLACE', INSERT: 'INSERT', DELETE: 'DELETE' } as const;
-
-/** A UUID v4, the only form an id takes here. */
-const UUID_V4 = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
 
 const PROJECT_PARAMS = { type: 'object', required: ['projectId'], properties: { projectId: UUID } } as const;
 

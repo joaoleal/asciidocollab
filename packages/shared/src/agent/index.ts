@@ -7,3 +7,4 @@ export * from './review-items.dto';
 export * from './suggestions.dto';
 export * from './pending-actions.dto';
 export * from './events.dto';
+export * from './oversight.dto';

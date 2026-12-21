@@ -10,6 +10,7 @@ import {
   directEditBatchSchema,
   agentReviewBodySchemas,
   createSuggestionSchema,
+  declineAllForAgentSchema,
   narrowAgentGrantSchema,
   rejectSuggestionsSchema,
   revokeAllAgentGrantsSchema,
@@ -81,6 +82,21 @@ describe('grant narrowing', () => {
     expect(revokeAllAgentGrantsSchema.safeParse({ grants: [{ id: ITEM, updatedAt: '2026-12-20T10:00:00.000Z' }] }).success).toBe(true);
     expect(revokeAllAgentGrantsSchema.safeParse({ grants: [{ id: ITEM }] }).success).toBe(false);
     expect(revokeAllAgentGrantsSchema.safeParse({ grants: [] }).success).toBe(false);
+  });
+});
+
+describe('declining everything an agent proposed', () => {
+  const item = { id: ITEM, kind: 'suggestion', updatedAt: '2026-12-20T10:00:00.000Z' };
+
+  it('takes the list shown, with versions, for one project or for all of them', () => {
+    expect(declineAllForAgentSchema.safeParse({ items: [item, { ...item, kind: 'pending-action' }] }).success).toBe(true);
+    expect(declineAllForAgentSchema.safeParse({ items: [item], projectId: PROJECT }).success).toBe(true);
+  });
+
+  it('refuses an empty list, an item without its version and more than can be declined at once', () => {
+    expect(declineAllForAgentSchema.safeParse({ items: [] }).success).toBe(false);
+    expect(declineAllForAgentSchema.safeParse({ items: [{ id: ITEM, kind: 'suggestion' }] }).success).toBe(false);
+    expect(declineAllForAgentSchema.safeParse({ items: Array.from({ length: 5001 }, () => item) }).success).toBe(false);
   });
 });
 

@@ -4,17 +4,27 @@ import {
   AgentGrantNotFoundError,
   AgentGrantsChangedError,
   AgentStateTransitionError,
+  ProjectId,
   UserId,
+  ValidationError,
 } from '@asciidocollab/domain';
-import type { AgentGrant, DomainError, OwnAgentGrant, OwnGrantProjectCoverage } from '@asciidocollab/domain';
+import type { AgentActivityCursor, AgentGrant, DomainError, OwnAgentGrant, OwnGrantProjectCoverage } from '@asciidocollab/domain';
 import { AGENT_GRANT_STATES } from '@asciidocollab/primitives';
+import { narrowAgentGrantSchema } from '@asciidocollab/shared';
+import type { AgentActivityPageDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { requestContextFrom } from '../../../lib/request-context';
 import { routeRateLimit } from '../../oauth/oauth-http';
+import { activeAgentRow } from '../../projects/agents';
+import { UUID_V4 } from '../../../lib/uuid-v4';
 
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 200;
 const UUID = { type: 'string', format: 'uuid' } as const;
+
+
+/** What an activity page's `nextCursor` looks like: the page and the instant the listing is read as of. */
+const ACTIVITY_CURSOR = String.raw`^[1-9]\d{0,8}_\d{1,15}$`;
 
 /** Query of the Connected agents list. */
 interface GrantListQuery {
@@ -46,8 +56,21 @@ function grantBody(grant: AgentGrant) {
     expiresAt: grant.expiresAt.toISOString(),
     lastUsedAt: grant.lastUsedAt.toISOString(),
     allowRequestsFromEditors: grant.allowRequestsFromEditors,
+    quotas: { ...grant.quotas },
     updatedAt: grant.updatedAt.toISOString(),
   };
+}
+
+/**
+ * Reads where an activity listing goes on.
+ *
+ * @param cursor - A `nextCursor` of the previous page, in the form the schema accepts.
+ * @returns The page and instant, or null for the first page.
+ */
+function activityCursor(cursor: string | undefined): AgentActivityCursor | null {
+  if (cursor === undefined) return null;
+  const [page, until] = cursor.split('_');
+  return { page: Number(page), until: new Date(Number(until)) };
 }
 
 /**
@@ -71,12 +94,13 @@ function sendFailure(reply: FastifyReply, error: DomainError): FastifyReply {
   if (error instanceof AgentGrantNotFoundError) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
   if (error instanceof AgentStateTransitionError) return reply.status(409).send({ error: { code: 'STATE_CONFLICT', message: error.message } });
   if (error instanceof AgentGrantsChangedError) return reply.status(409).send({ error: { code: 'GRANTS_CHANGED', message: error.message } });
+  if (error instanceof ValidationError) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: error.message } });
   return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'The agent could not be changed' } });
 }
 
 /**
- * The Connected agents section's routes: the user's grants, each grant's projects, pause, resume,
- * revoke, and revoke all against the exact list the user was shown.
+ * The Connected agents section's routes: the user's grants, each grant's projects and
+ * activity, narrowing, pause, resume, revoke, and revoke all against the exact list the user was shown.
  *
  * @param app - The verified-session scope the routes join.
  */
@@ -153,6 +177,73 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
         total: result.value.total,
         nextCursor: result.value.next,
       });
+    },
+  );
+
+  app.get<{ Params: { grantId: string }; Querystring: { cursor?: string; limit?: number } }>(
+    '/auth/me/agents/:grantId/activity',
+    {
+      schema: {
+        params: grantParameters,
+        querystring: {
+          type: 'object',
+          properties: { cursor: { type: 'string', pattern: ACTIVITY_CURSOR }, limit: { type: 'integer', minimum: 1, maximum: PAGE_MAX } },
+        },
+      },
+    },
+    async (request, reply): Promise<AgentActivityPageDto | FastifyReply> => {
+      const result = await request.server.agent.listAgentActivity.execute({
+        userId: UserId.create(getAuthenticatedUserId(request)),
+        grantId: AgentGrantId.create(request.params.grantId),
+        after: activityCursor(request.query.cursor),
+        limit: request.query.limit ?? PAGE_DEFAULT,
+      });
+      if (!result.success) return sendFailure(reply, result.error);
+      const { items, total, next, now, mostOpenSuggestions } = result.value;
+      reply.header('cache-control', 'no-store');
+      return {
+        data: items.map(({ id, action, at, byAgent, projectName, operation, path, reason }) => ({
+          id,
+          action,
+          at: at.toISOString(),
+          byAgent,
+          projectName,
+          operation,
+          path,
+          reason,
+        })),
+        total,
+        nextCursor: next === null ? null : `${next.page}_${next.until.getTime()}`,
+        now: now.map(({ projectName, agent }) => ({ projectName, agent: activeAgentRow(agent) })),
+        mostOpenSuggestions,
+      };
+    },
+  );
+
+  app.patch<{ Params: { grantId: string }; Body: unknown }>(
+    '/auth/me/agents/:grantId',
+    { schema: { params: grantParameters, body: { type: 'object', minProperties: 1 } }, config: { rateLimit: routeRateLimit(limits.grantNarrow) } },
+    async (request, reply) => {
+      const parsed = narrowAgentGrantSchema.safeParse(request.body);
+      if (!parsed.success || parsed.data.projects?.every((id) => UUID_V4.test(id)) === false) {
+        return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'The change is not valid' } });
+      }
+      const { projects, scopes, paths, expiresAt, allowRequestsFromEditors } = parsed.data;
+      const result = await request.server.agent.narrowGrant.execute({
+        userId: UserId.create(getAuthenticatedUserId(request)),
+        grantId: AgentGrantId.create(request.params.grantId),
+        change: {
+          ...(projects === undefined ? {} : { projectIds: projects.map((id) => ProjectId.create(id)) }),
+          ...(scopes === undefined ? {} : { scopes }),
+          ...(paths === undefined ? {} : { pathPatterns: paths }),
+          ...(expiresAt === undefined ? {} : { expiresAt: new Date(expiresAt) }),
+          ...(allowRequestsFromEditors === undefined ? {} : { allowRequestsFromEditors }),
+        },
+        context: requestContextFrom(request),
+      });
+      if (!result.success) return sendFailure(reply, result.error);
+      const data = grantBody(result.value);
+      return { data };
     },
   );
 

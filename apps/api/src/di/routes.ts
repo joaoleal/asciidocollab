@@ -32,6 +32,7 @@ import { oauthRoutes, oauthDecisionRoute, oauthDeviceVerifyRoute } from '../rout
 import { agentV1Routes } from '../routes/agent/v1';
 import { agentConsentRoutes } from '../routes/auth/me/agent-consent';
 import { ownAgentsRoutes } from '../routes/auth/me/agents';
+import { agentWaitingItemsRoutes } from '../routes/auth/me/agent-waiting-items';
 import { verifyEmailRoute } from '../routes/auth/verify-email';
 import { resendVerificationRoute } from '../routes/auth/resend-verification';
 import { openRegistrationStatusRoute } from '../routes/auth/open-registration-status';
@@ -222,6 +223,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(oauthDeviceVerifyRoute);
       await innerApp.register(agentConsentRoutes);
       await innerApp.register(ownAgentsRoutes);
+      await innerApp.register(agentWaitingItemsRoutes);
       await innerApp.register(projectAgentPolicyRoutes);
       await innerApp.register(projectAgentsRoutes);
       await innerApp.register(reviewQueueRoutes);

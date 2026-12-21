@@ -28,6 +28,10 @@ import {
   ListConsentableProjectsUseCase,
   ListOwnAgentGrantsUseCase,
   ListOwnGrantProjectsUseCase,
+  ListAgentActivityUseCase,
+  ListAgentWaitingItemsUseCase,
+  DeclineAllForAgentUseCase,
+  NarrowAgentGrantUseCase,
   ListProjectAgentsUseCase,
   ListActiveProjectAgentsUseCase,
   SummarizeProjectAgentsForMembersUseCase,
@@ -115,6 +119,7 @@ import {
   PrismaAgentDeviceAuthorizationRepository,
   PrismaAgentGrantRepository,
   PrismaAgentRequestRepository,
+  PrismaAgentWaitingItemsRepository,
   PrismaAgentTokenRepository,
   PrismaAgentUsageRepository,
   PrismaDeviceCodeAttemptRepository,
@@ -217,6 +222,14 @@ export interface AgentContainer {
   readonly listOwnGrants: ListOwnAgentGrantsUseCase;
   /** Lists one of the user's grants' projects. */
   readonly listOwnGrantProjects: ListOwnGrantProjectsUseCase;
+  /** Lists what one of the user's agents did and is doing now. */
+  readonly listAgentActivity: ListAgentActivityUseCase;
+  /** Takes access away from one of the user's agents without ending it. */
+  readonly narrowGrant: NarrowAgentGrantUseCase;
+  /** Lists everything one agent has waiting for a decision. */
+  readonly listWaitingItems: ListAgentWaitingItemsUseCase;
+  /** Declines everything one agent has waiting, against the list shown. */
+  readonly declineAllForAgent: DeclineAllForAgentUseCase;
   /** Pauses, resumes and revokes the user's grants. */
   readonly changeOwnGrant: ChangeOwnAgentGrantUseCase;
   /** This process's open agent streams. */
@@ -528,6 +541,9 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const proposals = new PrismaProposalRepository(prisma);
   const described = { documents: input.documents, fileNodes: input.fileNodes, proposals, grants, clients, users: input.users };
   const reviewQueue = { ...described, projects: input.projects, members, pendingActions, reviews: input.reviews };
+  const waiting = new PrismaAgentWaitingItemsRepository(prisma);
+  const waitingItems = { ...reviewQueue, waiting, events: input.events, auditLog: auditLogs, clock, logger };
+  const listActiveProjectAgents = new ListActiveProjectAgentsUseCase(activeAgents);
   const requests = new PrismaAgentRequestRepository(prisma);
   const mentions = new PrismaReviewMentionRepository(prisma);
   const agentReview: AgentReviewDependencies = {
@@ -624,13 +640,25 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     authorizeStreamEvent: new AuthorizeStreamEventUseCase({ fileNodes: input.fileNodes, documents: input.documents }),
     listOwnGrants: new ListOwnAgentGrantsUseCase(own),
     listOwnGrantProjects: new ListOwnGrantProjectsUseCase(own),
+    listAgentActivity: new ListAgentActivityUseCase({
+      grants,
+      projects: input.projects,
+      auditLogs,
+      streams,
+      waiting,
+      clock,
+      activeAgents: listActiveProjectAgents,
+    }),
+    narrowGrant: new NarrowAgentGrantUseCase({ grants, streams, events: input.events, auditLogs, clock, logger }),
+    listWaitingItems: new ListAgentWaitingItemsUseCase(waitingItems),
+    declineAllForAgent: new DeclineAllForAgentUseCase(waitingItems),
     changeOwnGrant: new ChangeOwnAgentGrantUseCase(own),
     policies,
     getAgentPolicy: new GetAgentPolicyUseCase(policyDependencies),
     updateAgentPolicy: new UpdateAgentPolicyUseCase(policyDependencies),
     listProjectAgents: new ListProjectAgentsUseCase(projectAgents),
     disconnectProjectAgent: new DisconnectAgentFromProjectUseCase(projectAgents),
-    listActiveProjectAgents: new ListActiveProjectAgentsUseCase(activeAgents),
+    listActiveProjectAgents,
     summarizeProjectAgents: new SummarizeProjectAgentsUseCase(activeAgents),
     summarizeForMembers: new SummarizeProjectAgentsForMembersUseCase(activeAgents, members),
     getReviewQueue: new GetReviewQueueUseCase(reviewQueue),

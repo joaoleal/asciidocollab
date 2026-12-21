@@ -163,7 +163,8 @@ export async function agentEventsRoutes(app: FastifyInstance): Promise<void> {
       const handle = async (published: ProjectBusEvent): Promise<void> => {
         const event = toDomainEvent(published);
         if (event === null || access === null || ended) return;
-        if (event.type === 'agent-policy-changed') {
+        const narrowed = event.type === 'agents-changed' && event.narrowedGrantId === entry.grantId.value;
+        if (event.type === 'agent-policy-changed' || narrowed) {
           await recheck();
           return;
         }

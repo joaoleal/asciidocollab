@@ -29,6 +29,7 @@ import type {
 } from '@asciidocollab/shared';
 import { sendGitOperationInProgressError } from '../../lib/git-write-lock';
 import { requestContextFrom } from '../../lib/request-context';
+import { UUID_V4 } from '../../lib/uuid-v4';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { routeRateLimit } from '../oauth/oauth-http';
 import { toSuggestionDto } from '../review/suggestion-dto';
@@ -131,9 +132,6 @@ export async function reviewQueueRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 }
-
-/** A UUID v4, the only form a stored id takes. */
-const UUID_V4 = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
 
 /** Answers a body that is not acceptable. */
 function sendInvalid(reply: FastifyReply, message: string): FastifyReply {

@@ -6,10 +6,11 @@ import type { AuditLogRepository } from '../../ports/admin/audit-log.repository'
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { StreamRegistry } from '../../ports/events/stream-registry';
 import type { ProjectRepository } from '../../ports/project/project.repository';
+import type { AgentWaitingItemsRepository } from '../../ports/review/agent-waiting-items.repository';
 import type { Clock } from '../../ports/time/clock';
 import type { Result } from '../../types/result';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
-import type { ProjectId } from '../../value-objects/ids/project-id';
+import { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { AGENT_ACTIVITY_WINDOW_MS } from '../../value-objects/live/journal-retention';
 import type { ActiveProjectAgentRow, ListActiveProjectAgentsUseCase } from './list-active-project-agents';
@@ -30,6 +31,8 @@ export interface ListAgentActivityDependencies {
   readonly streams: Pick<StreamRegistry, 'grantsStreaming'>;
   /** What agents are doing in a project now, as its members see it. */
   readonly activeAgents: Pick<ListActiveProjectAgentsUseCase, 'execute'>;
+  /** What the agent has waiting for a decision, for its use of the open-suggestion limit. */
+  readonly waiting: Pick<AgentWaitingItemsRepository, 'list'>;
   /** Fixes the instant a listing is read as of. */
   readonly clock: Clock;
 }
@@ -86,6 +89,14 @@ export interface AgentNow {
   readonly agent: ActiveProjectAgentRow;
 }
 
+/** The project where the agent has the most suggestions waiting, the one closest to its limit. */
+export interface AgentMostOpenSuggestions {
+  /** The project's name. */
+  readonly projectName: string;
+  /** How many wait there. */
+  readonly count: number;
+}
+
 /** One page of an agent's activity. */
 export interface AgentActivityPage {
   /** The entries, newest first. */
@@ -96,6 +107,8 @@ export interface AgentActivityPage {
   readonly next: AgentActivityCursor | null;
   /** What the agent is doing now; filled on the first page only. */
   readonly now: readonly AgentNow[];
+  /** Where it has the most suggestions waiting, or null when none waits; read on the first page only. */
+  readonly mostOpenSuggestions: AgentMostOpenSuggestions | null;
 }
 
 /**
@@ -159,6 +172,7 @@ export class ListAgentActivityUseCase {
         total: found.total,
         next: page * limit < found.total ? { page: page + 1, until } : null,
         now: input.after === null ? await this.nowOf(grant, items, names) : [],
+        mostOpenSuggestions: input.after === null ? await this.mostOpen(grant, names) : null,
       },
     };
   }
@@ -190,6 +204,24 @@ export class ListAgentActivityUseCase {
       if (agent !== undefined) now.push({ projectId, projectName: (await this.nameOf(projectId, names)) ?? '', agent });
     }
     return now;
+  }
+
+  /**
+   * Finds the live project with the most suggestions of the agent waiting.
+   *
+   * @param grant - Whose suggestions are counted.
+   * @param names - Project names already read.
+   * @returns The project's name and count, or null when nothing waits.
+   */
+  private async mostOpen(grant: AgentGrant, names: Map<string, string | null>): Promise<AgentMostOpenSuggestions | null> {
+    const { waiting, clock } = this.dependencies;
+    const counts = new Map<string, number>();
+    const items = await waiting.list({ grantId: grant.id, projectIds: grant.liveProjectIds(), at: clock.now() });
+    for (const { kind, projectId } of items) {
+      if (kind === 'suggestion') counts.set(projectId.value, (counts.get(projectId.value) ?? 0) + 1);
+    }
+    const [most] = [...counts].toSorted(([, a], [, b]) => b - a);
+    return most === undefined ? null : { projectName: (await this.nameOf(ProjectId.create(most[0]), names)) ?? '', count: most[1] };
   }
 
   /**

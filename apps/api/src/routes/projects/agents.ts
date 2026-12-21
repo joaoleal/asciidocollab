@@ -43,7 +43,7 @@ function agentRow(row: ProjectAgentRow): ProjectAgentDto {
  * @param row - The agent with its member, activity, files and the viewer's allowed actions.
  * @returns The wire row.
  */
-function activeAgentRow(row: ActiveProjectAgentRow): ActiveProjectAgentDto {
+export function activeAgentRow(row: ActiveProjectAgentRow): ActiveProjectAgentDto {
   return {
     grantId: row.grantId.value,
     agentName: row.agentName,
