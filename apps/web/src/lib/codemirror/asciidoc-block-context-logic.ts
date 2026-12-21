@@ -1,3 +1,4 @@
+import { isTableCommentLine, readDataRow, type DataTableFormat } from './asciidoc-data-table';
 import { MAX_COLUMNS, columnEntries } from './table-columns';
 import { ContextTracker, type InputStream } from '@lezer/lr';
 import { isLineStart, listMarkerKey } from './asciidoc-block-token-helpers';
@@ -96,6 +97,18 @@ export interface TableFrame {
   readonly below: readonly number[];
 }
 
+/** A table of delimited data (`,===`, `[format=csv]`) open at a position, and where its next cell goes. */
+export interface DataTableFrame extends DataTableFormat {
+  /** One style letter per column, `d` for the default. */
+  readonly styles: readonly string[];
+  /** Whether the first row is the header row. */
+  readonly header: boolean;
+  /** `0` in the first row, `1` in any later one, as only the first is special. */
+  readonly row: number;
+  /** The column the next cell goes in. */
+  readonly column: number;
+}
+
 /** The lists open at a level and where the level stands to their items' continuation chain. */
 export interface ListChain {
   /** The continuation state: {@link LIST_NONE} … {@link LIST_METADATA}. */
@@ -143,8 +156,11 @@ export interface BlockContext {
   readonly frames: readonly Frame[];
   /** The block attributes of the attribute lines above, until the block they describe. */
   readonly pending: PendingAttributes | null;
-  /** The fence line of the open verbatim block (`------`), which only the same line closes; `null` outside one. */
-  readonly verbatim: string | null;
+  /**
+   * The open verbatim block, `null` outside one: its fence line (`------`), which only the same line closes,
+   * or the table of delimited data, which holds cells but no blocks.
+   */
+  readonly verbatim: string | DataTableFrame | null;
   /** The lists open at the current level. */
   readonly list: ListChain;
   /** The lists open at the level outside each open frame, saved when it opened. */
@@ -172,7 +188,7 @@ export function headerContext(header: number): BlockContext {
 
 /** A context from its parts, hashed once (FNV-1a over its serialised form, kept clear of `0`–`4`). */
 function contextOf(header: number, frames: readonly Frame[], pending: PendingAttributes | null,
-  verbatim: string | null, list = NO_LIST, outerLists: readonly ListChain[] = []): BlockContext {
+  verbatim: string | DataTableFrame | null, list = NO_LIST, outerLists: readonly ListChain[] = []): BlockContext {
   if (frames.length === 0 && pending === null && verbatim === null && list.state === LIST_NONE) return headerContext(header);
   const key = JSON.stringify([header, frames, pending, verbatim, list, outerLists]);
   let hash = 0x81_1C_9D_C5;
@@ -272,7 +288,19 @@ export function pendingTableFormat(context: BlockContext): string | null {
  * @returns The fence line, or `null` when no verbatim block is open.
  */
 export function openVerbatimFence(context: BlockContext): string | null {
-  return context.verbatim;
+  const { verbatim } = context;
+  return verbatim === null || typeof verbatim === 'string' ? verbatim : verbatim.fence;
+}
+
+/**
+ * The table of delimited data open at a context.
+ *
+ * @param context - The parse context.
+ * @returns The table with the place of its next cell, or `null` outside one.
+ */
+export function openDataTable(context: BlockContext): DataTableFrame | null {
+  const { verbatim } = context;
+  return typeof verbatim === 'string' ? null : verbatim;
 }
 
 /**
@@ -428,6 +456,16 @@ export function cellStyle(table: TableFrame, spec: CellSpec): string {
   return spec.style ?? table.styles[place.cells] ?? 'd';
 }
 
+/**
+ * The style of the next cell of a data table.
+ *
+ * @param table - The table before the cell.
+ * @returns The style letter (`d` for the default), or `H` for a cell of the header row.
+ */
+export function dataCellStyle(table: DataTableFrame): string {
+  return table.header && table.row === 0 ? 'H' : table.styles[table.column];
+}
+
 const STYLE_LETTERS = new Set(['a', 'd', 'e', 'h', 'l', 'm', 's', 'v']);
 
 /** The most copies of a cell (`3*|`) that are placed one by one. */
@@ -457,7 +495,8 @@ function readBlockAttributes(line: string, pending: PendingAttributes | null): P
   const style = first.includes('=') ? null : (/^[A-Za-z][\w-]*/.exec(first)?.[0] ?? null);
   const named = namedAttributes(line);
   const cols = named.get('cols') ?? null;
-  const separator = named.get('separator') ?? null;
+  const writtenSeparator = named.get('separator') ?? null;
+  const separator = writtenSeparator === String.raw`\t` ? '\t' : writtenSeparator;
   const format = named.get('format') ?? null;
   const options = new Set((named.get('options') ?? named.get('opts') ?? '').split(',').map((option) => option.trim()));
   const noHeader = line.includes('%noheader') || options.has('noheader');
@@ -467,7 +506,7 @@ function readBlockAttributes(line: string, pending: PendingAttributes | null): P
     style: style ?? pending?.style ?? null,
     cols: cols ?? pending?.cols ?? null,
     header: noHeader ? false : (header ? true : (pending?.header ?? null)),
-    // The tokenizer follows one-character separators only.
+    // The tokenizer follows one-character separators only; `\t` names a tab.
     separator: separator !== null && [...separator].length === 1 ? separator : (pending?.separator ?? null),
     format: format ?? pending?.format ?? null,
   };
@@ -543,6 +582,35 @@ function openTableFrame(input: InputStream, fence: string, attributes: PendingAt
     header: attributes?.header ?? implicit,
     row: -1, column: columns, cells: 0, covered: styles.map(() => false), below: styles.map(() => 0),
   };
+}
+
+/** The separator each data format splits its cells at. */
+const DATA_SEPARATORS = new Map([['csv', ','], ['tsv', '\t'], ['dsv', ':']]);
+
+/**
+ * Open a table of delimited data at its fence line: its columns come from the pending `cols` attribute,
+ * else from the first row, which is the header row when an option says so or, right under the fence, when
+ * a blank line follows it.
+ */
+function openDataTableFrame(input: InputStream, fence: string, attributes: PendingAttributes | null, quoted: boolean): DataTableFrame {
+  const separator = attributes?.separator ?? DATA_SEPARATORS.get(attributes?.format ?? '') ?? (quoted ? ',' : ':');
+  const format = { fence, separator, quoted };
+  let start = readLine(input).end + 1;
+  let isUnderFence = true;
+  for (let lines = 0; lines < 200 && input.peek(start - 1) !== -1; lines++) {
+    const { text, end } = readLine(input, start);
+    const isComment = isTableCommentLine(input, start);
+    if (!isComment && text.trim() !== '') break;
+    if (!isComment) isUnderFence = false;
+    start = end + 1;
+  }
+  const row = readDataRow(input, format, start);
+  let next = row.end + 1;
+  while (input.peek(next - 1) !== -1 && isTableCommentLine(input, next)) next = readLine(input, next).end + 1;
+  const isBlankBelow = input.peek(row.end) !== -1 && input.peek(next) !== -1 && readLine(input, next).text.trim() === '';
+  const declared = columnStyles(attributes?.cols ?? '');
+  const styles = declared.length > 0 ? declared : Array.from({ length: Math.min(MAX_COLUMNS, row.cells) }, () => 'd');
+  return { ...format, styles, header: attributes?.header ?? (isUnderFence && !row.isWrapped && isBlankBelow), row: 0, column: 0 };
 }
 
 /** The fence line an opening table token spans: the `|===` line at the input's start, or the canonical one. */
@@ -622,9 +690,10 @@ function markedList(list: ListChain, marker: string | null): ListChain {
  * stays free of the generated ESM and is shared verbatim with the grammar test harness.
  *
  * @param T - The term table (external token name → id).
+ * @param start - The header state the text starts in.
  * @returns The tracker the grammar's `@context` declaration binds.
  */
-export function createBlockContextLogic(T: Record<string, number>): ContextTracker<BlockContext> {
+export function createBlockContextLogic(T: Record<string, number>, start = HEADER_START): ContextTracker<BlockContext> {
   const {
     docTitleToken, setextDocTitleToken, setextUnderlineToken, attrEntryToken, commentLineToken, blankLineToken, blockAttrToken, blockAnchorToken, stemAttrToken,
     authorLineToken, revisionLineToken, blockTitleToken, blockColsToken,
@@ -632,6 +701,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
     listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim,
     listContinuationToken, attachedContinuationToken, itemAttributeToken, verbatimParagraphToken,
+    dataCellMark, dataRowEndToken,
     conditionalToken, diagramDeclToken, admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken,
     admonImportantAttrToken, admonCautionAttrToken,
   } = T;
@@ -758,7 +828,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     if (keepsPending.has(term) && !(term === blankLineToken && isItemMetadata(state.list))) return state.pending;
     // A token inside a line (a block title's inline markup) leaves them; a line starting anything
     // else, or an empty line's newline, is the block they describe or a blank line between.
-    const atLineStart = input.pos === 0 || input.peek(-1) === 10;
+    const atLineStart = isLineStart(input);
     // A blank line ends the item that took the lines in as its text, and they describe nothing after it.
     if (atLineStart && input.peek(0) === 10 && isItemMetadata(state.list)) return null;
     if (!atLineStart || input.peek(0) === 10) return state.pending;
@@ -766,14 +836,14 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
   }
 
   return new ContextTracker<BlockContext>({
-    start: headerContext(HEADER_START),
+    start: headerContext(start),
     shift(context, term, _stack, input) {
       const state = context;
       const { frames } = state;
       const stream = input ?? null;
       // Only a line's first token moves the header: the document title's inline text and its newline
       // belong to the title line.
-      const midLine = stream !== null && stream.pos > 0 && stream.peek(-1) !== 10;
+      const midLine = stream !== null && !isLineStart(stream);
       const header = frames.length === 0 && !midLine ? headerAfter(state.header, term) : state.header;
       // A verbatim fence opens its block, or closes the open one (a zero-width closer reads no line).
       if (verbatimFences.has(term)) {
@@ -781,13 +851,24 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
         // A Markdown code fence closes on a bare ``` whatever language opened it.
         const line = stream === null ? '' : readLine(stream).text.trimEnd();
         const fence = state.verbatim === null ? (line.startsWith('```') ? '```' : line) : null;
+        const isData = term === csvTableDelim || term === dsvTableDelim;
+        // An attribute line right under a bulleted or numbered item's text is read as that text.
+        const attributes = isItemMetadata(state.list) ? null : state.pending;
+        const opened = fence !== null && isData && stream !== null
+          ? openDataTableFrame(stream, fence, attributes, term === csvTableDelim) : fence;
         const list = fence === null ? leftList(state.list) : enteredList(state.list);
         // A comment block is dropped, so the attributes above it still describe the block below.
         const pending = term === commentBlockDelim ? state.pending : null;
-        return contextOf(frames.length === 0 ? BODY : state.header, frames, pending, fence, list, state.outerLists);
+        return contextOf(frames.length === 0 ? BODY : state.header, frames, pending, opened, list, state.outerLists);
       }
       // Nothing inside a verbatim block's body is a block.
-      if (state.verbatim !== null) return state;
+      if (state.verbatim !== null) {
+        const table = openDataTable(state);
+        if (table === null || (term !== dataCellMark && term !== dataRowEndToken)) return state;
+        const isRowFull = table.column + 1 >= table.styles.length;
+        const next = { ...table, row: isRowFull ? 1 : table.row, column: isRowFull ? 0 : table.column + 1 };
+        return contextOf(state.header, frames, state.pending, next, state.list, state.outerLists);
+      }
       const canonical = opensBlock.get(term);
       if (canonical !== undefined) {
         return contextOf(BODY, [...frames, readFence(input, canonical)], null, null, NO_LIST,

@@ -206,13 +206,14 @@ export function lettersMarkerLength(input: PeekInput, offset: number): number | 
 }
 
 /**
- * Reports whether the cursor sits at the start of a line (column 0 or just after a newline).
+ * Reports whether the cursor sits at the start of a line: just after a newline, or at the start of the
+ * text, also when it is a piece of a document parsed on its own.
  *
  * @param input - The look-ahead view that also tracks the cursor position.
  * @returns `true` when the cursor is at a line start.
  */
 export function isLineStart(input: PeekInputWithPos): boolean {
-  return input.pos === 0 || input.peek(-1) === NEWLINE;
+  return input.pos === 0 || input.peek(-1) === NEWLINE || input.peek(-1) === -1;
 }
 
 /**
@@ -998,6 +999,42 @@ function passedTargetLength(input: PeekInput, start: number, stops: CellStops | 
   return 0;
 }
 
+/** The macros Asciidoctor renders before it looks for footnotes, so their brackets close none. */
+const MACROS_IN_FOOTNOTES = [...MULTILINE_MACROS].filter((name) => !name.startsWith('footnote')).map((name) => `${name}:`);
+
+/** Whether the text at `offset` is `text`. */
+function startsWithAt(input: PeekInput, offset: number, text: string): boolean {
+  for (let index = 0; index < text.length; index++) {
+    if (input.peek(offset + index) !== text.codePointAt(index)) return false;
+  }
+  return true;
+}
+
+/**
+ * Tells the `]` that closes a footnote: the first no backslash escapes and no link, cross-reference or
+ * other macro in the footnote's text ends with.
+ *
+ * @param input - The look-ahead view (cursor on the footnote's name).
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
+ * @param memo - The parse's scan memo and the cursor's absolute position.
+ * @returns The test, called for each offset of the text in turn.
+ */
+function footnoteCloser(input: PeekInput, stops: CellStops | undefined,
+  memo?: { memo: SpanScanMemo; position: number }): (at: number) => boolean {
+  let macroEnd = 0;
+  return (at) => {
+    if (at < macroEnd) return false;
+    const code = input.peek(at);
+    if (code === RBRACK) return input.peek(at - 1) !== BACKSLASH;
+    if (MACROS_IN_FOOTNOTES.some((name) => startsWithAt(input, at, name))) {
+      const macro = inlineMacroAt({ peek: (offset) => input.peek(at + offset) }, stops,
+        memo === undefined ? undefined : { memo: memo.memo, position: memo.position + at });
+      if (macro !== null) macroEnd = at + macro.length;
+    }
+    return false;
+  };
+}
+
 /**
  * An inline macro at the cursor, `name:target[text]`, as Asciidoctor matches one: its text runs to the
  * first `]` no backslash escapes, which may sit on a later line of the same paragraph. The keyboard and
@@ -1046,8 +1083,9 @@ export function inlineMacroAt(input: PeekInput, stops: CellStops | undefined,
     }
     return { length: at + 1, kind };
   }
-  const closer = rememberedCloser(input, open, `macro]${stops ?? ''}`, memo,
-    (at) => input.peek(at) === RBRACK && input.peek(at - 1) !== BACKSLASH,
+  const closer = rememberedCloser(input, open, `${kind === 'footnote' ? 'footnote' : 'macro'}]${stops ?? ''}`, memo,
+    kind === 'footnote' ? footnoteCloser(input, stops, memo)
+      : (at): boolean => input.peek(at) === RBRACK && input.peek(at - 1) !== BACKSLASH,
     (at) => endsCellAt(input, at, stops));
   if (closer === null || (kind === 'stem' && closer === open)) return null;
   return { length: closer + 1, kind };

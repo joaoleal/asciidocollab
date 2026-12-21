@@ -37,6 +37,24 @@ function prose(source: string): string[] {
   return extractProseSegments(asciidocLanguage.parser.parse(source), source).map(({ text }) => text);
 }
 
+describe('text the checkers read in nested markup', () => {
+  test.each([
+    [',===\n*Bold* text,"a, _b_"\n,===\n', ['Bold text', 'a, b']],
+    ['[cols="1a"]\n,===\n"* one\n* two"\n,===\n', ['one', 'two']],
+    ['A.footnote:[See https://x.org[the *site*], `code` too.]\n', ['A.', 'See the site, Code too.']],
+    ['See.footnote:[Read xref:a.adoc[the guide\\] now] first.]\n', ['See.', 'Read the guide] now first.']],
+    ['A *bold footnote:[In _it_.] end*.\n', ['A bold end.', 'In it.']],
+  ])('%j reads as %j', (source, expected) => {
+    expect(prose(source)).toEqual(expected);
+  });
+
+  test('markup in a footnote keeps the footnote colour', () => {
+    const source = 'A footnote:[see *this* now] b.\n';
+    expect(drawnAt(source, 'this', 'color')).toBe(drawnAt(source, 'see', 'color'));
+    expect(drawnAt(source, 'this', 'font-weight')).toBeDefined();
+  });
+});
+
 describe('markup nested in a formatting span', () => {
   test.each([
     ['A *see _this_ now* b.\n', '_this_', 'Italic', 'Bold'],
@@ -49,6 +67,11 @@ describe('markup nested in a formatting span', () => {
     ['A [.big]#see <<x>># b.\n', '<<x>>', 'CrossReference', 'RoleSpan'],
     ['* a *b `c`* d\n', '`c`', 'Monospace', 'Bold'],
     ['|===\n|a *b `c`* |d\n|===\n', '`c`', 'Monospace', 'Bold'],
+    ['A footnote:[see _this_ now] b.\n', '_this_', 'Italic', 'Footnote'],
+    ['A footnote:[see link:a.html[page] now] b.\n', 'link:', 'InlineMacro', 'Footnote'],
+    [',===\na,"see _this, now_"\n,===\n', '_this', 'Italic', 'DataCell'],
+    ['[%header]\n:===\na:see _this_\nb:c\n:===\n', '_this_', 'Italic', 'HeaderDataCell'],
+    ['[cols="1,a"]\n,===\na,"* one\n* two _this_"\n,===\n', '_this_', 'UnorderedListItem', 'AsciidocDataCell'],
   ])('%j holds, at %s, a %s in a %s', (source, needle, inner, outer) => {
     const names = nodesAt(source, needle);
     expect(names).toContain(inner);

@@ -23,7 +23,7 @@ export const ad = {
   diagramDecl:   Tag.define(),
 } as const;
 
-/** The tag of each inline node whose text is parsed for nested markup, by its name: spans and link labels. */
+/** The tag of each inline node whose text is parsed for nested markup, by its name: spans, link labels and footnotes. */
 export const SPAN_TAGS: Readonly<Record<string, Tag>> = {
   Bold:        t.strong,
   Italic:      t.emphasis,
@@ -34,6 +34,7 @@ export const SPAN_TAGS: Readonly<Record<string, Tag>> = {
   Superscript: t.special(t.number),
   InlineMacro: t.link,
   XrefLabel:   ad.xrefLabel,
+  Footnote:    t.string,
 };
 
 /** The tag of each node whose style carries on into the spans in it, by its name: titles and description-list terms. */
@@ -110,6 +111,7 @@ export const asciidocHighlightTags = styleTags({
   TableCols:          t.meta,
   // `|` cell separators recede to muted markup so the cell content leads.
   TableCellMark:      ad.markup,
+  DataCellMark:       ad.markup,
 
   // ── Admonitions — label-only chip; body is foreground ────────────────────
   // Generic fallback (whole paragraph/block → foreground)
@@ -203,7 +205,6 @@ export const asciidocHighlightTags = styleTags({
   Replacement:        ad.printedMark,
   Entity:             ad.printedMark,
   UiMacro:            t.macroName,
-  Footnote:           t.string,
 
   // ── Document header metadata ──────────────────────────────────────────────
   AuthorLine:         ad.docInfo,

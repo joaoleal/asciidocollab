@@ -1,5 +1,6 @@
 import type { SyntaxNode, SyntaxNodeRef, Tree } from '@lezer/common';
-import { labelRange } from './asciidoc-inline-nesting';
+import { footnoteTextRange, isQuotedDataCell, labelRange } from './asciidoc-inline-nesting';
+import { dataCellTextRange } from './asciidoc-data-table';
 import { attributeEntryLineRanges, builtInCharacterAttribute, verbatimRanges } from '@asciidocollab/asciidoc-core';
 import { isRevisionLineText } from './asciidoc-block-token-helpers';
 
@@ -23,8 +24,7 @@ export const SPELLCHECK_SKIP_NODES = new Set([
   // A paragraph or open block made verbatim by its style (`[source]`, `[comment]`) or its indent.
   'VerbatimParagraph', 'CommentParagraph',
   'StemBlock', 'Monospace', 'AttributeEntry', 'AttributeReference', 'BlockMacro',
-  'InlineMacro', 'CrossReference', 'Footnote', 'Conditional', 'BlockAttributeLine', 'BlockAnchor',
-  'DocumentTitle',
+  'InlineMacro', 'CrossReference', 'Conditional', 'BlockAttributeLine', 'BlockAnchor',
   // The document-header byline: names, emails, brand words, a version and a date are metadata, not
   // prose. The tokenizer emits these nodes only in header position — the `@context` tracker in
   // `asciidoc-block-context-logic.ts` states where Asciidoctor's header walk allows each of them — so
@@ -43,8 +43,8 @@ export const SPELLCHECK_SKIP_NODES = new Set([
   'TableCols', 'TableFence', 'TableCellMark',
   // Literal (`l`) and monospace (`m`) table cells are verbatim and code, like a listing and a code span.
   'LiteralTableCell', 'MonospaceTableCell',
-  // CSV/DSV tables are delimited DATA, not prose, so the whole block is skipped (like a listing).
-  'CsvTableBlock', 'DsvTableBlock',
+  // The same for a table of delimited data (`,===`), whose cells are printed like any table's.
+  'CsvTableFence', 'DsvTableFence', 'DataCellMark', 'LiteralDataCell', 'MonospaceDataCell',
   // `[graphviz, mygraph, svg]` — a diagram declaration line is markup (its body is a ListingBlock).
   'DiagramBlockDeclaration',
   // Standalone markup lines: `<<<` (page break) and `'''` (thematic break) are pure punctuation.
@@ -73,6 +73,11 @@ const ESCAPE_NODE = 'Escape';
 /** A table cell's mark (`|`, `a|`, `2+|`): it starts a cell, so it starts a piece of prose of its own. */
 const TABLE_CELL_MARK_NODE = 'TableCellMark';
 
+/** The cells of a delimited-data table that hold prose, each a piece of its own. */
+const DATA_CELL_NODES = new Set([
+  'DataCell', 'HeaderDataCell', 'HeaderStyleDataCell', 'StrongDataCell', 'EmphasisDataCell', 'AsciidocDataCell',
+]);
+
 /** The name an attribute entry line sets or unsets (`:name: value`, `:name!:`, `:!name:`). */
 const ATTRIBUTE_ENTRY_NAME_RE = /^:!?([A-Za-z0-9][\w-]*)!?:/gm;
 
@@ -85,8 +90,8 @@ const INLINE_FORMAT_MARKS: Readonly<Record<string, string>> = {
 };
 const INLINE_FORMAT_NODES = new Set(Object.keys(INLINE_FORMAT_MARKS));
 
-/** Section headings: the text is prose, the leading `=` marker is markup. */
-const HEADING_NODES = new Set(['Heading1', 'Heading2', 'Heading3', 'Heading4', 'Heading5']);
+/** Titles, the document's too: the text is prose, the leading `=` marker is markup. */
+const HEADING_NODES = new Set(['DocumentTitle', 'Heading1', 'Heading2', 'Heading3', 'Heading4', 'Heading5']);
 
 /** The `> ` of a Markdown quote line. */
 const QUOTE_MARK_NODE = 'QuoteMark';
@@ -96,6 +101,9 @@ const SETEXT_UNDERLINE_NODE = 'SetextUnderline';
 
 /** A `+` line joining the next block to a list item, directly or after a block it attached. */
 const LIST_CONTINUATION_NODES = new Set(['ListContinuation', 'AttachedContinuation']);
+
+/** A footnote: its text is prose of its own, printed away from the sentence it stands in. */
+const FOOTNOTE_NODE = 'Footnote';
 
 /** A `.Title` line: its text is prose, its leading `.` is markup. */
 const BLOCK_TITLE_NODE = 'BlockTitle';
@@ -205,6 +213,18 @@ const BOUNDARY = 2;
 const PLACEHOLDER_CLASS = 3;
 const SUBSTITUTE = 4;
 
+/** A footnote's macro and the text in it, as offsets. */
+interface Footnote {
+  /** The macro's first character. */
+  from: number;
+  /** Just past the macro's closing bracket. */
+  to: number;
+  /** The text's first character. */
+  textFrom: number;
+  /** Just past the text's last character. */
+  textTo: number;
+}
+
 /** How each document character is treated, and where a new segment must begin. */
 interface Classification {
   /** Per document character: KEEP (prose), DROP (removed markup), BOUNDARY (skipped) or placeholder. */
@@ -218,6 +238,8 @@ interface Classification {
   placeholderEnds: Map<number, number>;
   /** The start offsets of the placeholders that stand for a display formula. */
   blockPlaceholders: Set<number>;
+  /** The footnotes, ascending: the page prints their text apart from the sentence they stand in. */
+  footnotes: Footnote[];
   /** The text a built-in character attribute renders as, with its end offset, keyed by its start. */
   substitutions: Map<number, { end: number; text: string }>;
 }
@@ -269,6 +291,7 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
   const placeholderEnds = new Map<number, number>();
   const blockPlaceholders = new Set<number>();
   const substitutions = new Map<number, { end: number; text: string }>();
+  const footnotes: Footnote[] = [];
   const redefined = new Set([...definedElsewhere, ...Array.from(text.matchAll(ATTRIBUTE_ENTRY_NAME_RE), (match) => match[1].toLowerCase())]);
   const resumedParagraphs = new Set<number>();
   const startSegment = (offset: number, fragment: boolean): void => {
@@ -322,6 +345,20 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       const invisible = node.name === 'InlineMacro' && macroName !== undefined && INVISIBLE_MACROS.has(macroName);
       for (let index = node.from; index < node.to; index++) cls[index] = invisible ? BOUNDARY : PLACEHOLDER_CLASS;
       if (!invisible) placeholderEnds.set(node.from, node.to);
+      return false;
+    }
+    if (node.name === FOOTNOTE_NODE) {
+      const note = footnoteTextRange(text.slice(node.from, node.to));
+      const textFrom = node.from + (note?.from ?? 0);
+      const textTo = node.from + (note?.to ?? 0);
+      cls.fill(BOUNDARY, node.from, node.to);
+      if (note === null) return false;
+      cls.fill(KEEP, textFrom, textTo);
+      for (let index = textFrom; index < textTo; index++) {
+        if (text[index] === '\\' && text[index + 1] === ']') cls[index] = DROP;
+      }
+      footnotes.push({ from: node.from, to: node.to, textFrom, textTo });
+      visitNested(node, textFrom);
       return false;
     }
     if (node.name === DISPLAY_FORMULA_NODE) {
@@ -464,6 +501,25 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
       cls[node.from] = DROP; // the backslash; the character it escapes is text
       return;
     }
+    if (DATA_CELL_NODES.has(node.name)) {
+      const quoted = isQuotedDataCell(node);
+      const shown = dataCellTextRange(text.slice(node.from, node.to), quoted) ?? { from: 0, to: 0 };
+      const from = node.from + shown.from;
+      const to = node.from + shown.to;
+      cls.fill(BOUNDARY, node.from, from);
+      cls.fill(BOUNDARY, to, node.to);
+      startSegment(node.from, true);
+      // Of a run of quotes one shows (`""`), and of an escaped separator only the separator.
+      const mark = node.node.parent?.getChild('DataCellMark') ?? null;
+      const separator = mark === null ? ':' : text.slice(mark.from, mark.to);
+      for (let index = from; index < to; index++) {
+        if (quoted ? text[index] === '"' && text[index - 1] === '"' && index > from : text[index] === '\\' && text[index + 1] === separator) {
+          cls[index] = DROP;
+        }
+      }
+      visitNested(node, from);
+      return false;
+    }
     if (node.name === TABLE_CELL_MARK_NODE) {
       // Each cell is its own piece of text: joined, the cells of a row (`Name Default Meaning`) read
       // as one ungrammatical sentence. The mark itself is skipped below with the other table markup.
@@ -506,7 +562,7 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
     if (from >= headerEnd) break; // ranges are ascending — past the header, nothing else qualifies
     for (let index = from; index < Math.min(to, text.length); index++) cls[index] = BOUNDARY;
   }
-  return { cls, segmentStarts, placeholderEnds, blockPlaceholders, substitutions };
+  return { cls, segmentStarts, placeholderEnds, blockPlaceholders, footnotes, substitutions };
 }
 
 /**
@@ -661,7 +717,20 @@ export function extractProseSegments(
   text: string,
   definedElsewhere: ReadonlySet<string> = NO_NAMES,
 ): ProseSegment[] {
-  const { cls, segmentStarts, placeholderEnds, blockPlaceholders, substitutions } = classify(tree, text, definedElsewhere);
+  const classification = classify(tree, text, definedElsewhere);
+  const { footnotes } = classification;
+  if (footnotes.length === 0) return segmentsBetween(text, classification, 0, text.length);
+  // The sentence around a footnote reads on past it, and the footnote's text is read on its own.
+  const around = new Uint8Array(classification.cls);
+  for (const { from, to } of footnotes) around.fill(BOUNDARY, from, to);
+  const segments = segmentsBetween(text, { ...classification, cls: around }, 0, text.length);
+  const notes = footnotes.flatMap(({ textFrom, textTo }) => segmentsBetween(text, classification, textFrom, textTo));
+  return [...segments, ...notes].toSorted((a, b) => a.map[0] - b.map[0]);
+}
+
+/** The segments of the text from `from` up to `to`. */
+function segmentsBetween(text: string, classification: Classification, from: number, to: number): ProseSegment[] {
+  const { cls, segmentStarts, placeholderEnds, blockPlaceholders, substitutions } = classification;
 
   // Materialise the visible prose + a per-char document-offset map. DROP chars vanish (so a role-span
   // body rejoins the prose around it); a BOUNDARY run collapses to a single space (a word separator
@@ -705,7 +774,7 @@ export function extractProseSegments(
   // True when the trailing space sits where markup was removed, so it is ours to clean up rather than
   // the author's spacing. A real `Hello .` typo keeps its space (and its lint); `See <<x>>.` does not.
   let trailingSpaceFollowsRemovedMarkup = false;
-  for (let index = 0; index < text.length; ) {
+  for (let index = from; index < to; ) {
     forceBreak(index);
     const kind = cls[index];
     const placeholderEnd = kind === PLACEHOLDER_CLASS ? placeholderEnds.get(index) : undefined;
@@ -715,20 +784,20 @@ export function extractProseSegments(
       // placeholder takes them in: kept beside it, they fused with the noun into a misspelling.
       // Only text touching the construct counts: a display formula's placeholder begins and ends on
       // whitespace, so the words around it stay words.
-      let from = index;
+      let wordFrom = index;
       const gluedBefore = !isSpace(text[index]);
       const fence = placeholderSpans.at(-1)?.end ?? 0; // never take letters from the previous noun
-      while (gluedBefore && chars.length > fence && map.at(-1) === from - 1 && isWordChar(chars.at(-1)) &&
+      while (gluedBefore && chars.length > fence && map.at(-1) === wordFrom - 1 && isWordChar(chars.at(-1)) &&
           !forcedBreaks.has(chars.length)) {
         chars.pop();
-        from = map.pop() ?? from;
+        wordFrom = map.pop() ?? wordFrom;
       }
-      let to = placeholderEnd;
+      let wordTo = placeholderEnd;
       const gluedAfter = !isSpace(text[placeholderEnd - 1]);
-      while (gluedAfter && to < text.length && cls[to] === KEEP && isWordChar(text[to]) && !segmentStarts.has(to)) to++;
+      while (gluedAfter && wordTo < to && cls[wordTo] === KEEP && isWordChar(text[wordTo]) && !segmentStarts.has(wordTo)) wordTo++;
       if (isWordChar(chars.at(-1))) {
         chars.push(' ');
-        map.push(from);
+        map.push(wordFrom);
       }
       const word = followsAn() ? PLACEHOLDER_AFTER_AN : PLACEHOLDER;
       placeholderSpans.push({
@@ -738,10 +807,10 @@ export function extractProseSegments(
       });
       for (let offset = 0; offset < word.length; offset++) {
         chars.push(word[offset]);
-        map.push(offset === word.length - 1 ? to - 1 : Math.min(from + offset, to - 1));
+        map.push(offset === word.length - 1 ? wordTo - 1 : Math.min(wordFrom + offset, wordTo - 1));
       }
       trailingSpaceFollowsRemovedMarkup = false;
-      index = to;
+      index = wordTo;
     } else if (substitution !== undefined) {
       const { end, text: value } = substitution;
       // Its last character maps to the closing brace, so an insertion after it lands after the reference;
@@ -785,7 +854,7 @@ export function extractProseSegments(
       index++;
       // A placeholder character that is not a construct's start (part of it was masked by a later
       // rule) is skipped like any boundary.
-      while (index < text.length && (cls[index] === BOUNDARY ||
+      while (index < to && (cls[index] === BOUNDARY ||
           (cls[index] === PLACEHOLDER_CLASS && !placeholderEnds.has(index)))) {
         forceBreak(index);
         index++;

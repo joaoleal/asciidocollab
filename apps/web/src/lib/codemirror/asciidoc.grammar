@@ -34,6 +34,8 @@
   asciidocCellMark,
   literalCellText,
   csvTableDelim, dsvTableDelim,
+  dataCell, literalDataCell, monoDataCell, strongDataCell, emphasisDataCell, headerDataCell, headerStyleDataCell,
+  asciidocDataCell, dataCellMark, dataRowEndToken, verbatimTextToken,
   stemAttrToken, admonAttrToken,
   diagramDeclToken,
   conditionalToken, blockAttrToken, blockAnchorToken,
@@ -204,8 +206,8 @@ StemBlock        { StemAnnotation   PassthroughFence blockBody PassthroughFence 
 AdmonitionBlock  { AdmonAnnotation  ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
 
 TableBlock       { TableFence<tableDelim> tableBody TableFence<tableEndDelim> }
-CsvTableBlock    { CsvTableFence blockBody CsvTableFence }
-DsvTableBlock    { DsvTableFence blockBody DsvTableFence }
+CsvTableBlock    { CsvTableFence dataBody CsvTableFence }
+DsvTableBlock    { DsvTableFence dataBody DsvTableFence }
 
 // ── Named wrappers for highlight-system access ──────────────────────────────
 // Lezer only exposes PascalCase grammar rules as named nodes in the parse tree;
@@ -265,13 +267,33 @@ AuthorLine   { authorLineToken }
 RevisionLine { revisionLineToken }
 
 blockBody   { bodyLine* }
-bodyLine    { rawBodyLine | blankLine }
+// `verbatimTextToken` is the part of a line up to the separator that ends the table cell the block is in.
+bodyLine    { rawBodyLine | verbatimTextToken | blankLine }
+
+// The rows of a table of delimited data. Asciidoctor splits them into cells first (a quoted cell may hold
+// separators and lines), then reads each cell in its column's style. A cell is one token, quotes included;
+// the language parses the text in it on its own and lays that tree over it.
+dataBody { (dataTableCell | DataCellMark | dataRowEndToken | blankLine | CommentLine)* }
+dataTableCell {
+  DataCell | LiteralDataCell | MonospaceDataCell | StrongDataCell | EmphasisDataCell | HeaderDataCell |
+  HeaderStyleDataCell | AsciidocDataCell
+}
+DataCell            { dataCell }
+LiteralDataCell     { literalDataCell }
+MonospaceDataCell   { monoDataCell }
+StrongDataCell      { strongDataCell }
+EmphasisDataCell    { emphasisDataCell }
+HeaderDataCell      { headerDataCell }
+HeaderStyleDataCell { headerStyleDataCell }
+AsciidocDataCell    { asciidocDataCell }
+// The separator between two cells of a row.
+DataCellMark        { dataCellMark }
 
 // A table is a run of cells, as Asciidoctor reads it: each starts at an unescaped separator, mid-line
 // too, and runs to the next one, across lines. The tokenizer names the cell's style in its mark (from
 // the cell's specifier, else its column in `cols`; none in the header row), and the style decides how
 // the text parses: a literal cell is verbatim, an AsciiDoc cell holds blocks, the rest are inline text.
-tableBody   { blankLine* LeadingTableCell? tableCell* }
+tableBody   { (blankLine | CommentLine)* LeadingTableCell? tableCell* }
 tableCell {
   TableCell | LiteralTableCell | MonospaceTableCell | StrongTableCell | EmphasisTableCell | HeaderTableCell |
   HeaderStyleTableCell | AsciidocTableCell
@@ -287,8 +309,9 @@ EmphasisTableCell  { TableCellMark<emphasisCellMark>  cellText? }
 HeaderTableCell    { TableCellMark<headerCellMark>    cellText? }
 HeaderStyleTableCell { TableCellMark<headerStyleCellMark> cellText? }
 AsciidocTableCell  { TableCellMark<asciidocCellMark>  block* }
-cellText        { (inline | nl | blankLineToken)+ }
-literalCellBody { (LiteralCellText | nl | blankLineToken)* }
+// A comment line is dropped before the table is split into cells, so it may stand anywhere in one.
+cellText        { (inline | nl | blankLineToken | CommentLine)+ }
+literalCellBody { (LiteralCellText | nl | blankLineToken | CommentLine)* }
 LiteralCellText { literalCellText }
 // The separator with the specifier written before it (`|`, `a|`, `2+|`): markup, so it recedes.
 TableCellMark<mark> { mark }

@@ -48,6 +48,20 @@ describe('block-title marker', () => {
   });
 });
 
+describe('cells of a delimited-data table', () => {
+  test('the quotes around a cell recede and its text takes its column style', () => {
+    const found = markers('[%header,cols="s,e,m"]\n,===\nA,"B",C\nd," e ",f\n,===\n');
+    expect(found).toEqual([
+      { text: 'A', cls: TABLE_HEADER_CELL_CLASS },
+      { text: '"', cls: TABLE_SEP_CLASS }, { text: 'B', cls: TABLE_HEADER_CELL_CLASS }, { text: '"', cls: TABLE_SEP_CLASS },
+      { text: 'C', cls: TABLE_HEADER_CELL_CLASS },
+      { text: 'd', cls: TABLE_STRONG_CELL_CLASS },
+      { text: '" ', cls: TABLE_SEP_CLASS }, { text: 'e', cls: TABLE_EMPHASIS_CELL_CLASS }, { text: ' "', cls: TABLE_SEP_CLASS },
+      { text: 'f', cls: TABLE_MONO_CELL_CLASS },
+    ]);
+  });
+});
+
 describe('table separators and header cells', () => {
   const HEADER_TABLE =
     '[cols="2,1",options="header"]\n|===\n| Feature | Status\n| Live preview | Stable\n|===\n';

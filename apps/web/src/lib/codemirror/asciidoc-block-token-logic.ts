@@ -43,12 +43,14 @@ import {
   scanScriptMark,
   SpanScanMemo,
 } from './asciidoc-block-token-helpers';
+import { dataCellEnd, isFenceAt, isTableCommentLine } from './asciidoc-data-table';
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
   openVerbatimFence, pendingStyle, pendingTableFormat, listState, markerEndsParagraph, markerEndsLiteral, continuesOpenList, standsInList, cellSeparators, outerCellSeparators,
   LIST_NONE, LIST_ATTACHING, LIST_AFTER_BLANK, LIST_ATTACHED, LIST_BARE_TERM, LIST_METADATA, LIST_WRAPPED,
-  type BlockContext,
+  openDataTable, dataCellStyle,
+  type BlockContext, type DataTableFrame,
 } from './asciidoc-block-context-logic';
 
 /**
@@ -399,6 +401,13 @@ function nextLineOffset(input: InputStream, offset: number): number {
   return input.peek(at) === NEWLINE ? at + 1 : at;
 }
 
+/** The fence at the cursor of a table of delimited data: its first char and the `=` after it. */
+function readDataFence(input: InputStream): string {
+  let length = 1;
+  while (input.peek(length) === EQUALS) length++;
+  return readText(input, length);
+}
+
 /** Whether the line at `offset` is an open block's `--` fence. */
 function isOpenFenceLine(input: InputStream, offset: number): boolean {
   return input.peek(offset) === DASH && input.peek(offset + 1) === DASH && endsLine(input, offset + 2);
@@ -640,6 +649,8 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     cellMark, literalCellMark, monoCellMark, strongCellMark, emphasisCellMark, headerCellMark, headerStyleCellMark,
     asciidocCellMark,
     literalCellText,
+    dataCell, literalDataCell, monoDataCell, strongDataCell, emphasisDataCell, headerDataCell, headerStyleDataCell,
+    asciidocDataCell, dataCellMark, dataRowEndToken, verbatimTextToken,
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim,
     stemAttrToken: stemAttributeToken,
     diagramDeclToken,
@@ -709,6 +720,55 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     ['l', literalCellMark], ['m', monoCellMark], ['s', strongCellMark], ['e', emphasisCellMark],
     ['H', headerCellMark], ['h', headerStyleCellMark], ['a', asciidocCellMark],
   ]);
+  const dataCells = new Map<string, number>([
+    ['l', literalDataCell], ['m', monoDataCell], ['s', strongDataCell], ['e', emphasisDataCell],
+    ['H', headerDataCell], ['h', headerStyleDataCell], ['a', asciidocDataCell],
+  ]);
+
+  /** The fence token of a table of delimited data: the one that closes the open table, else the pending format's. */
+  function dataFence(stack: Stack, fence: string): number | undefined {
+    return openVerbatimFence(stack.context) === fence
+      ? [csvTableDelim, dsvTableDelim].find((term) => stack.canShift(term))
+      : dataTableDelims.get(pendingTableFormat(stack.context) ?? '');
+  }
+
+  /**
+   * Read a verbatim block standing in a table cell up to the separator that ends the cell. Asciidoctor
+   * splits the table first, so the separator ends the block too, wherever in it the separator stands.
+   */
+  function acceptCellEndInBlock(input: InputStream, stack: Stack, stops: CellStops): boolean {
+    if (stops.some((separator) => cellMarkLength(input, separator) > 0)) {
+      const closer = closeInnermost(stack);
+      if (closer === null) return false;
+      input.acceptToken(closer);
+      return true;
+    }
+    if (!stack.canShift(verbatimTextToken)) return false;
+    const length = literalRunLength(input, stops);
+    if (length === 0 || input.peek(length) === NEWLINE || input.peek(length) === -1) return false;
+    input.acceptToken(verbatimTextToken, length);
+    return true;
+  }
+
+  /** Read the next cell, separator or line end of a table of delimited data; not its fence or a blank line. */
+  function acceptDataTableToken(input: InputStream, stack: Stack, table: DataTableFrame, stops: CellStops | undefined): boolean {
+    const accept = (token: number, length: number): boolean => {
+      if (length === 0 || !stack.canShift(token)) return false;
+      input.acceptToken(token, length);
+      return true;
+    };
+    if (isLineStart(input)) {
+      if (isBlankLine(input, 0) || isFenceAt(input, 0, table.fence)) return false;
+      if (isTableCommentLine(input, 0)) return accept(commentLineToken, nextLineOffset(input, 0));
+    }
+    if (input.next === NEWLINE) return accept(dataRowEndToken, 1);
+    if (input.next === table.separator.codePointAt(0)) return accept(dataCellMark, 1);
+    const cutAt = (line: number): number => {
+      const end = literalRunLength(input, stops ?? [], line);
+      return input.peek(end) === NEWLINE || input.peek(end) === -1 ? Number.POSITIVE_INFINITY : end;
+    };
+    return accept(dataCells.get(dataCellStyle(table)) ?? dataCell, dataCellEnd(input, table, stops === undefined ? undefined : cutAt));
+  }
 
   /**
    * The closing term that ends the innermost construct at the stack: the innermost compound block's
@@ -958,7 +1018,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // ── ',' : csvTableDelim (`,===`) ──────────────────────────────────────────
     if (ch === COMMA) {
       if (startsDelimitedBlock(input)) {
-        return acceptVerbatimFence(input, stack, csvTableDelim);
+        return acceptVerbatimFence(input, stack, dataFence(stack, readDataFence(input)) ?? csvTableDelim);
       }
       return acceptDescTerm(input, stack);
     }
@@ -966,7 +1026,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // ── ':' : dsvTableDelim (`:===`), attrEntryToken ──────────────────────────
     if (ch === COLON) {
       if (startsDelimitedBlock(input)) {
-        return acceptVerbatimFence(input, stack, dsvTableDelim);
+        return acceptVerbatimFence(input, stack, dataFence(stack, readDataFence(input)) ?? dsvTableDelim);
       }
       let offset = 1;
       // UNSET entries count too, in both of Asciidoctor's spellings — `:!name:` (bang before the name)
@@ -992,9 +1052,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         // A table whose format is comma-, tab- or delimiter-separated holds data rows, as `,===` does:
         // the same fence closes it from inside its body.
         const fence = `${String.fromCodePoint(ch)}${'='.repeat(equals)}`;
-        const data = openVerbatimFence(stack.context) === fence
-          ? [csvTableDelim, dsvTableDelim].find((term) => stack.canShift(term))
-          : dataTableDelims.get(pendingTableFormat(stack.context) ?? '');
+        const data = dataFence(stack, fence);
         if (data !== undefined) return acceptVerbatimFence(input, stack, data);
         return acceptCompoundFence(input, stack, fence, tableDelim, tableEndDelim, closeInnermost);
       }
@@ -1190,6 +1248,16 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         input.acceptToken(inner);
         return;
       }
+    }
+    const isVerbatim = openVerbatimFence(stack.context) !== null;
+    if (cellStops !== undefined && isVerbatim && !atFence && acceptCellEndInBlock(input, stack, cellStops)) return;
+    const data = openDataTable(stack.context);
+    if (data !== null && !atFence && acceptDataTableToken(input, stack, data, cellStops)) return;
+    // A comment line is dropped before the table is split into cells, a separator in it and all.
+    if (tableAt !== null && !isVerbatim && isLineStart(input) && isTableCommentLine(input, 0) &&
+        stack.canShift(commentLineToken) && !stack.canShift(commentBlockDelim)) {
+      input.acceptToken(commentLineToken, nextLineOffset(input, 0));
+      return;
     }
     if (tableAt !== null && !atFence) {
       const { table, innermost } = tableAt;

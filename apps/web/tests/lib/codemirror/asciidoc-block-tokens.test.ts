@@ -61,6 +61,8 @@ const TOKEN_NAMES = [
   'admonNoteAttrToken', 'admonTipAttrToken', 'admonWarningAttrToken', 'admonImportantAttrToken', 'admonCautionAttrToken',
   'listingDelim', 'literalDelim', 'exampleDelim', 'sidebarDelim', 'quoteDelim', 'passthroughDelim',
   'openDelim', 'tableDelim', 'csvTableDelim', 'dsvTableDelim',
+  'dataCell', 'literalDataCell', 'monoDataCell', 'strongDataCell', 'emphasisDataCell', 'headerDataCell', 'headerStyleDataCell',
+  'asciidocDataCell', 'dataCellMark', 'dataRowEndToken', 'verbatimTextToken',
   'exampleEndDelim', 'sidebarEndDelim', 'quoteEndDelim', 'openEndDelim',
   'stemAttrToken', 'admonAttrToken',
   'conditionalToken', 'blockAttrToken', 'blockAnchorToken',

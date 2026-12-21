@@ -2,7 +2,8 @@ import { ViewPlugin, Decoration, EditorView, type DecorationSet, type ViewUpdate
 import { Prec, RangeSetBuilder, type Extension } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
 import { NodeProp, type SyntaxNodeRef, type Tree } from '@lezer/common';
-import { spanTextRange } from './asciidoc-inline-nesting';
+import { dataCellTextRange } from './asciidoc-data-table';
+import { isQuotedDataCell, spanTextRange } from './asciidoc-inline-nesting';
 
 /**
  * Block-marker decorations layered on top of the grammar's token colours (feature 030).
@@ -44,6 +45,11 @@ const CELL_CLASSES = new Map([
   ['StrongTableCell', TABLE_STRONG_CELL_CLASS],
   ['EmphasisTableCell', TABLE_EMPHASIS_CELL_CLASS],
   ['MonospaceTableCell', TABLE_MONO_CELL_CLASS],
+  ['HeaderDataCell', TABLE_HEADER_CELL_CLASS],
+  ['HeaderStyleDataCell', TABLE_HEADER_CELL_CLASS],
+  ['StrongDataCell', TABLE_STRONG_CELL_CLASS],
+  ['EmphasisDataCell', TABLE_EMPHASIS_CELL_CLASS],
+  ['MonospaceDataCell', TABLE_MONO_CELL_CLASS],
 ]);
 /** Bold class for the `stem:` (or `latexmath:`/`asciimath:`) prefix of an inline stem macro. */
 export const STEM_PREFIX_CLASS = 'cm-ad-stem-prefix';
@@ -67,6 +73,21 @@ function cellTextRange(text: string, from: number, to: number): { from: number; 
   while (start < end && /\s/.test(text[start])) start++;
   while (end > start && /\s/.test(text[end - 1])) end--;
   return start < end ? { from: start, to: end } : null;
+}
+
+/** The quotes around a delimited-data cell and the text's own style, the empty cell none. */
+function dataCellRanges(node: SyntaxNodeRef, text: string): BlockMarkerRange[] {
+  const source = text.slice(node.from, node.to);
+  const shown = dataCellTextRange(source, isQuotedDataCell(node));
+  if (shown === null) return [];
+  const from = node.from + shown.from;
+  const to = node.from + shown.to;
+  const cls = CELL_CLASSES.get(node.name);
+  return [
+    { from: node.from, to: from, cls: TABLE_SEP_CLASS },
+    ...(cls === undefined ? [] : [{ from, to, cls }]),
+    { from: to, to: node.to, cls: TABLE_SEP_CLASS },
+  ].filter((range) => range.from < range.to);
 }
 
 /** The marks around the formatting span at `node`, with a role in front of the opening one; none for any other node. */
@@ -105,6 +126,17 @@ export function computeBlockMarkerRanges(tree: Tree, text: string): BlockMarkerR
         case 'BlockTitle': {
           // The leading `.` (always the block-title's first character).
           ranges.push({ from: node.from, to: node.from + 1, cls: BLOCK_TITLE_MARKER_CLASS });
+          break;
+        }
+        case 'DataCell':
+        case 'HeaderDataCell':
+        case 'HeaderStyleDataCell':
+        case 'StrongDataCell':
+        case 'EmphasisDataCell':
+        case 'MonospaceDataCell':
+        case 'LiteralDataCell':
+        case 'AsciidocDataCell': {
+          ranges.push(...dataCellRanges(node, text));
           break;
         }
         case 'TableCellMark': {

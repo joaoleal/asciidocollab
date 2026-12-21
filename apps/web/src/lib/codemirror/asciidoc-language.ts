@@ -3,9 +3,10 @@ import { parseMixed, type Parser, type SyntaxNodeRef } from '@lezer/common';
 import { styleTags } from '@lezer/highlight';
 import type { LRParser } from '@lezer/lr';
 import { parser } from './asciidoc-parser.js';
+import { cellBlockContext } from './asciidoc-block-context';
 import { createNestedContext } from './asciidoc-block-context-logic';
 import { asciidocHighlightTags, SPAN_TAGS, TITLE_TAGS } from './asciidoc-highlight-tags';
-import { nestInlineMarkup } from './asciidoc-inline-nesting';
+import { nestDataCell, nestInlineMarkup } from './asciidoc-inline-nesting';
 import { nestSourceBody } from './asciidoc-source-highlight';
 
 const LANGUAGE_DATA = { commentTokens: { line: '//' } };
@@ -39,6 +40,16 @@ function nestedParser(spans: ReadonlySet<string>, innermost: string): Parser {
   return built;
 }
 
+const NO_SPANS: ReadonlySet<string> = new Set();
+
+let builtCellParser: Parser | null = null;
+
+/** The parser for the blocks of an AsciiDoc cell in a table of delimited data, a document with no header. */
+function cellParser(): Parser {
+  builtCellParser ??= withNestedParsers(NO_SPANS).configure({ contextTracker: cellBlockContext });
+  return builtCellParser;
+}
+
 /** The name of the title or term `node` stands in, as a list of one, or an empty list. */
 function titleAround(node: SyntaxNodeRef): string[] {
   for (let around = node.node.parent; around !== null; around = around.parent) {
@@ -56,11 +67,12 @@ function withNestedParsers(spans: ReadonlySet<string>): LRParser {
   return parser.configure({
     props: [asciidocHighlightTags],
     wrap: parseMixed((node, input) => nestSourceBody(node, input) ??
+      nestDataCell(node, input, () => nestedParser(NO_SPANS, ''), cellParser) ??
       nestInlineMarkup(node, input, (span) => nestedParser(new Set([...spans, ...titleAround(node), span]), span))),
   });
 }
 
-const configuredParser = withNestedParsers(new Set());
+const configuredParser = withNestedParsers(NO_SPANS);
 
 /** Build a new AsciiDoc `LRLanguage`. See {@link asciidoc} for why a fresh instance matters. */
 function defineAsciidocLanguage(): LRLanguage {

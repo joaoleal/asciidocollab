@@ -47,6 +47,17 @@ function collectNodes(tree: Tree, typeName: string): Array<{ from: number; to: n
   return results;
 }
 
+/** The data cells of `source` in order, each as its node name and text. */
+function dataCells(source: string): string[] {
+  const cells: string[] = [];
+  parseDocument(source).iterate({
+    enter: (node) => {
+      if (node.name.endsWith('DataCell')) cells.push(`${node.name} ${source.slice(node.from, node.to)}`);
+    },
+  });
+  return cells;
+}
+
 /** The names of the nodes inside the first `blockName` node, in document order. */
 function namesInside(tree: Tree, blockName: string): string[] {
   const [block] = collectNodes(tree, blockName);
@@ -1181,6 +1192,10 @@ describe('AsciiDoc Lezer Grammar', () => {
     ['See link:https://x.org[a link\nlabel] now.\n', 'InlineMacro', 4, 36],
     ['x stem:[sqrt(4)\n= 2] y\n', 'InlineStem', 2, 20],
     ['x footnote:[a \\] b] y\n', 'Footnote', 2, 19],
+    ['x footnote:[a https://x.org[b] c] y\n', 'Footnote', 2, 33],
+    ['x footnote:[a xref:x[b] link:c[d]] y\n', 'Footnote', 2, 34],
+    ['x footnote:[a kbd:[b] c] y\n', 'Footnote', 2, 21],
+    ['x footnote:[a [b] c] y\n', 'Footnote', 2, 17],
     ['x link:a.html[A [b\\] c] y\n', 'InlineMacro', 2, 23],
   ])('%j holds a %s whose brackets Asciidoctor closes there', (source, node, from, to) => {
     const tree = parseDocument(source);
@@ -1208,6 +1223,48 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(collectNodes(tree, 'Bold')).toEqual([{ from: 14, to: 17 }]);
     expect(hasNode(tree, '⚠')).toBe(false);
   });
+
+  test.each([
+    [',===\na,b\n,===\n', ['DataCell a', 'DataCell b']],
+    [',===\nName,Role\n\na,b\n,===\n', ['HeaderDataCell Name', 'HeaderDataCell Role', 'DataCell a', 'DataCell b']],
+    [',===\nName,"Ro\nle"\n\na,b\n,===\n', ['DataCell Name', 'DataCell "Ro\nle"', 'DataCell a', 'DataCell b']],
+    ['[cols="1,l,m"]\n,===\na,b\nc,d\n,===\n', ['DataCell a', 'LiteralDataCell b', 'MonospaceDataCell c', 'DataCell d']],
+    ['[%header,cols="s,e"]\n:===\na:b\nc:d\n:===\n', ['HeaderDataCell a', 'HeaderDataCell b', 'StrongDataCell c', 'EmphasisDataCell d']],
+    [',===\n"a, ""b"", c",d\n,===\n', ['DataCell "a, ""b"", c"', 'DataCell d']],
+    [',===\na "b, c"\n,===\n', ['DataCell a "b', 'DataCell  c"']],
+    [':===\na\\:b:c\n:===\n', ['DataCell a\\:b', 'DataCell c']],
+    ['[format=tsv]\n|===\na, b\tc\t\n|===\n', ['DataCell a, b', 'DataCell c\t']],
+    ['[format=csv,separator=;]\n|===\na,b;c\n|===\n', ['DataCell a,b', 'DataCell c']],
+    [`[format=csv,separator=${String.raw`\t`}]\n|===\na,b\tc\n|===\n`, ['DataCell a,b', 'DataCell c']],
+    ['[format=dsv]\n,===\na,b:c\n,===\n', ['DataCell a,b', 'DataCell c']],
+    [',===\na,b\n// c, d\ne,f\n,===\n', ['DataCell a', 'DataCell b', 'DataCell e', 'DataCell f']],
+  ])('%j splits into the cells Asciidoctor makes', (source, expected) => {
+    expect(dataCells(source)).toEqual(expected);
+    expect(hasNode(parseDocument(source), '⚠')).toBe(false);
+  });
+
+  test('an unclosed quote runs to the end of its table, not past it', () => {
+    const source = ',===\na,"b\nc,d\n,===\n\n== Next\n';
+    expect(dataCells(source)).toEqual(['DataCell a', 'DataCell "b\nc,d']);
+    expect(hasNode(parseDocument(source), 'Heading1')).toBe(true);
+  });
+
+  test.each([
+    ['|===\na|\n----\nq, so|r\n----\n|z\n|===\n', 'ListingBlock'],
+    ['|===\na|\n[format=csv]\n!===\nq,b|r\n!===\n|z\n|===\n', 'CsvTableBlock'],
+  ])('%j ends the block inside a cell where the separator ends the cell', (source, block) => {
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, block)).toEqual([{ from: collectNodes(tree, block)[0].from, to: source.indexOf('|r') }]);
+    expect(collectNodes(tree, 'TableCell').map(({ from }) => from)).toEqual([source.indexOf('|r'), source.indexOf('|z')]);
+  });
+
+  test.each(['|===\n|a |b\n// c | *d*\n|c |d\n|===\n', '|===\nl|a\n// c | *d*\nb |c\n|===\n', '|===\n// c | *d*\n|a |b\n|===\n'])(
+    'a comment line in the table %j is a comment, a separator in it and all', (source) => {
+      const tree = parseDocument(source);
+      expect(collectNodes(tree, 'CommentLine')).toEqual([{ from: source.indexOf('//'), to: source.indexOf('\n', source.indexOf('//')) + 1 }]);
+      expect(hasNode(tree, 'Bold')).toBe(false);
+      expect(hasNode(tree, '⚠')).toBe(false);
+    });
 
   test('a table after a data-format table is read by its own separator again', () => {
     const tree = parseDocument('[format=csv]\n|===\na,b\n|===\n\n|===\n|x |y\n|===\n');
