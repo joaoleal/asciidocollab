@@ -1,5 +1,6 @@
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import type { JsonWebKey, KeyObject } from 'node:crypto';
+import { expect } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 
 /**
@@ -95,6 +96,7 @@ export interface AgentAnswer {
  * @param options - A form body for the token endpoint, or an access token for the agent API.
  * @param options.form - Form fields, sent url-encoded.
  * @param options.accessToken - The access token, sent as `Authorization: DPoP`.
+ * @param options.json - A JSON body for the agent API.
  * @returns The answer.
  */
 export async function agentRequest(
@@ -102,12 +104,12 @@ export async function agentRequest(
   agent: DemoAgent,
   method: 'GET' | 'POST',
   path: string,
-  options: { form?: Record<string, string>; accessToken?: string } = {},
+  options: { form?: Record<string, string>; accessToken?: string; json?: object } = {},
 ): Promise<AgentAnswer> {
   for (let attempt = 0; ; attempt += 1) {
     const headers: Record<string, string> = { dpop: dpopProof(agent, method, path, options.accessToken) };
     if (options.accessToken !== undefined) headers['authorization'] = `DPoP ${options.accessToken}`;
-    const response = await request.fetch(`${agent.api}${path}`, { method, headers, form: options.form });
+    const response = await request.fetch(`${agent.api}${path}`, { method, headers, form: options.form, data: options.json });
     const answerHeaders = response.headers();
     const nonce = answerHeaders['dpop-nonce'];
     if (nonce !== undefined) agent.nonce = nonce;
@@ -192,6 +194,62 @@ export async function pollForTokens(
     await new Promise((resolve) => setTimeout(resolve, interval * 1000));
   }
   throw new Error('device flow: no tokens after 30 polls');
+}
+
+/** An agent a person has allowed into one project. */
+export interface ConnectedAgent {
+  /** The agent and its key. */
+  readonly agent: DemoAgent;
+  /** The access token its requests carry. */
+  readonly accessToken: string;
+}
+
+/**
+ * Registers a client, starts the device flow and allows the agent into one project, as the signed-in user.
+ *
+ * @param page - Holds the administrator session; ends on the page that says the agent was allowed.
+ * @param agentContext - A request context without cookies.
+ * @param clientName - The new client's unique name.
+ * @param projectName - The project to allow, by its unique name.
+ * @param scope - The scopes to ask for, separated by spaces.
+ * @returns The agent and its access token.
+ */
+export async function connectAgent(
+  page: Page,
+  agentContext: APIRequestContext,
+  clientName: string,
+  projectName: string,
+  scope: string,
+): Promise<ConnectedAgent> {
+  const registered = await required(
+    'register the client',
+    await page.request.post(`${API_URL}/admin/agents/clients`, {
+      data: { name: clientName, redirectUris: [], grantTypes: ['device_code', 'refresh_token'], confidential: false },
+    }),
+  );
+  const clientId = stringAt(registered, 'client', 'clientId');
+  if (stringAt(registered, 'client', 'state') !== 'APPROVED') {
+    await required(
+      'approve the client',
+      await page.request.post(`${API_URL}/admin/agents/clients/${stringAt(registered, 'client', 'id')}/approve`),
+    );
+  }
+  const agent = await newDemoAgent(agentContext, API_URL);
+  const started = await required(
+    'start the device flow',
+    await agentContext.post(`${API_URL}/oauth/device_authorization`, {
+      form: { client_id: clientId, scope, resource: `${agent.issuer}/agent/v1` },
+    }),
+  );
+  await page.goto(`/device?user_code=${encodeURIComponent(stringAt(started, 'user_code'))}`);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText(`${clientName} wants to work in your projects`)).toBeVisible({ timeout: 15_000 });
+  await page.getByLabel('Search projects').fill(projectName);
+  await page.getByLabel(projectName, { exact: true }).check();
+  await page.getByRole('button', { name: 'Allow' }).click();
+  await expect(page).toHaveURL(/\/device\?status=approved/);
+  const tokens = await pollForTokens(agentContext, agent, clientId, stringAt(started, 'device_code'));
+  return { agent, accessToken: tokens.access_token };
 }
 
 /**

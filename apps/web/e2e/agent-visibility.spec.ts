@@ -1,12 +1,5 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test';
-import {
-  agentRequest,
-  newDemoAgent,
-  pollForTokens,
-  removeClient,
-  required,
-  stringAt,
-} from './helpers/agent';
+import { agentRequest, connectAgent, removeClient, required, stringAt } from './helpers/agent';
 import { ensureTestUser, loginAdminViaApi } from './helpers/test-user';
 import { cleanupProject, createProject, createTestFile } from './helpers/test-project';
 
@@ -48,39 +41,8 @@ test('an agent’s first request shows to people already on the page, and it lea
       );
       await expect(card.getByText('Agents: suggest only')).toBeVisible({ timeout: SHOWS_WITHIN_MS });
     });
-    const registered = await required(
-      'register the client',
-      await page.request.post(`${API_URL}/admin/agents/clients`, {
-        data: { name: clientName, redirectUris: [], grantTypes: ['device_code', 'refresh_token'], confidential: false },
-      }),
-    );
-    const clientId = stringAt(registered, 'client', 'clientId');
-    if (stringAt(registered, 'client', 'state') !== 'APPROVED') {
-      await required(
-        'approve the client',
-        await page.request.post(`${API_URL}/admin/agents/clients/${stringAt(registered, 'client', 'id')}/approve`),
-      );
-    }
-
-    const agent = await newDemoAgent(agentContext, API_URL);
-    let accessToken = '';
-    await test.step('the user connects the agent to the project', async () => {
-      const started = await required(
-        'start the device flow',
-        await agentContext.post(`${API_URL}/oauth/device_authorization`, {
-          form: { client_id: clientId, scope: 'projects:read files:read', resource: `${agent.issuer}/agent/v1` },
-        }),
-      );
-      await page.goto(`/device?user_code=${encodeURIComponent(stringAt(started, 'user_code'))}`);
-      await page.getByRole('button', { name: 'Continue' }).click();
-      await expect(page.getByText(`${clientName} wants to work in your projects`)).toBeVisible({ timeout: 15_000 });
-      await page.getByLabel('Search projects').fill(bookName);
-      await page.getByLabel(bookName, { exact: true }).check();
-      await page.getByRole('button', { name: 'Allow' }).click();
-      await expect(page).toHaveURL(/\/device\?status=approved/);
-      const tokens = await pollForTokens(agentContext, agent, clientId, stringAt(started, 'device_code'));
-      accessToken = tokens.access_token;
-    });
+    const { agent, accessToken } = await test.step('the user connects the agent to the project', () =>
+      connectAgent(page, agentContext, clientName, bookName, 'projects:read files:read'));
 
     // The browser's clock is settable from here on, so ten minutes need not pass for real.
     await context.clock.install();

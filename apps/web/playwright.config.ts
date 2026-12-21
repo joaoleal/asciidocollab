@@ -87,7 +87,12 @@ const PREFERENCE_SPECS = [
 // The specs that change the instance's agent setting. It is one value for the whole stack, so a spec
 // turning agents off (or back to what it found) while another is mid-flow refuses the other's agent and
 // fails it. Same remedy as the preferences: one worker over the group, alongside `chromium`.
-const AGENT_SETTING_SPECS = ['**/agent-connect.spec.ts', '**/agent-policy.spec.ts', '**/agent-visibility.spec.ts'];
+const AGENT_SETTING_SPECS = [
+  '**/agent-connect.spec.ts',
+  '**/agent-policy.spec.ts',
+  '**/agent-suggestions.spec.ts',
+  '**/agent-visibility.spec.ts',
+];
 
 // The preview TIMING specs, for the same reason and in their own project below: they measure how
 // long a refresh takes, so sharing the box with two other browser workers measures contention and

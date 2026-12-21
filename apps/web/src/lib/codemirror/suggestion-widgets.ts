@@ -294,7 +294,11 @@ export class SuggestionBlockWidget extends WidgetType {
       compare.setAttribute('aria-pressed', String(shown.sideBySide));
       header.append(compare);
     }
-    header.append(...createDecisionButtons(this.block, view, this.getDecider));
+    // Kept in one piece, so a narrow editor never puts the two answers on different rows.
+    const decisions = document.createElement('span');
+    decisions.className = 'cm-suggestion-controls';
+    decisions.append(...createDecisionButtons(this.block, view, this.getDecider));
+    header.append(decisions);
     element.append(header);
     if (!shown.collapsed) this.appendText(element);
     return element;
