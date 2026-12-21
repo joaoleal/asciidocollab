@@ -880,6 +880,7 @@ describe('extractProseSegments — character entities', () => {
 
   test('a space entity is a word break, and a soft hyphen leaves the word whole', () => {
     expect(segmentTexts('A&nbsp;B co&shy;operate\n')).toEqual(['A B cooperate']);
+    expect(segmentTexts('micro&#8203;service &#x2060;x&#8205;y z&#xFEFF;w\n')).toEqual(['microservice xy zw']);
   });
 
   test('an entity it cannot read stays a word break', () => {

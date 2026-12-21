@@ -100,4 +100,10 @@ describe('table completions over a live syntax tree', () => {
     const result = completeInView(tableSnippetCompletionSource, documentContent, documentContent.length);
     expect(result).toBeNull();
   });
+
+  test('tableSnippetCompletionSource does not fire on the closing fence of a csv table', () => {
+    const documentContent = '[format=csv]\n|===\na,b\n|===';
+    const result = completeInView(tableSnippetCompletionSource, documentContent, documentContent.length);
+    expect(result).toBeNull();
+  });
 });

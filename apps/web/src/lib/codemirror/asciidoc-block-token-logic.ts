@@ -525,14 +525,15 @@ function passthroughLength(input: InputStream, stop: number | undefined, memo: {
 }
 
 /**
- * The separator that ends the table cell the stack stands in, so no span runs past it.
+ * The separator that ends the table cell the stack stands in, so no span runs past it. Asciidoctor
+ * splits a table's text into cells before it reads any of them, so it ends a cell even where a block
+ * inside the cell is open.
  *
  * @param stack - The parse stack, whose context knows the open table.
- * @returns The separator's char code, or `undefined` outside a table's innermost cell.
+ * @returns The separator's char code, or `undefined` outside a table.
  */
 function cellStopAt(stack: Stack): number | undefined {
-  const table = openTable(stack.context);
-  return table?.innermost ? table.table.separator.codePointAt(0) : undefined;
+  return openTable(stack.context)?.table.separator.codePointAt(0);
 }
 
 /** One scan memo per parse: each parse reads its own input, so positions never mean other text. */

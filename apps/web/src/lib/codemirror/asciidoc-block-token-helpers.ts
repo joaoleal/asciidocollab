@@ -792,6 +792,13 @@ export function indexTermAt(input: PeekInput, memo?: { memo: SpanScanMemo; posit
 /** Inline macros whose target may be empty: `footnote:[…]`, `pass:[…]`, `stem:[…]` and the rest. */
 const TARGETLESS_MACROS = new Set(['footnote', 'footnoteref', 'pass', 'stem', 'latexmath', 'asciimath', 'indexterm', 'indexterm2']);
 
+/**
+ * The macros Asciidoctor knows (URL schemes among them), whose text may close on a later line. An
+ * extension's macro is matched on its own line only, and any other name is text.
+ */
+const MULTILINE_MACROS = new Set(['link', 'mailto', 'xref', 'image', 'icon', 'footnote', 'footnoteref', 'pass', 'stem',
+  'latexmath', 'asciimath', 'indexterm', 'indexterm2', 'http', 'https', 'ftp', 'irc', 'file']);
+
 /** The math macros: their brackets hold a formula, read by the stem rules. */
 const STEM_MACROS = new Set(['stem', 'latexmath', 'asciimath']);
 
@@ -834,6 +841,14 @@ export function inlineMacroAt(input: PeekInput, stop: number | undefined,
   // A footnote's target is its id; a math macro's names its substitutions.
   if (targetless ? !TARGETLESS_MACROS.has(name) : name === 'pass' || name === 'indexterm' || name === 'indexterm2') return null;
   const open = offset + 1;
+  if (!MULTILINE_MACROS.has(name)) {
+    let at = open;
+    while (!(input.peek(at) === RBRACK && input.peek(at - 1) !== BACKSLASH)) {
+      if (input.peek(at) === NEWLINE || input.peek(at) === -1 || (stop !== undefined && input.peek(at) === stop)) return null;
+      at++;
+    }
+    return { length: at + 1, kind };
+  }
   const closer = rememberedCloser(input, open, `macro]${stop ?? ''}`, memo,
     (at) => input.peek(at) === RBRACK && input.peek(at - 1) !== BACKSLASH,
     (at) => stop !== undefined && input.peek(at) === stop && input.peek(at - 1) !== BACKSLASH);

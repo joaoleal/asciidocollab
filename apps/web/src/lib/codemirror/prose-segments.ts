@@ -253,7 +253,9 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
     if (node.name === ENTITY_NODE) {
       // `&eacute;` inside `Caf&eacute;` is a letter of the word; one it cannot read stays a word break.
       const value = decodeEntity(text.slice(node.from, node.to));
-      const kind = value === undefined || /^\s+$/u.test(value) ? BOUNDARY : (value === '\u00AD' ? DROP : SUBSTITUTE);
+      // A soft hyphen or a zero-width character shows nothing inside the word.
+      const invisible = value !== undefined && /^[\u00AD\u200B-\u200D\u2060\uFEFF]$/u.test(value);
+      const kind = invisible ? DROP : (value === undefined || /^\s+$/u.test(value) ? BOUNDARY : SUBSTITUTE);
       for (let index = node.from; index < node.to; index++) cls[index] = kind;
       if (kind === SUBSTITUTE && value !== undefined) substitutions.set(node.from, { end: node.to, text: value });
       return false;

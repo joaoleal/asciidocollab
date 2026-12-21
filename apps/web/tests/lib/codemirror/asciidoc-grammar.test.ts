@@ -1232,6 +1232,17 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(collectNodes(tree, 'Bold')).toEqual([]);
   });
 
+  test('a span opened in a block inside a cell ends at the cell separator', () => {
+    const tree = parseDocument('|===\na|\n====\ntext *open\n|next* cell\n|===\n');
+    expect(collectNodes(tree, 'Bold')).toEqual([]);
+    expect(collectNodes(tree, 'AsciidocTableCell').length + collectNodes(tree, 'TableCell').length).toBe(2);
+  });
+
+  test('a macro of a name Asciidoctor does not know closes only on its own line', () => {
+    expect(collectNodes(parseDocument('a foo:bar[baz speling\nqux] end\n'), 'InlineMacro')).toEqual([]);
+    expect(collectNodes(parseDocument('See image:a.png[a\nlabel] end\n'), 'InlineMacro')).toHaveLength(1);
+  });
+
   test.each([
     '|===\na|link:x[label\n|next]\n|===\n',
     '|===\n|link:x[label\n|next]\n|===\n',
@@ -1263,6 +1274,11 @@ describe('AsciiDoc Lezer Grammar', () => {
     ['* item\n+\n----\nx\n----\nText\n+\nMore\n', 26],
     ['* item\n+\n----\nx\n----\n\n+\nText\n', 22],
     ['* item\n+\n----\nx\n----\nText\n\n+\nMore\n', 27],
+    ['* a\n+\n[NOTE]\n====\nx\n====\n+\nz\n', 25],
+    ['* a\n+\n[mermaid]\n----\nx\n----\n+\nz\n', 28],
+    ['* item\n+\n----\nx\n----\n// c\n+\nsecond\n', 26],
+    ['* item\nifndef::x[]\n+\nsecond\nendif::[]\n', 19],
+    ['* item\n+\nifndef::x[]\n----\nx\n----\nendif::[]\n+\nsecond\n', 43],
   ])('a `+` after a block attached to a list item in %j attaches the next one too', (source, from) => {
     const tree = parseDocument(source);
     expect(collectNodes(tree, 'AttachedContinuation').at(-1)).toEqual({ from, to: from + 2 });

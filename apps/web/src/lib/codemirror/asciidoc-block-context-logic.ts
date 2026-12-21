@@ -491,10 +491,15 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
     listingDelim, literalDelim, passthroughDelim, commentBlockDelim, csvTableDelim, dsvTableDelim,
     listContinuationToken, attachedContinuationToken, continuationLineToken, paragraphLineToken, itemCommentToken,
+    conditionalToken, diagramDeclToken, admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken,
+    admonImportantAttrToken, admonCautionAttrToken,
   } = T;
   const continuations = new Set([listContinuationToken, attachedContinuationToken]);
   // The lines that describe the block below rather than start it.
-  const metadata = new Set([blockTitleToken, blockAttrToken, blockAnchorToken, commentLineToken, stemAttrToken, blockColsToken]);
+  const metadata = new Set([blockTitleToken, blockAttrToken, blockAnchorToken, stemAttrToken, blockColsToken, diagramDeclToken,
+    admonAttrToken, admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken]);
+  // Lines Asciidoctor drops or resolves before it reads blocks: a comment, a conditional directive.
+  const preprocessed = new Set([commentLineToken, conditionalToken]);
   // Zero-width marks a list item's or a paragraph's next line opens with: the line goes on the open block.
   const lineKeepers = new Set([continuationLineToken, paragraphLineToken, itemCommentToken]);
   const listMarkers = new Set([T.unorderedMarker, T.orderedMarker, T.checkDoneMarker, T.checkTodoMarker,
@@ -512,7 +517,7 @@ export function createBlockContextLogic(T: Record<string, number>): ContextTrack
     if (list === LIST_NONE || input === null) return list;
     // A token inside a line belongs to the line's block.
     const atLineStart = input.pos === 0 || input.peek(-1) === 10;
-    if (!atLineStart) return list;
+    if (!atLineStart || preprocessed.has(term)) return list;
     // After blank lines only a `+` goes on with the item.
     if (input.peek(0) === 10 || term === blankLineToken) return list === LIST_AFTER_ATTACHED ? LIST_AFTER_ITEM : list;
     switch (list) {
