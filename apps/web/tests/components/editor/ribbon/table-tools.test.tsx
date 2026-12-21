@@ -83,6 +83,16 @@ describe('the row tools and the header the parse decided', () => {
   });
 });
 
+describe('the column tools on a table with one cell per line', () => {
+  test('are unavailable, with the reason', () => {
+    const text = '|===\n|Name |Value\n\n|a\n|1\n|===';
+    const tools = tableTools(makeContext({ hasHeader: true }), text);
+    for (const name of ['Add Column Left', 'Add Column Right', 'Remove Column', 'Move Column Right']) {
+      expect(named(tools, name).reason).toBe('Each row must be on a line of its own');
+    }
+  });
+});
+
 describe('tableTools', () => {
   test('offers the nine table actions under their names', () => {
     expect(tableTools(makeContext(), TABLE_2X2).map((tool) => tool.name)).toEqual([

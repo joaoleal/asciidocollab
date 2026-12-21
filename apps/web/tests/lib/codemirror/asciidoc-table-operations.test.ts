@@ -448,3 +448,23 @@ test('an escaped separator starts no column for the span check', () => {
   expect(checkSpanConflict('|===\n|a \\| b |c |d 2+|e\n|===', 3)).toBe(true);
   expect(checkSpanConflict('|===\n|a \\| b |c |d 2+|e\n|===', 5)).toBe(false);
 });
+
+describe('the column tools on rows that run over lines', () => {
+  const ONE_CELL_PER_LINE = '|===\n|Name |Value\n\n|a\n|1\n|===';
+
+  test('leave the table alone', () => {
+    expect(removeColumn(ONE_CELL_PER_LINE, 0).ok).toBe(false);
+    expect(moveColumn(ONE_CELL_PER_LINE, 0, 'right').ok).toBe(false);
+    expect(addColumn(ONE_CELL_PER_LINE, 0, true)).toBe(ONE_CELL_PER_LINE);
+  });
+
+  test('leave alone a table with a cell that spans rows, or whose `cols` names more columns than a line holds', () => {
+    expect(removeColumn('|===\n.2+|a |b\n|c\n|===', 0).ok).toBe(false);
+    expect(addColumn('[cols="1,1"]\n|===\n|a\n|b\n|===', 0, true)).toBe('[cols="1,1"]\n|===\n|a\n|b\n|===');
+  });
+
+  test('still work beside a line of cell text and on rows a colspan fills', () => {
+    expect(removeColumn('|===\n|a |b\nmore\n|c |d\n|===', 0).ok).toBe(true);
+    expect(removeColumn('|===\n|a |b |c\n2+|d |e\n|===', 2).ok).toBe(true);
+  });
+});

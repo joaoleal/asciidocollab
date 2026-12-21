@@ -319,10 +319,39 @@ export function removeRow(tableText: string, rowIndex: number, hasHeader?: boole
   return { ok: true, value: preserveTrailingNewline(tableText, serializeTable(table)) };
 }
 
+// ── rows over several lines ───────────────────────────────────────────────────
+
+/** Why the column tools leave a table alone whose rows are not each on one line. */
+export const ROWS_OVER_LINES_REASON = 'Each row must be on a line of its own';
+
+/** A specifier that makes its cell reach into the rows below. */
+const ROWSPAN_RE = /^\d*\.\d+\+/;
+
+/**
+ * Whether a table's rows run over several lines (one cell per line, say), or a cell reaches into the row below.
+ * The column tools number columns by the cells of a line, so there they would change the wrong cells. A single
+ * short line is no such row: nothing beside it completes it.
+ *
+ * @param tableText - The table's text.
+ * @returns `true` when two neighbouring lines fit into one row, or a cell spans rows.
+ */
+export function rowsRunOverLines(tableText: string): boolean {
+  const table = parseTable(tableText);
+  const lines = [...table.headerRows, ...table.bodyRows]
+    .map((row) => specifiedCells(row.rawLines[0] ?? '').cells)
+    .filter((cells) => cells.length > 0);
+  if (lines.some((cells) => cells.some(({ specifier }) => ROWSPAN_RE.test(specifier)))) return true;
+  const widths = lines.map((cells) =>
+    cells.reduce((width, { specifier }) => width + Number(/^(\d+)[+*]/.exec(specifier)?.[1] ?? 1), 0));
+  const columns = Math.max(table.colSpecEntries?.length ?? 0, ...widths);
+  return widths.some((width, index) => index > 0 && widths[index - 1] + width <= columns);
+}
+
 // ── addColumn ─────────────────────────────────────────────────────────────────
 
-/** Inserts an empty column before (`before=true`) or after (`before=false`) `atIndex`. */
+/** Inserts an empty column before (`before=true`) or after (`before=false`) `atIndex`; a table whose rows run over lines stays as it is. */
 export function addColumn(tableText: string, atIndex: number, before: boolean): string {
+  if (rowsRunOverLines(tableText)) return tableText;
   const table = parseTable(tableText);
   const insertAt = before ? atIndex : atIndex + 1;
 
@@ -348,6 +377,8 @@ export function removeColumn(tableText: string, columnIndex: number): TableOpRes
   if (colCount(table) <= 1) {
     return { ok: false, reason: 'Cannot remove the last column' };
   }
+
+  if (rowsRunOverLines(tableText)) return { ok: false, reason: ROWS_OVER_LINES_REASON };
 
   if (checkSpanConflict(tableText, columnIndex)) {
     return { ok: false, reason: `Column ${columnIndex + 1} is affected by a spanning cell` };
@@ -380,6 +411,8 @@ export function moveColumn(
   if (cols <= 1) {
     return { ok: false, reason: 'Cannot move the only column' };
   }
+
+  if (rowsRunOverLines(tableText)) return { ok: false, reason: ROWS_OVER_LINES_REASON };
 
   const toIndex = direction === 'left' ? fromIndex - 1 : fromIndex + 1;
 
