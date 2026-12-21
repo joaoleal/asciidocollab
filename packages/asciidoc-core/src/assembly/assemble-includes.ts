@@ -526,10 +526,10 @@ export function assembleIncludes(
 
     // The hide-mode placeholder for one include, attributed to its directive line; nothing where it
     // would break the document header or stand in a comment block, and held back above the title.
-    // In the entries an untitled document opens with, an include that brings text stands in the body, unless a title follows.
+    // In the entries an untitled document opens with, an include that brings text, or cannot be read, stands in the body, unless a title follows.
     const placeholder = (target: string, directiveLine: number, included?: string): string[] => {
       if (header?.isInComment()) return [];
-      if (header?.isInHeader() && !(header.isAboveTitle() && included !== undefined && holdsBody(included))) return [];
+      if (header?.isInHeader() && !(header.isAboveTitle() && (included === undefined || holdsBody(included)))) return [];
       const block = buildPlaceholder(target);
       if (header?.isAboveTitle()) {
         pending.push({ block, directiveLine, at: out.length });

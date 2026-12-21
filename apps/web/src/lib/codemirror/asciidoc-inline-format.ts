@@ -67,7 +67,7 @@ const STEM_BLOCK: ReadonlySet<string> = new Set(['StemBlock']);
  * Indentation goes too: an indented line read alone is a literal paragraph, while the positions where one really is
  * verbatim are refused before this.
  */
-const LINE_PREFIX = /^[ \t]*(?:={1,6}[ \t]+|\.(?=[^.\s])|(?:\*{1,5}|-|\.{1,5}|\d+\.)[ \t]+(?:\[[ xX*]\][ \t]+)?)?/;
+const LINE_PREFIX = /^[ \t]*(?:(?:={1,6}|#{1,6})[ \t]+|\.(?=[^.\s])|(?:\*{1,5}|-|\.{1,5}|\d+\.)[ \t]+(?:\[[ xX*]\][ \t]+)?)?/;
 
 /** The style spans of `text` containing `[from, to]` (relative to `text`), shifted by `base`, innermost last. */
 function spansIn(parser: Parser, text: string, base: number, from: number, to: number, found: Map<InlineFormat, InlineSpan>): void {

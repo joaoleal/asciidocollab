@@ -394,3 +394,9 @@ describe('asciidoc-outline StateField', () => {
     expect(refreshed.field(outlineField).map((entry) => entry.title)).toEqual(['Acme', 'Draft']);
   });
 });
+
+test('the outline lists Markdown and two-line titles', () => {
+  expect(getOutline('## Md\n\nTwo words\n---------\n\nText.\n').map(({ level, title, line }) => [level, title, line])).toEqual([
+    [1, 'Md', 1], [1, 'Two words', 3],
+  ]);
+});

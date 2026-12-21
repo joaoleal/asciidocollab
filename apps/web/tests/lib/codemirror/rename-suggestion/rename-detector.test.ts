@@ -131,3 +131,12 @@ describe('definitionAtCursor', () => {
     expect(result).toMatchObject({ kind: 'heading', name: 'sect_install-guide' });
   });
 });
+
+describe('definitionAtCursor on Markdown and two-line titles', () => {
+  test.each([
+    ['## Set|up\n', '_setup', { from: 0, to: 8 }],
+    ['Set|up\n-----\n', '_setup', { from: 0, to: 5 }],
+  ])('names the section of %j', (document, name, range) => {
+    expect(definitionAtCursor(stateWithCaret(document))).toEqual({ kind: 'heading', name, range });
+  });
+});

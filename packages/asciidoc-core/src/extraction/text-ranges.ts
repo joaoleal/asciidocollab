@@ -4,11 +4,8 @@
  * inside a verbatim range so code samples documenting AsciiDoc do not produce false references,
  * anchors, or attribute definitions. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
-import { VERBATIM_FENCE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, isListItemLine } from './grammar';
+import { VERBATIM_FENCE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
 import { setextTitleLevel } from './headings';
-
-/** A Markdown code fence line: three backticks and an optional language. */
-const FENCED_CODE_RE = /^```[^`]*$/;
 
 /** The fence of a block that holds other blocks, or of a table. */
 const COMPOUND_FENCE_RE = /^(={4,}|\*{4,}|_{4,}|--|[|,:!]===)[ \t]*$/;

@@ -4,12 +4,12 @@
  * matches a reference to a known symbol. Section ids are derived through the SAME line-aware
  * document-order attribute state as scope resolution (so `idprefix`/`idseparator`/`sectids` and
  * explicit `[[id]]` overrides are honoured per heading), and headings come from the single
- * `realHeadingOffsets` authority. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
+ * `realSectionTitles` authority. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
 import type { DocumentOrderEvent, ProjectSymbol, Reference } from '../types';
-import { XREF_RE, INCLUDE_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, anchorId, ATTR_DEF_RE, INLINE_SET_RE, HEADING_RE, SECTION_ID_ATTR_RE } from './grammar';
+import { XREF_RE, INCLUDE_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, anchorId, ATTR_DEF_RE, INLINE_SET_RE, SECTION_ID_ATTR_RE } from './grammar';
 import { verbatimRanges, literalInlineSpans, isInRanges, rangeOf } from './text-ranges';
-import { realHeadingOffsets, headingToId, DEFAULT_ID_PREFIX, DEFAULT_ID_SEPARATOR } from './headings';
+import { realSectionTitles, headingToId, DEFAULT_ID_PREFIX, DEFAULT_ID_SEPARATOR } from './headings';
 import { documentOrderEvents, applyAttributeEvent, attributeEntryValueRanges, attributeEntryLineRanges } from './document-order';
 
 /** Extract all references (xref/include/image/attributeRef) from a file's content. */
@@ -92,10 +92,8 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
       event.kind === 'attribute' || event.kind === 'inline-set',
   );
   let nextIdEvent = 0;
-  const headingOffsets = realHeadingOffsets(content);
-  for (const match of content.matchAll(HEADING_RE)) {
-    const start = match.index ?? 0;
-    if (!headingOffsets.has(start)) continue; // absorbed into a paragraph / in a block — not a section
+  for (const [start, title] of realSectionTitles(content)) {
+    const range = { from: start, to: start + title.length };
     // Fold in every attribute event defined ABOVE this heading line so its id reflects only the
     // id-generation state established above it (later-defined entries do not affect earlier headings).
     while (nextIdEvent < idAttributeEvents.length && idAttributeEvents[nextIdEvent].pos < start) {
@@ -107,11 +105,11 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
     // is generated only when `sectids` is on — `:sectids!:` suppresses it, so there is no id to
     // reference and no `section` symbol is emitted (matching Asciidoctor).
     if (explicitId !== null) {
-      symbols.push({ kind: 'section', name: explicitId, fileId, range: rangeOf(match) });
+      symbols.push({ kind: 'section', name: explicitId, fileId, range });
     } else if (idAttributes.has('sectids')) {
       const idprefix = idAttributes.get('idprefix') ?? DEFAULT_ID_PREFIX;
       const idseparator = idAttributes.get('idseparator') ?? DEFAULT_ID_SEPARATOR;
-      symbols.push({ kind: 'section', name: headingToId(match[2], { idprefix, idseparator }), fileId, range: rangeOf(match) });
+      symbols.push({ kind: 'section', name: headingToId(title.text, { idprefix, idseparator }), fileId, range });
     }
   }
   const literal = literalInlineSpans(content, [...verbatim, ...attributeEntryLineRanges(content)]);

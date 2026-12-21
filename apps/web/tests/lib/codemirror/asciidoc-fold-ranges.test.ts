@@ -162,3 +162,16 @@ describe('foldRangeForBlock / foldRangeForTable', () => {
     expect(foldRangeForBlock(fakeNode('ListingBlock', 5, 5), state(source))).toBeNull();
   });
 });
+
+describe('foldRangeForSection on a two-line title', () => {
+  test('folds the underline with the body', () => {
+    const text = 'Two\n---\n\nText.\n\n## Next\n\nMore.';
+    const editorState = EditorState.create({ doc: text });
+    expect(foldRangeForSection(editorState, 0)).toEqual({ from: 3, to: text.indexOf('Text.') + 5 });
+    expect(foldRangeForSection(editorState, text.indexOf('## Next'))).toEqual({ from: text.indexOf('## Next') + 7, to: text.length });
+  });
+
+  test('offers no fold for a title with nothing under it but its underline', () => {
+    expect(foldRangeForSection(EditorState.create({ doc: 'Two\n---\n\n== Next\n' }), 0)).toBeNull();
+  });
+});

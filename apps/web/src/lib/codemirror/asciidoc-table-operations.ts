@@ -223,7 +223,7 @@ export function checkSpanConflict(
     // e.g. '2+|', '^2+|', '>3+|'
     let colPos = 0;
     for (let index = 0; index < line.length; index++) {
-      if (line[index] !== '|') continue;
+      if (line[index] !== '|' || line[index - 1] === '\\') continue;
 
       // Extract up to 20 chars before this | to find a span specifier
       const before = line.slice(Math.max(0, index - 20), index);

@@ -91,6 +91,8 @@ export function foldRangeForSection(state: EditorState, lineFrom: number): FoldR
     }
   }
   while (endLine > lineNumber && state.doc.line(endLine).text.trim() === '') endLine -= 1;
+  // The underline of a two-line title folds away with the body, but alone it is nothing to fold.
+  if (current.underlined && endLine <= lineNumber + 1) return null;
   return rangeBetweenLines(state, lineNumber, endLine);
 }
 

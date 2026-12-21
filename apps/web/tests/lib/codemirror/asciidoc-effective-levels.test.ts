@@ -401,3 +401,29 @@ describe('a heading under an attribute line glued to the text above', () => {
     expect(computeHeadingLevels('* item\n[[sec]]\n== Text\n')).toEqual([]);
   });
 });
+
+describe('Markdown and two-line titles', () => {
+  test('are headings at their level', () => {
+    const infos = computeHeadingLevels('## Md\n\ntext\n\nTwo\n---\n\nThree\n~~~~~\n\n[discrete]\nFour\n----\n');
+    expect(infos.map(({ line, rawLevel, underlined, discrete }) => [line, rawLevel, underlined === true, discrete])).toEqual([
+      [1, 1, false, false], [5, 1, true, false], [8, 2, true, false], [12, 1, true, true],
+    ]);
+  });
+
+  test('are text in a paragraph or a block, and an underline opens no listing', () => {
+    expect(computeHeadingLevels('para\nTwo\n---\n')).toEqual([]);
+    expect(computeHeadingLevels('====\nTwo\n---\n====\n')).toEqual([]);
+    expect(computeHeadingLevels('Three\n-----\n\n== Next\n').map(({ line }) => line)).toEqual([1, 4]);
+  });
+});
+
+describe('headings around fences and terms', () => {
+  test.each([
+    ['a listing right under a paragraph', 'A text line\n----\n== c\n----\n== H\n', [5]],
+    ['a block right under an item', '* item\n====\n\n== in\n\n====\n', []],
+    ['Markdown fenced code', '```ruby\n## k\n```\n## M\n', [4]],
+    ['an attribute line right under a description', 'x:: y\n[.r]\n## M\n', [3]],
+  ])('%s', (_label, source, lines) => {
+    expect(computeHeadingLevels(source).map(({ line }) => line)).toEqual(lines);
+  });
+});

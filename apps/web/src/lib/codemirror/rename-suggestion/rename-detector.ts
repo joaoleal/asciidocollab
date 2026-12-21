@@ -1,5 +1,5 @@
 import type { EditorState, Text } from '@codemirror/state';
-import { extractSymbols, type ProjectSymbol } from '@asciidocollab/asciidoc-core';
+import { extractSymbols, sectionTitleAt, type ProjectSymbol } from '@asciidocollab/asciidoc-core';
 import { inheritedAttributesSeed } from '@/lib/codemirror/inherited-attributes-field';
 import { ANCHOR_RE, anchorId } from '@asciidocollab/asciidoc-core';
 import { ATTR_DEF_RE, covering } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
@@ -31,10 +31,6 @@ export interface DefinitionMatch {
 // step across every symbol detector; `ANCHOR_RE` comes from the extraction engine itself.
 // The `{set:` prefix length, used to locate the name span within an inline-set token.
 const SET_PREFIX_LENGTH = 5;
-// A cheap gate: a section-heading line (levels 1–6; the level-0 document title is excluded). The
-// authoritative detection + id derivation is delegated to extractSymbols; this only decides whether
-// the cursor line is worth the full scan.
-const SECTION_HEADING_LINE_RE = /^={2,6}\s+\S/;
 // An explicit id set on the line before a heading (`[#id]` / `[[id]]`) overrides the derived id.
 const EXPLICIT_ID_LINE_RE = /^\[(?:#|\[)[\p{L}_:][\p{L}\p{N}_:.-]*/u;
 
@@ -114,7 +110,9 @@ export function definitionAtCursor(state: EditorState): DefinitionMatch | null {
   // on the preceding line means editing the title does not change the reference target, and
   // `:sectids!:` means there is no id at all (extractSymbols then emits no section here). The cursor
   // may be anywhere on the heading line (the whole line is the definition).
-  if (SECTION_HEADING_LINE_RE.test(text)) {
+  // `sectionTitleAt` is a cheap gate on the cursor line; the document title (level 0) is no such symbol.
+  const title = sectionTitleAt(text, line.number < state.doc.lines ? state.doc.line(line.number + 1).text : undefined);
+  if (title !== null && title.level > 0) {
     const previous = line.number > 1 ? state.doc.line(line.number - 1).text : '';
     if (EXPLICIT_ID_LINE_RE.test(previous)) return null;
     const seed = inheritedAttributesSeed(state);

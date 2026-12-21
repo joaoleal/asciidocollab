@@ -2,6 +2,7 @@ import { Facet, StateField } from '@codemirror/state';
 import type { EditorState, Transaction } from '@codemirror/state';
 import {
   computeHeadingLevels,
+  headingTitle,
   inheritedHeadingOffsetFacet,
   outlineIncludeContextFacet,
   refreshHeadingLevelsEffect,
@@ -46,9 +47,6 @@ export interface SectionOutlineEntry {
    */
   isOpenFile?: boolean;
 }
-
-/** Strips the `={1,6}` marker (and following whitespace) from a heading line to get its title. */
-const HEADING_PREFIX_RE = /^={1,6}\s+/;
 
 const EMPTY_SCOPE: ReadonlyMap<string, string> = new Map();
 
@@ -141,9 +139,7 @@ function extractHeadings(state: EditorState): SectionOutlineEntry[] {
     // in the preview, so showing it in the outline would mislead navigation.
     if (inactiveLines[info.line]) continue;
 
-    const rawLine = state.doc.line(info.line).text;
-    const prefixMatch = rawLine.match(HEADING_PREFIX_RE);
-    const rawTitle = prefixMatch ? rawLine.slice(prefixMatch[0].length) : rawLine;
+    const rawTitle = headingTitle(state.doc.line(info.line).text, info);
     // Resolve `{attr}` references against the resolved scope (unknown refs are left verbatim) so the
     // outline shows the same title the preview renders. Case-insensitive, Asciidoctor semantics.
     const title = substitutePathAttributes(rawTitle, scope).trim();

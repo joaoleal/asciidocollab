@@ -1473,3 +1473,34 @@ describe('block attributes directly under a paragraph', () => {
 test('a reference after a quote that holds a listing is found', () => {
   expect(targets('____\n----\ncode\n----\n____\n\nSee <<x>>.\n')).toEqual(['x']);
 });
+
+/** The ids of the sections in `content`, in order. */
+const sections = (content: string): string[] =>
+  extractSymbols('f1', content).filter(({ kind }) => kind === 'section').map(({ name }) => name);
+
+describe('the ids of Markdown and two-line titles', () => {
+  test.each([
+    ['## Md\n\ntext\n\nTwo words\n---------\n\n== Real\n', ['_md', '_two_words', '_real']],
+    ['[[x]]\nThree\n-----\n', ['x']],
+    ['para\nTwo\n---\n', []],
+    ['* i\n\nTwo\n---\n', ['_two']],
+    ['* i\n\n* two\n-----\n', []],
+    ['====\nTwo\n---\n\n## In\n====\n', []],
+    ['Two\n---\n\n----\n## code\n----\n\n## After\n', ['_two', '_after']],
+  ])('%j', (content, expected) => {
+    expect(sections(content)).toEqual(expected);
+  });
+
+  test('span the title line alone', () => {
+    expect(extractSymbols('f1', 'P\n\nTwo\n---\n')[0].range).toEqual({ from: 3, to: 6 });
+  });
+});
+
+test.each([
+  ['A text line\n----\n== c\n----\n== H\n', ['_h']],
+  ['* item\n====\n\n== in\n\n====\n', []],
+  ['```ruby\n## k\n```\n## M\n', ['_m']],
+  ['x:: y\n[.r]\n## M\n', ['_m']],
+])('the sections around fences and terms of %j', (content, expected) => {
+  expect(sections(content)).toEqual(expected);
+});

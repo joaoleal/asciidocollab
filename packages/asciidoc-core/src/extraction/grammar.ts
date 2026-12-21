@@ -51,10 +51,6 @@ export const VALUE_CONTINUATION_RE = /\\[ \t]*$/;
 export const INCLUDE_TAGS_RE = /\btags?\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]+))/;
 export const INCLUDE_LINES_RE = /\blines\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]+))/;
 export const SELECTOR_SEPARATOR_RE = /[;,]/;
-// Group 2 starts at the first non-space (`\S`) so the `\s+` separator and the title do not overlap
-// on the space character — `\s+(.+)` is a polynomial-ReDoS shape (both match ' ') that CodeQL flags;
-// `\s+(\S.*)` is linear and, since `\s+` is greedy, captures the identical title.
-export const HEADING_RE = /^(={1,6})\s+(\S.*)$/gm;
 // An explicit block id (`[#id]` or `[[id]]`) on its own line. When it sits
 // immediately above a heading it overrides the auto-generated section id. As in Asciidoctor, the
 // reference text of `[[id,text]]` runs to the last `]]` on the line, so it may end in a bracket.
@@ -93,4 +89,15 @@ const TERM_SEPARATOR_RE = /[^:\s]:{2,4}(?:[ \t]|$)|[^;\s];;(?:[ \t]|$)/;
 /** Whether a line starts a list item of any kind, a description-list entry included. */
 export function isListItemLine(line: string): boolean {
   return LIST_MARKER_RE.test(line) || (!line.startsWith('//') && TERM_SEPARATOR_RE.test(line));
+}
+
+// A Markdown code fence line: three backticks and an optional language. A bare one closes the block.
+export const FENCED_CODE_RE = /^```[^`]*$/;
+
+/**
+ * Whether a list item's text takes in a block attribute line right under it: a bulleted, numbered or callout
+ * item's does, while such a line ends a description list.
+ */
+export function keepsAttributeLine(line: string): boolean {
+  return LIST_MARKER_RE.test(line) && !TERM_SEPARATOR_RE.test(line);
 }

@@ -443,3 +443,8 @@ describe('a one-letter cell with no space around it', () => {
     expect(moved.ok && moved.value).toBe('|===\n|b |a\n|===');
   });
 });
+
+test('an escaped separator starts no column for the span check', () => {
+  expect(checkSpanConflict('|===\n|a \\| b |c |d 2+|e\n|===', 3)).toBe(true);
+  expect(checkSpanConflict('|===\n|a \\| b |c |d 2+|e\n|===', 5)).toBe(false);
+});

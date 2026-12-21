@@ -404,9 +404,10 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
 
   it('reads an inactive single-line conditional as nothing, so the untitled entry run goes on', () => {
     const result = assembleIncludes('main.adoc', deps({
-      'main.adoc': ':other:\nifdef::flag[Intro.]\ninclude::missing.adoc[]\n\nBody',
+      'main.adoc': ':other:\nifdef::flag[Intro.]\ninclude::attrs.adoc[]\n\nBody',
+      'attrs.adoc': ':a: 1',
     }), hide);
-    expect(result.content).not.toContain('[placeholder missing.adoc]');
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
   });
 
   it('closes a header comment block at a fence with trailing whitespace, as Asciidoctor does', () => {
@@ -911,7 +912,12 @@ describe('assembleIncludes hide mode under the entries of an untitled document',
       'ch1.adoc': '== One',
       'ch2.adoc': ':b: 1\n\nText',
     }), hide);
-    expect(result.content.trimEnd()).toBe(':toc:\n:b: 1\n[placeholder ch1.adoc]\n[placeholder ch2.adoc]');
+    expect(result.content.trimEnd()).toBe(':toc:\n:b: 1\n\n[placeholder ch1.adoc]\n[placeholder ch2.adoc]');
+  });
+
+  it('shows one for an include that cannot be read', () => {
+    const result = assembleIncludes('main.adoc', deps({ 'main.adoc': ':toc:\ninclude::gone.adoc[]\n\nBody' }), hide);
+    expect(result.content).toContain('[placeholder gone.adoc]\nBody');
   });
 
   it('shows none when a title follows', () => {
