@@ -1,4 +1,4 @@
-import { isTableCommentLine, readDataRow, type DataTableFormat } from './asciidoc-data-table';
+import { isCommentLine, readDataRow, type DataTableFormat } from './asciidoc-data-table';
 import { MAX_COLUMNS, columnEntries } from './table-columns';
 import { ContextTracker, type InputStream } from '@lezer/lr';
 import { isLineStart, listMarkerKey } from './asciidoc-block-token-helpers';
@@ -62,8 +62,10 @@ export const LIST_ATTACHED = 5;
 export const LIST_BARE_TERM = 6;
 /** In an item's text past its first line, where a block macro is text; else as {@link LIST_OPEN}. */
 export const LIST_WRAPPED = 7;
-/** Below an attribute line or an anchor written straight under an item's text. */
+/** Below an attribute line or an anchor written straight under an item's text, past the text's first line. */
 export const LIST_METADATA = 8;
+/** The same under the first line of an item's text: Asciidoctor reads what follows as more of that text. */
+export const LIST_TEXT_METADATA = 9;
 
 /**
  * A table open at a position: its fence, cell separator and column styles, and where its next cell
@@ -111,7 +113,7 @@ export interface DataTableFrame extends DataTableFormat {
 
 /** The lists open at a level and where the level stands to their items' continuation chain. */
 export interface ListChain {
-  /** The continuation state: {@link LIST_NONE} … {@link LIST_METADATA}. */
+  /** The continuation state: {@link LIST_NONE} … {@link LIST_TEXT_METADATA}. */
   readonly state: number;
   /** The marker of each open list, outermost first, as {@link listMarkerKey} names it. */
   readonly markers: readonly string[];
@@ -165,6 +167,8 @@ export interface BlockContext {
   readonly list: ListChain;
   /** The lists open at the level outside each open frame, saved when it opened. */
   readonly outerLists: readonly ListChain[];
+  /** Whether the line is in a verse paragraph, which runs on over fences and attribute lines. */
+  readonly inVerse: boolean;
   /** The char standing just outside a nested text, at both its ends; absent in a document. */
   readonly edge?: number;
   /** The context's hash; the five plain header states hash to their own number. */
@@ -172,7 +176,7 @@ export interface BlockContext {
 }
 
 const HEADER_CONTEXTS: readonly BlockContext[] = [0, 1, 2, 3, 4].map((header) => ({
-  header, frames: [], pending: null, verbatim: null, list: NO_LIST, outerLists: [], hash: header,
+  header, frames: [], pending: null, verbatim: null, list: NO_LIST, outerLists: [], inVerse: false, hash: header,
 }));
 
 /**
@@ -188,16 +192,16 @@ export function headerContext(header: number): BlockContext {
 
 /** A context from its parts, hashed once (FNV-1a over its serialised form, kept clear of `0`–`4`). */
 function contextOf(header: number, frames: readonly Frame[], pending: PendingAttributes | null,
-  verbatim: string | DataTableFrame | null, list = NO_LIST, outerLists: readonly ListChain[] = []): BlockContext {
-  if (frames.length === 0 && pending === null && verbatim === null && list.state === LIST_NONE) return headerContext(header);
-  const key = JSON.stringify([header, frames, pending, verbatim, list, outerLists]);
+  verbatim: string | DataTableFrame | null, list = NO_LIST, outerLists: readonly ListChain[] = [], inVerse = false): BlockContext {
+  if (frames.length === 0 && pending === null && verbatim === null && list.state === LIST_NONE && !inVerse) return headerContext(header);
+  const key = JSON.stringify([header, frames, pending, verbatim, list, outerLists, inVerse]);
   let hash = 0x81_1C_9D_C5;
   for (let index = 0; index < key.length; index++) {
     hash ^= key.codePointAt(index) ?? 0;
     hash = Math.imul(hash, 0x01_00_01_93);
   }
   hash >>>= 0;
-  return { header, frames, pending, verbatim, list, outerLists, hash: hash < 5 ? hash + 5 : hash };
+  return { header, frames, pending, verbatim, list, outerLists, inVerse, hash: hash < 5 ? hash + 5 : hash };
 }
 
 /**
@@ -214,7 +218,7 @@ export function pendingStyle(context: BlockContext): string | null {
  * Where the current level stands to a list item's continuation chain.
  *
  * @param context - The parse context.
- * @returns One of {@link LIST_NONE} … {@link LIST_METADATA}.
+ * @returns One of {@link LIST_NONE} … {@link LIST_TEXT_METADATA}.
  */
 export function listState(context: BlockContext): number {
   return context.list.state;
@@ -599,14 +603,14 @@ function openDataTableFrame(input: InputStream, fence: string, attributes: Pendi
   let isUnderFence = true;
   for (let lines = 0; lines < 200 && input.peek(start - 1) !== -1; lines++) {
     const { text, end } = readLine(input, start);
-    const isComment = isTableCommentLine(input, start);
+    const isComment = isCommentLine(input, start);
     if (!isComment && text.trim() !== '') break;
     if (!isComment) isUnderFence = false;
     start = end + 1;
   }
   const row = readDataRow(input, format, start);
   let next = row.end + 1;
-  while (input.peek(next - 1) !== -1 && isTableCommentLine(input, next)) next = readLine(input, next).end + 1;
+  while (input.peek(next - 1) !== -1 && isCommentLine(input, next)) next = readLine(input, next).end + 1;
   const isBlankBelow = input.peek(row.end) !== -1 && input.peek(next) !== -1 && readLine(input, next).text.trim() === '';
   const declared = columnStyles(attributes?.cols ?? '');
   const styles = declared.length > 0 ? declared : Array.from({ length: Math.min(MAX_COLUMNS, row.cells) }, () => 'd');
@@ -647,16 +651,22 @@ const BLOCK_STYLES = new Set(['quote', 'verse', 'abstract', 'partintro', 'exampl
  * a description list, while a bulleted or numbered item goes on.
  */
 function listBelowMetadata(list: ListChain, style: string | null): ListChain {
-  if (list.state !== LIST_METADATA) return list;
-  const markers = list.markers.slice(0, list.markers.findLastIndex((marker) => !isTermSeparator(marker)) + 1);
+  if (!isMetadata(list)) return list;
+  const firstTerm = list.markers.findIndex((marker) => isTermSeparator(marker));
+  const markers = firstTerm === -1 ? list.markers : list.markers.slice(0, firstTerm);
   if (markers.length === 0) return NO_LIST;
   const isBlock = markers.length < list.markers.length || (style !== null && BLOCK_STYLES.has(style));
-  return { state: isBlock ? LIST_ATTACHED : LIST_OPEN, markers };
+  return { state: isBlock ? LIST_ATTACHED : LIST_WRAPPED, markers };
+}
+
+/** Whether attribute lines stand right above, straight under an item's text. */
+function isMetadata(list: ListChain): boolean {
+  return list.state === LIST_METADATA || list.state === LIST_TEXT_METADATA;
 }
 
 /** Whether the attribute lines above stand right under a bulleted or numbered item, which takes them in as text. */
 function isItemMetadata(list: ListChain): boolean {
-  return list.state === LIST_METADATA && !isTermSeparator(list.markers.at(-1) ?? '::');
+  return isMetadata(list) && !isTermSeparator(list.markers.at(-1) ?? '::');
 }
 
 /** What a block opening at the current level keeps of its lists: they stay open only when a `+` attaches it. */
@@ -725,7 +735,7 @@ export function createBlockContextLogic(T: Record<string, number>, start = HEADE
     const { list } = before;
     if (listMarkers.has(term)) return markedList(list, input === null ? null : listMarkerKey(input, 0));
     if (term === T.descTermSeparator && input !== null && endsTermLine(input)) return { ...list, state: LIST_BARE_TERM };
-    if (list.state === LIST_METADATA && input !== null && isLineStart(input) && input.peek(0) !== 10 &&
+    if (isMetadata(list) && input !== null && isLineStart(input) && input.peek(0) !== 10 &&
         term !== blankLineToken && !leadsBlock.has(term) && !commentLines.has(term)) {
       return listBelowMetadata(list, pendingStyle(before));
     }
@@ -752,7 +762,9 @@ export function createBlockContextLogic(T: Record<string, number>, start = HEADE
     if (term === T.continuationLineToken) return state === LIST_ATTACHED ? LIST_ATTACHED : LIST_WRAPPED;
     // An indented literal paragraph below blank lines is the item's still.
     if (term === verbatimParagraphToken && (input.peek(0) === 32 || input.peek(0) === 9)) return LIST_OPEN;
-    if (attributeLines.has(term) && state !== LIST_AFTER_BLANK && state !== LIST_ATTACHED) return LIST_METADATA;
+    if (attributeLines.has(term) && state !== LIST_AFTER_BLANK && state !== LIST_ATTACHED) {
+      return state === LIST_OPEN || state === LIST_TEXT_METADATA ? LIST_TEXT_METADATA : LIST_METADATA;
+    }
     if (state === LIST_BARE_TERM) return listStateAfterBareTerm(term);
     return state !== LIST_AFTER_BLANK || term === conditionalToken ? state : LIST_NONE;
   }
@@ -835,6 +847,13 @@ export function createBlockContextLogic(T: Record<string, number>, start = HEADE
     return null;
   }
 
+  /** Whether the token leaves the parse in a verse paragraph: from its first line up to a blank line, a `+` or an item. */
+  function isInVerseAfter(before: BlockContext, term: number, pending: PendingAttributes | null, input: InputStream | null): boolean {
+    if (input !== null && isLineStart(input) &&
+        (input.peek(0) === 10 || term === blankLineToken || listMarkers.has(term) || continuations.has(term))) return false;
+    return before.inVerse || (pendingStyle(before) === 'verse' && pending === null);
+  }
+
   return new ContextTracker<BlockContext>({
     start: headerContext(start),
     shift(context, term, _stack, input) {
@@ -894,8 +913,9 @@ export function createBlockContextLogic(T: Record<string, number>, start = HEADE
       const pending = pendingAfter(state, term, stream);
       const list = listAfter(state, term, stream);
       // Most tokens change nothing: keep the very same context rather than build and hash a new one.
-      if (header === state.header && pending === state.pending && list === state.list) return state;
-      return contextOf(header, frames, pending, state.verbatim, list, state.outerLists);
+      const inVerse = isInVerseAfter(state, term, pending, stream);
+      if (header === state.header && pending === state.pending && list === state.list && inVerse === state.inVerse) return state;
+      return contextOf(header, frames, pending, state.verbatim, list, state.outerLists, inVerse);
     },
     // Kept strict (the default) so a cached tree node from a different header position, block depth,
     // table column or pending block attributes is never reused during an incremental reparse.

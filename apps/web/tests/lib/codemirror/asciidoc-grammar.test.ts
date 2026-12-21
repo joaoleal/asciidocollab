@@ -1232,7 +1232,7 @@ describe('AsciiDoc Lezer Grammar', () => {
     ['[%header,cols="s,e"]\n:===\na:b\nc:d\n:===\n', ['HeaderDataCell a', 'HeaderDataCell b', 'StrongDataCell c', 'EmphasisDataCell d']],
     [',===\n"a, ""b"", c",d\n,===\n', ['DataCell "a, ""b"", c"', 'DataCell d']],
     [',===\na "b, c"\n,===\n', ['DataCell a "b', 'DataCell  c"']],
-    [':===\na\\:b:c\n:===\n', ['DataCell a\\:b', 'DataCell c']],
+    [`:===\n${String.raw`a\:b:c`}\n:===\n`, [String.raw`DataCell a\:b`, 'DataCell c']],
     ['[format=tsv]\n|===\na, b\tc\t\n|===\n', ['DataCell a, b', 'DataCell c\t']],
     ['[format=csv,separator=;]\n|===\na,b;c\n|===\n', ['DataCell a,b', 'DataCell c']],
     [`[format=csv,separator=${String.raw`\t`}]\n|===\na,b\tc\n|===\n`, ['DataCell a,b', 'DataCell c']],
@@ -2942,4 +2942,79 @@ describe('columns and styles that a line above declares', () => {
     expect(hasNode(parseDocument('x:: one\n[source]\n\nprose\n'), 'VerbatimParagraph')).toBe(true);
     expect(hasNode(parseDocument('* one\n\n[source]\n\nprose\n'), 'VerbatimParagraph')).toBe(true);
   });
+});
+
+/** The names of the document's top-level nodes, in order. */
+const topNodes = (source: string): string[] => {
+  const names: string[] = [];
+  for (let node = parseDocument(source).topNode.firstChild; node !== null; node = node.nextSibling) names.push(node.name);
+  return names;
+};
+
+describe('a line under an attribute line that stands straight under an item\'s text', () => {
+  test.each(['---', "'''", '***', '<<<', '== Text', '## Text', 'NOTE: text', '.Text', '> text', '  text'])('is more of that text when it reads %j', (line) => {
+    expect(topNodes(`* a\n[[id]]\n${line}\n`)).toEqual(['UnorderedListItem', 'BlockAnchor', 'Paragraph']);
+  });
+
+  test.each([
+    ['a macro', '* a\n[.lead]\nimage::a.png[]\n', 'BlockMacro'],
+    ['a discrete title', '* a\n[discrete]\n== D\n', 'Heading1'],
+    ['a break past the first line of the text', '* a\nb\n[[id]]\n***\n', 'ThematicBreak'],
+    ['a note past the first line of the text', '* a\nb\n[[id]]\nNOTE: n\n', 'AdmonitionNoteParagraph'],
+    ['no section title past the first line of the text', '* a\nb\n[[id]]\n== D\n', 'Paragraph'],
+    ['a break under a description', 'x:: y\n[[id]]\n***\n', 'ThematicBreak'],
+    ['a break under a description and a comment', 'x:: y\n// c\n***\n', 'ThematicBreak'],
+  ])('is %s', (_label, source, node) => {
+    expect(topNodes(source).at(-1)).toBe(node);
+  });
+
+  test('leaves the style behind when it is a fence, which ends the item', () => {
+    expect(hasNode(parseDocument('* a\n[source]\n--\no\n--\n'), 'VerbatimParagraph')).toBe(false);
+    expect(hasNode(parseDocument('* a\n+\n[source]\n--\no\n--\n'), 'VerbatimParagraph')).toBe(true);
+  });
+});
+
+test.each([
+  ['. num\nimage::a.png[]\n## M\n', false],
+  ['x:: y\n.Title\n== H\n', false],
+  ['* item\n+\n[.r]\n## M\n', false],
+  ['* item\n+\n\nThree\n-----\n', false],
+  ['x:: y\n---\n=== Hh\n', false],
+  ['x:: y\n* item\n[[id]]\n## M\n', true],
+  ['* item\n\n## M\n', true],
+])('a title in a list item is text, in %j', (source, isTitle) => {
+  const tree = parseDocument(source);
+  expect(['Heading1', 'Heading2'].some((name) => hasNode(tree, name))).toBe(isTitle);
+});
+
+describe('a comment line in a paragraph', () => {
+  test.each(['a\n// c\nb\n', 'NOTE: a\n// c\nb\n', '> a\n// c\nb\n', '[quote]\na\n// c\nb\n'])('is a comment, and the paragraph goes on below it, in %j', (source) => {
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'CommentLine')).toHaveLength(1);
+    expect(topNodes(source).at(-1)).toMatch(/Paragraph$/);
+    expect(['ParagraphContinuation', 'AdmonitionContinuation'].flatMap((name) => collectNodes(tree, name))).toHaveLength(1);
+  });
+
+  test('is text in a verse, and with a third slash', () => {
+    expect(hasNode(parseDocument('[verse]\na\n// c\nb\n'), 'CommentLine')).toBe(false);
+    expect(hasNode(parseDocument('a\n///c\nb\n'), 'CommentLine')).toBe(false);
+  });
+});
+
+test.each([
+  ['[verse]\na\n[foo]\n----\nb\n\npara\n', ['BlockAttributeLine', 'Paragraph', 'Paragraph']],
+  ['[verse]\n\na\n----\nb\n', ['BlockAttributeLine', 'Paragraph']],
+  ['[verse]\na\n\n----\nb\n----\n', ['BlockAttributeLine', 'Paragraph', 'ListingBlock']],
+  ['====\n[verse]\na\n----\nb\n====\n\npara\n', ['ExampleBlock', 'Paragraph']],
+  ['* i\n+\n[verse]\na\n----\nb\n----\n', ['UnorderedListItem', 'BlockAttributeLine', 'Paragraph', 'ListingBlock']],
+])('a verse runs on over fences and attribute lines, in %j', (source, nodes) => {
+  expect(topNodes(source).filter((name) => name !== '⚠')).toEqual(nodes);
+});
+
+test.each(['<<x>> c', '/usr/c', '[.r]#c# d', '[c] d', '+c+ d'])('a bold span runs on over a line that starts %j', (line) => {
+  expect(hasNode(parseDocument(`a *b\n${line}* e\n`), 'Bold')).toBe(true);
+});
+
+test.each(['[c]\nd', '// c\nd', '+\nd'])('a bold span ends at the line %j', (line) => {
+  expect(hasNode(parseDocument(`a *b\n${line}* e\n`), 'Bold')).toBe(false);
 });

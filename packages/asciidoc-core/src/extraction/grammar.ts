@@ -94,10 +94,7 @@ export function isListItemLine(line: string): boolean {
 // A Markdown code fence line: three backticks and an optional language. A bare one closes the block.
 export const FENCED_CODE_RE = /^```[^`]*$/;
 
-/**
- * Whether a list item's text takes in a block attribute line right under it: a bulleted, numbered or callout
- * item's does, while such a line ends a description list.
- */
-export function keepsAttributeLine(line: string): boolean {
-  return LIST_MARKER_RE.test(line) && !TERM_SEPARATOR_RE.test(line);
+/** Whether a list item line is a description list's, which a block attribute line right under it ends. */
+export function isTermLine(line: string): boolean {
+  return !LIST_MARKER_RE.test(line) && TERM_SEPARATOR_RE.test(line);
 }

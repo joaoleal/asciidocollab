@@ -692,6 +692,20 @@ function holdsDescriptionSeparator(line: string): boolean {
 }
 
 /**
+ * Whether the line at `offset` is a block attribute line or a block anchor: metadata for the block below,
+ * which ends a paragraph above it with no blank line between, as Asciidoctor reads a paragraph.
+ *
+ * @param input - The look-ahead view over the input.
+ * @param offset - The first char of the line.
+ * @returns `true` when the line holds the next block's attributes.
+ */
+export function startsBlockAttributesAt(input: PeekInput, offset: number): boolean {
+  if (input.peek(offset) !== LBRACK) return false;
+  const line = { peek: (at: number): number => input.peek(offset + at) };
+  return isBlockAnchorLine(line) || isBlockAttributeLine(line);
+}
+
+/**
  * Whether inline markup may continue from the end of one line onto the line at `offset`.
  *
  * Asciidoctor substitutes a paragraph's lines as one text, so a span opened on one line closes on a
@@ -707,10 +721,12 @@ export function continuesInline(input: PeekInput, offset: number): boolean {
   const first = input.peek(offset);
   if (first === NEWLINE || first === -1 || first === SPACE || first === TAB) return false;
   if (startsDelimitedBlock(input, offset) || startsListMarker(input, offset)) return false;
-  // Block attributes, comments, continuations, callouts. A title, an attribute entry, an admonition label
+  // Block attributes, callouts, comments and continuations. A title, an attribute entry, an admonition label
   // or a `|` under a paragraph's or a list item's line is its text, so a span runs on over it; in a table
   // the cell separator ends the span instead.
-  if ([LBRACK, SLASH, PLUS, LANGLE].includes(first)) return false;
+  if (startsBlockAttributesAt(input, offset) || startsCalloutMarker(input, offset)) return false;
+  if (first === SLASH && input.peek(offset + 1) === SLASH) return false;
+  if (first === PLUS && endsLine(input, offset + 1)) return false;
   const line = lineAt(input, offset);
   if (/^[a-z]+::\S*\[/.test(line)) return false; // a block macro or a preprocessor directive
   return !holdsDescriptionSeparator(line);
@@ -821,12 +837,12 @@ export function startsCalloutMarker(input: PeekInput, offset: number): boolean {
  */
 export function isUnderTermText(input: PeekInput, offset: number): boolean {
   let start = offset;
-  // Attribute entries between are dropped, so the line below them is still right under the definition.
+  // Attribute entries and comment lines between are dropped, so the line below them is still right under the definition.
   do {
     if (input.peek(start - 1) !== NEWLINE) return false;
     start--;
     while (input.peek(start - 1) !== NEWLINE && input.peek(start - 1) !== -1) start--;
-  } while (isAttributeEntryLine(input, start));
+  } while (isAttributeEntryLine(input, start) || /^\/\/(?!\/)/.test(lineAt(input, start)));
   const term = findDescriptionTerm({ peek: (at: number): number => input.peek(start + at) });
   let marker = start;
   while (input.peek(marker) === SPACE || input.peek(marker) === TAB) marker++;

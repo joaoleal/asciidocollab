@@ -1508,3 +1508,21 @@ test.each([
 test('a plus in an item pairs with none in the block attached to it', () => {
   expect(targets('* Use C++ and {wa} or <<wb>>\n+\nThen C++ again.\n')).toEqual(['wb', 'wa']);
 });
+
+test.each([
+  ['. num\nimage::a.png[]\n## M\n', []],
+  ['x:: y\n.Title\n== H\n', []],
+  ['* item\n+\n[.r]\n## M\n', []],
+  ['* item\n+\n\nThree\n-----\n', []],
+  ['* item\n+\n|===\n|a\n|===\nThree\n-----\n', []],
+  ['x::\n\n== H\n', []],
+  ['* item\n[discrete]\n== D\n=== Hh\n', ['_d']],
+  ['x:: y\n* item\n[[id]]\n## M\n', ['id']],
+  ['x:: y\n[.r]\n\n## M\n', ['_m']],
+  ['* item\n\n  more\n== H\n\n== I\n', ['_i']],
+  ['* item\n\nifdef::x[]\nendif::[]\n== H\n', ['_h']],
+  ['* item\n+\n\n\n== H\n', ['_h']],
+  ['* item\n----\ncode\n----\n== H\n', ['_h']],
+])('no section stands in a list item, in %j', (content, expected) => {
+  expect(sections(content)).toEqual(expected);
+});

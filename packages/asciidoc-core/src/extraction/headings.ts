@@ -5,7 +5,8 @@
  * The single authority for both — the symbol extractor and completions reuse it rather than
  * re-deriving headings/ids. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
-import { DELIMITER_LINE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine, keepsAttributeLine } from './grammar';
+import { DELIMITER_LINE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
+import { ListScope } from './list-scope';
 
 /** Asciidoctor's built-in defaults for the id-generation attributes. */
 export const DEFAULT_ID_PREFIX = '_';
@@ -51,6 +52,9 @@ export interface SectionTitle {
   underlined: boolean;
 }
 
+/** An attribute line that makes the title below it a discrete heading, no section. */
+const DISCRETE_RE = /^\[(?:discrete|float)(?=[\],.#%])[^\]]*\][ \t]*$/;
+
 // A title behind its marker, AsciiDoc's `=` or Markdown's `#`. Group 2 starts at the first non-space, so it and the separator never compete for the same spaces.
 const MARKED_TITLE_RE = /^(={1,6}|#{1,6})\s+(\S.*)$/;
 
@@ -88,8 +92,8 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
   let cursor = 0;
   let openDelimiter: string | null = null;
   let inParagraph = false;
-  let inItem = false; // a list item's text takes in the attribute line under it
-  let inList = false; // a list goes on past blank lines, so its next item is no two-line title
+  let isDiscrete = false; // a `[discrete]` above makes the title a heading of its own, which an item may hold
+  const list = new ListScope();
   let underline = false; // the line above is a title this one underlines
   const lines = content.split('\n');
   for (const [index, line] of lines.entries()) {
@@ -106,6 +110,7 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
     }
     if (trimmed === '') {
       inParagraph = false;
+      list.read(line);
       continue;
     }
     // A delimiter ends a paragraph as well.
@@ -113,26 +118,30 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
     if (isFence || FENCED_CODE_RE.test(line)) {
       openDelimiter = isFence ? line.trimEnd() : '```';
       inParagraph = false;
-      inList = false;
+      isDiscrete = false;
+      list.openBlock();
       continue;
     }
-    if (inParagraph) {
-      // An absorbed paragraph line starts no block, but block attributes end the paragraph.
-      if (!inItem && BLOCK_ATTRIBUTES_RE.test(line)) inParagraph = false;
+    const isInItem = list.read(line);
+    // An absorbed paragraph line starts no block, but block attributes end the paragraph.
+    if (inParagraph && !BLOCK_ATTRIBUTES_RE.test(line)) continue;
+    inParagraph = false;
+    if (DISCRETE_RE.test(line)) {
+      isDiscrete = true;
       continue;
     }
     const isItem = isListItemLine(line);
     const title = sectionTitleAt(line, lines[index + 1]);
-    if (title !== null && !(title.underlined && inList && isItem)) {
+    if (title !== null && (!isInItem || (isDiscrete && !isItem))) {
       titles.set(start, { ...title, length: line.length });
       underline = title.underlined;
-      inList = false;
+      isDiscrete = false;
       continue;
     }
-    inList = isItem;
+    if (isItem && !isInItem) list.open(line);
     if (!BOUNDARY_CONSTRUCT_RE.test(trimmed)) {
       inParagraph = true;
-      inItem = keepsAttributeLine(line);
+      isDiscrete = false;
     }
   }
   return titles;

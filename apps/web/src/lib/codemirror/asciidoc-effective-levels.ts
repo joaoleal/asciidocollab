@@ -24,7 +24,7 @@ import {
   BLOCK_ATTRIBUTES_RE,
   FENCED_CODE_RE,
   isListItemLine,
-  keepsAttributeLine,
+  ListScope,
   sectionTitleAt,
 } from '@asciidocollab/asciidoc-core';
 import { INCLUDE_LINE_RE, ConditionalRegionStack } from '../asciidoc/conditional-regions';
@@ -203,8 +203,7 @@ export function computeHeadingLevels(
   let openVerbatim: string | null = null;
   let openStructural: string | null = null;
   let pendingDiscrete = false;
-  let inItem = false; // that paragraph is a list item's text, which takes in an attribute line below it
-  let inList = false; // a list goes on past blank lines, so its next item is no two-line title
+  const list = new ListScope(); // no section title stands in a list item
   let underline = false; // the line above is a title this one underlines
   let inParagraph = false; // inside an open paragraph that absorbs following lines until a blank
   // The include PATH cycle guard (seeded with the open file) and the global fan-out budget are SHARED
@@ -242,7 +241,10 @@ export function computeHeadingLevels(
     // `--`/`====` structural delimiters inside it are just sample text. Mirrors the shared engine, whose
     // `verbatimRanges` excludes these ranges wholesale.
     if (openVerbatim !== null) {
-      if (line.trimEnd() === openVerbatim) openVerbatim = null;
+      const fence = line.trimEnd();
+      // The fence of the block around it ends the verbatim one too, as Asciidoctor reads that block's lines first.
+      if (fence === openVerbatim || fence === openStructural) openVerbatim = null;
+      if (fence === openStructural) openStructural = null;
       cursor += line.length + 1;
       continue;
     }
@@ -270,7 +272,10 @@ export function computeHeadingLevels(
     if (trimmed === '') {
       // A blank line ends a top-level paragraph; inside a structural block it only separates block
       // content and must not touch the document-level paragraph state.
-      if (!inStructuralBody) inParagraph = false;
+      if (!inStructuralBody) {
+        inParagraph = false;
+        list.read(line);
+      }
       cursor += line.length + 1;
       continue;
     }
@@ -284,8 +289,10 @@ export function computeHeadingLevels(
     if (fence === '```' || DELIMITER_RE.test(fence)) {
       if (fence === '```' || VERBATIM_FENCE_RE.test(fence)) {
         openVerbatim = fence;
-        inList = false;
-        if (!inStructuralBody) inParagraph = false;
+        if (!inStructuralBody) {
+          inParagraph = false;
+          list.openBlock();
+        }
         pendingDiscrete = false;
         cursor += line.length + 1;
         continue;
@@ -294,7 +301,7 @@ export function computeHeadingLevels(
         openStructural = fence;
         inParagraph = false;
         pendingDiscrete = false;
-        inList = false;
+        list.openBlock();
         cursor += line.length + 1;
         continue;
       }
@@ -302,9 +309,10 @@ export function computeHeadingLevels(
 
     // Inside a paragraph every non-blank line is absorbed (even one shaped like a heading), so it can start no block construct — exactly as the grammar / Asciidoctor parse it.
     // Paragraph absorption is a top-level flow rule; it does not apply inside a structural block body.
-    // Block attributes end it, though, except in a list item.
+    // Block attributes end it, though.
+    const isInItem = !inStructuralBody && list.read(line);
     if (!inStructuralBody && inParagraph) {
-      if (inItem || !BLOCK_ATTRIBUTES_RE.test(line)) {
+      if (!BLOCK_ATTRIBUTES_RE.test(line)) {
         cursor += line.length + 1;
         continue;
       }
@@ -368,7 +376,7 @@ export function computeHeadingLevels(
 
     const isItem = isListItemLine(line);
     const heading = sectionTitleAt(line, lines[index + 1]);
-    if (heading !== null && !(heading.underlined && inList && isItem)) {
+    if (heading !== null && (!isInItem || (pendingDiscrete && !isItem))) {
       const rawLevel = heading.level;
       const effectiveLevel = rawLevel + offset;
       result.push({
@@ -381,7 +389,6 @@ export function computeHeadingLevels(
         ...(heading.underlined ? { underlined: true } : {}),
       });
       underline = heading.underlined;
-      inList = false;
       pendingDiscrete = false;
       cursor += line.length + 1;
       continue;
@@ -391,11 +398,8 @@ export function computeHeadingLevels(
     // below it is absorbed) — unless it is itself a single-line block construct, which leaves
     // the next line at a boundary where a heading is still recognised.
     pendingDiscrete = false;
-    inList = isItem;
-    if (!isBoundaryBlockConstruct(trimmed)) {
-      inParagraph = true;
-      inItem = keepsAttributeLine(line);
-    }
+    if (isItem && !isInItem) list.open(line);
+    if (!isBoundaryBlockConstruct(trimmed)) inParagraph = true;
     cursor += line.length + 1;
   }
 

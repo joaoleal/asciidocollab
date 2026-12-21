@@ -82,13 +82,13 @@ export function isFenceAt(input: LookAhead, offset: number, fence: string): bool
 }
 
 /**
- * Whether the line at `offset` is a comment, which Asciidoctor drops from a table before it splits the cells.
+ * Whether the line at `offset` is a comment, which Asciidoctor drops from a paragraph's text, and from a table before it splits the cells.
  *
  * @param input - The text ahead.
  * @param offset - The first char of the line.
  * @returns `true` for `//` followed by anything but a third slash.
  */
-export function isTableCommentLine(input: LookAhead, offset: number): boolean {
+export function isCommentLine(input: LookAhead, offset: number): boolean {
   return input.peek(offset) === SLASH && input.peek(offset + 1) === SLASH && input.peek(offset + 2) !== SLASH;
 }
 
@@ -131,7 +131,7 @@ export function dataCellEnd(input: LookAhead, format: DataTableFormat, lineLimit
       // A line ends the cell, unless its quote is open or an escaped separator was the line's last character.
       if (!(format.quoted ? quotes.isOpen() : escapedLast)) return at;
       let next = at + 1;
-      while (isTableCommentLine(input, next)) next = pastLine(input, next);
+      while (isCommentLine(input, next)) next = pastLine(input, next);
       if (isFenceAt(input, next, format.fence)) return at;
       at = next - 1;
       limit = lineLimit?.(next) ?? Number.POSITIVE_INFINITY;

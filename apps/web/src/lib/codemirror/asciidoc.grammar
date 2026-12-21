@@ -121,11 +121,11 @@ CommentLine       { commentLineToken }
 // label prefixes). This rule is unreachable at runtime but kept so the token declaration compiles.
 AdmonitionParagraph { admonitionLineToken AdmonitionContinuation* }
 AdmonitionContinuation { paragraphLineToken continuationText }
-AdmonitionNoteParagraph      { AdmonNotePfx      inlineContent? lineEnd AdmonitionContinuation* }
-AdmonitionTipParagraph       { AdmonTipPfx       inlineContent? lineEnd AdmonitionContinuation* }
-AdmonitionWarningParagraph   { AdmonWarningPfx   inlineContent? lineEnd AdmonitionContinuation* }
-AdmonitionImportantParagraph { AdmonImportantPfx inlineContent? lineEnd AdmonitionContinuation* }
-AdmonitionCautionParagraph   { AdmonCautionPfx   inlineContent? lineEnd AdmonitionContinuation* }
+AdmonitionNoteParagraph      { AdmonNotePfx      inlineContent? lineEnd (AdmonitionContinuation | ItemComment)* }
+AdmonitionTipParagraph       { AdmonTipPfx       inlineContent? lineEnd (AdmonitionContinuation | ItemComment)* }
+AdmonitionWarningParagraph   { AdmonWarningPfx   inlineContent? lineEnd (AdmonitionContinuation | ItemComment)* }
+AdmonitionImportantParagraph { AdmonImportantPfx inlineContent? lineEnd (AdmonitionContinuation | ItemComment)* }
+AdmonitionCautionParagraph   { AdmonCautionPfx   inlineContent? lineEnd (AdmonitionContinuation | ItemComment)* }
 BlockMacro        { blockMacroToken }
 // A description-list entry. Asciidoctor finds the term on the raw line (any text up to the first
 // `::`/`:::`/`::::`/`;;` a space or the line end follows), then renders it with a paragraph's inline
@@ -178,7 +178,7 @@ ListContinuation        { listContinuationToken }
 // A `+` after a block attached to a list item, which attaches the next block too.
 AttachedContinuation    { attachedContinuationToken }
 itemContinuation        { Continuation | ListContinuation | ItemComment | ItemAttribute }
-// A comment line inside a list item's or a description's text: Asciidoctor drops it and the text goes on.
+// A comment line inside a paragraph, a list item's or a description's text: Asciidoctor drops it and the text goes on.
 ItemComment[@name=CommentLine] { itemCommentToken }
 // An attribute entry right under a `+`, or under a definition written on its term's line, is dropped too.
 ItemAttribute[@name=AttributeEntry] { itemAttributeToken }
@@ -325,10 +325,10 @@ blankLine   { nl | blankLineToken }
 // continuation, even if it looks like a heading or list marker (Asciidoctor only recognises
 // block constructs at a block boundary). The external tokenizer emits paragraphLineToken for
 // those lines, so the markers never start a new block mid-paragraph.
-Paragraph             { inlineContent lineEnd ParagraphContinuation* }
+Paragraph             { inlineContent lineEnd (ParagraphContinuation | ItemComment)* }
 // A Markdown quote: `> ` lines up to a blank line, lazy lines (no `> `) included, read as one paragraph
 // of the quote. The marks are markup; the text is a paragraph's.
-QuoteParagraph        { QuoteMark inlineContent? lineEnd QuoteContinuation* }
+QuoteParagraph        { QuoteMark inlineContent? lineEnd (QuoteContinuation | ItemComment)* }
 QuoteContinuation[@name=ParagraphContinuation] { paragraphLineToken QuoteMark? continuationText }
 QuoteMark             { quoteMarkToken }
 ParagraphContinuation { paragraphLineToken continuationText }

@@ -21,6 +21,7 @@ import {
   wordBeforeMacro, wordBeforeSeparator,
   endsTermLineText,
   isUnderTermText,
+  startsBlockAttributesAt,
   startsCalloutMarker,
   listMarkerKey,
   isAttributeEntryLine,
@@ -43,12 +44,12 @@ import {
   scanScriptMark,
   SpanScanMemo,
 } from './asciidoc-block-token-helpers';
-import { dataCellEnd, isFenceAt, isTableCommentLine } from './asciidoc-data-table';
+import { dataCellEnd, isFenceAt, isCommentLine } from './asciidoc-data-table';
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
   openVerbatimFence, pendingStyle, pendingTableFormat, listState, markerEndsParagraph, markerEndsLiteral, continuesOpenList, standsInList, cellSeparators, outerCellSeparators,
-  LIST_NONE, LIST_ATTACHING, LIST_AFTER_BLANK, LIST_ATTACHED, LIST_BARE_TERM, LIST_METADATA, LIST_WRAPPED,
+  LIST_NONE, LIST_ATTACHING, LIST_AFTER_BLANK, LIST_ATTACHED, LIST_BARE_TERM, LIST_METADATA, LIST_TEXT_METADATA, LIST_WRAPPED,
   openDataTable, dataCellStyle,
   type BlockContext, type DataTableFrame,
 } from './asciidoc-block-context-logic';
@@ -273,6 +274,14 @@ function isBlockMacroLine(input: InputStream): boolean {
   return BLOCK_MACRO_START_RE.test(line) && line.endsWith(']');
 }
 
+/** Whether the line at the cursor goes on with the verse paragraph above it. */
+function goesOnWithVerse(input: InputStream, stack: Stack): boolean {
+  if (!stack.context.inVerse || isPlusLine(input, 0) || startsConditionalDirective(input) || startsNextItem(input, stack, 0)) return false;
+  if (!startsDelimitedBlock(input)) return true;
+  const fence = readText(input, nextLineOffset(input, 0)).trimEnd();
+  return !standsInList(stack.context) && !openFences(stack.context).includes(fence);
+}
+
 /** Whether the line at the cursor is a thematic break (`'''`, `---`, `* * *`) or a page break (`<<<`). */
 function isThematicOrPageBreak(input: InputStream): boolean {
   return isMarkdownBreakLine(input) || isBreakLine(input, APOSTROPHE, 3) || isBreakLine(input, LANGLE, 3);
@@ -285,12 +294,17 @@ const LIST_VERBATIM_STYLES = new Set(['source', 'listing', 'literal']);
 const DISCRETE_STYLES = new Set(['discrete', 'float']);
 
 /**
- * Whether a title may stand at the stack: outside every delimited block, or anywhere when it is discrete.
- * Under an attribute line with no blank line between it and an item's text, it is that item's text.
+ * Whether a title may stand at the stack: outside every delimited block and list item, or anywhere when it
+ * is discrete. A list goes on past blank lines, but then only another item's marker does not end it.
  */
 function titleMayStand(stack: Stack): boolean {
   if (DISCRETE_STYLES.has(pendingStyle(stack.context) ?? '')) return true;
-  return openFences(stack.context).length === 0 && !(listState(stack.context) === LIST_METADATA && standsInList(stack.context));
+  return openFences(stack.context).length === 0 && (!standsInList(stack.context) || listState(stack.context) === LIST_AFTER_BLANK);
+}
+
+/** Whether the cursor is under attribute lines straight below the first line of an item's text, which the line goes on with. */
+function isGluedToItem(stack: Stack): boolean {
+  return listState(stack.context) === LIST_TEXT_METADATA && standsInList(stack.context);
 }
 
 /** The styles that make a paragraph a block of their own, whose text an admonition label or a list marker is part of. */
@@ -411,20 +425,6 @@ function readDataFence(input: InputStream): string {
 /** Whether the line at `offset` is an open block's `--` fence. */
 function isOpenFenceLine(input: InputStream, offset: number): boolean {
   return input.peek(offset) === DASH && input.peek(offset + 1) === DASH && endsLine(input, offset + 2);
-}
-
-/**
- * Whether the line at `offset` is a block attribute line or a block anchor: metadata for the block below,
- * which ends a paragraph above it with no blank line between, as Asciidoctor reads a paragraph.
- *
- * @param input - The token position.
- * @param offset - The first char of the line.
- * @returns `true` when the line holds the next block's attributes.
- */
-function startsBlockAttributesAt(input: InputStream, offset: number): boolean {
-  if (input.peek(offset) !== LBRACK) return false;
-  const line = { peek: (at: number): number => input.peek(offset + at) };
-  return isBlockAnchorLine(line) || isBlockAttributeLine(line);
 }
 
 /**
@@ -759,7 +759,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     };
     if (isLineStart(input)) {
       if (isBlankLine(input, 0) || isFenceAt(input, 0, table.fence)) return false;
-      if (isTableCommentLine(input, 0)) return accept(commentLineToken, nextLineOffset(input, 0));
+      if (isCommentLine(input, 0)) return accept(commentLineToken, nextLineOffset(input, 0));
     }
     if (input.next === NEWLINE) return accept(dataRowEndToken, 1);
     if (input.next === table.separator.codePointAt(0)) return accept(dataCellMark, 1);
@@ -795,13 +795,15 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     if (isBlankLine(input, 0)) return false; // a line of spaces under a style is no body yet
     const style = pendingStyle(stack.context) ?? '';
     // A section stands in no block and in no list, which goes on past blank lines when a marker follows.
-    const list = listState(stack.context);
     const sectionsAllowed = titleMayStand(stack) &&
-      (!standsInList(stack.context) || DISCRETE_STYLES.has(style) || (list === LIST_AFTER_BLANK && listMarkerKey(input, 0) === null));
+      (listState(stack.context) !== LIST_AFTER_BLANK || DISCRETE_STYLES.has(style) || listMarkerKey(input, 0) === null);
     // A verbatim style above (`[source,bash]`, `[literal]`, `[comment]`) makes the paragraph or the
     // `--` open block below verbatim. Checked before any marker, which such a body does not have.
     const styled = styledBodyTokens.get(style);
-    if (styled !== undefined && stack.canShift(styled) && !startsOpenListItem(input, stack, 0) &&
+    // An item ends at a fence no `+` joins to it, and leaves the style above the fence behind.
+    const isStyleLost = isOpenFenceLine(input, 0) && standsInList(stack.context) &&
+      (listState(stack.context) === LIST_METADATA || isGluedToItem(stack));
+    if (styled !== undefined && stack.canShift(styled) && !startsOpenListItem(input, stack, 0) && !isStyleLost &&
         startsStyledBody(input, LIST_VERBATIM_STYLES.has(style), sectionsAllowed)) {
       // An item's lines end at a fence no `+` joins to it.
       const inList = standsInList(stack.context);
@@ -833,6 +835,10 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
       return !endsItemText(input) && !(input.peek(0) === SLASH && input.peek(1) === SLASH);
     }
     const style = pendingStyle(stack.context) ?? '';
+    // Such a line is no break, section title or admonition, but a macro, another item or a fence is one.
+    if (isGluedToItem(stack) && !endsItemText(input) && !(input.peek(0) === SLASH && input.peek(1) === SLASH)) {
+      return !DISCRETE_STYLES.has(style) || !(startsSectionTitle(input) || markdownTitleMarkerLength(input) > 0);
+    }
     if (!PARAGRAPH_STYLES.has(style) || startsOpenListItem(input, stack, 0)) return false;
     if (style === 'verse') return startsStyledBody(input, true, titleMayStand(stack)) && !isOpenFenceLine(input, 0);
     return ADMONITION_LABELS.some((label) => peekString(input, label));
@@ -1254,7 +1260,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     const data = openDataTable(stack.context);
     if (data !== null && !atFence && acceptDataTableToken(input, stack, data, cellStops)) return;
     // A comment line is dropped before the table is split into cells, a separator in it and all.
-    if (tableAt !== null && !isVerbatim && isLineStart(input) && isTableCommentLine(input, 0) &&
+    if (tableAt !== null && !isVerbatim && isLineStart(input) && isCommentLine(input, 0) &&
         stack.canShift(commentLineToken) && !stack.canShift(commentBlockDelim)) {
       input.acceptToken(commentLineToken, nextLineOffset(input, 0));
       return;
@@ -1555,6 +1561,17 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // otherwise `endif::[]` right under a paragraph goes unhighlighted (see startsConditionalDirective).
     // The token is a ZERO-WIDTH marker: the line's text is parsed as inline content after it, so the
     // markup on a continuation line is recognised exactly as on the paragraph's first line.
+    // A verse runs on over fences and attribute lines too, but for the fence that closes the block around it.
+    if (input.next !== NEWLINE && stack.canShift(paragraphLineToken) && goesOnWithVerse(input, stack)) {
+      input.acceptToken(paragraphLineToken);
+      return;
+    }
+    // Asciidoctor drops a comment line from a paragraph, which goes on below it.
+    if (stack.canShift(paragraphLineToken) && isCommentLine(input, 0) && stack.canShift(itemCommentToken)) {
+      consumeToEOL(input);
+      input.acceptToken(itemCommentToken);
+      return;
+    }
     if (input.next !== NEWLINE && stack.canShift(paragraphLineToken) && !startsDelimitedBlock(input) &&
         !startsConditionalDirective(input) && !startsBlockAttributesAt(input, 0) && !isPlusLine(input, 0) &&
         !startsNextItem(input, stack, 0)) {
@@ -1576,7 +1593,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // (a title, an admonition, an attribute entry…), as Asciidoctor reads the text; a comment line in it
     // is dropped.
     if (firstChar !== NEWLINE && firstChar !== -1 && stack.canShift(continuationLineToken)) {
-      if (firstChar === SLASH && input.peek(1) === SLASH && input.peek(2) !== SLASH && stack.canShift(itemCommentToken)) {
+      if (isCommentLine(input, 0) && stack.canShift(itemCommentToken)) {
         consumeToEOL(input);
         input.acceptToken(itemCommentToken);
         return;
@@ -1624,8 +1641,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // An indented line that starts a block is a literal paragraph (an indented line inside a paragraph
     // or a list item's text was absorbed above); under a style it is a paragraph of that style. One under an
     // attribute line with no blank line between it and an item's text is that text too.
-    const isItemText = listState(stack.context) === LIST_METADATA && standsInList(stack.context);
-    if (!isItemText && (firstChar === SPACE || firstChar === TAB) && pendingStyle(stack.context) === null && stack.canShift(verbatimParagraphToken)) {
+    if (!isGluedToItem(stack) && (firstChar === SPACE || firstChar === TAB) && pendingStyle(stack.context) === null && stack.canShift(verbatimParagraphToken)) {
       input.acceptTokenTo(verbatimParagraphToken, lineStart + paragraphLength(input, lineStart - input.pos, cellStopsAt(stack),
         (line) => endsLiteral(input, stack, line)));
     }

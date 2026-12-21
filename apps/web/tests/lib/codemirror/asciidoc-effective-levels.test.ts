@@ -427,3 +427,19 @@ describe('headings around fences and terms', () => {
     expect(computeHeadingLevels(source).map(({ line }) => line)).toEqual(lines);
   });
 });
+
+test.each([
+  ['. num\nimage::a.png[]\n## M\n', []],
+  ['x:: y\n.Title\n== H\n', []],
+  ['* item\n+\n[.r]\n## M\n', []],
+  ['* item\n+\n\nThree\n-----\n', []],
+  ['* item\n+\n|===\n|a\n|===\nThree\n-----\n', []],
+  ['x::\n\n== H\n', []],
+  ['* item\n[discrete]\n== D\n=== Hh\n', [3]],
+  ['x:: y\n* item\n[[id]]\n## M\n', [4]],
+  ['* item\n\n== H\n', [3]],
+  ['* item\n+\n\n\n== H\n', [5]],
+  ['====\n----\n====\n== H\n', [4]],
+])('a section title stands outside list items, and below a block that holds an open listing, in %j', (source, lines) => {
+  expect(computeHeadingLevels(source).map(({ line }) => line)).toEqual(lines);
+});

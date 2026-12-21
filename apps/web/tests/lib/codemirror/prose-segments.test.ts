@@ -1077,3 +1077,7 @@ describe('a passthrough that holds only HTML tags', () => {
     expect(segmentTexts(`${source}\n`)).toEqual([expected]);
   });
 });
+
+test('a comment line in a paragraph is not checked, and the text goes on below it', () => {
+  expect(segmentTexts('One two\n// tpyo\nthree.\n')).toEqual(['One two\nthree.']);
+});
