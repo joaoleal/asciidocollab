@@ -40,7 +40,7 @@ import {
 import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notations';
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
-  openVerbatimFence, pendingStyle, pendingTableFormat,
+  openVerbatimFence, pendingStyle, pendingTableFormat, listState, LIST_NONE, LIST_ATTACHING,
 } from './asciidoc-block-context-logic';
 
 /**
@@ -394,33 +394,6 @@ function paragraphLength(input: InputStream, offset: number): number {
   return at - offset;
 }
 
-/** The longest stretch of lines read back from a `+` to the block it closes, so a stray one stays cheap. */
-const MAX_ATTACHED_BLOCK_LINES = 2000;
-
-/** The most attached blocks a chain of `+` lines is followed back through to its list item. */
-const MAX_ATTACHED_CHAIN = 50;
-
-/**
- * The offset where the line before the one at `offset` starts, or `null` when none precedes it.
- *
- * @param input - The token position.
- * @param offset - The first char of a line.
- * @returns The previous line's first char.
- */
-function previousLineStart(input: InputStream, offset: number): number | null {
-  if (input.peek(offset - 1) !== NEWLINE) return null;
-  let start = offset - 1;
-  while (input.peek(start - 1) !== NEWLINE && input.peek(start - 1) !== -1) start--;
-  return start;
-}
-
-/** The text of the line at `offset`, without its newline. */
-function lineTextAt(input: InputStream, offset: number): string {
-  let end = offset;
-  while (input.peek(end) !== NEWLINE && input.peek(end) !== -1 && end - offset < 2000) end++;
-  return readText(input, end, offset);
-}
-
 /** Whether the line at `offset` is a block title or a block attribute line: metadata of the block below. */
 function isBlockMetadataLine(input: InputStream, offset: number): boolean {
   if (startsBlockAttributesAt(input, offset)) return true;
@@ -442,72 +415,16 @@ function skipBlockMetadata(input: InputStream, offset: number): number {
 }
 
 /**
- * Whether the line at the cursor, a block title under a list continuation, titles the delimited block
- * it attaches to the list item, rather than running on the item's text. Asciidoctor reads the line
- * after a `+` as the start of a block.
+ * Whether the line at the cursor, a block title right under a list continuation, titles the delimited
+ * block it attaches to the list item, rather than running on the item's text. Asciidoctor reads the
+ * line after a `+` as the start of a block.
  *
  * @param input - The token position, at a line start.
+ * @param attaching - Whether a `+` was the last line read, by the parse context.
  * @returns `true` when the line is the title of an attached delimited block.
  */
-function titlesAttachedBlock(input: InputStream): boolean {
-  if (input.next !== DOT || !isBlockMetadataLine(input, 0)) return false;
-  const previous = previousLineStart(input, 0);
-  return previous !== null && isPlusLine(input, previous) && startsDelimitedBlock(input, skipBlockMetadata(input, 0));
-}
-
-/**
- * Whether the `+` line at `offset` follows a delimited block that a list continuation attached to a list
- * item, so that it attaches the next block to the same item, as Asciidoctor reads it. The block's
- * closing fence is matched to its opening one, above which (past its title and attribute lines) a `+`
- * must stand that itself continues a list item.
- *
- * @param input - The token position.
- * @param offset - The first char of the `+` line.
- * @param depth - How many attached blocks the chain has crossed so far.
- * @returns `true` when the `+` continues a list item.
- */
-function followsAttachedBlock(input: InputStream, offset: number, depth = 0): boolean {
-  let closing = previousLineStart(input, offset);
-  while (closing !== null && isBlankLine(input, closing)) closing = previousLineStart(input, closing);
-  if (closing === null || !startsDelimitedBlock(input, closing)) return false;
-  const fence = lineTextAt(input, closing).trimEnd();
-  let opening = closing;
-  for (let lines = 0; ; lines++) {
-    const above = lines < MAX_ATTACHED_BLOCK_LINES ? previousLineStart(input, opening) : null;
-    if (above === null) return false;
-    opening = above;
-    const text = lineTextAt(input, opening).trimEnd();
-    if (fence === '```' ? text.startsWith('```') : text === fence) break;
-  }
-  let before = previousLineStart(input, opening);
-  while (before !== null && isBlockMetadataLine(input, before)) before = previousLineStart(input, before);
-  return before !== null && isPlusLine(input, before) && continuesListItem(input, before, depth + 1);
-}
-
-/**
- * Whether the `+` line at `offset` is a list continuation: under a list item's text (blank lines may
- * come between), or under a block an earlier continuation attached. A `+` under a plain paragraph is
- * that paragraph's text.
- *
- * @param input - The token position.
- * @param offset - The first char of the `+` line.
- * @param depth - How many attached blocks the chain has crossed so far.
- * @returns `true` when the `+` belongs to a list item.
- */
-function continuesListItem(input: InputStream, offset: number, depth: number): boolean {
-  if (depth > MAX_ATTACHED_CHAIN) return false;
-  let line = previousLineStart(input, offset);
-  while (line !== null && isBlankLine(input, line)) line = previousLineStart(input, line);
-  if (line === null) return false;
-  if (startsDelimitedBlock(input, line)) return followsAttachedBlock(input, offset, depth);
-  for (let lines = 0; line !== null && lines < MAX_ATTACHED_BLOCK_LINES && !isBlankLine(input, line); lines++) {
-    let indent = line;
-    while (input.peek(indent) === SPACE || input.peek(indent) === TAB) indent++;
-    const at = indent;
-    if (startsListMarker(input, at) || findDescriptionTerm({ peek: (shift: number): number => input.peek(at + shift) }) !== null) return true;
-    line = previousLineStart(input, line);
-  }
-  return false;
+function titlesAttachedBlock(input: InputStream, attaching: boolean): boolean {
+  return attaching && input.next === DOT && isBlockMetadataLine(input, 0) && startsDelimitedBlock(input, skipBlockMetadata(input, 0));
 }
 
 /**
@@ -605,6 +522,17 @@ function passthroughLength(input: InputStream, stop: number | undefined, memo: {
     if (length !== null) return length;
   }
   return scanInlineMark(input, PLUS, input.peek(-1), stop, memo)?.length ?? null;
+}
+
+/**
+ * The separator that ends the table cell the stack stands in, so no span runs past it.
+ *
+ * @param stack - The parse stack, whose context knows the open table.
+ * @returns The separator's char code, or `undefined` outside a table's innermost cell.
+ */
+function cellStopAt(stack: Stack): number | undefined {
+  const table = openTable(stack.context);
+  return table?.innermost ? table.table.separator.codePointAt(0) : undefined;
 }
 
 /** One scan memo per parse: each parse reads its own input, so positions never mean other text. */
@@ -1051,7 +979,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
       // A footnote opening the line, its text possibly closing on a later line.
       if (!continuesItem && peekString(input, 'footnote:')) {
-        const macro = inlineMacroAt(input, undefined, scanMemo(input));
+        const macro = inlineMacroAt(input, cellStopAt(stack), scanMemo(input));
         if (macro !== null) {
           input.advance(macro.length);
           return acceptBlockToken(input, stack, footnoteToken);
@@ -1079,7 +1007,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
 
       // An inline macro opening the line (`link:…[…]`, `stem:[…]`), its text possibly closing on a later line.
       if (!continuesItem && nameLength > 0 && input.peek(nameLength) === COLON && input.peek(nameLength + 1) !== COLON) {
-        const macro = inlineMacroAt(input, undefined, scanMemo(input));
+        const macro = inlineMacroAt(input, cellStopAt(stack), scanMemo(input));
         if (macro !== null) {
           input.advance(macro.length);
           return acceptBlockToken(input, stack, macroTokens[macro.kind]);
@@ -1143,7 +1071,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // parses, so the mark token names the style. Inside an AsciiDoc cell a separator also ends what
     // is open there: an unclosed block inside the cell closes first, and a paragraph line ends.
     const tableAt = openTable(stack.context);
-    const cellStop = tableAt?.innermost ? tableAt.table.separator.codePointAt(0) : undefined;
+    const cellStop = cellStopAt(stack);
     if (tableAt !== null && !(isLineStart(input) && isTableFenceLine(input))) {
       const { table, innermost } = tableAt;
       const separator = table.separator.codePointAt(0) ?? PIPE;
@@ -1451,7 +1379,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
         input.acceptToken(itemCommentToken);
         return;
       }
-      if (!endsItemText(input) && !titlesAttachedBlock(input)) {
+      if (!endsItemText(input) && !titlesAttachedBlock(input, listState(stack.context) === LIST_ATTACHING)) {
         input.acceptToken(continuationLineToken);
         return;
       }
@@ -1465,7 +1393,7 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     // One the list item no longer holds (after a blank line, or after a block its `+` attached) joins
     // the next block to the same item.
     if (firstChar === PLUS && isPlusLine(input, lineStart - input.pos) && stack.canShift(attachedContinuationToken) &&
-        continuesListItem(input, lineStart - input.pos, 0)) {
+        listState(stack.context) !== LIST_NONE) {
       input.acceptTokenTo(attachedContinuationToken, lineStart + nextLineOffset(input, lineStart - input.pos));
       return;
     }

@@ -834,7 +834,7 @@ export function inlineMacroAt(input: PeekInput, stop: number | undefined,
   // A footnote's target is its id; a math macro's names its substitutions.
   if (targetless ? !TARGETLESS_MACROS.has(name) : name === 'pass' || name === 'indexterm' || name === 'indexterm2') return null;
   const open = offset + 1;
-  const closer = rememberedCloser(input, open, 'macro]', memo,
+  const closer = rememberedCloser(input, open, `macro]${stop ?? ''}`, memo,
     (at) => input.peek(at) === RBRACK && input.peek(at - 1) !== BACKSLASH,
     (at) => stop !== undefined && input.peek(at) === stop && input.peek(at - 1) !== BACKSLASH);
   if (closer === null || (kind === 'stem' && closer === open)) return null;

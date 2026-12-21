@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildParser } from '@lezer/generator';
 import type { LRParser } from '@lezer/lr';
-import type { Tree } from '@lezer/common';
+import { TreeFragment, type Tree } from '@lezer/common';
 import { createTestBlockTokenizer, createTestBlockContext } from '../../helpers/asciidoc-test-tokenizer';
 
 const grammarPath = path.resolve(__dirname, '../../../src/lib/codemirror/asciidoc.grammar');
@@ -1232,6 +1232,21 @@ describe('AsciiDoc Lezer Grammar', () => {
     expect(collectNodes(tree, 'Bold')).toEqual([]);
   });
 
+  test.each([
+    '|===\na|link:x[label\n|next]\n|===\n',
+    '|===\n|link:x[label\n|next]\n|===\n',
+    '|===\na|footnote:[label\n|next]\n|===\n',
+    '|===\n|a footnote:[label\n|next]\n|===\n',
+    '|===\na|\nlink:x[label\n|next]\n|===\n',
+    '|===\na|\nfootnote:[label\n|next]\n|===\n',
+    '|===\n|first\nlink:x[label\n|next]\n|===\n',
+  ])('a macro in %j never closes past its cell', (source) => {
+    const tree = parseDocument(source);
+    expect(collectNodes(tree, 'InlineMacro')).toEqual([]);
+    expect(collectNodes(tree, 'Footnote')).toEqual([]);
+    expect(collectNodes(tree, 'TableCell').length + collectNodes(tree, 'AsciidocTableCell').length).toBe(2);
+  });
+
   test('a block title after a list continuation titles the attached block, not the item text', () => {
     const source = '* item\n+\n.Title\n----\ncode\n----\n';
     const tree = parseDocument(source);
@@ -1244,10 +1259,29 @@ describe('AsciiDoc Lezer Grammar', () => {
     ['* item\n+\n.T\n[source]\n====\nex\n====\n+\nAttached.\n', 34],
     ['* a\n+\n----\nx\n----\n+\n....\ny\n....\n+\nAttached.\n', 32],
     ['* item\n+\nPara one\n+\n----\nx\n----\n+\nAttached.\n', 32],
+    ['* item\n+\n----\nx\n----\n+\nText\n+\nMore\n', 28],
+    ['* item\n+\n----\nx\n----\nText\n+\nMore\n', 26],
+    ['* item\n+\n----\nx\n----\n\n+\nText\n', 22],
+    ['* item\n+\n----\nx\n----\nText\n\n+\nMore\n', 27],
   ])('a `+` after a block attached to a list item in %j attaches the next one too', (source, from) => {
     const tree = parseDocument(source);
     expect(collectNodes(tree, 'AttachedContinuation').at(-1)).toEqual({ from, to: from + 2 });
     expect(hasNode(tree, '⚠')).toBe(false);
+  });
+
+  test.each([
+    ['* item\n+\n', ''],
+    ['* item\n+\n', 'item\n+\n'],
+    ['item\n+\n', '* item\n+\n'],
+  ])('an edit far above a `+` replacing %j by %j re-reads whether it continues a list item', (before, after) => {
+    const filler = 'Lorem ipsum dolor sit amet.\n\n'.repeat(200);
+    const document = `${filler}${before}----\n${'code line\n'.repeat(400)}----\n+\nText\n${filler}`;
+    const from = filler.length;
+    const edited = document.slice(0, from) + after + document.slice(from + before.length);
+    const fragments = TreeFragment.applyChanges(TreeFragment.addTree(parser.parse(document)),
+      [{ fromA: from, toA: from + before.length, fromB: from, toB: from + after.length }]);
+    expect(collectNodes(parser.parse(edited, fragments), 'AttachedContinuation'))
+      .toEqual(collectNodes(parser.parse(edited), 'AttachedContinuation'));
   });
 
   test('a `+` after a blank line under a list item still attaches the next block, as Asciidoctor reads it', () => {
@@ -1262,6 +1296,10 @@ describe('AsciiDoc Lezer Grammar', () => {
     'Para\n\n+\nAttached.\n',
     'Para\n+\nmore\n',
     'Para\n\n+\n----\nx\n----\n+\nText\n',
+    '----\n* not a list\n----\nText\n+\nMore\n',
+    '----\nkey:: value\n----\nText\n+\nMore\n',
+    '* item\n+\n----\nx\n----\n....\ny\n....\n+\nText\n',
+    '* item\n\nPara\n+\nmore\n',
   ])('a `+` line in %j that no list item owns is paragraph text', (source) => {
     expect(collectNodes(parseDocument(source), 'AttachedContinuation')).toEqual([]);
   });
