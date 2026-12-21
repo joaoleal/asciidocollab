@@ -24,7 +24,7 @@ async function setUp() {
   const record = async (
     action: string,
     metadata: Record<string, unknown>,
-    { minutesAgo = 1, projectId = PROJECT, userId = USER }: { minutesAgo?: number; projectId?: ProjectId | null; userId?: typeof USER } = {},
+    { minutesAgo = 1, projectId = PROJECT, userId = USER }: { minutesAgo?: number; projectId?: ProjectId | null; userId?: typeof USER | null } = {},
   ): Promise<void> => {
     sequence += 1;
     const id = AuditLogId.create(`550e8400-e29b-41d4-a716-${String(sequence).padStart(12, '0')}`);
@@ -67,15 +67,17 @@ describe('ListAgentActivityUseCase', () => {
     await world.record('agent.proposed', { via: 'agent', grantId, path: 'docs/intro.adoc' }, { minutesAgo: 3 });
     await world.record('agent.grant_paused', { grantId, reason: 'USER' }, { minutesAgo: 2, projectId: null });
     await world.record('agent.proposed', { via: 'agent', grantId: OTHER_GRANT });
+    await world.record('agent.grant_paused', { grantId, reason: 'QUOTA' }, { projectId: null, userId: null });
     await world.record('agent.suggestion_accepted', { grantId }, { userId: OTHER_USER });
     const result = await world.list();
     if (!result.success) throw result.error;
     expect(result.value).toMatchObject({
-      total: 2,
+      total: 3,
       next: null,
       items: [
-        { action: 'agent.grant_paused', byAgent: false, projectId: null, projectName: null, reason: 'USER', path: null },
-        { action: 'agent.proposed', byAgent: true, projectName: 'Book', path: 'docs/intro.adoc', operation: null },
+        { action: 'agent.grant_paused', by: 'system', reason: 'QUOTA' },
+        { action: 'agent.grant_paused', by: 'user', projectId: null, projectName: null, reason: 'USER', path: null },
+        { action: 'agent.proposed', by: 'agent', projectName: 'Book', path: 'docs/intro.adoc', operation: null },
       ],
     });
   });

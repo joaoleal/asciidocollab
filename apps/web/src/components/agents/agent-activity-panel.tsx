@@ -83,7 +83,7 @@ export function AgentActivityPanel({ grant }: AgentActivityPanelProperties) {
                 </time>
                 <span>{formatAuditAction(entry.action)}</span>
                 <span className="min-w-0 break-words text-muted-foreground">{subjectOf(entry)}</span>
-                {!entry.byAgent && <span className="text-xs text-muted-foreground">by you</span>}
+                {entry.by !== "agent" && <span className="text-xs text-muted-foreground">{entry.by === "user" ? "by you" : "automatically"}</span>}
               </li>
             ))}
           </ul>

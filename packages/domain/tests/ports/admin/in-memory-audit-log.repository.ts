@@ -42,7 +42,7 @@ export class InMemoryAuditLogRepository implements AuditLogRepository {
       items = items.filter((log) => log.timestamp <= filters.toDate!);
     }
     if (filters.userId) {
-      items = items.filter((log) => log.userId?.value === filters.userId);
+      items = items.filter((log) => log.userId?.value === filters.userId || (filters.includeSystem === true && log.userId === null));
     }
     if (filters.actionType) {
       items = items.filter((log) => log.action === filters.actionType);

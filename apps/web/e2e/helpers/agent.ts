@@ -97,6 +97,7 @@ export interface AgentAnswer {
  * @param options.form - Form fields, sent url-encoded.
  * @param options.accessToken - The access token, sent as `Authorization: DPoP`.
  * @param options.json - A JSON body for the agent API.
+ * @param options.timeout - Most milliseconds to wait for the whole body; 0 for an event stream that stays open.
  * @returns The answer.
  */
 export async function agentRequest(
@@ -104,12 +105,12 @@ export async function agentRequest(
   agent: DemoAgent,
   method: 'GET' | 'POST',
   path: string,
-  options: { form?: Record<string, string>; accessToken?: string; json?: object } = {},
+  options: { form?: Record<string, string>; accessToken?: string; json?: object; timeout?: number } = {},
 ): Promise<AgentAnswer> {
   for (let attempt = 0; ; attempt += 1) {
     const headers: Record<string, string> = { dpop: dpopProof(agent, method, path, options.accessToken) };
     if (options.accessToken !== undefined) headers['authorization'] = `DPoP ${options.accessToken}`;
-    const response = await request.fetch(`${agent.api}${path}`, { method, headers, form: options.form, data: options.json });
+    const response = await request.fetch(`${agent.api}${path}`, { method, headers, form: options.form, data: options.json, timeout: options.timeout });
     const answerHeaders = response.headers();
     const nonce = answerHeaders['dpop-nonce'];
     if (nonce !== undefined) agent.nonce = nonce;

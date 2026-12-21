@@ -8,7 +8,7 @@ import { cleanupProject, createProject, signIn } from './helpers/test-project';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 const WORDY = 'In order to install it, use the command.';
-const LICENCE = 'The licence is described elsewhere.';
+const LICENCE = 'The licence is elsewhere.';
 const SCOPES = 'projects:read files:read review:read review:write';
 
 /** The rail's thread that contains `text`. */
@@ -48,7 +48,11 @@ test('a comment or a task asks an agent for work, and its answer comes back to t
     const secluded = await connectAgent(page, agentContext, privateName, bookName, SCOPES);
     const base = `/agent/v1/projects/${bookId}`;
     // Each stream ends when agents are turned off below, and its text then says what the agent was sent.
-    const streams = [helper, secluded].map(({ agent, accessToken }) => agentRequest(agentContext, agent, 'GET', `${base}/events`, { accessToken }));
+    const streams = Promise.all(
+      [helper, secluded].map(({ agent, accessToken }) => agentRequest(agentContext, agent, 'GET', `${base}/events`, { accessToken, timeout: 0 })),
+    );
+    // An earlier step that fails closes the context under them; its error is the one to report.
+    streams.catch(() => undefined);
 
     await openProject(page, bookId);
     await openFile(page, 'install.adoc', LICENCE);
@@ -95,7 +99,8 @@ test('a comment or a task asks an agent for work, and its answer comes back to t
         json: {
           title: 'Shorter',
           rationale: 'Fewer words.',
-          suggestions: [{ fileId, anchor: { lines: [3, 3] }, expected: WORDY, op: 'REPLACE', text: 'To install it, use the command.', answersThreadId: threadId }],
+          answersThreadId: threadId,
+          suggestions: [{ fileId, anchor: { lines: [3, 3] }, expected: WORDY, op: 'REPLACE', text: 'To install it, use the command.' }],
         },
       });
       expect(proposed.status, proposed.text).toBe(201);
@@ -133,8 +138,8 @@ test('a comment or a task asks an agent for work, and its answer comes back to t
     });
 
     await test.step('only the requests that may reach an agent reached it', async () => {
-      await required('turn agents off in the project', await page.request.put(policy, { data: { mode: 'OFF' } }));
-      const [toHelper, toPrivate] = await Promise.all(streams);
+      await required('turn agents off in the project', await page.request.put(policy, { data: { mode: 'DISABLED' } }));
+      const [toHelper, toPrivate] = await streams;
       expect(toHelper?.text.match(/^event: request$/gm)).toHaveLength(2);
       expect(toPrivate?.text).not.toContain('event: request');
     });

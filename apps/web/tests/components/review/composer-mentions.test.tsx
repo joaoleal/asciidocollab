@@ -70,6 +70,18 @@ describe('naming someone in a comment', () => {
     await waitFor(() => expect(written()).toEqual([{ body: '@Ana Silva', mentions: [{ userId: 'u2' }] }]));
   });
 
+  it('puts the caret behind the picked name at once, so the next key lands there', async () => {
+    render(<CommentComposer mode="reply" projectId="p1" rootId="r1" />);
+    const field = type('Ask @ana to look');
+    field.setSelectionRange(8, 8);
+    fireEvent.select(field);
+    await screen.findByRole('listbox');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(field).toHaveValue('Ask @Ana  to look');
+    expect(field.selectionStart).toBe('Ask @Ana '.length);
+    expect(field).toHaveFocus();
+  });
+
   it('forgets someone whose name was taken out of the text again', async () => {
     render(<CommentComposer mode="reply" projectId="p1" rootId="r1" />);
     const field = type('@ana');

@@ -296,7 +296,7 @@ untrusted (quickstart 13).
 - [X] T114 [US10] Extend the browser review routes in `apps/api/src/routes/review/index.ts` with `mentions` on create and reply, `assigneeGrantId` on task assignment, and `GET /projects/:projectId/mention-candidates?q=` through a `ListMentionCandidates` use case (members and connected agents).
 - [X] T115 [US10] Add the mention picker to `apps/web/src/components/review/composer.tsx` (members and "<agent> for <user>" entries set apart; inserts `@Name` tokens and sends the targets), agent assignees in `task-controls.tsx`, and in `thread-card.tsx` the "agent was asked / not asked because …" line and "asked by <member>".
 - [X] T116 [US10] Extend the Guided Tour chapter `07-ai-agents.adoc` with suggestions, proposals, one-click accept, reject and bulk actions, Undo, and asking an agent in a comment; update `01-welcome.adoc` ("what you will learn"), the roles section and `04-collaborating.adoc` (suggestions as a review item kind, usable by people too).
-- [ ] T117 [US10] Add the e2e spec `apps/web/e2e/agent-requests.spec.ts`: own-user mention delivers, editor assignment delivers only when allowed, agent mention never delivers, reply and suggestion attach to the thread, accepting closes the task.
+- [X] T117 [US10] Add the e2e spec `apps/web/e2e/agent-requests.spec.ts`: own-user mention delivers, editor assignment delivers only when allowed, agent mention never delivers, reply and suggestion attach to the thread, accepting closes the task.
 
 **Checkpoint**: Delivery phase 2 (US3, US10) ships on its own. Before shipping it, run `/speckit-security-review-branch` over this phase's changes and resolve its findings.
 
@@ -315,7 +315,7 @@ works (quickstart 15).
 - [X] T119 [P] [US8] Add `NarrowAgentGrant` and the "allow requests from other editors" switch (`PATCH /auth/me/agents/:grantId`, narrowing only; widening goes through consent again) in `packages/domain/src/use-cases/agent/narrow-agent-grant.ts`.
 - [X] T120 [P] [US8] Add `ListAgentActivity` in `packages/domain/src/use-cases/agent/list-agent-activity.ts` from the audit log (`GET /auth/me/agents/:grantId/activity` in `apps/api/src/routes/auth/me/agents.ts`, paged) and an agent filter on the admin audit log (`apps/web/src/app/(dashboard)/dashboard/admin/audit-log/`) so one agent's day is one view.
 - [X] T121 [US8] Extend `apps/web/src/components/agents/connected-agents-section.tsx` with today's usage against each quota, current activity, recent actions, narrowing, the editors switch and "decline all", and add "decline all for this agent" to the project review list filtered to that agent.
-- [ ] T122 [US8] Add the e2e spec `apps/web/e2e/agent-oversight.spec.ts`: quota pause and notification, decline all from the review list, resume.
+- [X] T122 [US8] Add the e2e spec `apps/web/e2e/agent-oversight.spec.ts`: quota pause and notification, decline all from the review list, resume.
 
 **Checkpoint**: User Story 8 works on its own
 

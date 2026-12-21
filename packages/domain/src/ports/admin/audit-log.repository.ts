@@ -10,6 +10,8 @@ export interface AuditLogFilters {
   toDate?: Date;
   /** Filter by actor user ID. */
   userId?: string;
+  /** With `userId`: also entries no person made, such as a pause at a limit. */
+  includeSystem?: boolean;
   /** Filter by action type string. */
   actionType?: string;
   /** Only what one agent did or had done to it: entries recorded on this grant, or naming it as their origin. */

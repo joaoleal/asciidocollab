@@ -227,7 +227,7 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
         <span className="font-medium">{grant.agentName}</span>
         <Badge variant={grant.state === "ACTIVE" ? "default" : "secondary"}>
           {STATE_WORDS[grant.state]}
-          {grant.pauseReason === "QUOTA" ? " (daily limit reached)" : ""}
+          {grant.pauseReason === "QUOTA" ? " (limit reached)" : ""}
         </Badge>
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

@@ -18,12 +18,13 @@ const OPERATION_WORDS: Readonly<Record<Extract<AgentWaitingItemDto, { kind: "sug
   REPLACE_BINARY: "Replace image or file",
 };
 
-/** One item as the person about to decline it recognises it. */
-function WaitingItemRow({ item }: { item: AgentWaitingItemDto }) {
+/** One item as the person about to decline it recognises it; its project only where the list covers several. */
+function WaitingItemRow({ item, withProject }: { item: AgentWaitingItemDto; withProject: boolean }) {
+  const project = withProject ? `${item.projectName}: ` : "";
   if (item.kind === "pending-action") {
     return (
       <li className="rounded-md border p-2 text-sm [content-visibility:auto]">
-        <span className="text-xs text-muted-foreground">{`${item.projectName}: asks for approval`}</span>
+        <span className="text-xs text-muted-foreground">{`${project}asks for approval`}</span>
         <ul className="list-disc pl-5">
           {item.effects.map((effect) => (
             <li key={effect}>{effect}</li>
@@ -35,7 +36,7 @@ function WaitingItemRow({ item }: { item: AgentWaitingItemDto }) {
   const place = item.filePath === null ? "a deleted file" : `${item.filePath}${item.line === null ? "" : `, line ${item.line}`}`;
   return (
     <li className="rounded-md border p-2 text-sm [content-visibility:auto]">
-      <span className="text-xs text-muted-foreground">{`${item.projectName}: ${place}`}</span>
+      <span className="text-xs text-muted-foreground">{`${project}${place}`}</span>
       <p className="break-words">
         {`${OPERATION_WORDS[item.operation]} `}
         {item.before !== null && (
@@ -147,7 +148,7 @@ export function DeclineAllDialog({ grantId, agentName, projectId, onClose, onDec
         <ScrollArea className="min-h-32 flex-1" tabIndex={0} aria-label="Everything it proposed" role="region">
           <ul className="flex flex-col gap-2">
             {items.map((item) => (
-              <WaitingItemRow key={item.id} item={item} />
+              <WaitingItemRow key={item.id} item={item} withProject={projectId === null} />
             ))}
           </ul>
         </ScrollArea>

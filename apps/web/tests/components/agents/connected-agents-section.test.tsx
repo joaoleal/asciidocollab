@@ -263,7 +263,7 @@ function entry(id: string, more: object = {}) {
   id,
   action: 'agent.proposed',
   at: '2027-01-02T10:00:00.000Z',
-  byAgent: true,
+  by: 'agent',
   projectName: 'Book',
   operation: null,
   path: 'docs/intro.adoc',
@@ -295,7 +295,7 @@ async function openDeclining(): Promise<HTMLElement> {
 describe('an agent’s activity', () => {
   const PATH = '/auth/me/agents/g1/activity';
   const PAGE = {
-    data: [entry('e1'), entry('e2', { action: 'agent.grant_paused', byAgent: false, projectName: null, path: null, reason: 'USER' })],
+    data: [entry('e1'), entry('e2', { action: 'agent.grant_paused', by: 'user', projectName: null, path: null, reason: 'USER' })],
     total: 3,
     nextCursor: '2_5',
     now: [

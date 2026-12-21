@@ -49,17 +49,23 @@ export class PrismaAuditLogRepository implements AuditLogRepository {
 
   /** Returns filtered, paginated audit log entries ordered by timestamp descending. */
   async findWithFilters(filters: AuditLogFilters, pagination: PaginationOptions): Promise<PagedResult<AuditLog>> {
-    const where: Prisma.AuditLogWhereInput = {};
+    const conditions: Prisma.AuditLogWhereInput[] = [];
+    if (filters.userId) {
+      const { userId } = filters;
+      conditions.push(filters.includeSystem === true ? { OR: [{ userId }, { userId: null }] } : { userId });
+    }
+    const where: Prisma.AuditLogWhereInput = { AND: conditions };
     const timestampRange = dateRangeFilter(filters.fromDate, filters.toDate);
     if (timestampRange) where.timestamp = timestampRange;
-    if (filters.userId) where.userId = filters.userId;
     if (filters.actionType) where.action = filters.actionType;
 
     if (filters.agentGrantId) {
-      where.OR = [
-        { resourceType: 'AgentGrant', resourceId: filters.agentGrantId },
-        { metadata: { path: ['grantId'], equals: filters.agentGrantId } },
-      ];
+      conditions.push({
+        OR: [
+          { resourceType: 'AgentGrant', resourceId: filters.agentGrantId },
+          { metadata: { path: ['grantId'], equals: filters.agentGrantId } },
+        ],
+      });
     }
 
     const skip = paginationSkip(pagination.page, pagination.limit);

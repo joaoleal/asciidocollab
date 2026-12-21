@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { MentionCandidatesDto, MentionTargetInput } from '@asciidocollab/shared';
 import { AnchoredPopup } from '@/components/ui/anchored-popup';
 import { listMentionCandidates } from '@/lib/api/review';
@@ -117,6 +117,18 @@ export function useMentionPicker({ projectId, field, text, onText }: MentionPick
   const [failed, setFailed] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const picked = useRef<Candidate[]>([]);
+  const caretAfter = useRef<number | null>(null);
+
+  // The caret goes behind a picked name in the commit that puts it in the field: any later, and a key
+  // pressed meanwhile would land at the end of the text and the caret would then jump back over it.
+  useLayoutEffect(() => {
+    const caret = caretAfter.current;
+    const element = field.current;
+    if (caret === null || element === null) return;
+    caretAfter.current = null;
+    element.focus();
+    element.setSelectionRange(caret, caret);
+  }, [text, field]);
 
   const close = useCallback(() => {
     setTyped(null);
@@ -170,14 +182,10 @@ export function useMentionPicker({ projectId, field, text, onText }: MentionPick
     const element = field.current;
     if (typed === null || element === null) return;
     const before = `${text.slice(0, typed.start)}@${candidate.label} `;
+    caretAfter.current = before.length;
     onText(before + text.slice(typed.start + 1 + typed.query.length));
     if (!picked.current.some(({ id }) => id === candidate.id)) picked.current.push(candidate);
     close();
-    // The caret goes behind the name once the new text is in the field.
-    requestAnimationFrame(() => {
-      element.focus();
-      element.setSelectionRange(before.length, before.length);
-    });
   };
 
   const onKeyDown = (event: KeyboardEvent): boolean => {

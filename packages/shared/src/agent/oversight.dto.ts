@@ -11,8 +11,8 @@ export interface AgentActivityEntryDto {
   action: string;
   /** ISO time it was recorded. */
   at: string;
-  /** True when the agent acted; false when its user did, such as pausing it. */
-  byAgent: boolean;
+  /** Who acted: the agent, its user, or the system, such as pausing it at a limit. */
+  by: 'agent' | 'user' | 'system';
   /** The project's name, or null outside any project or once it was deleted. */
   projectName: string | null;
   /** The kind of read, such as `search`, or null. */

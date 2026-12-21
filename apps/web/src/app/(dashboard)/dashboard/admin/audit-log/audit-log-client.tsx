@@ -4,7 +4,6 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { adminApi, projectsApi, AuditLogItem, AdminUser } from '@/lib/api';
 import { formatAuditAction } from '@/lib/audit-log-format';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 
@@ -273,11 +272,12 @@ export function AuditLogClient() {
           </div>
           <div className="space-y-1 flex-1 min-w-[140px]">
             <Label htmlFor="auditAgent">Agent connection</Label>
-            <Input
+            <input
               id="auditAgent"
               value={pending.agentGrantId}
-              placeholder="ID, or pick an entry's agent"
+              placeholder="Connection ID"
               onChange={(event) => setPending((f) => ({ ...f, agentGrantId: event.target.value.trim() }))}
+              className={FIELD_CLASS}
             />
           </div>
           <div className="flex gap-2 items-end pb-[1px]">

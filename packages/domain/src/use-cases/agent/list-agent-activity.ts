@@ -57,6 +57,9 @@ export interface ListAgentActivityInput {
   readonly limit: number;
 }
 
+/** Who a recorded action is by. */
+export type AgentActivityActor = 'agent' | 'user' | 'system';
+
 /** One recorded action of an agent, or of its user on it. */
 export interface AgentActivityEntry {
   /** The record's id. */
@@ -65,8 +68,8 @@ export interface AgentActivityEntry {
   readonly action: string;
   /** When it was recorded. */
   readonly at: Date;
-  /** True when the agent acted; false when its user did, such as pausing it. */
-  readonly byAgent: boolean;
+  /** Who acted: the agent, its user, or the system, such as pausing it at a limit. */
+  readonly by: AgentActivityActor;
   /** Where, or null for an action outside any project. */
   readonly projectId: ProjectId | null;
   /** That project's name, or null when there is none or it was deleted. */
@@ -124,6 +127,17 @@ function fact(entry: AuditLog, key: string): string | null {
 }
 
 /**
+ * Tells who a recorded action is by.
+ *
+ * @param entry - An entry on the agent's grant, or naming it.
+ * @returns The agent, its user, or the system.
+ */
+function actorOf(entry: AuditLog): AgentActivityActor {
+  if (entry.action === AUDIT_AGENT_READ || fact(entry, 'via') !== null) return 'agent';
+  return entry.userId === null ? 'system' : 'user';
+}
+
+/**
  * Lists what one of the user's agents did and what the user did with it, from the audit log, with what
  * the agent is doing now. What other people decided about its work is not listed.
  */
@@ -147,7 +161,7 @@ export class ListAgentActivityUseCase {
     const { page, until } = input.after ?? { page: 1, until: clock.now() };
     const limit = Math.max(1, Math.min(input.limit, AGENT_PAGE_MAX));
     const found = await auditLogs.findWithFilters(
-      { userId: input.userId.value, agentGrantId: grant.id.value, toDate: until },
+      { userId: input.userId.value, includeSystem: true, agentGrantId: grant.id.value, toDate: until },
       { page, limit },
     );
     const names = new Map<string, string | null>();
@@ -157,7 +171,7 @@ export class ListAgentActivityUseCase {
         id: entry.id.value,
         action: entry.action,
         at: entry.timestamp,
-        byAgent: entry.action === AUDIT_AGENT_READ || fact(entry, 'via') !== null,
+        by: actorOf(entry),
         projectId: entry.projectId,
         projectName: entry.projectId === null ? null : await this.nameOf(entry.projectId, names),
         operation: fact(entry, 'operation'),
@@ -188,8 +202,8 @@ export class ListAgentActivityUseCase {
   private async nowOf(grant: AgentGrant, recent: readonly AgentActivityEntry[], names: Map<string, string | null>): Promise<AgentNow[]> {
     const since = this.dependencies.clock.now().getTime() - AGENT_ACTIVITY_WINDOW_MS;
     const active = new Set<string>();
-    for (const { projectId, byAgent, at } of recent) {
-      if (projectId !== null && byAgent && at.getTime() >= since) active.add(projectId.value);
+    for (const { projectId, by, at } of recent) {
+      if (projectId !== null && by === 'agent' && at.getTime() >= since) active.add(projectId.value);
     }
     const projectIds = grant
       .liveProjectIds()
