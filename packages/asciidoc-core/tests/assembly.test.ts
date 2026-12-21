@@ -928,3 +928,21 @@ describe('assembleIncludes hide mode under the entries of an untitled document',
     expect(result.content).not.toContain('[placeholder');
   });
 });
+
+describe('assembleIncludes hide mode under a two-line document title', () => {
+  const hide = { showIncludes: false } as const;
+
+  it('keeps placeholders out of the header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'My Guide\n========\nAna Rita\n:toc:\ninclude::attrs.adoc[]\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': 'Text\n\n:a: 1',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).toBe('My Guide\n========\nAna Rita\n:toc:\n:a: 1\n\n[placeholder ch1.adoc]');
+  });
+
+  it('shows one after a two-line section title, which opens no header', () => {
+    const result = assembleIncludes('main.adoc', deps({ 'main.adoc': 'Part\n----\ninclude::ch1.adoc[]', 'ch1.adoc': 'Text' }), hide);
+    expect(result.content).toBe('Part\n----\n[placeholder ch1.adoc]');
+  });
+});

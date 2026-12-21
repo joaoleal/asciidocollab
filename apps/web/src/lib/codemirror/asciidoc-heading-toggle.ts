@@ -1,5 +1,6 @@
 import type { ChangeSpec, EditorState, Line, TransactionSpec } from '@codemirror/state';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import { sectionTitleAt } from '@asciidocollab/asciidoc-core';
 import { isVerbatimAt } from './asciidoc-verbatim';
 
 /** The `=` count each heading node of the grammar stands for. */
@@ -97,9 +98,16 @@ export function setHeadingLevel(state: EditorState, level: number): TransactionS
   // must follow (Markdown's `#` markers count as `=` ones): `====` alone is an example block delimiter. Verbatim text is never a heading.
   const written = isVerbatimAt(state, line.from) ? null : /^(={1,6}|#{1,6})[ \t]+/.exec(line.text);
   const current = written === null ? 0 : written[1].length;
-  let change: ChangeSpec = { from: line.from, to: line.from + current, insert: marker };
-  if (written === null) change = { from: line.from, insert: `${marker} ` };
-  else if (current === level) change = { from: line.from, to: line.from + written[0].length };
+  const change: ChangeSpec[] = [];
+  if (written === null) change.push({ from: line.from, insert: `${marker} ` });
+  else {
+    const removes = current === level;
+    change.push({ from: line.from, to: line.from + (removes ? written[0].length : current), insert: removes ? '' : marker });
+    // A marker repeated after the title (`== Title ==`) follows the one in front.
+    const title = sectionTitleAt(line.text, undefined);
+    const titleEnd = title === null ? line.to : line.from + written[0].length + title.text.length;
+    if (titleEnd < line.from + line.text.trimEnd().length) change.push({ from: titleEnd, to: line.to, insert: removes ? '' : ` ${marker}` });
+  }
   const changes = state.changes(change);
   // A cursor at the start of the line moves past an inserted marker, so what is typed next is the title.
   const { anchor, head } = state.selection.main;

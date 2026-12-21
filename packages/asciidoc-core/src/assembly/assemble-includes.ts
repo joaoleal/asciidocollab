@@ -1,3 +1,4 @@
+import { setextTitleLevel } from '../extraction/headings';
 import { substitutePathAttributes } from '../attribute-substitution';
 import { readsAsUri } from '../uri-target';
 import {
@@ -245,6 +246,8 @@ class HeaderWalk {
    * A blank line or a block attribute line ends the run.
    */
   private entryRun = false;
+  /** True when the next line underlines the title just read. */
+  private titleUnderline = false;
   /** The fence of the comment block the walk is inside, or `null`. */
   private commentFence: string | null = null;
 
@@ -268,9 +271,15 @@ class HeaderWalk {
     }
     if (isPreprocessorLine(line)) return;
     const blank = line.trim() === '';
+    if (this.titleUnderline) {
+      this.titleUnderline = false;
+      return;
+    }
     if (this.phase === 'pre') {
+      // A title over its underline (`Guide` over `=====`) opens a header as `= Guide` does.
+      this.titleUnderline = index + 1 < lines.length && setextTitleLevel(line, lines[index + 1]) === 0;
       this.entryRun = ATTR_ENTRY_RE.test(line) || (this.entryRun && COMMENT_LINE_RE.test(line));
-      if (DOCUMENT_TITLE_RE.test(line)) this.phase = this.styled ? 'body' : 'author';
+      if (this.titleUnderline || DOCUMENT_TITLE_RE.test(line)) this.phase = this.styled ? 'body' : 'author';
       else if (namesBlockStyle(line)) this.styled = true;
       else if (!blank && !isHeaderMetadataLine(line) && !BLOCK_ATTRIBUTE_LINE_RE.test(line)) this.phase = 'body';
     } else if (blank) {

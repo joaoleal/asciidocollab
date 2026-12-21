@@ -135,3 +135,14 @@ it('keeps the cursor on the heading when its underline goes', () => {
   expect(next.doc.toString()).toBe('=== Setup it\nBody.');
   expect(next.selection.main.head).toBe('=== Setup it'.length);
 });
+
+describe('setHeadingLevel on a title with the marker repeated after it', () => {
+  it.each([
+    ['## Se‸tup ##', 3, '=== Setup ==='],
+    ['== Se‸tup ==', 2, 'Setup'],
+    ['== In C‸# ==', 3, '=== In C# ==='],
+    ['== a ‸=', 3, '=== a ='],
+  ])('%j at level %d', (line, level, expected) => {
+    expect(choose(`= Doc\n\n${line}`, level)).toBe(`= Doc\n\n${expected}`);
+  });
+});

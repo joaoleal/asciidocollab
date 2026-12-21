@@ -134,3 +134,17 @@ describe('a link whose brackets open with a named attribute', () => {
     expect(prose('See link:a.html[Set x=1] now.\n')[0]).toContain('Set x=1');
   });
 });
+
+describe('a link whose target is wrapped in a passthrough', () => {
+  test.each([
+    'link:++https://a.b/my file.pdf++[Get it]', 'link:+++a b[c].pdf+++[Get it]', 'link:pass:[a b.pdf][Get it]', 'link:$$a b$$[Get it]',
+  ])('is one link that shows its label: %s', (link) => {
+    const source = `See ${link} now.\n`;
+    expect(nodesAt(source, 'link:')).toContain('InlineMacro');
+    expect(prose(source)).toEqual(['See Get it now.']);
+  });
+
+  test('is none under another macro', () => {
+    expect(nodesAt('See foo:++a b++[z] now.\n', 'foo:')).not.toContain('InlineMacro');
+  });
+});

@@ -39,6 +39,9 @@ function trimmedRange(text: string, from: number, to: number): { from: number; t
   return start < end ? { from: start, to: end } : null;
 }
 
+/** A link whose target is wrapped in a passthrough, which may hold a `[` of its own. */
+const PASSED_TARGET_RE = /^link:(?:\+{3}.+?\+{3}|\+{2}.+?\+{2}|\${2}.+?\${2}|pass:\[[^\]]*\])/;
+
 /** Brackets that open with a named attribute (`[window=_blank]`): the link shows its target, not a label. */
 const ATTRIBUTE_FIRST_RE = /^[ \t]*[\p{L}\p{N}_][\p{L}\p{N}_.-]*[ \t]*=/u;
 
@@ -54,7 +57,7 @@ const ATTRIBUTE_FIRST_RE = /^[ \t]*[\p{L}\p{N}_][\p{L}\p{N}_.-]*[ \t]*=/u;
 export function labelRange(name: string, source: string): { from: number; to: number } | null {
   if (name === 'XrefLabel') return trimmedRange(source, 0, source.length);
   if (name !== 'InlineMacro' || !LABELLED_MACRO_RE.test(source) || !source.endsWith(']')) return null;
-  const from = source.indexOf('[') + 1;
+  const from = source.indexOf('[', PASSED_TARGET_RE.exec(source)?.[0].length ?? 0) + 1;
   let to = source.length - 1;
   if (source[from] === '"') {
     const close = source.indexOf('"', from + 1);

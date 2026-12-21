@@ -973,6 +973,31 @@ export function wordBeforeMacro(input: PeekInput, stops: CellStops | undefined,
 /** What kind of inline macro opens at the cursor, which picks its token. */
 export type InlineMacroKind = 'footnote' | 'stem' | 'macro';
 
+/** The passthroughs a link's target may be wrapped in, each with what closes it. */
+const TARGET_PASSTHROUGHS: readonly (readonly [string, string])[] = [['+++', '+++'], ['++', '++'], ['$$', '$$'], ['pass:[', ']']];
+
+/**
+ * The length of the passthrough a link's target opens with (`link:++https://a.b/my file.pdf++[…]`): it holds
+ * any text of its line, spaces and brackets included.
+ *
+ * @param input - The look-ahead view.
+ * @param start - The offset the target starts at.
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
+ * @returns The length with its marks, or `0` when the target opens with none.
+ */
+function passedTargetLength(input: PeekInput, start: number, stops: CellStops | undefined): number {
+  const startsAt = (offset: number, text: string): boolean =>
+    [...text].every((char, index) => input.peek(offset + index) === char.codePointAt(0));
+  const marks = TARGET_PASSTHROUGHS.find(([open]) => startsAt(start, open));
+  if (marks === undefined) return 0;
+  const [open, close] = marks;
+  for (let offset = start + open.length; offset < start + 4000; offset++) {
+    if (input.peek(offset) === NEWLINE || input.peek(offset) === -1 || endsCellAt(input, offset, stops)) return 0;
+    if (offset > start + open.length && startsAt(offset, close)) return offset + close.length - start;
+  }
+  return 0;
+}
+
 /**
  * An inline macro at the cursor, `name:target[text]`, as Asciidoctor matches one: its text runs to the
  * first `]` no backslash escapes, which may sit on a later line of the same paragraph. The keyboard and
@@ -1001,6 +1026,7 @@ export function inlineMacroAt(input: PeekInput, stops: CellStops | undefined,
     // for the macros that name a file or a title, where one may not stand before the `[`.
     if (input.peek(offset) === COLON || isSpaceOrEdge(input.peek(offset))) return null;
     const allowsSpaces = SPACED_TARGET_MACROS.has(name);
+    if (name === 'link') offset += passedTargetLength(input, offset, stops);
     while (offset < 4000 && input.peek(offset) !== LBRACK && !endsCellAt(input, offset, stops) &&
         (!isSpaceOrEdge(input.peek(offset)) || (allowsSpaces && isSpaceOrTab(input.peek(offset))))) offset++;
     if (input.peek(offset) !== LBRACK || (name !== 'xref' && isSpaceOrTab(input.peek(offset - 1)))) return null;
