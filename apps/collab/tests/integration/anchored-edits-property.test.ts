@@ -154,7 +154,6 @@ async function run(seed: number) {
     },
   };
   const live = { journal, gateway: busy, clock, claims: new InMemoryRegionClaimStore() };
-  const reads = new ReadVersionedDocumentUseCase({ ...live, gateway });
   const applies = new ApplyAnchoredEditsUseCase(live);
   const open = await collab.hocuspocus.openDirectConnection(ROOM);
   const shared = collab.hocuspocus.documents.get(ROOM);
@@ -235,11 +234,26 @@ async function run(seed: number) {
 
   /** An agent: reads, thinks while people type, and sends its batch. */
   const agent = async (grantId: AgentGrantId): Promise<void> => {
-    while (working && count.edits < AGENT_EDITS) {
+    // People type again before the read's answer arrives, so its batch is thought up as the text is read.
+    let seenAtRead: { readonly content: string; readonly batch: Batch } | null = null;
+    const watched: LiveDocumentGateway = {
+      exclusive: (document, work) => gateway.exclusive(document, work),
+      isLoaded: (document) => gateway.isLoaded(document),
+      transact: (document, attribution, work) =>
+        gateway.transact(document, attribution, (now) => {
+          seenAtRead = { content: text.toString(), batch: batchOf(random, text, count.batches) };
+          return work(now);
+        }),
+    };
+    const reads = new ReadVersionedDocumentUseCase({ ...live, gateway: watched });
+    const readNow = async () => {
       const read = await reads.execute(DOCUMENT);
       if (!read.success) throw read.error;
-      const batch = batchOf(random, text, count.batches);
-      if (read.value.content !== text.toString()) throw new Error('the read was of another moment');
+      if (seenAtRead?.content !== read.value.content) throw new Error('the read was of another moment');
+      return { version: read.value.version, batch: seenAtRead.batch };
+    };
+    while (working && count.edits < AGENT_EDITS) {
+      const { version, batch } = await readNow();
       count.batches += 1;
       count.edits += batch.edits.length;
       for (let pause = below(random, 4); pause > 0; pause -= 1) await new Promise((resolve) => setImmediate(resolve));
@@ -247,7 +261,7 @@ async function run(seed: number) {
       const seen = landings.length;
       const request: ApplyAnchoredEditsRequest = {
         document: DOCUMENT,
-        baseVersion: read.value.version,
+        baseVersion: version,
         mode: random() < 0.5 ? 'atomic' : 'partial',
         deletionThreshold: null,
         hold: false,

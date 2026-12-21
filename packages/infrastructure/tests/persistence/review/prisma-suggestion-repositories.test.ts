@@ -138,7 +138,7 @@ describe('Prisma mention and agent request stores', () => {
         mentions: new PrismaReviewMentionRepository(prisma),
         requests: new PrismaAgentRequestRepository(prisma),
       },
-      { project: PROJECTS.first, document: documents.first, grants: GRANTS, userId: USER.value },
+      { project: PROJECTS.first, document: documents.first, grants: GRANTS, userId: USER.value, otherUserId: OTHER_USER.value },
     );
   });
 });
