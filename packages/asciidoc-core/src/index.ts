@@ -28,6 +28,7 @@ export {
   type ReferenceForm,
   type ReferenceTargetResult,
 } from './reference-target';
+export { RENDER_INTRINSIC_ATTRIBUTES } from './render-intrinsics';
 export { readsAsUri, startsLikeUriScheme } from './uri-target';
 export { isThemeFilePath, resolveThemePath, themeFilePaths, THEME_FILENAME_CONVENTION } from './theme-file';
 export {

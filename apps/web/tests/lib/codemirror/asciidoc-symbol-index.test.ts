@@ -1,3 +1,4 @@
+import { PDF_RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
 import {
   buildProjectSymbolIndex,
   makeIncludeResolver,
@@ -229,6 +230,28 @@ describe('buildProjectSymbolIndex attribute scopes', () => {
 
     const [scope] = index.attributeScopesAt('main', [files.main.indexOf('image::')]);
     expect(scope.get('imagesdir')).toBe('images');
+  });
+
+  test('the PDF render takes its own conditional branches', () => {
+    const files: Record<string, string> = {
+      main: 'ifdef::backend-html5[]\n:imagesdir: web\nendif::[]\nifdef::backend-pdf[]\ninclude::chapter1.adoc[]\nendif::[]\n\nimage::x.png[]\n',
+      chapter1: ':imagesdir: print\n',
+    };
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf);
+    const position = files.main.indexOf('image::');
+
+    expect(index.attributeScopesAt('main', [position])[0].get('imagesdir')).toBe('web');
+    expect(index.attributeScopesAt('main', [position], undefined, PDF_RENDER_INTRINSIC_ATTRIBUTES)[0].get('imagesdir')).toBe('print');
+  });
+
+  test('a file only the PDF render includes inherits what its includer sets', () => {
+    const files: Record<string, string> = {
+      main: ':imagesdir: images\n\nifdef::backend-pdf[]\ninclude::chapter1.adoc[]\nendif::[]\n',
+      chapter1: 'image::x.png[]\n',
+    };
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf);
+
+    expect(index.attributeScopesAt('chapter1', [0], undefined, PDF_RENDER_INTRINSIC_ATTRIBUTES)[0].get('imagesdir')).toBe('images');
   });
 
   test('an imagesdir the main file unsets above the include unsets the project render option too', () => {

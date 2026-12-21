@@ -4,11 +4,10 @@ import { readsAsUri } from '../uri-target';
 import {
   parseIncludeLevelOffset,
   hasIncludeLevelOffsetOption,
-  parseIncludeTags,
-  parseIncludeLines,
   applyLineAttributes,
   applyLevelOffsetEntry,
 } from '../extraction';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, selectIncludedLines } from '../extraction/include-selectors';
 import {
   ConditionalRegionStack,
   parseConditional,
@@ -148,15 +147,6 @@ const VALUE_CONTINUATION_RE = /\\[ \t]*$/;
 // itself an include directive. Group 1 = the `if*` directive head (re-parsed via parseConditional for
 // the gating decision), group 2 = the inner include target, group 3 = the inner include attribute list.
 const INLINE_INCLUDE_COND_RE = /^[ \t]*(if(?:def|ndef|eval)::[^[\n]*\[)include::([^[\n]+)\[([^\]\n]*)\]\]\s*$/;
-const DEFAULT_MAX_DEPTH = 64;
-// A GLOBAL ceiling on the total number of include expansions across the whole assembly. The per-chain
-// cycle guard only stops a file from including itself transitively; it does NOT stop the same file
-// being re-included along many distinct paths (a diamond / doubling fan-out), which is exponential in
-// depth and can OOM/pin the worker on attacker-authored content. This budget bounds total work — and
-// therefore total assembled output — regardless of include-graph shape (client-DoS guard). It is
-// generous enough for legitimate multi-file books (thousands of includes) while capping pathological
-// fan-out; once spent, every further include is gated off with the `limit` reason.
-const DEFAULT_MAX_EXPANSIONS = 10_000;
 
 // Matches any attribute-entry line: set (`:name: value`), prefix-unset (`:!name:`), or
 // suffix-unset (`:name!:`). These are emitted verbatim in hide mode so the renderer sees them
@@ -329,96 +319,6 @@ function absolute(value: number): string {
   return `${value}`;
 }
 
-// A tag marker comment line: `// tag::NAME[]` / `// end::NAME[]` (the AsciiDoc default `//` style,
-// plus the `#` and `;;` comment styles), capturing the kind (`tag`/`end`) and the region NAME. The
-// marker lines themselves are EXCLUDED from a tag-filtered slice.
-const TAG_MARKER_RE = /^[ \t]*(?:\/\/|#|;;)[ \t]*(tag|end)::([^[\]]*)\[\][ \t]*$/;
-
-/**
- * Select the lines of `source` chosen by `selectors`, excluding the `// tag::`/`// end::` marker lines
- * themselves. This reproduces Asciidoctor's tag-filtering algorithm, including the wildcard
- * semantics that distinguish `*` from `**`:
- *  - a bare `name` selects that region; `!name` deselects it.
- *  - `*` selects any TAGGED region but NOT lines outside a region; `**` selects ALL lines (tagged AND
- *    untagged). `**` is applied first regardless of where it appears, then `*` refines tagged lines.
- *  - `!*` selects only untagged content (it implies `**;!*`); `!**` deselects everything.
- *  - when only exclusions are given, every other line is selected by default.
- * A non-matching selector simply yields no lines (graceful empty slice).
- */
-function selectTaggedLines(source: string, selectors: readonly string[]): string {
-  // Parse selectors into name→include directives (last write wins); `!name` ⇒ false.
-  const directives = new Map<string, boolean>();
-  for (const token of selectors) {
-    if (token === '' || token === '!') continue;
-    if (token.startsWith('!')) directives.set(token.slice(1), false);
-    else directives.set(token, true);
-  }
-
-  // Resolve the base selection (for lines outside any kept region) and the `wildcard` applied to a
-  // tag that is not explicitly named — mirroring Asciidoctor's `**`-then-`*` precedence.
-  let select: boolean;
-  let baseSelect: boolean;
-  let wildcard: boolean | undefined;
-  if (directives.has('**')) {
-    select = baseSelect = directives.get('**')!;
-    directives.delete('**');
-    if (directives.has('*')) {
-      wildcard = directives.get('*');
-      directives.delete('*');
-    } else if (!select && directives.values().next().value === false) {
-      wildcard = true;
-    }
-  } else if (directives.has('*')) {
-    wildcard = directives.get('*');
-    directives.delete('*');
-    select = baseSelect = !wildcard;
-  } else {
-    // No wildcard: select everything by default only when every directive is an exclusion.
-    select = baseSelect = ![...directives.values()].includes(true);
-  }
-
-  // Stack of [tagName, selectWhileOpen]; restoring on `end::` reproduces include-scoped nesting.
-  const stack: Array<[string, boolean]> = [];
-  let activeTag: string | null = null;
-  const kept: string[] = [];
-  for (const line of source.split('\n')) {
-    const marker = TAG_MARKER_RE.exec(line);
-    if (marker !== null) {
-      const name = marker[2].trim();
-      if (marker[1] === 'tag') {
-        if (directives.has(name)) {
-          select = directives.get(name)!;
-          stack.push([(activeTag = name), select]);
-        } else if (wildcard !== undefined) {
-          // A nested unlisted tag inside an already-deselected region stays deselected.
-          select = activeTag !== null && !select ? false : wildcard;
-          stack.push([(activeTag = name), select]);
-        }
-        // else: unlisted tag with no wildcard — not tracked; `select` is unchanged.
-      } else if (name === activeTag) {
-        stack.pop();
-        [activeTag, select] = stack.at(-1) ?? [null, baseSelect];
-      }
-      // Marker lines are never emitted.
-      continue;
-    }
-    if (select) kept.push(line);
-  }
-  return kept.join('\n');
-}
-
-/**
- * Select the 1-based line ranges of `source` chosen by `ranges`, preserving original line order. A
- * `[start, null]` range is open-ended (to EOF). Out-of-range bounds simply contribute nothing, so an
- * entirely out-of-range selection yields an empty slice (graceful).
- */
-function selectLineRanges(source: string, ranges: ReadonlyArray<readonly [number, number | null]>): string {
-  const lines = source.split('\n');
-  const keep = (oneBased: number): boolean =>
-    ranges.some(([start, end]) => oneBased >= start && (end === null || oneBased <= end));
-  return lines.filter((_line, index) => keep(index + 1)).join('\n');
-}
-
 /**
  * Assemble the document rooted at `rootPath`, inlining sandbox-approved includes.
  *
@@ -445,8 +345,8 @@ export function assembleIncludes(
   options: AssembleIncludesOptions = {},
 ): AssembleIncludesResult {
   const { readFile, resolveSandboxedPath, buildPlaceholder } = dependencies;
-  const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
-  const maxExpansions = options.maxExpansions ?? DEFAULT_MAX_EXPANSIONS;
+  const maxDepth = options.maxDepth ?? MAX_INCLUDE_DEPTH;
+  const maxExpansions = options.maxExpansions ?? MAX_INCLUDE_EXPANSIONS;
   // Total include expansions performed so far, across every path of the walk — the global fan-out budget.
   let expansions = 0;
   const unresolved: AssembledIncludeRejection[] = [];
@@ -610,17 +510,9 @@ export function assembleIncludes(
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
       }
       expansions += 1;
-      // Partial include: slice the RAW child source by `tags=`/`lines=` BEFORE expansion. `lines=`
-      // is applied first (a raw line range), then `tags=` region selection — Asciidoctor applies a
-      // single filter per directive, but applying both deterministically (lines then tags) keeps the
-      // common single-selector case exact and never throws. A non-matching/out-of-range selection
-      // yields an empty slice, which inlines as no content without breaking the surrounding doc.
-      // `null` from either parser means "no filter" (whole content).
-      let childSource = rawContent;
-      const lineRanges = parseIncludeLines(attributeList);
-      if (lineRanges !== null) childSource = selectLineRanges(childSource, lineRanges);
-      const tagSelectors = parseIncludeTags(attributeList);
-      if (tagSelectors !== null) childSource = selectTaggedLines(childSource, tagSelectors);
+      // Partial include: slice the RAW child source by `tags=`/`lines=` BEFORE expansion. A
+      // non-matching or out-of-range selection inlines as no content.
+      const childSource = selectIncludedLines(rawContent, attributeList);
       // The child renders at the offset in effect here plus its include's `leveloffset=` option.
       // The `leveloffset=` OPTION form is include-scoped (Asciidoctor restores the offset after the
       // include ends), so the parent emits an absolute set before the child and an absolute restore

@@ -7,6 +7,7 @@ import {
   resolveRenderedAttributeScopesAt,
   effectiveLevelOffset,
   readsAsUri,
+  type IncludeGraphResult,
 } from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../asciidoc/sandbox-path';
 import { RENDER_INTRINSIC_ATTRIBUTES } from '../asciidoc/render-intrinsics';
@@ -68,17 +69,24 @@ export interface ProjectSymbolIndex {
   /**
    * The attributes Asciidoctor renders each position of a file with: the project's render options,
    * then what the includers set above the file's include point, then the file's own lines above the
-   * position and the files those lines include. This is the scope an `image::` target resolves against, so the editor finds the file the
-   * preview shows. A file included from several places takes the include point the walk from the
+   * position and the files those lines include. This is the scope an `image::` target resolves
+   * against, so the editor finds the file the preview shows. A file included from several places takes the include point the walk from the
    * main file reaches first, the first place the preview shows it.
    *
    * @param fileId - Identifier of the file the positions belong to.
    * @param positions - Character offsets into the file.
    * @param content - The text the offsets index, when it is newer than the indexed copy (the open
    *   editor's document); defaults to the indexed content.
+   * @param intrinsics - The attributes the renderer sets itself, which decide `ifdef::backend-…[]`
+   *   regions; defaults to the HTML preview's.
    * @returns One attribute map (lowercase name → value) per position, in the order of `positions`.
    */
-  attributeScopesAt(fileId: string, positions: readonly number[], content?: string): Array<ReadonlyMap<string, string>>;
+  attributeScopesAt(
+    fileId: string,
+    positions: readonly number[],
+    content?: string,
+    intrinsics?: ReadonlyMap<string, string>,
+  ): Array<ReadonlyMap<string, string>>;
   /**
    * Resolve an xref target to its defining symbol.
    *
@@ -181,7 +189,18 @@ export function buildProjectSymbolIndex(
   // Seed the render intrinsics so the include-graph walk gates conditional includes exactly as the
   // preview assembler does (e.g. an `ifdef::backend-html5[]` include is active) — keeping the symbol
   // index's nodes/edges and inherited attributes consistent with what is actually rendered (#4).
-  const { tree, inheritedAttributes, inheritedUnsets } = buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, RENDER_INTRINSIC_ATTRIBUTES);
+  const htmlGraph = buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, RENDER_INTRINSIC_ATTRIBUTES);
+  const { tree, inheritedAttributes } = htmlGraph;
+  // Another renderer (the PDF engine) takes other `ifdef::backend-…[]` branches, so its files inherit
+  // other values. Walked on first use and kept for this index instance.
+  const graphs = new Map([[RENDER_INTRINSIC_ATTRIBUTES, htmlGraph]]);
+  const graphFor = (intrinsics: ReadonlyMap<string, string>): IncludeGraphResult => {
+    const known = graphs.get(intrinsics);
+    if (known !== undefined) return known;
+    const graph = buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, intrinsics);
+    graphs.set(intrinsics, graph);
+    return graph;
+  };
 
   const symbols: ProjectSymbol[] = [];
   const references: Reference[] = [];
@@ -227,12 +246,12 @@ export function buildProjectSymbolIndex(
       }
       return effective;
     },
-    attributeScopesAt: (fileId, positions, content) =>
+    attributeScopesAt: (fileId, positions, content, intrinsics = RENDER_INTRINSIC_ATTRIBUTES) =>
       resolveRenderedAttributeScopesAt(content ?? getContent(fileId) ?? '', positions, {
         projectDefaults: projectAttributes(),
-        inherited: inheritedAttributesOf(fileId),
-        inheritedUnsets: inheritedUnsets.get(fileId),
-        includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: RENDER_INTRINSIC_ATTRIBUTES },
+        inherited: graphFor(intrinsics).inheritedAttributes.get(fileId),
+        inheritedUnsets: graphFor(intrinsics).inheritedUnsets.get(fileId),
+        includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: intrinsics },
       }),
     resolveXref: (target) =>
       resolveReference({ kind: 'xref', target, fileId: rootFileId, range: { from: 0, to: 0 } }, symbols),

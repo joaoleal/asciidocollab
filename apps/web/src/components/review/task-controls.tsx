@@ -81,10 +81,14 @@ export function ReviewTaskControls({
   onChanged,
 }: ReviewTaskControlsProperties) {
   const [pending, setPending] = useState(false);
-  // The server's answer to the last change made here. It stands in for the listed task until the list
-  // has been fetched again, because each change sends the assignee and the due date together.
+  // The server's answer to the last change made here, and the task as listed when it came. The answer
+  // stands in until the list has caught up with it, because each change sends the assignee and the due
+  // date together: a list fetched for an earlier change would otherwise undo the later one.
   const [saved, setSaved] = useState<{ listed: ReviewItemDto; answer: ReviewItemDto } | null>(null);
-  const item = saved?.listed === listed ? { ...listed, ...saved.answer } : listed;
+  const latestListed = useRef(listed);
+  latestListed.current = listed;
+  const answerIsNewer = saved !== null && (saved.listed === listed || saved.answer.updatedAt > listed.updatedAt);
+  const item = answerIsNewer ? { ...listed, ...saved.answer } : listed;
   const dueInputReference = useRef<HTMLInputElement>(null);
 
   if (readOnly) return null;
@@ -99,7 +103,8 @@ export function ReviewTaskControls({
     if (pending) return;
     setPending(true);
     try {
-      setSaved({ listed, answer: await mutation() });
+      const answer = await mutation();
+      setSaved({ listed: latestListed.current, answer });
       onChanged?.();
     } catch {
       // A later refetch reconciles; leave the current state in place.

@@ -1,4 +1,4 @@
-import { buildIncludeGraphWithInheritance, readsAsUri, type IncludedFileReader } from '@asciidocollab/asciidoc-core';
+import { buildIncludeGraphWithInheritance, readsAsUri, RENDER_INTRINSIC_ATTRIBUTES, type IncludedFileReader } from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
 
 /** A project AsciiDoc document paired with the content the scan parses. */
@@ -24,10 +24,9 @@ export interface ScannedDocument {
  * already correct for that case). Files unreachable from the root also inherit nothing.
  *
  * The include walk resolves each `{attr}`-substituted target through {@link resolveSandboxedPath}
- * (Constitution IX: include targets are user-controlled and must be confined to the project). No
- * render-intrinsic seed is supplied, so an include gated ONLY by a backend conditional
- * (`ifdef::backend-…[]`) is not walked here — an accepted, narrow imperfection versus the preview
- * that never affects unconditional includes.
+ * (Constitution IX: include targets are user-controlled and must be confined to the project). The
+ * attributes the preview's renderer sets itself decide `ifdef::backend-…[]` regions, as they do in the
+ * editor's index.
  *
  * @param documents - Every AsciiDoc document in the project, with its resolved content.
  * @param mainFileId - The configured main file id, or null when none is set.
@@ -78,9 +77,19 @@ export function projectInheritedScopes(documents: readonly ScannedDocument[], ma
     return sandboxed.ok ? (byPath.get(sandboxed.path) ?? null) : null;
   };
 
-  const includesOf = (fileId: string): IncludedFileReader => ({ fileId, readContent, resolveInclude });
+  const includesOf = (fileId: string): IncludedFileReader => ({
+    fileId,
+    readContent,
+    resolveInclude,
+    seedAttributes: RENDER_INTRINSIC_ATTRIBUTES,
+  });
   if (mainFileId === null || !byId.has(mainFileId)) return { attributes: new Map(), unsets: new Map(), includesOf };
 
-  const { inheritedAttributes, inheritedUnsets } = buildIncludeGraphWithInheritance(mainFileId, readContent, resolveInclude);
+  const { inheritedAttributes, inheritedUnsets } = buildIncludeGraphWithInheritance(
+    mainFileId,
+    readContent,
+    resolveInclude,
+    RENDER_INTRINSIC_ATTRIBUTES,
+  );
   return { attributes: inheritedAttributes, unsets: inheritedUnsets, includesOf };
 }

@@ -13,6 +13,7 @@ import { documentOrderEvents, applyAttributeEvent, applyOwnAttributes, attribute
 import { ConditionalRegionStack } from '../conditional-regions';
 import { substitutePathAttributes } from '../attribute-substitution';
 import { buildIncludeGraphWithInheritance } from './include-graph';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, selectIncludedLines } from './include-selectors';
 
 /** Options shared by the project-aware resolvers that walk the include graph from a root file. */
 interface ProjectScopeArguments {
@@ -208,19 +209,33 @@ export interface IncludedFileReader {
 }
 
 /**
- * A step that folds one document-order event into `attributes`. An include applies what the included
- * file sets, once per file as in the include graph, unless a conditional region leaves it out.
+ * A step that folds one document-order event into `attributes`. With `includes`, a conditional region
+ * that is inactive contributes nothing, and an include applies what the part of the file it takes
+ * sets, every time it is included, within the limits the include assembler sets.
  */
 function attributeFolder(attributes: Map<string, string>, includes: IncludedFileReader | undefined): (event: WalkEvent) => void {
-  const visited = new Set(includes === undefined ? [] : [includes.fileId]);
-  const folderFor = (fileId: string | undefined): ((event: WalkEvent) => void) => {
-    const regions = new ConditionalRegionStack();
+  if (includes === undefined) {
     return (event) => {
-      if (event.kind === 'attribute' || event.kind === 'inline-set') {
-        applyAttributeEvent(event, attributes);
-        return;
-      }
-      if (includes === undefined || fileId === undefined) return;
+      if (event.kind === 'attribute' || event.kind === 'inline-set') applyAttributeEvent(event, attributes);
+    };
+  }
+  // A file may be included many times, so each part taken of it is scanned once.
+  const eventsOfPart = new Map<string, WalkEvent[]>();
+  const eventsOf = (fileId: string, attributeList: string): WalkEvent[] => {
+    const key = `${fileId}\n${attributeList}`;
+    let events = eventsOfPart.get(key);
+    if (events === undefined) {
+      const content = includes.readContent(fileId);
+      events = content === null ? [] : documentOrderEvents(selectIncludedLines(content, attributeList));
+      eventsOfPart.set(key, events);
+    }
+    return events;
+  };
+  let expansions = 0;
+  const folderFor = (ancestors: readonly string[], fileId: string): ((event: WalkEvent) => void) => {
+    const regions = new ConditionalRegionStack();
+    const chain = [...ancestors, fileId];
+    return (event) => {
       if (event.kind === 'region-open') {
         regions.open(event.line, new Map([...(includes.seedAttributes ?? []), ...attributes]));
         return;
@@ -230,17 +245,19 @@ function attributeFolder(attributes: Map<string, string>, includes: IncludedFile
         return;
       }
       if (!regions.isActive()) return;
-      const target = substitutePathAttributes(event.match[1].trim(), attributes);
-      const includedId = includes.resolveInclude(fileId, target);
-      if (includedId === null || visited.has(includedId)) return;
-      visited.add(includedId);
-      const included = includes.readContent(includedId);
-      if (included === null) return;
-      const applyIncluded = folderFor(includedId);
-      for (const inner of documentOrderEvents(included)) applyIncluded(inner);
+      if (event.kind === 'attribute' || event.kind === 'inline-set') {
+        applyAttributeEvent(event, attributes);
+        return;
+      }
+      if (chain.length > MAX_INCLUDE_DEPTH || expansions >= MAX_INCLUDE_EXPANSIONS) return;
+      const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
+      if (includedId === null || chain.includes(includedId)) return;
+      expansions += 1;
+      const applyIncluded = folderFor(chain, includedId);
+      for (const inner of eventsOf(includedId, event.match[2])) applyIncluded(inner);
     };
   };
-  return folderFor(includes?.fileId);
+  return folderFor([], includes.fileId);
 }
 
 /**
@@ -304,9 +321,10 @@ export interface DocumentStartAttributes {
 /**
  * The attributes Asciidoctor renders each position of a file with: the project's render options, then
  * what the main file and the includers set above the include point, then the file's own lines above
- * the position and, when `includes` is given, the files those lines include. This is the one composition every reader of an `image::` target uses (the editor's
- * navigation, completion and drop, the PDF asset scan, the server's rename rewrite), so they resolve
- * the target against the same `imagesdir` the preview renders it with.
+ * the position and, when `includes` is given, the files those lines include. This is the one
+ * composition every reader of an `image::` target uses (the editor's navigation, completion and drop,
+ * the PDF asset scan, the server's rename rewrite), so they resolve the target against the same
+ * `imagesdir` the preview renders it with.
  *
  * @param content - The file's full text.
  * @param positions - Character offsets into `content`, in any order.

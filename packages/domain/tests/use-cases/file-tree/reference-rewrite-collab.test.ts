@@ -594,6 +594,22 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     expect(await read(mainPath)).toBe('= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::photo.png[]\n');
   });
 
+  it.each([
+    ['an include the HTML render leaves out', 'ifndef::backend-html5[]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n', {}],
+    ['an include a custom attribute turns off', 'ifndef::print[]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n', { print: '' }],
+  ])('rewrites an image without the imagesdir of %s', async (_case, include, customAttributes) => {
+    await renderConfigRepo.save(new ProjectRenderConfig(
+      ProjectRenderConfigId.create('22222222-2222-4222-8222-222222222222'), projectId, { imagesdir: 'images', customAttributes },
+    ));
+    await write(mainPath, `= Main\n\n${include}\nimage::pic.png[]\n`);
+    await write(chapterPath, ':imagesdir: print\n');
+
+    const result = await rewrite([['images/pic.png', 'images/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe(`= Main\n\n${include}\nimage::photo.png[]\n`);
+  });
+
   it('leaves an image alone when the renamed file only sits beside the referencing file', async () => {
     await useMainFile();
     await write(mainPath, '= Main\n:imagesdir: images\n\ninclude::docs/parts/chapter.adoc[]\n');

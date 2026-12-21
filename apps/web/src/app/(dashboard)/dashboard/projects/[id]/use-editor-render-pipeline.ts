@@ -22,6 +22,7 @@ import type { useProjectPresence } from '@/hooks/use-project-presence';
 import type { SearchResultTarget } from '@/components/editor/search-view';
 import type { PreviewStyleValue, OutlineScope } from '@/hooks/use-editor-preferences';
 import { buildProjectSnapshot, type SnapshotFile } from '@/lib/pdf/build-project-snapshot';
+import { PDF_RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
 import { withAppRenderDefaults } from '@/lib/asciidoc/render-app-defaults';
 import { collectReferencedAssetPaths, type ImageAttributesAt } from '@/lib/pdf/collect-referenced-assets';
 import { useProjectAssetCache } from '@/hooks/use-project-asset-cache';
@@ -274,7 +275,7 @@ export function useEditorRenderPipeline({
   projectIndexReference.current = projectIndex;
   const imageScopes = useMemo<{ attributesAt: ImageAttributesAt }>(() => ({
     attributesAt: (path, content, positions) =>
-      projectIndexReference.current?.attributeScopesAt(fileIdForPath(path) ?? '', positions, content),
+      projectIndexReference.current?.attributeScopesAt(fileIdForPath(path) ?? '', positions, content, PDF_RENDER_INTRINSIC_ATTRIBUTES),
   }), [fileIdForPath]);
 
   // The live PREVIEW's render root diverges from the export root ONLY when the open file is outside the

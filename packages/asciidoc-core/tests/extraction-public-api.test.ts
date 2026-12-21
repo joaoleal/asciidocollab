@@ -358,6 +358,36 @@ describe('resolveRenderedAttributeScopesAt', () => {
       })).toBe('{part}images');
     });
 
+    test('an inactive region of an included file contributes nothing', () => {
+      expect(scopeAfter({
+        'main.adoc': 'include::settings.adoc[]\n\nimage::x.png[]\n',
+        'settings.adoc': 'ifdef::print[]\n:imagesdir: print\nendif::[]\n',
+      })).toBe('proj');
+    });
+
+    test('a file included again applies again', () => {
+      expect(scopeAfter({
+        'main.adoc': 'include::reset.adoc[]\ninclude::two.adoc[]\ninclude::reset.adoc[]\n\nimage::x.png[]\n',
+        'reset.adoc': ':imagesdir: images\n',
+        'two.adoc': ':imagesdir: two\n',
+      })).toBe('images');
+    });
+
+    test.each(['tag=intro', 'lines=1..3'])('an include with %s applies only the part it takes', (selector) => {
+      expect(scopeAfter({
+        'main.adoc': `include::shared.adoc[${selector}]\n\nimage::x.png[]\n`,
+        'shared.adoc': '// tag::intro[]\nText.\n// end::intro[]\n:imagesdir: other\n',
+      })).toBe('proj');
+    });
+
+    test('files that include each other many times over end the walk', () => {
+      const files: Record<string, string> = { 'main.adoc': 'include::f0.adoc[]\n\nimage::x.png[]\n' };
+      for (let level = 0; level < 30; level += 1) {
+        files[`f${level}.adoc`] = `:imagesdir: images\ninclude::f${level + 1}.adoc[]\ninclude::f${level + 1}.adoc[]\n`;
+      }
+      expect(scopeAfter(files)).toBe('images');
+    });
+
     test('files that include each other, and an unknown file, end the walk', () => {
       expect(scopeAfter({
         'main.adoc': 'include::gone.adoc[]\ninclude::a.adoc[]\n\nimage::x.png[]\n',

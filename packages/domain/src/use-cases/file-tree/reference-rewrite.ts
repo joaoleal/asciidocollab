@@ -113,17 +113,22 @@ const NO_DOCUMENT_ATTRIBUTES: ReadonlyMap<string, string> = new Map();
 const ATTRIBUTE_REFERENCE = /\{[A-Za-z0-9][\w-]*\}/;
 
 /**
- * The attributes every document starts from before its own lines and its includers: the project-wide
- * `imagesdir` render option. It reaches the renderer as a default a document's own `:imagesdir:` replaces.
+ * The attributes every document starts from before its own lines and its includers: the project's
+ * custom attributes, which conditional regions and include targets read, and its `imagesdir` render
+ * option. They reach the renderer as defaults a document's own entries replace.
  */
 async function projectAttributeSeed(
   deps: ReferenceRewriteDeps,
   projectId: ProjectId,
 ): Promise<ReadonlyMap<string, string>> {
   const config = await deps.renderConfigRepo?.findByProjectId(projectId);
+  const seed = new Map<string, string>();
+  for (const [name, value] of Object.entries(config?.config.customAttributes ?? {})) {
+    if (typeof value === 'string') seed.set(name.trim().toLowerCase(), value);
+  }
   const imagesdir = config?.config.imagesdir;
-  if (typeof imagesdir !== 'string' || imagesdir.trim() === '') return NO_DOCUMENT_ATTRIBUTES;
-  return new Map([['imagesdir', imagesdir.trim()]]);
+  if (typeof imagesdir === 'string' && imagesdir.trim() !== '') seed.set('imagesdir', imagesdir.trim());
+  return seed;
 }
 
 /** Split a reference target into its path part and optional `#fragment` (xref only). */
