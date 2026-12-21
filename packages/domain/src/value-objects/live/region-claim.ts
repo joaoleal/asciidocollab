@@ -42,7 +42,7 @@ export class RegionClaim {
    * Makes a claim.
    *
    * @param properties - Who holds which place, and when they last asked.
-   * @returns The claim.
+   * @returns Who may edit the place until it lapses.
    * @throws {ValidationError} When the range is not two whole offsets in order.
    */
   static create(properties: RegionClaimProperties): RegionClaim {
