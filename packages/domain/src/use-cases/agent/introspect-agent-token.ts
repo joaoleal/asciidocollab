@@ -1,4 +1,5 @@
 import { AUDIT_AGENT_TOKEN_INTROSPECTED } from '../../audit-actions';
+import type { AgentClient } from '../../entities/agent/agent-client';
 import type { AgentOAuthError } from '../../errors/agent/agent-oauth-error';
 import type { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -80,6 +81,23 @@ export class IntrospectAgentTokenUseCase {
   constructor(private readonly deps: IntrospectAgentTokenDependencies) {}
 
   /**
+   * Checks who is asking, before any token is looked at, so the caller can be counted by a proven identity.
+   *
+   * @param credentials - How the calling client identified itself.
+   * @returns The confidential client, `invalid_client` for a public or unauthenticated caller, or the
+   *   instance refusal.
+   * @throws {Error} Only on a storage failure.
+   */
+  async authenticateCaller(credentials: ClientCredentials): Promise<Result<AgentClient, AgentOAuthError | AgentRefusedError>> {
+    const off = await refuseWhileAgentsOff(this.deps.settings);
+    if (off !== null) return { success: false, error: off };
+    const client = await authenticateClient(this.deps.clients, credentials);
+    if (!client.success) return client;
+    if (!client.value.isConfidential()) return oauthFailure('invalid_client', 'Only confidential clients may introspect.');
+    return client;
+  }
+
+  /**
    * Answers the introspection.
    *
    * @param command - The request.
@@ -87,11 +105,8 @@ export class IntrospectAgentTokenUseCase {
    * @throws {Error} Only on a storage failure.
    */
   async execute(command: IntrospectAgentTokenCommand): Promise<Result<AgentTokenIntrospection, AgentOAuthError | AgentRefusedError>> {
-    const off = await refuseWhileAgentsOff(this.deps.settings);
-    if (off !== null) return { success: false, error: off };
-    const client = await authenticateClient(this.deps.clients, command.credentials);
+    const client = await this.authenticateCaller(command.credentials);
     if (!client.success) return client;
-    if (!client.value.isConfidential()) return oauthFailure('invalid_client', 'Only confidential clients may introspect.');
     const answer = await this.inspect(command.token, client.value.id.value);
     await recordAuditSuccess(
       this.deps.auditLogs,

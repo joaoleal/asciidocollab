@@ -175,6 +175,14 @@ export interface AgentRateLimitOptions {
    */
   identify(request: FastifyRequest): AgentRequestIdentity | null;
   /**
+   * Tells whether a 401 only asked for the server nonce. An agent meets that challenge in normal use, and
+   * only after its token and proof were found good, so it never counts as a failed authentication.
+   *
+   * @param request - The agent request that was answered with 401.
+   * @returns True for a nonce challenge.
+   */
+  nonceChallenged(request: FastifyRequest): boolean;
+  /**
    * Reads the size limits in force, which an administrator may change.
    *
    * @param request - The agent request being answered.
@@ -192,8 +200,14 @@ export interface AgentRateLimitOptions {
   now?: () => number;
 }
 
-/** Builds the error the scope's error handler turns into a 429 with `Retry-After`. */
-function tooManyRequests(reply: FastifyReply, retryAfterSeconds: number): Error {
+/**
+ * Builds the error the scope's error handler turns into a 429 with `Retry-After`.
+ *
+ * @param reply - Reply the `Retry-After` header is set on.
+ * @param retryAfterSeconds - Whole seconds until the caller may try again.
+ * @returns The error to throw.
+ */
+export function tooManyRequests(reply: FastifyReply, retryAfterSeconds: number): Error {
   reply.header('retry-after', String(retryAfterSeconds));
   return Object.assign(new Error('Rate limit exceeded'), { statusCode: 429 });
 }
@@ -239,7 +253,7 @@ function rateLimitHeaders(buckets: CountedBucket[]): { policy: string; current: 
  * guard first, then per grant and per client a bucket for the route's family (counted before the body
  * is read), the `RateLimit-Policy` and `RateLimit` headers, and on every response `Agent-Limits` and,
  * for an authenticated agent, `Agent-Quota`. A refusal is a 429 with `Retry-After`. Requests that end
- * in 401 count as failed authentication for their address.
+ * in 401 count as failed authentication for their address, unless they were only asked for the server nonce.
  *
  * @param scope - The encapsulated Fastify instance registered under the agent prefix.
  * @param options - Limits, the shared failure counter and the providers of identity, sizes and quota.
@@ -289,7 +303,7 @@ export function installAgentRateLimit(scope: FastifyInstance, options: AgentRate
   });
 
   scope.addHook('onResponse', async (request, reply) => {
-    if (reply.statusCode === 401) {
+    if (reply.statusCode === 401 && !options.nonceChallenged(request)) {
       const counter = typeof options.failedAuthentication === 'function' ? options.failedAuthentication(request) : options.failedAuthentication;
       counter.recordFailure(request.ip);
     }
