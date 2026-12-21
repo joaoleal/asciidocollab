@@ -104,13 +104,13 @@ export class InMemoryAgentGrantRepository implements AgentGrantRepository {
   }
 
   async markProjectRemoved(
-    userId: UserId,
+    userId: UserId | null,
     projectId: ProjectId,
     reason: AgentGrantProjectRemovedReason,
     at: Date,
   ): Promise<AgentGrant[]> {
     return this.changeEach(
-      (grant) => grant.userId.equals(userId) && grant.coversProject(projectId),
+      (grant) => (userId === null || grant.userId.equals(userId)) && grant.coversProject(projectId),
       (grant) => grant.removeProject(projectId, reason, at),
     );
   }

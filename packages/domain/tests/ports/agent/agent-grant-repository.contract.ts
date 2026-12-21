@@ -172,12 +172,12 @@ export interface AgentGrantContractDriver {
   /**
    * Calls `markProjectRemoved` with reason `MEMBER_REMOVED`.
    *
-   * @param user - The user.
+   * @param user - The user, or null for the grants of every user.
    * @param project - The project.
    * @param at - When.
    * @returns The returned grant ids, sorted.
    */
-  markProjectRemoved(user: GrantContractUser, project: GrantContractProject, at: Date): Promise<string[]>;
+  markProjectRemoved(user: GrantContractUser | null, project: GrantContractProject, at: Date): Promise<string[]>;
   /**
    * Calls `expireBefore`.
    *
@@ -457,6 +457,16 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
       expect(await driver.find(only)).toMatchObject({ revokedReason: 'NO_PROJECTS' });
       expect(await driver.find(unrelated)).toMatchObject({ projects: [{ project: 'second', removedReason: null }] });
       expect(await driver.find(otherUser)).toMatchObject({ state: 'ACTIVE' });
+    });
+
+    it('removes a project from the grants of every user', async () => {
+      const both = await issue('alice', ['first', 'second']);
+      const otherUser = await issue('bob', ['first']);
+      await issue('bob', ['second']);
+      expect(await driver.markProjectRemoved(null, 'first', at(1000))).toEqual(sorted([both, otherUser]));
+      expect(await driver.find(both)).toMatchObject({ state: 'ACTIVE' });
+      expect(await driver.find(otherUser)).toMatchObject({ state: 'REVOKED', revokedReason: 'NO_PROJECTS' });
+      expect(await driver.markProjectRemoved(null, 'first', at(2000))).toEqual([]);
     });
 
     it('expires grants at or past their expiry, once', async () => {

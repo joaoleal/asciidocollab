@@ -56,7 +56,10 @@ const summarizeProjectAgents = jest.fn().mockResolvedValue({ policyMode: 'DISABL
 
 function buildTestServer(recordForProject?: jest.Mock) {
   const app = Fastify();
-  decorateApp(app, 'agent', { summarizeProjectAgents: { execute: summarizeProjectAgents } });
+  decorateApp(app, 'agent', {
+    summarizeProjectAgents: { execute: summarizeProjectAgents },
+    endAgentGrant: { removeProject: jest.fn().mockResolvedValue([]) },
+  });
   decorateApp(app, 'services', { pendingWebhookDeregistrations: recordForProject === undefined ? undefined : { recordForProject } });
   decorateApp(app, 'repos', {
     project: { findById: jest.fn().mockResolvedValue(mockProject), save: jest.fn(), delete: jest.fn() },
@@ -510,7 +513,7 @@ describe('DELETE /api/projects/:id', () => {
     expect(response.statusCode).toBe(404);
   });
 
-  it("records the project's provider webhook for the git worker to delete before the project is deleted", async () => {
+  it("records the project's provider webhook and takes the project out of the agents' grants before it is deleted", async () => {
     // The real use case runs here, not the stub the tests above installed.
     jest.spyOn(DeleteProjectUseCase.prototype, 'execute').mockRestore();
     const order: string[] = [];
@@ -520,6 +523,10 @@ describe('DELETE /api/projects/:id', () => {
     });
     const app = buildTestServer(recordForProject);
     await app.ready();
+    jest.mocked(app.agent.endAgentGrant.removeProject).mockImplementation(async () => {
+      order.push('agents');
+      return [];
+    });
     jest.mocked(app.repos.project.delete).mockImplementation(async () => {
       order.push('delete');
     });
@@ -527,6 +534,6 @@ describe('DELETE /api/projects/:id', () => {
     const response = await app.inject({ method: 'DELETE', url: `/api/projects/${PROJECT_ID}` });
 
     expect(response.statusCode).toBe(200);
-    expect(order).toEqual([`record ${PROJECT_ID}`, 'delete']);
+    expect(order).toEqual([`record ${PROJECT_ID}`, 'agents', 'delete']);
   });
 });

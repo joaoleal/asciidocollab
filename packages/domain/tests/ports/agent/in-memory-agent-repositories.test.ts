@@ -211,7 +211,7 @@ describeAgentGrantRepositoryContract(async () => {
       return revoked === null ? null : ids(revoked);
     },
     markProjectRemoved: async (user, project, at) =>
-      ids(await repository.markProjectRemoved(USERS[user], PROJECTS[project], 'MEMBER_REMOVED', at)),
+      ids(await repository.markProjectRemoved(user === null ? null : USERS[user], PROJECTS[project], 'MEMBER_REMOVED', at)),
     expireBefore: async (at) => ids(await repository.expireBefore(at)),
     idleBefore: async (before, at) => ids(await repository.idleBefore(before, at)),
   };

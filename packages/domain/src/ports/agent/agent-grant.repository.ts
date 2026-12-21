@@ -9,7 +9,8 @@ import { UserId } from '../../value-objects/ids/user-id';
  * Persistence for users' delegations to agents, with their project rows. The bulk operations change
  * many grants at once for the sweeps and account-wide events; each applies the entity's own rules
  * (a grant left without a live project is revoked with `NO_PROJECTS`) and returns the grants it
- * changed, as they now are, so the caller can revoke tokens, close streams and notify.
+ * changed, as they now are, so the caller can revoke tokens, close streams and notify. A stored grant
+ * whose last project was deleted underneath it reads as revoked with `NO_PROJECTS`.
  */
 export interface AgentGrantRepository {
   /**
@@ -126,10 +127,10 @@ export interface AgentGrantRepository {
   ): Promise<AgentGrant[] | null>;
 
   /**
-   * Removes a project from every grant of a user that still covers it, keeping the rows; a grant left
-   * with no live project is revoked with `NO_PROJECTS`.
+   * Removes a project from every grant of a user, or of everyone, that still covers it, keeping the
+   * rows; a grant left with no live project is revoked with `NO_PROJECTS`.
    *
-   * @param userId - The user whose grants lose the project.
+   * @param userId - The user whose grants lose the project, or null for the grants of every user.
    * @param projectId - The project the grants lose.
    * @param reason - Why, for instance `MEMBER_REMOVED`.
    * @param at - When.
@@ -137,7 +138,7 @@ export interface AgentGrantRepository {
    * @throws {Error} Only on a storage failure.
    */
   markProjectRemoved(
-    userId: UserId,
+    userId: UserId | null,
     projectId: ProjectId,
     reason: AgentGrantProjectRemovedReason,
     at: Date,

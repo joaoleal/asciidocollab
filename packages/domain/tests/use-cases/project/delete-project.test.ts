@@ -14,6 +14,7 @@ import { ProjectName } from '../../../src/value-objects/project/project-name';
 import { Role } from '../../../src/value-objects/identity/role';
 import { PermissionDeniedError } from '../../../src/errors/common/permission-denied';
 import { ProjectNotFoundError } from '../../../src/errors/project/project-not-found';
+import { agentRevocationWorld } from '../../services/agent-revocation-world';
 import { InMemoryPendingWebhookDeregistrationRepository } from '../../ports/git/in-memory-pending-webhook-deregistration-repository';
 
 describe('DeleteProjectUseCase', () => {
@@ -21,6 +22,7 @@ describe('DeleteProjectUseCase', () => {
   let projectMemberRepo: InMemoryProjectMemberRepository;
   let auditLogRepo: InMemoryAuditLogRepository;
   let useCase: DeleteProjectUseCase;
+  let agents: Awaited<ReturnType<typeof agentRevocationWorld>>;
 
   const ownerId = UserId.create('550e8400-e29b-41d4-a716-446655440000');
   const adminId = UserId.create('550e8400-e29b-41d4-a716-446655440001');
@@ -30,7 +32,8 @@ describe('DeleteProjectUseCase', () => {
     projectRepo = new InMemoryProjectRepository();
     projectMemberRepo = new InMemoryProjectMemberRepository();
     auditLogRepo = new InMemoryAuditLogRepository();
-    useCase = new DeleteProjectUseCase(projectRepo, projectMemberRepo, auditLogRepo);
+    agents = await agentRevocationWorld();
+    useCase = new DeleteProjectUseCase(projectRepo, projectMemberRepo, auditLogRepo, agents.endAgentGrant);
 
     const project = new Project(
       projectId, ProjectName.create('To Delete'), null, [], null,
@@ -47,6 +50,37 @@ describe('DeleteProjectUseCase', () => {
     expect(project).toBeNull();
     const logs = await auditLogRepo.findByProjectId(projectId);
     expect(logs.some((l) => l.action === 'project.deleted')).toBe(true);
+  });
+
+  test('takes the project out of every agent grant before deleting it, ending those left with none', async () => {
+    const other = ProjectId.create('660e8400-e29b-41d4-a716-446655440002');
+    const only = await agents.grant('550e8400-e29b-41d4-a716-446655440a01', ownerId, [projectId]);
+    const both = await agents.grant('550e8400-e29b-41d4-a716-446655440a02', adminId, [projectId, other]);
+    let coveredAtDeletion: boolean | undefined;
+    const deleteRow = projectRepo.delete.bind(projectRepo);
+    projectRepo.delete = async (id) => {
+      const stored = await agents.grants.findById(both.id);
+      coveredAtDeletion = stored?.coversProject(projectId);
+      await deleteRow(id);
+    };
+
+    await useCase.execute(ownerId, projectId);
+
+    expect(coveredAtDeletion).toBe(false);
+    expect(await agents.grants.findById(only.id)).toMatchObject({ state: 'REVOKED', revokedReason: 'NO_PROJECTS' });
+    const kept = await agents.grants.findById(both.id);
+    expect(kept?.state).toBe('ACTIVE');
+    expect(kept?.liveProjectIds()).toEqual([other]);
+    // The project's streams close at once; the surviving grant keeps its stream on the other project.
+    expect(agents.closed.map((stream) => stream.id)).toEqual([`${only.id.value}:${projectId.value}`, `${both.id.value}:${projectId.value}`]);
+    expect(await agents.notifications.countUnread(ownerId)).toBe(1);
+  });
+
+  test('a refused deletion changes no agent grant', async () => {
+    const grant = await agents.grant('550e8400-e29b-41d4-a716-446655440a01', ownerId, [projectId]);
+    await useCase.execute(adminId, projectId);
+    expect(await agents.grants.findById(grant.id)).toEqual(grant);
+    expect(agents.closed).toEqual([]);
   });
 
   test('non-owner (admin) cannot delete - returns PermissionDeniedError', async () => {
@@ -92,7 +126,7 @@ describe('DeleteProjectUseCase', () => {
     const throwingAudit = { save: jest.fn().mockRejectedValue(new Error('audit db down')) } as never;
     const logger = { warn: jest.fn() };
     useCase = new DeleteProjectUseCase(
-      projectRepo, projectMemberRepo, throwingAudit, undefined, undefined, logger as never,
+      projectRepo, projectMemberRepo, throwingAudit, agents.endAgentGrant, undefined, undefined, logger as never,
     );
 
     const result = await useCase.execute(ownerId, projectId);
@@ -120,7 +154,8 @@ describe('DeleteProjectUseCase with storage cleanup', () => {
     auditLogRepo = new InMemoryAuditLogRepository();
     fileStore = new InMemoryProjectFileStore();
     yjsStateStore = new InMemoryYjsStateStore();
-    useCase = new DeleteProjectUseCase(projectRepo, projectMemberRepo, auditLogRepo, fileStore, yjsStateStore);
+    const { endAgentGrant } = await agentRevocationWorld();
+    useCase = new DeleteProjectUseCase(projectRepo, projectMemberRepo, auditLogRepo, endAgentGrant, fileStore, yjsStateStore);
 
     const project = new Project(projectId, ProjectName.create('To Delete'), null, [], null);
     await projectRepo.save(project);
@@ -154,8 +189,9 @@ async function projectWithWebhookCleanup(pending: InMemoryPendingWebhookDeregist
   await projectRepo.save(new Project(CLEANUP_PROJECT_ID, ProjectName.create('Connected'), null, [], null));
   await projectMemberRepo.addMember(new ProjectMember(CLEANUP_PROJECT_ID, CLEANUP_OWNER_ID, Role.create('owner')));
   await projectMemberRepo.addMember(new ProjectMember(CLEANUP_PROJECT_ID, CLEANUP_EDITOR_ID, Role.create('editor')));
+  const { endAgentGrant } = await agentRevocationWorld();
   const useCase = new DeleteProjectUseCase(
-    projectRepo, projectMemberRepo, new InMemoryAuditLogRepository(), undefined, undefined, undefined, pending, () => now,
+    projectRepo, projectMemberRepo, new InMemoryAuditLogRepository(), endAgentGrant, undefined, undefined, undefined, pending, () => now,
   );
   return { useCase, projectRepo };
 }

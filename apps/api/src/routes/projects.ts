@@ -408,6 +408,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       request.server.repos.project,
       request.server.repos.projectMember,
       request.server.repos.auditLog,
+      request.server.agent.endAgentGrant,
       request.server.stores.fileStore,
       request.server.stores.yjsStateStore,
       requestLogger(request),

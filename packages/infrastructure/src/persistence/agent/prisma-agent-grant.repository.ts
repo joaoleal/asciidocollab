@@ -42,13 +42,19 @@ function toQuotas(value: Prisma.JsonValue): AgentGrantQuotas {
   };
 }
 
+/** A grant that is not revoked and still covers a project. */
+const LIVE = { state: { not: 'REVOKED' }, projects: { some: { removedAt: null } } } satisfies Prisma.AgentGrantWhereInput;
+
 /**
- * Rebuilds a grant from its rows, through the entity's own validation.
+ * Rebuilds a grant from its rows, through the entity's own validation. Deleting a project deletes its
+ * grant rows with it, so a grant can be left without one although nobody revoked it (a consent given
+ * while its project was being deleted); it lost its access all the same, and reads as revoked.
  *
  * @param row - The grant row with its project rows.
  * @returns The grant.
  */
 function toDomain(row: GrantRow): AgentGrant {
+  const orphaned = row.state !== 'REVOKED' && !row.projects.some((project) => project.removedAt === null);
   return AgentGrant.create(
     {
       id: AgentGrantId.create(row.id),
@@ -59,9 +65,9 @@ function toDomain(row: GrantRow): AgentGrant {
       allowRequestsFromEditors: row.allowRequestsFromEditors,
       expiresAt: row.expiresAt,
       lastUsedAt: row.lastUsedAt,
-      state: row.state,
-      pauseReason: row.pauseReason,
-      revokedReason: row.revokedReason,
+      state: orphaned ? 'REVOKED' : row.state,
+      pauseReason: orphaned ? null : row.pauseReason,
+      revokedReason: orphaned ? 'NO_PROJECTS' : row.revokedReason,
       quotas: toQuotas(row.quotas),
       projects: row.projects.map((project) => ({
         projectId: ProjectId.create(project.projectId),
@@ -177,7 +183,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
    */
   async listForClient(agentClientId: AgentClientId): Promise<AgentGrant[]> {
     const rows = await this.prisma.agentGrant.findMany({
-      where: { agentClientId: agentClientId.value, state: { not: 'REVOKED' } },
+      where: { ...LIVE, agentClientId: agentClientId.value },
       include: WITH_PROJECTS,
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
     });
@@ -287,7 +293,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
         });
         if (result.count !== 1) throw new ListedGrantsChanged();
       }
-      const remaining = await tx.agentGrant.count({ where: { userId: userId.value, state: { not: 'REVOKED' } } });
+      const remaining = await tx.agentGrant.count({ where: { ...LIVE, userId: userId.value } });
       if (remaining !== 0) throw new ListedGrantsChanged();
       return ordered.map((item) => item.id.value);
     }).catch((error: unknown) => {
@@ -298,7 +304,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
   }
 
   /**
-   * @param userId - The user whose grants lose the project.
+   * @param userId - The user whose grants lose the project, or null for every user's.
    * @param projectId - The project the grants lose.
    * @param reason - Why.
    * @param at - When.
@@ -306,14 +312,14 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
    * @throws {Error} Only on a storage failure.
    */
   async markProjectRemoved(
-    userId: UserId,
+    userId: UserId | null,
     projectId: ProjectId,
     reason: AgentGrantProjectRemovedReason,
     at: Date,
   ): Promise<AgentGrant[]> {
     const candidates = await this.prisma.agentGrant.findMany({
       where: {
-        userId: userId.value,
+        ...(userId === null ? {} : { userId: userId.value }),
         state: { not: 'REVOKED' },
         projects: { some: { projectId: projectId.value, removedAt: null } },
       },

@@ -1,3 +1,4 @@
+import type { EndAgentGrant } from '../../services/end-agent-grant';
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { ProjectRepository } from '../../ports/project/project.repository';
@@ -23,6 +24,7 @@ export class DeleteProjectUseCase {
    * @param projectRepo - Reads and deletes the project.
    * @param projectMemberRepo - Checks the caller owns the project.
    * @param auditLogRepo - Records the deletion and refused attempts.
+   * @param endAgentGrant - Takes the project out of every agent's grant before its rows are deleted.
    * @param fileStore - Removes the project's files, when wired.
    * @param yjsStateStore - Removes the project's collaborative state, when wired.
    * @param logger - Receives the non-fatal failures deletion carries on past.
@@ -34,6 +36,7 @@ export class DeleteProjectUseCase {
     private readonly projectRepo: ProjectRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly endAgentGrant: EndAgentGrant,
     private readonly fileStore?: ProjectFileStore,
     private readonly yjsStateStore?: YjsStateStore,
     private readonly logger?: Logger,
@@ -75,6 +78,7 @@ export class DeleteProjectUseCase {
     }, this.logger);
 
     await this.recordWebhookCleanup(projectId);
+    await this.endAgentGrant.removeProject(projectId, { actorId, ...(context === undefined ? {} : { context }) });
     await this.projectRepo.delete(projectId);
 
     if (this.fileStore) {

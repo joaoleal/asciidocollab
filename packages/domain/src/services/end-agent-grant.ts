@@ -1,4 +1,4 @@
-import type { AgentGrantPauseReason, AgentGrantRevokedReason } from '@asciidocollab/primitives';
+import type { AgentGrantPauseReason, AgentGrantProjectRemovedReason, AgentGrantRevokedReason } from '@asciidocollab/primitives';
 import type { AgentGrant } from '../entities/agent/agent-grant';
 import { AUDIT_AGENT_GRANT_PAUSED, AUDIT_AGENT_GRANT_REVOKED } from '../audit-actions';
 import { AgentGrantNotFoundError } from '../errors/agent/agent-grant-not-found';
@@ -8,7 +8,7 @@ import type { AgentGrantRepository } from '../ports/agent/agent-grant.repository
 import type { AgentTokenRepository } from '../ports/agent/agent-token.repository';
 import type { AuditLogRepository } from '../ports/admin/audit-log.repository';
 import type { ProjectEventPublisher } from '../ports/events/project-event-publisher';
-import type { StreamRegistry } from '../ports/events/stream-registry';
+import type { AgentStreamSelector, StreamRegistry } from '../ports/events/stream-registry';
 import type { Logger } from '../ports/observability/logger';
 import type { Clock } from '../ports/time/clock';
 import type { Result } from '../types/result';
@@ -179,14 +179,21 @@ export class EndAgentGrant {
    * @throws {Error} Only on a storage failure while changing the grants.
    */
   async removeMember(userId: UserId, projectId: ProjectId, options: EndAgentGrantOptions): Promise<AgentGrant[]> {
-    const changed = await this.deps.grants.markProjectRemoved(userId, projectId, 'MEMBER_REMOVED', this.deps.clock.now());
-    this.deps.streams.close({ kind: 'member', userId, projectId }, 'role');
-    if (changed.length > 0) this.deps.events.publish(projectId, { type: 'agents-changed' });
-    await this.settleRevoked(
-      changed.filter((grant) => grant.state === 'REVOKED'),
-      options,
-    );
-    return changed;
+    return this.takeOut(userId, projectId, 'MEMBER_REMOVED', { kind: 'member', userId, projectId }, options);
+  }
+
+  /**
+   * Takes a project that is about to be deleted out of every grant, whoever gave it, and closes every
+   * agent stream on it. It runs before the deletion, which takes the project's grant rows with it: a
+   * grant left with no live project is revoked (`NO_PROJECTS`) with its notice, never left behind empty.
+   *
+   * @param projectId - The project being deleted.
+   * @param options - Who acts and from where.
+   * @returns The grants this call changed, those revoked included.
+   * @throws {Error} Only on a storage failure while changing the grants.
+   */
+  async removeProject(projectId: ProjectId, options: EndAgentGrantOptions): Promise<AgentGrant[]> {
+    return this.takeOut(null, projectId, 'OWNER_DISCONNECTED', { kind: 'project', projectId }, options);
   }
 
   /**
@@ -221,6 +228,23 @@ export class EndAgentGrant {
     }
     await this.audit(paused, AUDIT_AGENT_GRANT_PAUSED, reason, options);
     return { success: true, value: paused };
+  }
+
+  private async takeOut(
+    userId: UserId | null,
+    projectId: ProjectId,
+    reason: AgentGrantProjectRemovedReason,
+    streams: AgentStreamSelector,
+    options: EndAgentGrantOptions,
+  ): Promise<AgentGrant[]> {
+    const changed = await this.deps.grants.markProjectRemoved(userId, projectId, reason, this.deps.clock.now());
+    this.deps.streams.close(streams, 'role');
+    if (changed.length > 0) this.deps.events.publish(projectId, { type: 'agents-changed' });
+    await this.settleRevoked(
+      changed.filter((grant) => grant.state === 'REVOKED'),
+      options,
+    );
+    return changed;
   }
 
   private async revokedNotice(

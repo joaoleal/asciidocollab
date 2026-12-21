@@ -319,7 +319,7 @@ describe('Prisma agent repositories', () => {
         return revoked === null ? null : sortedIds(revoked);
       },
       markProjectRemoved: async (user, project, at) =>
-        sortedIds(await repository.markProjectRemoved(USERS[user], PROJECTS[project], 'MEMBER_REMOVED', at)),
+        sortedIds(await repository.markProjectRemoved(user === null ? null : USERS[user], PROJECTS[project], 'MEMBER_REMOVED', at)),
       expireBefore: async (at) => sortedIds(await repository.expireBefore(at)),
       idleBefore: async (before, at) => sortedIds(await repository.idleBefore(before, at)),
     };
@@ -412,6 +412,35 @@ describe('Prisma agent repositories', () => {
       consume: (which, day, limit) => repository.consume(GRANTS[which], day, limit),
       usedOn: (which, day) => repository.usedOn(GRANTS[which], day),
     };
+  });
+
+  describe('a grant whose project was deleted', () => {
+    const later = new Date('2026-12-05T10:00:00Z');
+
+    it('keeps its other projects, or ends with no projects, when the project was taken out first', async () => {
+      await reset();
+      const repository = new PrismaAgentGrantRepository(prisma);
+      await repository.markProjectRemoved(null, PROJECTS.first, 'OWNER_DISCONNECTED', later);
+      await new PrismaProjectRepository(prisma).delete(PROJECTS.first);
+      const kept = await repository.findById(GRANTS.first);
+      expect(kept?.state).toBe('ACTIVE');
+      expect(kept?.projects.map((row) => row.projectId.value)).toEqual([PROJECTS.second.value]);
+      expect(await repository.findById(GRANTS.second)).toMatchObject({ state: 'REVOKED', revokedReason: 'NO_PROJECTS', projects: [] });
+      expect(await repository.listForUser(USERS.alice)).toHaveLength(2);
+    });
+
+    it('reads as revoked when the deletion took its last project from underneath it', async () => {
+      await reset();
+      const repository = new PrismaAgentGrantRepository(prisma);
+      await new PrismaProjectRepository(prisma).delete(PROJECTS.first);
+      expect(await repository.findById(GRANTS.second)).toMatchObject({ state: 'REVOKED', revokedReason: 'NO_PROJECTS', projects: [] });
+      const listed = await repository.listForUser(USERS.alice);
+      expect(listed.map((stored) => stored.state).toSorted((a, b) => a.localeCompare(b))).toEqual(['ACTIVE', 'REVOKED']);
+      expect(sortedIds(await repository.listForClient(CLIENT))).toEqual([GRANTS.first.value]);
+      const live = listed.filter((stored) => stored.state === 'ACTIVE');
+      const revoked = await repository.revokeListedForUser(USERS.alice, live, 'REVOKE_ALL', later);
+      expect(revoked === null ? null : sortedIds(revoked)).toEqual([GRANTS.first.value]);
+    });
   });
 
   it('keeps a pending action’s payload exactly as stored', async () => {
