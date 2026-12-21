@@ -67,9 +67,10 @@ claim leaves the entry's `claimedRanges` as soon as it lapses, so presence never
 
 ## `POST /internal/collab/agent-activity`
 
-`{ projectId }` → `{ agents: [{ grantId, agentName, onBehalfOf, fileNodeIds, lastActivityAt }] }`. The agents with a
-request in the last 10 minutes, read from `AgentFileActivityStore` by the `ListActiveAgents` live use case. Read-only;
-no `deadline`.
+`{ projectId }` → `{ agents: [{ grantId, fileNodeIds, lastActivityAt }] }` (`lastActivityAt` an ISO time). The agents
+with a request in the last 10 minutes, read from `AgentFileActivityStore` by the `ListActiveAgents` live use case.
+Collab records no names: the API joins the agent's and the member's names from its own grant records, which also
+drops a grant revoked or disconnected since. Read-only; no `deadline`.
 
 ## `POST /internal/collab/presence-read`
 

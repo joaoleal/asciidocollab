@@ -54,6 +54,13 @@ export interface StreamRegistryContractDriver {
    * @returns The reasons, in order; empty while it was never closed.
    */
   closedWith(id: string): string[];
+  /**
+   * Calls `grantsStreaming` and translates the answer back to short names.
+   *
+   * @param project - The project asked about.
+   * @returns The grants holding an open stream on it, in the order the adapter answered.
+   */
+  streamingGrants(project: StreamContractProject): StreamContractGrant[];
 }
 
 /**
@@ -110,6 +117,18 @@ export function describeStreamRegistryContract(makeDriver: () => StreamRegistryC
       }
       // The first grant held two streams; a third fits under a cap of 2 only if one of them closed.
       expect(driver.register('d', 'first', 'one', 2)).toBe(closed.includes('a') || closed.includes('b'));
+    });
+
+    it('names each grant holding an open stream on a project once, and forgets it when its streams end', () => {
+      driver.register('a', 'first', 'one', 4);
+      driver.register('b', 'first', 'one', 4);
+      driver.register('c', 'second', 'two', 4);
+      expect(driver.streamingGrants('one')).toEqual(['first']);
+      expect(driver.streamingGrants('two')).toEqual(['second']);
+      driver.unregister('a');
+      expect(driver.streamingGrants('one')).toEqual(['first']);
+      driver.close({ kind: 'grant', grant: 'first' }, 'grant_state');
+      expect(driver.streamingGrants('one')).toEqual([]);
     });
 
     it('never tells an unregistered stream it was closed', () => {

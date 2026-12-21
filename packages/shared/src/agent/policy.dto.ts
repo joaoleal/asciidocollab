@@ -5,6 +5,7 @@ import {
   AGENT_INSTANCE_MODES,
   PROJECT_AGENT_DELETE_MOVE_CHOICES,
   PROJECT_AGENT_POLICY_MODES,
+  type AgentActivity,
   type AgentGrantState,
   type AgentInstanceDefaultKey,
   type AgentInstanceMode,
@@ -84,6 +85,49 @@ export interface ProjectAgentDto {
   lastUsedAt: string;
   /** What the viewer may do with it; the page shows only these. */
   allowedActions: ProjectAgentActionDto[];
+}
+
+/** What a viewer may do with an agent active now, from the project header's list. */
+export type ActiveProjectAgentActionDto = 'disconnect' | 'pause' | 'resume' | 'activity';
+
+/** One agent active in the project now: `GET /projects/:projectId/agents?active=true`. */
+export interface ActiveProjectAgentDto {
+  /** The grant the agent acts under. */
+  grantId: string;
+  /** The agent's registered name: untrusted plain text. */
+  agentName: string;
+  /** The member it acts for. */
+  userName: string;
+  /** Whether the viewer is that member. */
+  own: boolean;
+  /** Active, or paused by its user or its quota. */
+  state: 'ACTIVE' | 'PAUSED';
+  /** What it is doing. */
+  activity: AgentActivity;
+  /** The project files it used recently, most recent first. */
+  files: { fileNodeId: string; path: string }[];
+  /** ISO time of its last request in the project, or null when it only holds a live stream. */
+  lastActivityAt: string | null;
+  /** ISO time it stops counting as active without another request, or null while it holds a live stream. */
+  activeUntil: string | null;
+  /** What the viewer may do with it; the list shows only these. */
+  allowedActions: ActiveProjectAgentActionDto[];
+}
+
+/** The project's active agents, and whether the list is complete (false when the live side did not answer). */
+export interface ActiveProjectAgentsDto {
+  /** The agents, most recently active first. */
+  data: ActiveProjectAgentDto[];
+  /** False when only the agents holding a live stream could be listed. */
+  complete: boolean;
+}
+
+/** A project's agent policy and how many agents are active in it now, on the project list. */
+export interface ProjectAgentsSummaryDto {
+  /** The project's agent policy. */
+  policyMode: ProjectAgentPolicyMode;
+  /** How many agents are active now; zero while agents are off. */
+  activeNow: number;
 }
 
 /** The instance's agent settings, as the administration page shows and changes them. */

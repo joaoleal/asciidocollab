@@ -66,6 +66,15 @@ export interface StreamRegistry {
    * @returns How many streams were closed.
    */
   close(selector: AgentStreamSelector, reason: AgentRefusalReason): number;
+
+  /**
+   * Names the grants holding an open stream on a project: an agent listening there counts as active
+   * now even while it sends no request.
+   *
+   * @param projectId - The project asked about.
+   * @returns Each such grant once, in the order its first stream opened.
+   */
+  grantsStreaming(projectId: ProjectId): AgentGrantId[];
 }
 
 /**

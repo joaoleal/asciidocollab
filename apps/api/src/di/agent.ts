@@ -25,6 +25,10 @@ import {
   ListOwnAgentGrantsUseCase,
   ListOwnGrantProjectsUseCase,
   ListProjectAgentsUseCase,
+  ListActiveProjectAgentsUseCase,
+  SummarizeProjectAgentsUseCase,
+  GetReviewQueueUseCase,
+  CountReviewQueueUseCase,
   ListGrantedFilesUseCase,
   ListGrantedProjectsUseCase,
   ListNotificationsUseCase,
@@ -200,6 +204,14 @@ export interface AgentContainer {
   readonly updateAgentPolicy: UpdateAgentPolicyUseCase;
   /** Lists the agents connected to a project. */
   readonly listProjectAgents: ListProjectAgentsUseCase;
+  /** Lists the agents active in a project now, for the project header. */
+  readonly listActiveProjectAgents: ListActiveProjectAgentsUseCase;
+  /** Gives a project's agent policy and how many agents are active now, for its card. */
+  readonly summarizeProjectAgents: SummarizeProjectAgentsUseCase;
+  /** Lists what waits for a person's decision in a project. */
+  readonly getReviewQueue: GetReviewQueueUseCase;
+  /** Counts what waits for a person's decision in a project. */
+  readonly countReviewQueue: CountReviewQueueUseCase;
   /** Takes one project out of an agent's grant. */
   readonly disconnectProjectAgent: DisconnectAgentFromProjectUseCase;
   /** Reads the instance agent settings for an administrator. */
@@ -364,6 +376,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     assets: input.assets,
     fileStore: input.fileStore,
     collaboration,
+    events: input.events,
     settings,
     auditLog: auditLogs,
     clock,
@@ -391,13 +404,14 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     collaboration,
     logger,
   );
+  const pendingActions = new PrismaPendingActionRepository(prisma);
   const policyDependencies = {
     projects: input.projects,
     members,
     policies,
     gitRepositories: input.gitRepositories,
     settings,
-    pendingActions: new PrismaPendingActionRepository(prisma),
+    pendingActions,
     streams,
     events: input.events,
     notifyUsers,
@@ -407,6 +421,20 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     logger,
   };
   const projectAgents = { projects: input.projects, members, grants, clients, users: input.users, streams, endAgentGrant, notifyUsers, auditLogs, clock, logger };
+  const activeAgents = {
+    projects: input.projects,
+    members,
+    grants,
+    clients,
+    users: input.users,
+    policies,
+    collaboration,
+    streams,
+    pendingActions,
+    fileNodes: input.fileNodes,
+    logger,
+  };
+  const reviewQueue = { projects: input.projects, members, pendingActions, grants, clients, users: input.users };
   const instanceSettings = { settings, users: input.users, streams, auditLogs, logger };
   return {
     addresses,
@@ -460,6 +488,10 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     updateAgentPolicy: new UpdateAgentPolicyUseCase(policyDependencies),
     listProjectAgents: new ListProjectAgentsUseCase(projectAgents),
     disconnectProjectAgent: new DisconnectAgentFromProjectUseCase(projectAgents),
+    listActiveProjectAgents: new ListActiveProjectAgentsUseCase(activeAgents),
+    summarizeProjectAgents: new SummarizeProjectAgentsUseCase(activeAgents),
+    getReviewQueue: new GetReviewQueueUseCase(reviewQueue),
+    countReviewQueue: new CountReviewQueueUseCase(reviewQueue),
     getInstanceSettings: new GetInstanceAgentSettingsUseCase(instanceSettings),
     updateInstanceSettings: new UpdateInstanceAgentSettingsUseCase(instanceSettings),
     policyGitFallback: new AgentPolicyGitFallback({ policies, grants, projects: input.projects, events: input.events, notifyUsers, clock, logger }),

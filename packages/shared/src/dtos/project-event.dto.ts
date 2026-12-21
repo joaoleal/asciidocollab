@@ -111,6 +111,15 @@ export interface AgentPolicyChangedEventDto {
 }
 
 /**
+ * Emitted via SSE when an agent started or stopped working in the project, or used another file; the
+ * header list, the file tree marks and the project card re-read the active agents.
+ */
+export interface AgentsChangedEventDto {
+  /** Discriminator identifying this as a change to the project's active agents. */
+  type: 'agents-changed';
+}
+
+/**
  * The discriminated union of every event carried by the per-project SSE stream
  * (`GET /projects/:projectId/events`). Consumers discriminate on `type`: existing
  * structural changes ({@link FileTreeEventDto}), content changes
@@ -118,7 +127,7 @@ export interface AgentPolicyChangedEventDto {
  * ({@link MainFileChangedEventDto}), review-item changes
  * ({@link ReviewItemsChangedEventDto}), whole-tree changes ({@link TreeChangedEventDto}), and
  * git-only changes ({@link GitStateChangedEventDto}), and the agent changes (proposals, pending actions,
- * requests, the agent policy) share one transport.
+ * requests, the agent policy, the active agents) share one transport.
  */
 export type ProjectEventDto =
   | FileTreeEventDto
@@ -130,4 +139,5 @@ export type ProjectEventDto =
   | ProposalChangedEventDto
   | PendingActionChangedEventDto
   | AgentRequestEventDto
-  | AgentPolicyChangedEventDto;
+  | AgentPolicyChangedEventDto
+  | AgentsChangedEventDto;

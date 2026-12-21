@@ -9,6 +9,7 @@ import type { Result } from '../../types/result';
 import type { ApplyOutcomeUnknownError } from '../../errors/content/apply-outcome-unknown';
 import type { DeadlineExceededError } from '../../errors/content/deadline-exceeded';
 import type { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
+import type { ActiveAgent } from '../live/agent-file-activity-store';
 
 /** One live document: the project it belongs to and its collaborative state. */
 export interface LiveDocumentKey {
@@ -381,4 +382,14 @@ export interface CollaborativeDocumentService {
    * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
    */
   updateAgentPresence(request: AgentPresenceRequest): Promise<Result<AgentPresenceResult, CollaborativeWriteError>>;
+
+  /**
+   * Lists the agents with a request in a project within the activity window, as the live side recorded
+   * them. Grant ids, files and times only: the caller joins names and decides who may see them.
+   *
+   * @param projectId - The project asked about.
+   * @returns One entry per grant, most recently active first, or "unavailable".
+   * @throws {Error} Never for a live-side failure, which is returned; only on a programming error.
+   */
+  activeAgents(projectId: ProjectId): Promise<Result<readonly ActiveAgent[], CollaborativeReadError>>;
 }

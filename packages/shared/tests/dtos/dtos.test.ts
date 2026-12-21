@@ -209,6 +209,7 @@ describe('ProjectEvent DTOs', () => {
         text: 'Please tighten chapter 2',
       },
       { type: 'agent-policy-changed' },
+      { type: 'agents-changed' },
     ];
 
     const types = events.map((event) => event.type);
@@ -223,6 +224,7 @@ describe('ProjectEvent DTOs', () => {
       'pending-action-changed',
       'agent-request',
       'agent-policy-changed',
+      'agents-changed',
     ]);
 
     for (const event of events) {
@@ -241,7 +243,8 @@ describe('ProjectEvent DTOs', () => {
         }
         case 'tree-changed':
         case 'git-state-changed':
-        case 'agent-policy-changed': {
+        case 'agent-policy-changed':
+        case 'agents-changed': {
           expect(Object.keys(event)).toEqual(['type']);
           break;
         }

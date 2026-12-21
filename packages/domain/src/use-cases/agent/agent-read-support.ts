@@ -12,6 +12,7 @@ import type { FileNodeRepository } from '../../ports/file-tree/file-node.reposit
 import type { Logger } from '../../ports/observability/logger';
 import type { ProjectRepository } from '../../ports/project/project.repository';
 import type { CollaborativeDocumentService } from '../../ports/storage/collaborative-document-service';
+import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
 import type { ProjectFileStore } from '../../ports/storage/project-file-store';
 import type { Clock } from '../../ports/time/clock';
 import type { AgentAuthorizationAllowed, AgentAuthorizer, AgentPrincipal } from '../../services/agent-authorizer';
@@ -75,6 +76,8 @@ export interface AgentReadDependencies {
   readonly fileStore: Pick<ProjectFileStore, 'read'>;
   /** The live text and its version, and where agents work. */
   readonly collaboration: CollaborativeDocumentService;
+  /** Tells the people in a project an agent is working there, so their lists of active agents refresh. */
+  readonly events: ProjectEventPublisher;
   /** The instance's read limits. */
   readonly settings: Pick<InstanceAgentSettings, 'defaults'>;
   /** Where reads are recorded. */
@@ -175,15 +178,15 @@ export async function readLiveText(
 }
 
 /**
- * Tells collab the agent used a file, so the people in it see the agent there. A failure is logged and
- * never fails the read.
+ * Tells collab the agent used a file, so the people in it see the agent there, and tells the project's
+ * listeners its active agents changed. A failure is logged and never fails the read.
  *
  * @param dependencies - The collaboration service, clock and logger.
  * @param grant - The agent's grant.
  * @param file - The file used.
  */
 export async function reportFileUse(
-  dependencies: Pick<AgentReadDependencies, 'collaboration' | 'clock' | 'logger'>,
+  dependencies: Pick<AgentReadDependencies, 'collaboration' | 'events' | 'clock' | 'logger'>,
   grant: AgentGrant,
   file: FileNode,
 ): Promise<void> {
@@ -196,7 +199,11 @@ export async function reportFileUse(
     remove: false,
     deadline,
   });
-  if (!reported.success) dependencies.logger?.warn('could not report an agent file use', { error: reported.error.name });
+  if (!reported.success) {
+    dependencies.logger?.warn('could not report an agent file use', { error: reported.error.name });
+    return;
+  }
+  dependencies.events.publish(file.projectId, { type: 'agents-changed' });
 }
 
 /**

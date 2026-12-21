@@ -5,6 +5,7 @@ import {
   YjsStateId,
 } from '@asciidocollab/domain';
 import type {
+  ActiveAgent,
   AgentGrantId,
   AgentPresenceRequest,
   AgentPresenceResult,
@@ -29,6 +30,7 @@ import type {
   VersionedContent,
 } from '@asciidocollab/domain';
 import {
+  activeAgentsFromWire,
   anchoredEditsResultFromWire,
   anchoredEditsToWire,
   changesSinceFromWire,
@@ -64,6 +66,9 @@ export const COLLAB_APPLY_ANCHORED_EDITS_PATH = '/internal/collab/apply-anchored
 
 /** Path of the internal apply-suggestions endpoint on the collaboration server. */
 export const COLLAB_APPLY_SUGGESTIONS_PATH = '/internal/collab/apply-suggestions';
+
+/** Path of the internal agent-activity endpoint on the collaboration server. */
+export const COLLAB_AGENT_ACTIVITY_PATH = '/internal/collab/agent-activity';
 
 /** Path of the internal agent-presence endpoint on the collaboration server. */
 export const COLLAB_AGENT_PRESENCE_PATH = '/internal/collab/agent-presence';
@@ -393,5 +398,16 @@ export class HttpCollaborativeContentEditor
     return this.write(COLLAB_AGENT_PRESENCE_PATH, presenceToWire(request), request.deadline, (answer) =>
       presenceResultFromWire(answer, (raw) => YjsStateId.create(raw)),
     );
+  }
+
+  /**
+   * Lists the agents with a request in a project within the activity window.
+   *
+   * @param projectId - The project asked about.
+   * @returns Each agent's grant, files and last request, or "unavailable".
+   * @throws {Error} Never; failures are returned.
+   */
+  async activeAgents(projectId: ProjectId): Promise<Result<readonly ActiveAgent[], CollaborativeReadError>> {
+    return this.read(COLLAB_AGENT_ACTIVITY_PATH, { projectId: projectId.value }, activeAgentsFromWire);
   }
 }

@@ -21,6 +21,9 @@ import type {
   VersionedContent,
 } from '../../../src/ports/storage/collaborative-document-service';
 import type { Clock } from '../../../src/ports/time/clock';
+import type { ActiveAgent } from '../../../src/ports/live/agent-file-activity-store';
+import type { ProjectId } from '../../../src/value-objects/ids/project-id';
+import { InMemoryAgentFileActivityStore } from '../live/in-memory-agent-file-activity-store';
 import type { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
 import type { Result } from '../../../src/types/result';
 import type { TextEdit } from '../../../src/text/carry-over';
@@ -120,6 +123,8 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
   private readonly failures: ScriptedFailure[] = [];
   /** Every presence touch, in order, for assertions. */
   readonly touches: { grantId: string; fileNodeId: string }[] = [];
+  /** What the touches recorded, read back by `activeAgents`. */
+  private readonly activity = new InMemoryAgentFileActivityStore();
 
   /**
    * @param clock - Decides deadlines and the time-based versions.
@@ -335,6 +340,10 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     if (scripted !== null && scripted !== 'apply_then_lose') return { success: false, error: scripted };
     if (request.touch !== null) {
       this.touches.push({ grantId: request.touch.grantId.value, fileNodeId: request.touch.fileNodeId.value });
+      await this.activity.touch(
+        { projectId: request.projectId, grantId: request.touch.grantId, fileNodeId: request.touch.fileNodeId, document: null },
+        this.clock.now(),
+      );
     }
     const sessionId = request.sessionId;
     const refused: RefusedClaim[] = [];
@@ -354,6 +363,15 @@ export class InMemoryCollaborativeDocumentService implements CollaborativeDocume
     }
     if (scripted === 'apply_then_lose') return { success: false, error: new ApplyOutcomeUnknownError() };
     return { success: true, value: { refused } };
+  }
+
+  /** @inheritdoc */
+  async activeAgents(projectId: ProjectId): Promise<Result<readonly ActiveAgent[], CollaborativeReadError>> {
+    if (this.failures.length > 0) {
+      this.failures.shift();
+      return { success: false, error: new CollaborativeDocumentUnavailableError() };
+    }
+    return { success: true, value: await this.activity.activeAgents(projectId, this.clock.now()) };
   }
 
   private beforeWrite(deadline: Date): CollaborativeWriteError | 'apply_then_lose' | null {

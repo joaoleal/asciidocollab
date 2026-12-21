@@ -15,8 +15,12 @@ export interface PendingActionDto {
   state: PendingActionState;
   /** One-line description of the change for the reviewer, such as the path to delete. */
   summary: string;
+  /** Every line naming exactly what the action removes or sends. */
+  effects: string[];
   /** The agent that asked. */
   agent: AgentPersonDto;
+  /** The member the agent acts for. */
+  actsFor: string;
   /** Who decided it, once decided. */
   decidedBy: AgentPersonDto | null;
   /** Why the approved action failed to run, when it did. */
@@ -36,6 +40,18 @@ export type ReviewQueueEntryDto =
 export interface ReviewQueuePageDto {
   /** Entries, oldest first. */
   entries: ReviewQueueEntryDto[];
+  /** How many entries match across every page. */
+  total: number;
   /** Opaque cursor for the next page, or null at the end. */
   nextCursor: string | null;
+}
+
+/** What waits for a decision in a project: the review panel's and the project header's count. */
+export interface ReviewQueueCountDto {
+  /** Open suggestions. */
+  suggestions: number;
+  /** Undecided pending actions. */
+  pendingActions: number;
+  /** Both together. */
+  total: number;
 }

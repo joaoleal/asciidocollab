@@ -275,4 +275,9 @@ describe('AuthorizeStreamEventUseCase', () => {
     const { authorizeEvent, access } = await eventWorld();
     expect(await filter(authorizeEvent, access, { type: 'agent-policy-changed' })).toBeNull();
   });
+
+  it('keeps changes to the list of active agents for the browsers', async () => {
+    const { authorizeEvent, access } = await eventWorld();
+    expect(await filter(authorizeEvent, access, { type: 'agents-changed' })).toBeNull();
+  });
 });

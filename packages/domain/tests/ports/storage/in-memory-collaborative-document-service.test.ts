@@ -13,6 +13,7 @@ import { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
 import { ApplyOutcomeUnknownError } from '../../../src/errors/content/apply-outcome-unknown';
 import { DeadlineExceededError } from '../../../src/errors/content/deadline-exceeded';
 import { CollaborativeDocumentUnavailableError } from '../../../src/errors/content/collaborative-document-unavailable';
+import { AGENT_ACTIVITY_WINDOW_MS } from '../../../src/value-objects/live/journal-retention';
 
 const document: LiveDocumentKey = {
   projectId: ProjectId.create('550e8400-e29b-41d4-a716-446655440001'),
@@ -197,5 +198,28 @@ describe('InMemoryCollaborativeDocumentService', () => {
       deadline: new Date(clock.now().getTime() + 1000),
     });
     expect(service.touches).toEqual([{ grantId: GRANT.value, fileNodeId: fileNodeId.value }]);
+  });
+
+  it('lists the agents whose touches fall in the activity window, and reports an unreachable live side', async () => {
+    const { service, clock } = setup();
+    const fileNodeId = FileNodeId.create('550e8400-e29b-41d4-a716-446655440006');
+    await service.updateAgentPresence({
+      projectId: document.projectId,
+      sessionId: null,
+      touch: { grantId: GRANT, fileNodeId },
+      upsert: null,
+      remove: false,
+      deadline: new Date(clock.now().getTime() + 1000),
+    });
+
+    const listed = await service.activeAgents(document.projectId);
+    expect(listed.success && listed.value.map((agent) => [agent.grantId.value, agent.fileNodeIds.map((id) => id.value)])).toEqual([
+      [GRANT.value, [fileNodeId.value]],
+    ]);
+    clock.advance(AGENT_ACTIVITY_WINDOW_MS);
+    expect(await service.activeAgents(document.projectId)).toEqual({ success: true, value: [] });
+    service.failNext('unavailable');
+    const failed = await service.activeAgents(document.projectId);
+    expect(!failed.success && failed.error).toBeInstanceOf(CollaborativeDocumentUnavailableError);
   });
 });

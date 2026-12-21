@@ -8,6 +8,7 @@ import { AgentGrantId, FileNodeId, ProjectId, YjsStateId } from '@asciidocollab/
 import type {
   CollaborativeDocumentUnavailableError,
   ContentReplacement,
+  ListActiveAgentsUseCase,
   RecordAgentFileActivityUseCase,
   ReadVersionedDocumentUseCase,
   RegexEngine,
@@ -54,6 +55,9 @@ export const READ_VERSIONED_PATH = '/internal/collab/read-versioned';
 /** Path of the internal endpoint the API calls to report an agent's use of a file (and, later, its presence). */
 export const AGENT_PRESENCE_PATH = '/internal/collab/agent-presence';
 
+/** Path of the internal endpoint the API calls to list the agents active in a project now. */
+export const AGENT_ACTIVITY_PATH = '/internal/collab/agent-activity';
+
 /** Every path the internal server answers. */
 const KNOWN_PATHS: ReadonlySet<string> = new Set([
   APPLY_EDITS_PATH,
@@ -63,6 +67,7 @@ const KNOWN_PATHS: ReadonlySet<string> = new Set([
   FLUSH_WRITEBACKS_PATH,
   READ_VERSIONED_PATH,
   AGENT_PRESENCE_PATH,
+  AGENT_ACTIVITY_PATH,
 ]);
 
 /** A plain read by an agent, reported so collab keeps the file's journal and lists the agent as active. */
@@ -75,6 +80,22 @@ export interface AgentTouchRequest {
   fileNodeId: string;
   /** Absolute time (epoch ms) after which the report is dropped unrecorded. */
   deadline: number;
+}
+
+/** Which project's active agents the API asks for. */
+export interface AgentActivityRequest {
+  /** The project. */
+  projectId: string;
+}
+
+/** One agent active in a project, as the agent-activity endpoint answers. */
+export interface AgentActivityWire {
+  /** The grant the agent acts under. */
+  grantId: string;
+  /** The files it used, most recent first. */
+  fileNodeIds: string[];
+  /** Its last request in the project, as an ISO timestamp. */
+  lastActivityAt: string;
 }
 
 /** Header carrying the optional shared secret. */
@@ -269,6 +290,25 @@ export function parseAgentPresenceBody(raw: string): AgentTouchRequest | null {
   return { projectId, grantId, fileNodeId, deadline };
 }
 
+/**
+ * Validates an agent-activity request body.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseAgentActivityBody(raw: string): AgentActivityRequest | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(json)) return null;
+  const { projectId } = json;
+  if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+  return { projectId };
+}
+
 function readBody(request: IncomingMessage, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -341,6 +381,13 @@ export interface ApplyEditsHandlerDeps {
    * @returns Once recorded.
    */
   recordAgentActivity: (request: AgentTouchRequest) => Promise<void>;
+  /**
+   * Lists the agents with a request in the project within the activity window.
+   *
+   * @param request - The validated request.
+   * @returns One entry per grant, most recently active first.
+   */
+  listActiveAgents: (request: AgentActivityRequest) => Promise<AgentActivityWire[]>;
   /** Current time in epoch ms, for deadlines; tests pass a fixed one. */
   now?: () => number;
   /** Optional shared secret; when set, requests without a matching header are rejected (401). */
@@ -441,6 +488,22 @@ export function createApplyEditsRequestHandler(
       return;
     }
 
+    if (path === AGENT_ACTIVITY_PATH) {
+      const parsed = parseAgentActivityBody(raw);
+      if (!parsed) {
+        response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Invalid body' }));
+        return;
+      }
+      try {
+        const agents = await deps.listActiveAgents(parsed);
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ agents }));
+      } catch (error) {
+        deps.logger.error({ err: error }, 'agent-activity failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'agent-activity failed' }));
+      }
+      return;
+    }
+
     if (path === FLUSH_WRITEBACKS_PATH) {
       const parsed = parseFlushWritebacksBody(raw);
       if (!parsed) {
@@ -526,6 +589,8 @@ export interface InternalEditServerOptions {
     readVersioned: Pick<ReadVersionedDocumentUseCase, 'execute'>;
     /** Records an agent's use of a file. */
     recordAgentFileActivity: Pick<RecordAgentFileActivityUseCase, 'execute'>;
+    /** Lists the agents active in a project now. */
+    listActiveAgents: Pick<ListActiveAgentsUseCase, 'execute'>;
   };
   /** Interface to bind to — defaults to loopback for safety. */
   host: string;
@@ -563,6 +628,14 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
         grantId: AgentGrantId.create(request.grantId),
         fileNodeId: FileNodeId.create(request.fileNodeId),
       }),
+    listActiveAgents: async (request) => {
+      const agents = await options.live.listActiveAgents.execute(ProjectId.create(request.projectId));
+      return agents.map((agent) => ({
+        grantId: agent.grantId.value,
+        fileNodeIds: agent.fileNodeIds.map((id) => id.value),
+        lastActivityAt: agent.lastActivityAt.toISOString(),
+      }));
+    },
     ...(options.secret ? { secret: options.secret } : {}),
     logger: options.logger,
   });

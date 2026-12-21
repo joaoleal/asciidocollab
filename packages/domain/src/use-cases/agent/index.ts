@@ -32,3 +32,4 @@ export * from './authorize-stream-event';
 export * from './project-agent-policy';
 export * from './project-agents';
 export * from './instance-agent-settings';
+export * from './list-active-project-agents';

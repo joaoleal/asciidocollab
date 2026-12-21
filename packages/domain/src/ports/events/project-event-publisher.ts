@@ -57,6 +57,10 @@ export type ProjectEvent =
   | {
       /** The project's agent policy changed, by an owner or because its git repository went away. */
       readonly type: 'agent-policy-changed';
+    }
+  | {
+      /** An agent started or stopped working in the project, or used another file. */
+      readonly type: 'agents-changed';
     };
 
 /** Tells everyone watching a project about a change a use case made. */

@@ -11,6 +11,7 @@ Each write route has a configurable rate limit under `agent.browser.<route>` unl
 | `GET /projects/:projectId/agent-policy` | any member: `{ mode, switches…, gitConnected }` (header display, FR-027) |
 | `PUT /projects/:projectId/agent-policy` | owner; `409 git_repository_required` for review-free choices without git (FR-028a); audited; notifies every member |
 | `GET /projects/:projectId/agents?q=&state=&cursor=` | connected agents (owner: all; others: all, with actions only on their own, FR-079) |
+| `GET /projects/:projectId/agents?active=true` | any member: the agents active now (a request in the last 10 minutes, or a live stream on this API process) → `{ data: [{ grantId, agentName, userName, own, state, activity, files: [{ fileNodeId, path }], lastActivityAt, activeUntil, allowedActions }], complete }`; `activeUntil` is null while the agent holds a stream; `complete: false` when collab did not answer and only streaming agents are listed; re-read on the `agents-changed` project event (FR-078, FR-079). No limit: read-only, member-only, one collab read |
 | `DELETE /projects/:projectId/agents/:grantId` | owner, or the grant's user: disconnect from the project (FR-028c) |
 
 ## Account: connected agents
@@ -32,7 +33,8 @@ Each write route has a configurable rate limit under `agent.browser.<route>` unl
 | `POST /projects/:projectId/suggestions/accept` | `{ items: [{ id, updatedAt }] }` → collab applies them to the live document whether or not it is open (research D9); a failed or timed-out collab call marks them outdated; `{ accepted: [{ id, range, replaced }], outdated: [{ id, current }], skipped: [...] }`. Accepted suggestions are deleted; `range`/`replaced` stay in the browser for Undo only, for the 20 seconds the notice offers it |
 | `POST /projects/:projectId/suggestions/undo-accept` | `{ changes: [{ fileId, range, expected, replacement }] }` from the accept notice; every `fileId` must be a file of `:projectId`, else `404`. A change whose text was touched since is left alone and reported. Editor or owner only; audited |
 | `POST /projects/:projectId/suggestions/reject` | `{ items, reason? }`; rejected suggestions are deleted, the reason reaches the agent |
-| `GET /projects/:projectId/review-queue?agent=&file=&cursor=` | suggestions and pending actions together (FR-082) |
+| `GET /projects/:projectId/review-queue?agent=&file=&cursor=` | suggestions and pending actions together (FR-082); any member; no limit: read-only, paged (≤ 100) |
+| `GET /projects/:projectId/review-queue/count` | `{ suggestions, pendingActions, total }` for the review panel and the project header; any member; no limit: read-only, one count |
 | `POST /projects/:projectId/pending-actions/:id/approve` | re-authorizes at run time; push also requires recent re-authentication (`401 reauth_required`) |
 | `POST /projects/:projectId/pending-actions/:id/reject` | |
 | `POST /auth/reauthenticate` | `{ password }` → stamps `reauthAt` on the session; rate-limited like sign-in, and failures count toward the sign-in lockout (`AuthAttemptTelemetry`); on lockout the session is ended |

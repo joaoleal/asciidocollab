@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { AgentGrantId, AgentGrantNotFoundError, ProjectId, UserId } from '@asciidocollab/domain';
-import type { ProjectAgentRow } from '@asciidocollab/domain';
+import type { ActiveProjectAgentRow, ProjectAgentRow } from '@asciidocollab/domain';
 import { AGENT_GRANT_STATES } from '@asciidocollab/primitives';
 import type { AgentGrantState } from '@asciidocollab/primitives';
-import type { ProjectAgentDto } from '@asciidocollab/shared';
+import type { ActiveProjectAgentDto, ActiveProjectAgentsDto, ProjectAgentDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { routeRateLimit } from '../oauth/oauth-http';
@@ -38,8 +38,30 @@ function agentRow(row: ProjectAgentRow): ProjectAgentDto {
 }
 
 /**
+ * Maps an agent active now to the row the project header's list renders.
+ *
+ * @param row - The agent with its member, activity, files and the viewer's allowed actions.
+ * @returns The wire row.
+ */
+function activeAgentRow(row: ActiveProjectAgentRow): ActiveProjectAgentDto {
+  return {
+    grantId: row.grantId.value,
+    agentName: row.agentName,
+    userName: row.userName,
+    own: row.own,
+    state: row.state,
+    activity: row.activity,
+    files: row.files.map((file) => ({ fileNodeId: file.fileNodeId.value, path: file.path })),
+    lastActivityAt: row.lastActivityAt?.toISOString() ?? null,
+    activeUntil: row.activeUntil?.toISOString() ?? null,
+    allowedActions: [...row.allowedActions],
+  };
+}
+
+/**
  * Registers the routes of the agents connected to a project: every member sees the list, with actions
- * only on their own agents unless an owner; an owner, or the agent's own user, disconnects one from
+ * only on their own agents unless an owner; with `active=true` the list is of the agents active now, as
+ * the project header shows them; an owner, or the agent's own user, disconnects one from
  * this project while its other projects stay.
  *
  * @param app - The verified-session scope the routes join.
@@ -47,7 +69,10 @@ function agentRow(row: ProjectAgentRow): ProjectAgentDto {
 export async function projectAgentsRoutes(app: FastifyInstance): Promise<void> {
   const limits = app.config.agent.browser;
 
-  app.get<{ Params: { projectId: string }; Querystring: { q?: string; state?: AgentGrantState; cursor?: string; limit?: number } }>(
+  app.get<{
+    Params: { projectId: string };
+    Querystring: { active?: boolean; q?: string; state?: AgentGrantState; cursor?: string; limit?: number };
+  }>(
     '/projects/:projectId/agents',
     {
       schema: {
@@ -55,6 +80,7 @@ export async function projectAgentsRoutes(app: FastifyInstance): Promise<void> {
         querystring: {
           type: 'object',
           properties: {
+            active: { type: 'boolean' },
             q: { type: 'string', maxLength: 200 },
             state: { type: 'string', enum: [...AGENT_GRANT_STATES] },
             cursor: UUID,
@@ -65,6 +91,15 @@ export async function projectAgentsRoutes(app: FastifyInstance): Promise<void> {
     },
     async (request, reply) => {
       const { query } = request;
+      if (query.active === true) {
+        const active = await request.server.agent.listActiveProjectAgents.execute({
+          actorId: UserId.create(getAuthenticatedUserId(request)),
+          projectId: ProjectId.create(request.params.projectId),
+        });
+        if (!active.success) return sendPolicyFailure(reply, active.error);
+        const body: ActiveProjectAgentsDto = { data: active.value.items.map((row) => activeAgentRow(row)), complete: active.value.complete };
+        return reply.header('cache-control', 'no-store').send(body);
+      }
       const result = await request.server.agent.listProjectAgents.execute({
         actorId: UserId.create(getAuthenticatedUserId(request)),
         projectId: ProjectId.create(request.params.projectId),

@@ -36,6 +36,7 @@ import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file
 import { InMemoryGitRepositoryRepository } from '../../ports/project/in-memory-git-repository.repository';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
+import { InMemoryProjectEventPublisher } from '../../ports/events/in-memory-project-event-publisher';
 import { InMemoryCollaborativeDocumentService } from '../../ports/storage/in-memory-collaborative-document-service';
 import { InMemoryProjectFileStore } from '../../ports/storage/in-memory-project-file-store';
 import { InMemoryClock } from '../../ports/time/in-memory-clock';
@@ -80,6 +81,7 @@ export interface ReadWorld {
   readonly assets: InMemoryAssetRepository;
   readonly fileStore: InMemoryProjectFileStore;
   readonly collaboration: InMemoryCollaborativeDocumentService;
+  readonly events: InMemoryProjectEventPublisher;
   readonly audit: InMemoryAuditLogRepository;
   readonly clock: InMemoryClock;
   /**
@@ -153,6 +155,7 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
   const assets = new InMemoryAssetRepository();
   const fileStore = new InMemoryProjectFileStore();
   const collaboration = new InMemoryCollaborativeDocumentService(clock);
+  const events = new InMemoryProjectEventPublisher();
 
   await grants.save(
     AgentGrant.create(
@@ -218,6 +221,7 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
     assets,
     fileStore,
     collaboration,
+    events,
     settings,
     auditLog: audit,
     clock,
@@ -248,6 +252,7 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
     assets,
     fileStore,
     collaboration,
+    events,
     audit,
     clock,
     async textFile(projectId, path, content, seq) {

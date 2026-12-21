@@ -3,3 +3,4 @@ export * from './record-revision';
 export * from './release-idle-journals';
 export * from './read-versioned-document';
 export * from './record-agent-file-activity';
+export * from './list-active-agents';

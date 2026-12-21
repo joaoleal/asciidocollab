@@ -4,7 +4,7 @@ import type { AgentRefusalReason } from '@asciidocollab/primitives';
 import { InMemoryProjectEventPublisher } from './in-memory-project-event-publisher';
 import { InMemoryStreamRegistry } from './in-memory-stream-registry';
 import { describeStreamRegistryContract } from './stream-registry.contract';
-import type { StreamContractSelector } from './stream-registry.contract';
+import type { StreamContractGrant, StreamContractSelector } from './stream-registry.contract';
 
 const GRANT_A = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440001');
 const GRANT_B = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440002');
@@ -126,5 +126,9 @@ describeStreamRegistryContract(() => {
     unregister: (id) => registry.unregister(id),
     close: (selector, reason) => registry.close(selectorFor(selector), reason),
     closedWith: (id) => closed.get(id) ?? [],
+    streamingGrants: (project) =>
+      registry
+        .grantsStreaming(projects[project])
+        .map((grantId): StreamContractGrant => (grantId.equals(grants.first.grantId) ? 'first' : 'second')),
   };
 });

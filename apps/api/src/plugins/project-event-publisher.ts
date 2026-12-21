@@ -47,7 +47,8 @@ function toWire(event: ProjectEvent): ProjectEventDto {
         text: event.text,
       };
     }
-    case 'agent-policy-changed': {
+    case 'agent-policy-changed':
+    case 'agents-changed': {
       return { type: event.type };
     }
   }
@@ -78,7 +79,8 @@ export function fromWire(wire: ProjectEventDto): ProjectEvent | null {
     case 'agent-request': {
       return { type: wire.type, requestId: wire.requestId, grantId: wire.grantId, threadId: wire.threadId, from: wire.from, text: wire.text };
     }
-    case 'agent-policy-changed': {
+    case 'agent-policy-changed':
+    case 'agents-changed': {
       return { type: wire.type };
     }
     default: {

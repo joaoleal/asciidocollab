@@ -1,3 +1,5 @@
+import type { ProjectAgentsSummaryDto } from '../agent/policy.dto';
+
 /**
  * DTO for listing user projects response.
  */
@@ -76,6 +78,8 @@ export interface ProjectDto {
   fileCount?: number;
   /** Current user's role in the project. */
   role?: 'viewer' | 'editor' | 'owner';
+  /** The project's agent policy and how many agents are active now, included in list responses. */
+  agents?: ProjectAgentsSummaryDto;
   /** Creation timestamp. */
   createdAt: string;
   /** Last update timestamp. */

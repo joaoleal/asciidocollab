@@ -1,5 +1,6 @@
-import { AgentGrantId, UserId } from '@asciidocollab/domain';
+import { AgentGrantId, FileNodeId, UserId } from '@asciidocollab/domain';
 import type {
+  ActiveAgent,
   AgentPresenceRequest,
   AnchoredEditOutcome,
   ApplyAnchoredEditsRequest,
@@ -346,4 +347,35 @@ export function presenceResultFromWire(body: unknown, yjsStateIdOf: (raw: string
  */
 export function isDeadlineExceeded(body: unknown): boolean {
   return isRecord(body) && body.deadlineExceeded === true;
+}
+
+/** A UUID as the domain's identifiers accept it. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Reads one active agent.
+ *
+ * @param value - The JSON entry.
+ * @returns The agent, or null when any field is malformed.
+ */
+function activeAgentFromWire(value: unknown): ActiveAgent | null {
+  if (!isRecord(value) || typeof value.grantId !== 'string' || !UUID.test(value.grantId)) return null;
+  if (typeof value.lastActivityAt !== 'string') return null;
+  const lastActivityAt = new Date(value.lastActivityAt);
+  if (Number.isNaN(lastActivityAt.getTime())) return null;
+  const fileNodeIds = listFromWire(value.fileNodeIds, (element) =>
+    typeof element === 'string' && UUID.test(element) ? FileNodeId.create(element) : null,
+  );
+  if (fileNodeIds === null) return null;
+  return { grantId: AgentGrantId.create(value.grantId), fileNodeIds, lastActivityAt };
+}
+
+/**
+ * Reads the answer to an agent-activity request.
+ *
+ * @param body - The parsed JSON body.
+ * @returns The agents, or null when malformed.
+ */
+export function activeAgentsFromWire(body: unknown): ActiveAgent[] | null {
+  return isRecord(body) ? listFromWire(body.agents, activeAgentFromWire) : null;
 }

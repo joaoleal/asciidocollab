@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
-import { AgentGrantNotFoundError, PermissionDeniedError, ProjectNotFoundError } from '@asciidocollab/domain';
+import { AgentGrantId, AgentGrantNotFoundError, FileNodeId, PermissionDeniedError, ProjectNotFoundError } from '@asciidocollab/domain';
 import { projectAgentsRoutes } from '../../../src/routes/projects/agents';
 import { decorateApp } from '../../helpers/decorate-app';
 import { authenticatedAgent, GRANT_ID, PROJECT_ID } from '../agent/v1/agent-v1-server';
@@ -14,6 +14,7 @@ const ACTOR_ID = '550e8400-e29b-41d4-a716-446655440001';
 const LIST_URL = `/projects/${PROJECT_ID}/agents`;
 const DISCONNECT_URL = `/projects/${PROJECT_ID}/agents/${GRANT_ID}`;
 const listProjectAgents = jest.fn();
+const listActiveProjectAgents = jest.fn();
 const disconnectProjectAgent = jest.fn();
 
 const GENEROUS = { rateLimitMax: 100, rateLimitWindow: 60_000 };
@@ -30,6 +31,7 @@ async function buildTestServer(projectAgentDisconnect = GENEROUS) {
   decorateApp(app, 'config', { agent: { browser: { projectAgentDisconnect } } });
   decorateApp(app, 'agent', {
     listProjectAgents: { execute: listProjectAgents },
+    listActiveProjectAgents: { execute: listActiveProjectAgents },
     disconnectProjectAgent: { execute: disconnectProjectAgent },
   });
   await app.register(projectAgentsRoutes);
@@ -95,6 +97,94 @@ describe('GET /projects/:projectId/agents', () => {
     const missing = await app.inject({ method: 'GET', url: LIST_URL });
     expect([forbidden.statusCode, missing.statusCode]).toEqual([403, 404]);
     await app.close();
+  });
+});
+
+describe('GET /projects/:projectId/agents?active=true', () => {
+  const FILE_ID = '550e8400-e29b-41d4-a716-446655440071';
+  const LAST = new Date('2026-12-20T12:00:00.000Z');
+  const UNTIL = new Date('2026-12-20T12:10:00.000Z');
+
+  it('lists the agents active now: for whom, what they do, their files, when they stop counting and what the viewer may do', async () => {
+    listActiveProjectAgents.mockResolvedValue({
+      success: true,
+      value: {
+        complete: true,
+        items: [
+          {
+            grantId: AgentGrantId.create(GRANT_ID),
+            agentName: 'Writer',
+            userName: 'Eddie',
+            own: true,
+            state: 'ACTIVE',
+            activity: 'READING',
+            files: [{ fileNodeId: FileNodeId.create(FILE_ID), path: 'docs/install.adoc' }],
+            lastActivityAt: LAST,
+            activeUntil: UNTIL,
+            allowedActions: ['pause', 'disconnect', 'activity'],
+          },
+        ],
+      },
+    });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `${LIST_URL}?active=true` });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.json()).toEqual({
+      data: [
+        {
+          grantId: GRANT_ID,
+          agentName: 'Writer',
+          userName: 'Eddie',
+          own: true,
+          state: 'ACTIVE',
+          activity: 'READING',
+          files: [{ fileNodeId: FILE_ID, path: 'docs/install.adoc' }],
+          lastActivityAt: LAST.toISOString(),
+          activeUntil: UNTIL.toISOString(),
+          allowedActions: ['pause', 'disconnect', 'activity'],
+        },
+      ],
+      complete: true,
+    });
+    const input = listActiveProjectAgents.mock.calls[0]?.[0];
+    expect([input?.actorId.value, input?.projectId.value]).toEqual([ACTOR_ID, PROJECT_ID]);
+    expect(listProjectAgents).not.toHaveBeenCalled();
+  });
+
+  it('carries an agent that only listens with no last request and no end', async () => {
+    listActiveProjectAgents.mockResolvedValue({
+      success: true,
+      value: {
+        complete: false,
+        items: [
+          {
+            grantId: AgentGrantId.create(GRANT_ID),
+            agentName: 'Writer',
+            userName: 'Eddie',
+            own: false,
+            state: 'PAUSED',
+            activity: 'WAITING_APPROVAL',
+            files: [],
+            lastActivityAt: null,
+            activeUntil: null,
+            allowedActions: [],
+          },
+        ],
+      },
+    });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `${LIST_URL}?active=true` });
+    expect(response.json()).toMatchObject({ data: [{ lastActivityAt: null, activeUntil: null, state: 'PAUSED' }], complete: false });
+  });
+
+  it('answers 403 for a non-member and 404 for a missing project', async () => {
+    listActiveProjectAgents.mockResolvedValueOnce({ success: false, error: new PermissionDeniedError('Permission denied') });
+    listActiveProjectAgents.mockResolvedValueOnce({ success: false, error: new ProjectNotFoundError(PROJECT_ID) });
+    const app = await buildTestServer();
+    const refused = await app.inject({ method: 'GET', url: `${LIST_URL}?active=true` });
+    const missing = await app.inject({ method: 'GET', url: `${LIST_URL}?active=true` });
+    expect([refused.statusCode, missing.statusCode]).toEqual([403, 404]);
   });
 });
 

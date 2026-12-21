@@ -61,3 +61,9 @@ export type {
   BulkDeleteForProjectCommand,
   BulkDeleteForProjectResult,
 } from './bulk-delete-for-project';
+
+// The review queue: what waits for a person's decision
+export { GetReviewQueueUseCase, REVIEW_QUEUE_PAGE_MAX } from './get-review-queue';
+export type { GetReviewQueueInput, ReviewQueueDependencies, ReviewQueueItem, ReviewQueuePage } from './get-review-queue';
+export { CountReviewQueueUseCase } from './count-review-queue';
+export type { CountReviewQueueInput, ReviewQueueCount } from './count-review-queue';

@@ -117,7 +117,8 @@ export class AuthorizeStreamEventUseCase {
         if (event.grantId !== grantId) return null;
         return { name: 'request', requestId: event.requestId, threadId: event.threadId, from: event.from, text: event.text };
       }
-      case 'agent-policy-changed': {
+      case 'agent-policy-changed':
+      case 'agents-changed': {
         return null;
       }
     }

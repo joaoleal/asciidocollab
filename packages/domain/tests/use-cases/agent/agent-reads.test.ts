@@ -228,6 +228,7 @@ describe('agent reads', () => {
       const id = await w.textFile(PROJECT, 'a.adoc', 'one', 200);
       await new ReadAgentFileUseCase(w.dependencies).execute(REQUEST, { projectId: PROJECT, fileNodeId: id });
       expect(w.collaboration.touches).toEqual([{ grantId: GRANT.value, fileNodeId: id.value }]);
+      expect(w.events.published).toEqual([{ projectId: PROJECT.value, event: { type: 'agents-changed' } }]);
       const recorded = await w.audit.findAll();
       const reads = recorded.filter((entry) => entry.action === AUDIT_AGENT_READ);
       expect(reads.map((entry) => entry.metadata)).toEqual([expect.objectContaining({ operation: 'file', path: 'a.adoc' })]);
@@ -244,6 +245,7 @@ describe('agent reads', () => {
       };
       const result = await read.execute(REQUEST, { projectId: PROJECT, fileNodeId: id });
       expect(result.success).toBe(true);
+      expect(w.events.published).toEqual([]);
     });
 
     it('reports collab being unavailable for a text read', async () => {

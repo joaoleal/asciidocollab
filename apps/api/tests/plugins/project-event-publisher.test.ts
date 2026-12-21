@@ -23,6 +23,7 @@ describe('project event publisher', () => {
     { type: 'pending-action-changed', pendingActionId: 'a1', state: 'APPROVED', grantId: 'g1' },
     { type: 'agent-request', requestId: 'r1', grantId: 'g1', threadId: 't1', from: { displayName: 'Ana', kind: 'person' }, text: 'Fix it' },
     { type: 'agent-policy-changed' },
+    { type: 'agents-changed' },
   ])('carries a $type event to the project’s stream unchanged', async (event) => {
     const app = await buildTestServer();
     const received: ProjectEventDto[] = [];
@@ -43,6 +44,7 @@ describe('project event publisher', () => {
       { type: 'pending-action-changed', pendingActionId: 'a1', state: 'PENDING', grantId: 'g1' },
       { type: 'agent-request', requestId: 'r1', grantId: 'g1', threadId: 't1', from: { displayName: 'Bo', kind: 'agent' }, text: 'x' },
       { type: 'agent-policy-changed' },
+      { type: 'agents-changed' },
     ];
     for (const event of events) app.projectEvents.publish(PROJECT, event);
     expect(received.map((wire) => fromWire(wire))).toEqual(events);

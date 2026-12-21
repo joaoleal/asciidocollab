@@ -1,4 +1,6 @@
 import type { AgentRefusalReason } from '@asciidocollab/primitives';
+import type { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
+import type { ProjectId } from '../../../src/value-objects/ids/project-id';
 import {
   AgentStreamEntry,
   AgentStreamSelector,
@@ -28,6 +30,14 @@ export class InMemoryStreamRegistry implements StreamRegistry {
       entry.close(reason);
     }
     return matched.length;
+  }
+
+  grantsStreaming(projectId: ProjectId): AgentGrantId[] {
+    const grants: AgentGrantId[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.projectId.equals(projectId) && !grants.some((grantId) => grantId.equals(entry.grantId))) grants.push(entry.grantId);
+    }
+    return grants;
   }
 
   /** @returns The ids of the open streams, for assertions. */

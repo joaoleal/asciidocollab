@@ -3,8 +3,10 @@ import { AgentClientId, AgentGrantId, ProjectId, UserId } from '@asciidocollab/d
 import type { AgentStreamEntry, AgentStreamSelector } from '@asciidocollab/domain';
 import type { AgentRefusalReason } from '@asciidocollab/primitives';
 import { describeStreamRegistryContract } from '../../../../packages/domain/tests/ports/events/stream-registry.contract';
-import type { StreamContractSelector } from '../../../../packages/domain/tests/ports/events/stream-registry.contract';
+import type { StreamContractGrant, StreamContractSelector } from '../../../../packages/domain/tests/ports/events/stream-registry.contract';
 import { agentStreamRegistryPlugin, InMemoryAgentStreamRegistry } from '../../src/plugins/agent-stream-registry';
+import { fileTreeEventBusPlugin } from '../../src/plugins/file-tree-event-bus';
+import { projectEventPublisherPlugin } from '../../src/plugins/project-event-publisher';
 
 const GRANT = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440001');
 const OTHER_GRANT = AgentGrantId.create('550e8400-e29b-41d4-a716-446655440002');
@@ -63,6 +65,32 @@ describe('InMemoryAgentStreamRegistry', () => {
     expect(registry.close({ kind: 'all' }, 'grant_state')).toBe(0);
   });
 
+  it('tells its listener which project gained or lost a listening agent, once per change', () => {
+    const changed: string[] = [];
+    const registry = new InMemoryAgentStreamRegistry((projectId) => changed.push(projectId.value));
+    const closed: AgentRefusalReason[] = [];
+    registry.tryRegister(entry('a', closed), 4);
+    registry.tryRegister(entry('b', closed, { projectId: OTHER_PROJECT }), 4);
+    registry.tryRegister(entry('c', closed), 1);
+    registry.unregister('a');
+    registry.unregister('a');
+    registry.close({ kind: 'all' }, 'grant_state');
+    expect(changed).toEqual([PROJECT.value, OTHER_PROJECT.value, PROJECT.value, OTHER_PROJECT.value]);
+  });
+
+  it('publishes a change to the active agents on the project stream when the publisher is there', async () => {
+    const app = Fastify();
+    await app.register(fileTreeEventBusPlugin);
+    await app.register(projectEventPublisherPlugin);
+    await app.register(agentStreamRegistryPlugin);
+    await app.ready();
+    const received: unknown[] = [];
+    app.fileTreeEventBus.subscribe(PROJECT.value, (event) => received.push(event));
+    app.agentStreams.tryRegister(entry('a', []), 2);
+    expect(received).toEqual([{ type: 'agents-changed' }]);
+    await app.close();
+  });
+
   it('is decorated on the app', async () => {
     const app = Fastify();
     await app.register(agentStreamRegistryPlugin);
@@ -118,5 +146,9 @@ describeStreamRegistryContract(() => {
     unregister: (id) => registry.unregister(id),
     close: (selector, reason) => registry.close(selectorFor(selector), reason),
     closedWith: (id) => closed.get(id) ?? [],
+    streamingGrants: (project) =>
+      registry
+        .grantsStreaming(projects[project])
+        .map((grantId): StreamContractGrant => (grantId.equals(grants.first.grantId) ? 'first' : 'second')),
   };
 });

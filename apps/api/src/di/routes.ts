@@ -25,6 +25,7 @@ import { usersRemoveRoute } from '../routes/admin/users-remove';
 import { adminAgentsRoute } from '../routes/admin/agents';
 import { projectAgentPolicyRoutes } from '../routes/projects/agent-policy';
 import { projectAgentsRoutes } from '../routes/projects/agents';
+import { reviewQueueRoutes } from '../routes/projects/suggestions';
 import { notificationRoutes } from '../routes/auth/me/notifications';
 import { oauthRoutes, oauthDecisionRoute, oauthDeviceVerifyRoute } from '../routes/oauth';
 import { agentV1Routes } from '../routes/agent/v1';
@@ -222,6 +223,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(ownAgentsRoutes);
       await innerApp.register(projectAgentPolicyRoutes);
       await innerApp.register(projectAgentsRoutes);
+      await innerApp.register(reviewQueueRoutes);
       await innerApp.register(notificationRoutes);
       await innerApp.register(projectDownloadRoute);
       await innerApp.register(fileDownloadRoute);

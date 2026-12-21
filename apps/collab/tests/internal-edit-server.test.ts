@@ -4,7 +4,8 @@ import { PassThrough } from 'node:stream';
 import * as Y from 'yjs';
 import { Server as CollabServer, type Extension } from '@hocuspocus/server';
 import type { Logger } from 'pino';
-import type { AgentFileActivityReport, LiveDocumentKey } from '@asciidocollab/domain';
+import { AgentGrantId, FileNodeId } from '@asciidocollab/domain';
+import type { ActiveAgent, AgentFileActivityReport, LiveDocumentKey, ProjectId } from '@asciidocollab/domain';
 import { Re2RegexEngine } from '@asciidocollab/infrastructure';
 import {
   APPLY_EDITS_PATH,
@@ -14,6 +15,7 @@ import {
   FLUSH_WRITEBACKS_PATH,
   READ_VERSIONED_PATH,
   AGENT_PRESENCE_PATH,
+  AGENT_ACTIVITY_PATH,
   parseAgentPresenceBody,
   createApplyEditsRequestHandler,
   parseApplyEditsBody,
@@ -56,6 +58,7 @@ interface HandlerDoubles {
   flushWritebacks: jest.Mock;
   readVersioned: jest.Mock;
   recordAgentActivity: jest.Mock;
+  listActiveAgents: jest.Mock;
   now: () => number;
   logger: { info: jest.Mock; error: jest.Mock };
   secret?: string;
@@ -108,6 +111,7 @@ function handlerDoubles(): HandlerDoubles {
     flushWritebacks: jest.fn(async () => 2),
     readVersioned: jest.fn(async () => ({ success: true, value: { content: 'live-text', version: 1_797_768_000_000 } })),
     recordAgentActivity: jest.fn(async () => undefined),
+    listActiveAgents: jest.fn(async () => []),
     now: () => 1_797_768_000_000,
     logger: fakeLogger(),
   };
@@ -139,6 +143,15 @@ function idleLive() {
   return {
     readVersioned: { execute: jest.fn(async (_document: LiveDocumentKey) => ({ success: true as const, value: { content: '', version: 1 } })) },
     recordAgentFileActivity: { execute: jest.fn(async (_report: AgentFileActivityReport) => undefined) },
+    listActiveAgents: {
+      execute: jest.fn(async (_projectId: ProjectId): Promise<readonly ActiveAgent[]> => [
+        {
+          grantId: AgentGrantId.create('550e8400-e29b-41d4-a716-446655440061'),
+          fileNodeIds: [FileNodeId.create('550e8400-e29b-41d4-a716-446655440062')],
+          lastActivityAt: new Date('2026-12-20T12:00:00.000Z'),
+        },
+      ]),
+    },
   };
 }
 
@@ -1126,6 +1139,34 @@ describe('agent endpoints', () => {
     expect(parseAgentPresenceBody('3')).toBeNull();
   });
 
+  it("lists the project's active agents with their files and last request", async () => {
+    const doubles = handlerDoubles();
+    doubles.listActiveAgents = jest.fn(async () => [{ grantId: GRANT_ID, fileNodeIds: [FILE_ID], lastActivityAt: '2026-12-20T12:00:00.000Z' }]);
+    const response = await handle(doubles, fakeRequest('POST', AGENT_ACTIVITY_PATH), recordingResponse(), JSON.stringify({ projectId: PROJECT_ID }));
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body ?? '')).toEqual({
+      agents: [{ grantId: GRANT_ID, fileNodeIds: [FILE_ID], lastActivityAt: '2026-12-20T12:00:00.000Z' }],
+    });
+    expect(doubles.listActiveAgents).toHaveBeenCalledWith({ projectId: PROJECT_ID });
+  });
+
+  it('refuses an agent-activity body without a valid project id', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', AGENT_ACTIVITY_PATH), recordingResponse(), JSON.stringify({ projectId: 'p' }));
+    expect(response.statusCode).toBe(400);
+    expect(doubles.listActiveAgents).not.toHaveBeenCalled();
+  });
+
+  it('logs and answers 500 when listing the active agents fails', async () => {
+    const doubles = handlerDoubles();
+    doubles.listActiveAgents = jest.fn(async () => {
+      throw new Error('store down');
+    });
+    const response = await handle(doubles, fakeRequest('POST', AGENT_ACTIVITY_PATH), recordingResponse(), JSON.stringify({ projectId: PROJECT_ID }));
+    expect(response.statusCode).toBe(500);
+    expect(doubles.logger.error).toHaveBeenCalled();
+  });
+
   it('passes domain ids to the live use cases', async () => {
     const live = idleLive();
     const server = await startInternalEditServer({
@@ -1149,6 +1190,11 @@ describe('agent endpoints', () => {
       expect([readArgument?.projectId.value, readArgument?.yjsStateId.value]).toEqual([PROJECT_ID, YJS_STATE_ID]);
       const touchArgument = live.recordAgentFileActivity.execute.mock.calls[0]?.[0];
       expect([touchArgument?.grantId.value, touchArgument?.fileNodeId.value]).toEqual([GRANT_ID, FILE_ID]);
+      const listed = await fetch(`${base}${AGENT_ACTIVITY_PATH}`, { method: 'POST', body: JSON.stringify({ projectId: PROJECT_ID }) });
+      expect(await listed.json()).toEqual({
+        agents: [{ grantId: GRANT_ID, fileNodeIds: [FILE_ID], lastActivityAt: '2026-12-20T12:00:00.000Z' }],
+      });
+      expect(live.listActiveAgents.execute.mock.calls[0]?.[0].value).toBe(PROJECT_ID);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

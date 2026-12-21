@@ -10,6 +10,7 @@ import {
 } from '@asciidocollab/domain';
 import type { LiveDocumentKey } from '@asciidocollab/domain';
 import {
+  COLLAB_AGENT_ACTIVITY_PATH,
   COLLAB_AGENT_PRESENCE_PATH,
   COLLAB_APPLY_ANCHORED_EDITS_PATH,
   COLLAB_APPLY_SUGGESTIONS_PATH,
@@ -369,6 +370,43 @@ describe('HttpCollaborativeContentEditor as the collaborative document service',
         deadline: deadline(),
       });
       expect(result).toEqual({ success: false, error: new DeadlineExceededError() });
+    });
+  });
+
+  describe('activeAgents', () => {
+    it("posts the project to the agent-activity endpoint and reads each agent's grant, files and last request", async () => {
+      const { adapter, sent } = adapterAnswering(() =>
+        Response.json({ agents: [{ grantId: grantId.value, fileNodeIds: [fileNodeId.value], lastActivityAt: '2026-12-20T12:00:00.000Z' }] }),
+      );
+      const result = await adapter.activeAgents(document.projectId);
+      expect(result).toEqual({
+        success: true,
+        value: [{ grantId, fileNodeIds: [fileNodeId], lastActivityAt: new Date('2026-12-20T12:00:00.000Z') }],
+      });
+      expect(sent).toEqual([
+        {
+          url: `http://collab:4003${COLLAB_AGENT_ACTIVITY_PATH}`,
+          headers: { 'content-type': 'application/json', 'x-collab-internal-secret': 's3cret' },
+          body: { projectId: document.projectId.value },
+        },
+      ]);
+    });
+
+    it.each([
+      ['a 500', () => new Response(null, { status: 500 })],
+      ['no agents list', () => Response.json({})],
+      ['a bad grant id', () => Response.json({ agents: [{ grantId: 'x', fileNodeIds: [], lastActivityAt: '2026-12-20T12:00:00.000Z' }] })],
+      ['a bad file id', () => Response.json({ agents: [{ grantId: grantId.value, fileNodeIds: [3], lastActivityAt: '2026-12-20T12:00:00.000Z' }] })],
+      ['a bad time', () => Response.json({ agents: [{ grantId: grantId.value, fileNodeIds: [], lastActivityAt: 'soon' }] })],
+      [
+        'no connection',
+        () => {
+          throw connectionError('ECONNREFUSED');
+        },
+      ],
+    ])('answers unavailable for %s', async (_name, reply) => {
+      const { adapter } = adapterAnswering(reply);
+      expect(await adapter.activeAgents(document.projectId)).toEqual({ success: false, error: new CollaborativeDocumentUnavailableError() });
     });
   });
 });

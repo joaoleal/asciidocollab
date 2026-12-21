@@ -52,8 +52,11 @@ const mockUser = {
   displayName: 'Owner User',
 };
 
+const summarizeProjectAgents = jest.fn().mockResolvedValue({ policyMode: 'DISABLED', activeNow: 0 });
+
 function buildTestServer(recordForProject?: jest.Mock) {
   const app = Fastify();
+  decorateApp(app, 'agent', { summarizeProjectAgents: { execute: summarizeProjectAgents } });
   decorateApp(app, 'services', { pendingWebhookDeregistrations: recordForProject === undefined ? undefined : { recordForProject } });
   decorateApp(app, 'repos', {
     project: { findById: jest.fn().mockResolvedValue(mockProject), save: jest.fn(), delete: jest.fn() },
@@ -97,6 +100,21 @@ describe('GET /api/projects', () => {
     expect(body.data[0].rootFolderId).toBe(ROOT_FOLDER_ID);
     expect(body.data[0].archivedAt).toBeNull();
     expect(body.pagination.total).toBe(1);
+  });
+
+  it("includes each project's agent policy and how many agents are active in it now", async () => {
+    jest.spyOn(ListUserProjectsUseCase.prototype, 'execute').mockResolvedValue({
+      success: true,
+      value: { projects: [mockProject as never], total: 1, page: 1, limit: 20, totalPages: 1 },
+    });
+    summarizeProjectAgents.mockResolvedValueOnce({ policyMode: 'SUGGEST_ONLY', activeNow: 2 });
+
+    const app = buildTestServer();
+    const response = await app.inject({ method: 'GET', url: '/api/projects' });
+
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body).data[0].agents).toEqual({ policyMode: 'SUGGEST_ONLY', activeNow: 2 });
+    expect(summarizeProjectAgents.mock.calls.at(-1)?.[0].value).toBe(PROJECT_ID);
   });
 
   it('includes a fileCount that counts files only, excluding folders', async () => {
