@@ -263,6 +263,20 @@ describe('AgentAuthorizer', () => {
       expect(await refusal({}, 'read', ['../outside.adoc'])).toBe('not_in_grant');
     });
 
+    it('gives a refused operation the same reason on a hidden path as on no path at all', async () => {
+      const patterns = { pathPatterns: ['docs/**'] };
+      const refused: [Setup, AgentCapability, string][] = [
+        [{ grant: { ...patterns, scopes: ['projects:read'] } }, 'edit', 'scope'],
+        [{ grant: patterns, role: 'viewer' }, 'edit', 'role'],
+        [{ grant: patterns, policy: { mode: 'DISABLED' } }, 'read', 'project_policy'],
+        [{ grant: patterns, policy: { ...ALLOW_EVERYTHING, allowedClientIds: [OTHER_CLIENT] } }, 'read', 'client_not_allowed'],
+      ];
+      for (const [setup, capability, reason] of refused) {
+        expect(await refusal(setup, capability, ['secret/a.adoc'])).toBe(reason);
+        expect(await refusal(setup, capability, [])).toBe(reason);
+      }
+    });
+
     it('refuses a capability no granted scope carries as scope', async () => {
       const grant = { scopes: ['projects:read', 'files:read'] };
       expect(await refusal({ grant }, 'edit')).toBe('scope');

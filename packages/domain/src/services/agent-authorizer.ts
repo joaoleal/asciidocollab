@@ -167,9 +167,7 @@ export class AgentAuthorizer {
     if (mode === 'off') return this.refuse(grant, projectId, 'instance_setting', options);
     const client = await clients.findById(grant.agentClientId);
     if (client === null || !client.isUsable()) return this.refuse(grant, projectId, 'client_not_allowed', options);
-    if (!grant.coversProject(projectId) || paths.some((path) => !pathAllowedByPatterns(grant.pathPatterns, path))) {
-      return this.refuse(grant, projectId, 'not_in_grant', options);
-    }
+    if (!grant.coversProject(projectId)) return this.refuse(grant, projectId, 'not_in_grant', options);
     const member = await members.findByCompositeKey(projectId, grant.userId);
     if (member === null) return this.refuse(grant, projectId, 'not_in_grant', options);
     const scopeHeld =
@@ -185,6 +183,11 @@ export class AgentAuthorizer {
     const gitConnected = (await gitRepositories.findByProjectId(projectId)) !== null;
     const verdict = policyVerdict(policy, capability, gitConnected);
     if ('refused' in verdict) return this.refuse(grant, projectId, verdict.refused, options);
+    // Paths come last: a scope, role or policy refusal must read the same for a hidden file as for a
+    // missing one, or the answer would tell the agent which files exist.
+    if (paths.some((path) => !pathAllowedByPatterns(grant.pathPatterns, path))) {
+      return this.refuse(grant, projectId, 'not_in_grant', options);
+    }
     const needsApproval =
       verdict.needsApproval || (mode === 'approval_required' && APPROVAL_REQUIRED_CAPABILITIES.has(capability));
     return { allowed: true, needsApproval, grant, role, policy };
