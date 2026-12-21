@@ -104,6 +104,25 @@ describe('ReviewTaskControls', () => {
     );
   });
 
+  test('a due date set before the list refreshes keeps the assignee picked just before it', async () => {
+    const picked = { id: 'u2', displayName: 'Bob', avatarKey: null };
+    mockAssign.mockResolvedValueOnce(task({ assignee: picked }));
+    const { rerender } = render(
+      <ReviewTaskControls projectId="p1" item={task()} members={[{ id: 'u2', displayName: 'Bob' }]} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Bob' }));
+    await waitFor(() => expect(screen.getByTestId('task-controls-assignee')).toHaveAttribute('aria-label', 'Assignee: Bob'));
+
+    fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '2026-09-15' } });
+    await waitFor(() =>
+      expect(mockAssign).toHaveBeenLastCalledWith('p1', 't1', { assigneeId: 'u2', dueDate: '2026-09-15' }),
+    );
+
+    // What the list says next wins, so a change by somebody else shows.
+    rerender(<ReviewTaskControls projectId="p1" item={task()} members={[{ id: 'u2', displayName: 'Bob' }]} />);
+    expect(screen.getByTestId('task-controls-assignee')).toHaveAttribute('aria-label', 'Assignee: Unassigned');
+  });
+
   test('editing the due date calls assignTask with the new value', async () => {
     render(<ReviewTaskControls projectId="p1" item={task()} />);
     fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '2026-09-15' } });

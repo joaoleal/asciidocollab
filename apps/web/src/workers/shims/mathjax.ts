@@ -160,7 +160,9 @@ export function createMathJaxSvgConverter(): MathSvgConverter {
     toSvg({ expression, notation, display }: MathConversion): Promise<string> {
       const inputJax =
         notation === 'asciimath' ? new AsciiMath({}) : new TeX({ packages: ALL_TEX_PACKAGES });
-      const outputJax = new SVG({ fontCache: 'local' });
+      // MathJax would otherwise cut an inline formula into one SVG for each place it may wrap (`≤`, `+`),
+      // and the PDF takes one picture for each formula.
+      const outputJax = new SVG({ fontCache: 'local', linebreaks: { inline: false } });
       const document = mathjax.document('', { InputJax: inputJax, OutputJax: outputJax });
 
       const node = document.convert(expression, {

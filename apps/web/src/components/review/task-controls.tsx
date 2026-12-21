@@ -75,12 +75,16 @@ function openDatePicker(input: HTMLInputElement | null): void {
  */
 export function ReviewTaskControls({
   projectId,
-  item,
+  item: listed,
   members = [],
   readOnly = false,
   onChanged,
 }: ReviewTaskControlsProperties) {
   const [pending, setPending] = useState(false);
+  // The server's answer to the last change made here. It stands in for the listed task until the list
+  // has been fetched again, because each change sends the assignee and the due date together.
+  const [saved, setSaved] = useState<{ listed: ReviewItemDto; answer: ReviewItemDto } | null>(null);
+  const item = saved?.listed === listed ? { ...listed, ...saved.answer } : listed;
   const dueInputReference = useRef<HTMLInputElement>(null);
 
   if (readOnly) return null;
@@ -91,11 +95,11 @@ export function ReviewTaskControls({
   const dueStatus = item.dueDate ? classifyDueDate(item.dueDate) : null;
 
   /** Runs `mutation`, guarding against overlap and refetching on success. */
-  const run = async (mutation: () => Promise<unknown>) => {
+  const run = async (mutation: () => Promise<ReviewItemDto>) => {
     if (pending) return;
     setPending(true);
     try {
-      await mutation();
+      setSaved({ listed, answer: await mutation() });
       onChanged?.();
     } catch {
       // A later refetch reconciles; leave the current state in place.

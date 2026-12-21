@@ -59,6 +59,11 @@ function expectOkSvg(output: ShimOutput): string {
   return new TextDecoder().decode(output.asset.bytes);
 }
 
+/** How many glyphs an SVG draws: each is a `<use>` of a path in its own `<defs>`. */
+function glyphs(svg: string): number {
+  return svg.match(/<use\b/g)?.length ?? 0;
+}
+
 function expectMalformed(output: ShimOutput): void {
   expect(output.ok).toBe(false);
   if (output.ok) {
@@ -425,4 +430,18 @@ describe('createMathJaxShim — default converter matches the committed PDF-pari
       expect(geometryFingerprint(ours)).toEqual(geometryFingerprint(reference));
     },
   );
+});
+
+describe('createMathJaxShim — inline formulas with a relation or an operator', () => {
+  it.each([
+    ['latexmath', String.raw`\rho \le 0.7`, 5],
+    ['latexmath', 'a + b = c', 5],
+    ['asciimath', 'x < 10', 4],
+  ])('draws the whole %s formula "%s", not only what is before the first place it could wrap', async (notation, source, expected) => {
+    const output = await createMathJaxShim().render(
+      inputFor(source, { [MATH_NOTATION_PARAM]: notation, [MATH_DISPLAY_PARAM]: 'false' }),
+    );
+
+    expect(glyphs(expectOkSvg(output))).toBe(expected);
+  });
 });
