@@ -128,8 +128,14 @@ function blockBodySpan(input: Input, blockFrom: number, blockTo: number): { from
   return from < to ? { from, to } : null;
 }
 
-/** Mixed-language wrap that injects the embedded language parser into source-block bodies. */
-export const sourceMixedWrap = parseMixed((node: SyntaxNodeRef, input: Input): NestedParse | null => {
+/**
+ * Pick the embedded parser for a source or diagram block's body.
+ *
+ * @param node - The node the AsciiDoc parse produced.
+ * @param input - The document.
+ * @returns The nested parse, or `null` when the node is no such block or its language is not loaded.
+ */
+export function nestSourceBody(node: SyntaxNodeRef, input: Input): NestedParse | null {
   if (node.name !== 'ListingBlock' && node.name !== 'LiteralBlock') return null;
   const span = blockBodySpan(input, node.from, node.to);
   if (!span) return null;
@@ -153,7 +159,10 @@ export const sourceMixedWrap = parseMixed((node: SyntaxNodeRef, input: Input): N
   const parser = loadedParsers.get(language);
   if (!parser) return null;
   return { parser, overlay: [span] };
-});
+}
+
+/** Mixed-language wrap that injects the embedded language parser into source-block bodies. */
+export const sourceMixedWrap = parseMixed(nestSourceBody);
 
 /**
  * Loader extension: lazily loads the languages declared in the document and, once

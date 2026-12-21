@@ -39,6 +39,12 @@ function classAt(source: string, pos: number): string {
   return result;
 }
 
+/** The style rules of the last of `classes`. */
+function rule(classes: string): string {
+  const name = classes.split(' ').at(-1) ?? '';
+  return (asciidocHighlightStyle.module?.getRules() ?? '').split('\n').filter((line) => line.includes(`.${name} `)).join('');
+}
+
 describe('AsciiDoc highlight consistency', () => {
   test('a .... literal block body gets the same class as a ---- listing block body', () => {
     // Both bodies start at offset 5 ('....\n' / '----\n' are 5 chars).
@@ -203,6 +209,11 @@ describe('constrained / unconstrained inline boundary rules', () => {
 
 // A cross-reference `<<id,label>>` distinguishes its target ID from its
 // display label, and a table block-attribute line's `cols="…"` specifier is tokenized distinctly.
+/** The theme rule that styles `tag`. */
+function styleOf(tag: unknown) {
+  return asciidocHighlightStyle.specs.find((spec) => (Array.isArray(spec.tag) ? spec.tag : [spec.tag]).includes(tag));
+}
+
 describe('xref target/label and table cols highlighting', () => {
   test('an xref target id `<<id,label>>` is highlighted', () => {
     // `See <<intro,Introduction>>` — `intro` begins at offset 6.
@@ -216,6 +227,16 @@ describe('xref target/label and table cols highlighting', () => {
     expect(targetClass).not.toBe('');
     expect(labelClass).not.toBe('');
     expect(targetClass).not.toBe(labelClass);
+  });
+
+  test('an xref label reads as the link it renders, like the label of a URL macro', () => {
+    // Asciidoctor renders the label as the link text, so a plain-text label left the `<<id,` and `>>`
+    // around it looking like a broken link.
+    const link = styleOf(t.link);
+    const label = styleOf(ad.xrefLabel);
+    expect(link).toBeDefined();
+    expect(label?.color).toBe(link?.color);
+    expect(label?.textDecoration).toBe(link?.textDecoration);
   });
 
   test('a bare `<<id>>` (no label) still highlights the target', () => {
@@ -287,13 +308,32 @@ describe('030 — structural markup recedes, block bodies not flooded', () => {
     expect(sideBar).toBe(exFence);
   });
 
-  test('unordered list marker shares markup class with block fences', () => {
-    expect(classAt('* item\n', 0)).toBe(classAt('====\nbody\n====\n', 0));
+  // Faint is for what the page does not show: a list prints its bullets and numbers, a fence prints nothing.
+  test.each([
+    ['* item\n', 0], ['- item\n', 0], ['. item\n', 0], ['1. item\n', 0], ['a. item\n', 0], ['ii) item\n', 0],
+    ['Acme (C) co\n', 5], ['a &eacute; b\n', 2],
+  ])('%j prints its marker at %i, so it has the printed-marker class', (source, offset) => {
+    const printed = classAt(source, offset);
+    expect(printed).toBe(asciidocHighlightStyle.style([ad.printedMark]));
+    expect(printed).not.toBe(classAt('====\nbody\n====\n', 0));
   });
 
-  test('ordered list marker shares markup class with block fences', () => {
-    expect(classAt('. item\n', 0)).toBe(classAt('====\nbody\n====\n', 0));
+  test('an open checkbox is no fainter than the markers of other items', () => {
+    expect(rule(classAt('* [ ] x\n', 0))).toContain('--syntax-marker');
   });
+
+  test.each([
+    ["'''\n", 0], ['<<<\n', 0], ['* a\n+\nb\n', 4], ['one +\ntwo\n', 4], ['> quote\n', 0], ['Title\n-----\n', 6],
+  ])('%j prints nothing of the mark at %i, so it is faint', (source, offset) => {
+    expect(rule(classAt(source, offset))).toContain('--markup');
+  });
+
+  test.each([t.punctuation, t.separator, t.operator, t.bracket, t.contentSeparator, t.character, t.escape])(
+    'the code token %s is printed, so it is not faint', (tag) => {
+      const drawn = rule(asciidocHighlightStyle.style([tag]) ?? '');
+      expect(drawn).toContain('color');
+      expect(drawn).not.toContain('--markup');
+    });
 });
 
 describe('030 — heading level ramp', () => {

@@ -133,10 +133,14 @@ export const asciidocEditorTheme = EditorView.theme({
   // Leading `.` of a block title recedes to muted markup so the title text leads (parity).
   // Same inner-span override as the heading marker (the `.` is wrapped in a block-title highlight span).
   ".cm-ad-block-title-marker, .cm-ad-block-title-marker span": { color: `${c("--markup")} !important`, fontWeight: "400 !important" },
+  // The marks around bold, italic, code and other spans recede: they are not printed.
+  ".cm-ad-span-mark": { color: `${c("--markup")} !important` },
   // Table cell separators (`|`) recede; header-row cells go bold (table structure). The sep
   // colour overrides the table body's content-fill inner span via the child selector + `!important`.
   ".cm-ad-table-sep, .cm-ad-table-sep span": { color: `${c("--markup")} !important` },
-  ".cm-ad-table-header-cell": { fontWeight: "700" },
+  ".cm-ad-table-header-cell, .cm-ad-table-strong-cell": { fontWeight: "700" },
+  ".cm-ad-table-emphasis-cell": { fontStyle: "italic" },
+  ".cm-ad-table-mono-cell": { color: c("--syntax-code-fg"), backgroundColor: c("--syntax-code-bg"), borderRadius: "3px", padding: "0 2px" },
   // Inline stem: bold the `stem:` prefix, scope the violet math chip to the `[…]` formula (proposal §10).
   ".cm-ad-stem-prefix": { fontWeight: "700" },
   ".cm-ad-stem-body": { backgroundColor: c("--syntax-keyword", 0.12), borderRadius: "3px", padding: "0 2px" },
@@ -247,6 +251,15 @@ export const asciidocEditorTheme = EditorView.theme({
 
 /** Token colours — AsciiDoc markup + fenced source blocks. */
 export const asciidocHighlightStyle = HighlightStyle.define([
+  // A later rule wins over an earlier one on the same text. A span in a title has both styles, so the
+  // order here is: block title, then bold and italic, then headings, which keep their colour.
+  // Block title text reads as a foreground caption (italic); its leading `.` recedes via the
+  // cm-ad-block-title-marker decoration so the words lead, not the marker.
+  { tag: ad.blockTitle, color: c("--foreground"), fontStyle: "italic", fontWeight: "600" },
+  // ── Bold / italic content ────────────────────────────────────────────────
+  { tag: t.strong,    color: cOr("--syntax-strong", "--foreground"), fontWeight: "700" },
+  { tag: t.emphasis,  color: cOr("--syntax-emphasis", "--foreground"), fontStyle: "italic" },
+
   // ── Headings: four-level ramp (deep→light), NO underline, ALWAYS bold ─────
   // `textDecoration: none` is load-bearing: the shared `defaultHighlightStyle` (mounted in
   // editor-extensions for embedded source blocks) underlines every heading, and this style — at
@@ -257,13 +270,14 @@ export const asciidocHighlightStyle = HighlightStyle.define([
   { tag: [t.heading4, t.heading5, t.heading6], color: c("--syntax-h3"), fontWeight: "700", textDecoration: "none" },
 
   // ── Scaffold / muted markup ───────────────────────────────────────────────
+  // Faint is only for characters the page does not show; those it does show stay readable.
   { tag: ad.markup, color: c("--markup") },
-  { tag: [t.punctuation, t.separator, t.operator, t.bracket, t.character, t.escape, t.contentSeparator],
-    color: c("--markup") },
+  { tag: ad.printedMark, color: c("--syntax-marker") },
+  // The punctuation of a source block is printed with its code.
+  { tag: [t.punctuation, t.separator, t.operator, t.bracket, t.contentSeparator], color: c("--syntax-punct") },
+  { tag: [t.character, t.escape], color: c("--syntax-string") },
 
-  // ── Bold / italic / monospace content (delimiters handled by ad.markup) ──
-  { tag: t.strong,    color: cOr("--syntax-strong", "--foreground"), fontWeight: "700" },
-  { tag: t.emphasis,  color: cOr("--syntax-emphasis", "--foreground"), fontStyle: "italic" },
+  // ── Struck and monospace content ─────────────────────────────────────────
   { tag: t.strikethrough, textDecoration: "line-through" },
   // Inline code chip: fg on bg
   { tag: t.monospace, color: c("--syntax-code-fg"), backgroundColor: c("--syntax-code-bg"),
@@ -271,13 +285,11 @@ export const asciidocHighlightStyle = HighlightStyle.define([
 
   // ── Links / macros / cross-references ────────────────────────────────────
   { tag: [t.link, t.url], color: c("--syntax-link"), textDecoration: "underline" },
-  { tag: ad.xrefLabel, color: c("--foreground") },
+  // The label is the text Asciidoctor renders as the link, so it reads as one, like a URL macro's label.
+  { tag: ad.xrefLabel, color: c("--syntax-link"), textDecoration: "underline" },
 
   // ── Document attributes & block metadata ─────────────────────────────────
   { tag: [t.meta, t.attributeName, t.docComment, t.macroName], color: c("--syntax-attr") },
-  // Block title text reads as a foreground caption (italic); its leading `.` recedes via the
-  // cm-ad-block-title-marker decoration so the words lead, not the marker.
-  { tag: ad.blockTitle, color: c("--foreground"), fontStyle: "italic", fontWeight: "600" },
 
   // ── Admonition severity label chips ──────────────────────────────────────
   { tag: ad.admonNote,      color: c("--admon-note-fg"),      backgroundColor: c("--admon-note-bg"),      borderRadius: "3px", padding: "0 3px" },
@@ -292,7 +304,7 @@ export const asciidocHighlightStyle = HighlightStyle.define([
   // ── Checklist done / todo ─────────────────────────────────────────────────
   // Both box markers (`[x]` / `[ ]`) are bold so the task state reads at a glance (proposal §11).
   { tag: ad.checkDone, color: c("--syntax-string"), fontWeight: "700" },
-  { tag: ad.checkTodo, color: c("--markup"), fontWeight: "700" },
+  { tag: ad.checkTodo, color: c("--syntax-marker"), fontWeight: "700" },
 
   // ── Attribute references (`{name}`) ───────────────────────────────────────
   { tag: ad.attrRef, color: c("--attrref") },

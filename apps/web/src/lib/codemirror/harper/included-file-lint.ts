@@ -1,6 +1,7 @@
 import type { Tree } from '@lezer/common';
 import { extractProseSegments, spanToDocumentRange, type ProseSegment } from '../prose-segments';
 import { categoryForLintKind, type GrammarCategory } from './category-colors';
+import { isReportableLint } from './lint-to-diagnostic';
 import type { HarperWorkerClient } from './harper-worker-client';
 
 /**
@@ -81,6 +82,13 @@ export interface IncludedFileLinterOptions {
    * @returns The parsed syntax tree.
    */
   readonly parse: (text: string) => Tree;
+  /**
+   * Lowercase attribute names the include tree defines, so a built-in character attribute redefined in
+   * another file is not read as its built-in value.
+   *
+   * @returns The names, read on each pass; a new set re-derives every file's prose.
+   */
+  readonly getDefinedAttributeNames?: () => ReadonlySet<string>;
 }
 
 /** Checks the non-open files of an include tree, reusing its parse cache across passes. */
@@ -99,6 +107,8 @@ export interface IncludedFileLinter {
 interface ParsedFile {
   /** The content the segments and line starts were computed from. */
   readonly content: string;
+  /** The include tree's attribute names the segments were computed with. */
+  readonly names: ReadonlySet<string> | undefined;
   /** The file's prose segments. */
   readonly segments: ProseSegment[];
   /** Offset of the first character of each line, ascending (index 0 is line 1). */
@@ -161,10 +171,12 @@ export function createIncludedFileLinter(options: IncludedFileLinterOptions): In
   /** Return a file's prose segments and line index, parsing (and caching) only when the content changed. */
   function parseFile(file: IncludedFile): ParsedFile {
     const cached = parsed.get(file.path);
-    if (cached && cached.content === file.content) return cached;
+    const names = options.getDefinedAttributeNames?.();
+    if (cached && cached.content === file.content && cached.names === names) return cached;
     const entry: ParsedFile = {
       content: file.content,
-      segments: extractProseSegments(options.parse(file.content), file.content),
+      names,
+      segments: extractProseSegments(options.parse(file.content), file.content, names),
       lineStarts: computeLineStarts(file.content),
     };
     parsed.set(file.path, entry);
@@ -194,6 +206,7 @@ export function createIncludedFileLinter(options: IncludedFileLinterOptions): In
           const segment = segments[Number(result.id)];
           if (!segment) continue; // a stale/unknown id — skip rather than mis-locate
           for (const lint of result.lints) {
+            if (!isReportableLint(lint, segment)) continue;
             issues.push({
               fileId: file.fileId,
               path: file.path,

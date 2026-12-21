@@ -13,7 +13,7 @@ import { computeHeadingLevels, type HeadingLevelInfo, type IncludeResolutionCont
  */
 
 // Re-exported for the in-editor fold/outline consumers that import them here.
-export { MAX_HEADING_LEVEL, computeHeadingLevels, parseLevelOffset } from './asciidoc-effective-levels';
+export { MAX_HEADING_LEVEL, computeHeadingLevels, headingTitle, parseLevelOffset } from './asciidoc-effective-levels';
 export type { HeadingLevelInfo, LevelOffsetOp, IncludeResolutionContext } from './asciidoc-effective-levels';
 
 /** CSS class applied to a heading line for its effective level (e.g. `cm-ad-h2`). */
@@ -78,7 +78,8 @@ function buildDecorations(
     // Recede the leading `=` marker run so structural punctuation fades behind the heading text
     // RangeSetBuilder requires same-from entries in ascending-to order, so the
     // zero-length line decoration (above) must always precede this positive-length mark.
-    if (!info.beyondMax) {
+    // A two-line title has no marker; the grammar styles its underline.
+    if (!info.beyondMax && !info.underlined) {
       const markerLength = info.rawLevel + 1;
       builder.add(info.from, info.from + markerLength, HEADING_MARKER_DECO);
     }

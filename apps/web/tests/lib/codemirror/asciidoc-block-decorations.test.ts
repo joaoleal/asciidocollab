@@ -7,6 +7,9 @@ import {
   BLOCK_TITLE_MARKER_CLASS,
   TABLE_SEP_CLASS,
   TABLE_HEADER_CELL_CLASS,
+  TABLE_STRONG_CELL_CLASS,
+  TABLE_EMPHASIS_CELL_CLASS,
+  TABLE_MONO_CELL_CLASS,
   STEM_PREFIX_CLASS,
   STEM_BODY_CLASS,
 } from '@/lib/codemirror/asciidoc-block-decorations';
@@ -42,6 +45,20 @@ describe('block-title marker', () => {
   test('a block title above a delimited block is marked', () => {
     const found = markers('.Setup options\n====\nbody\n====\n');
     expect(found.some((m) => m.text === '.' && m.cls === BLOCK_TITLE_MARKER_CLASS)).toBe(true);
+  });
+});
+
+describe('cells of a delimited-data table', () => {
+  test('the quotes around a cell recede and its text takes its column style', () => {
+    const found = markers('[%header,cols="s,e,m"]\n,===\nA,"B",C\nd," e ",f\n,===\n');
+    expect(found).toEqual([
+      { text: 'A', cls: TABLE_HEADER_CELL_CLASS },
+      { text: '"', cls: TABLE_SEP_CLASS }, { text: 'B', cls: TABLE_HEADER_CELL_CLASS }, { text: '"', cls: TABLE_SEP_CLASS },
+      { text: 'C', cls: TABLE_HEADER_CELL_CLASS },
+      { text: 'd', cls: TABLE_STRONG_CELL_CLASS },
+      { text: '" ', cls: TABLE_SEP_CLASS }, { text: 'e', cls: TABLE_EMPHASIS_CELL_CLASS }, { text: ' "', cls: TABLE_SEP_CLASS },
+      { text: 'f', cls: TABLE_MONO_CELL_CLASS },
+    ]);
   });
 });
 
@@ -93,10 +110,41 @@ describe('table separators and header cells', () => {
     expect(headerCells.map((m) => m.text)).toEqual(['A', 'B', 'C']);
   });
 
-  test('an implicit header that spans two physical lines before the blank line bolds both cells', () => {
+  test('a first row spread over two lines is no implicit header, as in Asciidoctor', () => {
+    // The implicit header is the first LINE followed by a blank line; here that line holds one of two cells.
     const source = '[cols="2,1"]\n|===\n| Feature\n| Status\n\n| Live preview | Stable\n|===\n';
-    const headerCells = markers(source).filter((m) => m.cls === TABLE_HEADER_CELL_CLASS);
-    expect(headerCells.map((m) => m.text)).toEqual(['Feature', 'Status']);
+    expect(markers(source).filter((m) => m.cls === TABLE_HEADER_CELL_CLASS)).toEqual([]);
+  });
+
+  test('`%noheader` keeps a first line over a blank line in the body', () => {
+    const source = '[%noheader]\n|===\n|A |B\n\n|c |d\n|===\n';
+    expect(markers(source).filter((m) => m.cls === TABLE_HEADER_CELL_CLASS)).toEqual([]);
+  });
+
+  test('a cell mark recedes with its specifier, and an escaped separator is cell text', () => {
+    const source = '|===\n|a 2+|b\n|c \\| d\n|===\n';
+    expect(markers(source).filter((m) => m.cls === TABLE_SEP_CLASS).map((m) => m.text)).toEqual(['|', '2+|', '|']);
+  });
+
+  test('column styles from `cols` style the body cells, never the header row', () => {
+    const source = '[cols="s,e,m,h",options="header"]\n|===\n|S |E |M |H\n|bold |stressed |code |head\n|===\n';
+    const found = markers(source).filter((m) => m.cls !== TABLE_SEP_CLASS).map((m) => [m.cls, m.text]);
+    expect(found).toEqual([
+      [TABLE_HEADER_CELL_CLASS, 'S'], [TABLE_HEADER_CELL_CLASS, 'E'], [TABLE_HEADER_CELL_CLASS, 'M'], [TABLE_HEADER_CELL_CLASS, 'H'],
+      [TABLE_STRONG_CELL_CLASS, 'bold'], [TABLE_EMPHASIS_CELL_CLASS, 'stressed'], [TABLE_MONO_CELL_CLASS, 'code'],
+      [TABLE_HEADER_CELL_CLASS, 'head'],
+    ]);
+  });
+
+  test('a cell takes the style of the column its place in the row names, spans aside, as in Asciidoctor', () => {
+    // `y` sits under the row span in the second column but is its row's first cell, so it takes the
+    // first column's style; `b` follows a cell spanning two columns but is its row's second cell.
+    const rows = '[cols="1,m"]\n|===\n.2+|span |x\n|y\n|z |w\n|===\n';
+    expect(markers(rows).filter((m) => m.cls === TABLE_MONO_CELL_CLASS).map((m) => m.text)).toEqual(['x', 'w']);
+    const columns = '[cols="1,m,1"]\n|===\n2+|a |b\n|===\n';
+    expect(markers(columns).filter((m) => m.cls === TABLE_MONO_CELL_CLASS).map((m) => m.text)).toEqual(['b']);
+    const copies = '[cols="m,1"]\n|===\n2*|a\n|b |c\n|===\n';
+    expect(markers(copies).filter((m) => m.cls === TABLE_MONO_CELL_CLASS).map((m) => m.text)).toEqual(['a', 'b']);
   });
 
   test('a table whose closing fence ends the document still recedes its separators', () => {

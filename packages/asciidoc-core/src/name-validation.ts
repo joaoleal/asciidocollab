@@ -1,17 +1,18 @@
 /**
  * The single source of truth for symbol-rename name validity, shared by the server (which enforces
  * it before a rename) and the editor (which pre-flights the offer). Each renamable kind has its own
- * rule: anchors allow a leading `_` and `:.-` (Asciidoctor id syntax — auto-generated section ids
- * begin with the `_` idprefix) while attributes are word-only. Kept in the zero-dep core so both
+ * rule: an anchor starts with a letter of any script, `_` or `:` and continues with letters, digits and
+ * `_:.-` (Asciidoctor id syntax — auto-generated section ids begin with the `_` idprefix) while
+ * attributes are word-only. Kept in the zero-dep core so both
  * consumers use ONE definition and cannot drift.
  */
 
 /** The kind of project symbol that can be renamed. A heading maps to `anchor` (its derived id). */
 export type RenamableSymbolKind = 'anchor' | 'attribute';
 
-/** New-name validity per kind: anchors allow a leading `_` and `:.-`; attributes are word-only. */
+/** New-name validity per kind: anchors follow Asciidoctor's id syntax; attributes are word-only. */
 const NEW_NAME_PATTERN: Record<RenamableSymbolKind, RegExp> = {
-  anchor: /^[A-Za-z_][\w:.-]*$/,
+  anchor: /^[\p{L}_:][\p{L}\p{N}_:.-]*$/u,
   attribute: /^[A-Za-z0-9][\w-]*$/,
 };
 

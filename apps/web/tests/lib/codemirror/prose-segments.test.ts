@@ -66,7 +66,23 @@ describe('extractProseSegments', () => {
     const segments = segmentTexts('Visit https://exampledomain.test now\n');
     expect(segments).toHaveLength(1);
     expect(segments[0]).not.toContain('exampledomain');
-    expect(segments[0]).toMatch(/^Visit\s+now$/);
+    expect(segments[0]).toBe('Visit Code now');
+  });
+
+  test.each(['Note:see the docs [sic] for more', 'The ratio:one to two [1] holds', 'An image:x [alt] here'])(
+    '%s holds no macro, for its target would hold a space', (text) => {
+      expect(segmentTexts(`${text}\n`)).toEqual([text]);
+    });
+
+  test.each([
+    ['See image:my pic.png[alt] now', 'See Code now'], ['See menu:My File[Save] now', 'See Code now'],
+    ['See xref:my sec[the section] now', 'See the section now'],
+  ])('%s names a target with a space in it', (text, visible) => {
+    expect(segmentTexts(`${text}\n`)).toEqual([visible]);
+  });
+
+  test('the sentence punctuation after a bare URL stays prose', () => {
+    expect(segmentTexts('Visit https://x.org/a. Then (https://x.org/b), done.\n')).toEqual(['Visit Code. Then (Code), done.']);
   });
 
   test('reconstructs a role-span body so a word split by markup rejoins as one prose word', () => {
@@ -93,7 +109,7 @@ describe('extractProseSegments', () => {
     const segments = segmentTexts(text);
     expect(segments.join(' | ')).not.toContain('Zyxwv');
     expect(segments.join(' | ')).not.toContain('hello@zyxwv.test');
-    expect(segments).toEqual(['Ordinary prose.']);
+    expect(segments).toEqual(['Guided Tour', 'Ordinary prose.']);
   });
 
   test('a leading blank line does not expose the whole header to the checker', () => {
@@ -103,7 +119,7 @@ describe('extractProseSegments', () => {
     const joined = segmentTexts(text).join(' | ');
     expect(joined).not.toContain('Zyxwv');
     expect(joined).not.toContain('Zzqxbrand');
-    expect(segmentTexts(text)).toEqual(['Ordinary prose.']);
+    expect(segmentTexts(text)).toEqual(['Guided Tour', 'Ordinary prose.']);
   });
 
   test.each([
@@ -121,7 +137,7 @@ describe('extractProseSegments', () => {
     const segments = segmentTexts(text);
     expect(segments.join(' | ')).not.toContain('Zyxwv');
     expect(segments.join(' | ')).not.toContain('toclevels');
-    expect(segments).toEqual(['Ordinary prose.']);
+    expect(segments).toEqual(['Guided Tour', 'Ordinary prose.']);
   });
 
   test('a leading blank line does not manufacture a header where there is none', () => {
@@ -131,21 +147,22 @@ describe('extractProseSegments', () => {
       .toContain('teh value is wrong');
   });
 
-  test('a declined byline under a title reached across leading lines still shields its entries', () => {
-    // The positional safety net has to survive the same leading lines the tokenizer does, or the two
-    // disagree: here the byline is declined (too many words), so a paragraph absorbs the entry and no
-    // AttributeEntry node is emitted for it.
-    const text = '// Copyright 2026\n= T\nSome long prose that is not an author line.\n:a: Zzqxbrand\n\nBody.\n';
-    const joined = segmentTexts(text).join(' | ');
-    expect(joined).not.toContain('Zzqxbrand');
-    expect(joined).toContain('Some long prose that is not an author line.');
+  test('the line under a title reached across leading lines is the byline, and the entries stay shielded', () => {
+    // The header walk has to survive the same leading lines the tokenizer does, or the two disagree.
+    // Asciidoctor reads any line under the title as the author line and never renders it as text.
+    const text = '// Copyright 2026\n= T\nSome long prose that Asciidoctor reads as the author.\n:a: Zzqxbrand\n\nBody.\n';
+    expect(segmentTexts(text)).toEqual(['T', 'Body.']);
   });
 
-  test('a genuine first paragraph under the title IS checked', () => {
-    // Nothing here is a byline: eight words fails the author-line predicate, so the tokenizer declines
-    // it and the line stays an ordinary Paragraph. Blanking the two lines under a title by position
-    // dropped this sentence from checking altogether.
+  test('a sentence directly under the title is the byline, not a checked paragraph', () => {
+    // Asciidoctor takes it as the author line (split into names) and renders none of it.
     const text = '= T\nThis introductory sentence has a typoo in it.\n\nBody.\n';
+    expect(segmentTexts(text)).toEqual(['T', 'Body.']);
+  });
+
+  test('a sentence under the title after a blank line IS checked', () => {
+    // The blank line ends the header, so the sentence is the first paragraph.
+    const text = '= T\n\nThis introductory sentence has a typoo in it.\n';
     expect(segmentTexts(text).join(' | ')).toContain('typoo');
   });
 
@@ -173,8 +190,8 @@ describe('extractProseSegments', () => {
       '',
     ].join('\n');
 
-    test('no entry of a full document header survives as prose', () => {
-      expect(segmentTexts(HEADER)).toEqual(['Ordinary prose.']);
+    test('no entry of a full document header survives as prose, only its title', () => {
+      expect(segmentTexts(HEADER)).toEqual(['Showcase Document', 'Ordinary prose.']);
     });
 
     test.each([
@@ -212,8 +229,9 @@ describe('extractProseSegments', () => {
     test('an INDENTED attribute-looking line is not treated as an entry', () => {
       // AsciiDoc has no indented attribute-entry form (the shared `ATTR_ENTRY_LINE_RE` is anchored at
       // column 0), so this line is not masked as one — masking it here would mean applying a rule the
-      // preview and attribute-resolution layers do not.
-      expect(segmentTexts('  :product-name: AsciidoCollab\n')).toEqual([':product-name: AsciidoCollab']);
+      // preview and attribute-resolution layers do not. Inside a paragraph the line is prose; alone at a
+      // block start, an indented line is a literal paragraph, which is not prose either.
+      expect(segmentTexts('Configured by\n  :product-name: AsciidoCollab\n')).toEqual(['Configured by\n :product-name: AsciidoCollab']);
     });
 
     test('a body line that merely contains a colon is still checked', () => {
@@ -241,8 +259,8 @@ describe('extractProseSegments', () => {
     ['block image macro', 'image::zzqximg.png[alt]\n\nProse.\n', 'zzqximg'],
     ['comment line', '// zzqxcomment note\n\nProse.\n', 'zzqxcomment'],
     ['table cols spec line', '[cols="2,1",options="zzqxhdr"]\n|===\n| A | B\n|===\n', 'zzqxhdr'],
-    ['csv table data', '[format=csv]\n,===\nzzqxcsv,other\n,===\n', 'zzqxcsv'],
-    ['dsv table data', '[format=dsv]\n:===\nzzqxdsv:other\n:===\n', 'zzqxdsv'],
+    ['a literal column of csv data', '[cols="1,l"]\n,===\nother,zzqxcsv\n,===\n', 'zzqxcsv'],
+    ['a monospace column of dsv data', '[cols="m,1"]\n:===\nzzqxdsv:other\n:===\n', 'zzqxdsv'],
     ['diagram declaration', '[graphviz, zzqxdiag, svg]\n----\ndigraph {}\n----\n', 'zzqxdiag'],
     ['single-character cross-reference', 'See <<x>> zzqxafter.\n', '>>'],
   ])('excludes %s', (_label, snippet, forbidden) => {
@@ -294,10 +312,10 @@ describe('extractProseSegments', () => {
       expect(segmentTexts(text).join(' | ')).toContain('teh value is wrong');
     });
 
-    test('the header itself is still excluded', () => {
+    test('the header below its title is still excluded', () => {
       const text = '= T\nAda Zyxwv\nv1.0, 2026-07-26\n:product-name: Zzqxbrand\n\nReal prose.\n';
       expect(segmentTexts(text).join(' | ')).not.toContain('Zzqxbrand');
-      expect(segmentTexts(text)).toEqual(['Real prose.']);
+      expect(segmentTexts(text)).toEqual(['T', 'Real prose.']);
     });
 
     test('an entry at a body block boundary is excluded by its node, not by position', () => {
@@ -320,12 +338,12 @@ describe('extractProseSegments', () => {
       // The other direction: here the header really does run to the blank line, and the entries the
       // byline's paragraph absorbs must stay masked.
       const text = '= T\nAda Zyxwv\n:product-name: Zzqxbrand\n:toclevels: 3\n\nReal prose.\n';
-      expect(segmentTexts(text)).toEqual(['Real prose.']);
+      expect(segmentTexts(text)).toEqual(['T', 'Real prose.']);
     });
 
     test('a comment line inside the header does not end it', () => {
       const text = '= T\nAda Zyxwv\n// a note\n:product-name: Zzqxbrand\n\nReal prose.\n';
-      expect(segmentTexts(text)).toEqual(['Real prose.']);
+      expect(segmentTexts(text)).toEqual(['T', 'Real prose.']);
     });
 
     test('entries ABOVE the byline do not end the header, so the ones below stay masked', () => {
@@ -340,14 +358,10 @@ describe('extractProseSegments', () => {
       expect(segmentTexts(text)).toContain('Body.');
     });
 
-    test('a declined byline of ordinary words still shields the entries it absorbs', () => {
-      // Five words fails the author-line predicate, so the tokenizer leaves this a Paragraph that
-      // absorbs the entries below it. The line itself stays prose; the entries do not.
+    test('a five-word line under the title is the byline, and the entries under it stay shielded', () => {
+      // Asciidoctor reads any line under the title as the author line, whatever its word count.
       const text = '= T\nJane Q Public Doe Smith\n:toclevels: 3\n:product-name: Zzqxbrand\n\nBody.\n';
-      const joined = segmentTexts(text).join(' | ');
-      expect(joined).toContain('Jane Q Public Doe Smith');
-      expect(joined).not.toContain('toclevels');
-      expect(joined).not.toContain('Zzqxbrand');
+      expect(segmentTexts(text)).toEqual(['T', 'Body.']);
     });
   });
 
@@ -355,7 +369,7 @@ describe('extractProseSegments', () => {
     const TABLE = '[cols="2,1",options="header"]\n|===\n| Name | Notes\n| a | b\n|===\n';
 
     test('keeps cell content but excludes the cols spec, fences, and every cell separator', () => {
-      const joined = segmentTexts(TABLE).join(' | ');
+      const joined = segmentTexts(TABLE).join(' ');
       // Cell prose is still checked…
       expect(joined).toContain('Name');
       expect(joined).toContain('Notes');
@@ -364,6 +378,24 @@ describe('extractProseSegments', () => {
       expect(joined).not.toContain('cols=');
       expect(joined).not.toContain('|===');
       expect(joined).not.toContain('|');
+    });
+
+    test('an anchored, titled table keeps its anchor and cols line out and its title apart', () => {
+      const text = '[[settings-table]]\n.Common settings\n[cols="3,1,4",options="header"]\n|===\n|Name |Meaning\n|===\n';
+      const segments = segmentTexts(text);
+      const joined = segments.join(' | ');
+      expect(joined).not.toContain('settings-table');
+      expect(joined).not.toContain('cols');
+      expect(joined).not.toContain('.Common');
+      // The title is a heading of its own, not the start of the table's first sentence.
+      expect(segments).toContain('Common settings');
+    });
+
+    test('a code span opening a cell is skipped like any other code span', () => {
+      const joined = segmentTexts('|===\n|`journal.retention_days` |How long segments are kept.\n|===\n').join(' | ');
+      expect(joined).not.toContain('`');
+      expect(joined).not.toContain('retention_days');
+      expect(joined).toContain('How long segments are kept.');
     });
   });
 
@@ -377,11 +409,281 @@ describe('extractProseSegments', () => {
       ['open-block fences', '--\nInside open.\n--\n', ['Inside open.']],
       ['admonition block label', '[NOTE]\n====\nInside note.\n====\n', ['Inside note.']],
       ['admonition paragraph prefix', 'NOTE: inline admonition text.\n', ['inline admonition text.']],
-      ['unordered list markers', '* item one\n* item two\n', ['item one\nitem two']],
-      ['ordered list markers', '. first\n. second\n', ['first\nsecond']],
-      ['checklist markers', '* [x] done thing\n* [ ] todo thing\n', ['done thing\ntodo thing']],
+      ['unordered list markers', '* item one\n* item two\n', ['item one', 'item two']],
+      ['ordered list markers', '. first\n. second\n', ['first', 'second']],
+      ['checklist markers', '* [x] done thing\n* [ ] todo thing\n', ['done thing', 'todo thing']],
     ])('strips %s but keeps the prose', (_label, snippet, expected) => {
       expect(segmentTexts(snippet)).toEqual(expected);
+    });
+  });
+
+  // A code span, an attribute value, a cross-reference or a formula stands for a word of the sentence.
+  // Deleted, it left `reads its settings.` — a sentence with no subject that the grammar checker
+  // flagged. A neutral noun keeps the sentence whole, and every character of it maps back into the
+  // construct, so a lint that touches the placeholder underlines the construct itself.
+  describe('an inline construct that stands for a word is replaced by a neutral noun', () => {
+    test.each([
+      ['a code span', '`tidewaterd` reads its settings.\n', 'Code reads its settings.'],
+      ['an attribute reference', '{product} moves event data.\n', 'Code moves event data.'],
+      ['a cross-reference', '<<vasquez2020>> describes a method.\n', 'Code describes a method.'],
+      ['an inline formula', 'where stem:[\\lambda] is the rate.\n', 'where Code is the rate.'],
+      ['a passthrough', 'The +{date}+ value is kept.\n', 'The Code value is kept.'],
+      ['a keyboard macro', 'Press kbd:[Ctrl+C] to stop.\n', 'Press Code to stop.'],
+      ['a link without a label', 'Read link:https://zzqx.test[] first.\n', 'Read Code first.'],
+      ['an image', 'Read image:zzqx.png[A zzqx chart] first.\n', 'Read Code first.'],
+    ])('%s', (_label, text, expected) => {
+      expect(segmentTexts(text)).toEqual([expected]);
+    });
+
+    // A link or cross-reference label is what the reader sees in the sentence, so it is checked as prose.
+    test.each([
+      ['a link macro', 'Read link:https://zzqx.test[the guide] first.\n'],
+      ['a URL', 'Read https://zzqx.test[the guide] first.\n'],
+      ['a cross-reference', 'Read <<setup,the guide>> first.\n'],
+      ['an xref macro', 'Read xref:setup[the guide] first.\n'],
+      ['a link opening a new window', 'Read link:https://zzqx.test[the guide^] first.\n'],
+      ['a link with attributes', 'Read link:https://zzqx.test[the guide,window=_blank] first.\n'],
+      ['a link with a quoted label', 'Read link:https://zzqx.test["the guide",role=external] first.\n'],
+    ])('the label of %s stays prose', (_label, text) => {
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('Read the guide first.');
+      const at = segment.text.indexOf('guide');
+      expect(text.slice(segment.map[at], segment.map[at + 4] + 1)).toBe('guide');
+    });
+
+    test('the placeholder agrees with the article the author wrote', () => {
+      expect(segmentTexts('Start an `ingest` worker and a `sink` worker.\n')).toEqual([
+        'Start an Item worker and a Code worker.',
+      ]);
+    });
+
+    test('a lint on the placeholder covers the whole construct', () => {
+      const text = 'Run `a` and `tidewaterd` now.\n';
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('Run Code and Code now.');
+      expect(segment.map).toHaveLength(segment.text.length);
+      for (let index = 1; index < segment.map.length; index++) {
+        expect(segment.map[index]).toBeGreaterThanOrEqual(segment.map[index - 1]);
+      }
+      const first = segment.text.indexOf('Code');
+      expect(spanToDocumentRange(segment, first, first + 4)).toEqual({ from: 4, to: 7 });
+      const second = segment.text.lastIndexOf('Code');
+      expect(spanToDocumentRange(segment, second, second + 4)).toEqual({
+        from: text.indexOf('`tidewaterd`'),
+        to: text.indexOf('`tidewaterd`') + '`tidewaterd`'.length,
+      });
+    });
+
+    test('letters glued to the construct become part of the placeholder', () => {
+      const text = 'Run {tool}ctl now, then pre``fix`` and v{major}.\n';
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('Run Code now, then Code and Code.');
+      const first = segment.text.indexOf('Code');
+      expect(spanToDocumentRange(segment, first, first + 4)).toEqual({
+        from: text.indexOf('{tool}'),
+        to: text.indexOf('{tool}ctl') + '{tool}ctl'.length,
+      });
+      const second = segment.text.indexOf('Code', first + 4);
+      expect(spanToDocumentRange(segment, second, second + 4)).toEqual({
+        from: text.indexOf('pre``'),
+        to: text.indexOf('``fix``') + '``fix``'.length,
+      });
+    });
+
+    test('each segment records where its placeholders sit in its text', () => {
+      const text = 'Intro.\n\nRun `a` and {tool}ctl now.\n';
+      const [first, second] = extractProseSegments(parse(text), text);
+      expect(first.placeholders).toBeUndefined();
+      expect(second.text).toBe('Run Code and Code now.');
+      expect(second.placeholders).toEqual([{ start: 4, end: 8 }, { start: 13, end: 17 }]);
+    });
+
+    test.each([
+      ['two attribute references', 'Run {a}{b} now.\n'],
+      ['a code span and a cross-reference', 'Run `ab`<<ref>> now.\n'],
+      ['a code span and an attribute reference', 'Run `x`{abc} now.\n'],
+    ])('%s side by side are two whole placeholders', (_label, text) => {
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('Run Code Code now.');
+      expect(segment.placeholders).toEqual([{ start: 4, end: 8 }, { start: 9, end: 13 }]);
+    });
+
+    test('the space inserted before a placeholder maps onto the construct, like the noun', () => {
+      const text = '_word_{attr} rest.\n';
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('word Code rest.');
+      expect(segment.map[4]).toBe(text.indexOf('{'));
+      expect(segment.map[5]).toBe(text.indexOf('{'));
+    });
+
+    test('a display formula inside a sentence is a placeholder marked as a block', () => {
+      const text = 'Clearing takes\n\n[stem]\n++++\nt = Q\n++++\n\nseconds.\n';
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.placeholders).toEqual([{ start: 15, end: 19, block: true }]);
+    });
+
+    // Asciidoctor's built-in character attributes render as the character, so they read as it.
+    test.each([
+      ['a non-breaking space', 'The rod weighs 5{nbsp}kg and Mr.{nbsp}Smith agrees.\n', 'The rod weighs 5 kg and Mr. Smith agrees.'],
+      ['an empty value', 'It is a C{empty}ase of {blank}taste.\n', 'It is a Case of taste.'],
+      ['an apostrophe', "Don{apos}t stop.\n", "Don't stop."],
+      ['a word value', 'Use {cpp} daily.\n', 'Use C++ daily.'],
+    ])('%s reads as the character it renders', (_label, text, expected) => {
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe(expected);
+      expect(segment.map).toHaveLength(segment.text.length);
+    });
+
+    // A fix must never rewrite part of the reference: the character stands for the whole construct.
+    test('a built-in character is protected like a placeholder, and ends on its closing brace', () => {
+      const text = 'Tom {amp} Jerry.\n';
+      const [segment] = extractProseSegments(parse(text), text);
+      expect(segment.text).toBe('Tom & Jerry.');
+      expect(segment.placeholders).toEqual([{ start: 4, end: 5 }]);
+      expect(spanToDocumentRange(segment, 4, 5).to).toBe(text.indexOf('}') + 1);
+    });
+
+    test('a built-in the document redefines is a placeholder, not the built-in character', () => {
+      expect(segmentTexts(':cpp: Cpp\n\nUse {cpp} daily.\n')).toEqual(['Use Code daily.']);
+    });
+
+    test('an invisible index term leaves no placeholder', () => {
+      expect(segmentTexts('The journal indexterm:[journal] keeps events.\n')).toEqual(['The journal keeps events.']);
+    });
+  });
+
+  // A display formula is often part of a sentence: `…which takes` / formula / `seconds.` The text after
+  // it then starts in lowercase, and checked on its own it was flagged for capitalisation.
+  describe('a display formula inside a sentence', () => {
+    test('joins the text around it when the text after it continues the sentence', () => {
+      const text = 'Clearing the backlog takes\n\n[latexmath]\n++++\nt = \\frac{Q}{C}\n++++\n\nseconds.\nNothing is lost.\n';
+      const [segment, ...rest] = extractProseSegments(parse(text), text);
+      expect(rest).toEqual([]);
+      expect(segment.text).toBe('Clearing the backlog takes Code\nseconds.\nNothing is lost.');
+      const at = segment.text.indexOf('Code');
+      const { from, to } = spanToDocumentRange(segment, at, at + 4);
+      expect(text.slice(from, to)).toContain(String.raw`\frac{Q}{C}`);
+    });
+
+    test.each([
+      ['a heading', '== Results\n\n[stem]\n++++\nE = mc^2\n++++\n\nwhere E is energy.\n', ['Results', 'where E is energy.']],
+      ['a finished sentence', 'It holds.\n\n[stem]\n++++\nE = mc^2\n++++\n\nwhere E is energy.\n', ['It holds.', 'where E is energy.']],
+      ['a list item', '* the rate\n\n[stem]\n++++\nE = mc^2\n++++\n\nwhere E is energy.\n', ['the rate', 'where E is energy.']],
+      ['a block title', '.Energy\n[stem]\n++++\nE = mc^2\n++++\n\nwhere E is energy.\n', ['Energy', 'where E is energy.']],
+    ])('stands apart after %s', (_label, text, expected) => {
+      expect(segmentTexts(text)).toEqual(expected);
+    });
+
+    test('stands apart when the text after it starts a new sentence', () => {
+      const text = 'The capacity is:\n\n[stem]\n++++\nC = W/T\n++++\n\nThe workload uses part of it.\n';
+      expect(segmentTexts(text)).toEqual(['The capacity is:', 'The workload uses part of it.']);
+    });
+  });
+
+  test('a footnote glued to a full stop reads apart from its sentence', () => {
+    expect(segmentTexts('It costs disk space.footnote:[The zzqx metric reports it.]\n')).toEqual([
+      'It costs disk space.', 'The zzqx metric reports it.',
+    ]);
+  });
+
+  describe('a fragment may start in lowercase', () => {
+    test('list items, table cells and definitions are fragments; paragraphs and titles are not', () => {
+      const text = 'A paragraph.\n\n* an item\n\nTerm:: a definition\n\n.A title\n|===\n|a cell\n|===\n';
+      const fragments = extractProseSegments(parse(text), text).map((segment) => [segment.text, segment.fragment === true]);
+      expect(fragments).toEqual([
+        ['A paragraph.', false],
+        ['an item', true],
+        ['Term', true],
+        ['a definition', true],
+        ['A title', false],
+        ['a cell', true],
+      ]);
+    });
+  });
+
+  describe('inline formatting marks are markup, the text inside is prose', () => {
+    test.each([
+      ['bold and italic', 'A *bold* word and an _italic_ one.\n', 'A bold word and an italic one.'],
+      ['unconstrained marks inside a word', 'A **str**ong and __we__ak mark.\n', 'A strong and weak mark.'],
+      ['subscript and superscript', 'Water is H~2~O and E is mc^2^.\n', 'Water is H2O and E is mc2.'],
+      ['a highlight', 'A #marked# word.\n', 'A marked word.'],
+      ['an unconstrained highlight', 'A ##marked## word.\n', 'A marked word.'],
+      ['an unconstrained highlight inside a word', 'In a word##s## here.\n', 'In a words here.'],
+    ])('%s', (_label, text, expected) => {
+      expect(segmentTexts(text)).toEqual([expected]);
+    });
+  });
+
+  test('the paragraph after a table is not a fragment', () => {
+    const text = '|===\n|a |b\n|===\n\nthe results were good.\n';
+    const segments = extractProseSegments(parse(text), text);
+    expect(segments.at(-1)).toEqual(expect.objectContaining({ text: 'the results were good.' }));
+    expect(segments.at(-1)?.fragment).toBeUndefined();
+  });
+
+  describe('units of prose that are not paragraphs', () => {
+    test('a heading is its own segment, without its marker', () => {
+      expect(segmentTexts('== Results\nThe rate rose.\n')).toEqual(['Results', 'The rate rose.']);
+    });
+
+    test('each list item is its own segment, so a list of fragments is not one long sentence', () => {
+      const text = 'The gateway:\n\n. checks the token;\n. parses the body\nas JSON;\n. answers the producer.\n';
+      expect(segmentTexts(text)).toEqual([
+        'The gateway:', 'checks the token;', 'parses the body\nas JSON;', 'answers the producer.',
+      ]);
+    });
+
+    test('each description entry is its own segment, its term apart and without the separator', () => {
+      expect(segmentTexts('Broker:: stores events\nWorker:: reads them\n')).toEqual([
+        'Broker', 'stores events', 'Worker', 'reads them',
+      ]);
+      expect(segmentTexts('Broker;;\nstores events\n')).toEqual(['Broker', 'stores events']);
+    });
+
+    test('each table cell is its own segment', () => {
+      expect(segmentTexts('|===\n|Name |Meaning of it\n|other |more text\n|===\n')).toEqual([
+        'Name', 'Meaning of it', 'other', 'more text',
+      ]);
+    });
+
+    test('a block title loses its dot and stands apart from the block under it', () => {
+      expect(segmentTexts('.Startup order\nThe broker starts first.\n')).toEqual([
+        'Startup order', 'The broker starts first.',
+      ]);
+    });
+  });
+
+  describe('inline markup on a paragraph or list item continuation line', () => {
+    test.each([
+      ['a cross-reference', 'First line.\nSee <<haldane2019>> here.\n', 'haldane2019'],
+      ['an inline stem expression', 'First line.\nSecond stem:[W \\cdot T] here.\n', 'cdot'],
+      ['a footnote id', 'First line.\nSecond footnote:zzqx[A note.] here.\n', 'zzqx'],
+      ['an inline macro', 'First line.\nSee link:https://zzqx.test[] here.\n', 'zzqx'],
+      ['a bare URL', 'First line.\nSee https://zzqx.test/a here.\n', 'zzqx'],
+      ['a passthrough', 'First line.\nSee +{zzqx}+ here.\n', 'zzqx'],
+      ['an attribute reference', 'First line.\nSee {zzqx} here.\n', 'zzqx'],
+      ['an inline anchor', 'First line.\nSee [[zzqx-id]]here.\n', 'zzqx'],
+      ['a list item continuation xref', '* First item\nsee <<zzqx2019>> here.\n', 'zzqx2019'],
+      ['a description continuation stem', 'Term:: first\nsee stem:[\\zzqx] here.\n', 'zzqx'],
+    ])('%s on line two never reaches the checker', (_label, snippet, hidden) => {
+      const joined = segmentTexts(snippet).join(' | ');
+      expect(joined).not.toContain(hidden);
+      expect(joined).toContain('here.');
+    });
+
+    test('a bibliography item with an emphasised second line keeps the next anchor out of the prose', () => {
+      const text = [
+        '* [[[okafor2021,1]]] Chidinma Okafor.',
+        '_Backpressure in Pipelines_.',
+        'Technical report, 2021.',
+        '* [[[haldane2019,2]]] Rosalind Haldane.',
+        '',
+      ].join('\n');
+      const joined = segmentTexts(text).join(' | ');
+      expect(joined).not.toContain('haldane2019');
+      expect(joined).not.toContain('[[[');
+      expect(joined).not.toContain('*');
+      expect(joined).toContain('Rosalind Haldane.');
     });
   });
 
@@ -390,23 +692,21 @@ describe('extractProseSegments', () => {
       // `In section <<install-guide>>.` used to extract as `In section  .` — the author's space plus
       // the separator space standing in for the cross-reference — which the checker reported as
       // "there are 2 spaces where there should be only one" against markup the author cannot fix.
-      const [segment] = extractProseSegments(
-        parse('In section <<install-guide>>.\n'),
-        'In section <<install-guide>>.\n',
-      );
+      const text = 'See the note footnote:[A remark.].\n';
+      const [segment] = extractProseSegments(parse(text), text);
       expect(segment.text).not.toMatch(/ {2}/);
-      expect(segment.text).toBe('In section.');
+      expect(segment.text).toBe('See the note.');
     });
 
     test('a mid-sentence skip still separates the words around it', () => {
-      const text = 'See <<install-guide>> for details.\n';
+      const text = 'See [[install-guide]] for details.\n';
       const [segment] = extractProseSegments(parse(text), text);
       expect(segment.text).toBe('See for details.');
       expect(segment.text).not.toMatch(/ {2}/);
     });
 
     test('a skip never fuses the words on either side of it', () => {
-      const text = 'Prose `zzqxmono` here.\n';
+      const text = 'Prose footnote:[zzqx]here.\n';
       const [segment] = extractProseSegments(parse(text), text);
       expect(segment.text).toBe('Prose here.');
     });
@@ -418,6 +718,75 @@ describe('extractProseSegments', () => {
       const [segment] = extractProseSegments(parse(text), text);
       expect(segment.text).toBe('Hello .');
     });
+  });
+});
+
+describe('the prose of a table', () => {
+  test('skips literal and monospace cells and reads every other cell on its own', () => {
+    const text = '[cols="1,l,m,1"]\n|===\n|First cell |teh literal |teh code |Last cell\n|===\n';
+    expect(segmentTexts(text)).toEqual(['First cell', 'Last cell']);
+  });
+
+  test('reads an escaped separator as cell text, not a new cell', () => {
+    const text = '|===\n|this \\| that\n|===\n';
+    expect(segmentTexts(text)).toEqual(['this | that']);
+  });
+});
+
+describe('the prose of a compound block', () => {
+  test.each([
+    ['an example block', '====\nThe *bold* `make` teh cat.\n====\n'],
+    ['a sidebar', '****\nThe *bold* `make` teh cat.\n****\n'],
+    ['a quote block', '____\nThe *bold* `make` teh cat.\n____\n'],
+    ['an open block', '--\nThe *bold* `make` teh cat.\n--\n'],
+    ['an admonition block', '[NOTE]\n====\nThe *bold* `make` teh cat.\n====\n'],
+  ])('in %s reads without its markup', (_label, text) => {
+    expect(segmentTexts(text)).toEqual(['The bold Code teh cat.']);
+  });
+
+  test('in a list inside a sidebar is one fragment per item', () => {
+    const text = '****\n* administering servers;\n* patience.\n****\n';
+    const segments = extractProseSegments(parse(text), text);
+    expect(segments.map((segment) => [segment.text, segment.fragment === true])).toEqual([
+      ['administering servers;', true],
+      ['patience.', true],
+    ]);
+  });
+});
+
+describe('a built-in character attribute', () => {
+  test('reads as its built-in value', () => {
+    const text = 'We use {cpp} daily.\n';
+    expect(extractProseSegments(parse(text), text)[0].text).toBe('We use C++ daily.');
+  });
+
+  test('stands as a placeholder when an included file redefines it', () => {
+    const text = 'We use {cpp} daily.\n';
+    const [segment] = extractProseSegments(parse(text), text, new Set(['cpp']));
+    expect(segment.text).toBe('We use Code daily.');
+  });
+});
+
+describe('the markup a segment hides', () => {
+  test('is marked where removed markup sits between two characters', () => {
+    const text = '*The* the cat.\n';
+    const [segment] = extractProseSegments(parse(text), text);
+    expect(segment.text).toBe('The the cat.');
+    expect(segment.hidden).toEqual([3]);
+  });
+
+  test('is marked where a skipped construct was removed', () => {
+    const text = 'Prose footnote:[zzqx]here.\n';
+    const [segment] = extractProseSegments(parse(text), text);
+    expect(segment.text).toBe('Prose here.');
+    expect(segment.hidden).toEqual([6]);
+  });
+
+  test('is not marked where only collapsed spacing was skipped', () => {
+    const text = 'We saw the  the result.\n';
+    const [segment] = extractProseSegments(parse(text), text);
+    expect(segment.text).toBe('We saw the the result.');
+    expect(segment.hidden).toBeUndefined();
   });
 });
 
@@ -469,4 +838,246 @@ describe('spanToDocumentRange', () => {
     expect(from).toBe(to);
     expect(from).toBe((segment.map.at(-1) ?? 0) + 1);
   });
+});
+
+describe('extractProseSegments — verbatim paragraphs are not prose', () => {
+  test.each([
+    ['a [source] paragraph', '[source,bash]\ntidectl flow list --sort lag\n\nProse here.\n'],
+    ['a [literal] open block', '[literal]\n--\nfinsh sectoin\n--\n\nProse here.\n'],
+    ['a [comment] paragraph', '[comment]\nsome sectoin text\n\nProse here.\n'],
+    ['an indented paragraph', 'Prose here.\n\n  $ cd dir\n  $ tidectl status --json\n'],
+  ])('%s', (_label, text) => {
+    expect(segmentTexts(text)).toEqual(['Prose here.']);
+  });
+});
+
+describe('extractProseSegments — markup inside a description-list term', () => {
+  test('a code span in a term is a placeholder, and bold marks are dropped', () => {
+    expect(segmentTexts('`tidectl` flag:: def one\n\nTerm with *bold*:: def two\n')).toEqual([
+      'Code flag', 'def one', 'Term with bold', 'def two',
+    ]);
+  });
+
+  test('attribute references, cross references and macros in a term read as they do in a paragraph', () => {
+    expect(segmentTexts('{product-name} setup:: def one\n\n<<install,Installing it>>:: def two\n')).toEqual([
+      ...segmentTexts('{product-name} setup\n'), 'def one', 'Installing it', 'def two',
+    ]);
+    expect(segmentTexts('<<install>>:: See install.\n')).toEqual([...segmentTexts('<<install>>\n'), 'See install.']);
+    expect(segmentTexts('kbd:[Ctrl+C] key:: def\n')).toEqual([...segmentTexts('kbd:[Ctrl+C] key\n'), 'def']);
+  });
+});
+
+describe('extractProseSegments — macros across lines', () => {
+  test('a footnote or link whose brackets close on the next line leaves no markup', () => {
+    expect(segmentTexts('A sentence.footnote:[A footnote that\nspans two lines.] And more.\n')).toEqual([
+      'A sentence. And more.', 'A footnote that\nspans two lines.',
+    ]);
+    expect(segmentTexts('See link:https://x.org[a link\nlabel] now.\n')).toEqual(['See a link\nlabel now.']);
+  });
+});
+
+describe('extractProseSegments — data tables', () => {
+  test('each cell of a table whose format is csv is a piece of its own, not one comma-joined sentence', () => {
+    const text = '[format=csv]\n|===\nName,Role\nAlice,Engineer\n|===\n';
+    const segments = extractProseSegments(parse(text), text);
+    expect(segments.map((segment) => segment.text)).toEqual(['Name', 'Role', 'Alice', 'Engineer']);
+    expect(segments.every((segment) => segment.fragment)).toBe(true);
+  });
+
+  test.each([
+    ['quotes around a cell', ',===\n"Fast, small",b\n,===\n', ['Fast, small', 'b']],
+    ['a doubled quote', ',===\n"Say ""hi"" now",b\n,===\n', ['Say "hi" now', 'b']],
+    ['a quoted cell over two lines', ',===\nz,"One\ntwo"\n,===\n', ['z', 'One\ntwo']],
+    ['an escaped separator', ':===\nNote\\: read:b\n:===\n', ['Note: read', 'b']],
+    ['a separator of its own', '[separator=;]\n,===\na, b;c\n,===\n', ['a, b', 'c']],
+    ['a comment line between rows', ',===\na,b\n// zzqx, note\nc,d\n,===\n', ['a', 'b', 'c', 'd']],
+  ])('reads a data cell past %s', (_label, source, expected) => {
+    expect(segmentTexts(source)).toEqual(expected);
+  });
+});
+
+describe('extractProseSegments — nested tables', () => {
+  test('the cells of a `!===` table in an AsciiDoc cell are text, its fences and marks are not', () => {
+    expect(segmentTexts('|===\na|\n!===\n!*Bold* word !other\n!===\n|===\n')).toEqual(['Bold word', 'other']);
+  });
+});
+
+describe('extractProseSegments — character entities', () => {
+  test('an entity reads as the character it renders, so a word holding one stays whole', () => {
+    expect(segmentTexts('A Caf&eacute; in Z&uuml;rich &amp; na&#239;ve &#x2014; done.\n'))
+      .toEqual(['A Café in Zürich & naïve — done.']);
+  });
+
+  test('a space entity is a word break, and a soft hyphen leaves the word whole', () => {
+    expect(segmentTexts('A&nbsp;B co&shy;operate\n')).toEqual(['A B cooperate']);
+    expect(segmentTexts('micro&#8203;service &#x2060;x&#8205;y z&#xFEFF;w\n')).toEqual(['microservice xy zw']);
+  });
+
+  test('an entity it cannot read stays a word break', () => {
+    expect(segmentTexts('A &unknownthing; B\n')).toEqual(['A B']);
+  });
+});
+
+describe('extractProseSegments — paragraphs with no blank line between', () => {
+  test('a paragraph glued to a delimited block is its own text, as Asciidoctor renders it', () => {
+    expect(segmentTexts('Para one\n====\ninside the example\n====\nAfter it\n')).toEqual(['Para one', 'inside the example', 'After it']);
+    expect(segmentTexts('Text\n****\nside\n****\n')).toEqual(['Text', 'side']);
+  });
+
+  test('a definition an attribute entry cuts through is one text', () => {
+    expect(segmentTexts('Term:: text\n:note: x\nmore\n')).toEqual(['Term', 'text\nmore']);
+  });
+
+  test('a sentence a conditional directive cuts through is one text', () => {
+    expect(segmentTexts('The text here\nifdef::x[]\ncontinues here\nendif::[]\nand ends.\n')).toHaveLength(1);
+  });
+
+  test('a lone `+` line ends the paragraph above it', () => {
+    expect(segmentTexts('Para\n+\nmore\n')).toEqual(['Para', '+\nmore']);
+  });
+
+  test('admonition, quote and literal paragraphs glued to a paragraph stay apart', () => {
+    expect(segmentTexts('NOTE: A note\n====\nbody\n====\n')).toEqual(['A note', 'body']);
+  });
+});
+
+describe('extractProseSegments — blocks attached to a list item', () => {
+  test('a `+` after an attached block joins the next paragraph to the item, so it is no text', () => {
+    expect(segmentTexts('* item\n+\n----\ncode\n----\n+\nAttached.\n')).toEqual(['item', 'Attached.']);
+    expect(segmentTexts('Term:: def\n+\n.Title\n[source]\n----\nx\n----\n+\nMore.\n')).toEqual(['Term', 'def', 'Title', 'More.']);
+  });
+
+  test('a `+` after a block no list item owns stays text, as Asciidoctor renders it', () => {
+    expect(segmentTexts('----\ncode\n----\n+\nAttached.\n')).toEqual(['+\nAttached.']);
+    expect(segmentTexts('Para\n\n+\nAttached.\n')).toEqual(['Para', '+\nAttached.']);
+  });
+});
+
+describe('extractProseSegments — index terms', () => {
+  test('a flow index term is its text, and a concealed one leaves nothing', () => {
+    expect(segmentTexts('Index ((Big Cats)) and (((cats,lions))) Lions.\n')).toEqual(['Index Big Cats and Lions.']);
+  });
+});
+
+describe('extractProseSegments — inline attribute lists', () => {
+  test('any attribute list before #text# makes a span whose text is prose', () => {
+    expect(segmentTexts('and [#other]#marked# words, [x y]#zed# and [role=x]##why##not.\n')).toEqual([
+      'and marked words, zed and whynot.',
+    ]);
+  });
+});
+
+describe('extractProseSegments — labels with commas and multi-line passthroughs', () => {
+  test('a cross reference label keeps its commas', () => {
+    expect(segmentTexts('See <<sec,Installing, configuring>> now.\n')).toEqual(['See Installing, configuring now.']);
+  });
+
+  test('a +++ passthrough may run onto the next line of its paragraph', () => {
+    expect(segmentTexts('Start +++a\nb+++ end.\n')).toEqual(['Start Code end.']);
+  });
+});
+
+describe('extractProseSegments — Markdown-compatible syntax', () => {
+  test('fenced code is no prose, and a # title or a > quote loses its marks', () => {
+    expect(segmentTexts('```\nconst teh = 1;\n```\n\n## The setup\n\n> Quoted words\n> go on.\n')).toEqual([
+      'The setup', 'Quoted words\ngo on.',
+    ]);
+  });
+
+  test('the closing marks of a title are markup, when they repeat its opening ones', () => {
+    expect(segmentTexts('== Setup ==\n\n## Install ##\n\n=== Keep #\n')).toEqual(['Setup', 'Install', 'Keep #']);
+  });
+});
+
+describe('extractProseSegments — a two-line section title', () => {
+  test('is a unit of its own without its underline, and the text under it is prose', () => {
+    expect(segmentTexts('Intro.\n\nSee belo\n---------\nThe code runs.\n')).toEqual(['Intro.', 'See belo', 'The code runs.']);
+  });
+});
+
+describe('extractProseSegments — callout lists', () => {
+  test('each callout item is a fragment of its own, without its marker', () => {
+    expect(segmentTexts('<1> loads the library\n<.> prints a number\n')).toEqual(['loads the library', 'prints a number']);
+  });
+});
+
+describe('extractProseSegments — list continuation and inline leaks', () => {
+  test('a + line attaching a block to a list item is markup between two units', () => {
+    expect(segmentTexts('* item\n+\nSecond paragraph here.\n')).toEqual(['item', 'Second paragraph here.']);
+  });
+
+  test('a role in front of bold, and passthroughs, leave no markup', () => {
+    expect(segmentTexts('A [.role]*bold role* word.\n')).toEqual(['A bold role word.']);
+    expect(segmentTexts('Pass ++Code++ and +literal x+ end.\n')).toEqual(['Pass Code and Code end.']);
+  });
+
+  test('a counter stands as a placeholder', () => {
+    expect(segmentTexts('Step {counter:item} here.\n')).toEqual(['Step Code here.']);
+  });
+});
+
+describe('extractProseSegments — a callout number in prose', () => {
+  test('stands as a placeholder noun, since Asciidoctor shows it as written', () => {
+    expect(segmentTexts('Numbered markers, such as <1>, point to notes.\n')).toEqual(['Numbered markers, such as Code, point to notes.']);
+  });
+});
+
+describe('extractProseSegments — markup that does not change the rendered words leaves the segment alone', () => {
+  // A dismissed issue is keyed by its words and their neighbours in the segment text, so the segment must
+  // be the words Asciidoctor renders: formatting a neighbour keeps the dismissal.
+  test.each([
+    ['bold on a neighbouring word', 'Hello wrold here.\n', '*Hello* wrold here.\n'],
+    ['bold inside a table cell', '|===\n| Hello wrold | b\n|===\n', '|===\n| *Hello* wrold | b\n|===\n'],
+    ['an escaped mark', 'Hello wrold *here.\n', 'Hello wrold \\*here.\n'],
+  ])('%s', (_label, plain, marked) => {
+    expect(segmentTexts(marked)).toEqual(segmentTexts(plain));
+  });
+
+  test('a footnote after the sentence adds its own text and leaves the sentence alone', () => {
+    expect(segmentTexts('Hello wrold here.footnote:[x]\n')).toEqual(['Hello wrold here.', 'x']);
+  });
+});
+
+describe('extractProseSegments — the text of a footnote', () => {
+  test.each([
+    ['A note.footnote:[It holds, *say*, a \\] mark.]\n', ['A note.', 'It holds, *say*, a ] mark.']],
+    ['Two.footnote:[The first.] More.footnote:[The second.]\n', ['Two. More.', 'The first.', 'The second.']],
+    ['Old.footnoteref:[ref1,The older form.]\n', ['Old.', 'The older form.']],
+    ['Again.footnote:ref1[]\n', ['Again.']],
+  ])('%j reads as %j', (source, expected) => {
+    expect(segmentTexts(source)).toEqual(expected);
+  });
+
+  test('maps each character of the footnote back to the document', () => {
+    const text = 'A note.footnote:[It holds.] End.\n';
+    const note = extractProseSegments(parse(text), text)[1];
+    expect(note.map).toEqual(Array.from({ length: 9 }, (_, index) => text.indexOf('It holds.') + index));
+  });
+});
+
+describe('extractProseSegments — titles', () => {
+  test.each([
+    ['= Guided Tour\n\nBody.\n', ['Guided Tour', 'Body.']],
+    ['Guided Tour\n===========\n\nBody.\n', ['Guided Tour', 'Body.']],
+    ['= Book\n\nBody.\n\n= Second Part\n\nMore.\n', ['Book', 'Body.', 'Second Part', 'More.']],
+    ['= The {prod} Guide =\n', ['The Code Guide']],
+  ])('%j is checked with its title', (source, expected) => {
+    expect(segmentTexts(source)).toEqual(expected);
+  });
+});
+
+describe('a passthrough that holds only HTML tags', () => {
+  test.each([
+    ['This is +++<u>+++underlind+++</u>+++ text.', 'This is underlind text.'],
+    ['+++<u>+++Very imporant text+++</u>+++ here.', 'Very imporant text here.'],
+    ['An pass:[<b>]odd wrd pass:[</b>]here.', 'An odd wrd here.'],
+    ['One+++<br>+++two.', 'One two.'],
+    ['Press +++<b>x</b>+++ now.', 'Press Code now.'],
+  ])('%s', (source, expected) => {
+    expect(segmentTexts(`${source}\n`)).toEqual([expected]);
+  });
+});
+
+test('a comment line in a paragraph is not checked, and the text goes on below it', () => {
+  expect(segmentTexts('One two\n// tpyo\nthree.\n')).toEqual(['One two\nthree.']);
 });

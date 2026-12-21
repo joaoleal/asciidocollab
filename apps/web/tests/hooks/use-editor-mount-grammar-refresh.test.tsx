@@ -1,5 +1,6 @@
 import { render, act } from '@testing-library/react';
-import { useEditorMount } from '@/hooks/use-editor-mount';
+import { useEditorMount, NAMES_REFRESH_DELAY_MS } from '@/hooks/use-editor-mount';
+import { buildProjectSymbolIndex, type ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
 
 // The generated lezer parser ships as ESM and cannot load under the commonjs ts-jest transform, so the
 // language is built from the grammar SOURCE — the approach the other mount suites use.
@@ -90,6 +91,19 @@ async function settle(): Promise<void> {
   }
 }
 
+/** Waits out the quiet period after which a change of attribute names re-runs the checks. */
+async function waitOutNamesDelay(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, NAMES_REFRESH_DELAY_MS + 50));
+  });
+  await settle();
+}
+
+/** A real index over a main file that defines the given attribute entries. */
+function indexDefining(entries: string): ProjectSymbolIndex {
+  return buildProjectSymbolIndex('main', (id) => (id === 'main' ? `${entries}The wrold turns.\n` : null), () => null);
+}
+
 describe('useEditorMount grammar refresh wiring', () => {
   beforeEach(() => {
     refreshCalls.count = 0;
@@ -112,6 +126,67 @@ describe('useEditorMount grammar refresh wiring', () => {
     // Both scopes underline exactly the open file's issues, so widening the scope must not disturb
     // them; it only adds the OTHER files to the panel's list.
     expect(refreshCalls.count).toBe(afterActivation);
+
+    act(() => {
+      utilities.unmount();
+    });
+  });
+
+  test('re-lints when the attribute names the include tree defines change, and only then', async () => {
+    let index = indexDefining('');
+    const getProjectIndex = (): ProjectSymbolIndex => index;
+    let utilities!: ReturnType<typeof render>;
+    act(() => {
+      utilities = render(<Harness options={grammarOptions({ getProjectIndex, resolvedScope: new Map() })} />);
+    });
+    await settle();
+    const afterActivation = refreshCalls.count;
+
+    act(() => {
+      utilities.rerender(<Harness options={grammarOptions({ getProjectIndex, resolvedScope: new Map() })} />);
+    });
+    await settle();
+    expect(refreshCalls.count).toBe(afterActivation);
+
+    index = indexDefining(':apos: x\n');
+    act(() => {
+      utilities.rerender(<Harness options={grammarOptions({ getProjectIndex, resolvedScope: new Map() })} />);
+    });
+    await waitOutNamesDelay();
+    expect(refreshCalls.count).toBe(afterActivation + 1);
+
+    act(() => {
+      utilities.unmount();
+    });
+  });
+
+  test('a burst of name changes, as typing an attribute entry makes, costs one deferred re-lint', async () => {
+    let index = indexDefining('');
+    const getProjectIndex = (): ProjectSymbolIndex => index;
+    const rerenderWith = (utilities: ReturnType<typeof render>): void => {
+      act(() => {
+        utilities.rerender(<Harness options={grammarOptions({ getProjectIndex, resolvedScope: new Map() })} />);
+      });
+    };
+    let utilities!: ReturnType<typeof render>;
+    act(() => {
+      utilities = render(<Harness options={grammarOptions({ getProjectIndex, resolvedScope: new Map() })} />);
+    });
+    await settle();
+    const afterActivation = refreshCalls.count;
+
+    // Each keystroke inside `:pro:` → `:prod:` → `:produ:` defines a different name.
+    for (const name of ['pro', 'prod', 'produ']) {
+      index = indexDefining(`:${name}: x\n`);
+      rerenderWith(utilities);
+      await settle();
+    }
+    // The open file's own lint runs on its edit debounce anyway; forcing one per keystroke only
+    // queues whole passes behind the typing.
+    expect(refreshCalls.count).toBe(afterActivation);
+
+    await waitOutNamesDelay();
+    expect(refreshCalls.count).toBe(afterActivation + 1);
 
     act(() => {
       utilities.unmount();

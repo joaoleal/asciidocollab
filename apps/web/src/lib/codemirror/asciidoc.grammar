@@ -2,6 +2,8 @@
 // Block-level detection is handled by the external blockTokenizer (line-start aware).
 // Inline markup is handled by the regular @tokens section.
 @top Document { block* }
+// The text between a formatting span's marks, parsed on its own for the markup nested in it.
+@top InlineText { (inline | nl)* }
 
 @skip {}
 
@@ -16,29 +18,42 @@
 @external tokens blockTokenizer from "./asciidoc-block-tokens" {
   docTitleToken,
   heading1Token, heading2Token, heading3Token, heading4Token, heading5Token,
+  setextDocTitleToken, setextHeading1Token, setextHeading2Token, setextHeading3Token, setextHeading4Token,
+  setextUnderlineToken, quoteMarkToken, itemCommentToken, itemAttributeToken, roleSpanToken,
+  indexTermToken, concealedIndexTermToken,
   attrEntryToken,
   commentBlockDelim, commentLineToken,
   admonitionLineToken,
   admonNoteLineToken, admonTipLineToken, admonWarningLineToken, admonImportantLineToken, admonCautionLineToken,
   admonNoteAttrToken, admonTipAttrToken, admonWarningAttrToken, admonImportantAttrToken, admonCautionAttrToken,
   blockMacroToken,
-  descListToken,
+  descListToken, descTermSeparator, bareUrlToken,
   listingDelim, literalDelim, exampleDelim, sidebarDelim, quoteDelim, passthroughDelim, openDelim, tableDelim,
+  exampleEndDelim, sidebarEndDelim, quoteEndDelim, openEndDelim, tableEndDelim,
+  cellMark, literalCellMark, monoCellMark, strongCellMark, emphasisCellMark, headerCellMark, headerStyleCellMark,
+  asciidocCellMark,
+  literalCellText,
   csvTableDelim, dsvTableDelim,
+  dataCell, literalDataCell, monoDataCell, strongDataCell, emphasisDataCell, headerDataCell, headerStyleDataCell,
+  asciidocDataCell, dataCellMark, dataRowEndToken, verbatimTextToken,
   stemAttrToken, admonAttrToken,
   diagramDeclToken,
-  conditionalToken, blockAttrToken,
-  checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker,
-  inlineMacroToken, footnoteToken,
+  conditionalToken, blockAttrToken, blockAnchorToken,
+  checkDoneMarker, checkTodoMarker, unorderedMarker, orderedMarker, calloutListMarker,
+  inlineMacroToken, footnoteToken, inlineStemToken, wordBeforeMacroToken,
   blockTitleToken,
   thematicBreakToken, pageBreakToken,
   hardBreakToken,
   continuationLineToken,
   paragraphLineToken,
-  boldMarkToken, italicMarkToken, monoMarkToken,
+  verbatimParagraphToken, commentParagraphToken,
+  boldMarkToken, italicMarkToken, monoMarkToken, highlightMarkToken, subscriptMarkToken, superscriptMarkToken,
+  passthroughMarkToken, listContinuationToken, attachedContinuationToken,
+  xrefOpen,
   blockColsToken,
   authorLineToken, revisionLineToken,
-  blankLineToken
+  blankLineToken,
+  endOfInputToken
 }
 
 block {
@@ -50,6 +65,7 @@ block {
   AttributeEntry |
   CommentBlock |
   CommentLine |
+  AttachedContinuation |
   StemBlock |
   ListingBlock |
   LiteralBlock |
@@ -67,6 +83,7 @@ block {
   TableCols |
   DiagramBlockDeclaration |
   BlockAttributeLine |
+  BlockAnchor |
   ThematicBreak |
   PageBreak |
   BlockTitle |
@@ -74,38 +91,51 @@ block {
   CheckDoneItem | CheckTodoItem |
   UnorderedListItem |
   OrderedListItem |
+  CalloutListItem |
   DescriptionList |
   AdmonitionNoteParagraph | AdmonitionTipParagraph | AdmonitionWarningParagraph | AdmonitionImportantParagraph | AdmonitionCautionParagraph |
   AdmonitionParagraph |
+  VerbatimParagraph |
+  CommentParagraph |
+  QuoteParagraph |
   blankLine |
   Paragraph
 }
 
 // ── Single-line block constructs ──────────────────────────────────────────────
-DocumentTitle     { docTitleToken }
-Heading1          { heading1Token }
-Heading2          { heading2Token }
-Heading3          { heading3Token }
-Heading4          { heading4Token }
-Heading5          { heading5Token }
+// A title token is its `=` marker and the space after it; the title is inline text, as Asciidoctor
+// substitutes it (`== Configuring `app.conf``, `= The {product} Guide`).
+// A two-line (setext) title opens with a zero-width token, its text on the first line and its
+// underline (`=====`, `-----`, `~~~~~`, `^^^^^`, `+++++`) on the second.
+DocumentTitle     { docTitleToken titleText | setextDocTitleToken titleText SetextUnderline }
+Heading1          { heading1Token titleText | setextHeading1Token titleText SetextUnderline }
+Heading2          { heading2Token titleText | setextHeading2Token titleText SetextUnderline }
+Heading3          { heading3Token titleText | setextHeading3Token titleText SetextUnderline }
+Heading4          { heading4Token titleText | setextHeading4Token titleText SetextUnderline }
+SetextUnderline   { setextUnderlineToken }
+Heading5          { heading5Token titleText }
+titleText         { inlineContent lineEnd }
 AttributeEntry    { attrEntryToken }
 CommentLine       { commentLineToken }
 // Legacy fallback: `admonitionLineToken` is never emitted (per-severity tokens handle all valid
 // label prefixes). This rule is unreachable at runtime but kept so the token declaration compiles.
 AdmonitionParagraph { admonitionLineToken AdmonitionContinuation* }
-AdmonitionContinuation { paragraphLineToken }
-AdmonitionNoteParagraph      { AdmonNotePfx      inlineContent? nl AdmonitionContinuation* }
-AdmonitionTipParagraph       { AdmonTipPfx       inlineContent? nl AdmonitionContinuation* }
-AdmonitionWarningParagraph   { AdmonWarningPfx   inlineContent? nl AdmonitionContinuation* }
-AdmonitionImportantParagraph { AdmonImportantPfx inlineContent? nl AdmonitionContinuation* }
-AdmonitionCautionParagraph   { AdmonCautionPfx   inlineContent? nl AdmonitionContinuation* }
+AdmonitionContinuation { paragraphLineToken continuationText }
+AdmonitionNoteParagraph      { AdmonNotePfx      inlineContent? lineEnd (AdmonitionContinuation | ItemComment)* }
+AdmonitionTipParagraph       { AdmonTipPfx       inlineContent? lineEnd (AdmonitionContinuation | ItemComment)* }
+AdmonitionWarningParagraph   { AdmonWarningPfx   inlineContent? lineEnd (AdmonitionContinuation | ItemComment)* }
+AdmonitionImportantParagraph { AdmonImportantPfx inlineContent? lineEnd (AdmonitionContinuation | ItemComment)* }
+AdmonitionCautionParagraph   { AdmonCautionPfx   inlineContent? lineEnd (AdmonitionContinuation | ItemComment)* }
 BlockMacro        { blockMacroToken }
-// A description-list entry. The external tokenizer emits `descListToken` for ONLY the term plus its
-// `::`/`;;` separator (not the rest of the line), so any definition on the same line is parsed as
-// `inlineContent` and reads as body text — keeping it the same colour as a wrapped continuation line.
-DescriptionList   { DescTerm inlineContent? nl DescriptionContinuation* }
-DescTerm          { descListToken }
-BlockTitle        { blockTitleToken }
+// A description-list entry. Asciidoctor finds the term on the raw line (any text up to the first
+// `::`/`:::`/`::::`/`;;` a space or the line end follows), then renders it with a paragraph's inline
+// markup. So `descListToken` is only the term's indent (often zero-width), the term is inline text, and
+// `descTermSeparator` is the separator; any definition on the same line is `inlineContent`, body text
+// like a wrapped continuation line.
+DescriptionList   { DescTerm inlineContent? lineEnd (DescriptionContinuation | ListContinuation | ItemComment | ItemAttribute)* }
+DescTerm          { descListToken inline* descTermSeparator }
+// A block title `.Title`: the token is the leading `.`, and the title text carries inline markup.
+BlockTitle        { blockTitleToken inlineContent? lineEnd }
 Conditional       { conditionalToken }
 // A table column-format specifier line `[cols="1,>2"]` (FR-046). The external tokenizer recognises a
 // `[cols=…]` block-attribute line specifically and emits `blockColsToken` (whole line) so the cols
@@ -117,6 +147,14 @@ TableCols          { blockColsToken }
 // delimiter) so it highlights distinctly from a generic `[source,ruby]` block-attribute line.
 DiagramBlockDeclaration { diagramDeclToken }
 BlockAttributeLine { blockAttrToken }
+// A paragraph (or `--` open block) that a verbatim style above makes code, verbatim text or raw
+// output (`[source,bash]`, `[literal]`, `[pass]`), or that is indented: one token, never prose.
+VerbatimParagraph  { verbatimParagraphToken }
+// A paragraph or open block under `[comment]`: Asciidoctor drops it from the output.
+CommentParagraph   { commentParagraphToken }
+// A block anchor `[[id]]` / `[[id, reftext]]` alone on a line: block metadata naming the block below.
+// Its own node (not a `BlockAttributeLine`) so it keeps the anchor colour an inline `[[id]]` has.
+BlockAnchor        { blockAnchorToken }
 ThematicBreak     { thematicBreakToken }
 PageBreak         { pageBreakToken }
 
@@ -130,28 +168,46 @@ PageBreak         { pageBreakToken }
 // Principal text is OPTIONAL: an empty marker line (`. ` / `* ` with nothing after) is still a list
 // item, and a glued following line is its principal-text continuation — so an empty item never breaks
 // the list (it would otherwise error-recover and drop the rest of the list to a paragraph).
-UnorderedListItem { UnorderedMark inlineContent? nl Continuation* }
-OrderedListItem   { OrderedMark   inlineContent? nl Continuation* }
-Continuation            { continuationLineToken }
-DescriptionContinuation { continuationLineToken }
+UnorderedListItem { UnorderedMark inlineContent? lineEnd itemContinuation* }
+OrderedListItem   { OrderedMark   inlineContent? lineEnd itemContinuation* }
+// A callout list item `<1> text` / `<.> text`, explaining the numbered callout in the code above it.
+CalloutListItem   { CalloutListMark inlineContent? lineEnd itemContinuation* }
+Continuation            { continuationLineToken continuationText }
+// A `+` line joining the next block to the list item or entry above (a list continuation).
+ListContinuation        { listContinuationToken }
+// A `+` after a block attached to a list item, which attaches the next block too.
+AttachedContinuation    { attachedContinuationToken }
+itemContinuation        { Continuation | ListContinuation | ItemComment | ItemAttribute }
+// A comment line inside a paragraph, a list item's or a description's text: Asciidoctor drops it and the text goes on.
+ItemComment[@name=CommentLine] { itemCommentToken }
+// An attribute entry right under a `+`, or under a definition written on its term's line, is dropped too.
+ItemAttribute[@name=AttributeEntry] { itemAttributeToken }
+DescriptionContinuation { continuationLineToken continuationText }
 
 // ── Delimited blocks ──────────────────────────────────────────────────────────
 ListingBlock     { ListingFence     blockBody ListingFence }
 LiteralBlock     { LiteralFence     blockBody LiteralFence }
-ExampleBlock     { ExampleFence     blockBody ExampleFence }
-SidebarBlock     { SidebarFence     blockBody SidebarFence }
-QuoteBlock       { QuoteFence       blockBody QuoteFence }
 PassthroughBlock { PassthroughFence blockBody PassthroughFence }
-OpenBlock        { OpenFence        blockBody OpenFence }
+
+// Compound blocks hold ordinary blocks, as in Asciidoctor: paragraphs, lists, tables and nested
+// delimited blocks, never a section heading. The tokenizer emits the CLOSING fence as its own token,
+// and only for a line that repeats the innermost open fence exactly (the parse context tracks the
+// open fences); any other fence line opens a nested block. One token for both would leave the parser
+// unable to tell a closing fence from the opening of a nested block of the same type.
+ExampleBlock     { ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+SidebarBlock     { SidebarFence<sidebarDelim> compoundBody SidebarFence<sidebarEndDelim> }
+QuoteBlock       { QuoteFence<quoteDelim>     compoundBody QuoteFence<quoteEndDelim> }
+OpenBlock        { OpenFence<openDelim>       compoundBody OpenFence<openEndDelim> }
+compoundBody     { block* }
 CommentBlock     { commentBlockDelim blockBody commentBlockDelim }
 
 StemBlock        { StemAnnotation   PassthroughFence blockBody PassthroughFence }
 // Legacy fallback: `admonAttrToken` is never emitted (per-severity tokens handle all [NOTE]/[TIP]/…).
-AdmonitionBlock  { AdmonAnnotation  ExampleFence     blockBody ExampleFence }
+AdmonitionBlock  { AdmonAnnotation  ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
 
-TableBlock       { TableFence tableBody TableFence }
-CsvTableBlock    { CsvTableFence blockBody CsvTableFence }
-DsvTableBlock    { DsvTableFence blockBody DsvTableFence }
+TableBlock       { TableFence<tableDelim> tableBody TableFence<tableEndDelim> }
+CsvTableBlock    { CsvTableFence dataBody CsvTableFence }
+DsvTableBlock    { DsvTableFence dataBody DsvTableFence }
 
 // ── Named wrappers for highlight-system access ──────────────────────────────
 // Lezer only exposes PascalCase grammar rules as named nodes in the parse tree;
@@ -160,16 +216,17 @@ DsvTableBlock    { DsvTableFence blockBody DsvTableFence }
 // on each token range without requiring a heavier grammar refactor.
 
 // Block fence delimiters — shared across block types
-ExampleFence     { exampleDelim }
-SidebarFence     { sidebarDelim }
-QuoteFence       { quoteDelim }
-OpenFence        { openDelim }
+// The opening and closing fences of a compound block are one node type each, so both highlight alike.
+ExampleFence<delim> { delim }
+SidebarFence<delim> { delim }
+QuoteFence<delim>   { delim }
+OpenFence<delim>    { delim }
 ListingFence     { listingDelim }
 LiteralFence     { literalDelim }
 PassthroughFence { passthroughDelim }
 CsvTableFence    { csvTableDelim }
 DsvTableFence    { dsvTableDelim }
-TableFence       { tableDelim }
+TableFence<delim> { delim }
 
 // Block-attribute annotation lines ([stem], [NOTE], etc.)
 StemAnnotation    { stemAttrToken }
@@ -190,29 +247,76 @@ AdmonCautionPfx      { admonCautionLineToken }
 // List item markers
 UnorderedMark { unorderedMarker }
 OrderedMark   { orderedMarker }
+CalloutListMark { calloutListMarker }
 CheckDoneMark { checkDoneMarker }
 CheckTodoMark { checkTodoMarker }
 
-AdmonitionNoteBlock      { AdmonNoteAnnotation      ExampleFence blockBody ExampleFence }
-AdmonitionTipBlock       { AdmonTipAnnotation       ExampleFence blockBody ExampleFence }
-AdmonitionWarningBlock   { AdmonWarningAnnotation   ExampleFence blockBody ExampleFence }
-AdmonitionImportantBlock { AdmonImportantAnnotation ExampleFence blockBody ExampleFence }
-AdmonitionCautionBlock   { AdmonCautionAnnotation   ExampleFence blockBody ExampleFence }
+// The metadata Asciidoctor collects between a style line and the block it styles: the tokenizer emits
+// the style token only when an opening example fence follows these lines.
+admonitionMeta { BlockTitle | BlockAttributeLine | BlockAnchor | CommentLine | blankLine }
+AdmonitionNoteBlock      { AdmonNoteAnnotation      admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionTipBlock       { AdmonTipAnnotation       admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionWarningBlock   { AdmonWarningAnnotation   admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionImportantBlock { AdmonImportantAnnotation admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
+AdmonitionCautionBlock   { AdmonCautionAnnotation   admonitionMeta* ExampleFence<exampleDelim> compoundBody ExampleFence<exampleEndDelim> }
 
-CheckDoneItem  { CheckDoneMark inlineContent? nl Continuation* }
-CheckTodoItem  { CheckTodoMark inlineContent? nl Continuation* }
+CheckDoneItem  { CheckDoneMark inlineContent? lineEnd itemContinuation* }
+CheckTodoItem  { CheckTodoMark inlineContent? lineEnd itemContinuation* }
 
 AuthorLine   { authorLineToken }
 RevisionLine { revisionLineToken }
 
 blockBody   { bodyLine* }
-bodyLine    { rawBodyLine | blankLine }
+// `verbatimTextToken` is the part of a line up to the separator that ends the table cell the block is in.
+bodyLine    { rawBodyLine | verbatimTextToken | blankLine }
 
-tableBody   { (tableRow | blankLine)* }
-tableRow    { TableCellMark inlineContent nl }
-// Named wrapper so the leading `|` cell separator carries the muted markup colour (FR-046). Only the
-// row-leading pipe is modelled here; any further `|` on the line falls into inlineContent.
-TableCellMark { tableCellMark }
+// The rows of a table of delimited data. Asciidoctor splits them into cells first (a quoted cell may hold
+// separators and lines), then reads each cell in its column's style. A cell is one token, quotes included;
+// the language parses the text in it on its own and lays that tree over it.
+// A line that is gone before a table is split into cells: a comment, or a directive resolved before that.
+droppedLine { CommentLine | Conditional | BlockMacro }
+dataBody { (dataTableCell | DataCellMark | dataRowEndToken | blankLine | droppedLine)* }
+dataTableCell {
+  DataCell | LiteralDataCell | MonospaceDataCell | StrongDataCell | EmphasisDataCell | HeaderDataCell |
+  HeaderStyleDataCell | AsciidocDataCell
+}
+DataCell            { dataCell }
+LiteralDataCell     { literalDataCell }
+MonospaceDataCell   { monoDataCell }
+StrongDataCell      { strongDataCell }
+EmphasisDataCell    { emphasisDataCell }
+HeaderDataCell      { headerDataCell }
+HeaderStyleDataCell { headerStyleDataCell }
+AsciidocDataCell    { asciidocDataCell }
+// The separator between two cells of a row.
+DataCellMark        { dataCellMark }
+
+// A table is a run of cells, as Asciidoctor reads it: each starts at an unescaped separator, mid-line
+// too, and runs to the next one, across lines. The tokenizer names the cell's style in its mark (from
+// the cell's specifier, else its column in `cols`; none in the header row), and the style decides how
+// the text parses: a literal cell is verbatim, an AsciiDoc cell holds blocks, the rest are inline text.
+tableBody   { (blankLine | droppedLine)* LeadingTableCell? tableCell* }
+tableCell {
+  TableCell | LiteralTableCell | MonospaceTableCell | StrongTableCell | EmphasisTableCell | HeaderTableCell |
+  HeaderStyleTableCell | AsciidocTableCell
+}
+TableCell          { TableCellMark<cellMark>          cellText? }
+// Text before a table's first separator is a cell too: Asciidoctor recovers that way.
+LeadingTableCell[@name=TableCell] { inline cellText? }
+LiteralTableCell   { TableCellMark<literalCellMark>   literalCellBody }
+MonospaceTableCell { TableCellMark<monoCellMark>      cellText? }
+StrongTableCell    { TableCellMark<strongCellMark>    cellText? }
+EmphasisTableCell  { TableCellMark<emphasisCellMark>  cellText? }
+// A cell of the header row, and a body cell in a header-styled (`h`) column, which only looks like one.
+HeaderTableCell    { TableCellMark<headerCellMark>    cellText? }
+HeaderStyleTableCell { TableCellMark<headerStyleCellMark> cellText? }
+AsciidocTableCell  { TableCellMark<asciidocCellMark>  block* }
+// A comment line is dropped before the table is split into cells, so it may stand anywhere in one.
+cellText        { (inline | nl | blankLineToken | droppedLine)+ }
+literalCellBody { (LiteralCellText | nl | blankLineToken | droppedLine)* }
+LiteralCellText { literalCellText }
+// The separator with the specifier written before it (`|`, `a|`, `2+|`): markup, so it recedes.
+TableCellMark<mark> { mark }
 
 // A blank line is a bare newline OR a whitespace-only line (the external tokenizer emits
 // `blankLineToken` for spaces/tabs followed by a newline) — both separate blocks in AsciiDoc.
@@ -223,8 +327,24 @@ blankLine   { nl | blankLineToken }
 // continuation, even if it looks like a heading or list marker (Asciidoctor only recognises
 // block constructs at a block boundary). The external tokenizer emits paragraphLineToken for
 // those lines, so the markers never start a new block mid-paragraph.
-Paragraph             { inlineContent nl ParagraphContinuation* }
-ParagraphContinuation { paragraphLineToken }
+Paragraph             { inlineContent lineEnd (ParagraphContinuation | ItemComment)* }
+// A Markdown quote: `> ` lines up to a blank line, lazy lines (no `> `) included, read as one paragraph
+// of the quote. The marks are markup; the text is a paragraph's.
+QuoteParagraph        { QuoteMark inlineContent? lineEnd (QuoteContinuation | ItemComment)* }
+QuoteContinuation[@name=ParagraphContinuation] { paragraphLineToken QuoteMark? continuationText }
+QuoteMark             { quoteMarkToken }
+ParagraphContinuation { paragraphLineToken continuationText }
+// The text of an absorbed line. `paragraphLineToken` / `continuationLineToken` are ZERO-WIDTH markers
+// the external tokenizer emits at the start of a line it has decided belongs to the open block; the
+// line itself is ordinary inline content, because Asciidoctor substitutes a paragraph's (or a list
+// item's) later lines exactly as it does its first. When the marker spanned the whole line, nothing
+// on it was parsed: an xref key, a stem expression or a code span on line two was plain text to the
+// highlighter and to the spell and grammar checkers.
+continuationText { inlineContent lineEnd }
+// The last line of a file may lack its newline, so the zero-width `endOfInputToken` stands in for it
+// there (an optional `nl` would be ambiguous: a line may begin with the same inline tokens a new
+// paragraph does).
+lineEnd { nl | endOfInputToken }
 inlineContent { inline+ }
 
 // CONSTRAINED-FORMATTING NOTE: Bold / Italic / Monospace are now boundary-aware (US12/FR-044) —
@@ -237,38 +357,47 @@ inlineContent { inline+ }
 inline {
   Bold | Italic | Monospace | Highlight | Subscript | Superscript |
   RoleSpan |
-  InlineSet | AttributeReference | CrossReference | Footnote | InlineMacro |
-  Passthrough | BiblioAnchor | InlineAnchor | Replacement | Entity | Callout |
+  InlineSet | AttributeReference | CounterReference | CrossReference | Footnote | InlineMacro |
+  Passthrough | BiblioAnchor | InlineAnchor | Replacement | Entity | Callout | IndexTerm | ConcealedIndexTerm |
   UiMacro | InlineStem | Link | SmartQuote | HardBreak |
-  inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback
+  inlineWord | wordBeforeMacroToken | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback | sentencePunct | Escape
 }
 
 // Bold/Italic/Monospace are emitted as a SINGLE boundary-checked external token spanning the whole
 // `*…*` / `**…**` (etc.) run — the constrained/unconstrained word-boundary rule (FR-044; SC-016)
 // needs lookbehind the `@tokens` DFA cannot express, so the external tokenizer (which sees the
 // preceding char) decides whether a mark opens a span at all. An in-word mark (`a*b*c`, `2*3*4`)
-// emits no token and falls through to plain text. The whole span is one token (no inner nesting),
-// trading nested-construct highlighting for boundary correctness — the chosen tradeoff per SC-016.
+// emits no token and falls through to plain text. The whole span is one token; the language parses the
+// text between its marks on its own (`InlineText`) and lays that tree over it.
 Bold       { boldMarkToken }
 Italic     { italicMarkToken }
 Monospace  { monoMarkToken }
-Highlight  { hashMark         innerContent hashMark }
-Subscript  { tildeMark        innerContent tildeMark }
-Superscript { caretMark       innerContent caretMark }
+// Highlight follows the bold rules; a sub- or superscript is a run with no space between its marks,
+// anywhere in a word (`H~2~O`, `x^2^`). An unpaired mark (`Issue #42`, `~5 min`) is plain text.
+Highlight  { highlightMarkToken }
+Subscript  { subscriptMarkToken }
+Superscript { superscriptMarkToken }
 
-// Role-based inline span `[.role]#text#` (constrained) or `[.role]##text##` (unconstrained) (US14,
-// FR-021b). One self-contained token so the leading `[` never leaks to `punctFallback`. EVERY role
-// span is tokenised the same way and highlighted generically; the inline-style registry adds a
-// DISTINCT emphasis for KNOWN roles via a decoration (asciidoc-highlight-tags maps the generic tag).
-RoleSpan   { roleSpanMark }
+// A span with an attribute list: `[.role]#text#`, `[#id]#text#`, `[x y]##text##`. One external token,
+// boundary-checked like the other marks, so the leading `[` never leaks to `punctFallback`. EVERY span
+// is highlighted generically; the inline-style registry adds a DISTINCT emphasis for KNOWN roles via a
+// decoration (asciidoc-highlight-tags maps the generic tag).
+RoleSpan   { roleSpanToken }
 
-innerContent { (inlineWord | spaceTok | punctFallback | ltFallback | quoteFallback | markFallback)+ }
+// An index term: `((term))` shows its text, `(((primary, secondary)))` is hidden.
+IndexTerm          { indexTermToken }
+ConcealedIndexTerm { concealedIndexTermToken }
+
 
 // Inline attribute assignment `{set:name:value}` / `{set:name!}` (FR-040/FR-042). Highlighted as an
 // attribute construct (same tag as a `{name}` reference). Distinct token so it wins over a `{`-started
 // reference; the `set:` literal makes the discrimination unambiguous.
+// A backslash and the markup character it escapes; Asciidoctor renders the character alone.
+Escape             { escapeMark }
 InlineSet          { inlineSet }
 AttributeReference { attrRef }
+// `{counter:name}` / `{counter2:name:start}`: a counter, which Asciidoctor renders as its next value.
+CounterReference   { counterRef }
 // A cross-reference `<<target>>` or `<<target,label>>`. The target id and the optional display
 // label are distinct sub-nodes (FR-045) so the theme can colour them differently (target = link,
 // label = body text). The interior tokens come from the scoped `@local tokens` group (below the main
@@ -277,29 +406,34 @@ AttributeReference { attrRef }
 // guard (see `xrefOpen`): a single-character target like `<<x>>` therefore leaves nothing for the
 // target chunk to match. Requiring it made that xref fail to parse, so the node stopped at `<<x` and
 // the trailing `>>` leaked out as ordinary prose (reaching the spell/grammar checker as markup).
+// The external tokenizer emits `xrefOpen` (`<<` and the target's first character) only when the `>>`
+// follows in the same paragraph, so a stray `<<` (`1<<4`) is plain text via `ltFallback` instead of
+// an xref whose interior ran on through every following block.
 CrossReference     { xrefOpen XrefTarget? (xrefSep XrefLabel)? xrefClose }
 XrefTarget         { xrefChunkChars }
-XrefLabel          { xrefChunkChars }
+// A label may hold commas: only the first one separates it from the target.
+XrefLabel          { (xrefChunkChars | xrefSep)+ }
 // The external tokenizer only fires at line start, so footnotes / inline macros that appear
 // MID-line are recognised by the `@token` alternatives below (FR-026/052). At line start the
 // external token wins (it runs first); mid-line it declines and the `@token` matches — both
 // produce the same node, so highlighting is identical wherever the construct appears.
 Footnote           { footnoteToken | footnoteMark }
-InlineMacro        { inlineMacroToken | inlineMacroMark }
+InlineMacro        { inlineMacroToken | inlineMacroMark | targetlessMacroMark }
 
 // Inline constructs gated by dedicated higher-priority tokens (T019 / grammar-tokens.md).
 // Each only matches its full shape; an unmatched lone starter char falls through to
 // `punctFallback` / `ltFallback` so ordinary prose (arithmetic, parentheses, `Q&A`,
 // comparisons) still tokenizes without parser errors.
-Passthrough   { passMark }
+// `+++raw+++`, `++raw++` anywhere, and `+raw+` at word boundaries, as Asciidoctor matches them.
+Passthrough   { passthroughMarkToken }
 InlineAnchor  { anchorMark }
 BiblioAnchor  { biblioMark }
 Replacement   { replacementMark }
 Entity        { entityMark }
 Callout       { calloutMark }
 UiMacro       { uiMacroMark }
-InlineStem    { stemMark }
-Link          { bareUrl }
+InlineStem    { inlineStemToken | stemMark }
+Link          { bareUrlToken }
 SmartQuote    { smartDoubleQuote | smartSingleQuote }
 // Trailing " +" before a line end. Emitted by the external tokenizer (it needs the
 // preceding-space + following-newline lookahead that `@tokens` cannot express).
@@ -309,51 +443,28 @@ HardBreak     { hardBreakToken }
   // UI/math macros share a letter prefix with `inlineWord`, so the DFA needs an explicit
   // order. Precedence only applies when the macro token actually matches its full `name:[…]`
   // shape; a plain word that merely starts with the same letters still falls to `inlineWord`.
-  @precedence { inlineSet, attrRef, footnoteMark, stemMark, uiMacroMark, inlineMacroMark, bareUrl, inlineWord }
+  @precedence { inlineSet, counterRef, attrRef, footnoteMark, stemMark, targetlessMacroMark, uiMacroMark, inlineMacroMark, inlineWord }
 
   // Raw body line — any non-empty line inside delimited blocks
   rawBodyLine { ![\n]+ "\n" }
-
-  // Table cell start (inline in table rows)
-  tableCellMark { "|" }
 
   // Inline markup delimiters
   // A lone emphasis-mark char (`*`, `_`, backtick) that the external tokenizer did NOT consume as a
   // constrained/unconstrained span (FR-044). Kept as plain text so prose with an unpaired/in-word
   // mark (`a*b`, `f(x)_i`, `` a`b ``) still tokenizes without a parser error. The external span token
   // wins whenever a valid span exists (external tokens run before `@tokens`).
-  markFallback     { $[*_`] }
-  hashMark         { "#" }
-  tildeMark        { "~" }
-  caretMark        { "^" }
-
-  // Role-based inline span `[.role]#text#` / `[.role]##text##` (FR-021b). The role attribute list is
-  // one or more `.name` segments (`[.role1.role2]`); the body is `#…#` (constrained) or `##…##`
-  // (unconstrained), forbidding a newline so an unterminated span never swallows following lines.
-  // Spans its full shape so the leading `[.` never leaks a stray `[` into prose (it wins over the
-  // `[` `punctFallback` by longest match).
-  roleSpanMark {
-    "[" ("." $[a-zA-Z0-9] $[a-zA-Z0-9_-]*)+ "]"
-    ( "##" ![#\n]+ "##" | "#" ![#\n]+ "#" )
-  }
+  markFallback     { $[*_`#~^] }
 
   // Inline construct tokens
   attrRef { "{" $[a-zA-Z0-9_] $[a-zA-Z0-9_-]* "}" }
+  counterRef { "{" ("counter" | "counter2") ":" ![}\n]+ "}" }
   // Inline attribute assignment `{set:name:value}` (set) or `{set:name!}` (unset). The `set:` literal
   // and the `!`/`:`-gated tail keep it from colliding with a plain `{name}` reference (which forbids
   // `:`). Wins over `attrRef` by the explicit precedence (both begin with `{`).
   inlineSet { "{set:" $[a-zA-Z0-9_] $[a-zA-Z0-9_-]* ("!" | ":" ![}\n]*) "}" }
-  // Cross-reference opening delimiter (FR-045). The interior (target id, optional `,`-separated
-  // label) and the closing `>>` are matched by a SCOPED `@local tokens` group below so the
-  // comma/target/label tokens never leak into ordinary prose tokenization. The `<<` must be followed
-  // by a non-space, non-`<`/`>` char so a bare `a << b` (space after) or a `<<<` page break stays
-  // plain text via `ltFallback` rather than opening an xref that never closes (a parse error).
-  xrefOpen        { "<<" ![ \t<>\n] }
 
   // Inline constructs (T019). Each is a single token spanning its full shape so a partial
   // match (e.g. a lone starter char) never leaks a stray sub-token into surrounding prose.
-  // passMark's inner run forbids spaces so spaced arithmetic (`1 + 2`) is not a passthrough.
-  passMark        { "+" ![+ \t\n]+ "+" }
   biblioMark      { "[[[" ![\]\n]+ "]]]" }
   anchorMark      { "[[" ![\]\n]+ "]]" }
   replacementMark { "(C)" | "(R)" | "(TM)" }
@@ -366,14 +477,18 @@ HardBreak     { hardBreakToken }
   uiMacroMark { ("kbd:" | "btn:") "[" ![\]\n]+ "]" }
   stemMark    { ("stem:" | "latexmath:" | "asciimath:") "[" ![\]\n]* "]" }
 
-  // Bare auto-linked URL. The `://` scheme discriminator makes the `@precedence` over
-  // `inlineWord` safe — a plain word that merely contains a colon never matches.
-  bareUrl { ("https://" | "http://" | "ftp://" | "irc://") ![ \t\n\[\]<>]+ }
+  // A bare URL is the external `bareUrlToken`: Asciidoctor matches one only after a boundary and never
+  // ends it in sentence punctuation, which the DFA cannot express.
 
   // Generic mid-line inline macro `name:target[args]` (link/mailto/menu/xref/image/…). A SINGLE
   // colon after the name (the char after it is not `:`/`[`/space) keeps block macros (`name::`)
-  // and the immediate-`[` UI/math macros out; it requires `[args]` so a plain `note:foo` stays text.
-  inlineMacroMark { $[a-zA-Z] $[a-zA-Z0-9-]* ":" ![:\[ \t\n] ![\[\n]* "[" ![\]\n]* "]" }
+  // and the immediate-`[` UI/math macros out; it requires `[args]` so a plain `note:foo` stays text. The
+  // target holds no space (`Note:see the docs [sic]` is prose); the few macros whose target may are
+  // read by the external tokenizer.
+  inlineMacroMark { $[a-zA-Z] $[a-zA-Z0-9-]* ":" ![:\[ \t\n] ![\[ \t\n]* "[" ![\]\n]* "]" }
+  // The inline macros whose target is empty, so `inlineMacroMark` (which needs one) misses them:
+  // index terms and the inline passthrough. Unparsed, an `indexterm:[…]` reached the checker as text.
+  targetlessMacroMark { ("indexterm:" | "indexterm2:" | "pass:") "[" ![\]\n]* "]" }
   // Mid-line footnote `footnote:[…]`.
   footnoteMark { "footnote:[" ![\]\n]* "]" }
 
@@ -385,12 +500,22 @@ HardBreak     { hardBreakToken }
 
   // Lone narrowed-out starter chars that began no construct — kept as plain text so prose
   // tokenizes without parser errors (`1 + 2`, `f(x)`, `Q&A`, `a < b`, `[note]`, `don't`, `"x"`).
-  punctFallback { $[+\[(&] }
+  punctFallback { $[+\[(&\\{|] }
+  // A backslash escapes the markup character after it (`\*not bold*`, a table's `\|`): the pair is
+  // plain text, so the character opens nothing. A lone backslash (`C:\Users`) is plain text too.
+  escapeMark { "\\" $[*_`#^~+{\[<|'"\\] }
   ltFallback    { "<" }
   quoteFallback { $["'] }
 
-  // Generic inline word — excludes markup starters, whitespace, newlines
-  inlineWord { ![\n *\t_`#~^{<\\+\[(&"']+ }
+  // Sentence punctuation, a token of its own so a word ends before it: Asciidoctor matches a footnote
+  // or an inline macro with no boundary in front, and `disk space.footnote:[…]` is the usual spelling.
+  // Inside a word run the macro was never seen and its text reached the checker as prose.
+  // A colon is one too, so a description-list term's separator is never inside a word.
+  sentencePunct { $[.,;:!?)] }
+
+  // A `|` ends a word too: in a table it opens a cell with no space needed before it (`|Name|Default`).
+  // Generic inline word (up to a macro glued to it, `claimfootnote:[…]`, it is `wordBeforeMacroToken`) — excludes markup starters, sentence punctuation, whitespace, newlines
+  inlineWord { ![\n *\t_`#~^{<\\+\[(&"'.,;:!?)|]+ }
   spaceTok   { $[ \t]+ }
 
   nl { "\n" }

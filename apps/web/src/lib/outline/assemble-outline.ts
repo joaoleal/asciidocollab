@@ -1,5 +1,5 @@
 import { assembleIncludes, type UnresolvedInclude } from '@/workers/assemble-includes';
-import { computeHeadingLevels } from '@/lib/codemirror/asciidoc-effective-levels';
+import { computeHeadingLevels, headingTitle } from '@/lib/codemirror/asciidoc-effective-levels';
 import { ConditionalRegionStack } from '@/lib/asciidoc/conditional-regions';
 import { substitutePathAttributes } from '@/lib/asciidoc/include-path';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
@@ -46,7 +46,6 @@ export interface AssembleOutlineInput {
 }
 
 const EMPTY_SCOPE: ReadonlyMap<string, string> = new Map();
-const HEADING_PREFIX_RE = /^={1,6}\s+/;
 // AsciiDoc attribute-definition lines: `:name: value` (set) and `:name!:` (unset). Matched per line
 // while scanning so `{attr}` titles resolve against attributes defined earlier in the (assembled)
 // document — AsciiDoc's define-before-use, document-order semantics.
@@ -108,7 +107,8 @@ function extractHeadingsFromText(
     const active = !inactiveLines[lineNumber];
     // Maintain verbatim-block state so attribute definitions inside listing/literal/passthrough/
     // comment blocks (and `//` line comments) are treated as literal text, not real definitions.
-    const fence = VERBATIM_FENCE_RE.exec(rawLine);
+    // The underline of a two-line title is no fence.
+    const fence = headingByLine.get(index)?.underlined ? null : VERBATIM_FENCE_RE.exec(rawLine);
     const insideVerbatim = openVerbatimDelimiter !== null;
     if (insideVerbatim) {
       if (fence && fence[1] === openVerbatimDelimiter) openVerbatimDelimiter = null;
@@ -118,8 +118,7 @@ function extractHeadingsFromText(
     const isVerbatim = insideVerbatim || fence !== null;
     const info = headingByLine.get(lineNumber);
     if (info && active && !info.beyondMax && !info.discrete && info.effectiveLevel >= 0) {
-      const prefixMatch = rawLine.match(HEADING_PREFIX_RE);
-      const rawTitle = prefixMatch ? rawLine.slice(prefixMatch[0].length) : rawLine;
+      const rawTitle = headingTitle(rawLine, info);
       const title = substitutePathAttributes(rawTitle, attributes).trim();
       const provenance = getProvenance(info.line);
       entries.push({

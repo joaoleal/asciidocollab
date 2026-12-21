@@ -147,6 +147,31 @@ describe('SPELLCHECK_SKIP_NODES', () => {
     });
   });
 
+  test('the placeholder noun for a construct is not spell-checked in a dictionary without it', async () => {
+    const spanishDic = ['3', 'ejecute', 'ahora', 'un'].join('\n') + '\n';
+    globalThis.fetch = (async (input: RequestInfo | URL) =>
+      okResponse(String(input).endsWith('.aff') ? FAKE_AFF : spanishDic)) as unknown as typeof fetch;
+    await withFreshModule(async ({ asciidocSpellcheckSource }) => {
+      const view = makeView('Ejecute `make` ahora, un {tool} y an `x` zzqx.\n');
+      const diagnostics = await asciidocSpellcheckSource(() => [], 'es', true)(view);
+      const words = diagnostics.map((diagnostic: Diagnostic) => view.state.sliceDoc(diagnostic.from, diagnostic.to));
+      expect(words).toEqual(['an', 'zzqx']);
+      view.destroy();
+    });
+  });
+
+  test('a word holding a built-in character is still spell-checked', async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) =>
+      okResponse(String(input).endsWith('.aff') ? FAKE_AFF : FAKE_DIC)) as unknown as typeof fetch;
+    await withFreshModule(async ({ asciidocSpellcheckSource }) => {
+      const view = makeView('Hello teh{apos}s world.\n');
+      const diagnostics = await asciidocSpellcheckSource(() => [], 'en', true)(view);
+      const words = diagnostics.map((diagnostic: Diagnostic) => view.state.sliceDoc(diagnostic.from, diagnostic.to));
+      expect(words).toEqual(['teh{apos}s']);
+      view.destroy();
+    });
+  });
+
   test('an attribute reference {name} is not flagged as misspelled prose', async () => {
     globalThis.fetch = (async (input: RequestInfo | URL) =>
       okResponse(String(input).endsWith('.aff') ? FAKE_AFF : FAKE_DIC)) as unknown as typeof fetch;

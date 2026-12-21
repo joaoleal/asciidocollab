@@ -14,6 +14,12 @@ describe('isValidNewName', () => {
     expect(isValidNewName('anchor', '1leading-digit')).toBe(false); // must start with a letter or `_`
   });
 
+  it('accepts anchor ids that start with a non-ASCII letter or `:`, as the anchor grammar does', () => {
+    expect(isValidNewName('anchor', 'größer')).toBe(true);
+    expect(isValidNewName('anchor', 'été')).toBe(true);
+    expect(isValidNewName('anchor', ':ref')).toBe(true);
+  });
+
   it('rejects the empty string for either kind', () => {
     expect(isValidNewName('attribute', '')).toBe(false);
     expect(isValidNewName('anchor', '')).toBe(false);

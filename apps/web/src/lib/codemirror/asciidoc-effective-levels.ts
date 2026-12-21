@@ -21,6 +21,13 @@ import {
   tracePersistedLevelOffset,
   LEVELOFFSET_ENTRY_RE,
   VERBATIM_FENCE_RE,
+  BLOCK_ATTRIBUTES_RE,
+  FENCED_CODE_RE,
+  isListItemLine,
+  DISCRETE_TITLE_RE,
+  keepsBlockAttributes,
+  ListScope,
+  sectionTitleAt,
 } from '@asciidocollab/asciidoc-core';
 import { INCLUDE_LINE_RE, ConditionalRegionStack } from '../asciidoc/conditional-regions';
 
@@ -41,6 +48,19 @@ export interface HeadingLevelInfo {
   discrete: boolean;
   /** Effective level exceeds {@link MAX_HEADING_LEVEL} ⇒ not a heading. */
   beyondMax: boolean;
+  /** Set on a two-line title: the line below it underlines it, and it has no marker of its own. */
+  underlined?: true;
+}
+
+/**
+ * The title text of a heading line, without its `=` or `#` marker or the one repeated after it.
+ *
+ * @param line - The heading's first line.
+ * @param info - The heading, as {@link computeHeadingLevels} reports it.
+ * @returns The text; the whole line for a two-line title.
+ */
+export function headingTitle(line: string, info: Pick<HeadingLevelInfo, 'underlined'>): string {
+  return (info.underlined ? undefined : sectionTitleAt(line, undefined)?.text) ?? line;
 }
 
 /** A parsed `:leveloffset:` operation. */
@@ -62,7 +82,6 @@ export type LevelOffsetOp =
       kind: 'unset';
     };
 
-const HEADING_RE = /^(={1,6})\s+\S/;
 // A delimiter line opens/closes a delimited block whose body is not scanned for headings
 // (mirrors the grammar — Heading nodes never appear inside block bodies).
 const DELIMITER_RE = /^(-{4,}|\.{4,}|\+{4,}|\/{4,}|={4,}|\*{4,}|_{4,}|--|\|===|,===|:===)$/;
@@ -153,7 +172,7 @@ export interface IncludeResolutionContext {
  * accumulated from ancestor files in the include path (0 when the file is the tree root, or when
  * no main file supplies it).
  *
- * A `==`-line is only a heading at a block boundary. Plain prose opens a paragraph that absorbs
+ * A title line (`==`, Markdown's `##`, or text over its underline) is only a heading at a block boundary. Plain prose opens a paragraph that absorbs
  * every following non-blank line until a blank line, so `prose\n== Foo` is paragraph text — NOT a
  * heading — and must not be folded or styled as one. A blank line, a closing delimited block, or a
  * single-line block construct ({@link isBoundaryBlockConstruct}) keeps the next line at a boundary.
@@ -186,6 +205,8 @@ export function computeHeadingLevels(
   let openVerbatim: string | null = null;
   let openStructural: string | null = null;
   let pendingDiscrete = false;
+  const list = new ListScope(); // no section title stands in a list item
+  let underline = false; // the line above is a title this one underlines
   let inParagraph = false; // inside an open paragraph that absorbs following lines until a blank
   // The include PATH cycle guard (seeded with the open file) and the global fan-out budget are SHARED
   // across every top-level tracePersistedLevelOffset call so an attribute an earlier include set gates a
@@ -211,19 +232,27 @@ export function computeHeadingLevels(
 
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
+    if (underline) {
+      underline = false;
+      cursor += line.length + 1;
+      continue;
+    }
 
     // Verbatim block takes precedence: while a verbatim fence is open, EVERY line is literal text (no
     // heading, attribute, conditional, or include processing) until the matching close fence — even
     // `--`/`====` structural delimiters inside it are just sample text. Mirrors the shared engine, whose
     // `verbatimRanges` excludes these ranges wholesale.
     if (openVerbatim !== null) {
-      if (trimmed === openVerbatim) openVerbatim = null;
+      const fence = line.trimEnd();
+      // The fence of the block around it ends the verbatim one too, as Asciidoctor reads that block's lines first.
+      if (fence === openVerbatim || fence === openStructural) openVerbatim = null;
+      if (fence === openStructural) openStructural = null;
       cursor += line.length + 1;
       continue;
     }
 
     // Close the enclosing structural block on its matching delimiter.
-    if (openStructural !== null && trimmed === openStructural) {
+    if (openStructural !== null && line.trimEnd() === openStructural) {
       openStructural = null;
       cursor += line.length + 1;
       continue;
@@ -245,15 +274,10 @@ export function computeHeadingLevels(
     if (trimmed === '') {
       // A blank line ends a top-level paragraph; inside a structural block it only separates block
       // content and must not touch the document-level paragraph state.
-      if (!inStructuralBody) inParagraph = false;
-      cursor += line.length + 1;
-      continue;
-    }
-
-    // Inside a paragraph every non-blank line is absorbed (even one shaped like a heading or a
-    // delimiter), so it can start no block construct — exactly as the grammar / Asciidoctor parse it.
-    // Paragraph absorption is a top-level flow rule; it does not apply inside a structural block body.
-    if (!inStructuralBody && inParagraph) {
+      if (!inStructuralBody) {
+        inParagraph = false;
+        list.read(line);
+      }
       cursor += line.length + 1;
       continue;
     }
@@ -262,19 +286,39 @@ export function computeHeadingLevels(
     // block (its body is skipped by the guard above). A STRUCTURAL delimiter opens a heading-suppressing
     // block, tracked one level deep (the walk does not model structural nesting); a structural delimiter
     // already inside a structural body falls through as block content.
-    if (DELIMITER_RE.test(trimmed)) {
-      if (VERBATIM_FENCE_RE.test(trimmed)) {
-        openVerbatim = trimmed;
+    // Either ends the paragraph above it.
+    const fence = FENCED_CODE_RE.test(line) ? '```' : line.trimEnd();
+    if (fence === '```' || DELIMITER_RE.test(fence)) {
+      if (fence === '```' || VERBATIM_FENCE_RE.test(fence)) {
+        openVerbatim = fence;
+        if (!inStructuralBody) {
+          inParagraph = false;
+          list.openBlock();
+        }
         pendingDiscrete = false;
         cursor += line.length + 1;
         continue;
       }
       if (!inStructuralBody) {
-        openStructural = trimmed;
+        openStructural = fence;
+        inParagraph = false;
         pendingDiscrete = false;
+        list.openBlock();
         cursor += line.length + 1;
         continue;
       }
+    }
+
+    // Inside a paragraph every non-blank line is absorbed (even one shaped like a heading), so it can start no block construct — exactly as the grammar / Asciidoctor parse it.
+    // Paragraph absorption is a top-level flow rule; it does not apply inside a structural block body.
+    // Block attributes end it, though.
+    const isInItem = !inStructuralBody && list.read(line);
+    if (!inStructuralBody && inParagraph) {
+      if (!BLOCK_ATTRIBUTES_RE.test(line)) {
+        cursor += line.length + 1;
+        continue;
+      }
+      inParagraph = false;
     }
 
     // Within-file attribute-form `:leveloffset:` shifts the running offset via the shared primitive
@@ -314,6 +358,7 @@ export function computeHeadingLevels(
           }
         }
         pendingDiscrete = false;
+        list.passBlock();
         cursor += line.length + 1;
         continue;
       }
@@ -326,15 +371,16 @@ export function computeHeadingLevels(
       continue;
     }
 
-    if (trimmed === '[discrete]' || trimmed === '[float]') {
+    if (DISCRETE_TITLE_RE.test(line)) {
       pendingDiscrete = true;
       cursor += line.length + 1;
       continue;
     }
 
-    const heading = HEADING_RE.exec(line);
-    if (heading) {
-      const rawLevel = heading[1].length - 1;
+    const isItem = isListItemLine(line);
+    const heading = sectionTitleAt(line, lines[index + 1]);
+    if (heading !== null && (!isInItem || (pendingDiscrete && !isItem))) {
+      const rawLevel = heading.level;
       const effectiveLevel = rawLevel + offset;
       result.push({
         line: index + 1,
@@ -343,7 +389,10 @@ export function computeHeadingLevels(
         effectiveLevel,
         discrete: pendingDiscrete,
         beyondMax: effectiveLevel > MAX_HEADING_LEVEL || effectiveLevel < 0,
+        ...(heading.underlined ? { underlined: true } : {}),
       });
+      underline = heading.underlined;
+      list.passBlock();
       pendingDiscrete = false;
       cursor += line.length + 1;
       continue;
@@ -352,7 +401,8 @@ export function computeHeadingLevels(
     // A non-blank line that began no block construct opens a paragraph (so a heading glued
     // below it is absorbed) — unless it is itself a single-line block construct, which leaves
     // the next line at a boundary where a heading is still recognised.
-    pendingDiscrete = false;
+    if (!keepsBlockAttributes(line)) pendingDiscrete = false;
+    if (!isInItem) list.startBlock(line);
     if (!isBoundaryBlockConstruct(trimmed)) inParagraph = true;
     cursor += line.length + 1;
   }

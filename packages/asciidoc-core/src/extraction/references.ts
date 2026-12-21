@@ -4,22 +4,32 @@
  * matches a reference to a known symbol. Section ids are derived through the SAME line-aware
  * document-order attribute state as scope resolution (so `idprefix`/`idseparator`/`sectids` and
  * explicit `[[id]]` overrides are honoured per heading), and headings come from the single
- * `realHeadingOffsets` authority. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
+ * `realSectionTitles` authority. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
 import type { DocumentOrderEvent, ProjectSymbol, Reference } from '../types';
-import { XREF_RE, INCLUDE_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, ATTR_DEF_RE, INLINE_SET_RE, HEADING_RE, SECTION_ID_ATTR_RE } from './grammar';
-import { verbatimRanges, isInRanges, rangeOf } from './text-ranges';
-import { realHeadingOffsets, headingToId, DEFAULT_ID_PREFIX, DEFAULT_ID_SEPARATOR } from './headings';
-import { documentOrderEvents, applyAttributeEvent, attributeEntryValueRanges } from './document-order';
+import { XREF_RE, INCLUDE_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, anchorId, ATTR_DEF_RE, INLINE_SET_RE, SECTION_ID_ATTR_RE } from './grammar';
+import { verbatimRanges, literalInlineSpans, isInRanges, rangeOf } from './text-ranges';
+import { realSectionTitles, headingToId, DEFAULT_ID_PREFIX, DEFAULT_ID_SEPARATOR } from './headings';
+import { documentOrderEvents, applyAttributeEvent, attributeEntryValueRanges, attributeEntryLineRanges } from './document-order';
 
 /** Extract all references (xref/include/image/attributeRef) from a file's content. */
 export function extractReferences(fileId: string, content: string): Reference[] {
   const references: Reference[] = [];
   const verbatim = verbatimRanges(content);
   const skip = (match: RegExpMatchArray) => isInRanges(match.index ?? 0, verbatim);
+  // Inline formulas and passthroughs substitute nothing, so an xref, image or `{name}` inside one is
+  // literal text, unless a `pass:` macro's subs read it. The include directive is a whole line and so never
+  // sits inside one.
+  const spans = literalInlineSpans(content, [...verbatim, ...attributeEntryLineRanges(content)]);
+  const literal = {
+    attributes: spans.filter((span) => !span.live.includes('attributes')),
+    macros: spans.filter((span) => !span.live.includes('macros')),
+    shorthand: spans.filter((span) => !span.live.includes('shorthand')),
+  };
+  const skipInline = (match: RegExpMatchArray, kind: keyof typeof literal) => skip(match) || isInRanges(match.index ?? 0, literal[kind]);
 
   for (const match of content.matchAll(XREF_RE)) {
-    if (skip(match)) continue;
+    if (skipInline(match, match[0].startsWith('<<') ? 'shorthand' : 'macros')) continue;
     const target = (match[1] ?? match[2] ?? '').trim();
     if (target) references.push({ kind: 'xref', target, fileId, range: rangeOf(match) });
   }
@@ -28,11 +38,12 @@ export function extractReferences(fileId: string, content: string): Reference[] 
     references.push({ kind: 'include', target: match[1].trim(), fileId, range: rangeOf(match) });
   }
   for (const match of content.matchAll(IMAGE_RE)) {
-    if (skip(match)) continue;
+    if (skipInline(match, 'macros')) continue;
     references.push({ kind: 'image', target: match[1].trim(), fileId, range: rangeOf(match) });
   }
   for (const match of content.matchAll(ATTR_REF_RE)) {
-    if (skip(match)) continue;
+    // A backslash escapes the reference: Asciidoctor prints `{name}` literally.
+    if (skipInline(match, 'attributes') || content[(match.index ?? 0) - 1] === '\\') continue;
     references.push({ kind: 'attributeRef', target: match[1], fileId, range: rangeOf(match) });
   }
   return references;
@@ -81,10 +92,8 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
       event.kind === 'attribute' || event.kind === 'inline-set',
   );
   let nextIdEvent = 0;
-  const headingOffsets = realHeadingOffsets(content);
-  for (const match of content.matchAll(HEADING_RE)) {
-    const start = match.index ?? 0;
-    if (!headingOffsets.has(start)) continue; // absorbed into a paragraph / in a block — not a section
+  for (const [start, title] of realSectionTitles(content)) {
+    const range = { from: start, to: start + title.length };
     // Fold in every attribute event defined ABOVE this heading line so its id reflects only the
     // id-generation state established above it (later-defined entries do not affect earlier headings).
     while (nextIdEvent < idAttributeEvents.length && idAttributeEvents[nextIdEvent].pos < start) {
@@ -96,16 +105,17 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
     // is generated only when `sectids` is on — `:sectids!:` suppresses it, so there is no id to
     // reference and no `section` symbol is emitted (matching Asciidoctor).
     if (explicitId !== null) {
-      symbols.push({ kind: 'section', name: explicitId, fileId, range: rangeOf(match) });
+      symbols.push({ kind: 'section', name: explicitId, fileId, range });
     } else if (idAttributes.has('sectids')) {
       const idprefix = idAttributes.get('idprefix') ?? DEFAULT_ID_PREFIX;
       const idseparator = idAttributes.get('idseparator') ?? DEFAULT_ID_SEPARATOR;
-      symbols.push({ kind: 'section', name: headingToId(match[2], { idprefix, idseparator }), fileId, range: rangeOf(match) });
+      symbols.push({ kind: 'section', name: headingToId(title.text, { idprefix, idseparator }), fileId, range });
     }
   }
+  const literal = literalInlineSpans(content, [...verbatim, ...attributeEntryLineRanges(content)]);
   for (const match of content.matchAll(ANCHOR_RE)) {
-    if (skip(match)) continue;
-    const name = match[1] ?? match[2] ?? match[3];
+    if (skip(match) || isInRanges(match.index ?? 0, literal)) continue;
+    const name = anchorId(match);
     if (name) symbols.push({ kind: 'anchor', name, fileId, range: rangeOf(match) });
   }
   for (const match of content.matchAll(ATTR_DEF_RE)) {

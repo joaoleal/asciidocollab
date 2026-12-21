@@ -51,6 +51,7 @@ describe.each(THEMES)('the %s editor theme', (theme) => {
   it.each([
     '--foreground', '--syntax-heading', '--syntax-h1', '--syntax-h2', '--syntax-h3', '--syntax-attr',
     '--syntax-link', '--syntax-string', '--syntax-keyword', '--attrref', '--syntax-callout', '--muted-foreground',
+    '--syntax-marker', '--syntax-punct',
   ])('draws %s at body-text contrast (4.5:1) on its background', (token) => {
     expect(contrast(tokens, token)).toBeGreaterThanOrEqual(4.5);
   });
@@ -61,8 +62,13 @@ describe.each(THEMES)('the %s editor theme', (theme) => {
 
   // Markup (`==`, `*`, `|`) deliberately recedes below body text, as the app palette's does, but
   // must not melt into the background.
-  it('keeps receding markup visible (2.4:1, or 7:1 in High Contrast) on its background', () => {
-    expect(contrast(tokens, '--markup')).toBeGreaterThanOrEqual(theme === 'high-contrast' ? 7 : 2.4);
+  // The backticks around inline code are markup drawn on the code chip.
+  it.each(['--background', '--syntax-code-bg'])('keeps receding markup visible (2.4:1, or 7:1 in High Contrast) on %s', (background) => {
+    expect(contrast(tokens, '--markup', background)).toBeGreaterThanOrEqual(theme === 'high-contrast' ? 7 : 2.4);
+  });
+
+  it('sets printed list markers apart from receding markup', () => {
+    expect(contrast(tokens, '--syntax-marker')).toBeGreaterThan(contrast(tokens, '--markup') * 1.3);
   });
 
   it.each(['note', 'tip', 'warning', 'important', 'caution'])('draws the %s admonition label at 4.5:1 on its chip', (kind) => {

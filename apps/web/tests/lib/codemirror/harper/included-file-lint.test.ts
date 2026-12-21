@@ -70,6 +70,25 @@ describe('createIncludedFileLinter', () => {
     ]);
   });
 
+  test('reads a built-in attribute the include tree redefines as a placeholder, and re-reads it when the names change', async () => {
+    let names: ReadonlySet<string> = new Set(['cpp']);
+    const linter = createIncludedFileLinter({ parse, getDefinedAttributeNames: () => names });
+    const sent: string[] = [];
+    const client = fakeClient({
+      async lint(segments: SegmentInput[]): Promise<SegmentLints[] | null> {
+        sent.push(...segments.map((segment) => segment.text));
+        return segments.map((segment) => ({ id: segment.id, lints: [] }));
+      },
+    });
+    const chapter = file('chapter.adoc', 'We use {cpp} daily.\n');
+
+    await linter.lint([chapter], { client, yieldToUi: noYield });
+    names = new Set();
+    await linter.lint([chapter], { client, yieldToUi: noYield });
+
+    expect(sent).toEqual(['We use Code daily.', 'We use C++ daily.']);
+  });
+
   test('checks each file of the tree and keeps the issues in file order', async () => {
     const linter = createIncludedFileLinter({ parse });
     const files = [
@@ -90,6 +109,25 @@ describe('createIncludedFileLinter', () => {
     const result = await linter.lint([chapter], { client: fakeClient(), yieldToUi: noYield });
 
     expect(result.issues).toEqual([]);
+  });
+
+  test('a list item may begin in lowercase; a paragraph may not', async () => {
+    const linter = createIncludedFileLinter({ parse });
+    const client = fakeClient({
+      async lint(segments: SegmentInput[]): Promise<SegmentLints[] | null> {
+        return segments.map((segment) => ({
+          id: segment.id,
+          lints: [{ span: { start: 0, end: 3 }, kind: 'Capitalization', rule: 'SentenceCapitalization', message: 'x', suggestions: [] }],
+        }));
+      },
+    });
+
+    const result = await linter.lint(
+      [file('a.adoc', 'the paragraph.\n\n* the item\n')],
+      { client, yieldToUi: noYield },
+    );
+
+    expect(result.issues.map((issue) => issue.line)).toEqual([1]);
   });
 
   test('reports the pass as incomplete when the shared client supersedes it mid-tree', async () => {

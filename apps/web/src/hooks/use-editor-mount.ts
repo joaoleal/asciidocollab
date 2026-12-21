@@ -90,6 +90,18 @@ const CROSS_FILE_LINT_ATTEMPTS = 3;
 /** Quiet period, in milliseconds, before a superseded cross-file pass tries again. */
 const CROSS_FILE_LINT_RETRY_MS = 1500;
 
+/**
+ * Quiet period, in milliseconds, after the include tree's attribute names change before the checks re-run.
+ * Typing inside an attribute entry changes the defined name on every keystroke; without the wait each one
+ * forced a lint pass and restarted the whole-document pass behind the typing.
+ */
+export const NAMES_REFRESH_DELAY_MS = 800;
+
+/** True when two name sets hold the same names. */
+function sameNames(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  return left.size === right.size && [...left].every((name) => right.has(name));
+}
+
 /** Lowercase the keys of an attribute map into a name set (Asciidoctor matches names case-insensitively). */
 function toLowercaseNames(scope: ReadonlyMap<string, string>): ReadonlySet<string> {
   const names = new Set<string>();
@@ -413,7 +425,26 @@ export function useEditorMount({
     return index?.attributes ? toLowercaseNames(index.attributes) : new Set<string>();
   };
   const crossDocumentNamesReference = useRef<ReadonlySet<string>>(knownAttributeNames());
-  useEffect(() => { crossDocumentNamesReference.current = knownAttributeNames(); }, [resolvedScope]);
+  // The spell and grammar checkers read these names too (a redefined built-in is not its built-in
+  // value), but lint only on an edit, so a change of names re-runs them.
+  // `namesVersion` lets the whole-document pass over the other files re-run too. The reference updates at
+  // once, so the next lint reads the new names; the re-run waits for the names to settle.
+  const [namesVersion, setNamesVersion] = useState(0);
+  const namesRefreshTimerReference = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    const names = knownAttributeNames();
+    if (sameNames(names, crossDocumentNamesReference.current)) return;
+    crossDocumentNamesReference.current = names;
+    if (namesRefreshTimerReference.current !== null) clearTimeout(namesRefreshTimerReference.current);
+    namesRefreshTimerReference.current = setTimeout(() => {
+      namesRefreshTimerReference.current = null;
+      setNamesVersion((version) => version + 1);
+      if (viewReference.current) refreshGrammarLints(viewReference.current);
+    }, NAMES_REFRESH_DELAY_MS);
+  }, [resolvedScope]);
+  useEffect(() => () => {
+    if (namesRefreshTimerReference.current !== null) clearTimeout(namesRefreshTimerReference.current);
+  }, []);
   // The full resolved cross-document scope (name → value), read by the section outline to resolve
   // `{attr}` titles and exclude inactive conditional-branch headings.
   const resolvedScopeReference = useRef<ReadonlyMap<string, string>>(resolvedScope);
@@ -788,7 +819,12 @@ export function useEditorMount({
     if (!viewReference.current) return;
     viewReference.current.dispatch({
       effects: spellcheckCompartment.current.reconfigure(
-        createSpellcheckLinter(() => spellIgnore ?? [], spellcheckLanguage, spellcheckEnabled && !grammarActive),
+        createSpellcheckLinter(
+          () => spellIgnore ?? [],
+          spellcheckLanguage,
+          spellcheckEnabled && !grammarActive,
+          () => crossDocumentNamesReference.current,
+        ),
       ),
     });
   }, [spellcheckLanguage, spellcheckEnabled, spellIgnore, grammarActive]);
@@ -858,6 +894,7 @@ export function useEditorMount({
           if (cancelled || !activeClient.isReady() || !viewReference.current) return;
           const deps: HarperLintSourceDeps = {
             client: activeClient,
+            getDefinedAttributeNames: () => crossDocumentNamesReference.current,
             // Only offered when the host can store the dismissal; otherwise the tooltip shows fixes alone.
             ...(onIgnoredLintsChangeReference.current === undefined ? {} : { onIgnore: ignoreGrammarIssue }),
           };
@@ -943,8 +980,8 @@ export function useEditorMount({
   // "Whole document" scope: check the other files of the open file's `include::` tree and publish the
   // result to the Writing panel. It deliberately does NOT run on the local user's keystrokes — those
   // change only the open file, whose issues come from the live editor lint — so the trigger set is
-  // entering the scope, the engine becoming ready, the tree's file list changing, and a collaborator
-  // touching a project file. Combined with the linter's per-file parse cache and the worker's
+  // entering the scope, the engine becoming ready, the tree's file list changing, a collaborator
+  // touching a project file, and the attribute names the tree defines changing. Combined with the linter's per-file parse cache and the worker's
   // per-segment result cache, a repeat pass over an unchanged tree costs a few map lookups.
   useEffect(() => {
     if (!documentScopeWanted) {
@@ -992,6 +1029,7 @@ export function useEditorMount({
     let cancelled = false;
     const linter = (includedFileLinterReference.current ??= createIncludedFileLinter({
       parse: (text) => asciidocLanguage.parser.parse(text),
+      getDefinedAttributeNames: () => crossDocumentNamesReference.current,
     }));
     setDocumentScope({ state: 'scanning', fileCount: files.length, issues: [], reveal });
 
@@ -1027,7 +1065,7 @@ export function useEditorMount({
     return () => {
       cancelled = true;
     };
-  }, [documentScopeWanted, includeTreeSignature, renameRefreshNonce]);
+  }, [documentScopeWanted, includeTreeSignature, renameRefreshNonce, namesVersion]);
 
   // Leave nothing behind for the next editor: the panel's cross-file list belongs to this mount.
   useEffect(() => resetDocumentScope, []);

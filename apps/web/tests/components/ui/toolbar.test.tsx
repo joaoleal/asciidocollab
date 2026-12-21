@@ -79,6 +79,16 @@ describe('Toolbar', () => {
     }
   });
 
+  test.each(['altKey', 'ctrlKey', 'metaKey'])('leaves an arrow pressed with %s to the browser', (modifier) => {
+    render(<Row />);
+    const link = screen.getByRole('button', { name: 'Link' });
+    act(() => link.focus());
+    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+      expect(fireEvent.keyDown(link, { key, [modifier]: true })).toBe(true);
+      expect(link).toHaveFocus();
+    }
+  });
+
   test('gives an item mounted later no Tab stop of its own', async () => {
     const { rerender } = render(<Row />);
     rerender(<Row extra />);

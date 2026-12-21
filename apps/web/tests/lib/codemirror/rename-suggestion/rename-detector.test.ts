@@ -43,6 +43,16 @@ describe('definitionAtCursor', () => {
     expect(result).toMatchObject({ kind: 'anchor', name: 'install-guide' });
   });
 
+  test('detects a bibliography anchor definition, the whole entry as its range', () => {
+    const result = definitionAtCursor(stateWithCaret('* [[[okafor|2021,1]]] C. Okafor.\n'));
+    expect(result).toEqual({ kind: 'anchor', name: 'okafor2021', range: { from: 2, to: 20 } });
+  });
+
+  test('detects an anchor with reference text', () => {
+    const result = definitionAtCursor(stateWithCaret('[[inst|all,Installing]]\n'));
+    expect(result).toMatchObject({ kind: 'anchor', name: 'install' });
+  });
+
   test('detects an anchor:id[] macro definition', () => {
     const result = definitionAtCursor(stateWithCaret('anchor:install-|guide[]\n'));
     expect(result).toMatchObject({ kind: 'anchor', name: 'install-guide' });
@@ -86,6 +96,13 @@ describe('definitionAtCursor', () => {
     expect(definitionAtCursor(stateWithCaret('[#custom]\n== Install |Guide\n'))).toBeNull();
   });
 
+  test.each([
+    ['id starting with an underscore', '[[_intro]]\n== Install |Guide\n'],
+    ['id starting with a non-ASCII letter', '[#été]\n== Install |Guide\n'],
+  ])('ignores a heading with an explicit %s', (_label, source) => {
+    expect(definitionAtCursor(stateWithCaret(source))).toBeNull();
+  });
+
   test('ignores the level-0 document title', () => {
     expect(definitionAtCursor(stateWithCaret('= Document |Title\n'))).toBeNull();
   });
@@ -112,5 +129,14 @@ describe('definitionAtCursor', () => {
     const seed = new Map([['idprefix', 'sect_'], ['idseparator', '-']]);
     const result = definitionAtCursor(stateWithSeed('== Install |Guide\n', seed));
     expect(result).toMatchObject({ kind: 'heading', name: 'sect_install-guide' });
+  });
+});
+
+describe('definitionAtCursor on Markdown and two-line titles', () => {
+  test.each([
+    ['## Set|up\n', '_setup', { from: 0, to: 8 }],
+    ['Set|up\n-----\n', '_setup', { from: 0, to: 5 }],
+  ])('names the section of %j', (document, name, range) => {
+    expect(definitionAtCursor(stateWithCaret(document))).toEqual({ kind: 'heading', name, range });
   });
 });

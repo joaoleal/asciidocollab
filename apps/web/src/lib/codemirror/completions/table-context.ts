@@ -111,3 +111,21 @@ export function getTableColumnCount(state: EditorState, pos: number): number {
   }
   return 2;
 }
+
+/**
+ * Whether `pos` is in a data table (`[format=csv]` and the like) fenced by `|===`: typing its closing
+ * fence there ends the table rather than starting a new one.
+ *
+ * @param state - The editor state.
+ * @param pos - The position to test.
+ * @returns `true` inside a csv, tsv or dsv table whose fence is `|===`.
+ */
+export function isInsidePipeFencedDataTable(state: EditorState, pos: number): boolean {
+  const treeCursor = syntaxTree(state).cursorAt(pos);
+  do {
+    if (treeCursor.name === 'CsvTableBlock' || treeCursor.name === 'DsvTableBlock') {
+      return state.doc.sliceString(treeCursor.from, treeCursor.from + 1) === '|';
+    }
+  } while (treeCursor.parent());
+  return false;
+}

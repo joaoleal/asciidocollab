@@ -15,6 +15,8 @@ export interface InlineSpan {
   to: number;
   /** Characters in each of the opening and closing marks: 1 constrained, 2 unconstrained. */
   markerLength: number;
+  /** Characters of opening markup, a role in front of the marks included (`[.role]*`); the marks alone when absent. */
+  openLength?: number;
 }
 
 interface FormatSpec {
@@ -29,7 +31,7 @@ const FORMATS: Readonly<Record<InlineFormat, FormatSpec>> = {
   bold: { mark: '*', placeholder: 'bold', doubledNode: true },
   italic: { mark: '_', placeholder: 'italic', doubledNode: true },
   monospace: { mark: '`', placeholder: 'code', doubledNode: true },
-  highlight: { mark: '#', placeholder: 'highlight', doubledNode: false },
+  highlight: { mark: '#', placeholder: 'highlight', doubledNode: true },
   subscript: { mark: '~', placeholder: 'sub', doubledNode: false },
   superscript: { mark: '^', placeholder: 'sup', doubledNode: false },
 };
@@ -60,10 +62,12 @@ export function wrapWith(selected: string, mark: string, placeholder = ''): { in
 const STEM_BLOCK: ReadonlySet<string> = new Set(['StemBlock']);
 
 /**
- * Line starts that are not inline text: a section marker, a block-title dot, or a list marker (with a checkbox). They
- * are stripped so the rest parses as a plain paragraph line, where the grammar reads inline styles.
+ * Line starts that are not inline text: indentation, a section marker, a block-title dot, or a list marker (with a
+ * checkbox). They are stripped so the rest parses as a plain paragraph line, where the grammar reads inline styles.
+ * Indentation goes too: an indented line read alone is a literal paragraph, while the positions where one really is
+ * verbatim are refused before this.
  */
-const LINE_PREFIX = /^(?:={1,6}[ \t]+|\.(?=[^.\s])|[ \t]*(?:\*{1,5}|-|\.{1,5}|\d+\.)[ \t]+(?:\[[ xX*]\][ \t]+)?)/;
+const LINE_PREFIX = /^[ \t]*(?:(?:={1,6}|#{1,6})[ \t]+|\.(?=[^.\s])|(?:\*{1,5}|-|\.{1,5}|\d+\.)[ \t]+(?:\[[ xX*]\][ \t]+)?)?/;
 
 /** The style spans of `text` containing `[from, to]` (relative to `text`), shifted by `base`, innermost last. */
 function spansIn(parser: Parser, text: string, base: number, from: number, to: number, found: Map<InlineFormat, InlineSpan>): void {
@@ -76,6 +80,16 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
       let start = node.from;
       let end = node.to;
       let markerLength = 1;
+      // A role in front of the marks (`[.role]*bold*`) is part of the span's opening markup.
+      const role = text[start] === '[' ? text.indexOf(']', start) + 1 - start : 0;
+      if (role > 0) {
+        markerLength = text[start + role + 1] === mark && text[end - 2] === mark ? 2 : 1;
+        const coversSpan = from === start && to === end;
+        if (!coversSpan && (start + role + markerLength > from || to > end - markerLength)) return;
+        found.set(format, { from: base + start, to: base + end, markerLength, openLength: role + markerLength });
+        inner.push([start + role + markerLength, end - markerLength]);
+        return;
+      }
       if (doubledNode && text.startsWith(mark.repeat(2), start) && end - start >= 4 && text.slice(end - 2, end) === mark.repeat(2)) {
         markerLength = 2;
       } else if (!doubledNode && text[start - 1] === mark && text[end] === mark) {
@@ -155,7 +169,7 @@ export function toggleInlineFormatChange(state: EditorState, format: InlineForma
   if (span !== null) {
     return {
       changes: [
-        { from: span.from, to: span.from + span.markerLength },
+        { from: span.from, to: span.from + (span.openLength ?? span.markerLength) },
         { from: span.to - span.markerLength, to: span.to },
       ],
     };

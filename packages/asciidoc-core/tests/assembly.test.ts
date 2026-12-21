@@ -220,6 +220,322 @@ describe('assembleIncludes tag-filter wildcards', () => {
 describe('assembleIncludes hide mode (showIncludes:false)', () => {
   const hide = { showIncludes: false, withSourceMap: true } as const;
 
+  it('keeps an include in the document header out of the placeholders but keeps its attribute entries', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\nAna Rita\n:toc:\ninclude::attrs.adoc[]\n\nIntro {product}.\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater\n',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain(':product: Tidewater');
+    expect(result.content).toContain('Intro Tidewater.');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('treats a leading run of attribute entries as a header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\ninclude::attrs.adoc[]\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('drops the placeholder for a missing include in the header but keeps the one after it', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\ninclude::gone.adoc[]\n\ninclude::gone.adoc[]',
+    }), hide);
+    expect(result.content.match(/\[placeholder gone\.adoc\]/g)).toHaveLength(1);
+    expect(result.unresolved).toHaveLength(2);
+  });
+
+  it('keeps an include out of the placeholders when entries, a blank line and an anchor precede the title', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':icons: font\n\n[[top]]\n= Guide\ninclude::secret.adoc[]\n\ninclude::ch1.adoc[]',
+      'secret.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder secret.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('keeps an include above a title that a blank line separates from it out of the placeholders', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':icons: font\n\ninclude::attrs.adoc[]\n\n= Guide\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('places a placeholder for an include after the line that follows the author and revision lines', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\nAna Rita\nv1.0\nIntro paragraph.\ninclude::hidden.adoc[]',
+      'hidden.adoc': 'Hidden.',
+    }), hide);
+    expect(result.content).toContain('[placeholder hidden.adoc]');
+  });
+
+  it('places a placeholder for an include after a body line that ends an untitled entry run', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\nSome prose.\ninclude::ch1.adoc[]',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('places a placeholder for an include after an untitled entry run and a blank line', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\n\ninclude::ch1.adoc[]',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('skips a comment block above the title, as Asciidoctor does', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '////\nCopyright 2026\n////\n= Guide\nAna Rita\ninclude::attrs.adoc[]\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('skips a comment block inside the header without counting its lines as the byline', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\n////\nnote one\nnote two\n////\nAna Rita\ninclude::attrs.adoc[]\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('reads a triple-slash line under the title as the author line, not a comment', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\n///x\nv1.0\nBody.\ninclude::ch1.adoc[]',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('adds no blank line for a hidden include that defines no attributes, so the header goes on', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\nAna Rita\ninclude::legal.adoc[]\n:toc:\n\nBody.',
+      'legal.adoc': '// licence\nSome prose.',
+    }), hide);
+    expect(result.content).toBe('= Guide\nAna Rita\n:toc:\n\nBody.');
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('ignores the lines of an inactive conditional region when it follows the header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\nifdef::backend-pdf[]\nPDF Author\n\nendif::[]\nAna Rita\ninclude::attrs.adoc[]\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('emits nothing but attribute entries for an include nested under a header include', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\ninclude::attrs.adoc[]\n:toc:\n\nBody.',
+      'attrs.adoc': ':a: 1\ninclude::missing.adoc[]\ninclude::more.adoc[]',
+      'more.adoc': ':b: 2\nSome prose.',
+    }), hide);
+    expect(result.content).toBe('= Guide\n:a: 1\n:b: 2\n:toc:\n\nBody.');
+  });
+
+  it('continues an untitled entry run past a wrapped attribute entry', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':description: a long \\\n  value\ninclude::attrs.adoc[]\n:toc:\n\nBody',
+      'attrs.adoc': ':product: Tidewater',
+    }), hide);
+    expect(result.content).toBe(':description: a long \\\n  value\n:product: Tidewater\n:toc:\n\nBody');
+  });
+
+  it('continues the header past a wrapped attribute entry', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\nAna Rita\nv1.0\n:description: a long \\\n  value\ninclude::attrs.adoc[]\n:toc:\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': ':product: Tidewater',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  // An untitled document's header is its leading run of attribute entries, blank lines included. A
+  // placeholder block in it would end the header, so the header-only entries after it would not apply.
+  it('holds a placeholder above the title back until the header material below it has passed', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\n\ninclude::notes.adoc[]\n\n:doctype: book\n\nText',
+      'notes.adoc': 'Some prose.',
+    }), hide);
+    expect(result.content).toBe(':toc:\n\n\n:doctype: book\n\n[placeholder notes.adoc]\nText');
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('holds placeholders back past a later hidden include that defines header attributes', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::missing.adoc[]\ninclude::attrs.adoc[]\n\nBody',
+      'attrs.adoc': ':toc:',
+    }), hide);
+    expect(result.content).toBe(':toc:\n\n[placeholder missing.adoc]\n[placeholder attrs.adoc]\nBody');
+  });
+
+  it('reads an active single-line conditional as the text it holds, which ends an untitled entry run', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':flag:\nifdef::flag[Intro.]\ninclude::missing.adoc[]\n\nBody',
+    }), hide);
+    expect(result.content).toBe(':flag:\nifdef::flag[Intro.]\n[placeholder missing.adoc]\n\nBody');
+  });
+
+  it('reads a single-line conditional with trailing whitespace as the text it holds', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':flag:\nifdef::flag[Intro.] \ninclude::missing.adoc[]\n\nBody',
+    }), hide);
+    expect(result.content).toBe(':flag:\nifdef::flag[Intro.] \n[placeholder missing.adoc]\n\nBody');
+  });
+
+  it('reads an inactive single-line conditional as nothing, so the untitled entry run goes on', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':other:\nifdef::flag[Intro.]\ninclude::attrs.adoc[]\n\nBody',
+      'attrs.adoc': ':a: 1',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder attrs.adoc]');
+  });
+
+  it('closes a header comment block at a fence with trailing whitespace, as Asciidoctor does', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\n////\nnote\n////\t\nAna Rita\n\ninclude::missing.adoc[]',
+    }), hide);
+    expect(result.content).toContain('[placeholder missing.adoc]');
+  });
+
+  it('ends an untitled entry run at a block attribute line, so an include under it keeps its placeholder', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\n[.lead]\ninclude::intro.adoc[]\n\nBody',
+      'intro.adoc': 'Intro text.',
+    }), hide);
+    expect(result.content).toBe(':toc:\n[.lead]\n\n[placeholder intro.adoc]\nBody');
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('releases a held placeholder above the block attribute line of the block after it', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::missing.adoc[]\n[source,ruby]\n----\nputs 1\n----',
+    }), hide);
+    expect(result.content).toBe('[placeholder missing.adoc]\n[source,ruby]\n----\nputs 1\n----');
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('releases a held placeholder above the anchor and title of the block after it', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\n\ninclude::missing.adoc[]\n\n[[top]]\n// note\n.Caption\nParagraph.',
+    }), hide);
+    expect(result.content).toBe(':toc:\n\n\n[placeholder missing.adoc]\n[[top]]\n// note\n.Caption\nParagraph.');
+  });
+
+  it('keeps the anchor written for a second held include on that include, not on the block after both', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::a.adoc[]\n[#b]\ninclude::b.adoc[]\nText',
+    }), hide);
+    expect(result.content).toBe('[placeholder a.adoc]\n[#b]\n[placeholder b.adoc]\nText');
+    expect(result.sourceMap!.lineToSource.map((entry) => entry.sourceLine)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('puts the attribute entries of a hidden include before its placeholder, so they stay in the header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::attrs.adoc[]\n\nText',
+      'attrs.adoc': ':doctype: book',
+    }), hide);
+    expect(result.content).toBe(':doctype: book\n\n[placeholder attrs.adoc]\nText');
+  });
+
+  it.each([
+    ['several entries', ':doctype: book\n:toc:'],
+    ['an entry whose value wraps', ':toc:\n:description: one \\\n  two'],
+  ])('keeps every held placeholder below the header a later hidden include writes: %s', (_label, entries) => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::a.adoc[]\ninclude::b.adoc[]\n\nText',
+      'a.adoc': 'Body',
+      'b.adoc': entries,
+    }), hide);
+    expect(result.content.trimStart()).toBe(`${entries}\n\n[placeholder a.adoc]\n[placeholder b.adoc]\nText`);
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('never parts a wrapped entry of the root from its value', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::a.adoc[]\n:description: one \\\n  two\n\nText',
+      'a.adoc': 'Body',
+    }), hide);
+    expect(result.content).toContain(':description: one \\\n  two\n');
+  });
+
+  it('places a placeholder after a title that a block style turns into a section', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '[abstract]\n= Title\nAna Rita\ninclude::part.adoc[]\n\nBody',
+      'part.adoc': 'Part.',
+    }), hide);
+    expect(result.content).toContain('[placeholder part.adoc]');
+  });
+
+  it('places a placeholder after a title that a block title turns into a section', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '.Caption\n= Title\nAna Rita\ninclude::part.adoc[]\n\nBody',
+      'part.adoc': 'Part.',
+    }), hide);
+    expect(result.content).toContain('[placeholder part.adoc]');
+  });
+
+  it('ignores entries in an inactive region when deciding whether the header goes on', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::missing.adoc[]\nifdef::never[]\n:x: 1\nendif::[]\nBody text',
+    }), hide);
+    expect(result.content).toContain('[placeholder missing.adoc]');
+  });
+
+  it('puts the placeholder of an include under a paragraph line before its entries, ending the paragraph', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'Some prose.\ninclude::vars.adoc[]',
+      'vars.adoc': ':product: Foo',
+    }), hide);
+    expect(result.content).toBe('Some prose.\n[placeholder vars.adoc]\n:product: Foo');
+  });
+
+  it('keeps placeholders when the title below them sits in a region the hidden includes turn off', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::a.adoc[]\ninclude::b.adoc[]\nifdef::draft[]\n= Title\nendif::[]\nBody',
+      'a.adoc': ':draft:',
+      'b.adoc': ':draft!:',
+    }), hide);
+    expect(result.content).toContain('[placeholder a.adoc]');
+    expect(result.content).toContain('[placeholder b.adoc]');
+  });
+
+  it('places a placeholder for an include that opens a document without a header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'Some prose.\ninclude::ch1.adoc[]',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).toContain('[placeholder ch1.adoc]');
+  });
+
+  it('places a placeholder for a header-looking include in an included file', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '= Guide\n\ninclude::part.adoc[]',
+      'part.adoc': '= Part\ninclude::ch1.adoc[]',
+      'ch1.adoc': '== One',
+    }), { showIncludes: false });
+    expect(result.content).toContain('[placeholder part.adoc]');
+  });
+
   it('emits a placeholder for a rejected (remote) target and tracks the source map', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::https://evil/x.adoc[]',
@@ -453,6 +769,14 @@ describe('assembleIncludes hide mode without a provenance map', () => {
     expect(result.unresolved[0].reason).toBe('remote');
   });
 
+  it('shows no placeholder for an include commented out above the title', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': '////\ninclude::old.adoc[]\n////\n\nBody text.',
+      'old.adoc': 'Old.',
+    }), hide);
+    expect(result.content).toBe('////\n////\n\nBody text.');
+  });
+
   it('emits a placeholder for a not-found target', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::gone.adoc[]',
@@ -576,5 +900,49 @@ describe('assembleIncludes tag-filter selector tokens', () => {
 
   it('applies `**` before `*`, so `**;!*` keeps only untagged lines', () => {
     expect(runTagFilter('**;!*')).toBe('before\nbetween\nafter');
+  });
+});
+
+describe('assembleIncludes hide mode under the entries of an untitled document', () => {
+  const hide = { showIncludes: false } as const;
+
+  it('shows a placeholder for each include that holds text', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\ninclude::ch1.adoc[]\ninclude::ch2.adoc[]\n',
+      'ch1.adoc': '== One',
+      'ch2.adoc': ':b: 1\n\nText',
+    }), hide);
+    expect(result.content.trimEnd()).toBe(':toc:\n:b: 1\n\n[placeholder ch1.adoc]\n[placeholder ch2.adoc]');
+  });
+
+  it('shows one for an include that cannot be read', () => {
+    const result = assembleIncludes('main.adoc', deps({ 'main.adoc': ':toc:\ninclude::gone.adoc[]\n\nBody' }), hide);
+    expect(result.content).toContain('[placeholder gone.adoc]\nBody');
+  });
+
+  it('shows none when a title follows', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':toc:\ninclude::ch1.adoc[]\n= Guide\n\nText',
+      'ch1.adoc': 'Text',
+    }), hide);
+    expect(result.content).not.toContain('[placeholder');
+  });
+});
+
+describe('assembleIncludes hide mode under a two-line document title', () => {
+  const hide = { showIncludes: false } as const;
+
+  it('keeps placeholders out of the header', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'My Guide\n========\nAna Rita\n:toc:\ninclude::attrs.adoc[]\n\ninclude::ch1.adoc[]',
+      'attrs.adoc': 'Text\n\n:a: 1',
+      'ch1.adoc': '== One',
+    }), hide);
+    expect(result.content).toBe('My Guide\n========\nAna Rita\n:toc:\n:a: 1\n\n[placeholder ch1.adoc]');
+  });
+
+  it('shows one after a two-line section title, which opens no header', () => {
+    const result = assembleIncludes('main.adoc', deps({ 'main.adoc': 'Part\n----\ninclude::ch1.adoc[]', 'ch1.adoc': 'Text' }), hide);
+    expect(result.content).toBe('Part\n----\n[placeholder ch1.adoc]');
   });
 });

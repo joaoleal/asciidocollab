@@ -394,3 +394,77 @@ describe('table-operations branch edge cases', () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe('removeRow with the header known', () => {
+  test('keeps the last body row under a header no blank line follows', () => {
+    expect(removeRow('|===\n|A |B\n|1 |2\n|===', 0, true).ok).toBe(false);
+  });
+});
+
+describe('text the row and column tools do not touch', () => {
+  const PARAGRAPHS = '[cols="1,a"]\n|===\n|x |first para\n\nsecond para\n|y |z\n|===';
+
+  test('a blank line inside a cell stays when a row is added or removed', () => {
+    expect(addRow(PARAGRAPHS, 2, false)).toBe('[cols="1,a"]\n|===\n|x |first para\n\nsecond para\n|y |z\n| |\n|===');
+    const removed = removeRow(PARAGRAPHS, 2, false);
+    expect(removed.ok && removed.value).toBe('[cols="1,a"]\n|===\n|x |first para\n\nsecond para\n|===');
+  });
+
+  test('a blank line in the body stays under a header', () => {
+    expect(addRow('|===\n|h\n\n|a\n\nb\n|c\n|===', -1, true)).toBe('|===\n|h\n\n|\n|a\n\nb\n|c\n|===');
+  });
+
+  test('removing a row makes no header of the row left first', () => {
+    const removed = removeRow('|===\n|a |b\n|c |d\n\n|e |f\n|===', 1, false);
+    expect(removed.ok && removed.value).toBe('|===\n|a |b\n|e |f\n|===');
+  });
+
+  test('a row added above the first one makes no header of it', () => {
+    expect(addRow('|===\n\n|a |b\n|c |d\n|===', -1, false)).toBe('|===\n\n| |\n|a |b\n|c |d\n|===');
+  });
+
+  test('a line that goes on with a cell keeps its text when the table is formatted or a column moves', () => {
+    expect(formatTable('|===\n|a |bb\nmore text\n|ccc |d\n|===')).toBe('|===\n|a   |bb\nmore text\n|ccc |d \n|===');
+    const moved = moveColumn('|===\n|a |bb\nmore text\n|===', 0, 'right');
+    expect(moved.ok && moved.value).toBe('|===\n|bb |a\nmore text\n|===');
+  });
+
+  test('a cell keeps its specifier and an escaped separator', () => {
+    expect(formatTable('|===\na|x s|y\n|p\\|q |z\n|===')).toBe('|===\na|x    s|y\n|p\\|q |z\n|===');
+    const moved = moveColumn('|===\na|x s|y\n|===', 0, 'right');
+    expect(moved.ok && moved.value).toBe('|===\ns|y a|x\n|===');
+  });
+});
+
+describe('a one-letter cell with no space around it', () => {
+  test('is text, not the next cell\'s specifier', () => {
+    expect(formatTable('|===\n|Name|Qty\n\n|x|5\n|===')).toBe('|===\n|Name |Qty\n\n|x    |5  \n|===');
+    const moved = moveColumn('|===\n|a|b\n|===', 0, 'right');
+    expect(moved.ok && moved.value).toBe('|===\n|b |a\n|===');
+  });
+});
+
+test('an escaped separator starts no column for the span check', () => {
+  expect(checkSpanConflict('|===\n|a \\| b |c |d 2+|e\n|===', 3)).toBe(true);
+  expect(checkSpanConflict('|===\n|a \\| b |c |d 2+|e\n|===', 5)).toBe(false);
+});
+
+describe('the column tools on rows that run over lines', () => {
+  const ONE_CELL_PER_LINE = '|===\n|Name |Value\n\n|a\n|1\n|===';
+
+  test('leave the table alone', () => {
+    expect(removeColumn(ONE_CELL_PER_LINE, 0).ok).toBe(false);
+    expect(moveColumn(ONE_CELL_PER_LINE, 0, 'right').ok).toBe(false);
+    expect(addColumn(ONE_CELL_PER_LINE, 0, true)).toBe(ONE_CELL_PER_LINE);
+  });
+
+  test('leave alone a table with a cell that spans rows, or whose `cols` names more columns than a line holds', () => {
+    expect(removeColumn('|===\n.2+|a |b\n|c\n|===', 0).ok).toBe(false);
+    expect(addColumn('[cols="1,1"]\n|===\n|a\n|b\n|===', 0, true)).toBe('[cols="1,1"]\n|===\n|a\n|b\n|===');
+  });
+
+  test('still work beside a line of cell text and on rows a colspan fills', () => {
+    expect(removeColumn('|===\n|a |b\nmore\n|c |d\n|===', 0).ok).toBe(true);
+    expect(removeColumn('|===\n|a |b |c\n2+|d |e\n|===', 2).ok).toBe(true);
+  });
+});

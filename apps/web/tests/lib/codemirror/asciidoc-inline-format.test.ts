@@ -37,6 +37,9 @@ describe('activeInlineFormats', () => {
     ['a list item', '* item *bo‸ld*'],
     ['a checklist item', '* [x] item *bo‸ld*'],
     ['an admonition paragraph', 'NOTE: see *bo‸ld*'],
+    ['an indented paragraph continuation line', 'First line\n  second *bo‸ld* line'],
+    ['an indented list item text line', '* item\n  more *bo‸ld* text'],
+    ['a description-list term', '*Bo‸ld* term:: definition'],
   ])('finds bold on %s', (_where, source) => {
     expect(active(source)).toEqual(['bold']);
   });
@@ -54,6 +57,7 @@ describe('activeInlineFormats', () => {
     ['inside a listing block', '----\n*bo‸ld*\n----'],
     ['inside a comment block', '////\n*bo‸ld*\n////'],
     ['inside a STEM block', '[stem]\n++++\n*x‸*\n++++'],
+    ['inside a literal paragraph', 'Intro.\n\n  $ run *x‸*'],
   ])('finds nothing %s', (_where, source) => {
     expect(active(source)).toEqual([]);
   });
@@ -76,6 +80,10 @@ describe('toggleInlineFormatChange', () => {
     const state = asciidocState('some *bo‸ld* text');
     const next = state.update(toggleInlineFormatChange(state, 'bold')).state;
     expect(next.selection.main.head).toBe(7);
+  });
+
+  test('removes a role-prefixed bold with its role, which would otherwise show as text', () => {
+    expect(toggle('a [.role]*‸x‸* b', 'bold')).toEqual({ doc: 'a x b', selected: 'x' });
   });
 
   test('removes unconstrained markers and keeps a selection on the same text', () => {

@@ -3,6 +3,8 @@ import { styleTags, tags as t, Tag } from '@lezer/highlight';
 /** Custom AsciiDoc-specific highlight tags (named `ad.*` to avoid collisions). */
 export const ad = {
   markup:        Tag.define(),
+  /** A mark the page shows as something: a bullet, a number, the character an entity stands for. */
+  printedMark:   Tag.define(),
   descTerm:      Tag.define(),
   blockTitle:    Tag.define(),
   checkDone:     Tag.define(),
@@ -21,6 +23,32 @@ export const ad = {
   diagramDecl:   Tag.define(),
 } as const;
 
+/** The tag of each inline node whose text is parsed for nested markup, by its name: spans, link labels and footnotes. */
+export const SPAN_TAGS: Readonly<Record<string, Tag>> = {
+  Bold:        t.strong,
+  Italic:      t.emphasis,
+  Monospace:   t.monospace,
+  Highlight:   t.special(t.string),
+  RoleSpan:    t.special(t.string),
+  Subscript:   t.number,
+  Superscript: t.special(t.number),
+  InlineMacro: t.link,
+  XrefLabel:   ad.xrefLabel,
+  Footnote:    t.string,
+};
+
+/** The tag of each node whose style carries on into the spans in it, by its name: titles and description-list terms. */
+export const TITLE_TAGS: Readonly<Record<string, Tag>> = {
+  DocumentTitle: t.heading1,
+  Heading1:      t.heading2,
+  Heading2:      t.heading3,
+  Heading3:      t.heading4,
+  Heading4:      t.heading5,
+  Heading5:      t.heading6,
+  BlockTitle:    ad.blockTitle,
+  DescTerm:      ad.descTerm,
+};
+
 /**
  * Maps AsciiDoc Lezer node types to highlight tags.
  *
@@ -35,18 +63,15 @@ export const ad = {
  * and the highlight-consistency tests.
  */
 export const asciidocHighlightTags = styleTags({
-  // ── Headings ────────────────────────────────────────────────────────────────
-  DocumentTitle:      t.heading1,
-  Heading1:           t.heading2,
-  Heading2:           t.heading3,
-  Heading3:           t.heading4,
-  Heading4:           t.heading5,
-  Heading5:           t.heading6,
+  // ── Titles and terms ────────────────────────────────────────────────────────
+  // `/...` carries the title's style on into the spans in it, whose own style is added to it.
+  ...Object.fromEntries(Object.entries(TITLE_TAGS).map(([name, tag]) => [`${name}/...`, tag])),
+
+  // The underline of a two-line title
+  SetextUnderline:     ad.markup,
 
   // ── Inline emphasis ──────────────────────────────────────────────────────
-  Bold:               t.strong,
-  Italic:             t.emphasis,
-  Monospace:          t.monospace,
+  ...SPAN_TAGS,
 
   // ── Block wrappers — body is foreground; fences and annotations recede ────
   // Named `XxxFence` wrapper rules allow fence tokens to carry ad.markup
@@ -54,6 +79,8 @@ export const asciidocHighlightTags = styleTags({
   ExampleBlock:       t.content,
   SidebarBlock:       t.content,
   QuoteBlock:         t.content,
+  QuoteParagraph:     t.content,
+  QuoteMark:          ad.markup,
   OpenBlock:          t.content,
   TableBlock:         t.content,
   CsvTableBlock:      t.content,
@@ -61,6 +88,7 @@ export const asciidocHighlightTags = styleTags({
   ListingBlock:       t.content,
   LiteralBlock:       t.content,
   PassthroughBlock:   t.content,
+  VerbatimParagraph:  t.content,
   // Stem: body colored with stem tag; the `[stem]` annotation reads as a block-attribute line
   // (amber, like `[source,ruby]`) rather than receding to grey; the `++++` fence still recedes.
   StemBlock:          ad.stem,
@@ -83,6 +111,7 @@ export const asciidocHighlightTags = styleTags({
   TableCols:          t.meta,
   // `|` cell separators recede to muted markup so the cell content leads.
   TableCellMark:      ad.markup,
+  DataCellMark:       ad.markup,
 
   // ── Admonitions — label-only chip; body is foreground ────────────────────
   // Generic fallback (whole paragraph/block → foreground)
@@ -119,10 +148,13 @@ export const asciidocHighlightTags = styleTags({
   AdmonitionImportantBlock: t.content,
   AdmonitionCautionBlock:   t.content,
 
-  // ── Lists — marker wrappers recede; body is foreground ───────────────────
-  // Named marker wrappers carry the chip/muted color independently.
-  UnorderedMark:      ad.markup,
-  OrderedMark:        ad.markup,
+  // ── Lists — markers print as bullets and numbers; body is foreground ───────────────────
+  UnorderedMark:      ad.printedMark,
+  OrderedMark:        ad.printedMark,
+  // The numbers of a callout list match the callouts they explain
+  CalloutListMark:    ad.callout,
+  ListContinuation:   ad.markup,
+  AttachedContinuation: ad.markup,
   CheckDoneMark:      ad.checkDone,
   CheckTodoMark:      ad.checkTodo,
   // Parent list-item nodes → body inherits foreground
@@ -135,47 +167,44 @@ export const asciidocHighlightTags = styleTags({
   // carries the term colour, so the DEFINITION text and any wrapped continuation line read as
   // ordinary foreground body — the same colour, first line and continuation alike.
   DescriptionList:    t.content,
-  DescTerm:           ad.descTerm,
   DescriptionContinuation: t.content,
 
   // ── Inline references & special constructs ────────────────────────────────
   Link:               t.link,
-  InlineMacro:        t.link,
   CrossReference:     t.link,
   XrefTarget:         t.link,
-  XrefLabel:          ad.xrefLabel,
   AttributeReference: ad.attrRef,
+  CounterReference:   ad.attrRef,
   AttributeEntry:     t.meta,
   InlineSet:          t.meta,
   Callout:            ad.callout,
   // Inline `stem:[…]` carries its own tag so it can show a math chip (block stem body uses ad.stem).
   InlineStem:         ad.inlineStem,
   SmartQuote:         t.quote,
-  HardBreak:          t.escape,
+  HardBreak:          ad.markup,
 
   // ── Document structure ────────────────────────────────────────────────────
-  Highlight:          t.special(t.string),
-  Subscript:          t.number,
-  Superscript:        t.special(t.number),
-  RoleSpan:           t.special(t.string),
   CommentLine:        t.lineComment,
   CommentBlock:       t.blockComment,
+  CommentParagraph:   t.blockComment,
   BlockMacro:         t.macroName,
-  BlockTitle:         ad.blockTitle,
   BlockAttributeLine: t.meta,
   // A diagram block declaration line (`[mermaid]` etc.) — its own tag so it reads distinctly from a
   // generic `[source,ruby]` block-attribute line (which stays `t.meta`).
   DiagramBlockDeclaration: ad.diagramDecl,
   Conditional:        t.keyword,
-  ThematicBreak:      t.contentSeparator,
-  PageBreak:          t.special(t.contentSeparator),
+  ThematicBreak:      ad.markup,
+  PageBreak:          ad.markup,
   Passthrough:        t.special(t.string),
   InlineAnchor:       t.labelName,
+  // An index term: the visible form is an anchor on its words, the concealed form leaves no text.
+  IndexTerm:          t.labelName,
+  ConcealedIndexTerm: t.meta,
+  BlockAnchor:        t.labelName,
   BiblioAnchor:       t.special(t.labelName),
-  Replacement:        t.character,
-  Entity:             t.special(t.character),
+  Replacement:        ad.printedMark,
+  Entity:             ad.printedMark,
   UiMacro:            t.macroName,
-  Footnote:           t.string,
 
   // ── Document header metadata ──────────────────────────────────────────────
   AuthorLine:         ad.docInfo,

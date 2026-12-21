@@ -72,6 +72,27 @@ describe('setHeadingLevel', () => {
   });
 });
 
+describe('setHeadingLevel on a two-line title', () => {
+  test('reads its level from the underline', () => {
+    expect(headingLevelAt(asciidocState('Intro.\n\nTi‸tle\n-----\n\nText.'))).toBe(2);
+    expect(headingLevelAt(asciidocState('Intro.\n\nTi‸tle\n~~~~~\n\nText.'))).toBe(3);
+  });
+
+  test('another level writes the markers and drops the underline', () => {
+    expect(choose('Intro.\n\nTi‸tle\n-----\n\nText.', 3)).toBe('Intro.\n\n=== Title\n\nText.');
+  });
+
+  test('works from the underline as from the title', () => {
+    expect(headingLevelAt(asciidocState('Intro.\n\nTitle\n--‸---\n\nText.'))).toBe(2);
+    expect(choose('Intro.\n\nTitle\n--‸---\n\nText.', 3)).toBe('Intro.\n\n=== Title\n\nText.');
+    expect(choose('Intro.\n\nTitle\n--‸---\n\nText.', 2)).toBe('Intro.\n\nTitle\n\nText.');
+  });
+
+  test('the same level drops the underline, leaving the text', () => {
+    expect(choose('Intro.\n\nTi‸tle\n-----\n\nText.', 2)).toBe('Intro.\n\nTitle\n\nText.');
+  });
+});
+
 describe('setHeadingLevel and the cursor', () => {
   it('puts the cursor after the marker it inserts on a blank line, so typing writes the title', () => {
     const state = asciidocState('= Doc\n\n‸');
@@ -96,5 +117,32 @@ describe('setHeadingLevel and the cursor', () => {
 
   it('leaves an example block delimiter, which has no space after its marks, to be prefixed like any line', () => {
     expect(choose('= Doc\n\n‸====', 2)).toBe('= Doc\n\n== ====');
+  });
+});
+
+describe('setHeadingLevel on a Markdown-style heading', () => {
+  it.each([
+    ['another level replaces its markers', 3, '=== Setup'],
+    ['its own level removes them', 2, 'Setup'],
+  ])('%s', (_label, level, title) => {
+    expect(choose('= Doc\n\n## Se‸tup', level)).toBe(`= Doc\n\n${title}`);
+  });
+});
+
+it('keeps the cursor on the heading when its underline goes', () => {
+  const state = asciidocState('Setup it\n---‸-----\nBody.');
+  const next = state.update(setHeadingLevel(state, 3)).state;
+  expect(next.doc.toString()).toBe('=== Setup it\nBody.');
+  expect(next.selection.main.head).toBe('=== Setup it'.length);
+});
+
+describe('setHeadingLevel on a title with the marker repeated after it', () => {
+  it.each([
+    ['## Se‸tup ##', 3, '=== Setup ==='],
+    ['== Se‸tup ==', 2, 'Setup'],
+    ['== In C‸# ==', 3, '=== In C# ==='],
+    ['== a ‸=', 3, '=== a ='],
+  ])('%j at level %d', (line, level, expected) => {
+    expect(choose(`= Doc\n\n${line}`, level)).toBe(`= Doc\n\n${expected}`);
   });
 });

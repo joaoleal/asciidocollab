@@ -1,5 +1,5 @@
 import * as terms from './asciidoc-parser.terms.js';
-import { createBlockContextLogic } from './asciidoc-block-context-logic';
+import { BODY, createBlockContextLogic } from './asciidoc-block-context-logic';
 
 // The generated terms module exports one numeric id per external token; spread it into a
 // plain record so the shared logic can look ids up by the grammar's external token names.
@@ -11,3 +11,6 @@ const termIds: Record<string, number> = { ...terms };
  * never diverge); the grammar's `@context` declaration names this binding.
  */
 export const blockContext = createBlockContextLogic(termIds);
+
+/** The tracker for blocks parsed on their own past the header, as in a cell of a delimited-data table. */
+export const cellBlockContext = createBlockContextLogic(termIds, BODY);

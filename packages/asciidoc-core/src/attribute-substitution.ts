@@ -44,6 +44,17 @@ const BUILT_IN_CHARACTER_ATTRIBUTES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * The text an Asciidoctor built-in character attribute renders as (`nbsp` → a no-break space, `cpp` →
+ * `C++`, `empty` → nothing), so a text consumer can read `{nbsp}` the way a reader sees it.
+ *
+ * @param name - The attribute name, in any case.
+ * @returns The built-in value, or `undefined` when `name` is not a built-in character attribute.
+ */
+export function builtInCharacterAttribute(name: string): string | undefined {
+  return BUILT_IN_CHARACTER_ATTRIBUTES.get(name.toLowerCase());
+}
+
+/**
  * Replace `{name}` attribute references with their values, resolving nested references up to
  * `maxDepth` passes (a self-referential value therefore cannot loop forever). Names are
  * case-insensitive (Asciidoctor downcases them); Asciidoctor's built-in character attributes

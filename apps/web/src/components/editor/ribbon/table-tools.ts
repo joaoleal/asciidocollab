@@ -3,9 +3,9 @@ import {
   AlignJustify, ArrowDownToLine, ArrowLeft, ArrowLeftToLine, ArrowRight, ArrowRightToLine, ArrowUpToLine,
   FoldHorizontal, FoldVertical,
 } from 'lucide-react';
-import { tableContextField, type TableContext } from '@/lib/codemirror/asciidoc-table-context';
+import { tableContextField, tableSource, type TableContext } from '@/lib/codemirror/asciidoc-table-context';
 import {
-  addColumn, addRow, checkSpanConflict, formatTable, moveColumn, removeColumn, removeRow, type TableOpResult,
+  addColumn, addRow, checkSpanConflict, formatTable, moveColumn, removeColumn, removeRow, rowsRunOverLines, ROWS_OVER_LINES_REASON, type TableOpResult,
 } from '@/lib/codemirror/asciidoc-table-operations';
 import type { RibbonIcon } from './ribbon-tools';
 
@@ -48,22 +48,30 @@ function runLive(view: EditorView, context: TableContext, id: string): void {
   const tracked = view.state.field(tableContextField, false);
   const live = tracked === undefined ? context : tracked;
   if (live === null) return;
-  const text = view.state.sliceDoc(live.tableFrom, live.tableTo);
+  const text = tableSource(view.state, live);
   const action = tableActions(live, text).find((candidate) => candidate.id === id);
   if (action === undefined || action.reason !== null) return;
   const result = action.op(text);
   const rewritten = typeof result === 'string' ? result : (result.ok ? result.value : null);
   if (rewritten === null) return;
-  view.dispatch({ changes: { from: live.tableFrom, to: live.tableTo, insert: rewritten } });
+  const table = { from: live.tableFrom, to: live.tableTo };
+  if (live.colsLine === null) {
+    view.dispatch({ changes: { ...table, insert: rewritten } });
+    return;
+  }
+  // Lines may stand between the `[cols=…]` line and the table, so each is written where it was.
+  const end = rewritten.indexOf('\n');
+  view.dispatch({ changes: [{ ...live.colsLine, insert: rewritten.slice(0, end) }, { ...table, insert: rewritten.slice(end + 1) }] });
 }
 
 /** The Table tab's actions with what each does to a table text, computed for `context`. */
 function tableActions(context: TableContext, tableText: string): TableAction[] {
-  const { cursorRowIndex: row, cursorColumnIndex: column, rowCount, columnCount, isInHeader } = context;
+  const { cursorRowIndex: row, cursorColumnIndex: column, rowCount, columnCount, isInHeader, hasHeader } = context;
   const spanAtCursor = checkSpanConflict(tableText, column);
   const spanAtLeft = column > 0 && checkSpanConflict(tableText, column, column - 1);
   const spanAtRight = column < columnCount - 1 && checkSpanConflict(tableText, column, column + 1);
   const SPAN = 'A spanning cell is in the way';
+  const unevenReason = rowsRunOverLines(tableText) ? ROWS_OVER_LINES_REASON : null;
 
   const tool = (
     id: string, name: string, icon: RibbonIcon, group: TableTool['group'], nameRank: number, keepRank: number,
@@ -76,22 +84,25 @@ function tableActions(context: TableContext, tableText: string): TableAction[] {
 
   let removeColumnReason: string | null = null;
   if (columnCount <= 1) removeColumnReason = 'Cannot remove the last column';
+  else if (unevenReason !== null) removeColumnReason = unevenReason;
   else if (spanAtCursor) removeColumnReason = `Column ${column + 1} is affected by a spanning cell`;
 
   let leftReason: string | null = null;
   if (column === 0) leftReason = 'Already at first column';
+  else if (unevenReason !== null) leftReason = unevenReason;
   else if (columnCount <= 1 || spanAtLeft) leftReason = SPAN;
 
   let rightReason: string | null = null;
   if (column >= columnCount - 1) rightReason = 'Already at last column';
+  else if (unevenReason !== null) rightReason = unevenReason;
   else if (spanAtRight) rightReason = SPAN;
 
   return [
-    tool('add-row-above', 'Add Row Above', ArrowUpToLine, 'rows', 5, 95, null, (text) => addRow(text, row - 1)),
-    tool('add-row-below', 'Add Row Below', ArrowDownToLine, 'rows', 5, 99, null, (text) => addRow(text, isInHeader ? -1 : row)),
-    tool('remove-row', 'Remove Row', FoldVertical, 'rows', 5, 90, removeRowReason, (text) => removeRow(text, row)),
-    tool('add-column-left', 'Add Column Left', ArrowLeftToLine, 'columns', 4, 94, null, (text) => addColumn(text, column, true)),
-    tool('add-column-right', 'Add Column Right', ArrowRightToLine, 'columns', 4, 98, null, (text) => addColumn(text, column, false)),
+    tool('add-row-above', 'Add Row Above', ArrowUpToLine, 'rows', 5, 95, null, (text) => addRow(text, row - 1, hasHeader)),
+    tool('add-row-below', 'Add Row Below', ArrowDownToLine, 'rows', 5, 99, null, (text) => addRow(text, isInHeader ? -1 : row, hasHeader)),
+    tool('remove-row', 'Remove Row', FoldVertical, 'rows', 5, 90, removeRowReason, (text) => removeRow(text, row, hasHeader)),
+    tool('add-column-left', 'Add Column Left', ArrowLeftToLine, 'columns', 4, 94, unevenReason, (text) => addColumn(text, column, true)),
+    tool('add-column-right', 'Add Column Right', ArrowRightToLine, 'columns', 4, 98, unevenReason, (text) => addColumn(text, column, false)),
     tool('remove-column', 'Remove Column', FoldHorizontal, 'columns', 4, 89, removeColumnReason, (text) => removeColumn(text, column)),
     tool('move-column-left', 'Move Column Left', ArrowLeft, 'move', 3, 60, leftReason, (text) => moveColumn(text, column, 'left')),
     tool('move-column-right', 'Move Column Right', ArrowRight, 'move', 3, 61, rightReason, (text) => moveColumn(text, column, 'right')),

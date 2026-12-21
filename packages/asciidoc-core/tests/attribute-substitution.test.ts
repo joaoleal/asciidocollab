@@ -1,4 +1,4 @@
-import { substitutePathAttributes } from '../src/attribute-substitution';
+import { substitutePathAttributes, builtInCharacterAttribute } from '../src/attribute-substitution';
 
 const attributes = (entries: Record<string, string>) => new Map(Object.entries(entries));
 
@@ -39,5 +39,15 @@ describe('substitutePathAttributes', () => {
 
   test('lets a document override a built-in character attribute', () => {
     expect(substitutePathAttributes('{startsb}', attributes({ startsb: '(' }))).toBe('(');
+  });
+});
+
+describe('builtInCharacterAttribute', () => {
+  test.each([['nbsp', '\u00A0'], ['NBSP', '\u00A0'], ['empty', ''], ['cpp', 'C++'], ['apos', "'"]])('%s renders as its character', (name, value) => {
+    expect(builtInCharacterAttribute(name)).toBe(value);
+  });
+
+  test('an ordinary attribute is no built-in', () => {
+    expect(builtInCharacterAttribute('product')).toBeUndefined();
   });
 });

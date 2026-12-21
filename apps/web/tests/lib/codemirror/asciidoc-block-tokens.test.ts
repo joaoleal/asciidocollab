@@ -8,7 +8,9 @@ import {
   isConstrainedOpenBoundary,
   scanInlineMark,
 } from '@/lib/codemirror/asciidoc-block-token-helpers';
-import { BODY, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR } from '@/lib/codemirror/asciidoc-block-context-logic';
+import {
+  BODY, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, createBlockContextLogic, headerContext, type BlockContext,
+} from '@/lib/codemirror/asciidoc-block-context-logic';
 
 /**
  * Wiring test for `asciidoc-block-tokens.ts`. The jest transform loads the generated
@@ -59,14 +61,21 @@ const TOKEN_NAMES = [
   'admonNoteAttrToken', 'admonTipAttrToken', 'admonWarningAttrToken', 'admonImportantAttrToken', 'admonCautionAttrToken',
   'listingDelim', 'literalDelim', 'exampleDelim', 'sidebarDelim', 'quoteDelim', 'passthroughDelim',
   'openDelim', 'tableDelim', 'csvTableDelim', 'dsvTableDelim',
+  'dataCell', 'literalDataCell', 'monoDataCell', 'strongDataCell', 'emphasisDataCell', 'headerDataCell', 'headerStyleDataCell',
+  'asciidocDataCell', 'dataCellMark', 'dataRowEndToken', 'verbatimTextToken',
+  'exampleEndDelim', 'sidebarEndDelim', 'quoteEndDelim', 'openEndDelim',
   'stemAttrToken', 'admonAttrToken',
-  'conditionalToken', 'blockAttrToken',
+  'conditionalToken', 'blockAttrToken', 'blockAnchorToken',
   'checkDoneMarker', 'checkTodoMarker', 'unorderedMarker', 'orderedMarker',
-  'inlineMacroToken', 'footnoteToken',
+  'inlineMacroToken', 'footnoteToken', 'inlineStemToken', 'wordBeforeMacroToken',
   'blockTitleToken',
   'thematicBreakToken', 'pageBreakToken', 'hardBreakToken',
   'continuationLineToken', 'paragraphLineToken',
   'authorLineToken', 'revisionLineToken',
+  'boldMarkToken', 'italicMarkToken', 'monoMarkToken', 'endOfInputToken',
+  'setextDocTitleToken', 'setextHeading1Token', 'setextHeading2Token', 'setextHeading3Token', 'setextHeading4Token',
+  'setextUnderlineToken', 'descTermSeparator', 'bareUrlToken', 'quoteMarkToken', 'itemCommentToken', 'roleSpanToken', 'indexTermToken', 'concealedIndexTermToken',
+  'attachedContinuationToken', 'itemAttributeToken',
 ];
 
 const TERMS: Record<string, number> = Object.fromEntries(
@@ -93,8 +102,10 @@ interface MockResult {
  * The default models a parser at a BLOCK BOUNDARY — the position these line-recognition tests
  * describe — so every block token may start here, while `paragraphLineToken`/`continuationLineToken`
  * may NOT: those two shift only mid-paragraph / inside a list item, and admitting them would absorb
- * every line as continuation text before any block branch is reached. Pass an explicit `canShift` to
+ * every line as continuation text before any block branch is reached. `endOfInputToken` ends only a
+ * continuation line, so it is not shiftable at a boundary either. Pass an explicit `canShift` to
  * model a restricted position (mid-paragraph, inside a list item, or inside a delimited block body).
+ * A two-line title's underline and a term's separator are never shiftable here.
  *
  * `context` is the second gate, and the one that decides the byline: `Stack.context` carries the
  * document-header state (see `asciidoc-block-context-logic.ts`), and the author/revision branches
@@ -103,14 +114,19 @@ interface MockResult {
  */
 function runLogic(
   documentContent: string,
-  options: { startPos?: number; canShift?: (term: number) => boolean; context?: number } = {},
+  options: { startPos?: number; canShift?: (term: number) => boolean; context?: BlockContext } = {},
 ): MockResult {
   const startPos = options.startPos ?? 0;
-  const context = options.context ?? BODY;
-  const canShift =
+  const context = options.context ?? headerContext(BODY);
+  // A two-line title's underline and a term's separator shift only inside that title or term, which
+  // no position modelled here is.
+  const insideOnly = new Set([TERMS['setextUnderlineToken'], TERMS['descTermSeparator']]);
+  const allowed =
     options.canShift ??
-    ((term) =>
-      term !== TERMS['paragraphLineToken'] && term !== TERMS['continuationLineToken']);
+    ((term: number) =>
+      term !== TERMS['paragraphLineToken'] && term !== TERMS['continuationLineToken'] &&
+      term !== TERMS['endOfInputToken']);
+  const canShift = (term: number): boolean => !insideOnly.has(term) && allowed(term);
   const codes = [...documentContent].map((char) => char.codePointAt(0) ?? 0);
   let pos = startPos;
   let accepted: number | null = null;
@@ -138,13 +154,17 @@ function runLogic(
       accepted = term;
       acceptedAt = pos + endOffset;
     },
+    acceptTokenTo(term: number, endPos: number): void {
+      accepted = term;
+      acceptedAt = endPos;
+    },
   } as unknown as InputStream;
 
   const stack: Stack = {
     canShift(term: number): boolean {
       return canShift(term);
     },
-    get context(): number {
+    get context(): BlockContext {
       return context;
     },
   } as unknown as Stack;
@@ -159,6 +179,40 @@ function runLogic(
 }
 
 describe('createBlockTokenLogic block detection', () => {
+  // ── Compound-block fences ────────────────────────────────────────────────────
+  describe('a compound-block fence', () => {
+    const tracker = createBlockContextLogic(TERMS) as unknown as {
+      shift: (context: BlockContext, term: number, stack: Stack, input: InputStream) => BlockContext;
+    };
+    /** The context with one block open under `fence`, opened by the `term` fence token. */
+    const openUnder = (term: string, fence: string): BlockContext => tracker.shift(headerContext(BODY), TERMS[term], null as unknown as Stack, {
+      peek: (offset: number) => (offset < fence.length ? fence.codePointAt(offset) ?? -1 : 10),
+    } as unknown as InputStream);
+
+    test.each([
+      ['====', 'exampleDelim', 'exampleEndDelim'],
+      ['****', 'sidebarDelim', 'sidebarEndDelim'],
+      ['____', 'quoteDelim', 'quoteEndDelim'],
+      ['--', 'openDelim', 'openEndDelim'],
+    ])('%s closes the block it opened', (fence, open, close) => {
+      expect(runLogic(`${fence}\n`).token).toBe(open);
+      expect(runLogic(`${fence}\n`, { context: openUnder(open, fence) }).token).toBe(close);
+    });
+
+    test('a fence of another length opens a nested block of the same type', () => {
+      expect(runLogic('======\n', { context: openUnder('exampleDelim', '====') }).token).toBe('exampleDelim');
+    });
+
+    test('a fence of another type opens a nested block', () => {
+      expect(runLogic('****\n', { context: openUnder('exampleDelim', '====') }).token).toBe('sidebarDelim');
+    });
+
+    test('a heading inside a block is no heading', () => {
+      expect(runLogic('== Inside\n').token).toBe('heading1Token');
+      expect(runLogic('== Inside\n', { context: openUnder('exampleDelim', '====') }).token).toBeNull();
+    });
+  });
+
   // ── Hard line break ──────────────────────────────────────────────────────────
   test('hard break: space + `+` at end of line', () => {
     expect(runLogic('a +\n', { startPos: 2 }).token).toBe('hardBreakToken');
@@ -185,11 +239,45 @@ describe('createBlockTokenLogic block detection', () => {
     expect(runLogic('', { startPos: 0 }).token).toBeNull();
   });
 
-  test('mid-paragraph line (canShift paragraphLineToken) consumes line as paragraph', () => {
+  test('at EOF ending a continuation line: emits the zero-width end-of-input token', () => {
+    const result = runLogic('a', { startPos: 1, canShift: (term) => term === TERMS.endOfInputToken });
+    expect(result.token).toBe('endOfInputToken');
+    expect(result.acceptedAt).toBe(1);
+  });
+
+  test('mid-paragraph line (canShift paragraphLineToken) is marked as paragraph text', () => {
     const result = runLogic('= Heading\n', {
       canShift: (term) => term === TERMS.paragraphLineToken,
     });
     expect(result.token).toBe('paragraphLineToken');
+    // Zero-width: the line's text is parsed as inline content after the marker.
+    expect(result.acceptedAt).toBe(0);
+  });
+
+  test('a line opening with emphasis inside a paragraph is marked as paragraph text first', () => {
+    // Every inline token is shiftable too (the real stack could close the paragraph and open another).
+    const result = runLogic('_Title_ here\n', { canShift: (term) => term !== TERMS.continuationLineToken });
+    expect(result.token).toBe('paragraphLineToken');
+    expect(result.acceptedAt).toBe(0);
+  });
+
+  test('a line opening with emphasis inside a list item is marked as its continuation first', () => {
+    const result = runLogic('_Title_ here\n', { canShift: (term) => term !== TERMS.paragraphLineToken });
+    expect(result.token).toBe('continuationLineToken');
+    expect(result.acceptedAt).toBe(0);
+  });
+
+  test('a line opening with a footnote inside a list item is marked as its continuation first', () => {
+    const result = runLogic('footnote:[x] here\n', { canShift: (term) => term !== TERMS.paragraphLineToken });
+    expect(result.token).toBe('continuationLineToken');
+    expect(result.acceptedAt).toBe(0);
+  });
+
+  test('emphasis opening a line outside any paragraph is read as emphasis', () => {
+    const result = runLogic('_Title_ here\n', {
+      canShift: (term) => term !== TERMS.paragraphLineToken && term !== TERMS.continuationLineToken,
+    });
+    expect(result.token).toBe('italicMarkToken');
   });
 
   // A delimited-block delimiter ends an open paragraph even when a continuation is shiftable
@@ -382,8 +470,8 @@ describe('createBlockTokenLogic block detection', () => {
     expect(runLogic('-x\n').token).toBeNull();
   });
 
-  test('three dashes `---` (not 1/2/>=4) is not a token', () => {
-    expect(runLogic('---\n').token).toBeNull();
+  test('three dashes `---` (not 1/2/>=4) are a Markdown thematic break, as Asciidoctor reads them', () => {
+    expect(runLogic('---\n').token).toBe('thematicBreakToken');
   });
 
   // ── '*' sidebar / checklist / unordered ───────────────────────────────────────
@@ -424,8 +512,8 @@ describe('createBlockTokenLogic block detection', () => {
     expect(runLogic('____\n').token).toBe('quoteDelim');
   });
 
-  test('three underscores `___` is not a token', () => {
-    expect(runLogic('___\n').token).toBeNull();
+  test('three underscores `___` are a Markdown thematic break, as Asciidoctor reads them', () => {
+    expect(runLogic('___\n').token).toBe('thematicBreakToken');
   });
 
   // ── '+' passthrough delimiter ──────────────────────────────────────────────────
@@ -557,24 +645,36 @@ describe('createBlockTokenLogic block detection', () => {
   });
 
   // ── '[' stem / admonition attr / block attr ──────────────────────────────────
-  test('stem attribute `[stem]`', () => {
-    expect(runLogic('[stem]\n').token).toBe('stemAttrToken');
+  test('stem attribute `[stem]` over a `++++` fence', () => {
+    expect(runLogic('[stem]\n++++\n').token).toBe('stemAttrToken');
   });
 
-  test('admonition attribute `[NOTE]`', () => {
-    expect(runLogic('[NOTE]\n').token).toBe('admonNoteAttrToken');
+  test('`[stem]` over anything but a `++++` fence is a block attribute line', () => {
+    expect(runLogic('[stem]\nText\n').token).toBe('blockAttrToken');
   });
 
-  test('admonition attribute `[WARNING]`', () => {
-    expect(runLogic('[WARNING]\n').token).toBe('admonWarningAttrToken');
+  test('admonition attribute `[NOTE]` over an example fence', () => {
+    expect(runLogic('[NOTE]\n====\n').token).toBe('admonNoteAttrToken');
+  });
+
+  test('admonition attribute `[WARNING]` over its metadata and an example fence', () => {
+    expect(runLogic('[WARNING]\n\n// note\n[#id]\n.Title\n======\n').token).toBe('admonWarningAttrToken');
+  });
+
+  test.each([
+    ['nothing', '[NOTE]\n'],
+    ['a paragraph', '[NOTE]\nSome text.\n'],
+    ['a sidebar fence', '[TIP]\n****\n'],
+  ])('an admonition style over %s is a plain block attribute line', (_name, text) => {
+    expect(runLogic(text).token).toBe('blockAttrToken');
   });
 
   test('generic block attribute `[source,ruby]`', () => {
     expect(runLogic('[source,ruby]\n').token).toBe('blockAttrToken');
   });
 
-  test('block anchor `[[id]]` is not a block-attribute line', () => {
-    expect(runLogic('[[anchor]]\n').token).toBeNull();
+  test('block anchor `[[id]]` is a block anchor, not a block-attribute line', () => {
+    expect(runLogic('[[anchor]]\n').token).toBe('blockAnchorToken');
   });
 
   test('unterminated `[` (no closing bracket) is not a block-attribute line', () => {
@@ -692,11 +792,22 @@ describe('createBlockTokenLogic block detection', () => {
   });
 
   // ── Continuation line ───────────────────────────────────────────────────────────
-  test('continuation line consumed when canShift continuationLineToken', () => {
+  test('continuation line marked when canShift continuationLineToken', () => {
     const result = runLogic('continued text\n', {
       canShift: (term) => term === TERMS.continuationLineToken,
     });
     expect(result.token).toBe('continuationLineToken');
+    expect(result.acceptedAt).toBe(0);
+  });
+
+  test('a near-miss block line inside a list item is still its continuation', () => {
+    // `_word_` is no `____` fence and `.5` no block title: the branches bail out, and the line must
+    // still be marked as the item's text rather than left to open a paragraph.
+    for (const line of ['_word_ text\n', '.5 seconds\n', '=x\n', '[not an attribute line\n']) {
+      const result = runLogic(line, { canShift: (term) => term === TERMS.continuationLineToken });
+      expect(result.token).toBe('continuationLineToken');
+      expect(result.acceptedAt).toBe(0);
+    }
   });
 
   test('continuation branch skipped on blank line even when shiftable', () => {
@@ -728,9 +839,9 @@ describe('createBlockTokenLogic block detection', () => {
   // `asciidoc-grammar.test.ts`.
   describe('author / revision lines', () => {
     /** The header position where an author line may be recognised. */
-    const underTitle = { context: HEADER_AFTER_TITLE };
+    const underTitle = { context: headerContext(HEADER_AFTER_TITLE) };
     /** The header position where a revision line may be recognised. */
-    const underAuthor = { context: HEADER_AFTER_AUTHOR };
+    const underAuthor = { context: headerContext(HEADER_AFTER_AUTHOR) };
 
     const expectAuthor = (line: string, expected: string | null) =>
       expect(runLogic(line, underTitle).token).toBe(expected);
@@ -751,30 +862,26 @@ describe('createBlockTokenLogic block detection', () => {
     test('the whole line (newline included) is consumed', () =>
       expect(runLogic('Jane Doe\nnext\n', underTitle).acceptedAt).toBe(9));
 
-    test('four name words is prose, not an author line', () =>
-      expectAuthor('This document explains things\n', null));
-    test('a sentence with punctuation is prose', () =>
-      expectAuthor('This explains, briefly.\n', null));
-    test('an angle-bracket segment without an `@` is not an email', () =>
-      expectAuthor('Jane Doe <not-an-email>\n', null));
-    test('an email containing a space is not an email', () =>
-      expectAuthor('Jane Doe <a b@x.io>\n', null));
-    test('a leading space disqualifies the line', () => expectAuthor(' Jane Doe\n', null));
-    // Not a byline ⇒ the line falls through to the branch that really owns it. In the header those
-    // two ARE an attribute entry and a comment line, which is exactly what Asciidoctor consumes
-    // between the title and the byline.
+    // Asciidoctor reads the line under the title as the author line whatever it says (a sentence, a
+    // list item, a fence): `parse_header_metadata` takes it unconditionally and splits it into names.
+    test.each([
+      ['a sentence', 'This document explains things, briefly.\n'],
+      ['an angle-bracket segment without an `@`', 'Jane Doe <not-an-email>\n'],
+      ['an empty `;` segment', 'Jane;;Doe\n'],
+      ['a leading space', ' Jane Doe\n'],
+      ['a long line', `${'w'.repeat(600)}\n`],
+      ['a description-list term', 'CPU:: the processor\n'],
+      ['a list item', '* item\n'],
+    ])('%s is the author line, as in Asciidoctor', (_label, line) => expectAuthor(line, 'authorLineToken'));
+    test('a quote fence under the title is the author line too, as Asciidoctor reads it', () =>
+      expect(runLogic('____\n', { ...underTitle, canShift: () => true }).token).toBe('authorLineToken'));
+    // Asciidoctor consumes attribute entries and comment lines between the title and the byline.
     test('an attribute entry is an entry, not an author line', () =>
       expectAuthor(':toc: left\n', 'attrEntryToken'));
     test('a comment line is a comment, not an author line', () =>
       expectAuthor('// a note\n', 'commentLineToken'));
-    test('an empty `;` segment disqualifies the line', () =>
-      expectAuthor('Jane;;Doe\n', 'descListToken')); // `;;` is a description-list separator
     test('a blank line is not an author line', () => expectAuthor('\n', null));
-    test('an over-long line is not an author line', () =>
-      expectAuthor(`${'w'.repeat(600)}\n`, null));
 
-    test('a quote fence under the title opens the block, not an author line', () =>
-      expect(runLogic('____\n', { ...underTitle, canShift: () => true }).token).toBe('quoteDelim'));
     test('a conditional directive under the title is not an author line', () =>
       expect(runLogic('endif::[]\n', { ...underTitle, canShift: () => true }).token).toBe('conditionalToken'));
 
@@ -802,8 +909,9 @@ describe('createBlockTokenLogic block detection', () => {
     // The gates are independent: neither token is emitted outside its own header position.
     test('an author-shaped line is not emitted at the revision position', () =>
       expectRevision('Jane Doe <j@x.io>\n', null));
-    test('a revision-shaped line is not emitted at the author position', () =>
-      expectAuthor('v1.0, 2026-07-18\n', null));
+    // Asciidoctor reads it as the author (`v1.0, 2026-07-18`); a revision line only follows an author line.
+    test('a revision-shaped line at the author position is the author line', () =>
+      expectAuthor('v1.0, 2026-07-18\n', 'authorLineToken'));
     test('neither is emitted at a generic block boundary', () =>
       expect(runLogic('Jane Doe\n').token).toBeNull());
   });
@@ -830,24 +938,29 @@ describe('constrained inline emphasis boundaries', () => {
       expect(isConstrainedOpenBoundary(code('a'))).toBe(false);
       expect(isConstrainedOpenBoundary(code('7'))).toBe(false);
       expect(isConstrainedOpenBoundary(code('_'))).toBe(false);
+      expect(isConstrainedOpenBoundary(code('é'))).toBe(false);
     });
 
-    test('never opens directly after another mark character', () => {
-      expect(isConstrainedOpenBoundary(code('*'))).toBe(false);
-      expect(isConstrainedOpenBoundary(code('`'))).toBe(false);
+    test('never opens directly after the same mark', () => {
+      expect(isConstrainedOpenBoundary(code('*'), code('*'))).toBe(false);
+      expect(isConstrainedOpenBoundary(code('`'), code('`'))).toBe(false);
     });
 
-    test('opens after the punctuation Asciidoctor’s pre-set allows', () => {
-      for (const character of [',', ';', ':', '"', "'", '-', '(', '[', '{', '<']) {
-        expect(isConstrainedOpenBoundary(code(character))).toBe(true);
+    test('opens after any other char, as Asciidoctor’s pattern allows', () => {
+      for (const character of [',', '"', "'", '-', '(', '[', '{', ')', ']', '.', '/', '!', '?', '=', '|', '*', '`']) {
+        expect(isConstrainedOpenBoundary(code(character), code('_'))).toBe(true);
       }
     });
 
-    test('does not open after punctuation outside that pre-set', () => {
-      // The set is deliberately conservative: anything not listed errs toward no highlight rather
-      // than toward a false one.
-      for (const character of ['!', '?', '@', ')', ']', '}', '>', '.', '/']) {
+    test('does not open after ; : } or the chars Asciidoctor escapes first (< > &)', () => {
+      for (const character of [';', ':', '}', '<', '>', '&']) {
         expect(isConstrainedOpenBoundary(code(character))).toBe(false);
+      }
+    });
+
+    test('a code span does not open after a quote or a backtick either', () => {
+      for (const character of ['"', "'", '`']) {
+        expect(isConstrainedOpenBoundary(code(character), code('`'))).toBe(false);
       }
     });
   });

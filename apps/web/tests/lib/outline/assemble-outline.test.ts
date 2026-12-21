@@ -355,3 +355,15 @@ describe('assembleOutline — degraded assembly results', () => {
     });
   });
 });
+
+test('assembleOutline lists a two-line title and reads the entries under it, its underline being no fence', () => {
+  const result = assembleOutline({
+    rootPath: null,
+    openFilePath: 'open.adoc',
+    openFileId: 'id-open',
+    readFile: makeReader({ 'open.adoc': 'Three\n-----\n\n:name: Tide\n\n## The {name}\n' }),
+    fileIdForPath: makeFileIdForPath({ 'open.adoc': 'id-open' }),
+    scopePreference: 'current',
+  });
+  expect(result.entries.map(({ title }) => title)).toEqual(['Three', 'The Tide']);
+});

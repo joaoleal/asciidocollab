@@ -1,4 +1,7 @@
 import type { EditorView } from '@codemirror/view';
+// Explicit anchors come from the extraction engine, so the cursor recognises exactly the anchors the
+// symbol index defines (`[[[id,label]]]`, `[[id,reftext]]`, `[#id]`, `anchor:id[`).
+import { ANCHOR_RE, anchorId } from '@asciidocollab/asciidoc-core';
 import type { RenameSymbolKind } from '@/lib/api/projects';
 
 /** A renameable symbol detected under the editor cursor, ready to seed the refactor dialog. */
@@ -13,8 +16,6 @@ export interface CursorSymbol {
 const ATTR_REF_RE = /\{([A-Za-z0-9][\w-]*)\}/g;
 /** Attribute definition `:name:` / `:name!:`, anchored to the start of the line. */
 export const ATTR_DEF_RE = /^:([A-Za-z0-9][\w-]*)!?:/g;
-/** Explicit anchors: `[[id]]`, `[#id]`, and the `anchor:id[` macro opener. */
-export const ANCHOR_RE = /\[\[([A-Za-z][\w:.-]*)\]\]|\[#([A-Za-z][\w:.-]*)\]|anchor:([A-Za-z](?:(?!anchor:)[\w:.-])*)\[/g;
 // Cross-references: angle-bracket `<<id>>` / `<<id,label>>` and the `xref:target[…]` macro.
 const XREF_ANGLE_RE = /<<([^<>,\]]+)(?:,[^<>]*)?>>/g;
 // Tempered tokens keep the target/label captures linear-time (no ReDoS) by forbidding a nested `xref:`.
@@ -55,7 +56,7 @@ export function symbolAtCursor(view: Pick<EditorView, 'state'>): CursorSymbol | 
 
   const anchor = covering(text, pos, ANCHOR_RE);
   if (anchor) {
-    const name = anchor[1] ?? anchor[2] ?? anchor[3];
+    const name = anchorId(anchor);
     if (name) return { kind: 'anchor', name };
   }
 

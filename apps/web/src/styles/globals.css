@@ -88,9 +88,12 @@
     --syntax-punct: 196 12% 44%;
 
     /* 030 — highlighting rework */
-    /* --markup is a DE-EMPHASIZED structural-scaffold grey (heading `=`, list/fence/table markers),
+    /* --markup is a DE-EMPHASIZED structural-scaffold grey (heading `=`, fences, table separators, the
+       marks around bold text): only for characters the page does not show,
        deliberately LOW-contrast so it recedes — not held to the 4.5:1 body-text floor. */
     --markup: 200 12% 72%;
+    /* Marks the page shows as something: bullets, list numbers, open checkboxes, entities. Body-text contrast. */
+    --syntax-marker: 191 66% 32%;
     /* Heading ramp follows the review proposal's teal family (== → h1, === → h2, deeper → h3); the
        document title `=` keeps --syntax-heading. */
     --syntax-h1: 191 58% 38%;
@@ -165,6 +168,7 @@
     /* 030 — highlighting rework */
     /* De-emphasized scaffold grey (see :root note); on dark, "less contrast" means DARKER toward bg. */
     --markup: 200 10% 44%;
+    --syntax-marker: 189 54% 56%;
     /* Heading ramp — review-proposal teal family (dark variant). */
     --syntax-h1: 189 50% 60%;
     --syntax-h2: 196 24% 64%;

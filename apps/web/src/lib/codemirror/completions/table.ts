@@ -1,5 +1,5 @@
 import type { CompletionSource, CompletionContext, CompletionResult, Completion } from '@codemirror/autocomplete';
-import { isInsideTableBlock, getTableColumnCount } from '@/lib/codemirror/completions/table-context';
+import { isInsideTableBlock, isInsidePipeFencedDataTable, getTableColumnCount } from '@/lib/codemirror/completions/table-context';
 
 export const TABLE_SKELETON = '|===\n|Column 1 |Column 2\n\n|cell 1 |cell 2\n|===\n';
 
@@ -19,7 +19,7 @@ export const tableSnippetCompletionSource: CompletionSource = (context: Completi
   // the closing delimiter, and replacing it with a new skeleton would corrupt the table.
   // Check at match.from (before the |=== being typed) so we don't count the current
   // |=== as the opener of a table the cursor is already inside.
-  if (isInsideTableBlock(context.state, match.from)) return null;
+  if (isInsideTableBlock(context.state, match.from) || isInsidePipeFencedDataTable(context.state, match.from)) return null;
 
   const option: Completion = {
     label: 'Table skeleton',

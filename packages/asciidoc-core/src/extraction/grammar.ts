@@ -13,7 +13,21 @@ export const XREF_RE = /<<([^,>\n<]+)(?:,[^>\n<]*)?>>|xref:((?:(?!xref:)[^[\n])+
 export const INCLUDE_RE = /^[ \t]*include::((?:(?!include::)[^[\n])+)\[((?:(?!include::)[^\]\n])*)\][ \t]*$/gm;
 export const IMAGE_RE = /image::?((?:(?!image:)[^[\n])+)\[/g;
 export const ATTR_REF_RE = /\{([A-Za-z0-9][\w-]*)\}/g;
-export const ANCHOR_RE = /\[\[([A-Za-z][\w:.-]*)\]\]|\[#([A-Za-z][\w:.-]*)\]|anchor:([A-Za-z](?:(?!anchor:)[\w:.-])*)\[/g;
+// An anchor: a bibliography entry `[[[id]]]` / `[[[id,label]]]`, `[[id]]` / `[[id,reftext]]`, `[#id]`, or
+// `anchor:id[]`. The bibliography form comes first so its id is matched from its own opening bracket.
+// The label / reftext may hold single brackets (`[[fig,Figure [1]]]`) but runs to the first `]]` and
+// never across a `[[`, so a scan from one opener never runs past the next.
+export const ANCHOR_RE = /\[\[\[([\p{L}_:][\p{L}\p{N}_:.-]*)(?:,(?:[^[\]\n]|\[(?!\[)|\](?!\]))*)?\]\]\]|\[\[([\p{L}_:][\p{L}\p{N}_:.-]*)(?:,(?:[^[\]\n]|\[(?!\[)|\](?!\]))*)?\]\]|\[#([\p{L}_:][\p{L}\p{N}_:.-]*)\]|anchor:([\p{L}_:](?:(?!anchor:)[\p{L}\p{N}_:.-])*)\[/gu;
+
+/**
+ * The id an `ANCHOR_RE` match declares, whichever of its four forms matched.
+ *
+ * @param match - A match of {@link ANCHOR_RE}.
+ * @returns The anchor id, or `undefined` when no form captured one.
+ */
+export function anchorId(match: RegExpMatchArray): string | undefined {
+  return match[1] ?? match[2] ?? match[3] ?? match[4];
+}
 export const ATTR_DEF_RE = /^:([A-Za-z0-9][\w-]*)(!?):/gm;
 // Attribute definition WITH its value: `:name: value` (an unset `:name!:` does not match). Group 2
 // captures the raw remainder of the line; the caller trims surrounding spaces/tabs. Capturing the
@@ -37,13 +51,10 @@ export const VALUE_CONTINUATION_RE = /\\[ \t]*$/;
 export const INCLUDE_TAGS_RE = /\btags?\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]+))/;
 export const INCLUDE_LINES_RE = /\blines\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]+))/;
 export const SELECTOR_SEPARATOR_RE = /[;,]/;
-// Group 2 starts at the first non-space (`\S`) so the `\s+` separator and the title do not overlap
-// on the space character — `\s+(.+)` is a polynomial-ReDoS shape (both match ' ') that CodeQL flags;
-// `\s+(\S.*)` is linear and, since `\s+` is greedy, captures the identical title.
-export const HEADING_RE = /^(={1,6})\s+(\S.*)$/gm;
 // An explicit block id (`[#id]` or `[[id]]`) on its own line. When it sits
-// immediately above a heading it overrides the auto-generated section id.
-export const SECTION_ID_ATTR_RE = /^[ \t]*\[(?:#([A-Za-z][\w:.-]*)|\[([A-Za-z][\w:.-]*)\])\][ \t]*$/;
+// immediately above a heading it overrides the auto-generated section id. As in Asciidoctor, the
+// reference text of `[[id,text]]` runs to the last `]]` on the line, so it may end in a bracket.
+export const SECTION_ID_ATTR_RE = /^[ \t]*(?:\[#([\p{L}_:][\p{L}\p{N}_:.-]*)\]|\[\[([\p{L}_:][\p{L}\p{N}_:.-]*)(?:,.*)?\]\])[ \t]*$/u;
 // A `==`-line is only a section title at a block boundary. Plain prose opens a paragraph that
 // absorbs every following non-blank line until a blank line, so `prose\n== Foo` is paragraph text,
 // not a heading. A blank line, a closing delimited block, or a single-line block construct keeps the
@@ -63,3 +74,27 @@ export const VERBATIM_FENCE_RE = /^(-{4,}|\.{4,}|\+{4,}|\/{4,})[ \t]*$/;
 // is also a reset. Mirrors the document-order `ATTR_ENTRY_LINE_RE` unset handling so the assembler's
 // inlined offset tracking agrees with the resolution layer's event-based walk for both unset forms.
 export const LEVELOFFSET_ENTRY_RE = /^:(!?)leveloffset(!?):[ \t]*([^ \t\n][^\n]*|)$/;
+
+// The line Asciidoctor reads as block attributes or a block anchor, which ends the paragraph above it: stricter
+// than any bracketed line, so `[-x]` is text.
+export const BLOCK_ATTRIBUTES_RE = /^\[(?:|[\p{L}\p{N}_.#%{,"'].*|\[(?:|[\p{L}_:][\p{L}\p{N}_\-:.]*(?:,.+)?)\])\][ \t]*$/u;
+
+// A bulleted, numbered, lettered or callout item: its text is a block of its own when it opens a block or
+// continues a list.
+const LIST_MARKER_RE = /^[ \t]*(?:[*-]+|\.+|\d+\.|[A-Za-z]\.|[ivxIVX]+\)|<(?:\d+|\.)>)[ \t]+\S/;
+
+// The separator after a description-list term.
+const TERM_SEPARATOR_RE = /[^:\s]:{2,4}(?:[ \t]|$)|[^;\s];;(?:[ \t]|$)/;
+
+/** Whether a line starts a list item of any kind, a description-list entry included. */
+export function isListItemLine(line: string): boolean {
+  return LIST_MARKER_RE.test(line) || (!line.startsWith('//') && TERM_SEPARATOR_RE.test(line));
+}
+
+// A Markdown code fence line: three backticks and an optional language. A bare one closes the block.
+export const FENCED_CODE_RE = /^```[^`]*$/;
+
+/** Whether a list item line is a description list's, which a block attribute line right under it ends. */
+export function isTermLine(line: string): boolean {
+  return !LIST_MARKER_RE.test(line) && TERM_SEPARATOR_RE.test(line);
+}

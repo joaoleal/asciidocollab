@@ -17,7 +17,7 @@ const GRAMMAR_LINT_DELAY_MS = 400;
 export const grammarRefreshEffect = StateEffect.define<null>();
 
 /**
- * Re-runs the grammar lint source now, for a change the document itself does not carry. Dispatches
+ * Re-runs the grammar and spell-check lint sources now, for a change the document itself does not carry. Dispatches
  * {@link grammarRefreshEffect} so the lint plugin schedules a run, then forces that run immediately:
  * these are all discrete user actions (toggling scope, accepting a term, dismissing an issue) where
  * waiting out the typing debounce would only read as the action having failed. Forcing the run also

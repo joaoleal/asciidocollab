@@ -390,3 +390,89 @@ describe('computeHeadingLevels processes directives inside structural (non-verba
     expect(infos.map((info) => info.line)).toEqual([5]);
   });
 });
+
+describe('a heading under an attribute line glued to the text above', () => {
+  test('is one below a paragraph, as the grammar reads it', () => {
+    expect(computeHeadingLevels('Prose line\n[[sec]]\n== Real\n\ntext').map((info) => info.line)).toEqual([3]);
+    expect(computeHeadingLevels('Prose line\n[discrete]\n== Real\n')[0].discrete).toBe(true);
+  });
+
+  test('is the text of a list item', () => {
+    expect(computeHeadingLevels('* item\n[[sec]]\n== Text\n')).toEqual([]);
+  });
+});
+
+describe('Markdown and two-line titles', () => {
+  test('are headings at their level', () => {
+    const infos = computeHeadingLevels('## Md\n\ntext\n\nTwo\n---\n\nThree\n~~~~~\n\n[discrete]\nFour\n----\n');
+    expect(infos.map(({ line, rawLevel, underlined, discrete }) => [line, rawLevel, underlined === true, discrete])).toEqual([
+      [1, 1, false, false], [5, 1, true, false], [8, 2, true, false], [12, 1, true, true],
+    ]);
+  });
+
+  test('are text in a paragraph or a block, and an underline opens no listing', () => {
+    expect(computeHeadingLevels('para\nTwo\n---\n')).toEqual([]);
+    expect(computeHeadingLevels('====\nTwo\n---\n====\n')).toEqual([]);
+    expect(computeHeadingLevels('Three\n-----\n\n== Next\n').map(({ line }) => line)).toEqual([1, 4]);
+  });
+});
+
+describe('headings around fences and terms', () => {
+  test.each([
+    ['a listing right under a paragraph', 'A text line\n----\n== c\n----\n== H\n', [5]],
+    ['a block right under an item', '* item\n====\n\n== in\n\n====\n', []],
+    ['Markdown fenced code', '```ruby\n## k\n```\n## M\n', [4]],
+    ['an attribute line right under a description', 'x:: y\n[.r]\n## M\n', [3]],
+  ])('%s', (_label, source, lines) => {
+    expect(computeHeadingLevels(source).map(({ line }) => line)).toEqual(lines);
+  });
+});
+
+test.each([
+  ['. num\nimage::a.png[]\n## M\n', []],
+  ['x:: y\n.Title\n== H\n', []],
+  ['* item\n+\n[.r]\n## M\n', []],
+  ['* item\n+\n\nThree\n-----\n', []],
+  ['* item\n+\n|===\n|a\n|===\nThree\n-----\n', []],
+  ['x::\n\n== H\n', []],
+  ['* item\n[discrete]\n== D\n=== Hh\n', [3]],
+  ['x:: y\n* item\n[[id]]\n## M\n', [4]],
+  ['* item\n\n== H\n', [3]],
+  ['* item\n+\n\n\n== H\n', [5]],
+  ['====\n----\n====\n== H\n', [4]],
+])('a section title stands outside list items, and below a block that holds an open listing, in %j', (source, lines) => {
+  expect(computeHeadingLevels(source).map(({ line }) => line)).toEqual(lines);
+});
+
+test.each([
+  ['x::\n// c\n\n== H\n', [4]],
+  ['x::\n\n// c\n== H\n', []],
+  ['x:: y\n[.r]\n+\n\n== H\n', [5]],
+  ['x:: y\n+\n+\n\n== H\n', [5]],
+  ['* y\n+\n.T\n+\n\n== H\n', []],
+  ['* item\n[discrete#x]\n== D\n', [3]],
+  ['* item\n[discrete]\n[[id]]\n== D\n', [4]],
+  ['* item\n[discrete]\nimage::a.png[]\n== D\n', []],
+  ['* item\n\n== Using std:: things\n', []],
+])('the titles outside the items of a list, in %j', (content, expected) => {
+  expect(computeHeadingLevels(content).map(({ line }) => line)).toEqual(expected);
+});
+
+test.each([
+  ['= Doc\n:ns: std::\n\n== Section\n', [1, 4]],
+  ['[source,cpp]\nusing std::\n\n== Three\n', [4]],
+  ['[verse]\nusing std::\n\n== Three\n', [4]],
+  ['image::x.png[a:: b]\n== Two\n', [2]],
+  ['.Using std::\nimage::x.png[]\n\n== Two\n', [4]],
+  ['[quote]\nusing std::\n\n== Text\n', []],
+  ['* item\n\n[source,cpp]\nusing std::\n\n== Three\n', [6]],
+  ['x:: y\n[source,cpp]\nusing std::\n\n== Three\n', [5]],
+  ['x:: y\n[.r]\nusing std::\n\n== Text\n', []],
+  ['[verse]\n== Title\n\nterm::\n\n== Text\n', [2]],
+  ['x:: y\n[source]\n* item\n\n[.lead]\nterm::\n\n== Text\n', []],
+  ['[source]\n[quote]\nusing std::\n\n== Text\n', []],
+  ['[source]\n[.lead]\nusing std::\n\n== Three\n', [5]],
+  ['foo::x[a:: b]\n== Text\n', []],
+])('a line that only looks like a list term opens no list, in %j', (content, expected) => {
+  expect(computeHeadingLevels(content).map(({ line }) => line)).toEqual(expected);
+});

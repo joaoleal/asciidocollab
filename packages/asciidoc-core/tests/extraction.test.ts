@@ -23,7 +23,29 @@ const read = (files: Record<string, string>) => (id: string) => files[id] ?? nul
 /** Resolves every include target to its own id (content availability is decided separately by the reader). */
 const resolveToSelfId = (_from: string, target: string): string | null => target;
 
+/** The targets of every reference in `content`, in order. */
+const targets = (content: string): string[] => extractReferences('f1', content).map((reference) => reference.target);
+
 describe('extractReferences', () => {
+  test.each([
+    ['an example block', '====\nIntro.\n\nRun:\n----\n{x} <<foo>>\n----\n====\n'],
+    ['a sidebar', '****\nRun:\n----\n{x} <<foo>>\n----\n****\n'],
+    ['a table cell', '|===\na|\n\nRun:\n----\n{x} <<foo>>\n----\n|===\n'],
+    ['a list', '* one\n\n* two\n-----\n{x} <<foo>>\n-----\n'],
+    ['a marked title', '== Hi\n----\n{x} <<foo>>\n----\n'],
+  ])('a listing under a line of its length in %s hides its own references alone', (_where, block) => {
+    expect(targets(`${block}\nSee <<real>> and {name}.\n`).toSorted()).toEqual(['name', 'real']);
+  });
+
+  test('a two-line title after a closed block still is one', () => {
+    expect(targets('====\nIn.\n====\n\nTitle\n-----\n\nSee <<real>>.\n')).toEqual(['real']);
+  });
+
+  test.each(['speed:: +5 {unit}\nrange:: 3+\n', '<1> +5 {unit}\n<2> 3+\n', 'a. +5 {unit}\nb. 3+\n', 'i) +5 {unit}\nii) 3+\n'])(
+    'a plus in one item of %j pairs with none in the next', (content) => {
+      expect(targets(content)).toEqual(['unit']);
+    });
+
   test('extracts xref, include, image, and attributeRef', () => {
     const content = 'See <<intro>> and xref:other[].\ninclude::part.adoc[]\nimage::pic.png[]\nVersion {ver}.\n';
     const kinds = extractReferences('f1', content).map((r) => `${r.kind}:${r.target}`);
@@ -432,6 +454,32 @@ describe('extractSymbols (anchor forms + auto-id parity)', () => {
       expect(named).not.toContain('section:_install');
       expect(named).toContain('anchor:install-guide');
     }
+  });
+
+  test('a bibliography anchor defines its id, with or without reference text', () => {
+    const content = '[bibliography]\n== References\n\n* [[[okafor2021,1]]] C. Okafor.\n* [[[haldane2019]]] R. Haldane.\n';
+    const anchors = extractSymbols('f', content).filter((symbol) => symbol.kind === 'anchor');
+    expect(anchors.map((symbol) => symbol.name)).toEqual(['okafor2021', 'haldane2019']);
+    expect(content.slice(anchors[0].range.from, anchors[0].range.to)).toBe('[[[okafor2021,1]]]');
+  });
+
+  test('an anchor with reference text defines its id', () => {
+    const named = extractSymbols('f', 'Text [[install,Installing]] more.\n').map((s) => `${s.kind}:${s.name}`);
+    expect(named).toContain('anchor:install');
+  });
+
+  test('an anchor with reference text above a heading names the section', () => {
+    const named = extractSymbols('f', '[[install,Installing]]\n== Install it\n').map((s) => `${s.kind}:${s.name}`);
+    expect(named).toContain('section:install');
+    expect(named).not.toContain('section:_install_it');
+  });
+
+  test('a cross-reference to a bibliography entry in another file resolves', () => {
+    const guide = '[bibliography]\n== References\n\n* [[[okafor2021,1]]] C. Okafor.\n';
+    const chapter = 'As <<okafor2021>> shows.\n';
+    const symbols = [...extractSymbols('guide', guide), ...extractSymbols('chapter', chapter)];
+    const [xref] = extractReferences('chapter', chapter);
+    expect(resolveReference(xref, symbols)).not.toBe('unresolved');
   });
 
   test('an inline `{set:}` on a prose line is still a first-class attribute symbol', () => {
@@ -1199,6 +1247,142 @@ describe('extractReferences over verbatim and empty targets', () => {
     expect(references).toEqual([]);
   });
 
+  // Asciidoctor applies no attribute substitution to an inline formula or a passthrough, so a brace
+  // group there is formula or literal text, never a reference to an attribute.
+  test.each([
+    ['an inline stem formula', 'The mean stem:[\\bar{t}] grows.\n'],
+    ['an inline latexmath formula', 'The mean latexmath:[\\bar{t}] grows.\n'],
+    ['an inline asciimath formula', 'The mean asciimath:[bar{t}] grows.\n'],
+    ['a literal monospace passthrough', 'Write `+{date}+` in the template.\n'],
+    ['a constrained passthrough', 'Write +{date}+ in the template.\n'],
+    ['an unconstrained passthrough', 'Write ++{date}++ in the template.\n'],
+    ['a triple-plus passthrough', 'Write +++{date}+++ in the template.\n'],
+    ['a pass macro', 'Write pass:[{date}] in the template.\n'],
+    ['an escaped reference', 'Write \\{date} in the template.\n'],
+  ])('a brace group in %s is not an attribute reference', (_label, content) => {
+    expect(extractReferences('f1', content).filter((reference) => reference.kind === 'attributeRef')).toEqual([]);
+  });
+
+  // Asciidoctor closes a `++` or `+++` passthrough at the first matching mark, even one followed by
+  // another `+`, and the `+` left over opens a constrained passthrough: `x ++a+++b {v}+ y` renders
+  // `x ab {v} y`.
+  test.each([
+    ['a double-plus passthrough', 'x ++a+++b {date}+ y\n'],
+    ['a triple-plus passthrough', 'x +++a++++b {date}+ y\n'],
+  ])('the plus left over after %s opens another passthrough', (_label, content) => {
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
+  });
+
+  // Asciidoctor closes an empty `pass:[]` at once; an inline formula needs at least one character.
+  test('an empty pass macro hides nothing after it', () => {
+    const references = extractReferences('f1', 'pass:[] Use {product} and <<install>>, then link:x[y].\n');
+    expect(references.filter((r) => r.kind !== 'include').map((r) => r.target)).toEqual(['install', 'product']);
+  });
+
+  // Asciidoctor substitutes each list item, title, heading and table cell on its own, so a plus mark
+  // in one never pairs with a plus mark in the next.
+  test.each([
+    ['list items', '* Build with g++\n* Set {cc} and run g++\n'],
+    ['a block title and its paragraph', '.Using g++\nSet {cc} and run g++\n'],
+    ['a heading and its paragraph', '== Using g++\nSet {cc} and run g++\n'],
+    ['table cells', '|===\n|g++ |{cc} and g++\n|===\n'],
+  ])('a plus pair split across %s is no passthrough', (_label, content) => {
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target)).toEqual(['cc']);
+  });
+
+  test.each([
+    ['a double-dollar passthrough', 'Type ' + '$$' + '{date}' + '$$' + ' literally.\n'],
+    ['a pass macro with subs that leave out attributes', 'Type pass:q[{date} *now*] literally.\n'],
+    ['a formula with subs that leave out attributes', 'Type stem:q[{date}] literally.\n'],
+  ])('a brace group in %s is not an attribute reference', (_label, content) => {
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
+  });
+
+  test.each([
+    ['a pass macro', 'Type pass:a[{date}] here.\n'],
+    ['a pass macro with several subs', 'Type pass:c,attributes[{date}] here.\n'],
+    ['a formula', 'Type stem:a[{date}] here.\n'],
+  ])('a brace group in %s whose subs include attributes is a reference', (_label, content) => {
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target)).toEqual(['date']);
+  });
+
+  // Inside a paragraph, a line shaped like a list item, title, heading or attribute line is paragraph
+  // text, as in Asciidoctor, so a passthrough reaches across it.
+  test.each([
+    ['a list-item line', 'Para g++ text\n* Set {cc} and g++\n'],
+    ['a title line', 'Para g++ text\n.Set {cc} and g++\n'],
+    ['a heading line', 'Para g++ text\n== Set {cc} and g++\n'],
+    ['an attribute-shaped line', 'The stem:[\\bar{t} +\n[x] b] holds.\n'],
+  ])('a passthrough in a paragraph reaches across %s', (_label, content) => {
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
+  });
+
+  test('a table fence shown inside a listing does not split later passthroughs at each pipe', () => {
+    const content = '----\n|===\n----\n\nType `+{a|b}+` or stem:[x|{t}] here.\n';
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
+  });
+
+  test('a plus inside a listing does not pair with a plus after it', () => {
+    const references = extractReferences('f1', '----\ni++;\n----\nSee <<setup>> in C++.\n');
+    expect(references.filter((r) => r.kind === 'xref').map((r) => r.target)).toEqual(['setup']);
+  });
+
+  test('a plus in one attribute entry does not pair with a plus in the next', () => {
+    const references = extractReferences('f1', ':cpp: C++\n:tool: {cpp} kit\n:std: C++20\n');
+    expect(references.filter((r) => r.kind === 'attributeRef').map((r) => r.target)).toEqual(['cpp']);
+  });
+
+  test('a plus in an attribute entry does not hide an anchor after it', () => {
+    const symbols = extractSymbols('f1', ':cpp: C++\n[[setup]]Setup in C++ terms.\n');
+    expect(symbols.filter((s) => s.kind === 'anchor').map((s) => s.name)).toEqual(['setup']);
+  });
+
+  test('a reference beside a passthrough or formula is still a reference', () => {
+    const content = 'The {product} mean stem:[\\bar{t}] and `+{date}+` for {daemon}.\n';
+    const targets = extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target);
+    expect(targets).toEqual(['product', 'daemon']);
+  });
+
+  test.each([
+    ['a formula containing brackets', String.raw`The range stem:[\bar{x} \in [0,1]] holds.` + '\n'],
+    ['a formula spanning two lines', 'The mean stem:[\\bar{x} +\n\\bar{y}] holds.\n'],
+    ['a triple-plus passthrough containing a plus', 'Write +++a+{date}+++ here.\n'],
+    ['a double-plus passthrough containing a plus', 'Write ++a+{date}++ here.\n'],
+    ['a constrained passthrough spanning two lines', 'Write +{date}\nand {time}+ here.\n'],
+    // Asciidoctor renders this sentence with both `++` removed and the text between them literal.
+    ['a double-plus pair glued to words', 'Needs a C++ compiler and {cpp} for C++ builds.\n'],
+  ])('a brace group in %s is not an attribute reference', (_label, content) => {
+    expect(extractReferences('f1', content).filter((reference) => reference.kind === 'attributeRef')).toEqual([]);
+  });
+
+  test('a formula ends at its first unescaped closing bracket, as in Asciidoctor', () => {
+    const targets = extractReferences('f1', String.raw`stem:[a \] b] then {after}.` + '\n').map((r) => r.target);
+    expect(targets).toEqual(['after']);
+  });
+
+  test('a passthrough does not reach across a blank line', () => {
+    const targets = extractReferences('f1', 'A +{one}\n\n{two}+ b.\n').map((r) => r.target);
+    expect(targets).toEqual(['one', 'two']);
+  });
+
+  test('scanning many unclosed openers stays fast', () => {
+    const content = 'stem:['.repeat(20_000) + '+++'.repeat(20_000) + ' +x'.repeat(20_000) + '{tail}\n';
+    const started = performance.now();
+    const targets = extractReferences('f1', content).map((r) => r.target);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(targets).toEqual(['tail']); // no opener closes, so the trailing reference stands
+  });
+
+  test('a plus pair whose closing plus follows a space is not a passthrough', () => {
+    const targets = extractReferences('f1', 'Sum +{a} + b.\n').map((r) => r.target);
+    expect(targets).toEqual(['a']);
+  });
+
+  test('a pass macro with substitutions still substitutes attributes', () => {
+    const targets = extractReferences('f1', 'Write pass:a[{date}] here.\n').map((r) => r.target);
+    expect(targets).toEqual(['date']);
+  });
+
   test('an xref whose target is only whitespace yields no reference', () => {
     expect(extractReferences('f1', 'See <<   >> here.\n')).toEqual([]);
   });
@@ -1223,4 +1407,154 @@ describe('parseIncludeLines with a non-numeric single token', () => {
   test('a token that is not a number and not a range is skipped', () => {
     expect(parseIncludeLines('lines=abc;6')).toEqual([[6, 6]]);
   });
+});
+
+describe('anchor ids beyond ASCII letters', () => {
+  test.each([
+    ['a block anchor', '[[Übersicht]]\n== Übersicht\n', 'Übersicht'],
+    ['an inline anchor', 'See [[_intro]]here.\n', '_intro'],
+    ['an id attribute', '[#Überblick]\n== Überblick\n', 'Überblick'],
+    ['an anchor macro', 'anchor:größe[] Größe.\n', 'größe'],
+  ])('%s may start with any letter or an underscore, as in Asciidoctor', (_label, content, id) => {
+    expect(extractSymbols('f1', content).filter((s) => s.kind === 'anchor').map((s) => s.name)).toEqual([id]);
+  });
+});
+
+test('an anchor whose reference text holds brackets is defined, as in Asciidoctor', () => {
+  const symbols = extractSymbols('f1', '[[fig,Figure [1]]] A chart.\n\n[[tbl,Table [2]]]\n== Results\n');
+  expect(symbols.filter((s) => s.kind === 'anchor' || s.kind === 'section').map((s) => s.name)).toEqual(expect.arrayContaining(['fig', 'tbl']));
+});
+
+test('a block id whose reference text ends in a bracket names the heading below it, as in Asciidoctor', () => {
+  const symbols = extractSymbols('f1', '[[fig,Figure [1]]]\n== Results\n');
+  expect(symbols.filter((s) => s.kind === 'section').map((s) => s.name)).toEqual(['fig']);
+});
+
+test('scanning many unclosed anchors with reference text stays fast', () => {
+  const content = '[[a,x ['.repeat(20_000) + '[[tail]]\n';
+  const started = performance.now();
+  const names = extractSymbols('f1', content).filter((s) => s.kind === 'anchor').map((s) => s.name);
+  expect(performance.now() - started).toBeLessThan(2000);
+  expect(names).toEqual(['tail']);
+});
+
+describe('markup a pass macro substitutes', () => {
+  test.each([
+    ['pass:n[<<old>>]', ['old']],
+    ['pass:c,m[<<old>>]', ['old']],
+    // Asciidoctor matches the angle brackets escaped, which the macros sub alone does not do.
+    ['pass:m[<<old>>]', []],
+    [String.raw`pass:m[xref:old[t\]]`, ['old']],
+    [String.raw`pass:macros[image:a.png[\]]`, ['a.png']],
+    [String.raw`pass:a[xref:old[t\] {date}]`, ['date']],
+    ['pass:m[{date}]', []],
+    [String.raw`pass:q[xref:old[t\]]`, []],
+  ])('%s', (macro, expected) => {
+    expect(targets(`See ${macro} here.\n`)).toEqual(expected);
+  });
+});
+
+describe('block attributes directly under a paragraph', () => {
+  test('end it, so a plus in it pairs with none below', () => {
+    const content = 'The tool is written in C++.\n[[build]]\n== Build the C++ code\n\nSee <<build>>.\n';
+    expect(extractSymbols('f1', content).map(({ kind, name }) => `${kind} ${name}`)).toEqual(['section build', 'anchor build']);
+  });
+
+  test('let a two-line title follow', () => {
+    expect(targets('Text.\n[[x]]\nTitle\n-----\n\nSee <<x>>.\n')).toEqual(['x']);
+  });
+
+  test('are text in a list item, and so is a bracketed line that names none', () => {
+    expect(extractSymbols('f1', '* item\n[[x]]\n== Title\n').filter((symbol) => symbol.kind === 'section')).toEqual([]);
+    expect(extractSymbols('f1', 'Text\n[-x]\n== Title\n').filter((symbol) => symbol.kind === 'section')).toEqual([]);
+  });
+});
+
+test('a reference after a quote that holds a listing is found', () => {
+  expect(targets('____\n----\ncode\n----\n____\n\nSee <<x>>.\n')).toEqual(['x']);
+});
+
+/** The ids of the sections in `content`, in order. */
+const sections = (content: string): string[] =>
+  extractSymbols('f1', content).filter(({ kind }) => kind === 'section').map(({ name }) => name);
+
+describe('the ids of Markdown and two-line titles', () => {
+  test.each([
+    ['## Md\n\ntext\n\nTwo words\n---------\n\n== Real\n', ['_md', '_two_words', '_real']],
+    ['[[x]]\nThree\n-----\n', ['x']],
+    ['para\nTwo\n---\n', []],
+    ['* i\n\nTwo\n---\n', ['_two']],
+    ['* i\n\n* two\n-----\n', []],
+    ['====\nTwo\n---\n\n## In\n====\n', []],
+    ['Two\n---\n\n----\n## code\n----\n\n## After\n', ['_two', '_after']],
+  ])('%j', (content, expected) => {
+    expect(sections(content)).toEqual(expected);
+  });
+
+  test('span the title line alone', () => {
+    expect(extractSymbols('f1', 'P\n\nTwo\n---\n')[0].range).toEqual({ from: 3, to: 6 });
+  });
+});
+
+test.each([
+  ['A text line\n----\n== c\n----\n== H\n', ['_h']],
+  ['* item\n====\n\n== in\n\n====\n', []],
+  ['```ruby\n## k\n```\n## M\n', ['_m']],
+  ['x:: y\n[.r]\n## M\n', ['_m']],
+])('the sections around fences and terms of %j', (content, expected) => {
+  expect(sections(content)).toEqual(expected);
+});
+
+test('a plus in an item pairs with none in the block attached to it', () => {
+  expect(targets('* Use C++ and {wa} or <<wb>>\n+\nThen C++ again.\n')).toEqual(['wb', 'wa']);
+});
+
+test.each([
+  ['. num\nimage::a.png[]\n## M\n', []],
+  ['x:: y\n.Title\n== H\n', []],
+  ['* item\n+\n[.r]\n## M\n', []],
+  ['* item\n+\n\nThree\n-----\n', []],
+  ['* item\n+\n|===\n|a\n|===\nThree\n-----\n', []],
+  ['x::\n\n== H\n', []],
+  ['* item\n[discrete]\n== D\n=== Hh\n', ['_d']],
+  ['x:: y\n* item\n[[id]]\n## M\n', ['id']],
+  ['x:: y\n[.r]\n\n## M\n', ['_m']],
+  ['* item\n\n  more\n== H\n\n== I\n', ['_i']],
+  ['* item\n\nifdef::x[]\nendif::[]\n== H\n', ['_h']],
+  ['* item\n+\n\n\n== H\n', ['_h']],
+  ['* item\n----\ncode\n----\n== H\n', ['_h']],
+])('no section stands in a list item, in %j', (content, expected) => {
+  expect(sections(content)).toEqual(expected);
+});
+
+test.each([
+  ['x::\n// c\n\n== H\n', ['_h']],
+  ['x::\n\n// c\n== H\n', []],
+  ['x:: y\n[.r]\n+\n\n== H\n', ['_h']],
+  ['x:: y\n+\n+\n\n== H\n', ['_h']],
+  ['* y\n+\n.T\n+\n\n== H\n', []],
+  ['* item\n[discrete]\n[[id]]\n== D\n', ['id']],
+  ['* item\n[discrete]\nimage::a.png[]\n== D\n', []],
+  ['* item\n\n== Using std:: things\n', []],
+])('the titles outside the items of a list, in %j', (content, expected) => {
+  expect(sections(content)).toEqual(expected);
+});
+
+test.each([
+  ['= Doc\n:ns: std::\n\n== Section\n', ['_doc', '_section']],
+  ['[source,cpp]\nusing std::\n\n== Three\n', ['_three']],
+  ['[verse]\nusing std::\n\n== Three\n', ['_three']],
+  ['image::x.png[a:: b]\n== Two\n', ['_two']],
+  ['.Using std::\nimage::x.png[]\n\n== Two\n', ['_two']],
+  ['[quote]\nusing std::\n\n== Text\n', []],
+  ['* item\n\n[source,cpp]\nusing std::\n\n== Three\n', ['_three']],
+  ['x:: y\n[source,cpp]\nusing std::\n\n== Three\n', ['_three']],
+  ['x:: y\n[.r]\nusing std::\n\n== Text\n', []],
+  ['[verse]\n== Title\n\nterm::\n\n== Text\n', ['_title']],
+  ['x:: y\n[source]\n* item\n\n[.lead]\nterm::\n\n== Text\n', []],
+  ['[source]\n[quote]\nusing std::\n\n== Text\n', []],
+  ['[source]\n[.lead]\nusing std::\n\n== Three\n', ['_three']],
+  ['foo::x[a:: b]\n== Text\n', []],
+])('a line that only looks like a list term opens no list, in %j', (content, expected) => {
+  expect(sections(content)).toEqual(expected);
 });

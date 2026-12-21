@@ -18,7 +18,7 @@ export type {
   UnresolvedInclude,
   DocumentTree,
 } from './types';
-export { substitutePathAttributes } from './attribute-substitution';
+export { substitutePathAttributes, builtInCharacterAttribute } from './attribute-substitution';
 export { joinLines, restoreLineEndings, usualLineEnding, withUnixLineEndings, type LineEnding } from './line-endings';
 export { isValidNewName, type RenamableSymbolKind } from './name-validation';
 export {

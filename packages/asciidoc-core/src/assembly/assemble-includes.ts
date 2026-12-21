@@ -1,3 +1,4 @@
+import { setextTitleLevel } from '../extraction/headings';
 import { substitutePathAttributes } from '../attribute-substitution';
 import { readsAsUri } from '../uri-target';
 import {
@@ -162,6 +163,162 @@ const DEFAULT_MAX_EXPANSIONS = 10_000;
 // in document order and resolves attribute state correctly.
 const ATTR_ENTRY_RE =
   /^:([A-Za-z0-9][\w-]*):.*$|^:!([A-Za-z0-9][\w-]*):[ \t]*$|^:([A-Za-z0-9][\w-]*)!:[ \t]*$/;
+
+// The document title line (`= Title`, or the Markdown-style `# Title`) that opens a header.
+const DOCUMENT_TITLE_RE = /^[=#][ \t]+\S/;
+
+// The single-line form of a conditional, which holds its content in the brackets (`ifdef::flag[text]`):
+// group 1 is the directive head, group 2 the content.
+const SINGLE_LINE_CONDITIONAL_RE = /^(ifn?def::[^[\]]*)\[(.+)\]$/;
+
+// A block-attribute or block-anchor line (`[[top]]`, `[.role]`), which the header parser skips above
+// the title.
+const BLOCK_ATTRIBUTE_LINE_RE = /^\[[^\n]*\][ \t]*$/;
+
+// A comment line: `//` not followed by a third `/` (`///x` is text, as in Asciidoctor).
+const COMMENT_LINE_RE = /^\/\/(?!\/)/;
+
+// The fence of a comment block: four or more slashes and nothing else. The block ends at the same line.
+const COMMENT_FENCE_RE = /^\/{4,}$/;
+
+/**
+ * True when an included file holds more than a document header may: text, or an include of its own, which may
+ * bring some. A file of attribute entries belongs to the header it is included in.
+ */
+function holdsBody(content: string): boolean {
+  let continues = false;
+  return content.split('\n').some((line) => {
+    const isValue = continues;
+    continues = (isValue || ATTR_ENTRY_RE.test(line)) && VALUE_CONTINUATION_RE.test(line);
+    return !isValue && line.trim() !== '' && !isHeaderMetadataLine(line);
+  });
+}
+
+/** True when a piece of output holds an attribute entry; a hidden include's entries come as one piece. */
+function holdsAttributeEntry(piece: string): boolean {
+  return piece.split('\n').some((line) => ATTR_ENTRY_RE.test(line));
+}
+
+/** True for a root line Asciidoctor consumes without ending the header: a comment or an attribute entry. */
+function isHeaderMetadataLine(line: string): boolean {
+  return COMMENT_LINE_RE.test(line) || ATTR_ENTRY_RE.test(line);
+}
+
+/** True for a line the preprocessor resolves before the header parser sees it: an include or a conditional. */
+function isPreprocessorLine(line: string): boolean {
+  return INCLUDE_LINE_RE.test(line) || /^[ \t]*(?:if(?:def|ndef|eval)|endif)::/.test(line);
+}
+
+/**
+ * True for a block attribute line that names a block style (`[abstract]`, `[source,ruby]`), as opposed
+ * to an anchor, an id or a role (`[[top]]`, `[#top]`, `[.lead]`). Asciidoctor reads a title under a
+ * style as a level-0 section, not as the document title, and parses no header.
+ */
+function namesBlockStyle(line: string): boolean {
+  if (!BLOCK_ATTRIBUTE_LINE_RE.test(line) || line.startsWith('[[')) return false;
+  const first = line.slice(1, line.lastIndexOf(']')).split(',')[0].trim();
+  return /^[A-Za-z]/.test(first) && !first.includes('=');
+}
+
+// The phase after a header line that is neither blank, a comment nor an attribute entry: the author line,
+// then the revision line, then the body.
+const HEADER_LINE_AFTER = { author: 'revision', revision: 'after', after: 'body' } as const;
+
+/**
+ * Follows Asciidoctor's document-header parse over the root file, one line at a time, so hide mode can
+ * keep placeholder blocks out of the header.
+ *
+ * Above the title, blank, comment, attribute-entry and block-attribute lines and comment blocks are
+ * skipped; a block style or a block title over the title makes it a section, so there is no header.
+ * After the title, attribute entries, comments and comment blocks are consumed between an author line
+ * and a revision line (each simply the next line that is not blank: Asciidoctor's revision pattern
+ * accepts almost any text), and the header ends at a blank line or at the first other line after them.
+ * A hidden include contributes only attribute entries, so an include or conditional line never moves
+ * the walk.
+ */
+class HeaderWalk {
+  private phase: 'pre' | 'author' | 'revision' | 'after' | 'body' = 'pre';
+  /** True once a block style line has been read above the title. */
+  private styled = false;
+  /**
+   * True while an untitled document still sits in a run of attribute entries, with nothing but
+   * entries and comment lines since: an include there is part of the header, as one under a title is.
+   * A blank line or a block attribute line ends the run.
+   */
+  private entryRun = false;
+  /** True when the next line underlines the title just read. */
+  private titleUnderline = false;
+  /** The fence of the comment block the walk is inside, or `null`. */
+  private commentFence: string | null = null;
+
+  /**
+   * Moves past `lines[index]`.
+   *
+   * @param lines - Every line of the root file.
+   * @param index - The line being read; called once per line of an active region, in order.
+   */
+  advance(lines: readonly string[], index: number): void {
+    // Asciidoctor strips trailing whitespace from every line before it reads one.
+    const line = lines[index].trimEnd();
+    if (this.phase === 'body') return;
+    if (this.commentFence !== null) {
+      if (line === this.commentFence) this.commentFence = null;
+      return;
+    }
+    if (COMMENT_FENCE_RE.test(line)) {
+      this.commentFence = line;
+      return;
+    }
+    if (isPreprocessorLine(line)) return;
+    const blank = line.trim() === '';
+    if (this.titleUnderline) {
+      this.titleUnderline = false;
+      return;
+    }
+    if (this.phase === 'pre') {
+      // A title over its underline (`Guide` over `=====`) opens a header as `= Guide` does.
+      this.titleUnderline = index + 1 < lines.length && setextTitleLevel(line, lines[index + 1]) === 0;
+      this.entryRun = ATTR_ENTRY_RE.test(line) || (this.entryRun && COMMENT_LINE_RE.test(line));
+      if (this.titleUnderline || DOCUMENT_TITLE_RE.test(line)) this.phase = this.styled ? 'body' : 'author';
+      else if (namesBlockStyle(line)) this.styled = true;
+      else if (!blank && !isHeaderMetadataLine(line) && !BLOCK_ATTRIBUTE_LINE_RE.test(line)) this.phase = 'body';
+    } else if (blank) {
+      this.phase = 'body';
+    } else if (!isHeaderMetadataLine(line)) {
+      this.phase = HEADER_LINE_AFTER[this.phase];
+    }
+  }
+
+  /**
+   * Whether the walk is still above the document title, where it is not yet known whether a header
+   * follows.
+   *
+   * @returns `true` before the title, or the first body line, has been read.
+   */
+  isAboveTitle(): boolean {
+    return this.phase === 'pre';
+  }
+
+  /**
+   * Whether the walk is inside a comment block, where an include shows nothing.
+   *
+   * @returns `true` between the fences of a comment block in or above the header.
+   */
+  isInComment(): boolean {
+    return this.commentFence !== null;
+  }
+
+  /**
+   * Whether the walk is inside the document header: under the title, or in the run of entries an
+   * untitled document opens with.
+   *
+   * @returns `true` where a placeholder block would end the header.
+   */
+  isInHeader(): boolean {
+    return this.phase === 'author' || this.phase === 'revision' || this.phase === 'after' ||
+      (this.phase === 'pre' && this.entryRun);
+  }
+}
 
 /**
  * Format an ABSOLUTE `:leveloffset:` value entry body. The assembler emits absolute offsets (a bare
@@ -336,6 +493,60 @@ export function assembleIncludes(
     // ancestor suffices to skip it. An empty/unparseable opener (`ifeval::[]`) still balances its
     // `endif`. The directive lines that open/close regions are still emitted verbatim for the renderer.
     const conditionals = new ConditionalRegionStack();
+    // A passthrough block inside the root's document header is not parsed as a block: the header takes
+    // its opening `++++` as an author or revision line, which leaves every later `++++` paired with the
+    // wrong partner and turns each later placeholder into escaped text. A hidden include in the header
+    // therefore contributes only its attribute entries. Only the root can have a header.
+    const header = depth === 0 && overrideContent === undefined ? new HeaderWalk() : null;
+    const lines = content.split('\n');
+
+    // Placeholders held back above the title until it is known whether a header follows: the title
+    // drops them (they would sit in the header), the first body line lets them out just before it.
+    const pending: { block: string; directiveLine: number; at: number }[] = [];
+    // Lets each held placeholder out where its include stood, above the run of anchor, block attribute
+    // and comment lines that ends its stretch of output: those belong to the block that comes next (the
+    // next held include, or the first body block), not to this placeholder.
+    const releasePending = (): void => {
+      // Last first, so the positions of the earlier ones still hold.
+      for (let index = pending.length - 1; index >= 0; index--) {
+        const held = pending[index];
+        const end = index + 1 < pending.length ? pending[index + 1].at : out.length;
+        let at = end;
+        while (at > held.at && (BLOCK_ATTRIBUTE_LINE_RE.test(out[at - 1]) || COMMENT_LINE_RE.test(out[at - 1]) || out[at - 1].trim() === '')) at--;
+        while (at < end && out[at].trim() === '') at++;
+        // Attribute entries a later held include contributed are header material: every placeholder
+        // stays below them.
+        let entries = out.length;
+        while (entries > held.at && !holdsAttributeEntry(out[entries - 1])) entries--;
+        // An entry's value may go on over the next lines.
+        while (entries > held.at && entries < out.length && VALUE_CONTINUATION_RE.test(out[entries - 1])) entries++;
+        if (at < entries) {
+          at = entries;
+          while (at < out.length && out[at].trim() === '') at++;
+        }
+        if (sources !== null) {
+          const lineAt = out.slice(0, at).reduce((count, entry) => count + entry.split('\n').length, 0);
+          sources.splice(lineAt, 0, ...held.block.split('\n').map(() => ({ path, sourceLine: held.directiveLine })));
+        }
+        out.splice(at, 0, held.block);
+      }
+      pending.length = 0;
+    };
+
+    // The hide-mode placeholder for one include, attributed to its directive line; nothing where it
+    // would break the document header or stand in a comment block, and held back above the title.
+    // In the entries an untitled document opens with, an include that brings text, or cannot be read, stands in the body, unless a title follows.
+    const placeholder = (target: string, directiveLine: number, included?: string): string[] => {
+      if (header?.isInComment()) return [];
+      if (header?.isInHeader() && !(header.isAboveTitle() && (included === undefined || holdsBody(included)))) return [];
+      const block = buildPlaceholder(target);
+      if (header?.isAboveTitle()) {
+        pending.push({ block, directiveLine, at: out.length });
+        return [];
+      }
+      if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
+      return [block];
+    };
 
     // Resolve + expand a single include target (sandbox-confined) at the current `offset`, returning
     // the lines to emit: the inlined child wrapped in absolute `:leveloffset:` set/restore entries, or
@@ -351,9 +562,7 @@ export function assembleIncludes(
         unresolved.push({ from: path, target: rawTarget, reason: resolved.reason });
         if (!emit) return [];
         if (hideMode) {
-          const block = buildPlaceholder(rawTarget);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          return [block];
+          return placeholder(rawTarget, directiveLine);
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
@@ -362,9 +571,7 @@ export function assembleIncludes(
         unresolved.push({ from: path, target: rawTarget, reason: 'cycle' });
         if (!emit) return [];
         if (hideMode) {
-          const block = buildPlaceholder(resolved.path);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          return [block];
+          return placeholder(resolved.path, directiveLine);
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
@@ -373,9 +580,7 @@ export function assembleIncludes(
         unresolved.push({ from: path, target: rawTarget, reason: 'depth' });
         if (!emit) return [];
         if (hideMode) {
-          const block = buildPlaceholder(resolved.path);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          return [block];
+          return placeholder(resolved.path, directiveLine);
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
@@ -385,9 +590,7 @@ export function assembleIncludes(
         unresolved.push({ from: path, target: rawTarget, reason: 'not-found' });
         if (!emit) return [];
         if (hideMode) {
-          const block = buildPlaceholder(resolved.path);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          return [block];
+          return placeholder(resolved.path, directiveLine);
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
@@ -401,9 +604,7 @@ export function assembleIncludes(
         unresolved.push({ from: path, target: rawTarget, reason: 'limit' });
         if (!emit) return [];
         if (hideMode) {
-          const block = buildPlaceholder(resolved.path);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          return [block];
+          return placeholder(resolved.path, directiveLine);
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
@@ -438,20 +639,20 @@ export function assembleIncludes(
         // the parent attributes all resulting lines to the include directive.
         const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, false, null);
         const lines: string[] = [];
-        if (hideMode && emit) {
-          const block = buildPlaceholder(resolved.path);
-          if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
-          lines.push(block);
-        }
+        // The placeholder block comes first, ending any paragraph above it before the child's entries.
+        if (hideMode && emit) lines.push(...placeholder(resolved.path, directiveLine, childSource));
         if (childOffset !== offset) {
           lines.push(`:leveloffset: ${absolute(childOffset)}`);
           if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });
         }
-        // Attribute entries from the child are attributed to the include directive's line.
-        if (emit && sources !== null) {
-          for (let index = 0; index < childAttributes.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
+        // Attribute entries from the child are attributed to the include directive's line. A child that
+        // defines none adds no line at all: an empty one would be a blank line, which ends a header.
+        if (childAttributes !== '') {
+          if (emit && sources !== null) {
+            for (let index = 0; index < childAttributes.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
+          }
+          lines.push(childAttributes);
         }
-        lines.push(childAttributes);
         if (hasLevelOffsetOption) {
           lines.push(`:leveloffset: ${absolute(offset)}`);
           if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });
@@ -481,9 +682,23 @@ export function assembleIncludes(
       return lines;
     };
 
-    const lines = content.split('\n');
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
       const line = lines[lineIndex];
+      // Asciidoctor never sees the lines of an inactive conditional region, so they do not move the walk.
+      if (header !== null && conditionals.isActive()) {
+        const wasAboveTitle = header.isAboveTitle();
+        // A single-line conditional (`ifdef::flag[text]`) is the text it holds when active, else nothing.
+        const held = SINGLE_LINE_CONDITIONAL_RE.exec(line.trimEnd());
+        if (held === null) header.advance(lines, lineIndex);
+        else {
+          const condition = parseConditional(`${held[1]}[]`);
+          if (condition !== null && evaluateConditional(condition, attributes)) header.advance([held[2]], 0);
+        }
+        if (wasAboveTitle && !header.isAboveTitle()) {
+          if (header.isInHeader()) pending.length = 0;
+          else releasePending();
+        }
+      }
       // A region opener (`ifeval::[expr]`, or empty-bracket `ifdef`/`ifndef`) or closer (`endif::[]`)
       // moves the shared region stack; in emit:true mode the directive line is emitted verbatim so
       // the renderer sees the conditional. In emit:false (hidden-subtree attribute scan) the directive
@@ -599,6 +814,8 @@ export function assembleIncludes(
       }
       out.push(...expandIncludeLine(match[1].trim(), match[2], lineIndex + 1));
     }
+    // No title came, so no header: the held placeholders follow everything else.
+    releasePending();
     return out.join('\n');
   };
 
