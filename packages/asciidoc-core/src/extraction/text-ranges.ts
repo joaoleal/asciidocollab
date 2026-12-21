@@ -4,7 +4,7 @@
  * inside a verbatim range so code samples documenting AsciiDoc do not produce false references,
  * anchors, or attribute definitions. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
-import { VERBATIM_FENCE_RE, BOUNDARY_CONSTRUCT_RE } from './grammar';
+import { VERBATIM_FENCE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, isListItemLine } from './grammar';
 import { setextTitleLevel } from './headings';
 
 /** A Markdown code fence line: three backticks and an optional language. */
@@ -15,18 +15,6 @@ const COMPOUND_FENCE_RE = /^(={4,}|\*{4,}|_{4,}|--|[|,:!]===)[ \t]*$/;
 
 /** A section title written with its own marker, which no underline turns into another. */
 const MARKED_TITLE_RE = /^(?:={1,6}|#{1,6})[ \t]+\S/;
-
-// A bulleted, numbered, lettered or callout item: its text is a block of its own when it opens a block or
-// continues a list.
-const LIST_MARKER_RE = /^[ \t]*(?:[*-]+|\.+|\d+\.|[A-Za-z]\.|[ivxIVX]+\)|<(?:\d+|\.)>)[ \t]+\S/;
-
-/** The separator after a description-list term. */
-const TERM_SEPARATOR_RE = /[^:\s]:{2,4}(?:[ \t]|$)|[^;\s];;(?:[ \t]|$)/;
-
-/** Whether a line starts a list item of any kind, a description-list entry included. */
-function isListItemLine(line: string): boolean {
-  return LIST_MARKER_RE.test(line) || (!line.startsWith('//') && TERM_SEPARATOR_RE.test(line));
-}
 
 /** A half-open character span `[from, to)` within a document. */
 export interface TextSpan {
@@ -74,7 +62,8 @@ export function verbatimRanges(content: string): TextSpan[] {
     const mayBeTitle = enclosing.length === 0 && !(inList && isItem) && !MARKED_TITLE_RE.test(line);
     blockStartLine = open === null && atBlockStart && !blank && mayBeTitle ? line : null;
     if (open === null && !blank && (isItem || atBlockStart)) inList = isItem;
-    atBlockStart = blank || (open === null && atBlockStart && BOUNDARY_CONSTRUCT_RE.test(line.trim()));
+    atBlockStart = blank || (open === null &&
+      ((atBlockStart && BOUNDARY_CONSTRUCT_RE.test(line.trim())) || (!inList && BLOCK_ATTRIBUTES_RE.test(line))));
     // Match the RAW line (not trimmed): fences and `//` comments are only recognized at column 0.
     // The underline of a two-line section title is no fence.
     if (titleLine !== null && setextTitleLevel(titleLine, line) !== null) {
@@ -120,15 +109,37 @@ export function verbatimRanges(content: string): TextSpan[] {
  */
 const LITERAL_MACRO_RE = /(stem|latexmath|asciimath|pass):([a-z]+(?:,[a-z]+)*)?\[/y;
 
-/** The subs that include attribute substitution, which makes a macro's `{name}` a real reference. */
-const ATTRIBUTE_SUBS = new Set(['a', 'attributes', 'n', 'normal']);
+/**
+ * What a passthrough's subs leave live in it: attribute references, macros (`xref:`, `image:`) and `<<id>>`,
+ * which Asciidoctor matches only once the special characters are escaped.
+ */
+type LiveMarkup = 'attributes' | 'macros' | 'shorthand';
+
+/** An inline span no markup is read in, but for the kinds its `live` names. */
+export interface LiteralSpan extends TextSpan {
+  /** The kinds of markup the span's own subs still read. */
+  live: readonly LiveMarkup[];
+}
+
+/** The markup a passthrough or formula with the subs list `list` reads. */
+function liveUnder(list: string | undefined): LiveMarkup[] {
+  const subs = new Set(list?.split(','));
+  const has = (...names: string[]): boolean => names.some((name) => subs.has(name));
+  const normal = has('n', 'normal');
+  const macros = normal || has('m', 'macros');
+  const live: LiveMarkup[] = [];
+  if (normal || has('a', 'attributes')) live.push('attributes');
+  if (macros) live.push('macros');
+  if (normal || (macros && has('c', 'specialchars', 'specialcharacters'))) live.push('shorthand');
+  return live;
+}
 
 /** The first letters of the macro names, so the pattern runs only where a macro can start. */
 const MACRO_INITIALS = new Set(['s', 'l', 'a', 'p']);
 
 
-// A heading, block title or block attribute line: a block of its own, but only where a block may start
-// (inside a paragraph, Asciidoctor reads such a line as paragraph text).
+// A heading, block title or bracketed line: a block of its own where a block may start (inside a paragraph,
+// only a line Asciidoctor reads as block attributes is one).
 const SINGLE_LINE_BLOCK_RE = /^(?:=+[ \t]+\S|\.[^\s.]|\[.*\][ \t]*$)/;
 
 // A delimiter line, which ends a paragraph wherever it stands.
@@ -171,10 +182,10 @@ function isSpaceOrEdge(char: string | undefined): boolean {
  * @param content - The document text.
  * @param excluded - Spans that are not inline text: verbatim blocks, whose `+` is code, and attribute
  *   entries, each a value of its own. Nothing opens or closes inside them.
- * @returns The literal spans, ascending and non-overlapping.
+ * @returns The literal spans, ascending and non-overlapping, each with the markup its subs still read.
  */
-export function literalInlineRanges(content: string, excluded: readonly TextSpan[]): TextSpan[] {
-  const ranges: TextSpan[] = [];
+export function literalInlineSpans(content: string, excluded: readonly TextSpan[]): LiteralSpan[] {
+  const ranges: LiteralSpan[] = [];
   const blanks = [...content.matchAll(BLANK_LINE_RE)].map((blank) => ({ from: blank.index, to: blank.index + blank[0].length }));
   const barriers = [...excluded, ...blanks, ...blockBoundaries(content, excluded)].toSorted((left, right) => left.from - right.from);
   let blockStart = 0;
@@ -187,9 +198,21 @@ export function literalInlineRanges(content: string, excluded: readonly TextSpan
 }
 
 /**
+ * The spans in which a `{name}` is literal text: {@link literalInlineSpans} without those that substitute
+ * attributes.
+ *
+ * @param content - The document text.
+ * @param excluded - Spans that are not inline text, as for {@link literalInlineSpans}.
+ * @returns The spans, ascending and non-overlapping.
+ */
+export function literalInlineRanges(content: string, excluded: readonly TextSpan[]): TextSpan[] {
+  return literalInlineSpans(content, excluded).filter((span) => !span.live.includes('attributes')).map(({ from, to }) => ({ from, to }));
+}
+
+/**
  * Zero-width boundaries between blocks that no blank line separates, following Asciidoctor: around a
- * delimiter line anywhere; around a heading, block title or block attribute line, and before a list
- * item, where a block may start; before each further item of a list; before each table cell. Lines inside
+ * delimiter line anywhere, and a block attribute line anywhere but in a list; around a heading or block
+ * title, and before a list item, where a block may start; before each further item of a list; before each table cell. Lines inside
  * `excluded` (a listing showing `|===`, say) are code, not structure, and are passed over.
  */
 function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSpan[] {
@@ -226,8 +249,9 @@ function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSp
       boundaries.push({ from: lineStart, to: lineStart });
       blockStart = false;
       inList = true;
-    } else if (SINGLE_LINE_BLOCK_RE.test(line) && blockStart) {
+    } else if ((blockStart && SINGLE_LINE_BLOCK_RE.test(line)) || (!inList && BLOCK_ATTRIBUTES_RE.test(line))) {
       around();
+      blockStart = true;
       inList = false;
     } else {
       blockStart = false;
@@ -246,7 +270,7 @@ function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSp
 }
 
 /** Collect the literal spans of `content[from, to)`, one block of text, into `ranges`. */
-function scanBlock(content: string, from: number, to: number, ranges: TextSpan[]): void {
+function scanBlock(content: string, from: number, to: number, ranges: LiteralSpan[]): void {
   // nextBracket[i]: the first `]` at or after i not escaped by a backslash; nextPlus[i]: the first `+`
   // at or after i that can close a constrained `+…+` (not after whitespace, not before a word char).
   const length = to - from;
@@ -286,12 +310,11 @@ function scanBlock(content: string, from: number, to: number, ranges: TextSpan[]
     const escaped = content[index - 1] === '\\';
     LITERAL_MACRO_RE.lastIndex = index;
     const macro = escaped || !MACRO_INITIALS.has(content[index]) ? null : LITERAL_MACRO_RE.exec(content);
-    const substitutesAttributes = macro?.[2]?.split(',').some((sub) => ATTRIBUTE_SUBS.has(sub)) ?? false;
-    if (macro !== null && !substitutesAttributes) {
+    if (macro !== null) {
       // A formula needs at least one character; Asciidoctor closes an empty `pass:[]` at once.
       const close = closerAfter(nextBracket, index + macro[0].length + (macro[1] === 'pass' ? 0 : 1));
       if (close !== -1) {
-        ranges.push({ from: index, to: close + 1 });
+        ranges.push({ from: index, to: close + 1, live: liveUnder(macro[2]) });
         index = close + 1;
         continue;
       }
@@ -299,7 +322,7 @@ function scanBlock(content: string, from: number, to: number, ranges: TextSpan[]
     if (content.startsWith('$$', index) && !escaped) {
       const end = plusCloser('$$', index);
       if (end !== -1) {
-        ranges.push({ from: index, to: end });
+        ranges.push({ from: index, to: end, live: [] });
         index = end;
         continue;
       }
@@ -310,7 +333,7 @@ function scanBlock(content: string, from: number, to: number, ranges: TextSpan[]
       const mark = content.startsWith('+++', index) ? '+++' : (content.startsWith('++', index) ? '++' : '+');
       const end = mark === '+' ? constrainedPlusEnd(index) : plusCloser(mark, index);
       if (end !== -1) {
-        ranges.push({ from: index, to: end });
+        ranges.push({ from: index, to: end, live: [] });
         index = end;
         continue;
       }

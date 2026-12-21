@@ -119,3 +119,12 @@ describe('setHeadingLevel and the cursor', () => {
     expect(choose('= Doc\n\n‸====', 2)).toBe('= Doc\n\n== ====');
   });
 });
+
+describe('setHeadingLevel on a Markdown-style heading', () => {
+  it.each([
+    ['another level replaces its markers', 3, '=== Setup'],
+    ['its own level removes them', 2, 'Setup'],
+  ])('%s', (_label, level, title) => {
+    expect(choose('= Doc\n\n## Se‸tup', level)).toBe(`= Doc\n\n${title}`);
+  });
+});

@@ -12,7 +12,7 @@ const views: EditorView[] = [];
 function makeContext(overrides?: Partial<TableContext>): TableContext {
   return {
     tableFrom: 0, tableTo: TABLE_2X2.length, cursorRowIndex: 0, cursorColumnIndex: 0, rowCount: 2, columnCount: 2,
-    hasColSpec: false, isInHeader: false, ...overrides,
+    hasColSpec: false, isInHeader: false, hasHeader: false, ...overrides,
   };
 }
 
@@ -53,6 +53,34 @@ function cellsOf(table: ReturnType<typeof parseTable>): string[] {
 
 afterEach(() => {
   for (const view of views.splice(0)) view.destroy();
+});
+
+/** The rows of the table in `doc` after running `name` with the cursor on `at`. */
+function rowsAfter(name: string, doc: string, at: string): string[] {
+  const view = editor(doc, doc.indexOf(at) + 1);
+  const context = view.state.field(tableContextField);
+  if (context === null) throw new Error('cursor not in a table');
+  named(tableTools(context, view.state.sliceDoc(context.tableFrom, context.tableTo)), name).run(view);
+  return view.state.doc.toString().split('\n').filter((line) => line.startsWith('|') && line !== '|===');
+}
+
+describe('the row tools and the header the parse decided', () => {
+  test.each([
+    ['no header under a blank line', '[%noheader]\n|===\n|A |B\n\n|1 |2\n|3 |4\n|===\n', '|1', ['|A |B', '|3 |4']],
+    ['the row above that blank line', '[%noheader]\n|===\n|A |B\n\n|1 |2\n|3 |4\n|===\n', '|A', ['|1 |2', '|3 |4']],
+    ['a header with no blank line', '[%header]\n|===\n|A |B\n|1 |2\n|3 |4\n|===\n', '|1', ['|A |B', '|3 |4']],
+    ['a header above a blank line', '|===\n|A |B\n\n|1 |2\n|3 |4\n|===\n', '|3', ['|A |B', '|1 |2']],
+  ])('Remove Row removes the cursor row: %s', (_label, doc, at, rows) => {
+    expect(rowsAfter('Remove Row', doc, at)).toEqual(rows);
+  });
+
+  test.each([
+    ['no header under a blank line', '[%noheader]\n|===\n|A |B\n\n|1 |2\n|===\n', '|A', ['|A |B', '| |', '|1 |2']],
+    ['a header with no blank line', '[%header]\n|===\n|A |B\n|1 |2\n|3 |4\n|===\n', '|1', ['|A |B', '|1 |2', '| |', '|3 |4']],
+    ['the cursor in such a header', '[%header]\n|===\n|A |B\n|1 |2\n|3 |4\n|===\n', '|A', ['|A |B', '| |', '|1 |2', '|3 |4']],
+  ])('Add Row Below adds under the cursor row: %s', (_label, doc, at, rows) => {
+    expect(rowsAfter('Add Row Below', doc, at)).toEqual(rows);
+  });
 });
 
 describe('tableTools', () => {

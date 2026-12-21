@@ -926,7 +926,22 @@ const GLUED_MACRO_RE = /(?:link|mailto|xref|image|icon|footnote|pass|stem|latexm
 const MAX_MACRO_NAME = 16;
 
 /** The characters that end a word, as the grammar's `inlineWord` reads one. */
-const ENDS_WORD = new Set([...'\n *\t_`#~^{<\\+[(&"\'.,;:!?)'].map((char) => char.codePointAt(0)));
+const ENDS_WORD = new Set([...'\n *\t_`#~^{<\\+[(&"\'.,;:!?)|'].map((char) => char.codePointAt(0)));
+
+/**
+ * The length of the word at the cursor that a cell separator ends, as in `Name¦Default`: a separator needs
+ * no space before it, and the grammar's own word stops only at `|`.
+ *
+ * @param input - The look-ahead view (cursor on the word's first letter).
+ * @param stops - The open tables' cell separators, when the cursor sits in a table cell.
+ * @returns The length of the word before the separator, or `null` when none ends it.
+ */
+export function wordBeforeSeparator(input: PeekInput, stops: CellStops | undefined): number | null {
+  if (stops === undefined) return null;
+  let end = 0;
+  while (input.peek(end) !== -1 && !ENDS_WORD.has(input.peek(end)) && !stops.includes(input.peek(end))) end++;
+  return end > 0 && stops.includes(input.peek(end)) ? end : null;
+}
 
 /**
  * The length of the word at the cursor that a macro follows with nothing between them, as in

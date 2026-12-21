@@ -59,7 +59,7 @@ function runLive(view: EditorView, context: TableContext, id: string): void {
 
 /** The Table tab's actions with what each does to a table text, computed for `context`. */
 function tableActions(context: TableContext, tableText: string): TableAction[] {
-  const { cursorRowIndex: row, cursorColumnIndex: column, rowCount, columnCount, isInHeader } = context;
+  const { cursorRowIndex: row, cursorColumnIndex: column, rowCount, columnCount, isInHeader, hasHeader } = context;
   const spanAtCursor = checkSpanConflict(tableText, column);
   const spanAtLeft = column > 0 && checkSpanConflict(tableText, column, column - 1);
   const spanAtRight = column < columnCount - 1 && checkSpanConflict(tableText, column, column + 1);
@@ -87,9 +87,9 @@ function tableActions(context: TableContext, tableText: string): TableAction[] {
   else if (spanAtRight) rightReason = SPAN;
 
   return [
-    tool('add-row-above', 'Add Row Above', ArrowUpToLine, 'rows', 5, 95, null, (text) => addRow(text, row - 1)),
-    tool('add-row-below', 'Add Row Below', ArrowDownToLine, 'rows', 5, 99, null, (text) => addRow(text, isInHeader ? -1 : row)),
-    tool('remove-row', 'Remove Row', FoldVertical, 'rows', 5, 90, removeRowReason, (text) => removeRow(text, row)),
+    tool('add-row-above', 'Add Row Above', ArrowUpToLine, 'rows', 5, 95, null, (text) => addRow(text, row - 1, hasHeader)),
+    tool('add-row-below', 'Add Row Below', ArrowDownToLine, 'rows', 5, 99, null, (text) => addRow(text, isInHeader ? -1 : row, hasHeader)),
+    tool('remove-row', 'Remove Row', FoldVertical, 'rows', 5, 90, removeRowReason, (text) => removeRow(text, row, hasHeader)),
     tool('add-column-left', 'Add Column Left', ArrowLeftToLine, 'columns', 4, 94, null, (text) => addColumn(text, column, true)),
     tool('add-column-right', 'Add Column Right', ArrowRightToLine, 'columns', 4, 98, null, (text) => addColumn(text, column, false)),
     tool('remove-column', 'Remove Column', FoldHorizontal, 'columns', 4, 89, removeColumnReason, (text) => removeColumn(text, column)),

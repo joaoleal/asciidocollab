@@ -8,7 +8,7 @@
  */
 import type { DocumentOrderEvent, ProjectSymbol, Reference } from '../types';
 import { XREF_RE, INCLUDE_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, anchorId, ATTR_DEF_RE, INLINE_SET_RE, HEADING_RE, SECTION_ID_ATTR_RE } from './grammar';
-import { verbatimRanges, literalInlineRanges, isInRanges, rangeOf } from './text-ranges';
+import { verbatimRanges, literalInlineSpans, isInRanges, rangeOf } from './text-ranges';
 import { realHeadingOffsets, headingToId, DEFAULT_ID_PREFIX, DEFAULT_ID_SEPARATOR } from './headings';
 import { documentOrderEvents, applyAttributeEvent, attributeEntryValueRanges, attributeEntryLineRanges } from './document-order';
 
@@ -18,12 +18,18 @@ export function extractReferences(fileId: string, content: string): Reference[] 
   const verbatim = verbatimRanges(content);
   const skip = (match: RegExpMatchArray) => isInRanges(match.index ?? 0, verbatim);
   // Inline formulas and passthroughs substitute nothing, so an xref, image or `{name}` inside one is
-  // literal text. The include directive is a whole line and so never sits inside one.
-  const literal = literalInlineRanges(content, [...verbatim, ...attributeEntryLineRanges(content)]);
-  const skipInline = (match: RegExpMatchArray) => skip(match) || isInRanges(match.index ?? 0, literal);
+  // literal text, unless a `pass:` macro's subs read it. The include directive is a whole line and so never
+  // sits inside one.
+  const spans = literalInlineSpans(content, [...verbatim, ...attributeEntryLineRanges(content)]);
+  const literal = {
+    attributes: spans.filter((span) => !span.live.includes('attributes')),
+    macros: spans.filter((span) => !span.live.includes('macros')),
+    shorthand: spans.filter((span) => !span.live.includes('shorthand')),
+  };
+  const skipInline = (match: RegExpMatchArray, kind: keyof typeof literal) => skip(match) || isInRanges(match.index ?? 0, literal[kind]);
 
   for (const match of content.matchAll(XREF_RE)) {
-    if (skipInline(match)) continue;
+    if (skipInline(match, match[0].startsWith('<<') ? 'shorthand' : 'macros')) continue;
     const target = (match[1] ?? match[2] ?? '').trim();
     if (target) references.push({ kind: 'xref', target, fileId, range: rangeOf(match) });
   }
@@ -32,12 +38,12 @@ export function extractReferences(fileId: string, content: string): Reference[] 
     references.push({ kind: 'include', target: match[1].trim(), fileId, range: rangeOf(match) });
   }
   for (const match of content.matchAll(IMAGE_RE)) {
-    if (skipInline(match)) continue;
+    if (skipInline(match, 'macros')) continue;
     references.push({ kind: 'image', target: match[1].trim(), fileId, range: rangeOf(match) });
   }
   for (const match of content.matchAll(ATTR_REF_RE)) {
     // A backslash escapes the reference: Asciidoctor prints `{name}` literally.
-    if (skipInline(match) || content[(match.index ?? 0) - 1] === '\\') continue;
+    if (skipInline(match, 'attributes') || content[(match.index ?? 0) - 1] === '\\') continue;
     references.push({ kind: 'attributeRef', target: match[1], fileId, range: rangeOf(match) });
   }
   return references;
@@ -108,7 +114,7 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
       symbols.push({ kind: 'section', name: headingToId(match[2], { idprefix, idseparator }), fileId, range: rangeOf(match) });
     }
   }
-  const literal = literalInlineRanges(content, [...verbatim, ...attributeEntryLineRanges(content)]);
+  const literal = literalInlineSpans(content, [...verbatim, ...attributeEntryLineRanges(content)]);
   for (const match of content.matchAll(ANCHOR_RE)) {
     if (skip(match) || isInRanges(match.index ?? 0, literal)) continue;
     const name = anchorId(match);

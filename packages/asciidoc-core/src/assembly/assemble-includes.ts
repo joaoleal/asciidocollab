@@ -180,6 +180,11 @@ const COMMENT_LINE_RE = /^\/\/(?!\/)/;
 // The fence of a comment block: four or more slashes and nothing else. The block ends at the same line.
 const COMMENT_FENCE_RE = /^\/{4,}$/;
 
+/** True when a piece of output holds an attribute entry; a hidden include's entries come as one piece. */
+function holdsAttributeEntry(piece: string): boolean {
+  return piece.split('\n').some((line) => ATTR_ENTRY_RE.test(line));
+}
+
 /** True for a root line Asciidoctor consumes without ending the header: a comment or an attribute entry. */
 function isHeaderMetadataLine(line: string): boolean {
   return COMMENT_LINE_RE.test(line) || ATTR_ENTRY_RE.test(line);
@@ -490,7 +495,9 @@ export function assembleIncludes(
         // Attribute entries a later held include contributed are header material: every placeholder
         // stays below them.
         let entries = out.length;
-        while (entries > held.at && !ATTR_ENTRY_RE.test(out[entries - 1])) entries--;
+        while (entries > held.at && !holdsAttributeEntry(out[entries - 1])) entries--;
+        // An entry's value may go on over the next lines.
+        while (entries > held.at && entries < out.length && VALUE_CONTINUATION_RE.test(out[entries - 1])) entries++;
         if (at < entries) {
           at = entries;
           while (at < out.length && out[at].trim() === '') at++;

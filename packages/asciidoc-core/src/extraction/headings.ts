@@ -5,7 +5,7 @@
  * The single authority for both — the symbol extractor and completions reuse it rather than
  * re-deriving headings/ids. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
-import { DELIMITER_LINE_RE, BOUNDARY_CONSTRUCT_RE } from './grammar';
+import { DELIMITER_LINE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, isListItemLine } from './grammar';
 
 /** Asciidoctor's built-in defaults for the id-generation attributes. */
 export const DEFAULT_ID_PREFIX = '_';
@@ -51,6 +51,7 @@ export function realHeadingOffsets(content: string): Set<number> {
   let cursor = 0;
   let openDelimiter: string | null = null;
   let inParagraph = false;
+  let inItem = false; // a list item's text takes in the attribute line under it
   for (const line of content.split('\n')) {
     const trimmed = line.trim();
     const start = cursor;
@@ -63,7 +64,11 @@ export function realHeadingOffsets(content: string): Set<number> {
       inParagraph = false;
       continue;
     }
-    if (inParagraph) continue; // absorbed paragraph continuation — starts no block
+    if (inParagraph) {
+      // An absorbed paragraph line starts no block, but block attributes end the paragraph.
+      if (!inItem && BLOCK_ATTRIBUTES_RE.test(line)) inParagraph = false;
+      continue;
+    }
     if (DELIMITER_LINE_RE.test(trimmed)) {
       openDelimiter = trimmed;
       continue;
@@ -72,7 +77,10 @@ export function realHeadingOffsets(content: string): Set<number> {
       offsets.add(start);
       continue;
     }
-    if (!BOUNDARY_CONSTRUCT_RE.test(trimmed)) inParagraph = true;
+    if (!BOUNDARY_CONSTRUCT_RE.test(trimmed)) {
+      inParagraph = true;
+      inItem = isListItemLine(line);
+    }
   }
   return offsets;
 }

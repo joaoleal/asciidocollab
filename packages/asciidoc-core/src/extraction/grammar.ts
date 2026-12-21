@@ -78,3 +78,19 @@ export const VERBATIM_FENCE_RE = /^(-{4,}|\.{4,}|\+{4,}|\/{4,})[ \t]*$/;
 // is also a reset. Mirrors the document-order `ATTR_ENTRY_LINE_RE` unset handling so the assembler's
 // inlined offset tracking agrees with the resolution layer's event-based walk for both unset forms.
 export const LEVELOFFSET_ENTRY_RE = /^:(!?)leveloffset(!?):[ \t]*([^ \t\n][^\n]*|)$/;
+
+// The line Asciidoctor reads as block attributes or a block anchor, which ends the paragraph above it: stricter
+// than any bracketed line, so `[-x]` is text.
+export const BLOCK_ATTRIBUTES_RE = /^\[(?:|[\p{L}\p{N}_.#%{,"'].*|\[(?:|[\p{L}_:][\p{L}\p{N}_\-:.]*(?:,.+)?)\])\][ \t]*$/u;
+
+// A bulleted, numbered, lettered or callout item: its text is a block of its own when it opens a block or
+// continues a list.
+const LIST_MARKER_RE = /^[ \t]*(?:[*-]+|\.+|\d+\.|[A-Za-z]\.|[ivxIVX]+\)|<(?:\d+|\.)>)[ \t]+\S/;
+
+// The separator after a description-list term.
+const TERM_SEPARATOR_RE = /[^:\s]:{2,4}(?:[ \t]|$)|[^;\s];;(?:[ \t]|$)/;
+
+/** Whether a line starts a list item of any kind, a description-list entry included. */
+export function isListItemLine(line: string): boolean {
+  return LIST_MARKER_RE.test(line) || (!line.startsWith('//') && TERM_SEPARATOR_RE.test(line));
+}

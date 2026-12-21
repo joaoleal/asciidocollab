@@ -203,26 +203,60 @@ export function checkSpanConflict(
   return false;
 }
 
+// ── row numbering ─────────────────────────────────────────────────────────────
+
+/**
+ * Makes the parsed table's body agree with the caller's reading of its header: a blank line alone makes no
+ * header under `%noheader`, and `%header` makes one with no blank line.
+ *
+ * @param table - The parsed table, whose header rows move to its body when it has no header.
+ * @param hasHeader - Whether the table has a header row; `undefined` keeps the blank line's answer.
+ * @returns The position in `table.bodyRows` of the first row that is not the header.
+ */
+function firstBodyRow(table: ParsedTable, hasHeader: boolean | undefined): number {
+  if (hasHeader === false) {
+    table.bodyRows.unshift(...table.headerRows);
+    table.headerRows = [];
+  }
+  return hasHeader === true && table.headerRows.length === 0 ? 1 : 0;
+}
+
 // ── addRow ────────────────────────────────────────────────────────────────────
 
-/** Inserts an empty row after body row `afterIndex` (-1 inserts before all rows). */
-export function addRow(tableText: string, afterIndex: number): string {
+/**
+ * Inserts an empty row after a body row.
+ *
+ * @param tableText - The table's text.
+ * @param afterIndex - The body row the new one follows; -1 inserts before all body rows.
+ * @param hasHeader - Whether the table has a header row, as the parse decided it; without it, the rows above
+ *   the first blank line are the header.
+ * @returns The table's text with the row in it.
+ */
+export function addRow(tableText: string, afterIndex: number, hasHeader?: boolean): string {
   const table = parseTable(tableText);
   const cols = colCount(table);
   const newRow = emptyRow(cols);
-  table.bodyRows.splice(afterIndex + 1, 0, newRow);
+  table.bodyRows.splice(firstBodyRow(table, hasHeader) + afterIndex + 1, 0, newRow);
   return preserveTrailingNewline(tableText, serializeTable(table));
 }
 
 // ── removeRow ─────────────────────────────────────────────────────────────────
 
-/** Removes a body row by index, or returns an error if it is the last row. */
-export function removeRow(tableText: string, rowIndex: number): TableOpResult<string> {
+/**
+ * Removes a body row, unless it is the last one.
+ *
+ * @param tableText - The table's text.
+ * @param rowIndex - The body row to remove.
+ * @param hasHeader - Whether the table has a header row, as for {@link addRow}.
+ * @returns The table's text without the row, or why it stays.
+ */
+export function removeRow(tableText: string, rowIndex: number, hasHeader?: boolean): TableOpResult<string> {
   const table = parseTable(tableText);
-  if (table.bodyRows.length <= 1) {
+  const first = firstBodyRow(table, hasHeader);
+  if (table.bodyRows.length - first <= 1) {
     return { ok: false, reason: 'Cannot remove the last row' };
   }
-  table.bodyRows.splice(rowIndex, 1);
+  table.bodyRows.splice(first + rowIndex, 1);
   return { ok: true, value: preserveTrailingNewline(tableText, serializeTable(table)) };
 }
 

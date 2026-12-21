@@ -2808,3 +2808,37 @@ example block
     });
   });
 });
+
+/** The text of every cell of the tables in `source`. */
+function cellTexts(source: string, node = 'TableCell'): string[] {
+  return collectNodes(parseDocument(source), node).map(({ from, to }) => source.slice(from, to).trim());
+}
+
+describe('cell separators with no space before them', () => {
+  test('split a row into its cells', () => {
+    const source = '|===\n|Name|Default\n\n|port|80\nm|foo|bar\n|===\n';
+    expect(cellTexts(source, 'HeaderTableCell')).toEqual(['|Name', '|Default']);
+    expect(cellTexts(source)).toEqual(['|port', '|80', '|bar']);
+    expect(cellTexts(source, 'MonospaceTableCell')).toEqual(['m|foo']);
+  });
+
+  test('split it at a separator the table names itself', () => {
+    expect(cellTexts('[separator=¦]\n|===\n¦Name¦Default\nport¦80\n|===\n')).toEqual(['¦Name', '¦Default\nport', '¦80']);
+  });
+
+  test('are plain text outside a table', () => {
+    const tree = parseDocument('Run a|b and *c|d* now.\n');
+    expect(collectNodes(tree, '⚠')).toEqual([]);
+    expect(collectNodes(tree, 'Bold')).toHaveLength(1);
+  });
+});
+
+describe('a title under an attribute line right below an item', () => {
+  test.each(['* a\n[[id]]\n== H\n', '* a\n[quote]\n== H\n', '* a\n[#id]\n## H\n'])('is the item\'s text in %j', (source) => {
+    expect(hasNode(parseDocument(source), 'Heading1')).toBe(false);
+  });
+
+  test.each(['* a\n\n[[id]]\n== H\n', '* a\n[[id]]\n\n== H\n', 'x:: a\n[[id]]\n== H\n', '* a\n[discrete]\n== H\n'])('stands as a title in %j', (source) => {
+    expect(hasNode(parseDocument(source), 'Heading1')).toBe(true);
+  });
+});

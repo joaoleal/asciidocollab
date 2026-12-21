@@ -475,7 +475,7 @@ HardBreak     { hardBreakToken }
 
   // Lone narrowed-out starter chars that began no construct — kept as plain text so prose
   // tokenizes without parser errors (`1 + 2`, `f(x)`, `Q&A`, `a < b`, `[note]`, `don't`, `"x"`).
-  punctFallback { $[+\[(&\\{] }
+  punctFallback { $[+\[(&\\{|] }
   // A backslash escapes the markup character after it (`\*not bold*`, a table's `\|`): the pair is
   // plain text, so the character opens nothing. A lone backslash (`C:\Users`) is plain text too.
   escapeMark { "\\" $[*_`#^~+{\[<|'"\\] }
@@ -488,8 +488,9 @@ HardBreak     { hardBreakToken }
   // A colon is one too, so a description-list term's separator is never inside a word.
   sentencePunct { $[.,;:!?)] }
 
+  // A `|` ends a word too: in a table it opens a cell with no space needed before it (`|Name|Default`).
   // Generic inline word (up to a macro glued to it, `claimfootnote:[…]`, it is `wordBeforeMacroToken`) — excludes markup starters, sentence punctuation, whitespace, newlines
-  inlineWord { ![\n *\t_`#~^{<\\+\[(&"'.,;:!?)]+ }
+  inlineWord { ![\n *\t_`#~^{<\\+\[(&"'.,;:!?)|]+ }
   spaceTok   { $[ \t]+ }
 
   nl { "\n" }

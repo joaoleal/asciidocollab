@@ -456,6 +456,27 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
     expect(result.content).toBe(':doctype: book\n\n[placeholder attrs.adoc]\nText');
   });
 
+  it.each([
+    ['several entries', ':doctype: book\n:toc:'],
+    ['an entry whose value wraps', ':toc:\n:description: one \\\n  two'],
+  ])('keeps every held placeholder below the header a later hidden include writes: %s', (_label, entries) => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::a.adoc[]\ninclude::b.adoc[]\n\nText',
+      'a.adoc': 'Body',
+      'b.adoc': entries,
+    }), hide);
+    expect(result.content.trimStart()).toBe(`${entries}\n\n[placeholder a.adoc]\n[placeholder b.adoc]\nText`);
+    expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
+  });
+
+  it('never parts a wrapped entry of the root from its value', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::a.adoc[]\n:description: one \\\n  two\n\nText',
+      'a.adoc': 'Body',
+    }), hide);
+    expect(result.content).toContain(':description: one \\\n  two\n');
+  });
+
   it('places a placeholder after a title that a block style turns into a section', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': '[abstract]\n= Title\nAna Rita\ninclude::part.adoc[]\n\nBody',

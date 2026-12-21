@@ -18,7 +18,7 @@ import {
   triplePassthroughLength,
   indexTermAt,
   inlineMacroAt,
-  wordBeforeMacro,
+  wordBeforeMacro, wordBeforeSeparator,
   endsTermLineText,
   isUnderTermText,
   startsCalloutMarker,
@@ -47,7 +47,7 @@ import { normalizeDiagramNotation, type DiagramNotation } from './diagram-notati
 import {
   HEADER_START, HEADER_AFTER_TITLE, HEADER_AFTER_AUTHOR, openFences, openTable, headerState, parseCellSpec, cellStyle,
   openVerbatimFence, pendingStyle, pendingTableFormat, listState, markerEndsParagraph, markerEndsLiteral, continuesOpenList, standsInList, cellSeparators, outerCellSeparators,
-  LIST_NONE, LIST_ATTACHING, LIST_AFTER_BLANK, LIST_ATTACHED, LIST_BARE_TERM, LIST_WRAPPED,
+  LIST_NONE, LIST_ATTACHING, LIST_AFTER_BLANK, LIST_ATTACHED, LIST_BARE_TERM, LIST_METADATA, LIST_WRAPPED,
   type BlockContext,
 } from './asciidoc-block-context-logic';
 
@@ -282,9 +282,13 @@ const LIST_VERBATIM_STYLES = new Set(['source', 'listing', 'literal']);
 /** The styles that make a title a heading of its own, which may stand inside a block, unlike a section's. */
 const DISCRETE_STYLES = new Set(['discrete', 'float']);
 
-/** Whether a title may stand at the stack: outside every delimited block, or anywhere when it is discrete. */
+/**
+ * Whether a title may stand at the stack: outside every delimited block, or anywhere when it is discrete.
+ * Under an attribute line with no blank line between it and an item's text, it is that item's text.
+ */
 function titleMayStand(stack: Stack): boolean {
-  return openFences(stack.context).length === 0 || DISCRETE_STYLES.has(pendingStyle(stack.context) ?? '');
+  if (DISCRETE_STYLES.has(pendingStyle(stack.context) ?? '')) return true;
+  return openFences(stack.context).length === 0 && !(listState(stack.context) === LIST_METADATA && standsInList(stack.context));
 }
 
 /** The styles that make a paragraph a block of their own, whose text an admonition label or a list marker is part of. */
@@ -1294,9 +1298,11 @@ export function createBlockTokenLogic(T: Record<string, number>): (input: InputS
     }
 
     // An inline macro, `name:target[text]`, whose text may close on a later line of the paragraph; first
-    // the word it may be glued to, so the macro starts a token of its own.
+    // the word it may be glued to (or the word a custom cell separator ends), so the macro starts a token of its own.
     if (!startsOwnLineAt(input, stack)) {
-      const word = stack.canShift(wordBeforeMacroToken) ? wordBeforeMacro(input, cellStops, scanMemo(input)) : null;
+      const word = stack.canShift(wordBeforeMacroToken)
+        ? wordBeforeSeparator(input, cellStops) ?? wordBeforeMacro(input, cellStops, scanMemo(input))
+        : null;
       if (word !== null) {
         input.advance(word);
         input.acceptToken(wordBeforeMacroToken);

@@ -91,8 +91,8 @@ export function setHeadingLevel(state: EditorState, level: number): TransactionS
   }
   // The markers written on the line decide, not the grammar: markers with no title yet, or on a line a paragraph
   // absorbs, are no heading to it, but choosing a level must still replace or remove them rather than add more. A space
-  // must follow: `====` alone is an example block delimiter. Verbatim text is never a heading.
-  const written = isVerbatimAt(state, line.from) ? null : /^(={1,6})[ \t]+/.exec(line.text);
+  // must follow (Markdown's `#` markers count as `=` ones): `====` alone is an example block delimiter. Verbatim text is never a heading.
+  const written = isVerbatimAt(state, line.from) ? null : /^(={1,6}|#{1,6})[ \t]+/.exec(line.text);
   const current = written === null ? 0 : written[1].length;
   let change: ChangeSpec = { from: line.from, to: line.from + current, insert: marker };
   if (written === null) change = { from: line.from, insert: `${marker} ` };

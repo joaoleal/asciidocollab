@@ -1437,3 +1437,35 @@ test('scanning many unclosed anchors with reference text stays fast', () => {
   expect(performance.now() - started).toBeLessThan(2000);
   expect(names).toEqual(['tail']);
 });
+
+describe('markup a pass macro substitutes', () => {
+  test.each([
+    ['pass:n[<<old>>]', ['old']],
+    ['pass:c,m[<<old>>]', ['old']],
+    // Asciidoctor matches the angle brackets escaped, which the macros sub alone does not do.
+    ['pass:m[<<old>>]', []],
+    [String.raw`pass:m[xref:old[t\]]`, ['old']],
+    [String.raw`pass:macros[image:a.png[\]]`, ['a.png']],
+    [String.raw`pass:a[xref:old[t\] {date}]`, ['date']],
+    ['pass:m[{date}]', []],
+    [String.raw`pass:q[xref:old[t\]]`, []],
+  ])('%s', (macro, expected) => {
+    expect(targets(`See ${macro} here.\n`)).toEqual(expected);
+  });
+});
+
+describe('block attributes directly under a paragraph', () => {
+  test('end it, so a plus in it pairs with none below', () => {
+    const content = 'The tool is written in C++.\n[[build]]\n== Build the C++ code\n\nSee <<build>>.\n';
+    expect(extractSymbols('f1', content).map(({ kind, name }) => `${kind} ${name}`)).toEqual(['section build', 'anchor build']);
+  });
+
+  test('let a two-line title follow', () => {
+    expect(targets('Text.\n[[x]]\nTitle\n-----\n\nSee <<x>>.\n')).toEqual(['x']);
+  });
+
+  test('are text in a list item, and so is a bracketed line that names none', () => {
+    expect(extractSymbols('f1', '* item\n[[x]]\n== Title\n').filter((symbol) => symbol.kind === 'section')).toEqual([]);
+    expect(extractSymbols('f1', 'Text\n[-x]\n== Title\n').filter((symbol) => symbol.kind === 'section')).toEqual([]);
+  });
+});

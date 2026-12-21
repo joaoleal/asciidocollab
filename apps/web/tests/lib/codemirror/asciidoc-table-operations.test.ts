@@ -394,3 +394,9 @@ describe('table-operations branch edge cases', () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe('removeRow with the header known', () => {
+  test('keeps the last body row under a header no blank line follows', () => {
+    expect(removeRow('|===\n|A |B\n|1 |2\n|===', 0, true).ok).toBe(false);
+  });
+});

@@ -19,6 +19,8 @@ export interface TableContext {
   hasColSpec: boolean;
   /** True when the cursor is inside a header row (before the blank-line separator). */
   isInHeader: boolean;
+  /** Whether the table has a header row, which the row counts above leave out. */
+  hasHeader: boolean;
 }
 
 /**
@@ -157,7 +159,7 @@ export function parseTableContext(
     }
   }
 
-  return { cursorRowIndex, cursorColumnIndex, rowCount, columnCount, hasColSpec, isInHeader };
+  return { cursorRowIndex, cursorColumnIndex, rowCount, columnCount, hasColSpec, isInHeader, hasHeader: effectiveHeaderLineIndices.length > 0 };
 }
 
 export const tableContextField = StateField.define<TableContext | null>({
