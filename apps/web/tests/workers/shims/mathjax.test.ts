@@ -445,3 +445,20 @@ describe('createMathJaxShim — inline formulas with a relation or an operator',
     expect(glyphs(expectOkSvg(output))).toBe(expected);
   });
 });
+
+describe('createMathJaxShim — formulas with characters that mean something in XML', () => {
+  // `x < 0` and the `&` that separates columns also reach the attributes MathJax records the source in,
+  // where a bare `<` makes the picture unreadable to the PDF renderer.
+  it.each([
+    ['a comparison', String.raw`x < 0`],
+    ['the opposite comparison', String.raw`x > 0`],
+    ['columns', String.raw`|x| = \begin{cases} x & \text{if } x \ge 0 \\ -x & \text{if } x < 0 \end{cases}`],
+    ['a double quote', String.raw`\text{"yes"}`],
+  ])('writes well-formed markup for %s', async (_label, source) => {
+    const svg = expectOkSvg(await createMathJaxShim().render(inputFor(source, { [MATH_NOTATION_PARAM]: 'latexmath' })));
+    for (const [tag] of svg.matchAll(/<[^>]*>/g)) {
+      expect(tag).toMatch(/^<\/?[\w:-]+(?:\s+[\w:-]+="[^"<]*")*\s*\/?>$/);
+    }
+    expect(svg).not.toMatch(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);)/i);
+  });
+});

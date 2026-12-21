@@ -41,3 +41,50 @@ export function flattenMermaidLabelTspans(svg: string): string {
   }
   return svg.replaceAll(INNER_LABEL_TSPAN_RE, (_whole, text: string) => text);
 }
+
+/** Matches a CSS colour written as `rgba(r, g, b, a)` with plain numbers. */
+const RGBA_RE = /rgba\(([^()]*)\)/g;
+
+/** Matches a CSS colour written as `hsl(h, s%, l%)`. */
+const HSL_RE = /hsl\(([^()]*)\)/g;
+
+/** Writes three channels between 0 and 255 as `#rrggbb`. */
+function toHex(channels: readonly number[]): string {
+  return `#${channels.map((channel) => Math.round(Math.min(255, Math.max(0, channel))).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** The numbers in a colour function's arguments, without their percent signs. */
+function numbersIn(list: string): number[] {
+  return list.split(',').map((part) => Number.parseFloat(part));
+}
+
+/**
+ * Write mermaid's `rgba(…)` and `hsl(…)` colours as `#rrggbb` for the exported PDF.
+ *
+ * Prawn-svg reads neither form and paints a colour it cannot read black, so the pale box behind the text on
+ * an arrow came out black with the text hidden in it. A translucent colour becomes what it looks like over
+ * the white page. A colour that does not parse is left as it is.
+ *
+ * @param svg - The mermaid-rendered SVG markup.
+ * @returns The SVG with those colours in hexadecimal.
+ */
+export function solidifyMermaidColors(svg: string): string {
+  return svg
+    .replaceAll(RGBA_RE, (color, list: string) => {
+      const values = numbersIn(list);
+      if (values.length !== 4 || values.some((value) => Number.isNaN(value))) return color;
+      const alpha = values[3];
+      return toHex(values.slice(0, 3).map((channel) => channel * alpha + 255 * (1 - alpha)));
+    })
+    .replaceAll(HSL_RE, (color, list: string) => {
+      const values = numbersIn(list);
+      if (values.length !== 3 || values.some((value) => Number.isNaN(value))) return color;
+      const [hue, saturation, lightness] = [values[0], values[1] / 100, values[2] / 100];
+      const reach = saturation * Math.min(lightness, 1 - lightness);
+      const channel = (offset: number): number => {
+        const position = (((offset + hue / 30) % 12) + 12) % 12;
+        return 255 * (lightness - reach * Math.max(-1, Math.min(position - 3, 9 - position, 1)));
+      };
+      return toHex([channel(0), channel(8), channel(4)]);
+    });
+}

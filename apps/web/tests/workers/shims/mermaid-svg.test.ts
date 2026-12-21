@@ -1,5 +1,5 @@
 /* @jest-environment jsdom */
-import { flattenMermaidLabelTspans } from '@/workers/shims/mermaid-svg';
+import { flattenMermaidLabelTspans, solidifyMermaidColors } from '@/workers/shims/mermaid-svg';
 
 /** Wrap fragment markup in a minimal SVG document so DOMParser accepts it as image/svg+xml. */
 const svg = (inner: string): string =>
@@ -74,5 +74,23 @@ describe('flattenMermaidLabelTspans', () => {
   it('returns the input unchanged when it cannot be parsed as SVG', () => {
     const broken = '<svg><text><tspan class="text-outer-tspan"';
     expect(flattenMermaidLabelTspans(broken)).toBe(broken);
+  });
+});
+
+describe('solidifyMermaidColors', () => {
+  it.each([
+    ['a translucent colour, as it looks over white', 'rgba(232,232,232, 0.8)', '#ededed'],
+    ['an opaque colour with an alpha', 'rgba(185, 185, 185, 1)', '#b9b9b9'],
+    ['a pale hue', 'hsl(80, 100%, 96.2745098039%)', '#f9ffec'],
+    ['a negative hue', 'hsl(-120, 100%, 50%)', '#0000ff'],
+  ])('writes %s in hexadecimal', (_label, color, hex) => {
+    expect(solidifyMermaidColors(svg(`<style>.edgeLabel rect{fill:${color};}</style>`))).toBe(
+      svg(`<style>.edgeLabel rect{fill:${hex};}</style>`),
+    );
+  });
+
+  it.each(['#e8e8e8', 'rgb(1, 2, 3)', 'transparent', 'rgba(var(--ink), 0.5)', 'hsl(var(--ink))'])('leaves %s as it is', (color) => {
+    const markup = svg(`<rect fill="${color}"/>`);
+    expect(solidifyMermaidColors(markup)).toBe(markup);
   });
 });

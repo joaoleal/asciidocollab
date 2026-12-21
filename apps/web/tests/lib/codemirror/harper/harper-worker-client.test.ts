@@ -370,6 +370,39 @@ describe('createHarperWorkerClient', () => {
     expect(calls).toEqual(['clear', 'import:bad']);
   });
 
+  test('does not keep a result computed while the dictionary was being replaced', async () => {
+    // The dictionary is empty between the clear and the import, so a check in that gap flags every term.
+    const importing = deferred<void>();
+    const engine = makeFakeEngine({ importWords: () => importing.promise });
+    const client = createHarperWorkerClient(engine);
+    await client.warmUp();
+    const replaced = client.resetWords(['bad']);
+    await client.lint([{ id: 's1', text: 'a bad line' }]);
+    importing.resolve();
+    await replaced;
+    await client.lint([{ id: 's1', text: 'a bad line' }]);
+    expect(engine.lintCalls).toHaveLength(2);
+  });
+
+  test('does not keep a result that arrives after the dictionary it was computed with was replaced', async () => {
+    const slowLint = deferred<EngineLint[]>();
+    let lintCalls = 0;
+    const engine = makeFakeEngine({
+      lint: () => {
+        lintCalls++;
+        return lintCalls === 1 ? slowLint.promise : Promise.resolve([]);
+      },
+    });
+    const client = createHarperWorkerClient(engine);
+    await client.warmUp();
+    const before = client.lint([{ id: 's1', text: 'a bad line' }]);
+    await client.resetWords(['bad']);
+    slowLint.resolve([]);
+    await before;
+    await client.lint([{ id: 's1', text: 'a bad line' }]);
+    expect(lintCalls).toBe(2);
+  });
+
   test('status changes are observable', async () => {
     const engine = makeFakeEngine();
     const client = createHarperWorkerClient(engine);
