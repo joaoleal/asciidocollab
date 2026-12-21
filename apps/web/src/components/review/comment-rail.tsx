@@ -18,6 +18,9 @@ import { CommentComposer } from './composer';
 import { ReviewThreadCard } from './thread-card';
 import { ReviewStatusControl, ReviewTaskControls, RevertTaskAction, type TaskMember } from './task-controls';
 import { DetachedTray, type DetachedTrayEntry } from './detached-tray';
+import { SuggestionBulkBar } from './suggestion-bulk-bar';
+import { SuggestionCard } from './suggestion-card';
+import { SuggestionComposer, type SuggestionTarget } from './suggestion-composer';
 import { BulkDeleteDocumentAction, DeleteItemAction } from './delete-controls';
 import { useReviewViewStateOptional } from './view-state';
 
@@ -29,6 +32,14 @@ const FILTERS: readonly { mode: FilterMode; label: string }[] = [
   { mode: 'open', label: 'Open' },
   { mode: 'all', label: 'All' },
   { mode: 'tasks', label: 'Tasks' },
+];
+
+/** What a person writes about a selected passage: a comment on it, or a change to it. */
+export type PassageAnswer = 'comment' | 'suggestion';
+
+const PASSAGE_ANSWERS: readonly { value: PassageAnswer; label: string }[] = [
+  { value: 'comment', label: 'Comment' },
+  { value: 'suggestion', label: 'Suggest a change' },
 ];
 
 /** Properties for {@link CommentRail}. */
@@ -50,6 +61,10 @@ export interface CommentRailProperties {
    * shows the new-comment composer pinned at the top. Owned by the editor-wiring task.
    */
   pendingAnchor?: CreateAnchorInput | null;
+  /** The same passage as a change to it can be suggested; without it only a comment is offered. */
+  pendingSuggestion?: SuggestionTarget | null;
+  /** What the composer starts with (defaults to a comment); the person can still switch. */
+  pendingAnswer?: PassageAnswer;
   /** Called when the pending new-comment composer is submitted or cancelled. */
   onPendingResolved?: () => void;
   /** Hovered item id override; falls back to ambient view-state then local state. */
@@ -116,6 +131,8 @@ export function CommentRail({
   currentUserId,
   enabled = true,
   pendingAnchor,
+  pendingSuggestion,
+  pendingAnswer = 'comment',
   onPendingResolved,
   hoveredItemId,
   setHoveredItemId,
@@ -126,7 +143,7 @@ export function CommentRail({
   onMutated,
 }: CommentRailProperties) {
   const readOnly = role === 'observer';
-  const { threads, ranges, anchorStates, loading, error, refetch, setIncludeResolved } = useReviewItems({
+  const { threads, ranges, anchorStates, currentTexts, loading, error, refetch, setIncludeResolved } = useReviewItems({
     projectId,
     documentId,
     ydoc,
@@ -141,6 +158,9 @@ export function CommentRail({
   }, [refetch, onMutated]);
 
   const [mode, setMode] = useState<FilterMode>('open');
+  const [answer, setAnswer] = useState<PassageAnswer>(pendingAnswer);
+  // A new passage starts with what the person asked for, whatever the last one ended with.
+  useEffect(() => setAnswer(pendingAnswer), [pendingAnchor, pendingAnswer]);
 
   // Only the "Open" view hides resolved items; All and Tasks include them.
   useEffect(() => {
@@ -176,6 +196,12 @@ export function CommentRail({
   // A resolved or deleted thread leaves the list; the cards below it slide up rather than jump.
   const cardList = useRef<HTMLDivElement>(null);
   const shownCards = useFlipOnRemoval(cardList, cards, threadKey);
+
+  const suggestions = visible.flatMap(({ root }) => root.suggestion ?? []);
+  const answered = () => {
+    handleRefetch();
+    onPendingResolved?.();
+  };
 
   return (
     <section
@@ -213,7 +239,7 @@ export function CommentRail({
               <BulkDeleteDocumentAction
                 projectId={projectId}
                 documentId={documentId}
-                count={threads.length}
+                count={threads.filter(({ root }) => root.suggestion === undefined).length}
                 onDeleted={handleRefetch}
               />
             )}
@@ -225,7 +251,19 @@ export function CommentRail({
       <div className="flex-1 overflow-y-auto p-2">
         {/* New-comment composer for a captured selection. */}
         {!readOnly && pendingAnchor && (
-          <div className="mb-2 rounded-lg border bg-card p-2">
+          <div className="mb-2 flex flex-col gap-2 rounded-lg border bg-card p-2">
+            {pendingSuggestion && (
+              <SegmentedControl kind="tabs" label="Answer the passage with" layout="fill" options={PASSAGE_ANSWERS} value={answer} onChange={setAnswer} />
+            )}
+            {pendingSuggestion && answer === 'suggestion' ? (
+              <SuggestionComposer
+                key={pendingSuggestion.anchor.relPos}
+                projectId={projectId}
+                target={pendingSuggestion}
+                onSubmitted={answered}
+                onCancel={() => onPendingResolved?.()}
+              />
+            ) : (
             <CommentComposer
               mode="new"
               projectId={projectId}
@@ -234,12 +272,10 @@ export function CommentRail({
               autoFocus
               placeholder="Add a comment…"
               setActiveThreadId={effectiveSetActive}
-              onSubmitted={() => {
-                handleRefetch();
-                onPendingResolved?.();
-              }}
+              onSubmitted={answered}
               onCancel={() => onPendingResolved?.()}
             />
+            )}
           </div>
         )}
 
@@ -262,6 +298,12 @@ export function CommentRail({
           </div>
         )}
 
+        {suggestions.length > 1 && (
+          <div className="mb-2">
+            <SuggestionBulkBar suggestions={suggestions} />
+          </div>
+        )}
+
         {/* Detached items whose passage no longer resolves (T040). */}
         <DetachedTray
           projectId={projectId}
@@ -274,46 +316,57 @@ export function CommentRail({
         <div ref={cardList} className="flex flex-col gap-2">
           {shownCards.map((thread) => (
             <div key={thread.root.id} data-flip-key={thread.root.id}>
-              <ReviewThreadCard
-                projectId={projectId}
-                thread={thread}
-                readOnly={readOnly}
-                currentUserId={currentUserId}
-                onChanged={handleRefetch}
-                hoveredItemId={effectiveHovered}
-                activeThreadId={effectiveActive}
-                setHoveredItemId={effectiveSetHovered}
-                setActiveThreadId={effectiveSetActive}
-                anchorState={anchorStates.get(thread.root.id)}
-                statusControl={
-                  <ReviewStatusControl
-                    projectId={projectId}
-                    item={thread.root}
-                    readOnly={readOnly}
-                    onChanged={handleRefetch}
-                  />
-                }
-                taskControls={
-                  <ReviewTaskControls
-                    projectId={projectId}
-                    item={thread.root}
-                    members={members}
-                    readOnly={readOnly}
-                    onChanged={handleRefetch}
-                  />
-                }
-                itemMenuExtra={
-                  <>
-                    <RevertTaskAction
+              {thread.root.suggestion ? (
+                <SuggestionCard
+                  suggestion={thread.root.suggestion}
+                  currentText={currentTexts.get(thread.root.id)}
+                  hovered={effectiveHovered === thread.root.id}
+                  active={effectiveActive === thread.root.id}
+                  onHover={effectiveSetHovered}
+                  onSelect={effectiveSetActive}
+                />
+              ) : (
+                <ReviewThreadCard
+                  projectId={projectId}
+                  thread={thread}
+                  readOnly={readOnly}
+                  currentUserId={currentUserId}
+                  onChanged={handleRefetch}
+                  hoveredItemId={effectiveHovered}
+                  activeThreadId={effectiveActive}
+                  setHoveredItemId={effectiveSetHovered}
+                  setActiveThreadId={effectiveSetActive}
+                  anchorState={anchorStates.get(thread.root.id)}
+                  statusControl={
+                    <ReviewStatusControl
                       projectId={projectId}
                       item={thread.root}
                       readOnly={readOnly}
                       onChanged={handleRefetch}
                     />
-                    <DeleteItemAction projectId={projectId} itemId={thread.root.id} onDeleted={handleRefetch} />
-                  </>
-                }
-              />
+                  }
+                  taskControls={
+                    <ReviewTaskControls
+                      projectId={projectId}
+                      item={thread.root}
+                      members={members}
+                      readOnly={readOnly}
+                      onChanged={handleRefetch}
+                    />
+                  }
+                  itemMenuExtra={
+                    <>
+                      <RevertTaskAction
+                        projectId={projectId}
+                        item={thread.root}
+                        readOnly={readOnly}
+                        onChanged={handleRefetch}
+                      />
+                      <DeleteItemAction projectId={projectId} itemId={thread.root.id} onDeleted={handleRefetch} />
+                    </>
+                  }
+                />
+              )}
             </div>
           ))}
         </div>

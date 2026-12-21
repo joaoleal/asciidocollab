@@ -48,13 +48,18 @@ export type EditorShortcutCommands = Readonly<Record<string, Command>>;
  * with no registry entry is unreachable. The tests hold both directions to the registry.
  *
  * @param getOnComment - Live accessor for the review-comment handler, which is per-mount state.
+ * @param getOnSuggest - Live accessor for the handler that starts a suggested change.
  * @returns The action-id-to-command map for {@link editorShortcutsKeymap}.
  */
-export function editorShortcutCommands(getOnComment: CommentFromSelectionAccessor): EditorShortcutCommands {
+export function editorShortcutCommands(
+  getOnComment: CommentFromSelectionAccessor,
+  getOnSuggest: CommentFromSelectionAccessor,
+): EditorShortcutCommands {
   return {
     ...formatCommands,
     ...foldCommands,
     'editor:review-comment': reviewCommentCommand(getOnComment),
+    'editor:suggest-change': reviewCommentCommand(getOnSuggest),
   };
 }
 

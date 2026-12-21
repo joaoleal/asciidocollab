@@ -4,7 +4,8 @@ import React from 'react';
 import { useState, useCallback, useMemo, useRef, useEffect, lazy, Suspense } from 'react';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
-import type { CollabAuthRole, CreateAnchorInput } from '@asciidocollab/shared';
+import type { CollabAuthRole, CreateAnchorInput, CreateSuggestionInput } from '@asciidocollab/shared';
+import type { PassageAnswer } from '@/components/review';
 import { EditorView } from '@codemirror/view';
 import type { ConnectionState } from '@/hooks/use-collab-document';
 import { collabExtensions, COLLAB_YTEXT_KEY } from './editor-collab-extensions';
@@ -16,7 +17,9 @@ import {
 } from '@/lib/codemirror/review-decorations';
 import { setBlameCommitOpenerEffect, setBlameLinesEffect, type BlameCommitReference } from '@/lib/codemirror/blame-gutter';
 import { useBlame } from '@/hooks/use-blame';
-import { captureAnchor } from '@/lib/review/anchor';
+import { setSuggestionsEffect, type SuggestionsInView } from '@/lib/codemirror/suggestion-decorations';
+import type { SuggestionDecider } from '@/lib/codemirror/suggestion-widgets';
+import { captureAnchor, captureSuggestionAnchor } from '@/lib/review/anchor';
 import { renameSuggestion } from '@/lib/codemirror/rename-suggestion/rename-suggestion-state';
 import { findSymbolUsages, renameSymbol } from '@/lib/api/projects';
 import { useAutoSave } from '@/hooks/use-auto-save';
@@ -307,12 +310,18 @@ interface AsciiDocEditorProperties {
    */
   onReviewMarkerHover?: (id: string | null) => void;
   /**
-   * Called when the user starts a comment from the current selection (feature 038), with the
-   * captured Yjs anchor for the passage.
+   * Called when the user starts a comment or a suggested change from the current selection, with the
+   * passage's place captured for either.
    *
-   * @param anchor - The captured anchor describing the selected passage.
+   * @param anchor - The captured anchor of a comment, its text kept short.
+   * @param changed - The anchor of a change to the same passage, with all of its text.
+   * @param answer - Which of the two the user started.
    */
-  onCreateCommentFromSelection?: (anchor: CreateAnchorInput) => void;
+  onCreateCommentFromSelection?: (anchor: CreateAnchorInput, changed: CreateSuggestionInput['anchor'], answer: PassageAnswer) => void;
+  /** The document's suggested changes, shown in the text. */
+  suggestions?: SuggestionsInView;
+  /** Called when a suggestion shown in the text is accepted or rejected there. */
+  onDecideSuggestion?: SuggestionDecider;
 }
 
 /** Live collaboration binding passed to the editor when a file is a collaborative document. */
@@ -381,6 +390,8 @@ export function AsciiDocEditor({
   onReviewMarkerClick,
   onReviewMarkerHover,
   onCreateCommentFromSelection,
+  suggestions,
+  onDecideSuggestion,
 }: AsciiDocEditorProperties) {
   // The file is on the collab path whenever a binding is present OR a connection state is set —
   // the latter covers the offline read-only fallback, where the binding is dropped but the file
@@ -556,7 +567,7 @@ export function AsciiDocEditor({
   // mount hook can invoke it through a stable getter while it closes over the live `viewReference`
   // (declared by useEditorMount below) and the current `collab`. Only meaningful on the collab path —
   // the shared Y.Text is where relative positions are pinned.
-  const commentFromSelectionReference = useRef<(from: number, to: number) => void>(() => {});
+  const commentFromSelectionReference = useRef<(from: number, to: number, answer: PassageAnswer) => void>(() => {});
 
   // Store a dismissal against the open document. Passed as `undefined` when there is no document id:
   // that removes the Ignore action rather than offering one that is forgotten on the next reload.
@@ -619,20 +630,28 @@ export function AsciiDocEditor({
     // (the parent passes onCreateCommentFromSelection only then). This keeps the gutter "add
     // comment" affordance and its shortcut inert — and the review gutter zero-width — elsewhere.
     onCommentFromSelection: onCreateCommentFromSelection
-      ? (from, to) => commentFromSelectionReference.current(from, to)
+      ? (from, to) => commentFromSelectionReference.current(from, to, 'comment')
       : undefined,
+    onSuggestFromSelection: onCreateCommentFromSelection
+      ? (from, to) => commentFromSelectionReference.current(from, to, 'suggestion')
+      : undefined,
+    onDecideSuggestion,
   });
 
   // Populate the selection→anchor capture now that `viewReference` exists. Rebuilds only when the
   // collab binding or the up-handler change; the mount hook reads it live via its stable getter.
   useEffect(() => {
-    commentFromSelectionReference.current = (from: number, to: number) => {
+    commentFromSelectionReference.current = (from: number, to: number, answer: PassageAnswer) => {
       const view = viewReference.current;
       if (!collab || !view || !onCreateCommentFromSelection) return;
       const ytext = collab.doc.getText(COLLAB_YTEXT_KEY);
       const documentText = view.state.doc.toString();
       const lineHint = view.state.doc.lineAt(from).number;
-      onCreateCommentFromSelection(captureAnchor(ytext, from, to, documentText, lineHint));
+      onCreateCommentFromSelection(
+        captureAnchor(ytext, from, to, documentText, lineHint),
+        captureSuggestionAnchor(ytext, from, to, documentText, lineHint),
+        answer,
+      );
     };
   }, [collab, onCreateCommentFromSelection, viewReference]);
 
@@ -642,6 +661,11 @@ export function AsciiDocEditor({
   useEffect(() => {
     viewReference.current?.dispatch({ effects: setReviewRangesEffect.of(reviewRanges ?? []) });
   }, [reviewRanges, viewReference]);
+
+  // Suggested changes arrive like the review ranges: from outside, not from an edit.
+  useEffect(() => {
+    viewReference.current?.dispatch({ effects: setSuggestionsEffect.of(suggestions ?? { suggestions: [], canDecide: false }) });
+  }, [suggestions, viewReference]);
 
   // Push the resolved per-line blame map into the gutter's backing field whenever it changes — a
   // fresh fetch when blame is toggled on, a refetch on a file switch, or null when toggled off (which

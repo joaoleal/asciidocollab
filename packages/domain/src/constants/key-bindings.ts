@@ -40,6 +40,7 @@ export const DEFAULT_KEY_BINDINGS: Record<string, KeyBindingDefinition> = {
   'editor:fold-level-1': { namespace: 'editor', label: 'Fold to Level 1', defaultCombo: 'Mod+Alt+1' },
   'editor:fold-level-2': { namespace: 'editor', label: 'Fold to Level 2', defaultCombo: 'Mod+Alt+2' },
   'editor:review-comment': { namespace: 'editor', label: 'Add Review Comment', defaultCombo: 'Mod+Shift+M' },
+  'editor:suggest-change': { namespace: 'editor', label: 'Suggest a Change', defaultCombo: 'Mod+Alt+M' },
 };
 
 /**

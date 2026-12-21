@@ -1,0 +1,200 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  DECIDED_SUGGESTIONS_MAX,
+  type AcceptSuggestionsResultDto,
+  type SuggestionDto,
+  type UndoAcceptSuggestionsInput,
+} from '@asciidocollab/shared';
+import { suggestionsApi } from '@/lib/api/suggestions';
+
+/** How long the accept notice offers Undo, in ms. */
+export const UNDO_OFFER_MS = 20_000;
+
+/** A suggestion as the person deciding saw it. */
+export type SeenSuggestion = Pick<SuggestionDto, 'id' | 'updatedAt'>;
+
+/** What the last decision did, for the notice. */
+export type DecisionNotice =
+  | { kind: 'accepted'; applied: number; outdated: number; skipped: number; error: string | null }
+  | { kind: 'rejected'; rejected: number; skipped: number; error: string | null }
+  | { kind: 'undone'; undone: number; left: number; error: string | null };
+
+/** What a person can do with suggestions, and what came of it. */
+export interface SuggestionDecisions {
+  /**
+   * Accepts exactly these versions.
+   *
+   * @param items - The suggestions as shown.
+   */
+  accept: (items: readonly SeenSuggestion[]) => Promise<void>;
+  /**
+   * Rejects exactly these versions.
+   *
+   * @param items - The suggestions as shown.
+   * @param reason - Why, for the agent; empty for no reason.
+   */
+  reject: (items: readonly SeenSuggestion[], reason?: string) => Promise<void>;
+  /** Takes the last accept back; does nothing once the offer is over. */
+  undo: () => Promise<void>;
+  /** Whether Undo is still offered. */
+  canUndo: boolean;
+  /** Whether a decision is on its way; another one waits for it. */
+  busy: boolean;
+  /** What the last decision did, or null once it is dismissed or over. */
+  notice: DecisionNotice | null;
+  /** Closes the notice, and with it the offer to undo. */
+  dismiss: () => void;
+  /** The text now at the place of each suggestion an accept found outdated; null when nobody knows. */
+  currentTexts: ReadonlyMap<string, string | null>;
+}
+
+type UndoChange = UndoAcceptSuggestionsInput['changes'][number];
+
+function inBatches<T>(items: readonly T[]): T[][] {
+  const batches: T[][] = [];
+  for (let start = 0; start < items.length; start += DECIDED_SUGGESTIONS_MAX) batches.push(items.slice(start, start + DECIDED_SUGGESTIONS_MAX));
+  return batches;
+}
+
+/**
+ * Sends a decision in requests the server takes, one after the other, and stops at the first that fails.
+ *
+ * @param batches - What was decided on, a request's worth each.
+ * @param send - Sends one batch.
+ * @returns The answers so far, and what went wrong, if anything did.
+ */
+async function sendBatches<T, R>(batches: readonly T[][], send: (batch: T[]) => Promise<R>): Promise<{ answers: R[]; error: string | null }> {
+  const answers: R[] = [];
+  try {
+    for (const batch of batches) answers.push(await send(batch));
+    return { answers, error: null };
+  } catch (error) {
+    return { answers, error: error instanceof Error && error.message !== '' ? error.message : 'The request failed.' };
+  }
+}
+
+function sum(counts: readonly number[]): number {
+  return counts.reduce((total, count) => total + count, 0);
+}
+
+function changesToUndo(answers: readonly AcceptSuggestionsResultDto[]): UndoChange[] {
+  return answers.flatMap(({ accepted }) =>
+    accepted.map(({ fileId, range, text, replaced }) => ({ fileId, range, expected: text, replacement: replaced })),
+  );
+}
+
+/**
+ * Accepts, rejects and undoes suggestions of one project. What Undo needs is kept in memory only, and
+ * only while the notice offers it.
+ *
+ * @param projectId - Whose suggestions are decided.
+ * @param onDecided - Runs after each decision, to read what is left.
+ * @returns The actions and what the last one did.
+ */
+export function useSuggestionAccept(projectId: string, onDecided?: () => void): SuggestionDecisions {
+  const [notice, setNotice] = useState<DecisionNotice | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [currentTexts, setCurrentTexts] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const undoable = useRef<UndoChange[]>([]);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deciding = useRef(false);
+  const onDecidedReference = useRef(onDecided);
+  useEffect(() => {
+    onDecidedReference.current = onDecided;
+  }, [onDecided]);
+
+  const endOffer = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    undoable.current = [];
+    setCanUndo(false);
+  }, []);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+      undoable.current = [];
+    },
+    [],
+  );
+
+  const dismiss = useCallback(() => {
+    endOffer();
+    setNotice(null);
+  }, [endOffer]);
+
+  /** Runs one decision at a time; a second press while one is on its way is not a second decision. */
+  const decide = useCallback(async (run: () => Promise<void>) => {
+    if (deciding.current) return;
+    deciding.current = true;
+    setBusy(true);
+    try {
+      await run();
+    } finally {
+      deciding.current = false;
+      setBusy(false);
+      onDecidedReference.current?.();
+    }
+  }, []);
+
+  /** Shows a notice, for as long as Undo is offered when it has nothing the person has to read. */
+  const announce = useCallback(
+    (next: DecisionNotice, changes: UndoChange[]) => {
+      endOffer();
+      undoable.current = changes;
+      setCanUndo(changes.length > 0);
+      setNotice(next);
+      const complete = next.error === null && (next.kind === 'undone' ? next.left : next.skipped) === 0 && (next.kind !== 'accepted' || next.outdated === 0);
+      timer.current = setTimeout(() => {
+        endOffer();
+        if (complete) setNotice(null);
+      }, UNDO_OFFER_MS);
+    },
+    [endOffer],
+  );
+
+  const accept = useCallback(
+    (items: readonly SeenSuggestion[]) =>
+      decide(async () => {
+        const seen = items.map(({ id, updatedAt }) => ({ id, updatedAt }));
+        const { answers, error } = await sendBatches(inBatches(seen), (batch) => suggestionsApi.accept(projectId, { items: batch }));
+        const outdated = answers.flatMap((answer) => answer.outdated);
+        if (outdated.length > 0) {
+          setCurrentTexts((known) => new Map([...known, ...outdated.map(({ id, current }): [string, string | null] => [id, current])]));
+        }
+        const applied = sum(answers.map(({ accepted }) => accepted.length));
+        const skipped = sum(answers.map((answer) => answer.skipped.length));
+        announce({ kind: 'accepted', applied, outdated: outdated.length, skipped, error }, changesToUndo(answers));
+      }),
+    [announce, decide, projectId],
+  );
+
+  const reject = useCallback(
+    (items: readonly SeenSuggestion[], reason = '') =>
+      decide(async () => {
+        const seen = items.map(({ id, updatedAt }) => ({ id, updatedAt }));
+        const why = reason.trim() === '' ? {} : { reason: reason.trim() };
+        const { answers, error } = await sendBatches(inBatches(seen), (batch) => suggestionsApi.reject(projectId, { items: batch, ...why }));
+        const rejected = sum(answers.map((answer) => answer.rejected.length));
+        announce({ kind: 'rejected', rejected, skipped: sum(answers.map((answer) => answer.skipped.length)), error }, []);
+      }),
+    [announce, decide, projectId],
+  );
+
+  const undo = useCallback(
+    () =>
+      decide(async () => {
+        const changes = undoable.current;
+        if (changes.length === 0) return;
+        endOffer();
+        // The last ones go first, as the server does within a request, so neighbouring changes come apart in order.
+        const { answers, error } = await sendBatches(inBatches(changes).toReversed(), (batch) => suggestionsApi.undoAccept(projectId, { changes: batch }));
+        announce({ kind: 'undone', undone: sum(answers.map(({ undone }) => undone)), left: sum(answers.map(({ left }) => left.length)), error }, []);
+      }),
+    [announce, decide, endOffer, projectId],
+  );
+
+  return { accept, reject, undo, canUndo, busy, notice, dismiss, currentTexts };
+}

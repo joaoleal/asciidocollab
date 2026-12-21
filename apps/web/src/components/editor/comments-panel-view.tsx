@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import type * as Y from 'yjs';
 import type { CollabAuthRole, CreateAnchorInput, ReviewItemDto } from '@asciidocollab/shared';
 import { IconButton } from '@/components/ui/button';
-import { CommentRail, TaskPanel, type TaskMember } from '@/components/review';
+import { CommentRail, TaskPanel, type PassageAnswer, type SuggestionTarget, type TaskMember } from '@/components/review';
 import { ReviewQueueCount } from '@/components/agents/review-queue-count';
 import { PanelViewHeader } from './panel-view-header';
 import { PanelViewTabs, type PanelViewTab } from './panel-view-tabs';
@@ -51,6 +51,8 @@ interface CommentsPanelViewProperties {
   members: TaskMember[];
   /** A captured selection anchor pinning a new-comment composer at the top of the thread list. */
   pendingAnchor: CreateAnchorInput | null;
+  /** The same passage as a change to it can be suggested, and what the composer starts with. */
+  pendingSuggestion?: { target: SuggestionTarget; answer: PassageAnswer } | null;
   /** Called when the pending new-comment composer is submitted or cancelled. */
   onPendingResolved: () => void;
   /** The hovered item id, shared with the editor's highlights. */
@@ -111,6 +113,7 @@ export function CommentsPanelView({
   enabled,
   members,
   pendingAnchor,
+  pendingSuggestion,
   onPendingResolved,
   hoveredItemId,
   setHoveredItemId,
@@ -145,6 +148,8 @@ export function CommentsPanelView({
             enabled={enabled}
             members={members}
             pendingAnchor={pendingAnchor}
+            pendingSuggestion={pendingSuggestion?.target}
+            pendingAnswer={pendingSuggestion?.answer}
             onPendingResolved={onPendingResolved}
             hoveredItemId={hoveredItemId}
             setHoveredItemId={setHoveredItemId}

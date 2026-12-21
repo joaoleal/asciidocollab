@@ -29,7 +29,7 @@ describe('codemirrorKey', () => {
 });
 
 describe('editorShortcutsKeymap', () => {
-  const commands = editorShortcutCommands(() => undefined);
+  const commands = editorShortcutCommands(() => undefined, () => undefined);
 
   it('binds every command the editor offers', () => {
     const keymap = editorShortcutsKeymap(commands, new Map());
@@ -76,6 +76,6 @@ describe('editorShortcutCommands', () => {
     // configurable in appearance only: the author remaps it, the page reports success, and the key
     // goes on doing what it always did.
     const offered = Object.keys(DEFAULT_EDITOR_KEY_COMBOS).toSorted();
-    expect(Object.keys(editorShortcutCommands(() => undefined)).toSorted()).toEqual(offered);
+    expect(Object.keys(editorShortcutCommands(() => undefined, () => undefined)).toSorted()).toEqual(offered);
   });
 });

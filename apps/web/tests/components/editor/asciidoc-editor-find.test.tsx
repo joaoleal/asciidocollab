@@ -47,6 +47,7 @@ jest.mock('@codemirror/view', () => ({
   gutter: () => ({}),
 }));
 
+jest.mock('@/lib/codemirror/suggestion-decorations', () => ({ suggestionDecorations: () => ({}), setSuggestionsEffect: { of: () => ({}) } }));
 jest.mock('@codemirror/language-data', () => ({ languages: [] }));
 
 jest.mock('@codemirror/lint', () => ({ linter: () => ({}), lintGutter: () => ({}) }));

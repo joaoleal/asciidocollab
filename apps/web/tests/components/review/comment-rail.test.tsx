@@ -6,6 +6,8 @@ import { CommentRail } from '@/components/review/comment-rail';
 import { ReviewViewStateProvider } from '@/components/review/view-state';
 import { useReviewItems } from '@/hooks/use-review-items';
 import { recordAnimations } from '../../helpers/motion';
+import { suggestionsApi } from '@/lib/api/suggestions';
+import { DecisionsPage, suggestionDto, untrusted } from '../../helpers/suggestions';
 
 jest.mock('@/components/avatar', () => ({
   Avatar: ({ displayName, avatarKey }: { displayName: string; avatarKey: string | null }) =>
@@ -20,6 +22,8 @@ jest.mock('@/lib/api/review', () => ({
   createReviewItem: jest.fn(),
   replyToThread: jest.fn(),
 }));
+
+jest.mock('@/lib/api/suggestions', () => ({ suggestionsApi: { create: jest.fn(), accept: jest.fn(), reject: jest.fn(), undoAccept: jest.fn() } }));
 
 jest.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -51,6 +55,7 @@ function primeHook(threads: ThreadDto[], overrides: Partial<UseReviewItemsResult
     threads,
     ranges: [],
     anchorStates: new Map(),
+    currentTexts: new Map(),
     loading: false,
     error: null,
     refetch: jest.fn(),
@@ -349,5 +354,85 @@ describe('CommentRail', () => {
       HTMLElement.prototype.getBoundingClientRect = original;
       animations.restore();
     }
+  });
+});
+
+const suggested = (id: string, author: string): ThreadDto =>
+  thread({ id, kind: 'suggestion', body: '', suggestion: suggestionDto({ id, author: { displayName: author, kind: 'agent' } }) });
+
+describe('suggested changes on the rail', () => {
+  const renderWithDecisions = (properties: Partial<React.ComponentProps<typeof CommentRail>> = {}) =>
+    render(
+      <DecisionsPage>
+        <CommentRail projectId="p1" documentId="d1" ydoc={null} role="editor" {...properties} />
+      </DecisionsPage>,
+    );
+
+  test('stand among the comments in document order, with the text now at their place', () => {
+    primeHook([suggested('s1', 'Late'), thread({ id: 'c1' }), suggested('s2', 'Early')], {
+      ranges: [
+        { id: 's2', from: 1, to: 4 },
+        { id: 'c1', from: 5, to: 9 },
+        { id: 's1', from: 10, to: 14 },
+      ],
+      currentTexts: new Map([['s2', 'The odd text'], ['s1', 'The old text']]),
+    });
+    renderWithDecisions();
+    const cards = screen.getAllByTestId(/^(suggestion-card|review-thread-card)$/);
+    expect(cards.map((card) => card.dataset.itemId)).toEqual(['s2', 'c1', 's1']);
+    expect(cards[0]).toHaveTextContent('The odd text');
+    expect(screen.getAllByTestId('suggestion-outdated')).toHaveLength(1);
+  });
+
+  test('are decided together under the current filter, and not on the tasks filter', () => {
+    primeHook([suggested('s1', 'A'), suggested('s2', 'B')]);
+    renderWithDecisions();
+    expect(screen.getByRole('button', { name: 'Accept 2' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Tasks' }));
+    expect(screen.queryByTestId('suggestion-bulk-bar')).toBeNull();
+  });
+
+  test('stay in the detached tray when their place is gone, without reattach or resolve', () => {
+    primeHook([suggested('s1', 'A')], { anchorStates: new Map([['s1', 'detached']]) });
+    renderWithDecisions({ onReattach: jest.fn() });
+    const tray = screen.getByTestId('detached-tray');
+    expect(tray).toHaveTextContent('no longer in the file');
+    expect(screen.queryByTestId('detached-reattach')).toBeNull();
+    expect(screen.queryByTestId('detached-resolve')).toBeNull();
+  });
+
+  test('do not count among the comments a bulk delete removes', () => {
+    primeHook([suggested('s1', 'A')]);
+    renderWithDecisions();
+    expect(screen.getByTestId('bulk-delete-document')).toBeDisabled();
+  });
+
+  test('are written for a selected passage, which can become a comment instead', async () => {
+    const quote = { prefix: '', exact: 'old', suffix: '' };
+    const target = { fileId: 'f1', anchor: { relPos: 'AAEC', quote, lineHint: 1 } };
+    const refetch = jest.fn();
+    const onPendingResolved = jest.fn();
+    primeHook([], { refetch });
+    jest.mocked(suggestionsApi.create).mockResolvedValue({ id: 's1' });
+    renderWithDecisions({ pendingAnchor: { relPos: 'AAEC', quote }, pendingSuggestion: target, pendingAnswer: 'suggestion', onPendingResolved });
+    fireEvent.click(screen.getByRole('tab', { name: 'Comment' }));
+    expect(screen.getByTestId('comment-composer')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Suggest a change' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Suggested text' }), { target: { value: 'new' } });
+    fireEvent.click(screen.getByTestId('suggestion-composer-submit'));
+    await waitFor(() => expect(onPendingResolved).toHaveBeenCalled());
+    expect(suggestionsApi.create).toHaveBeenCalledWith('p1', { ...target, text: 'new' });
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  test('show viewers what is suggested, without a way to decide', () => {
+    primeHook([suggested('s1', 'A')]);
+    render(
+      <DecisionsPage canDecide={false}>
+        <CommentRail projectId="p1" documentId="d1" ydoc={null} role="observer" />
+      </DecisionsPage>,
+    );
+    expect(screen.getByTestId('suggestion-card')).toHaveTextContent(untrusted('Clearer words').text);
+    expect(screen.queryByRole('button', { name: 'Accept suggestion' })).toBeNull();
   });
 });

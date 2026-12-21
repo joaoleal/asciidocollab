@@ -140,6 +140,7 @@ jest.mock('@codemirror/view', () => {
   };
 });
 
+jest.mock('@/lib/codemirror/suggestion-decorations', () => ({ suggestionDecorations: () => ({}), setSuggestionsEffect: { of: () => ({}) } }));
 jest.mock('@codemirror/language-data', () => ({ languages: [] }));
 
 // `forceLinting` is reached once grammar actually activates (refreshGrammarLints calls it after a rule

@@ -2,7 +2,7 @@
 import { useLayoutEffect, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, Settings, Users } from 'lucide-react';
-import { resolveRenderAttributes, type CreateAnchorInput, type ReviewItemDto } from '@asciidocollab/shared';
+import { resolveRenderAttributes, type CreateAnchorInput, type CreateSuggestionInput, type ReviewItemDto } from '@asciidocollab/shared';
 import { PanelGroup, Panel, PanelResizeHandle } from 'react-resizable-panels';
 import { Button, IconButton } from '@/components/ui/button';
 import { ResizeHandle } from '@/components/ui/resize-handle';
@@ -34,9 +34,11 @@ import { WritingPanelView, type WritingSubView } from '@/components/editor/writi
 import { SearchView } from '@/components/editor/search-view';
 import { NonLiveIndicator } from '@/components/editor/non-live-indicator';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
-import { ReviewViewStateProvider } from '@/components/review';
-import type { TaskMember } from '@/components/review';
+import { ReviewViewStateProvider, SuggestionDecisionsProvider } from '@/components/review';
+import type { PassageAnswer, SuggestionTarget, TaskMember } from '@/components/review';
 import { useReviewItems } from '@/hooks/use-review-items';
+import { useSuggestionAccept } from '@/hooks/use-suggestion-accept';
+import { useEditorSuggestions } from '@/hooks/use-editor-suggestions';
 import { sortThreadsByDocumentOrder } from '@/lib/review/order';
 import { reanchorReviewItem } from '@/lib/api/review';
 import { membersApi } from '@/lib/api/members';
@@ -244,12 +246,18 @@ export function ProjectEditorLayout({
     includeResolved: true,
   });
 
+  // One set of accept, reject and undo for the editor, the rail and the project's review list.
+  const suggestionDecisions = useSuggestionAccept(projectId, reviewItems.refetch);
+  const { suggestions, decideSuggestion } = useEditorSuggestions(reviewItems, suggestionDecisions, canEdit);
+
   // Two-way editor↔rail linkage state, owned here so both the rail (explicit props) and the editor
   // decorations (activeReviewId prop) read the same active/hovered ids.
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
   // A captured selection anchor pinned as the rail's new-comment composer.
   const [pendingAnchor, setPendingAnchor] = useState<CreateAnchorInput | null>(null);
+  // The same passage as a change to it can be suggested, and which of the two the author started.
+  const [pendingSuggestion, setPendingSuggestion] = useState<{ target: SuggestionTarget; answer: PassageAnswer } | null>(null);
   // While set, the next captured selection reattaches this detached item instead of creating one.
   const [reattachItemId, setReattachItemId] = useState<string | null>(null);
   // A cross-document jump requested from the project-wide list: the target file + thread to focus once
@@ -316,8 +324,9 @@ export function ProjectEditorLayout({
   }, [setCommentsPanelOpen]);
 
   // A selection was turned into a comment (or a reattach target when one is pending).
-  const handleCreateCommentFromSelection = useCallback((anchor: CreateAnchorInput) => {
-    if (reattachItemId) {
+  const openFileId = selectedFile?.nodeId;
+  const handleCreateCommentFromSelection = useCallback((anchor: CreateAnchorInput, changed: CreateSuggestionInput['anchor'], answer: PassageAnswer) => {
+    if (reattachItemId && answer === 'comment') {
       void reanchorReviewItem(projectId, reattachItemId, { anchor }).then(() => reviewItems.refetch());
       setReattachItemId(null);
       return;
@@ -327,7 +336,8 @@ export function ProjectEditorLayout({
     setCommentsPanelOpen(true);
     setCommentsView('threads');
     setPendingAnchor(anchor);
-  }, [reattachItemId, projectId, reviewItems, setCommentsPanelOpen]);
+    setPendingSuggestion(canEdit && openFileId ? { target: { fileId: openFileId, anchor: changed }, answer } : null);
+  }, [reattachItemId, projectId, reviewItems, setCommentsPanelOpen, canEdit, openFileId]);
 
   // File + cross-reference navigation, the go-to-symbol palette, and the refactor dialog.
   const {
@@ -395,6 +405,7 @@ export function ProjectEditorLayout({
     // reattach never applies to the newly-opened document (which would post an anchor captured against
     // the old document's Y.Text). The active/hover focus is likewise per-document.
     setPendingAnchor(null);
+    setPendingSuggestion(null);
     setReattachItemId(null);
     setActiveThreadId(null);
     setHoveredItemId(null);
@@ -499,10 +510,11 @@ export function ProjectEditorLayout({
   const editorMinSize = editorPanelMinSize(useElementWidth(panelsReference), { preview: previewShown, comments: rightPanelShown });
 
   return (
-    // The editor is full-bleed: it cancels the dashboard <main>'s `p-6` with a negative margin and adds
-    // that padding back to its height so the rail, editor, and preview reach every edge of the viewport.
-    // COUPLED to `<main className="…p-6">` in `(dashboard)/layout.tsx`: `-m-6` cancels its padding and
-    // `3rem` re-adds the top+bottom (2 × the 1.5rem `p-6`). If that padding changes, update BOTH here.
+    <SuggestionDecisionsProvider decisions={suggestionDecisions} canDecide={canEdit}>
+    {/* The editor is full-bleed: it cancels the dashboard <main>'s `p-6` with a negative margin and adds
+        that padding back to its height so the rail, editor, and preview reach every edge of the viewport.
+        COUPLED to `<main className="…p-6">` in `(dashboard)/layout.tsx`: `-m-6` cancels its padding and
+        `3rem` re-adds the top+bottom (2 × the 1.5rem `p-6`). If that padding changes, update BOTH here. */}
     <div className="flex flex-col h-[calc(100%+3rem)] -m-6">
       {/* Header — one line at every width from 1280 px up: the project name truncates, the git cluster
           keeps one primary action (the rest sit in its "Git actions" menu), and below the `2xl`
@@ -701,6 +713,8 @@ export function ProjectEditorLayout({
               onReviewMarkerClick={commentsAvailable ? handleReviewMarkerClick : undefined}
               onReviewMarkerHover={commentsAvailable ? setHoveredItemId : undefined}
               onCreateCommentFromSelection={commentsAvailable ? handleCreateCommentFromSelection : undefined}
+              suggestions={commentsAvailable ? suggestions : undefined}
+              onDecideSuggestion={decideSuggestion}
             />
           </Panel>
           {previewShown && (
@@ -852,6 +866,7 @@ export function ProjectEditorLayout({
                       enabled={commentsAvailable}
                       members={members}
                       pendingAnchor={pendingAnchor}
+                      pendingSuggestion={pendingSuggestion}
                       onPendingResolved={() => setPendingAnchor(null)}
                       hoveredItemId={hoveredItemId}
                       setHoveredItemId={setHoveredItemId}
@@ -909,5 +924,6 @@ export function ProjectEditorLayout({
         ownOpenFile={selectedFile && contentState.collab ? { nodeId: selectedFile.nodeId, path: selectedFile.path } : null}
       />
     </div>
+    </SuggestionDecisionsProvider>
   );
 }

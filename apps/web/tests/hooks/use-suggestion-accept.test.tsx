@@ -1,0 +1,159 @@
+import { act, renderHook } from '@testing-library/react';
+import { UNDO_OFFER_MS, useSuggestionAccept, type SeenSuggestion } from '@/hooks/use-suggestion-accept';
+
+const AT = '2026-12-20T12:00:00.000Z';
+
+/** The body of the n-th request. */
+function bodyOf(call: number): unknown {
+  return JSON.parse(String(fetchMock.mock.calls[call]?.[1]?.body));
+}
+
+/** An answer of the server. */
+function answer(body: unknown): Partial<Response> {
+  return { ok: true, status: 200, json: async () => body };
+}
+
+function seen(...ids: string[]): SeenSuggestion[] {
+  return ids.map((id) => ({ id, updatedAt: AT }));
+}
+
+const ACCEPTED = {
+  accepted: [{ id: 's1', fileId: 'f1', range: 'AAEC', text: 'new', replaced: 'old' }],
+  outdated: [{ id: 's2', current: 'odd' }],
+  skipped: [{ id: 's3', reason: 'missing' }],
+};
+
+const fetchMock = jest.fn();
+const onDecided = jest.fn();
+
+function start() {
+  return renderHook(() => useSuggestionAccept('p1', onDecided)).result;
+}
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  fetchMock.mockReset();
+  onDecided.mockReset();
+  globalThis.fetch = fetchMock;
+});
+
+afterEach(() => jest.useRealTimers());
+
+/** The answer to accepting one suggestion, whose range is its id. */
+const accepted = (id: string) => ({ accepted: [{ id, fileId: 'f1', range: id, text: 'n', replaced: 'o' }], outdated: [], skipped: [] });
+
+/** Stands where a promise's own resolver goes. */
+function unset(): void {}
+
+describe('accepting', () => {
+  it('sends exactly the versions shown, says what came of each and keeps the texts now there', async () => {
+    fetchMock.mockResolvedValue(answer(ACCEPTED));
+    const result = start();
+    const item = { ...seen('s1')[0], expected: 'not sent' };
+    await act(() => result.current.accept([item, ...seen('s2', 's3')]));
+    expect(fetchMock.mock.calls[0]?.[0]).toContain('/projects/p1/suggestions/accept');
+    expect(bodyOf(0)).toEqual({ items: seen('s1', 's2', 's3') });
+    expect(result.current.notice).toEqual({ kind: 'accepted', applied: 1, outdated: 1, skipped: 1, error: null });
+    expect(result.current.currentTexts.get('s2')).toBe('odd');
+    expect(result.current.canUndo).toBe(true);
+    expect(onDecided).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers Undo for 20 seconds and forgets the texts then, but keeps what the person has to read', async () => {
+    fetchMock.mockResolvedValue(answer(ACCEPTED));
+    const result = start();
+    await act(() => result.current.accept(seen('s1')));
+    act(() => jest.advanceTimersByTime(UNDO_OFFER_MS - 1));
+    expect(result.current.canUndo).toBe(true);
+    act(() => jest.advanceTimersByTime(1));
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.notice).not.toBeNull();
+    await act(() => result.current.undo());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes a notice with nothing to act on when the offer ends', async () => {
+    fetchMock.mockResolvedValue(answer({ ...ACCEPTED, outdated: [], skipped: [] }));
+    const result = start();
+    await act(() => result.current.accept(seen('s1')));
+    act(() => jest.advanceTimersByTime(UNDO_OFFER_MS));
+    expect(result.current.notice).toBeNull();
+  });
+
+  it('sends more than a request takes in several, and undoes the last of them first', async () => {
+    const ids = Array.from({ length: 201 }, (_, index) => `s${index}`);
+    fetchMock
+      .mockResolvedValueOnce(answer({ ...accepted('a'), accepted: ids.slice(0, 200).flatMap((id) => accepted(id).accepted) }))
+      .mockResolvedValueOnce(answer(accepted('s200')))
+      .mockResolvedValueOnce(answer({ undone: 1, left: [] }))
+      .mockResolvedValueOnce(answer({ undone: 199, left: [{ index: 3, reason: 'changed' }] }));
+    const result = start();
+    await act(() => result.current.accept(seen(...ids)));
+    expect(result.current.notice).toMatchObject({ applied: 201 });
+    await act(() => result.current.undo());
+    expect(bodyOf(2)).toEqual({ changes: [{ fileId: 'f1', range: 's200', expected: 'n', replacement: 'o' }] });
+    expect(bodyOf(3)).toMatchObject({ changes: { length: 200, 0: { range: 's0' } } });
+    expect(result.current.notice).toEqual({ kind: 'undone', undone: 200, left: 1, error: null });
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it('says what went wrong on an HTTP error, keeping what was applied before it', async () => {
+    fetchMock
+      .mockResolvedValueOnce(answer(ACCEPTED))
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: { code: 'git_operation_in_progress', message: 'Git is busy.' } }) });
+    const result = start();
+    await act(() => result.current.accept(seen(...Array.from({ length: 201 }, (_, index) => `s${index}`))));
+    expect(result.current.notice).toMatchObject({ applied: 1, error: 'Git is busy.' });
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.busy).toBe(false);
+    expect(onDecided).toHaveBeenCalled();
+  });
+
+  it('says what went wrong when the network fails, and can be tried again', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(answer(ACCEPTED));
+    const result = start();
+    await act(() => result.current.accept(seen('s1')));
+    expect(result.current.notice).toMatchObject({ applied: 0, error: 'offline' });
+    await act(() => result.current.accept(seen('s1')));
+    expect(result.current.notice).toMatchObject({ applied: 1, error: null });
+  });
+
+  it('takes a second press while one is on its way as the same decision', async () => {
+    let finish: (value: Partial<Response>) => void = unset;
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const result = start();
+    let first: Promise<void> = Promise.resolve();
+    act(() => {
+      first = result.current.accept(seen('s1'));
+    });
+    expect(result.current.busy).toBe(true);
+    await act(() => result.current.accept(seen('s1')));
+    await act(async () => {
+      finish(answer(ACCEPTED));
+      await first;
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current.busy).toBe(false);
+  });
+
+  it('gives up the offer when the notice is closed', async () => {
+    fetchMock.mockResolvedValue(answer(ACCEPTED));
+    const result = start();
+    await act(() => result.current.accept(seen('s1')));
+    act(() => result.current.dismiss());
+    expect([result.current.notice, result.current.canUndo]).toEqual([null, false]);
+  });
+});
+
+describe('rejecting', () => {
+  it('sends the versions shown and the reason, without blanks around it', async () => {
+    fetchMock.mockResolvedValue(answer({ rejected: ['s1'], skipped: [] }));
+    const result = start();
+    await act(() => result.current.reject(seen('s1'), ' Too short. '));
+    expect(fetchMock.mock.calls[0]?.[0]).toContain('/projects/p1/suggestions/reject');
+    expect(bodyOf(0)).toEqual({ items: seen('s1'), reason: 'Too short.' });
+    expect(result.current.notice).toEqual({ kind: 'rejected', rejected: 1, skipped: 0, error: null });
+    await act(() => result.current.reject(seen('s1'), '  '));
+    expect(bodyOf(1)).toEqual({ items: seen('s1') });
+  });
+});

@@ -45,6 +45,7 @@ jest.mock('@codemirror/view', () => ({
   EditorView_lineWrapping: {},
 }));
 
+jest.mock('@/lib/codemirror/suggestion-decorations', () => ({ suggestionDecorations: () => ({}), setSuggestionsEffect: { of: () => ({}) } }));
 jest.mock('@codemirror/language-data', () => ({ languages: [] }));
 jest.mock('@codemirror/lint', () => ({ linter: () => ({}), lintGutter: () => ({}) }));
 jest.mock('@codemirror/state', () => ({
@@ -153,7 +154,7 @@ jest.mock('@/hooks/use-editor-mount', () => ({
     const viewReference = {
       current: {
         state: {
-          doc: { toString: () => 'live content', length: 12, sliceString: () => 'tbl' },
+          doc: { toString: () => 'live content', length: 12, sliceString: () => 'tbl', lineAt: () => ({ number: 1 }) },
           // What the flagged span holds, read by "add this word to the dictionary".
           sliceDoc: () => 'wrold',
         },
@@ -192,7 +193,9 @@ jest.mock('@/hooks/use-auto-save', () => ({
 }));
 
 import { AsciiDocEditor } from '@/components/editor/asciidoc-editor';
+import { Doc as YDoc } from 'yjs';
 import { useAutoSave } from '@/hooks/use-auto-save';
+import { COLLAB_YTEXT_KEY } from '@/components/editor/editor-collab-extensions';
 const mockUseAutoSave = useAutoSave as jest.Mock;
 
 function makeBinding(role: 'editor' | 'observer'): CollabBinding {
@@ -647,5 +650,24 @@ describe('AsciiDocEditor — a text file that is not AsciiDoc', () => {
     expect(options.asciidocEditing).toBe(true);
     expect(options.spellcheckEnabled).toBe(true);
     expect(screen.getByTestId('editor-word-count')).toBeInTheDocument();
+  });
+});
+
+describe('AsciiDocEditor — a passage to comment on or to change', () => {
+  test('hands up its place for either, and which of the two the author started', () => {
+    const doc = new YDoc();
+    doc.getText(COLLAB_YTEXT_KEY).insert(0, 'live content');
+    const onCreateCommentFromSelection = jest.fn();
+    render(
+      <AsciiDocEditor content="x" canEdit collab={{ ...makeBinding('editor'), doc }} projectId="p1" fileNodeId="f1" onCreateCommentFromSelection={onCreateCommentFromSelection} />,
+    );
+    const options = mountSpy.mock.calls.at(-1)?.[0];
+    options.onCommentFromSelection(0, 4);
+    options.onSuggestFromSelection(5, 12);
+    const place = (exact: string) => expect.objectContaining({ relPos: expect.any(String), quote: expect.objectContaining({ exact }), lineHint: 1 });
+    expect(onCreateCommentFromSelection.mock.calls).toEqual([
+      [place('live'), place('live'), 'comment'],
+      [place('content'), place('content'), 'suggestion'],
+    ]);
   });
 });

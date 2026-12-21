@@ -1,5 +1,5 @@
 'use client';
-import type { CreateAnchorInput } from '@asciidocollab/shared';
+import type { ComponentProps } from 'react';
 import { isThemeFilePath } from '@asciidocollab/shared';
 import { AsciiDocEditor, type EditorGrammarState } from '@/components/editor/asciidoc-editor';
 import type { CollabBinding } from '@/components/editor/asciidoc-editor';
@@ -16,6 +16,9 @@ import type { ProjectAssetCache } from '@/hooks/use-project-asset-cache';
 import type { ReviewAnchorRange } from '@/lib/codemirror/review-decorations';
 import type { XrefTarget } from '@/lib/codemirror/asciidoc-link-handler';
 import type { CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
+
+/** What the editor takes for reviewing, passed through as it is. */
+type EditorReviewProperties = ComponentProps<typeof AsciiDocEditor>;
 
 interface ContentAreaProperties {
   selectedFile: SelectedFile | null;
@@ -121,12 +124,12 @@ interface ContentAreaProperties {
    * @param id - The hovered review item id, or null.
    */
   onReviewMarkerHover?: (id: string | null) => void;
-  /**
-   * Called when a comment is started from the editor selection (feature 038).
-   *
-   * @param anchor - The captured anchor for the selected passage.
-   */
-  onCreateCommentFromSelection?: (anchor: CreateAnchorInput) => void;
+  /** Called when a comment or a suggested change is started from the editor selection. */
+  onCreateCommentFromSelection?: EditorReviewProperties['onCreateCommentFromSelection'];
+  /** The document's suggested changes, shown in the text. */
+  suggestions?: EditorReviewProperties['suggestions'];
+  /** Called when a suggestion shown in the text is accepted or rejected there. */
+  onDecideSuggestion?: EditorReviewProperties['onDecideSuggestion'];
 }
 
 /**
@@ -175,6 +178,8 @@ export function ContentArea({
   onReviewMarkerClick,
   onReviewMarkerHover,
   onCreateCommentFromSelection,
+  suggestions,
+  onDecideSuggestion,
   onGrammarStateChange,
 }: ContentAreaProperties) {
   // Called before the early returns below, because a hook cannot be conditional. The result is only
@@ -278,6 +283,8 @@ export function ContentArea({
       scrollToReviewId={scrollToReviewId}
       onReviewMarkerClick={onReviewMarkerClick}
       onCreateCommentFromSelection={onCreateCommentFromSelection}
+      suggestions={suggestions}
+      onDecideSuggestion={onDecideSuggestion}
     />
   );
 }

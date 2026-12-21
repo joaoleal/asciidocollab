@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import type { AnchorDto, AnchorQuoteDto, AnchorState, CreateAnchorInput } from '@asciidocollab/shared';
+import type { AnchorDto, AnchorQuoteDto, AnchorState, CreateAnchorInput, CreateSuggestionInput } from '@asciidocollab/shared';
 import { packRelativePositionPair, unpackRelativePositionPair } from '@asciidocollab/shared';
 
 /**
@@ -132,6 +132,51 @@ export function captureAnchor(
     quote: extractQuote(documentText, start, end, QUOTE_CONTEXT_LEN),
     lineHint,
   };
+}
+
+/**
+ * Builds the anchor of a suggested change to `[from, to)`. Unlike a comment's passage it is never cut
+ * short: the change replaces the selected text, so the server compares all of it before applying.
+ *
+ * @param ytext - The shared text.
+ * @param from - Offset of the first selected character.
+ * @param to - Offset just past the last one.
+ * @param documentText - The text as it stands.
+ * @param lineHint - The 1-based line the selection starts on.
+ * @returns The place and the complete selected text.
+ */
+export function captureSuggestionAnchor(
+  ytext: Y.Text,
+  from: number,
+  to: number,
+  documentText: string,
+  lineHint: number,
+): CreateSuggestionInput['anchor'] {
+  return {
+    relPos: encodeRelativePositions(Y.createRelativePositionFromTypeIndex(ytext, from), Y.createRelativePositionFromTypeIndex(ytext, to)),
+    quote: extractQuote(documentText, from, to, QUOTE_CONTEXT_LEN),
+    lineHint,
+  };
+}
+
+/**
+ * Finds where a suggested change stands now. Only its own positions count: a similar text elsewhere is
+ * not the place an accept would change. An insertion stands between two characters, so its two ends
+ * meeting is its normal state; anywhere else it means the text it replaces is gone.
+ *
+ * @param anchor - The stored anchor.
+ * @param ydoc - The shared document.
+ * @param insertion - Whether the change only adds text.
+ * @returns The range, or null when the place is gone.
+ */
+export function resolveSuggestionRange(anchor: AnchorDto, ydoc: Y.Doc, insertion: boolean): { from: number; to: number } | null {
+  const decoded = anchor.relPos ? decodeRelativePositions(anchor.relPos) : null;
+  if (decoded === null) return null;
+  const start = Y.createAbsolutePositionFromRelativePosition(decoded.start, ydoc);
+  const end = Y.createAbsolutePositionFromRelativePosition(decoded.end, ydoc);
+  if (start === null || end === null) return null;
+  const range = { from: Math.min(start.index, end.index), to: Math.max(start.index, end.index) };
+  return range.from === range.to && !insertion ? null : range;
 }
 
 /**

@@ -1,12 +1,17 @@
+import type React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ReviewQueueCountDto, ReviewQueuePageDto } from '@asciidocollab/shared';
+import type { ReviewQueueCountDto, ReviewQueueEntryDto, ReviewQueuePageDto, SuggestionDto } from '@asciidocollab/shared';
 import { ReviewQueueCount } from '@/components/agents/review-queue-count';
 import type { ProjectEventHandlers } from '@/hooks/use-file-tree-events';
+import { pickOption } from '../../helpers/select';
+import { DecisionsPage, suggestionDto } from '../../helpers/suggestions';
 
 let eventHandlers: ProjectEventHandlers = {};
+const allHandlers: ProjectEventHandlers[] = [];
 jest.mock('@/hooks/use-file-tree-events', () => ({
   useFileTreeEvents: (_projectId: string, handlers: ProjectEventHandlers) => {
     eventHandlers = handlers;
+    allHandlers.push(handlers);
   },
 }));
 
@@ -63,10 +68,15 @@ const PAGE: ReviewQueuePageDto = {
 const QUEUE: Partial<Response> = { ok: true, status: 200, json: async () => PAGE };
 const FAILED: Partial<Response> = { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL_ERROR', message: 'boom' } }) };
 
+/** Renders on a page that offers decisions on suggestions, as the project page does. */
+function renderCount(ui: React.ReactElement): void {
+  render(<DecisionsPage>{ui}</DecisionsPage>);
+}
+
 describe('ReviewQueueCount', () => {
   it('shows how many items wait for a decision, zero included, in its accessible name too', async () => {
     const fetchMock = serve(count(0));
-    render(<ReviewQueueCount projectId="p1" size="toolbar" />);
+    renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
     const button = await screen.findByRole('button', { name: /Waiting for review: 0/ });
     expect(button).toHaveTextContent('0');
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/projects/p1/review-queue/count');
@@ -74,19 +84,19 @@ describe('ReviewQueueCount', () => {
 
   it('says the count is unknown when the server answers an error, not stuck on loading', async () => {
     serve(FAILED);
-    render(<ReviewQueueCount projectId="p1" size="toolbar" />);
+    renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
     expect(await screen.findByRole('button', { name: /Waiting for review: unknown/ })).toBeInTheDocument();
   });
 
   it('says the count is unknown when the network fails, not stuck on loading', async () => {
     serve(new Error('offline'));
-    render(<ReviewQueueCount projectId="p1" size="toolbar" />);
+    renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
     expect(await screen.findByRole('button', { name: /Waiting for review: unknown/ })).toBeInTheDocument();
   });
 
   it('counts again when agent work or the policy changes, and after a reconnect', async () => {
     const fetchMock = serve(count(0), count(1), count(0), count(2));
-    render(<ReviewQueueCount projectId="p1" size="toolbar" />);
+    renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
     await screen.findByRole('button', { name: /Waiting for review: 0/ });
     act(() => eventHandlers.onAgentWorkChanged?.());
     await screen.findByRole('button', { name: /Waiting for review: 1/ });
@@ -99,7 +109,7 @@ describe('ReviewQueueCount', () => {
 
   it('opens every pending action in one click, naming its agent, the member and exactly what it does', async () => {
     serve(count(1), QUEUE);
-    render(<ReviewQueueCount projectId="p1" size="toolbar" />);
+    renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
     fireEvent.click(await screen.findByRole('button', { name: /Waiting for review: 1/ }));
     const dialog = await screen.findByRole('dialog');
     const row = await within(dialog).findByRole('listitem', { name: /Deletes install.adoc/ });
@@ -109,7 +119,7 @@ describe('ReviewQueueCount', () => {
 
   it('says nothing waits when the queue is empty', async () => {
     serve(count(0), { ok: true, status: 200, json: async () => ({ entries: [], total: 0, nextCursor: null }) });
-    render(<ReviewQueueCount projectId="p1" size="compact" />);
+    renderCount(<ReviewQueueCount projectId="p1" size="compact" />);
     fireEvent.click(await screen.findByRole('button', { name: /Waiting for review: 0/ }));
     expect(await screen.findByText('Nothing waits for a decision.')).toBeInTheDocument();
   });
@@ -119,9 +129,93 @@ describe('ReviewQueueCount', () => {
     ['the network fails', new Error('offline')],
   ])('says the queue could not be read when %s, not stuck on loading', async (_case, answer) => {
     serve(count(1), answer);
-    render(<ReviewQueueCount projectId="p1" size="toolbar" />);
+    renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
     fireEvent.click(await screen.findByRole('button', { name: /Waiting for review: 1/ }));
     expect(await screen.findByText(/could not read what waits for review/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+  });
+
+  it('counts again when a suggestion comes or goes', async () => {
+    serve(count(0), count(1));
+    renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
+    await screen.findByRole('button', { name: /Waiting for review: 0/ });
+    act(() => eventHandlers.onReviewItemsChanged?.({ type: 'review-items-changed', documentId: 'd1' }));
+    await screen.findByRole('button', { name: /Waiting for review: 1/ });
+  });
+});
+
+function page(suggestions: SuggestionDto[], more: Partial<ReviewQueuePageDto> = {}): Partial<Response> {
+  const entries = suggestions.map((suggestion): ReviewQueueEntryDto => ({ kind: 'suggestion', suggestion }));
+  const body: ReviewQueuePageDto = { entries, total: entries.length, nextCursor: null, ...more };
+  return { ok: true, status: 200, json: async () => body };
+}
+
+describe('the project review list', () => {
+  const FIRST = suggestionDto({ id: 's1' });
+  const SECOND = suggestionDto({ id: 's2', fileId: 'f2', filePath: 'docs/usage.adoc', grantId: 'g2', author: { displayName: 'Editor', kind: 'agent' }, actsFor: 'Vera' });
+
+  async function open(...answers: Array<Partial<Response> | Error>): Promise<jest.Mock> {
+    const fetchMock = serve(count(2), ...answers);
+    renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Waiting for review: 2/ }));
+    return fetchMock;
+  }
+
+  it('shows each suggestion with its file and accepts from there, with the notice in the dialog', async () => {
+    const accepted = [{ id: 's1', fileId: 'f1', range: 'AAEC', text: 'n', replaced: 'o' }];
+    const fetchMock = await open(page([FIRST, SECOND]), { ok: true, status: 200, json: async () => ({ accepted, outdated: [], skipped: [] }) });
+    const dialog = await screen.findByRole('dialog');
+    const card = await within(dialog).findByRole('group', { name: 'Suggestion of Writer' });
+    expect(card).toHaveTextContent('docs/install.adoc, line 7');
+    await act(async () => fireEvent.click(within(card).getByRole('button', { name: 'Accept suggestion' })));
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain('/projects/p1/suggestions/accept');
+    expect(within(dialog).getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
+  it('keeps to one agent or one file, and still offers the others', async () => {
+    const fetchMock = await open(page([FIRST, SECOND]), page([SECOND]), page([]));
+    await screen.findByRole('group', { name: 'Suggestion of Writer' });
+    pickOption(screen.getByRole('combobox', { name: 'Filter by agent' }), 'Editor for Vera');
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Suggestion of Writer' })).toBeNull());
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain('/review-queue?agent=g2');
+    pickOption(screen.getByRole('combobox', { name: 'Filter by file' }), 'docs/install.adoc');
+    expect(await screen.findByText('Nothing matches these filters.')).toBeInTheDocument();
+    expect(String(fetchMock.mock.calls[3]?.[0])).toContain('agent=g2&file=f1');
+  });
+
+  it('reads further pages on request and accepts only what it shows', async () => {
+    const fetchMock = await open(page([FIRST], { total: 2, nextCursor: 'c1' }), page([SECOND], { total: 2 }), {
+      ok: true,
+      status: 200,
+      json: async () => ({ accepted: [], outdated: [], skipped: [] }),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more (1 of 2)' }));
+    await screen.findByRole('group', { name: 'Suggestion of Editor' });
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain('cursor=c1');
+    expect(screen.queryByRole('button', { name: /Show more/ })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Accept 2' })));
+    expect(JSON.parse(fetchMock.mock.calls[3]?.[1].body).items.map((item: { id: string }) => item.id)).toEqual(['s1', 's2']);
+  });
+
+  it('follows what others decide, keeping the pages it shows', async () => {
+    const third = suggestionDto({ id: 's3', author: { displayName: 'Third', kind: 'agent' } });
+    const fetchMock = await open(
+      page([FIRST], { total: 3, nextCursor: 'c1' }),
+      page([SECOND], { total: 3, nextCursor: 'c2' }),
+      page([SECOND], { total: 2, nextCursor: 'c2' }),
+      page([third], { total: 2 }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more (1 of 3)' }));
+    await screen.findByRole('group', { name: 'Suggestion of Editor' });
+    act(() => allHandlers.at(-1)?.onConnected?.());
+    await screen.findByRole('group', { name: 'Suggestion of Third' });
+    expect(screen.queryByRole('group', { name: 'Suggestion of Writer' })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it('says so when a further page cannot be read', async () => {
+    await open(page([FIRST], { total: 2, nextCursor: 'c1' }), new Error('offline'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more (1 of 2)' }));
+    expect(await screen.findByText(/could not read what waits for review/i)).toBeInTheDocument();
   });
 });

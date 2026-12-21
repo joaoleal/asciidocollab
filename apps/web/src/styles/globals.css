@@ -320,3 +320,17 @@
     scrollbar-color: hsl(var(--muted-foreground) / 0.75) hsl(var(--muted));
   }
 }
+
+/* The name shown in place of a character nobody can see, in the editor and on review cards. */
+.invisible-char {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 3px;
+  border: 1px solid hsl(var(--warning-border));
+  border-radius: 3px;
+  background-color: hsl(var(--warning-bg));
+  color: hsl(var(--warning));
+  font-size: 0.75em;
+  line-height: 1.3;
+  text-decoration: none;
+}

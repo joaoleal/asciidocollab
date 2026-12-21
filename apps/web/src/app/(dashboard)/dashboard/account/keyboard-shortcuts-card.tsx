@@ -10,6 +10,7 @@ import {
   Italic,
   Keyboard,
   ListTree,
+  MessageSquareDiff,
   MessageSquarePlus,
   Pencil,
   Search,
@@ -45,6 +46,7 @@ const ACTION_ICONS: Readonly<Record<string, ComponentType<{ className?: string }
   'editor:fold-level-1': ListTree,
   'editor:fold-level-2': ListTree,
   'editor:review-comment': MessageSquarePlus,
+  'editor:suggest-change': MessageSquareDiff,
 };
 
 function canonicalCombo(event: React.KeyboardEvent): string {
