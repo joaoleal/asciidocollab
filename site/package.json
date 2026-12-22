@@ -4,10 +4,10 @@
   "private": true,
   "description": "The project website, built with Antora and published to GitHub Pages.",
   "scripts": {
-    "build": "antora antora-playbook.yml",
+    "site:build": "antora antora-playbook.yml",
     "media:placeholders": "./scripts/placeholder-media.sh build/site/_images/video",
     "media:fetch": "./scripts/fetch-media.sh build/site/_images/video",
-    "preview": "pnpm build && pnpm media:placeholders && python3 -m http.server 8090 --directory build/site"
+    "preview": "pnpm site:build && pnpm media:placeholders && python3 -m http.server 8090 --directory build/site"
   },
   "devDependencies": {
     "@antora/cli": "3.2.3",

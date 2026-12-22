@@ -50,7 +50,7 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Build
-        run: pnpm --filter @asciidocollab/site build --url "$SITE_URL"
+        run: pnpm --filter @asciidocollab/site site:build --url "$SITE_URL"
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
 

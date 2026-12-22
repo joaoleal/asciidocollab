@@ -1,4 +1,5 @@
-# The project website. Build with `pnpm --filter @asciidocollab/site build`; the output lands in
+# The project website. Build with `pnpm --filter @asciidocollab/site site:build` (not `build`, which every
+# recursive `pnpm -r build` in the gate would run); the output lands in
 # site/build/site. Videos are not in this repository: the Pages workflow downloads them from the
 # `site-media` GitHub release into build/site/_images/video (see scripts/fetch-media.sh).
 site:
