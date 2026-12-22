@@ -5,6 +5,7 @@ import { healthRoute } from '../routes/health';
 import { loginRoute } from '../routes/auth/login';
 import { registerRoute } from '../routes/auth/register';
 import { logoutRoute } from '../routes/auth/logout';
+import { reauthenticateRoute } from '../routes/auth/reauthenticate';
 import { meRoute } from '../routes/auth/me';
 import { passwordChangeRoute } from '../routes/auth/password/change';
 import { profileUpdateRoute } from '../routes/auth/me/profile';
@@ -156,6 +157,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       innerApp.addHook('preHandler', requireEmailVerified);
       await innerApp.register(meRoute);
       await innerApp.register(passwordChangeRoute);
+      await innerApp.register(reauthenticateRoute);
       await innerApp.register(profileUpdateRoute);
       await innerApp.register(emailChangeRequestRoute);
       await innerApp.register(projectRoutes);

@@ -38,6 +38,18 @@ export interface RequestPasswordResetDto {
   email: string;
 }
 
+/** A signed-in person's password entered again. */
+export interface ReauthenticateDto {
+  /** The password. */
+  password: string;
+}
+
+/** When the password was confirmed; decisions that need it accept it for five minutes from then. */
+export interface ReauthenticatedDto {
+  /** ISO 8601 time of the confirmation. */
+  reauthenticatedAt: string;
+}
+
 /** Generic success response. */
 export interface AuthSuccessResponseDto {
   /** Success message. */

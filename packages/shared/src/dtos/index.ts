@@ -15,6 +15,8 @@ export type {
   RequestPasswordResetDto,
   AuthSuccessResponseDto,
   AuthErrorResponseDto,
+  ReauthenticateDto,
+  ReauthenticatedDto,
   UserProfileDto,
   PasswordPolicyDto,
   SetupStatusDto,

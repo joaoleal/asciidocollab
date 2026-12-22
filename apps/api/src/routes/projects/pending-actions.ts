@@ -6,6 +6,7 @@ import {
   PendingActionNotFoundError,
   PermissionDeniedError,
   ProjectId,
+  ReauthenticationRequiredError,
   UserId,
 } from '@asciidocollab/domain';
 import type { DomainError } from '@asciidocollab/domain';
@@ -14,6 +15,7 @@ import { sendGitOperationInProgressError } from '../../lib/git-write-lock';
 import { requestContextFrom } from '../../lib/request-context';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { routeRateLimit } from '../oauth/oauth-http';
+import '../../types/session';
 
 const UUID = { type: 'string', format: 'uuid' } as const;
 const PARAMETERS = { type: 'object', required: ['projectId', 'actionId'], properties: { projectId: UUID, actionId: UUID } } as const;
@@ -29,6 +31,9 @@ function sendDecisionFailure(reply: FastifyReply, error: DomainError): FastifyRe
   if (error instanceof PermissionDeniedError) return reply.status(403).send({ error: { code: 'FORBIDDEN', message: 'Permission denied' } });
   if (error instanceof PendingActionNotFoundError) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Request not found' } });
   if (error instanceof GitOperationInProgressError) return sendGitOperationInProgressError(reply);
+  if (error instanceof ReauthenticationRequiredError) {
+    return reply.status(401).send({ error: { code: 'reauth_required', message: 'Enter your password again to approve this' } });
+  }
   if (error instanceof AgentStateTransitionError) {
     return reply.status(409).send({ error: { code: 'not_waiting', message: 'Somebody decided this already, or it expired' } });
   }
@@ -53,10 +58,12 @@ export async function pendingActionRoutes(app: FastifyInstance): Promise<void> {
       `/projects/:projectId/pending-actions/:actionId/${verb}`,
       { schema: { params: PARAMETERS }, config: { rateLimit: routeRateLimit(limit) } },
       async (request, reply): Promise<PendingActionDecisionDto | FastifyReply> => {
+        const { reauthAt } = request.session;
         const result = await request.server.agent[useCase].execute({
           actorId: UserId.create(getAuthenticatedUserId(request)),
           projectId: ProjectId.create(request.params.projectId),
           actionId: PendingActionId.create(request.params.actionId),
+          reauthenticatedAt: reauthAt === undefined ? null : new Date(reauthAt),
           context: requestContextFrom(request),
         });
         if (!result.success) return sendDecisionFailure(reply, result.error);

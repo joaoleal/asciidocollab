@@ -11,6 +11,8 @@ export { ResetPasswordUseCase } from './auth/reset-password';
 export { ChangePasswordUseCase } from './auth/change-password';
 export { RequestPasswordResetUseCase } from './auth/request-password-reset';
 export { LoginUseCase } from './auth/login';
+export { ReauthenticateUseCase } from './auth/reauthenticate';
+export type { ReauthenticateDependencies, ReauthenticateInput } from './auth/reauthenticate';
 export { LogoutUseCase } from './auth/logout';
 export { ListUserProjectsUseCase } from './project/list-user-projects';
 export { UpdateProjectUseCase } from './project/update-project';

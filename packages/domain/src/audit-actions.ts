@@ -7,6 +7,7 @@
 // Authentication & account events
 export const AUDIT_AUTH_SIGNED_IN = 'auth.signed_in';
 export const AUDIT_AUTH_SIGNED_OUT = 'auth.signed_out';
+export const AUDIT_AUTH_REAUTHENTICATED = 'auth.reauthenticated';
 export const AUDIT_AUTH_REGISTERED = 'auth.registered';
 export const AUDIT_AUTH_PASSWORD_CHANGED = 'auth.password_changed';
 export const AUDIT_AUTH_PASSWORD_RESET = 'auth.password_reset';

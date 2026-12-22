@@ -8,6 +8,7 @@ import {
   PendingActionNotFoundError,
   PermissionDeniedError,
   ProjectId,
+  ReauthenticationRequiredError,
   UserId,
 } from '@asciidocollab/domain';
 import { pendingActionRoutes } from '../../../src/routes/projects/pending-actions';
@@ -26,8 +27,12 @@ const approve = jest.fn();
 const reject = jest.fn();
 
 /** Builds the routes with scripted use cases. */
-async function buildTestServer(rateLimitMax = 60) {
+async function buildTestServer(rateLimitMax = 60, reauthAt?: number) {
   const app = Fastify();
+  app.addHook('onRequest', (request, _reply, done) => {
+    Object.assign(request, { session: reauthAt === undefined ? {} : { reauthAt } });
+    done();
+  });
   const limit = { rateLimitMax, rateLimitWindow: 60_000 };
   const { default: rateLimit } = await import('@fastify/rate-limit');
   await app.register(rateLimit, { global: false });
@@ -108,4 +113,33 @@ it('says why an approved change was not made, and that git is at work', async ()
   const busy = await app.inject({ method: 'POST', url });
   expect([busy.statusCode, busy.json().error.code]).toEqual([409, 'git_operation_in_progress']);
   await app.close();
+});
+
+describe('approving what needs the password entered again', () => {
+  const url = `/projects/${PROJECT_ID}/pending-actions/${ACTION_ID}/approve`;
+
+  it('hands the use case when the person last entered their password', async () => {
+    approve.mockResolvedValue({ success: true, value: decided('APPLIED') });
+    const app = await buildTestServer(60, AT.getTime());
+    await app.inject({ method: 'POST', url });
+    expect(approve.mock.calls[0]?.[0].reauthenticatedAt).toEqual(AT);
+    await app.close();
+  });
+
+  it('hands the use case nothing when the person has not entered it again', async () => {
+    approve.mockResolvedValue({ success: true, value: decided('APPLIED') });
+    const app = await buildTestServer();
+    await app.inject({ method: 'POST', url });
+    expect(approve.mock.calls[0]?.[0].reauthenticatedAt).toBeNull();
+    await app.close();
+  });
+
+  it('answers 401 reauth_required when the password is needed again, with the action still waiting', async () => {
+    approve.mockResolvedValue({ success: false, error: new ReauthenticationRequiredError() });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'POST', url });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toEqual({ error: { code: 'reauth_required', message: 'Enter your password again to approve this' } });
+    await app.close();
+  });
 });
