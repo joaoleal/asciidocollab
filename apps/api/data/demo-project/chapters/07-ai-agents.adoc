@@ -56,10 +56,8 @@ terminal, shows you a short code. Enter it on the *device code* page of
 {product-name}, then approve as above. The code works once and expires after
 ten minutes.
 
-Only agents an instance administrator has approved can be connected. Your
-*Connected agents* page under *Account* lists every grant you gave, what each may
-do, when it was last used, and lets you pause, resume or revoke any of them, or
-revoke them all.
+Only agents an instance administrator has approved can be connected. You manage
+the agents you connected on your <<ai-connected,*Connected agents* page>>.
 
 [#ai-mcp]
 === Connecting an MCP assistant
@@ -85,6 +83,34 @@ material and does not obey.
 The audit log records its work like any agent's, noting that it came through
 MCP. Pausing or revoking the grant on your *Connected agents* page cuts the
 assistant off at once.
+
+[#ai-connected]
+=== Your connected agents
+
+The *Connected agents* section of your *Account* page lists every grant you gave.
+Search it by agent name, or filter it by the state of the grant or by the policy
+of its projects. At the top it shows the two addresses an agent may ask you for:
+the MCP server address and the device code page, each with a button that copies
+it.
+
+Each agent's card shows what it may do, the folders it may see, when the grant
+ends, when the agent last used it, and how many changes it made today out of its
+daily allowance. Below that you can:
+
+* show its projects, and its activity: what it is doing now, how much of each
+  limit it has used, and what it did, newest first;
+* *Narrow* it: take away permissions, projects or folders, or end it sooner. It
+  takes effect at once. Giving something back takes a new approval;
+* allow the other editors of its projects to ask it for work, or stop them;
+* *Decline all it proposed*: the dialog lists every suggestion and request of the
+  agent that still waits for a decision in the projects where you may decide, and
+  declines them together. No document changes;
+* *Pause* it, and *Resume* it later. A paused agent can do nothing, and its open
+  connections close at once;
+* *Revoke* it, which ends the grant for good.
+
+*Revoke all* ends every grant on the list at once. It names the agents it revokes
+first, and it stays disabled until the list is complete and current.
 
 [#ai-policy]
 === The project's agent policy
@@ -288,6 +314,10 @@ or require a person's approval for every write.
 . The project: its owners' policy, off by default.
 . Your role in the project, read again on every request.
 . The grant: its permissions, projects, folders and expiry.
+
+Every grant also has a daily allowance of changes. An agent that spends it is
+paused until the day ends (in UTC), and the notification centre tells you. Large deletions wait
+for a person, whatever the grant says.
 
 Text written by an agent is always shown as plain text, never as markup or
 links, and what agents do is recorded in the audit log with the agent and the

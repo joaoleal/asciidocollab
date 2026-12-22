@@ -425,7 +425,7 @@ identical to the direct interface for the same grant, and that change notices ar
 
 **Purpose**: Tour completion, architecture model, performance, documentation and the end-of-feature gate.
 
-- [ ] T169 Complete `apps/api/data/demo-project/chapters/07-ai-agents.adoc` against FR-089's list (including the Connected agents page and the safety model), and verify the reseed on an existing install and a warning-free render and PDF export of the tour.
+- [X] T169 Complete `apps/api/data/demo-project/chapters/07-ai-agents.adoc` against FR-089's list (including the Connected agents page and the safety model), and verify the reseed on an existing install and a warning-free render and PDF export of the tour.
 - [ ] T170 Confirm the `llmAgentApi` diff is fully applied (each phase applied its slice), move the views from `specs/050-llm-agent-api/architecture/views-agents.c4` into `docs/architecture/views.c4`, sync and re-arrange every saved view the new elements reach per `docs/architecture/README.md`, run `make -C docs/architecture architecture-validate`, and look at every view in light and dark.
 - [ ] T171 [P] Add the performance tool `apps/api/tools/agent-perf.tool.ts` with a `tool:agent-perf` script measuring the read of a 1 MiB file (p95 < 300 ms), a 100-change anchored batch (p95 < 500 ms) and presence visibility (< 5 s).
 - [X] T172 [P] Record the accepted limitations in `docker/README.md`: revocation reaches streams on other API replicas within 30 s; the revision journal and claims live in collab memory and are lost on restart; the residual window of one internal call before a write; and the accepted prompt-injection residual (SEC-014).
