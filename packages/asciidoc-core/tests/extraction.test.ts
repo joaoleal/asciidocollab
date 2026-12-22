@@ -1558,3 +1558,20 @@ test.each([
 ])('a line that only looks like a list term opens no list, in %j', (content, expected) => {
   expect(sections(content)).toEqual(expected);
 });
+
+describe('effectiveLevelOffset decides doctype regions by the document\'s doctype', () => {
+  test('a header doctype turns the seeded article flag off', () => {
+    const files = {
+      'main.adoc': '= Book\n:doctype: book\n\nifdef::doctype-article[]\ninclude::shift.adoc[]\nendif::[]\ninclude::child.adoc[]\n',
+      'shift.adoc': ':leveloffset: +2\n',
+      'child.adoc': '== Heading\n',
+    };
+    expect(effectiveLevelOffset({
+      rootFileId: 'main.adoc',
+      fileId: 'child.adoc',
+      readContent: read(files),
+      resolveInclude: resolveInclude(files),
+      seedAttributes: new Map([['doctype', 'article'], ['doctype-article', '']]),
+    })).toBe(0);
+  });
+});

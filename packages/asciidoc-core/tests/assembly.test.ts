@@ -956,3 +956,27 @@ describe('assembleIncludes hide mode under a two-line document title', () => {
     expect(result.content).toBe('Part\n----\n[placeholder ch1.adoc]');
   });
 });
+
+/** A main file with one include per doctype, under `header`, and the two parts it includes. */
+function doctypeFiles(header: string): Record<string, string> {
+  return {
+    'main.adoc': `${header}ifdef::doctype-article[]\ninclude::a.adoc[]\nendif::[]\nifdef::backend-html5-doctype-book[]\ninclude::b.adoc[]\nendif::[]\n`,
+    'a.adoc': 'Article part',
+    'b.adoc': 'Book part',
+  };
+}
+
+describe('assembleIncludes decides doctype regions by the document\'s doctype', () => {
+  const html = new Map([['backend', 'html5'], ['basebackend', 'html'], ['doctype', 'article'], ['doctype-article', ''], ['backend-html5-doctype-article', '']]);
+
+  it('follows a header doctype rather than the seeded flags', () => {
+    const { content } = assembleIncludes('main.adoc', deps(doctypeFiles('= Book\n:doctype: book\n\n')), { seedAttributes: html });
+    expect(content).toContain('Book part');
+    expect(content).not.toContain('Article part');
+  });
+
+  it('treats a document no one gives a doctype as an article', () => {
+    const { content } = assembleIncludes('main.adoc', deps(doctypeFiles('')), { seedAttributes: new Map([['backend', 'pdf']]) });
+    expect(content).toContain('Article part');
+  });
+});

@@ -5,6 +5,7 @@
  * with include-scoping and conditional gating). Both walks consume the shared `documentOrderEvents`
  * stream so gating and value handling cannot diverge from the include graph. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
+import { flatGatingScope } from '../render-intrinsics';
 import type { DocumentTree, IncludeEdge } from '../types';
 import { ConditionalRegionStack } from '../conditional-regions';
 import { LEVELOFFSET_ENTRY_RE } from './grammar';
@@ -228,9 +229,10 @@ function walkLevelOffset(currentFileId: string, base: number, context: LevelOffs
     // file cannot gate another. The offset walk consumes the SAME `documentOrderEvents` stream as the
     // include graph, so gating, `\`-continuation joining, and verbatim skipping cannot diverge.
     const conditionals = new ConditionalRegionStack();
+    const conditionScope = flatGatingScope(context.attributes);
     for (const event of documentOrderEvents(content)) {
       if (event.kind === 'region-open') {
-        conditionals.open(event.line, context.attributes);
+        conditionals.open(event.line, conditionScope);
         continue;
       }
       if (event.kind === 'region-close') {

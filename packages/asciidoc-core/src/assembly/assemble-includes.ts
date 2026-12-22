@@ -1,4 +1,5 @@
 import { setextTitleLevel } from '../extraction/headings';
+import { flatGatingScope } from '../render-intrinsics';
 import { substitutePathAttributes } from '../attribute-substitution';
 import { readsAsUri } from '../uri-target';
 import {
@@ -355,6 +356,8 @@ export function assembleIncludes(
   // Seeded with the attributes already in effect at the root (intrinsics + API attributes) so gating
   // and path substitution match the render; in-document entries override them in document order.
   const attributes = new Map<string, string>(options.seedAttributes);
+  // What conditions read: `attributes`, with the doctype flags following the doctype in effect.
+  const conditionScope = flatGatingScope(attributes);
   // When false, hide included bodies and emit attribute-entry lines only.
   const hideMode = options.showIncludes === false;
   // Source-map accumulator: collects one entry per assembled output line when withSourceMap is true.
@@ -589,7 +592,7 @@ export function assembleIncludes(
         if (held === null) header.advance(lines, lineIndex);
         else {
           const condition = parseConditional(`${held[1]}[]`);
-          if (condition !== null && evaluateConditional(condition, attributes)) header.advance([held[2]], 0);
+          if (condition !== null && evaluateConditional(condition, conditionScope)) header.advance([held[2]], 0);
         }
         if (wasAboveTitle && !header.isAboveTitle()) {
           if (header.isInHeader()) pending.length = 0;
@@ -602,7 +605,7 @@ export function assembleIncludes(
       // is NOT emitted — leaking child conditionals into the parent would corrupt its conditional state.
       // The single-line content form `ifdef::flag[text]` is deliberately NOT a region (no matching
       // endif) — it returns `null` here and falls through to be emitted as text.
-      if (conditionals.applyLine(line, attributes) !== null) {
+      if (conditionals.applyLine(line, conditionScope) !== null) {
         if (emit) {
           out.push(line);
           if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
@@ -621,7 +624,7 @@ export function assembleIncludes(
           if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
         }
         const condition = parseConditional(inlineCond[1] + ']');
-        const active = condition !== null && evaluateConditional(condition, attributes);
+        const active = condition !== null && evaluateConditional(condition, conditionScope);
         if (active && conditionals.isActive()) out.push(...expandIncludeLine(inlineCond[2], inlineCond[3], fileLine(lineIndex)));
         continue;
       }

@@ -97,6 +97,21 @@ export function renderGatingAttributes(
   return merged;
 }
 
+/** Nothing set or unset: the seed and unsets of a walk whose map already holds what the render sets. */
+const NOTHING: ReadonlyMap<string, string> = new Map();
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * {@link gatingScope} for a walk whose one running map started from what the render sets and records
+ * unsets by deleting.
+ *
+ * @param attributes - The walk's running attributes, read live.
+ * @returns A read-only view in which the doctype flags follow the doctype in effect.
+ */
+export function flatGatingScope(attributes: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  return gatingScope(NOTHING, attributes, NONE);
+}
+
 /** A flag Asciidoctor derives from the doctype: `doctype-book`, `backend-pdf-doctype-book`, `basebackend-pdf-doctype-book`. */
 const DOCTYPE_FLAG = /^(?:doctype-|(?:base)?backend-[^-]+-doctype-)/;
 
@@ -104,9 +119,11 @@ const DOCTYPE_FLAG = /^(?:doctype-|(?:base)?backend-[^-]+-doctype-)/;
  * The attributes a conditional region is decided against during a walk: what the document has set so
  * far over the render's `seed`, read live so opening a region copies nothing. A name the document unset
  * is unset even when the seed sets it, and the flags derived from the doctype follow the doctype in
- * effect, so a header `:doctype: book` turns `doctype-article` off as it does in the render.
+ * effect (`article` until something sets one, as in Asciidoctor), so a header `:doctype: book` turns
+ * `doctype-article` off as it does in the render, whatever flags the seed or the walk's map carry.
  *
- * @param seed - What the render sets before the document: the output of {@link renderGatingAttributes}.
+ * @param seed - What the render sets before the document: the output of {@link renderGatingAttributes},
+ *   or empty for a walk whose `attributes` started from the seed.
  * @param attributes - The walk's running attributes, which this view reads but never changes.
  * @param unsets - The names the walk has unset and not set again since.
  * @returns A read-only view that tracks both maps as they change.
@@ -118,9 +135,9 @@ export function gatingScope(
 ): ReadonlyMap<string, string> {
   const plain = (name: string): string | undefined =>
     attributes.has(name) ? attributes.get(name) : (unsets.has(name) ? undefined : seed.get(name));
+  const doctypeInEffect = (): string => plain('doctype') || 'article';
   const derivedFlags = (): Set<string> => {
-    const doctype = plain('doctype');
-    if (doctype === undefined || doctype === '') return new Set();
+    const doctype = doctypeInEffect();
     const flags = new Set([`doctype-${doctype}`]);
     const backend = plain('backend');
     if (backend) flags.add(`backend-${backend}-doctype-${doctype}`);
@@ -129,15 +146,17 @@ export function gatingScope(
     return flags;
   };
   const get = (name: string): string | undefined => {
-    if (attributes.has(name)) return attributes.get(name);
     if (DOCTYPE_FLAG.test(name)) return derivedFlags().has(name) ? '' : undefined;
+    if (name === 'doctype') return doctypeInEffect();
     return plain(name);
   };
   const merged = (): Map<string, string> => {
     const all = new Map<string, string>();
-    for (const [name, value] of seed) if (!unsets.has(name) && !DOCTYPE_FLAG.test(name)) all.set(name, value);
-    for (const flag of derivedFlags()) all.set(flag, '');
+    for (const [name, value] of seed) if (!unsets.has(name)) all.set(name, value);
     for (const [name, value] of attributes) all.set(name, value);
+    for (const name of all.keys()) if (DOCTYPE_FLAG.test(name)) all.delete(name);
+    for (const flag of derivedFlags()) all.set(flag, '');
+    all.set('doctype', doctypeInEffect());
     return all;
   };
   return {
