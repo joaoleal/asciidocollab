@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { AwarenessUser } from '@/lib/collab/awareness-user';
+import { peerAvatarKey, type AwarenessUser } from '@/lib/collab/awareness-user';
 
 /** A connected collaborator derived from a Yjs awareness entry. */
 export interface ParticipantPresence {
@@ -70,7 +70,7 @@ function collectParticipants(awareness: AwarenessLike): ParticipantPresence[] {
       name: user.name,
       color: user.color,
       colorLight: user.colorLight,
-      avatarKey: user.avatarKey ?? null,
+      avatarKey: peerAvatarKey(user.avatarKey),
     });
   }
   return participants;

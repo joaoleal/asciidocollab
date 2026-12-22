@@ -86,9 +86,9 @@ export function Avatar({ avatarKey, displayName, size = 32, className, motion = 
       )}
       style={{ width: size, height: size }}
       data-state={svg === null ? placeholderState : undefined}
-      // Only a hovering pointer animates the avatar: a tap on a menu or tile is not a look at it.
-      onPointerEnter={motion === 'hover' ? (event) => setHovered(event.pointerType !== 'touch') : undefined}
-      // Always listening, so a leave while `motion` is briefly something else still ends the hover.
+      // Only a hovering pointer animates the avatar: a tap on a menu or tile is not a look at it. Both
+      // listen whatever `motion` is, so the hover is known when `motion` changes under the pointer.
+      onPointerEnter={(event) => setHovered(event.pointerType !== 'touch')}
       onPointerLeave={() => setHovered(false)}
       dangerouslySetInnerHTML={/* nosemgrep: react-dangerouslysetinnerhtml -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML */ { __html: svg ?? '' }}
     />

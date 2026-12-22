@@ -14,8 +14,22 @@ export interface AwarenessUser {
   color: string;
   /** Lighter tint of `color` used for the selection-highlight background. */
   colorLight: string;
-  /** DiceBear avatar key ("style" or "style:variant"); null for the default style, absent from older clients. */
-  avatarKey?: string | null;
+  /**
+   * DiceBear avatar key ("style" or "style:variant"); null for the default style, absent from older clients.
+   * Typed `unknown` because a peer publishes whatever it likes: read it through {@link peerAvatarKey}.
+   */
+  avatarKey?: unknown;
+}
+
+/**
+ * Reads the avatar key a peer published, keeping it only when it is a string. Awareness is not validated
+ * by the server, so a peer could publish a number or an object, which would throw in the avatar code.
+ *
+ * @param value - The `avatarKey` field as received from a peer's awareness state.
+ * @returns The key, or null (the default style) for anything that is not a string.
+ */
+export function peerAvatarKey(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
 }
 
 /** Identity inputs for the local user, sourced from the auth/profile context. */

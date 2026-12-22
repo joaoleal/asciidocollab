@@ -4,6 +4,7 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { ySyncFacet } from 'y-codemirror.next';
 import { renderAvatarInto } from '@/lib/avatar-svg';
+import { peerAvatarKey } from '@/lib/collab/awareness-user';
 
 /** Fallbacks matching the stock plugin, used when a peer publishes no colour/name. */
 const DEFAULT_CARET_COLOR = '#30bced';
@@ -58,7 +59,7 @@ export interface RemoteCaret {
 /** The awareness state shape this plugin reads (a subset; other fields are ignored). */
 interface RemoteAwarenessState {
   cursor?: { anchor?: unknown; head?: unknown } | null;
-  user?: { color?: string; name?: string; avatarKey?: string | null } | null;
+  user?: { color?: string; name?: string; avatarKey?: unknown } | null;
 }
 
 /**
@@ -94,7 +95,7 @@ export function collectRemoteCarets(
       user: {
         color: user.color ?? DEFAULT_CARET_COLOR,
         name: user.name ?? DEFAULT_CARET_NAME,
-        avatarKey: user.avatarKey ?? null,
+        avatarKey: peerAvatarKey(user.avatarKey),
       },
     });
   }

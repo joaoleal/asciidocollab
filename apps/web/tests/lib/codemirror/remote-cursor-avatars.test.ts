@@ -21,7 +21,7 @@ jest.mock('@/lib/avatar-svg', () => ({
 
 interface FakeState {
   cursor?: { anchor?: unknown; head?: unknown } | null;
-  user?: { color?: string; name?: string; avatarKey?: string | null } | null;
+  user?: { color?: string; name?: string; avatarKey?: unknown } | null;
 }
 
 // A resolver that treats a numeric endpoint as its own index and anything else as unlocatable.
@@ -38,6 +38,11 @@ describe('collectRemoteCarets', () => {
     expect(carets[0].clientId).toBe(2);
     expect(carets[0].index).toBe(3);
     expect(carets[0].user).toEqual({ color: '#0f0', name: 'Bea', avatarKey: 'bottts:2' });
+  });
+
+  test('reads an avatar key a peer published as a non-string as the default style', () => {
+    const states = new Map<number, FakeState>([[2, { cursor: { anchor: 0, head: 1 }, user: { name: 'Eve', avatarKey: 1 } }]]);
+    expect(collectRemoteCarets(states, 1, resolveByValue)[0].user.avatarKey).toBeNull();
   });
 
   test('skips entries with no cursor or a missing endpoint', () => {

@@ -57,6 +57,8 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
     };
     const onPointerDown = () => {
       keyboardInUseReference.current = false;
+      // A click on the tile that already has focus fires no focus event, so its preview ends here.
+      setFocusedStyle(null);
     };
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("pointerdown", onPointerDown, true);

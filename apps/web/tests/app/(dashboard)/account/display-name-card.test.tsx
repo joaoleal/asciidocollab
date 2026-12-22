@@ -129,6 +129,20 @@ describe('DisplayNameCard with avatar picker', () => {
     expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
   });
 
+  test('clicking the tile that has keyboard focus stops its preview once the pointer leaves', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    tabTo(tile);
+    // The tile already has focus, so the click fires no focus or blur of its own.
+    fireEvent.pointerEnter(tile);
+    fireEvent.pointerDown(tile);
+    fireEvent.pointerUp(tile);
+    fireEvent.pointerLeave(tile);
+
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
   test('a tap does not pin the preview, though its focus arrives after the finger lifts', () => {
     render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
     const tile = screen.getByRole('button', { name: /Pixel Art/ });

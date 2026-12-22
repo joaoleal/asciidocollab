@@ -3,7 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { useCollabPresence, type AwarenessLike } from '@/hooks/use-collab-presence';
 import type { AwarenessUser } from '@/lib/collab/awareness-user';
 
-function fakeUser(userId: string, name: string, avatarKey?: string | null): AwarenessUser {
+function fakeUser(userId: string, name: string, avatarKey?: unknown): AwarenessUser {
   return { userId, name, color: '#30bced', colorLight: '#30bced33', avatarKey: avatarKey ?? null };
 }
 
@@ -43,6 +43,17 @@ describe('useCollabPresence', () => {
     const { result } = renderHook(() => useCollabPresence(awareness));
 
     expect(result.current[0].avatarKey).toBe('bottts:3');
+  });
+
+  test('reads an avatar key a peer published as a non-string as the default style', () => {
+    const states = new Map([
+      [1, { user: fakeUser('u-local', 'Me') }],
+      [2, { user: fakeUser('u-eve', 'Eve', 1) }],
+    ]);
+    const awareness = fakeAwareness(1, states);
+    const { result } = renderHook(() => useCollabPresence(awareness));
+
+    expect(result.current[0].avatarKey).toBeNull();
   });
 
   test('skips awareness entries that have no user field', () => {

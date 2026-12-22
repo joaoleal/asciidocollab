@@ -225,6 +225,9 @@ export function waitForAvatarStyle(avatarKey: string | null): () => void {
     clearTimeout(retryTimers.get(styleKey));
     retryTimers.delete(styleKey);
     retryDelays.delete(styleKey);
+    // Only an unbroken run of failures while avatars wait means the chunk is gone; failures from
+    // separate waits (a blip while a list scrolls) do not add up to giving the style up.
+    retryCounts.delete(styleKey);
   };
 }
 

@@ -393,6 +393,29 @@ describe('retrying a style that failed to load', () => {
     release();
   });
 
+  test('failures spread over separate waits never add up to giving up on the style', async () => {
+    jest.useFakeTimers();
+    const { avatarStyleStatus, waitForAvatarStyle, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['clay'], 'load').mockRejectedValue(new Error('offline'));
+
+    // Eight short waits, each failing once and released before its retry: a flaky connection while a
+    // virtualised list scrolls avatars in and out.
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const release = waitForAvatarStyle('clay');
+      await jest.advanceTimersByTimeAsync(0);
+      release();
+      await jest.advanceTimersByTimeAsync(60_000);
+    }
+    expect(spy).toHaveBeenCalledTimes(8);
+    expect(avatarStyleStatus('clay')).toBe('loading');
+
+    spy.mockRestore();
+    const release = waitForAvatarStyle('clay');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(avatarStyleStatus('clay')).toBe('ready');
+    release();
+  });
+
   test('the backoff window ignores changes to the wall clock', async () => {
     jest.useFakeTimers();
     const { waitForAvatarStyle, styles } = await freshAvatarSvg();

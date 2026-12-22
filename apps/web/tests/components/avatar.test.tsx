@@ -319,6 +319,16 @@ describe('Avatar', () => {
     }
   });
 
+  test('an avatar switched to hover while already pointed at animates at once', async () => {
+    const { rerender } = render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="still" />);
+    await flushStyleLoads();
+    fireEvent.pointerEnter(screen.getByTestId('dicebear-svg').parentElement!);
+
+    rerender(<Avatar avatarKey="bottts:2" displayName="Alice" motion="hover" />);
+
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
+  });
+
   test('a hover avatar whose motion changes while pointed at does not stay animated after the pointer leaves', async () => {
     const { rerender } = render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="hover" />);
     await flushStyleLoads();
