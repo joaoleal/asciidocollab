@@ -73,6 +73,14 @@ describe('activeInlineFormats', () => {
     expect(active('a [#anchor]#te‸xt# b')).toEqual([]);
   });
 
+  test.each([
+    ['a comment line', '[.role]#// see *b‸*#'],
+    ['an attribute entry', '_:x: see *b‸*_'],
+    ['a heading', '_= see *b‸*_'],
+  ])('reads the text inside a style as inline text even when it looks like %s', (_what, source) => {
+    expect(active(source)).toContain('bold');
+  });
+
   test('finds the styles written inside a role span', () => {
     expect(active('[.role]#a *b‸* c#')).toEqual(['bold']);
     expect(active('a [.role]#te##‸x##t# b')).toEqual(['highlight']);
@@ -120,6 +128,9 @@ describe('toggleInlineFormatChange', () => {
     ['inside an unconstrained role span', 'a[.role]##te‸xt##b'],
     ['inside a role span nested in an unconstrained one', '[.a]##x [.b]#y ‸z# w##'],
     ['inside a role span after a lone ##', 'x ## y [.role]#te‸xt#'],
+    ['over a bold that holds a role span', '‸a *b [.r]#c# d*‸ e'],
+    ['from inside a role span to the next line', 'a [.role]#te‸xt# b\nne‸xt'],
+    ['from a list marker over a role span', '‸* [.role]#x#‸ b'],
   ])('writes no highlight %s', (_where, source) => {
     expect(toggleInlineFormatChange(asciidocState(source), 'highlight')).toBeNull();
   });
