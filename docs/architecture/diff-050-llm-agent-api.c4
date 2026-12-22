@@ -70,7 +70,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       }
       agentAccountRoutes = module 'Agent account routes' {
         summary 'Connected agents, notifications, consent, policy, review queue.'
-        description 'Under /auth/me and /projects: connected agents, their activity and narrowing, notifications, the consent picker, the project agent policy, suggestions, pending actions (with the new image a binary request would write, served sandboxed) and decline-all; POST /auth/reauthenticate, which a push approval needs within five minutes.'
+        description 'Under /auth/me and /projects: connected agents, their activity and narrowing, notifications, the consent picker, the project agent policy, suggestions and pending actions (each with the new image a binary suggestion or request would write, served sandboxed) and decline-all; POST /auth/reauthenticate, which a push approval needs within five minutes.'
       }
       streamRegistry = module 'Stream registry' {
         summary 'Open agent streams, closed on revocation.'
@@ -95,7 +95,7 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
     extend asciidocollab.web.browser {
       agentUi = module 'Agent features' {
         summary 'Consent, connected agents, suggestions, notifications.'
-        description 'Consent and device pages, connected agents, project agent settings, suggestion cards and bulk actions, pending-action cards with the current and new image, the re-authentication dialog, the editor notice of a file an agent deleted or moved without approval, agent presence and markers, the notification centre.'
+        description 'Consent and device pages, connected agents, project agent settings, suggestion cards (the path of a new file, or the current and new image) and bulk actions, pending-action cards with the current and new image, the re-authentication dialog, the editor notice of a file an agent deleted or moved without approval, agent presence and markers, the notification centre.'
       }
     }
 
