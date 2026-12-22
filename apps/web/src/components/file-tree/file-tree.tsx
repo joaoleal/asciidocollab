@@ -280,7 +280,8 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
   }, [selectedNodeId, tree, revealSelected]);
 
   // Scroll a freshly-revealed node into view once it is actually rendered. Runs after the
-  // expansion above commits (expandedState changes) and on the initial selection change; the
+  // expansion above commits (expandedState changes), on the initial selection change, and when the
+  // rendered tree catches up with `tree` (it lags a render, longer while a removal fades); the
   // pending ref ensures it fires exactly once per reveal and never on a manual collapse.
   useEffect(() => {
     const target = pendingScrollReference.current;
@@ -290,7 +291,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
       element.scrollIntoView({ block: 'nearest' });
       pendingScrollReference.current = null;
     }
-  }, [selectedNodeId, expandedState, tree]);
+  }, [selectedNodeId, expandedState, shownTree]);
 
   // First-open auto-selection: the FIRST time this user opens the project (the parent passes
   // `autoSelectNodeId` only when nothing was previously remembered), open the project's main file
