@@ -282,6 +282,21 @@ describe('computeHeadingLevels gates includes against the real attribute seed (R
   });
 });
 
+describe('computeHeadingLevels decides doctype regions by the document\'s doctype, as the preview does', () => {
+  test('a header doctype book opens a doctype-book region the seed does not name', () => {
+    const files = {
+      'main.adoc': '= Book\n:doctype: book\n\nifdef::doctype-book[]\ninclude::shifter.adoc[]\nendif::[]\n\n== After\n',
+      'shifter.adoc': ':leveloffset: +2\n',
+    };
+    const context: IncludeResolutionContext = {
+      ...makeIncludeContext(files, 'main.adoc'),
+      seedAttributes: new Map([['doctype', 'article'], ['doctype-article', '']]),
+    };
+    const after = computeHeadingLevels(files['main.adoc'], 0, context).at(-1);
+    expect(after?.effectiveLevel).toBe(3);
+  });
+});
+
 // Editor open-file walk must match the verbatim-aware preview (documentOrderEvents) walk.
 describe('computeHeadingLevels open-file walk matches the preview', () => {
   // #2 — an attribute/conditional directive INSIDE a verbatim (listing) block is literal sample text;

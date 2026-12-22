@@ -194,6 +194,17 @@ describe('createIncludeResolveStage', () => {
       expect(request.options?.seedAttributes?.get('doctype')).toBe('book');
       expect(request.options?.seedAttributes?.get('env')).toBe('pdf');
     });
+
+    it('seeds a soft-default option by its value, so conditions read `book` rather than `book@`', async () => {
+      const snapshot = makeSnapshot({ rootPath: 'main.adoc', attributes: { doctype: 'book@', env: 'pdf' } });
+      const { assembler, calls } = makeAssembler({ content: '', unresolved: [] });
+      const stage = createIncludeResolveStage({ resolveSandboxedPath: passthroughResolver });
+
+      await stage.run(makeContext({ snapshot, assembler, readFile: rootContentReader }));
+
+      expect(calls[0].options?.seedAttributes?.get('doctype')).toBe('book');
+      expect(calls[0].options?.seedAttributes?.get('env')).toBe('pdf');
+    });
   });
 
   describe('unresolved → diagnostic mapping', () => {

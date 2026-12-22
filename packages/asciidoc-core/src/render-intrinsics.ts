@@ -173,3 +173,15 @@ export function gatingScope(
     [Symbol.iterator]: () => merged()[Symbol.iterator](),
   };
 }
+
+/**
+ * The values a set of API attributes gives a document, for an include walk to seed with. An API value
+ * ending in `@` is a soft default the document may override; the marker is not part of the value, so a
+ * condition on `doctype-book` or `{doctype}` must see `book`, not `book@`.
+ *
+ * @param apiAttributes - Attributes as handed to the renderer (name → value, possibly `@`-suffixed).
+ * @returns The same attributes by value, the `@` marker removed.
+ */
+export function apiAttributeSeed(apiAttributes: Readonly<Record<string, string>>): Map<string, string> {
+  return new Map(Object.entries(apiAttributes).map(([name, value]) => [name, value.endsWith('@') ? value.slice(0, -1) : value]));
+}

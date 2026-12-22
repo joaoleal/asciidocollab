@@ -12,6 +12,7 @@ import {
   RENDER_INTRINSIC_ATTRIBUTES,
   PDF_RENDER_INTRINSIC_ATTRIBUTES,
   resolveRenderedAttributeScopesAt,
+  resolveRenderedPositionsAt,
   buildIncludeGraphWithInheritance,
   extractSymbols,
   definitionSymbols,
@@ -572,4 +573,17 @@ describe('conditions read what the document itself declares over the render seed
       expect(reached(files)).toEqual(['main.adoc']);
     },
   );
+});
+
+describe('resolveRenderedPositionsAt', () => {
+  test('tells which positions the render shows, with or without the files the document includes', () => {
+    const main = 'ifdef::backend-pdf[]\nimage::pdf.png[]\nendif::[]\nimage::both.png[]\n';
+    const positions = [main.indexOf('image::pdf'), main.indexOf('image::both')];
+    const seedAttributes = new Map([['backend-html5', '']]);
+    const withIncludes = resolveRenderedPositionsAt(main, positions, {
+      includes: { fileId: 'main.adoc', readContent: () => null, resolveInclude: () => null, seedAttributes },
+    });
+    expect(withIncludes.map(({ rendered }) => rendered)).toEqual([false, true]);
+    expect(resolveRenderedPositionsAt(main, positions, {}).map(({ rendered }) => rendered)).toEqual([false, true]);
+  });
 });

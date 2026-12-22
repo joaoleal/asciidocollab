@@ -18,6 +18,7 @@ import {
   parseIncludeLevelOffset,
   applyLevelOffsetEntry,
   applyLineAttributes,
+  flatGatingScope,
   tracePersistedLevelOffset,
   LEVELOFFSET_ENTRY_RE,
   VERBATIM_FENCE_RE,
@@ -229,6 +230,8 @@ export function computeHeadingLevels(
   const attributes: Map<string, string> | null = trackGating ? new Map(includeContext!.seedAttributes) : null;
   // Gates include expansion, evaluated against the real `attributes` so gating matches the preview.
   const tracingConditionals = trackGating ? new ConditionalRegionStack() : null;
+  // What its conditions read: `attributes`, with the doctype flags following the doctype in effect.
+  const conditionScope = attributes ? flatGatingScope(attributes) : null;
 
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
@@ -267,7 +270,7 @@ export function computeHeadingLevels(
     // quote/table), which the preview also processes. Order matters: an `ifdef::x[]` opener is evaluated
     // against attributes established ABOVE it, before this line's own definition (a line is never both).
     if (attributes && !trimmed.startsWith('//')) {
-      tracingConditionals?.applyLine(line, attributes);
+      tracingConditionals?.applyLine(line, conditionScope ?? attributes);
       applyLineAttributes(line, attributes);
     }
 

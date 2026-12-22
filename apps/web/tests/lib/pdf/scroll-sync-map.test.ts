@@ -96,6 +96,17 @@ describe('buildAssembledLineToSource', () => {
     expect(map?.some((provenance) => provenance.path === 'child.adoc')).toBe(true);
   });
 
+  it('reads a soft-default render option by its value when it decides an include', () => {
+    const map = buildAssembledLineToSource(
+      snapshot({
+        files: { 'main.adoc': 'ifdef::doctype-book[]\ninclude::child.adoc[]\nendif::[]\n', 'child.adoc': 'From the child.\n' },
+        attributes: { doctype: 'book@' },
+      }),
+    );
+
+    expect(map?.some((provenance) => provenance.path === 'child.adoc')).toBe(true);
+  });
+
   it('returns null when the root document is missing (assembler emits no usable map)', () => {
     // A root path with no matching file yields an assembly whose only content is the unresolved-root
     // marker; the map is still an array, so this asserts the helper degrades to a value, never throws.

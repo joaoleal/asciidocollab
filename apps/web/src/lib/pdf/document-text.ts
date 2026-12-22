@@ -1,3 +1,4 @@
+import { apiAttributeSeed } from '@asciidocollab/asciidoc-core';
 import type { ProjectSnapshot } from '@asciidocollab/asciidoc-pdf';
 import { assembleIncludes } from '@/workers/assemble-includes';
 
@@ -53,7 +54,7 @@ export function documentTextOf(snapshot: ProjectSnapshot): DocumentText {
   if (!needsIncludes) return { text: rootText, originOf: (line) => ({ path: rootPath, line }) };
 
   const { content, sourceMap } = assembleIncludes(rootPath, (path) => files[path] ?? null, {
-    seedAttributes: new Map(Object.entries(snapshot.attributes)),
+    seedAttributes: apiAttributeSeed(snapshot.attributes),
     withSourceMap: true,
   });
   return {

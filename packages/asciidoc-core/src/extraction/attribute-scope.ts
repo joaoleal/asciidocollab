@@ -387,21 +387,38 @@ function scopesAt(
   includes: IncludedFileReader | undefined,
   unsets: Set<string>,
 ): Array<ReadonlyMap<string, string>> {
+  return positionsAt(content, positions, seed, includes, unsets).map(({ scope }) => scope);
+}
+
+/** {@link scopesAt}, also telling whether the render shows each position. */
+function positionsAt(
+  content: string,
+  positions: readonly number[],
+  seed: ReadonlyMap<string, string>,
+  includes: IncludedFileReader | undefined,
+  unsets: Set<string>,
+): RenderedPosition[] {
   const attributes = new Map<string, string>();
   for (const [name, value] of seed) attributes.set(name.toLowerCase(), value);
   const events = documentOrderEvents(content);
   const apply = attributeFolder(attributes, includes, unsets);
+  // The file's own regions, decided as the walk decides them, so a position knows whether it is shown.
+  const regions = new ConditionalRegionStack();
+  const conditionScope = gatingScope(includes?.seedAttributes ?? new Map(), attributes, unsets);
   const order = positions.map((position, index) => ({ position, index })).toSorted((a, b) => a.position - b.position);
-  const scopes: Array<ReadonlyMap<string, string>> = Array.from({ length: positions.length }, () => new Map());
+  const results: RenderedPosition[] = Array.from({ length: positions.length }, () => ({ scope: new Map(), rendered: true }));
   let nextEvent = 0;
   for (const { position, index } of order) {
     while (nextEvent < events.length && events[nextEvent].pos < position) {
-      apply(events[nextEvent]);
+      const event = events[nextEvent];
+      if (event.kind === 'region-open') regions.open(event.line, conditionScope);
+      else if (event.kind === 'region-close') regions.close();
+      apply(event);
       nextEvent += 1;
     }
-    scopes[index] = stripReservedAttributes(attributes);
+    results[index] = { scope: stripReservedAttributes(attributes), rendered: regions.isActive() };
   }
-  return scopes;
+  return results;
 }
 
 /** What a document starts from before its own first line, for {@link resolveRenderedAttributeScopesAt}. */
@@ -444,10 +461,42 @@ export function resolveRenderedAttributeScopesAt(
   positions: readonly number[],
   start: DocumentStartAttributes,
 ): Array<ReadonlyMap<string, string>> {
+  const { seed, unsets } = documentStart(start);
+  return scopesAt(content, positions, seed, start.includes, unsets);
+}
+
+/** The attributes a position is rendered with, and whether the render shows it at all. */
+export interface RenderedPosition {
+  /** The attributes in effect at the position, as {@link resolveRenderedAttributeScopesAt} gives them. */
+  readonly scope: ReadonlyMap<string, string>;
+  /** False when a conditional region of the file the render leaves out holds the position. */
+  readonly rendered: boolean;
+}
+
+/**
+ * {@link resolveRenderedAttributeScopesAt}, with whether the render shows each position: a caller that
+ * asks several renders about one macro can then ignore the renders that never show it.
+ *
+ * @param content - The file's full text.
+ * @param positions - Character offsets into `content`, in any order.
+ * @param start - The project defaults and the inherited attributes the file starts from.
+ * @returns One entry per position, in the order of `positions`.
+ */
+export function resolveRenderedPositionsAt(
+  content: string,
+  positions: readonly number[],
+  start: DocumentStartAttributes,
+): RenderedPosition[] {
+  const { seed, unsets } = documentStart(start);
+  return positionsAt(content, positions, seed, start.includes, unsets);
+}
+
+/** The attributes and unset names a file starts from. */
+function documentStart(start: DocumentStartAttributes): { seed: Map<string, string>; unsets: Set<string> } {
   const seed = new Map<string, string>();
   for (const [name, value] of start.projectDefaults ?? []) {
     if (!start.inheritedUnsets?.has(name.toLowerCase())) seed.set(name.toLowerCase(), value);
   }
   for (const [name, value] of start.inherited ?? []) seed.set(name.toLowerCase(), value);
-  return scopesAt(content, positions, seed, start.includes, new Set(start.inheritedUnsets));
+  return { seed, unsets: new Set(start.inheritedUnsets) };
 }

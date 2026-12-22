@@ -50,6 +50,11 @@ describe('documentTextOf', () => {
     expect(documentTextOf(snapshotOf(files, { full: '' })).text).toContain('graph TD');
   });
 
+  it('reads a soft-default render option by its value', () => {
+    const files = { 'main.adoc': 'ifdef::doctype-book[]\ninclude::chapter.adoc[]\nendif::[]\n', 'chapter.adoc': DIAGRAM };
+    expect(documentTextOf(snapshotOf(files, { doctype: 'book@' })).text).toContain('graph TD');
+  });
+
   it('is empty when the root file is missing', () => {
     expect(documentTextOf(snapshotOf({})).text).toBe('');
   });

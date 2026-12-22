@@ -524,6 +524,11 @@ function pdfOnlyRegion(target: string): string {
   return `= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\n\nimage::${target}[]\nendif::[]\n`;
 }
 
+/** A main file whose image only the HTML render shows, below an imagesdir only the PDF render sets. */
+function htmlOnlyImage(target: string): string {
+  return `= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\nendif::[]\n\nifdef::backend-html5[]\nimage::${target}[]\nendif::[]\n`;
+}
+
 /** A main file whose image sits after a region that sets an imagesdir only the PDF render takes. */
 function pdfImagesdirAbove(target: string): string {
   return `= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\nendif::[]\n\nimage::${target}[]\n`;
@@ -676,6 +681,21 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     expect(result.rewrittenFiles).toBe(0);
     expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "logo.png"')]);
     expect(await read(mainPath)).toBe(text);
+  });
+
+  it('follows the rename in the one render that shows the image, whatever the other would read', async () => {
+    await write(mainPath, htmlOnlyImage('chart.png'));
+    for (const [id, name, path] of [
+      ['cc0e8400-e29b-41d4-a716-446655440008', 'chart.png', '/chart.png'],
+      ['dd0e8400-e29b-41d4-a716-446655440009', 'chart.png', '/print/chart.png'],
+    ]) {
+      await fileNodeRepo.save(new FileNode(FileNodeId.create(id), projectId, rootId, name, FileNodeType.create('file'), FilePath.create(path)));
+    }
+
+    const result = await rewrite([['chart.png', 'chart2.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe(htmlOnlyImage('chart2.png'));
   });
 
   it('rewrites an image both renders read from different folders when the rename moves both alike', async () => {

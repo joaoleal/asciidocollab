@@ -41,6 +41,8 @@ export {
   resolveAttributeScope,
   resolveAttributeScopesAt,
   resolveRenderedAttributeScopesAt,
+  resolveRenderedPositionsAt,
+  type RenderedPosition,
   IncludedPartsCache,
   MAX_INCLUDED_EVENTS,
   type DocumentStartAttributes,

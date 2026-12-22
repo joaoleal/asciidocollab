@@ -17,7 +17,7 @@ import {
   readsAsUri,
   referenceFormOf,
   referenceTargetFor,
-  resolveRenderedAttributeScopesAt,
+  resolveRenderedPositionsAt,
   RENDER_INTRINSIC_ATTRIBUTES,
   PDF_RENDER_INTRINSIC_ATTRIBUTES,
   IncludedPartsCache,
@@ -252,14 +252,19 @@ export async function rewriteReferencesForPathChanges(
       .filter((reference): reference is PathReference => reference.kind !== 'attributeRef');
     // Only an image target resolves against the attributes in effect at it.
     const images = references.filter((reference) => reference.kind === 'image');
-    const scopesPerRender = renders.map((inherited) =>
-      resolveRenderedAttributeScopesAt(content, images.map((reference) => reference.range.from), {
+    const positionsPerRender = renders.map((inherited) =>
+      resolveRenderedPositionsAt(content, images.map((reference) => reference.range.from), {
         projectDefaults: projectSeed,
         inherited: inherited.attributes.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES,
         inheritedUnsets: inherited.unsets.get(node.id.value),
         includes: { ...inherited.includesOf(node.id.value), parsedParts },
       }));
-    const scopesOf = new Map(images.map((reference, index) => [reference, scopesPerRender.map((scopes) => scopes[index])]));
+    // The scopes of the renders that show each image; every render's, for one that none shows.
+    const scopesOf = new Map(images.map((reference, index) => {
+      const atImage = positionsPerRender.map((positions) => positions[index]);
+      const shown = atImage.filter(({ rendered }) => rendered);
+      return [reference, (shown.length > 0 ? shown : atImage).map(({ scope }) => scope)];
+    }));
 
     const edits: ReferenceEdit[] = [];
     for (const reference of references) {

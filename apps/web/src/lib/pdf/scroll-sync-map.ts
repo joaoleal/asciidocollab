@@ -6,6 +6,7 @@
  * translation is unit-testable in isolation (the layout only wires them to its live state).
  */
 
+import { apiAttributeSeed } from '@asciidocollab/asciidoc-core';
 import { assembleIncludes, type SourceMapEntry } from '@/workers/assemble-includes';
 import { blockStartLine } from '@/lib/asciidoc/block-start-line';
 import type { ProjectSnapshot, PdfSourceMap } from '@asciidocollab/asciidoc-pdf';
@@ -37,7 +38,7 @@ export function buildAssembledScrollContext(snapshot: ProjectSnapshot): Assemble
   const assembled = assembleIncludes(
     snapshot.rootPath,
     (path: string) => snapshot.files[path] ?? null,
-    { seedAttributes: new Map(Object.entries(snapshot.attributes)), withSourceMap: true },
+    { seedAttributes: apiAttributeSeed(snapshot.attributes), withSourceMap: true },
   );
   const lineToSource = assembled.sourceMap?.lineToSource;
   if (lineToSource === undefined) return null;
