@@ -51,6 +51,17 @@ describe('DICEBEAR_STYLES', () => {
   });
 });
 
+describe('the Cats style', () => {
+  test('is offered as "Cats", drawn in its scene, with one variant per seed', () => {
+    const cats = DICEBEAR_STYLES['cats'];
+
+    expect(cats.label).toBe('Cats');
+    expect(cats.style).toMatchObject({ components: { scene: expect.any(Object) } });
+    expect(cats.options).toBeUndefined();
+    expect(cats.variants?.map((variant) => variant.options)).toEqual(AVATAR_VARIANT_SEEDS.map((seed) => ({ seed })));
+  });
+});
+
 describe('DEFAULT_AVATAR_STYLE', () => {
   test('points at a style that exists in the catalogue', () => {
     expect(DICEBEAR_STYLES[DEFAULT_AVATAR_STYLE]).toBeDefined();

@@ -7,6 +7,7 @@ import lorelei from '@dicebear/styles/lorelei.json';
 import adventurerNeutral from '@dicebear/styles/adventurer-neutral.json';
 import shapes from '@dicebear/styles/shapes.json';
 import identicon from '@dicebear/styles/identicon.json';
+import cats from '@dicebear/styles/cats.json';
 
 /** Number of variant options shown per style in the picker grid. */
 export const AVATAR_VARIANT_COUNT = 30;
@@ -88,6 +89,8 @@ export const DICEBEAR_STYLES: Record<string, DiceBearStyleEntry> = {
   'adventurer-neutral': { style: adventurerNeutral, label: 'Adventurer Neutral', options: PORTRAIT_BG, variants: SEED_VARIANTS },
   'shapes': { style: shapes, label: 'Shapes', variants: SEED_VARIANTS },
   'identicon': { style: identicon, label: 'Identicon', variants: SEED_VARIANTS },
+  // Each cat sits in its own scene (room, garden, playground), which doubles as its background.
+  'cats': { style: cats, label: 'Cats', variants: SEED_VARIANTS },
 };
 
 /** Union type of all supported DiceBear style keys. */
