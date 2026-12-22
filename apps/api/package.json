@@ -11,7 +11,8 @@
     "dev": "node dist/index.js",
     "start": "node dist/index.js",
     "test": "NODE_OPTIONS=--experimental-vm-modules jest",
-    "agent:demo": "node tools/agent-demo.tool.ts"
+    "agent:demo": "node tools/agent-demo.tool.ts",
+    "tool:agent-perf": "node tools/agent-perf.tool.ts"
   },
   "dependencies": {
     "@asciidocollab/db": "workspace:*",
