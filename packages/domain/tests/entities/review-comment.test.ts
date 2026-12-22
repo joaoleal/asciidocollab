@@ -329,6 +329,9 @@ function suggestionWith(
   );
 }
 
+/** A staged file a binary suggestion brings. */
+const STAGED = '550e8400-e29b-41d4-a716-446655440078';
+
 const between = new ReviewAnchor(null, { prefix: 'a', exact: '', suffix: 'b' }, 1, null);
 
 describe('ReviewComment suggestions', () => {
@@ -383,15 +386,22 @@ describe('ReviewComment suggestions', () => {
   test('a suggestion about a whole file names its target and has neither document nor anchor', () => {
     const target = FileNodeId.create('550e8400-e29b-41d4-a716-446655440077');
     expect(suggestionWith({ operation: 'CREATE_FILE', targetPath: 'a.adoc' }, null, null).suggestion?.targetPath).toBe('a.adoc');
-    expect(suggestionWith({ operation: 'ADD_BINARY', text: null, targetPath: 'a.png' }, null, null).outcome).toBe('OPEN');
-    expect(suggestionWith({ operation: 'REPLACE_BINARY', text: null, targetFileNodeId: target }, null, null).outcome).toBe('OPEN');
-    expect(suggestionWith({ operation: 'REPLACE_BINARY', text: null }, null, null).outcome).toBe('OUTDATED');
+    expect(suggestionWith({ operation: 'ADD_BINARY', text: null, targetPath: 'a.png', assetId: STAGED }, null, null).outcome).toBe('OPEN');
+    expect(suggestionWith({ operation: 'REPLACE_BINARY', text: null, targetFileNodeId: target, assetId: STAGED }, null, null).outcome).toBe('OPEN');
+    expect(suggestionWith({ operation: 'REPLACE_BINARY', text: null, assetId: STAGED }, null, null).outcome).toBe('OUTDATED');
     expect(() => suggestionWith({ operation: 'CREATE_FILE' }, null, null)).toThrow(/target path/);
     expect(() => suggestionWith({ operation: 'CREATE_FILE', text: null, targetPath: 'a.adoc' }, null, null)).toThrow(/text/);
     expect(() => suggestionWith({ operation: 'ADD_BINARY', targetPath: 'a.png' }, null, null)).toThrow(/no text/);
     expect(() => suggestionWith({ operation: 'REPLACE_BINARY', text: null, targetPath: 'x' }, null, null)).toThrow(/not a path/);
     expect(() => suggestionWith({ operation: 'CREATE_FILE', targetPath: 'a.adoc' }, anchor(), null)).toThrow(/no anchor/);
     expect(() => suggestionWith({ operation: 'CREATE_FILE', targetPath: 'a.adoc' }, null)).toThrow(/no document/);
+  });
+
+  test('a binary suggestion whose staged file is gone is outdated, since there is nothing left to accept', () => {
+    const target = FileNodeId.create('550e8400-e29b-41d4-a716-446655440077');
+    expect(suggestionWith({ operation: 'ADD_BINARY', text: null, targetPath: 'a.png', assetId: null }, null, null).outcome).toBe('OUTDATED');
+    expect(suggestionWith({ operation: 'REPLACE_BINARY', text: null, targetFileNodeId: target, assetId: null }, null, null).outcome).toBe('OUTDATED');
+    expect(suggestionWith({ operation: 'CREATE_FILE', targetPath: 'a.adoc', assetId: null }, null, null).outcome).toBe('OPEN');
   });
 
   test('a text suggestion whose file was deleted is outdated; a comment always has a document', () => {

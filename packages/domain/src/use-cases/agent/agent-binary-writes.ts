@@ -1,6 +1,8 @@
 import { AUDIT_AGENT_ASSET_STAGED, AUDIT_AGENT_FILE_REPLACED, AUDIT_AGENT_FILE_UPLOADED } from '../../audit-actions';
 import type { StagedAsset } from '../../entities/agent/staged-asset';
 import type { FileNode } from '../../entities/file-node';
+import type { AssetRepository } from '../../ports/file-tree/asset.repository';
+import type { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { ValidationError } from '../../errors/common/validation-error';
 import { BaseVersionRequiredError } from '../../errors/content/base-version-required';
 import { BinaryVersionMismatchError } from '../../errors/content/binary-version-mismatch';
@@ -407,7 +409,10 @@ export interface ReplaceWrite extends BinaryWriteOrigin {
  * @returns The digest, or null when the file has no stored bytes.
  * @throws {Error} Only on a storage failure.
  */
-export async function currentDigest(dependencies: Pick<AgentFileDependencies, 'assets' | 'fileStore'>, file: FileNode): Promise<string | null> {
+export async function currentDigest(
+  dependencies: { readonly assets: Pick<AssetRepository, 'findById' | 'recordSha256'>; readonly fileStore: Pick<ProjectFileStore, 'read'> },
+  file: FileNode,
+): Promise<string | null> {
   const asset = await dependencies.assets.findById(file.id);
   if (asset === null) return null;
   if (asset.sha256 !== null) return asset.sha256;

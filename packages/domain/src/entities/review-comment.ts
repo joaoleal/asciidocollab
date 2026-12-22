@@ -13,6 +13,9 @@ import { ReviewOperationInvalidError } from '../errors/review/review-operation-i
 /** Operations that change text at an anchor in a document. */
 const TEXT_OPERATIONS: ReadonlySet<SuggestionOperation> = new Set<SuggestionOperation>(['REPLACE', 'INSERT', 'DELETE']);
 
+/** Operations that put a staged binary file into the project. */
+const BINARY_OPERATIONS: ReadonlySet<SuggestionOperation> = new Set<SuggestionOperation>(['ADD_BINARY', 'REPLACE_BINARY']);
+
 /** Checks a text change: a place in the text, and new text unless it only deletes. */
 function checkTextSuggestion(details: SuggestionDetails, anchor: ReviewAnchor | null): void {
   const exact = anchor?.quote?.exact;
@@ -74,7 +77,8 @@ export interface ReviewItemVersion {
  * @invariant A suggestion is a root item and is never resolved or converted: it is accepted or rejected.
  * @invariant Anchor fields exist only on root items, and only an insertion is anchored to an empty passage.
  * @invariant Comments, tasks and replies have a document. A text suggestion loses its document when the file is
- *   deleted and then counts as outdated; a suggestion about a whole file never has one.
+ *   deleted and then counts as outdated; a suggestion about a whole file never has one. A binary suggestion
+ *   whose staged file is gone counts as outdated too.
  * @invariant Only a suggestion carries `suggestion` details, and it always does.
  * @invariant A suggestion's outcome goes from open to accepting, and from either to outdated.
  */
@@ -201,16 +205,18 @@ export class ReviewComment {
   }
 
   /**
-   * Where the suggestion's decision stands. One whose file was deleted is outdated whatever is stored:
-   * nothing is left to apply it to.
+   * Where the suggestion's decision stands. One whose file was deleted, or a binary one whose staged file
+   * is gone, is outdated whatever is stored: nothing is left to apply it to, or nothing to apply.
    *
    * @returns The outcome, or null for every other kind.
    */
   get outcome(): SuggestionOutcome | null {
     if (this._suggestion === null) return null;
-    const { operation, outcome, targetFileNodeId } = this._suggestion;
+    const { operation, outcome, targetFileNodeId, assetId } = this._suggestion;
     const lostFile = TEXT_OPERATIONS.has(operation) ? this.documentId === null : operation === 'REPLACE_BINARY' && targetFileNodeId === null;
-    return lostFile ? 'OUTDATED' : outcome;
+    // A staged file lives a day; once it is gone the suggestion has nothing left to put in place.
+    const lostBytes = BINARY_OPERATIONS.has(operation) && assetId === null;
+    return lostFile || lostBytes ? 'OUTDATED' : outcome;
   }
 
   /** @returns Whether this item currently carries a resolution stamp. */

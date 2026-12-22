@@ -1,7 +1,6 @@
 import type { SuggestionOperation } from '@asciidocollab/primitives';
 import type { ReviewItemKind } from '../../constants/review';
 import type { AgentGrant } from '../../entities/agent/agent-grant';
-import type { FileNode } from '../../entities/file-node';
 import type { ReviewComment } from '../../entities/review-comment';
 import type { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
@@ -15,8 +14,9 @@ import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id'
 import type { UserId } from '../../value-objects/ids/user-id';
 import { queueKey } from '../review/get-review-queue';
 import { remembered, reviewNames, type ReviewNames } from '../review/review-names';
+import { suggestionTargets, type SuggestionTarget } from '../review/suggestion-target';
 import { agentPath, authorizeRead, notFound, projectFile, settleRead, untrusted, type AgentReadRequest, type UntrustedText } from './agent-read-support';
-import { mayAskAgent, reviewItemFile, type AgentReviewDependencies } from './agent-review-support';
+import { mayAskAgent, type AgentReviewDependencies } from './agent-review-support';
 import { AGENT_PAGE_MAX } from './list-granted-projects';
 
 /** The states a review item can be in, over every kind: a suggestion is `open` or `outdated`. */
@@ -81,8 +81,8 @@ export interface AgentReviewItem extends AgentReviewEntry {
   readonly kind: ReviewItemKind;
   /** Its state. */
   readonly state: AgentReviewItemState;
-  /** The file it is on; null for an own suggestion whose file is gone. */
-  readonly file: { readonly id: FileNodeId; readonly path: string } | null;
+  /** The file it is on, with no id for a file a suggestion would create; null for an own suggestion whose file is gone. */
+  readonly file: { readonly id: FileNodeId | null; readonly path: string } | null;
   /** The 1-based line it was last seen at, or null. */
   readonly line: number | null;
   /** The passage it is about, or null. */
@@ -120,7 +120,7 @@ interface Entry {
 interface Found {
   readonly key: string;
   readonly item: ReviewComment;
-  readonly file: FileNode | null;
+  readonly file: SuggestionTarget | null;
   readonly replies: readonly ReviewComment[];
 }
 
@@ -201,16 +201,16 @@ export class ListAgentReviewItemsUseCase {
     const { settings } = this.dependencies;
     const { readMaxBytes } = await settings.defaults();
     const size = Math.max(1, Math.min(limit, AGENT_PAGE_MAX));
-    const fileOf = remembered((documentId: DocumentId) => reviewItemFile(this.dependencies, projectId, { documentId }));
+    const targetOf = suggestionTargets(this.dependencies, projectId);
     const found: Found[] = [];
     let bytes = 0;
     for (let start = 0; start < entries.length; start += LOAD_CHUNK) {
       for (const { key, item, replies } of await this.load(projectId, entries.slice(start, start + LOAD_CHUNK))) {
         const current = stateOf(item);
         if (current === null || (state !== null && state !== current)) continue;
-        const file = item.documentId === null ? null : await fileOf(item.documentId);
+        const file = await targetOf(item);
         const own = item.suggestion?.grantId?.equals(grant.id) === true;
-        const visible = file === null ? own && item.documentId === null : pathAllowedByPatterns(grant.pathPatterns, agentPath(file));
+        const visible = file === null ? own && item.documentId === null : pathAllowedByPatterns(grant.pathPatterns, file.path);
         if (!visible) continue;
         bytes += [item, ...replies].reduce((sum, written) => sum + textBytes(written), 0);
         const last = found.at(-1);
@@ -252,7 +252,7 @@ export class ListAgentReviewItemsUseCase {
         ...(await entry(item)),
         kind: item.kind,
         state: stateOf(item) ?? 'open',
-        file: file === null ? null : { id: file.id, path: agentPath(file) },
+        file: file === null ? null : { id: file.fileNodeId, path: file.path },
         line: anchor?.lineHint ?? null,
         quoted: anchor?.quote ? untrusted(anchor.quote.exact) : null,
         assignee: await assigneeOf(item, names),

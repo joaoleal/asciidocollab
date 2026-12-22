@@ -5,6 +5,7 @@ import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import { AnchorsChangedError } from '../../errors/review/anchors-changed';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentRequestRepository } from '../../ports/agent/agent-request.repository';
+import type { StagedAssetRepository } from '../../ports/agent/staged-asset.repository';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { ProposalRepository } from '../../ports/review/proposal.repository';
 import type { ReviewCommentRepository } from '../../ports/review/review-comment.repository';
@@ -21,6 +22,7 @@ import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id'
 import type { UserId } from '../../value-objects/ids/user-id';
 import type { AgentQuotaKind, NotifyUsersUseCase } from '../notifications/notify-users';
 import { agentPath, discloseConflicts, projectFile, type AgentReadDependencies, type AgentReadRequest } from './agent-read-support';
+import { suggestionTargets } from '../review/suggestion-target';
 import type { DraftError, ProposedChange, TargetedChange } from './draft-suggestions';
 
 /** The stores and services every agent review write uses; one object so the composition wires them once. */
@@ -42,6 +44,8 @@ export interface AgentReviewDependencies extends AgentReadDependencies {
   readonly notifyUsers: Pick<NotifyUsersUseCase, 'execute'>;
   /** Pauses a grant that reached one of its quotas. */
   readonly endAgentGrant: Pick<EndAgentGrant, 'pause'>;
+  /** The binary files agents staged, which a binary suggestion brings. */
+  readonly stagedAssets: Pick<StagedAssetRepository, 'findById'>;
 }
 
 /**
@@ -161,7 +165,8 @@ export async function mayAskAgent(
 }
 
 /**
- * Lists the paths of the files suggestions are in. One whose file was deleted has none.
+ * Lists the paths of the files suggestions change, and of those they would create. One whose file was
+ * deleted has none.
  *
  * @param dependencies - The file tree and the live documents.
  * @param projectId - The project the request names.
@@ -174,13 +179,13 @@ export async function suggestionPaths(
   projectId: ProjectId,
   suggestions: readonly ReviewComment[],
 ): Promise<string[]> {
-  const documentIds = new Map(suggestions.flatMap(({ documentId }) => (documentId === null ? [] : [[documentId.value, documentId]])));
-  const paths: string[] = [];
-  for (const documentId of documentIds.values()) {
-    const file = await reviewItemFile(dependencies, projectId, { documentId });
-    if (file !== null) paths.push(agentPath(file));
+  const targetOf = suggestionTargets(dependencies, projectId);
+  const paths = new Set<string>();
+  for (const suggestion of suggestions) {
+    const target = await targetOf(suggestion);
+    if (target !== null) paths.add(target.path);
   }
-  return paths;
+  return [...paths];
 }
 
 /**
@@ -228,7 +233,8 @@ export async function refuseDraft(
   error: DraftError,
 ): Promise<{ readonly success: false; readonly error: DraftError }> {
   if (!(error instanceof AnchorsChangedError)) return { success: false, error };
-  const conflicts = error.changes.map(({ index, current }) => ({ path: agentPath(targets[index].file), current }));
+  const fileOf = (index: number) => (targets.find((target) => target.index === index) ?? targets[0]).file;
+  const conflicts = error.changes.map(({ index, current }) => ({ path: agentPath(fileOf(index)), current }));
   const texts = await discloseConflicts(dependencies, request, grant, targets[0].file.projectId, conflicts);
   return { success: false, error: new AnchorsChangedError(error.changes.map(({ index }, position) => ({ index, current: texts[position] }))) };
 }

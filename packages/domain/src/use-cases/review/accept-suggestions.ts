@@ -22,13 +22,14 @@ import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
+import { acceptFileSuggestion, isFileSuggestion, type AcceptedFileSuggestion, type FileSuggestionDependencies } from './accept-file-suggestions';
 import { changeReviewItem } from './change-review-item';
 import { requireProjectEditor, REVIEW_RESOURCE_TYPE } from './review-authorization';
 import { auditSuggestions, inLiveBatches, skippedSuggestions, type SkippedSuggestion, type SuggestionAuditDependencies } from './suggestion-decisions';
 import { announceSuggestions } from './suggestion-events';
 
 /** The stores and services accepting suggestions touches. */
-export interface AcceptSuggestionsDependencies extends SuggestionAuditDependencies {
+export interface AcceptSuggestionsDependencies extends SuggestionAuditDependencies, FileSuggestionDependencies {
   /** Memberships: editors and owners accept. */
   readonly members: ProjectMemberRepository;
   /** The suggestions, claimed before anything is applied. */
@@ -83,6 +84,8 @@ export interface OutdatedSuggestion {
 export interface AcceptSuggestionsResult {
   /** Applied, in the order they were put into each document. */
   readonly accepted: readonly AcceptedSuggestion[];
+  /** Files created or replaced, which no undo takes back: git keeps the history. */
+  readonly acceptedFiles: readonly AcceptedFileSuggestion[];
   /** Not applied: the text is another, or it is unknown whether the change landed. */
   readonly outdated: readonly OutdatedSuggestion[];
   /** Left alone: changed since the person saw them, being accepted by somebody else, or gone. */
@@ -141,9 +144,12 @@ export class AcceptSuggestionsUseCase {
         accepted.push(...done.accepted.map(({ result }) => result));
         outdated.push(...done.outdated.map(({ result }) => result));
       }
-      await this.closeAnswered(input, accepted.flatMap(({ id }) => byId.get(id.value)?.suggestion?.answersThreadId ?? []));
-      const acted = new Set([...accepted, ...outdated].map(({ id }) => id.value));
-      return { accepted, outdated, skipped: await skippedSuggestions(reviews, projectId, items, acted) };
+      const files = await this.acceptFiles(input, items.filter(({ id }) => isFileSuggestion(byId.get(id.value) ?? { suggestion: null })));
+      outdated.push(...files.outdated);
+      const applied = [...accepted, ...files.accepted];
+      await this.closeAnswered(input, applied.flatMap(({ id }) => byId.get(id.value)?.suggestion?.answersThreadId ?? []));
+      const acted = new Set([...applied, ...outdated].map(({ id }) => id.value));
+      return { accepted, acceptedFiles: files.accepted, outdated, skipped: await skippedSuggestions(reviews, projectId, items, acted) };
     });
   }
 
@@ -201,6 +207,38 @@ export class AcceptSuggestionsUseCase {
     await auditSuggestions(this.dependencies, { ...decision, action: AUDIT_AGENT_SUGGESTION_OUTDATED }, missed);
     announceSuggestions(events, projectId, claimed);
     return done;
+  }
+
+  /**
+   * Claims the listed suggestions about whole files and writes each one that still fits, one after the
+   * other: each is a whole file, at most as large as an upload may be.
+   */
+  private async acceptFiles(
+    input: AcceptSuggestionsInput,
+    versions: readonly SuggestionVersion[],
+  ): Promise<{ accepted: AcceptedFileSuggestion[]; outdated: OutdatedSuggestion[] }> {
+    const { reviews, clock, events } = this.dependencies;
+    const { actorId, projectId, context } = input;
+    if (versions.length === 0) return { accepted: [], outdated: [] };
+    const claimed = await reviews.claimForAccept(projectId, versions, clock.now());
+    const applied: ReviewComment[] = [];
+    const missed: ReviewComment[] = [];
+    const accepted: AcceptedFileSuggestion[] = [];
+    for (const suggestion of claimed) {
+      const written = await acceptFileSuggestion(this.dependencies, { actorId, projectId, ...(context === undefined ? {} : { context }) }, suggestion);
+      if (written === null) missed.push(suggestion);
+      else {
+        applied.push(suggestion);
+        accepted.push(written);
+      }
+    }
+    if (applied.length > 0) await reviews.deleteAccepted(projectId, applied.map(({ id }) => id));
+    if (missed.length > 0) await reviews.markAcceptOutdated(projectId, missed.map(({ id }) => id), clock.now());
+    const decision = { actorId, projectId, context };
+    await auditSuggestions(this.dependencies, { ...decision, action: AUDIT_AGENT_SUGGESTION_ACCEPTED }, applied);
+    await auditSuggestions(this.dependencies, { ...decision, action: AUDIT_AGENT_SUGGESTION_OUTDATED }, missed);
+    if (claimed.length > 0) announceSuggestions(events, projectId, claimed);
+    return { accepted, outdated: missed.map(({ id }) => ({ id, current: null })) };
   }
 
   /** Has the live side apply the claimed suggestions and sorts them by what it answered. */

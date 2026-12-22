@@ -57,3 +57,51 @@ export function makeSuggestion(spec: SuggestionSpec): ReviewComment {
     },
   );
 }
+
+/** What a test says about a suggestion about a whole file; everything else has a default. */
+export interface FileSuggestionSpec extends Partial<SuggestionDetails> {
+  /** The project. */
+  readonly projectId: ProjectId;
+  /** What it does to the file. */
+  readonly operation: 'CREATE_FILE' | 'ADD_BINARY' | 'REPLACE_BINARY';
+  /** Who made it, or whose agent did. */
+  readonly authorId?: UserId | null;
+  /** When it was made. */
+  readonly at?: Date;
+}
+
+/** Builds an open suggestion about a whole file: no document and no anchor. */
+export function makeFileSuggestion(spec: FileSuggestionSpec): ReviewComment {
+  const { projectId, operation, authorId = null, at = new Date(), ...details } = spec;
+  return new ReviewComment(
+    ReviewCommentId.create(randomUUID()),
+    projectId,
+    null,
+    null,
+    'suggestion',
+    '',
+    authorId,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    new Timestamps(at, at),
+    {
+      operation,
+      text: operation === 'CREATE_FILE' ? 'New text.\n' : null,
+      assetId: null,
+      targetPath: null,
+      targetFileNodeId: null,
+      baseAssetSha256: null,
+      outcome: 'OPEN',
+      rejectReason: null,
+      proposalId: null,
+      grantId: null,
+      answersThreadId: null,
+      requestedById: null,
+      ...details,
+    },
+  );
+}

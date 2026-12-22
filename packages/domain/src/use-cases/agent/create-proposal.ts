@@ -21,7 +21,16 @@ import {
   threadPath,
   type AgentReviewDependencies,
 } from './agent-review-support';
-import { draftSuggestions, proposedChangeProblem, type DraftError, type ProposedChange } from './draft-suggestions';
+import {
+  draftFileSuggestions,
+  fileChangesProblem,
+  isProposedFileChange,
+  targetFileChanges,
+  type FileDraftError,
+  type ProposalChange,
+  type ProposedFileChange,
+} from './draft-file-suggestions';
+import { draftSuggestions, proposedChangeProblem, type DraftError, type ProposedChange, type TargetedChange } from './draft-suggestions';
 
 /** What an agent proposes. */
 export interface CreateProposalInput {
@@ -33,8 +42,8 @@ export interface CreateProposalInput {
   readonly rationale: string;
   /** The comment or task it answers, or null. */
   readonly answersThreadId: ReviewCommentId | null;
-  /** The changes, in one or more files. */
-  readonly changes: readonly ProposedChange[];
+  /** The changes of text and of whole files, in one or more files. */
+  readonly changes: readonly ProposalChange[];
 }
 
 /** A stored proposal. */
@@ -46,12 +55,13 @@ export interface CreatedProposal {
 }
 
 /** Why a proposal was not stored. */
-export type CreateProposalError = AgentRefusedError | DraftError;
+export type CreateProposalError = AgentRefusedError | DraftError | FileDraftError;
 
 /**
  * Stores an agent's proposal: suggestions across one or more files that people accept or reject. Every
- * change is checked against the current text first, and nothing is stored unless all of them fit. An
- * agent never accepts what it proposed.
+ * change is checked against the current text first, and nothing is stored unless all of them fit. A new
+ * file, a new binary file or new bytes for one become one suggestion each; a binary one brings a file the
+ * agent staged. An agent never accepts what it proposed.
  */
 export class CreateProposalUseCase {
   /**
@@ -70,13 +80,26 @@ export class CreateProposalUseCase {
    */
   async execute(request: AgentReadRequest, input: CreateProposalInput): Promise<Result<CreatedProposal, CreateProposalError>> {
     const { projectId, changes, answersThreadId } = input;
-    const targets = await targetChanges(this.dependencies, projectId, changes);
+    const textChanges: { index: number; change: ProposedChange }[] = [];
+    const fileChanges: { index: number; change: ProposedFileChange }[] = [];
+    for (const [index, change] of changes.entries()) {
+      if (isProposedFileChange(change)) fileChanges.push({ index, change });
+      else textChanges.push({ index, change });
+    }
+    const files = await targetFileChanges(this.dependencies, projectId, fileChanges);
+    if (!files.success) return files;
+    const found = await targetChanges(this.dependencies, projectId, textChanges.map(({ change }) => change));
+    // Positions name the change in the whole request, files included.
+    const targets: TargetedChange[] | null = found?.map((target, position) => ({ ...target, index: textChanges[position].index })) ?? null;
+    const fileTargets = files.value;
     const answered = answersThreadId === null ? null : await threadPath(this.dependencies, projectId, answersThreadId);
-    if (targets === null || (answersThreadId !== null && answered === null)) {
+    if (targets === null || fileTargets === null || (answersThreadId !== null && answered === null)) {
       const refusal = await authorizeReview(this.dependencies, request, projectId, []);
       return refusal.success ? notFound() : refusal;
     }
-    const paths = [...new Set([...targets.map(({ file }) => agentPath(file)), ...(answered === null ? [] : [answered])])];
+    const paths = [
+      ...new Set([...targets.map(({ file }) => agentPath(file)), ...fileTargets.map(({ path }) => path), ...(answered === null ? [] : [answered])]),
+    ];
     const allowed = await authorizeReview(this.dependencies, request, projectId, paths);
     if (!allowed.success) return allowed;
     const { grant } = allowed.value;
@@ -86,8 +109,8 @@ export class CreateProposalUseCase {
       return refuseForQuota(this.dependencies, grant, 'suggestions_per_proposal', request.context);
     }
     if (changes.length === 0) return { success: false, error: new ValidationError('A proposal holds at least one suggestion') };
-    const problem = changes.map((change) => proposedChangeProblem(change)).find((found) => found !== null);
-    if (problem !== undefined) return { success: false, error: new ValidationError(problem) };
+    const problem = textChanges.map(({ change }) => proposedChangeProblem(change)).find((text) => text !== null) ?? fileChangesProblem(fileTargets);
+    if (problem !== undefined && problem !== null) return { success: false, error: new ValidationError(problem) };
 
     const now = this.dependencies.clock.now();
     const proposalId = ProposalId.create(randomUUID());
@@ -100,10 +123,14 @@ export class CreateProposalUseCase {
       if (error instanceof ValidationError) return { success: false, error };
       throw error;
     }
-    const drafted = await draftSuggestions(this.dependencies.collaboration, targets, { origin, now, limit: suggestionsPerProposal });
+    const fileSuggestions = await draftFileSuggestions(this.dependencies, grant, projectId, fileTargets, { origin, now });
+    if (!fileSuggestions.success) return fileSuggestions;
+    // Each file is one suggestion; the text changes may split into as many as are left.
+    const limit = suggestionsPerProposal - fileSuggestions.value.length;
+    const drafted = await draftSuggestions(this.dependencies.collaboration, targets, { origin, now, limit });
     if (!drafted.success) return refuseDraft(this.dependencies, request, grant, targets, drafted.error);
     if (drafted.value.kind === 'too_many') return refuseForQuota(this.dependencies, grant, 'suggestions_per_proposal', request.context);
-    const { suggestions } = drafted.value;
+    const suggestions = [...drafted.value.suggestions, ...fileSuggestions.value];
 
     // Reading the documents took time, in which the agent may have lost its access.
     const still = await authorizeReview(this.dependencies, request, projectId, paths);
@@ -112,7 +139,7 @@ export class CreateProposalUseCase {
     if (stored.kind === 'limit') return refuseForQuota(this.dependencies, grant, 'open_suggestions', request.context);
 
     await this.settle(request, grant, { proposal, suggestions });
-    await reportActivity(this.dependencies, grant, projectId, targets[0].file);
+    await reportActivity(this.dependencies, grant, projectId, targets[0]?.file ?? fileTargets[0]?.file ?? null);
     return { success: true, value: { proposal, suggestions } };
   }
 

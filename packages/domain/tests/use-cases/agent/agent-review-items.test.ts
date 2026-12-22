@@ -1,6 +1,6 @@
 import { ListAgentReviewItemsUseCase, ProposalId, ReplyAsAgentUseCase, ReviewAnchor, ReviewComment, ReviewCommentId, Role, Timestamps } from '../../../src';
 import type { AgentReviewItemsInput, DocumentId, ReplyAsAgentInput, SuggestionDetails, UserId } from '../../../src';
-import { makeSuggestion } from '../review/suggestion-factory';
+import { makeFileSuggestion, makeSuggestion } from '../review/suggestion-factory';
 import { EDITOR, STRANGER, peopleWorld, type PeopleWorld } from '../review/people-world';
 import { GRANT, NOW, PROJECT, USER, uuid, type ReadWorldSetup } from './agent-read-world';
 
@@ -151,6 +151,28 @@ describe('ListAgentReviewItemsUseCase', () => {
     const own = await suggestion(world, 2, {}, null);
     const { items } = await list(world);
     expect(items.map(({ id, file }) => [id.value, file])).toEqual([[own.id.value, null]]);
+  });
+
+  it('lists a suggestion about a whole file by the path it creates or the file it replaces, inside the grant only', async () => {
+    const world = await itemsWorld();
+    const cover = await world.binaryFile(PROJECT, 'chapters/cover.png', Buffer.from('png'), 720);
+    const fileSuggestion = async (seq: number, details: Parameters<typeof makeFileSuggestion>[0]) => {
+      const stored = makeFileSuggestion({ ...details, at: new Date(NOW.getTime() + seq * 1000) });
+      await world.reviews.create(stored);
+      return stored;
+    };
+    const created = await fileSuggestion(1, { projectId: PROJECT, operation: 'CREATE_FILE', targetPath: 'chapters/two.adoc', authorId: USER, grantId: GRANT });
+    await fileSuggestion(2, { projectId: PROJECT, operation: 'CREATE_FILE', targetPath: 'secret/two.adoc', authorId: USER, grantId: GRANT });
+    const replaced = await fileSuggestion(3, {
+      projectId: PROJECT, operation: 'REPLACE_BINARY', targetFileNodeId: cover, assetId: uuid(730), baseAssetSha256: 'a'.repeat(64), authorId: USER, grantId: GRANT,
+    });
+
+    const { items } = await list(world);
+
+    expect(items.map(({ id, file, change }) => [id.value, file, change])).toEqual([
+      [created.id.value, { id: null, path: 'chapters/two.adoc' }, { operation: 'CREATE_FILE', text: { untrusted: true, text: 'New text.\n' } }],
+      [replaced.id.value, { id: cover, path: 'chapters/cover.png' }, { operation: 'REPLACE_BINARY', text: null }],
+    ]);
   });
 
   it('filters by file, kind and state', async () => {

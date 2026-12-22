@@ -28,6 +28,9 @@ import {
   ProjectName,
   ProjectNotFoundError,
   ReadPendingActionImageUseCase,
+  ReadSuggestionImageUseCase,
+  ReviewCommentId,
+  ReviewItemNotFoundError,
   Role,
   StagedAsset,
   StagedAssetId,
@@ -46,7 +49,7 @@ import { InMemoryDocumentRepository } from '../../ports/file-tree/in-memory-docu
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
 import { InMemoryProposalRepository } from '../../ports/review/in-memory-proposal.repository';
 import { InMemoryReviewCommentRepository } from '../../ports/review/in-memory-review-comment.repository';
-import { makeSuggestion } from './suggestion-factory';
+import { makeFileSuggestion, makeSuggestion } from './suggestion-factory';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
 import { InMemoryUserRepository } from '../../ports/user/in-memory-user.repository';
@@ -63,6 +66,12 @@ const CLIENT = AgentClientId.create('550e8400-e29b-41d4-a716-446655440021');
 const FILE = FileNodeId.create('550e8400-e29b-41d4-a716-446655440031');
 const DOCUMENT = DocumentId.create('550e8400-e29b-41d4-a716-446655440041');
 const OTHER_FILE = FileNodeId.create('550e8400-e29b-41d4-a716-446655440032');
+const COVER = FileNodeId.create('550e8400-e29b-41d4-a716-446655440033');
+
+/** The time some minutes after the base time, for the order. */
+function minute(n: number): Date {
+  return new Date(NOW.getTime() + n * 60_000);
+}
 
 /**
  * Builds a project with an editor and a viewer, an approved client named Writer, a grant for the
@@ -125,6 +134,7 @@ async function queueWorld() {
   const root = FileNodeId.create(randomUUID());
   await fileNodes.save(new FileNode(root, PROJECT, null, 'root', FileNodeType.create('folder'), FilePath.create('/')));
   await fileNodes.save(new FileNode(FILE, PROJECT, root, 'install.adoc', FileNodeType.create('file'), FilePath.create('/install.adoc')));
+  await fileNodes.save(new FileNode(COVER, PROJECT, root, 'cover.png', FileNodeType.create('file'), FilePath.create('/images/cover.png')));
   await documents.save(new Document(DOCUMENT, FILE, ContentId.create(randomUUID()), YjsStateId.create(randomUUID()), MimeType.create('text/asciidoc')));
   const stagedAssets = new InMemoryStagedAssetRepository();
   const stagedStore = new InMemoryStagedAssetStore();
@@ -352,6 +362,33 @@ describe('GetReviewQueueUseCase', () => {
     expect(inOtherFile.success && inOtherFile.value.total).toBe(0);
   });
 
+  it('names the file a suggestion about a whole file creates or replaces, and the new image a binary one brings', async () => {
+    const world = await queueWorld();
+    const added = await staged(world, 'image/png');
+    const replacing = await staged(world, 'image/svg+xml');
+    const document = await staged(world, 'application/pdf');
+    const suggestions = [
+      makeFileSuggestion({ projectId: PROJECT, operation: 'CREATE_FILE', targetPath: 'chapters/two.adoc', at: minute(0) }),
+      makeFileSuggestion({ projectId: PROJECT, operation: 'ADD_BINARY', targetPath: 'images/new.png', assetId: added.value, at: minute(1) }),
+      makeFileSuggestion({ projectId: PROJECT, operation: 'REPLACE_BINARY', targetFileNodeId: COVER, assetId: replacing.value, baseAssetSha256: 'b'.repeat(64), at: minute(2) }),
+      makeFileSuggestion({ projectId: PROJECT, operation: 'ADD_BINARY', targetPath: 'manual.pdf', assetId: document.value, at: minute(3) }),
+      makeFileSuggestion({ projectId: PROJECT, operation: 'REPLACE_BINARY', targetFileNodeId: OTHER_FILE, assetId: added.value, at: minute(4) }),
+    ];
+    for (const item of suggestions) await world.reviews.create(item);
+
+    const page = await new GetReviewQueueUseCase(world.dependencies).execute({
+      actorId: VIEWER, projectId: PROJECT, grantId: null, fileNodeId: null, after: null, limit: 50,
+    });
+    if (!page.success) throw page.error;
+    expect(page.value.items.map((item) => (item.kind === 'suggestion' ? [item.file, item.image] : null))).toEqual([
+      [{ fileNodeId: null, path: 'chapters/two.adoc' }, null],
+      [{ fileNodeId: null, path: 'images/new.png' }, { mediaType: 'image/png', replacedFileId: null }],
+      [{ fileNodeId: COVER, path: 'images/cover.png' }, { mediaType: 'image/svg+xml', replacedFileId: COVER }],
+      [{ fileNodeId: null, path: 'manual.pdf' }, null],
+      [null, { mediaType: 'image/png', replacedFileId: null }],
+    ]);
+  });
+
   it('continues after a page whose last item was decided meanwhile', async () => {
     const world = await queueWorld();
     const suggestions = [0, 1, 2].map((minute) => makeSuggestion({ projectId: PROJECT, documentId: DOCUMENT, at: new Date(NOW.getTime() + minute * 60_000) }));
@@ -448,6 +485,75 @@ describe('ReadPendingActionImageUseCase', () => {
 
     const stranger = await reader(world).execute({ actorId: STRANGER, projectId: PROJECT, actionId: upload.id });
     const missing = await reader(world).execute({ actorId: EDITOR, projectId: MISSING_PROJECT, actionId: upload.id });
+
+    expect(stranger.success ? null : stranger.error).toBeInstanceOf(PermissionDeniedError);
+    expect(missing.success ? null : missing.error).toBeInstanceOf(ProjectNotFoundError);
+  });
+});
+
+/**
+ * Builds the suggestion image reader over a world.
+ *
+ * @param world - The world.
+ * @returns The use case.
+ */
+function suggestionReader(world: QueueWorld): ReadSuggestionImageUseCase {
+  const { projects, members, reviews, stagedAssets, fileNodes, documents } = world.dependencies;
+  return new ReadSuggestionImageUseCase({ projects, members, reviews, stagedAssets, fileNodes, documents, stagedStore: world.stagedStore });
+}
+
+/**
+ * Stores a suggestion to replace the cover with staged bytes.
+ *
+ * @param world - The world.
+ * @param mimeType - What the staged bytes are.
+ * @returns The stored suggestion.
+ */
+async function imageSuggestion(world: QueueWorld, mimeType = 'image/svg+xml') {
+  const id = await staged(world, mimeType, Buffer.from('<svg/>'));
+  const item = makeFileSuggestion({ projectId: PROJECT, operation: 'REPLACE_BINARY', targetFileNodeId: COVER, assetId: id.value, baseAssetSha256: 'b'.repeat(64) });
+  await world.reviews.create(item);
+  return item;
+}
+
+describe('ReadSuggestionImageUseCase', () => {
+  it('gives any member the new image a binary suggestion brings, unchanged, named after the file it replaces', async () => {
+    const world = await queueWorld();
+    const replacing = await imageSuggestion(world);
+    const png = await staged(world, 'image/png');
+    const added = makeFileSuggestion({ projectId: PROJECT, operation: 'ADD_BINARY', targetPath: 'images/new.png', assetId: png.value });
+    await world.reviews.create(added);
+
+    expect(await suggestionReader(world).execute({ actorId: VIEWER, projectId: PROJECT, suggestionId: replacing.id })).toEqual({
+      success: true, value: { mediaType: 'image/svg+xml', bytes: Buffer.from('<svg/>'), filename: 'cover.png' },
+    });
+    expect(await suggestionReader(world).execute({ actorId: VIEWER, projectId: PROJECT, suggestionId: added.id })).toMatchObject({
+      success: true, value: { mediaType: 'image/png', filename: 'new.png' },
+    });
+  });
+
+  it('answers not found for a text suggestion, staged bytes that are no image, ones that are gone, and a missing suggestion', async () => {
+    const world = await queueWorld();
+    const text = makeSuggestion({ projectId: PROJECT, documentId: DOCUMENT });
+    await world.reviews.create(text);
+    const pdf = await imageSuggestion(world, 'application/pdf');
+    const gone = await imageSuggestion(world);
+    const goneId = gone.suggestion?.assetId;
+    if (goneId === null || goneId === undefined) throw new Error('no staged file');
+    await world.stagedAssets.delete(StagedAssetId.create(goneId));
+
+    for (const suggestionId of [text.id, pdf.id, gone.id, ReviewCommentId.create(randomUUID())]) {
+      const result = await suggestionReader(world).execute({ actorId: VIEWER, projectId: PROJECT, suggestionId });
+      expect(result.success ? null : result.error).toBeInstanceOf(ReviewItemNotFoundError);
+    }
+  });
+
+  it('refuses a non-member and answers a missing project as not found', async () => {
+    const world = await queueWorld();
+    const item = await imageSuggestion(world);
+
+    const stranger = await suggestionReader(world).execute({ actorId: STRANGER, projectId: PROJECT, suggestionId: item.id });
+    const missing = await suggestionReader(world).execute({ actorId: EDITOR, projectId: MISSING_PROJECT, suggestionId: item.id });
 
     expect(stranger.success ? null : stranger.error).toBeInstanceOf(PermissionDeniedError);
     expect(missing.success ? null : missing.error).toBeInstanceOf(ProjectNotFoundError);
