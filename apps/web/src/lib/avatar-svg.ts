@@ -48,10 +48,15 @@ export function buildAvatarSvg(avatarKey: string | null, displayName: string, un
     if (variant) Object.assign(options, variant.options);
   }
   const rawSvg = new DiceBearAvatar(new Style(entry.style), options).toString();
-  // Override SVG dimensions so the outer element controls the rendered size regardless
-  // of the natural dimensions each DiceBear style produces.
-  const resized = rawSvg
-    .replace(/\swidth="[^"]*"/, ' width="100%"')
-    .replace(/\sheight="[^"]*"/, ' height="100%"');
-  return namespaceSvgIds(resized, hashToken(`${styleKey}:${variantValue ?? ''}:${displayName}:${uniqueToken}`));
+  return namespaceSvgIds(fillContainer(rawSvg), hashToken(`${styleKey}:${variantValue ?? ''}:${displayName}:${uniqueToken}`));
+}
+
+/**
+ * Sizes the root `<svg>` to its container, so the outer element controls the rendered size. Only the
+ * opening root tag is touched: DiceBear emits no root `width` without a `size` option, and rewriting
+ * the first `width=` in the document would stretch a shape of the drawing instead.
+ */
+function fillContainer(svg: string): string {
+  return svg.replace(/^<svg\b[^>]*>/, (rootTag) =>
+    rootTag.replaceAll(/\s(?:width|height)="[^"]*"/g, '').replace(/^<svg\b/, '<svg width="100%" height="100%"'));
 }

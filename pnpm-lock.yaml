@@ -356,11 +356,11 @@ importers:
         specifier: ^6.43.8
         version: 6.43.8
       '@dicebear/core':
-        specifier: ^10.4.0
-        version: 10.4.0
+        specifier: ^11.2.1
+        version: 11.2.1
       '@dicebear/styles':
-        specifier: ^10.3.0
-        version: 10.3.0
+        specifier: ^11.2.1
+        version: 11.2.1
       '@hocuspocus/provider':
         specifier: ^4.5.0
         version: 4.5.0(y-protocols@1.0.7(yjs@13.6.32))(yjs@13.6.32)
@@ -1186,12 +1186,12 @@ packages:
     resolution: {integrity: sha512-Vd/9EVDiu6PPJt9yAh6roZP6El1xHrdvIVGjyBsHR0RYwNHgL7FJPyIIW4fANJNG6FtyZfvlRPpFI4ZM/lubvw==}
     engines: {node: '>=18'}
 
-  '@dicebear/core@10.4.0':
-    resolution: {integrity: sha512-IeMZboyput2XB2Lypf650AZ7YDdqzsp3HIaHWEYe+M9AX9/mylDgHLNdSA0OquUy1clFtGNYWnzibb1ZMJzLFw==}
+  '@dicebear/core@11.2.1':
+    resolution: {integrity: sha512-1Y2stXecpOYSn1JwUDi/2RD6YvBF6w83LZlv9vGDNP989cRCCuKo3p8G9Nyn7QWfYfXF4H6BoRsqgdscZhTFOg==}
     engines: {node: '>=22.0.0'}
 
-  '@dicebear/styles@10.3.0':
-    resolution: {integrity: sha512-cgQXYLQpefkhCIhMMTX9CXOF6yGxjj55W8kV8d/LRUNk4XhZ8iHZfyLRS8Y6Qss0qNnL8CLV7PnzLbWvQ00coA==}
+  '@dicebear/styles@11.2.1':
+    resolution: {integrity: sha512-cPtytQkm2WwnniTjePWZI2jcdFVCGbQj1OLUnSr19MwF18/1ZfM/3W2freOoHguEK7ex1jFJ8KTjFGbMuLKSnQ==}
 
   '@dotenvx/dotenvx@1.75.1':
     resolution: {integrity: sha512-/BITOC9dmS/edY2zQwZNicQ059O6RKabtQfyEafV0nGtfYRNHYy1DIPiYVcov40+tob9hfmBnbR963dS+EQ1DQ==}
@@ -8944,9 +8944,9 @@ snapshots:
 
   '@csstools/css-tokenizer@3.0.4': {}
 
-  '@dicebear/core@10.4.0': {}
+  '@dicebear/core@11.2.1': {}
 
-  '@dicebear/styles@10.3.0': {}
+  '@dicebear/styles@11.2.1': {}
 
   '@dotenvx/dotenvx@1.75.1':
     dependencies:

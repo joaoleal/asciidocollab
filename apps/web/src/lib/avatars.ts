@@ -43,7 +43,7 @@ export interface AvatarVariant {
 
 /** A single entry in the DiceBear style catalogue. */
 export interface DiceBearStyleEntry {
-  /** DiceBear v10 style definition (JSON), passed to `new Avatar(style, options)`. */
+  /** DiceBear style definition (JSON), passed to `new Avatar(style, options)`. */
   style: object;
   /** Human-readable label displayed in the avatar picker. */
   label: string;
