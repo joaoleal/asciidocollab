@@ -21,6 +21,9 @@ import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
 import { MimeType } from '../../../src/value-objects/files/mime-type';
 import type { CollaborativeContentReader } from '../../../src/ports/storage/collaborative-content-reader';
 import type { Result } from '../../../src/types/result';
+import { InMemoryProjectRenderConfigRepository } from '../../ports/project/in-memory-project-render-config.repository';
+import { ProjectRenderConfig } from '../../../src/entities/project-render-config';
+import { ProjectRenderConfigId } from '../../../src/value-objects/ids/project-render-config-id';
 
 // Project-wide find-usages of a section id / anchor / attribute.
 
@@ -178,6 +181,31 @@ describe('FindReferencesUseCase', () => {
     expect(definitions).toHaveLength(1);
     expect(definitions[0].path).toBe('chapter.adoc');
     expect(result.value.some((usage) => usage.kind === 'xref' && usage.path === 'book.adoc')).toBe(true);
+  });
+
+  it('decides the conditions around what a parent sets with the project\'s render options', async () => {
+    await fileStore.write(
+      projectId,
+      FilePath.create('/book.adoc'),
+      Buffer.from('= Book\nifeval::["{doctype}" == "book"]\n:idprefix: sec_\n:idseparator: -\nendif::[]\n\ninclude::chapter.adoc[]\n\nSee <<sec_my-section>>.\n'),
+    );
+    await fileStore.write(projectId, FilePath.create('/chapter.adoc'), Buffer.from('== My Section\n\nBody.\n'));
+    const projectRepo = new InMemoryProjectRepository();
+    await projectRepo.save(new Project(projectId, ProjectName.create('Book'), null, [], rootId, undefined, null, bookId));
+    const renderConfigRepo = new InMemoryProjectRenderConfigRepository();
+    await renderConfigRepo.save(new ProjectRenderConfig(
+      ProjectRenderConfigId.create('22222222-2222-4222-8222-222222222222'), projectId, { doctype: 'book' },
+    ));
+    const withOptions = new FindReferencesUseCase(
+      memberRepo, fileNodeRepo, fileStore, undefined, undefined, undefined, projectRepo,
+      renderConfigRepo, (config) => new Map([['doctype', String(config.doctype)]]),
+    );
+
+    const result = await withOptions.execute(actorId, projectId, 'sec_my-section', 'anchor');
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.value.filter((usage) => usage.kind === 'definition').map((usage) => usage.path)).toEqual(['chapter.adoc']);
   });
 
   it('returns no usages for a name that appears nowhere', async () => {

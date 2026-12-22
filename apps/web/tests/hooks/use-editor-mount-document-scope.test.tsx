@@ -95,6 +95,7 @@ function fakeIndex(
     attributeScopesAt: (_fileId: string, positions: readonly number[]) => positions.map(() => empty),
     resolveXref: () => 'unresolved',
     resolveAttribute: () => 'unresolved',
+    gatingAttributes: () => empty,
     inheritedOffset: () => 0,
     pathOf: (fileId: string) => fileId,
     lineOf: () => 1,

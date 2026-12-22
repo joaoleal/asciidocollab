@@ -6,7 +6,6 @@ import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { ProjectRepository } from '../../ports/project/project.repository';
 import { ProjectRenderConfigRepository } from '../../ports/project/project-render-config.repository';
-import type { RenderConfigData } from '../../entities/project-render-config';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { CollaborativeContentEditor, ContentReplacement } from '../../ports/storage/collaborative-content-editor';
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
@@ -26,6 +25,7 @@ import {
 } from '@asciidocollab/asciidoc-core';
 import { imageTargetFor, resolveImageTarget } from '../../services/asciidoc-path';
 import { projectInheritedScopes } from '../content/project-inherited-attributes';
+import { projectRenderOptions, type RenderAttributesOf } from '../content/project-render-options';
 import { resolveFileContent, liveContentDeps } from '../content/live-content';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { resolveSandboxedPath, type SandboxedPathResult } from '../../value-objects/files/sandboxed-path';
@@ -99,13 +99,7 @@ export interface ReferenceRewriteDeps {
   renderAttributes?: RenderAttributesOf;
 }
 
-/**
- * Turns a saved render configuration into the attributes it sets.
- *
- * @param config - The saved render configuration.
- * @returns Lowercase attribute name → value, without the soft-default `@`.
- */
-export type RenderAttributesOf = (config: RenderConfigData) => ReadonlyMap<string, string>;
+export type { RenderAttributesOf } from '../content/project-render-options';
 
 /** A reference edit located by offset within its file, with the literal text it replaces. */
 interface ReferenceEdit {
@@ -128,23 +122,6 @@ const NO_DOCUMENT_ATTRIBUTES: ReadonlyMap<string, string> = new Map();
 
 /** An attribute reference, which makes a target a template the rewrite cannot keep. */
 const ATTRIBUTE_REFERENCE = /\{[A-Za-z0-9][\w-]*\}/;
-
-/**
- * The attributes every document starts from before its own lines and its includers: the project's
- * render options, which conditional regions, include targets and image targets read. They reach the
- * renderer as defaults a document's own entries replace.
- */
-async function projectAttributeSeed(
-  deps: ReferenceRewriteDeps,
-  projectId: ProjectId,
-): Promise<ReadonlyMap<string, string>> {
-  const config = await deps.renderConfigRepo?.findByProjectId(projectId);
-  if (config === null || config === undefined) return NO_DOCUMENT_ATTRIBUTES;
-  if (deps.renderAttributes !== undefined) return deps.renderAttributes(config.config);
-  const imagesdir = config.config.imagesdir;
-  if (typeof imagesdir !== 'string' || imagesdir.trim() === '') return NO_DOCUMENT_ATTRIBUTES;
-  return new Map([['imagesdir', imagesdir.trim()]]);
-}
 
 /** Split a reference target into its path part and optional `#fragment` (xref only). */
 function splitTarget(reference: Reference): { pathPart: string; fragment?: string } {
@@ -252,7 +229,7 @@ export async function rewriteReferencesForPathChanges(
   // HTML and PDF renders take different `ifdef::backend-…[]` branches, and an image either of them shows
   // is kept up to date, so both are asked.
   const project = await deps.projectRepo?.findById(projectId);
-  const projectSeed = await projectAttributeSeed(deps, projectId);
+  const projectSeed = await projectRenderOptions(deps.renderConfigRepo, deps.renderAttributes, projectId);
   const documentsScanned = scanned.map(({ node, content }) => ({ fileId: node.id.value, path: stripLeadingSlash(node.path.value), content }));
   const mainFileId = project?.mainFileNodeId?.value ?? null;
   const renders = [RENDER_INTRINSIC_ATTRIBUTES, PDF_RENDER_INTRINSIC_ATTRIBUTES]

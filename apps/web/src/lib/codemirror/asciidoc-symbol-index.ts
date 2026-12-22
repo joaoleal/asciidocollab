@@ -104,6 +104,14 @@ export interface ProjectSymbolIndex {
    */
   resolveAttribute(name: string): ProjectSymbol | 'unresolved';
   /**
+   * What decides the HTML preview's conditional regions before a document sets anything: the attributes
+   * its renderer sets, with the project's render options over them. The editor's own walks seed it so
+   * they open the regions the preview opens.
+   *
+   * @returns The attributes (lowercase name → value), for conditional regions only.
+   */
+  gatingAttributes(): ReadonlyMap<string, string>;
+  /**
    * The level offset a file inherits along the include path.
    *
    * @param fileId - Identifier of the file whose inherited offset is wanted.
@@ -191,19 +199,24 @@ export function buildProjectSymbolIndex(
   // Seed the render intrinsics so the include-graph walk gates conditional includes exactly as the
   // preview assembler does (e.g. an `ifdef::backend-html5[]` include is active) — keeping the symbol
   // index's nodes/edges and inherited attributes consistent with what is actually rendered (#4).
-  const htmlGraph = buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, RENDER_INTRINSIC_ATTRIBUTES);
+  // The project's render options decide regions too (an `ifeval` on a project `doctype`), as they do in
+  // the render: the HTML graph is walked with the options this index was built with.
+  const buildOptions = projectAttributes();
+  const htmlGraph = buildIncludeGraphWithInheritance(
+    rootFileId, getContent, resolveInclude, renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, buildOptions),
+  );
   const { tree, inheritedAttributes } = htmlGraph;
   // The scopes images resolve against decide each conditional region as the render does: with the
   // renderer's own attributes (the PDF engine takes other `ifdef::backend-…[]` branches) and the
   // project's render options over them (an `ifeval` on `{doctype}`). Walked on first use and kept for
   // this index instance until the options change.
-  const graphs = new Map<ReadonlyMap<string, string>, { options: ReadonlyMap<string, string>; graph: IncludeGraphResult }>();
+  const graphs = new Map<ReadonlyMap<string, string>, { options: ReadonlyMap<string, string>; graph: IncludeGraphResult }>([
+    [RENDER_INTRINSIC_ATTRIBUTES, { options: buildOptions, graph: htmlGraph }],
+  ]);
   const graphFor = (intrinsics: ReadonlyMap<string, string>, options: ReadonlyMap<string, string>): IncludeGraphResult => {
     const known = graphs.get(intrinsics);
     if (known !== undefined && known.options === options) return known.graph;
-    const graph = options.size === 0 && intrinsics === RENDER_INTRINSIC_ATTRIBUTES
-      ? htmlGraph
-      : buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, renderGatingAttributes(intrinsics, options));
+    const graph = buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, renderGatingAttributes(intrinsics, options));
     graphs.set(intrinsics, { options, graph });
     return graph;
   };
@@ -233,6 +246,8 @@ export function buildProjectSymbolIndex(
   // instance so repeated reads are O(1); the index is rebuilt (new instance, fresh cache) whenever
   // content changes, so the cache can never go stale (#7).
   const offsetCache = new Map<string, number>();
+  // The render options the cached offsets were walked with; a change empties the cache.
+  let offsetOptions = buildOptions;
   // The parsed parts of the files includes take, shared by every scope this index answers (each
   // preview render, completion and link click asks): an included chapter is parsed once per index
   // instance, not once per question. Like `offsetCache`, it lives as long as the content it read.
@@ -266,6 +281,7 @@ export function buildProjectSymbolIndex(
         includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: renderGatingAttributes(intrinsics, options), parsedParts },
       });
     },
+    gatingAttributes: () => renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, projectAttributes()),
     resolveXref: (target) =>
       resolveReference({ kind: 'xref', target, fileId: rootFileId, range: { from: 0, to: 0 } }, symbols),
     resolveAttribute: (name) =>
@@ -275,11 +291,20 @@ export function buildProjectSymbolIndex(
     // a parent declares above the include, include-scoped. `computeHeadingLevels`
     // (the single authority) then composes this base with the file's own attribute-form entries.
     inheritedOffset: (fileId) => {
+      const options = projectAttributes();
+      if (options !== offsetOptions) {
+        offsetCache.clear();
+        offsetOptions = options;
+      }
       const cached = offsetCache.get(fileId);
       if (cached !== undefined) return cached;
-      // Seed the render intrinsics so an include guarded by an Asciidoctor-injected attribute (e.g.
-      // `ifdef::backend-html5[]`) is gated consistently with the preview assembler (#3).
-      const offset = effectiveLevelOffset({ rootFileId, fileId, readContent: getContent, resolveInclude, seedAttributes: RENDER_INTRINSIC_ATTRIBUTES });
+      // Seed the render intrinsics and the project's render options so an include guarded by an
+      // Asciidoctor-injected attribute (`ifdef::backend-html5[]`) or an option (`ifeval` on a project
+      // `doctype`) is gated consistently with the preview assembler (#3).
+      const offset = effectiveLevelOffset({
+        rootFileId, fileId, readContent: getContent, resolveInclude,
+        seedAttributes: renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, options),
+      });
       offsetCache.set(fileId, offset);
       return offset;
     },

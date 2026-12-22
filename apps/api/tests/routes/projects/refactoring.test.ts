@@ -38,6 +38,8 @@ interface ServerOptions {
   rateLimitMax?: number;
   suggestionRateLimitMax?: number;
   store?: Map<string, string>;
+  /** A main file and a saved render configuration, both absent by default. */
+  mainFile?: { fileId: string; renderConfig: Record<string, unknown> };
 }
 
 async function buildServer(options: ServerOptions = {}): Promise<{ app: FastifyInstance; store: Map<string, string>; writes: jest.Mock }> {
@@ -67,6 +69,14 @@ async function buildServer(options: ServerOptions = {}): Promise<{ app: FastifyI
       findByProjectId: jest.fn(async () => nodes()),
     },
     auditLog: { save: jest.fn() },
+    ...(options.mainFile && {
+      project: {
+        findById: jest.fn(async () => ({ mainFileNodeId: FileNodeId.create(options.mainFile!.fileId) })),
+      },
+      projectRenderConfig: {
+        findByProjectId: jest.fn(async () => ({ config: options.mainFile!.renderConfig })),
+      },
+    }),
   });
   decorateApp(app, 'stores', {
     fileStore: {
@@ -96,6 +106,19 @@ describe('GET /projects/:projectId/symbol-usages', () => {
     // can tell it from a derived section id — the round-trip guard for the definitionKind field.
     expect(definitions[0].definitionKind).toBe('anchor');
     expect(usages.filter((u: { kind: string }) => u.kind === 'xref')).toHaveLength(3);
+    await app.close();
+  });
+
+  test('200 — decides the conditions around what the main file sets with the project\'s render options', async () => {
+    const store = new Map<string, string>([
+      ['/book.adoc', '= Book\nifeval::["{doctype}" == "book"]\n:idprefix: sec_\n:idseparator: -\nendif::[]\n\ninclude::chapter.adoc[]\n'],
+      ['/chapter.adoc', '== My Section\n'],
+    ]);
+    const { app } = await buildServer({ role: 'viewer', store, mainFile: { fileId: BOOK_ID, renderConfig: { doctype: 'book' } } });
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/symbol-usages?name=sec_my-section&kind=anchor` });
+    expect(response.statusCode).toBe(200);
+    const { usages } = response.json().data;
+    expect(usages.filter((u: { kind: string }) => u.kind === 'definition').map((u: { path: string }) => u.path)).toEqual(['chapter.adoc']);
     await app.close();
   });
 

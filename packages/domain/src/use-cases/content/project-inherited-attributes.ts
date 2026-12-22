@@ -36,14 +36,17 @@ export interface ScannedDocument {
  *
  * @param documents - Every AsciiDoc document in the project, with its resolved content.
  * @param mainFileId - The configured main file id, or null when none is set.
+ * @param renderOptions - The attributes the project's render options set, which decide conditional
+ *   regions as they do in the render (an `ifeval` on `{doctype}`); none by default.
  * @returns File id → inherited attributes (lowercase name → value); empty for the root and
  *   unreachable files.
  */
 export function projectInheritedAttributes(
   documents: readonly ScannedDocument[],
   mainFileId: string | null,
+  renderOptions: ReadonlyMap<string, string> = new Map(),
 ): Map<string, ReadonlyMap<string, string>> {
-  return projectInheritedScopes(documents, mainFileId).attributes;
+  return projectInheritedScopes(documents, mainFileId, renderOptions).attributes;
 }
 
 /** What each document starts from because of the documents that include it. */

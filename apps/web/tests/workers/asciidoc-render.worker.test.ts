@@ -1433,6 +1433,27 @@ describe('asciidoc-render.worker', () => {
     expect(options.attributes.leveloffset).toBe('1@');
   });
 
+  // The project's render options reach the render, so the conditions the main file wraps around what
+  // it sets above the include read them too, as they do for the scope an image resolves against.
+  it('decides the inherited scope\'s conditions with the project\'s render options', async () => {
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    await sendMessage({
+      requestId: 77,
+      content: 'image::a.png[]\n',
+      rootFileId: 'main.adoc',
+      openFileId: 'child.adoc',
+      projectAttributes: { doctype: 'book@' },
+      files: {
+        'main.adoc': 'ifeval::["{doctype}" == "book"]\n:imagesdir: book-img\n:leveloffset: +1\nendif::[]\ninclude::child.adoc[]\n',
+        'child.adoc': 'image::a.png[]\n',
+      },
+    });
+    const options = mockLoad.mock.calls[0][1] as { attributes: Record<string, string> };
+    expect(options.attributes.imagesdir).toBe('book-img@');
+    expect(options.attributes.leveloffset).toBe('1@');
+  });
+
   // (t6) standalone (rootFileId null) seeds nothing — current behavior preserved
   it('seeds no cross-document scope when rootFileId is null (standalone)', async () => {
     mockFindBy.mockReturnValueOnce([]);

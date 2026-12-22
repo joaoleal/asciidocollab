@@ -249,6 +249,20 @@ describe('buildProjectSymbolIndex attribute scopes', () => {
     expect(reads.filter((id) => id === 'chapter1')).toHaveLength(1);
   });
 
+  test('decides the include tree, the inherited attributes and offsets with the project\'s render options', () => {
+    const files: Record<string, string> = {
+      main: 'ifeval::["{doctype}" == "book"]\n:imagesdir: book-img\n:leveloffset: +1\ninclude::chapter1.adoc[]\nendif::[]\n',
+      chapter1: 'image::x.png[]\n',
+    };
+    const options = new Map([['doctype', 'book']]);
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf, () => options);
+
+    expect(index.tree.nodes).toEqual(['main', 'chapter1']);
+    expect(index.inheritedAttributes('chapter1').get('imagesdir')).toBe('book-img');
+    expect(index.inheritedOffset('chapter1')).toBe(1);
+    expect(index.gatingAttributes().get('doctype')).toBe('book');
+  });
+
   test('the PDF render takes its own conditional branches', () => {
     const files: Record<string, string> = {
       main: 'ifdef::backend-html5[]\n:imagesdir: web\nendif::[]\nifdef::backend-pdf[]\ninclude::chapter1.adoc[]\nendif::[]\n\nimage::x.png[]\n',
