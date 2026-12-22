@@ -59,11 +59,13 @@ const styleListeners = new Set<() => void>();
 const styleWaiters = new Map<string, number>();
 
 // A failed fetch is retried while an avatar still waits for that style, first after five seconds and then
-// twice as long each time, up to a minute. After five retries the style is given up until the browser
-// next comes online: by then the chunk is most likely gone (a redeploy removes the old build's chunks).
+// twice as long each time, up to a minute. After five retries the style is given up for ten minutes, or
+// until the browser next comes online: by then the chunk is most likely gone (a redeploy removes the old
+// build's chunks), and if the server was only down for a while, the next try finds it back.
 const FIRST_RETRY_DELAY_MS = 5000;
 const LONGEST_RETRY_DELAY_MS = 60_000;
 const MOST_RETRIES = 5;
+const GIVE_UP_FOR_MS = 10 * 60_000;
 const retryCounts = new Map<string, number>();
 const abandonedStyles = new Set<string>();
 // A run of failures (the retry count and the next delay) survives an avatar leaving, since editor
@@ -117,6 +119,12 @@ function scheduleRetry(styleKey: string): void {
   if (retries >= MOST_RETRIES) {
     abandonedStyles.add(styleKey);
     for (const listener of styleListeners) listener();
+    setTimeout(() => {
+      // Already wanted again if the browser came online meanwhile.
+      if (!abandonedStyles.delete(styleKey)) return;
+      forgetFailures(styleKey);
+      for (const listener of styleListeners) listener();
+    }, GIVE_UP_FOR_MS);
     return;
   }
   retryCounts.set(styleKey, retries + 1);
@@ -277,8 +285,8 @@ export function subscribeToAvatarStyles(listener: () => void): () => void {
  * @param renderOptions - Whether the avatar plays its style's animations.
  * @returns The avatar as an inline SVG string sized to fill its container, or `null` while its style
  * has not loaded yet (see {@link loadAvatarStyle}) or when DiceBear rejected its definition.
- * @throws {Error} DiceBear's validation error when it rejects the options (a variant naming a value the
- * style does not have); callers keep their placeholder instead.
+ * @throws {Error} DiceBear's validation error when it rejects the options (the catalogue passing an
+ * option the style does not declare); callers keep their placeholder instead.
  */
 export function buildAvatarSvg(
   avatarKey: string | null,

@@ -56,7 +56,7 @@ describe('useCollabPresence', () => {
     expect(result.current[0].avatarKey).toBeNull();
   });
 
-  test('leaves out a peer whose published name is not a string, so it cannot break the bar', () => {
+  test('lists a peer whose published name is not a string as Anonymous, so it cannot break the bar', () => {
     const states = new Map<number, { user?: unknown }>([
       [1, { user: fakeUser('u-local', 'Me') }],
       [2, { user: { userId: 'u-eve', name: { first: 'Eve' }, color: 5 } }],
@@ -65,7 +65,7 @@ describe('useCollabPresence', () => {
     const awareness = fakeAwareness(1, states);
     const { result } = renderHook(() => useCollabPresence(awareness));
 
-    expect(result.current.map((participant) => participant.name)).toEqual(['Bea']);
+    expect(result.current.map((participant) => participant.name)).toEqual(['Anonymous', 'Bea']);
   });
 
   test('skips awareness entries that have no user field', () => {

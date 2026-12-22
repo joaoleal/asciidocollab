@@ -40,10 +40,15 @@ describe('readPeerUser', () => {
     expect(readPeerUser(user)).toEqual(user);
   });
 
-  test('ignores a peer whose user field, id or name is not a string', () => {
-    for (const value of [undefined, null, 'u-1', 7, { name: 'Alice' }, { userId: 1, name: 'Alice' }, { userId: 'u-1', name: { first: 'A' } }]) {
+  test('ignores a peer whose user field or id is not usable', () => {
+    for (const value of [undefined, null, 'u-1', 7, { name: 'Alice' }, { userId: 1, name: 'Alice' }, { userId: '', name: 'Alice' }]) {
       expect(readPeerUser(value)).toBeNull();
     }
+  });
+
+  test('names a peer that published no string name Anonymous, as its caret is labelled', () => {
+    expect(readPeerUser({ userId: 'u-1', name: { first: 'A' } })?.name).toBe('Anonymous');
+    expect(readPeerUser({ userId: 'u-1' })?.name).toBe('Anonymous');
   });
 
   test('derives the colours and the default avatar when a peer publishes unusable ones', () => {

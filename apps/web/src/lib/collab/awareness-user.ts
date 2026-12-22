@@ -24,22 +24,26 @@ export interface AwarenessUser {
  */
 export type PeerAwarenessUser = { readonly [Field in keyof AwarenessUser]?: unknown };
 
+/** The label for a peer that published no usable name, on its caret and in the presence lists alike. */
+export const ANONYMOUS_PEER_NAME = 'Anonymous';
+
 /**
- * Reads a peer's published `user` field into a usable identity. A peer without a string id and name is
- * left out (it cannot be deduped or labelled); unusable colours are derived from the id, as the peer's
- * own client would have, and an unusable avatar key reads as the default style.
+ * Reads a peer's published `user` field into a usable identity. A peer without a string id is left out
+ * (it cannot be deduped); a missing name reads as {@link ANONYMOUS_PEER_NAME}, unusable colours are
+ * derived from the id as the peer's own client would have, and an unusable avatar key reads as the
+ * default style.
  *
  * @param value - The `user` field of a peer's awareness state.
- * @returns The identity, or null when the peer published no usable id or name.
+ * @returns The identity, or null when the peer published no usable id.
  */
 export function readPeerUser(value: unknown): AwarenessUser | null {
   if (typeof value !== 'object' || value === null) return null;
   const user: PeerAwarenessUser = value;
-  if (typeof user.userId !== 'string' || typeof user.name !== 'string') return null;
+  if (typeof user.userId !== 'string' || user.userId === '') return null;
   const derived = colorForUser(user.userId);
   return {
     userId: user.userId,
-    name: user.name,
+    name: typeof user.name === 'string' ? user.name : ANONYMOUS_PEER_NAME,
     color: typeof user.color === 'string' ? user.color : derived.color,
     colorLight: typeof user.colorLight === 'string' ? user.colorLight : derived.colorLight,
     avatarKey: peerAvatarKey(user.avatarKey),

@@ -202,7 +202,7 @@ describe('useProjectPresence', () => {
     expect(result.current.get('file-a')?.[0].avatarKey).toBeNull();
   });
 
-  test('leaves out a peer whose published name or open file is not a string', () => {
+  test('lists a peer with no string name as Anonymous, and leaves out one whose open file is not a string', () => {
     const states = new Map<number, FakeState>([
       [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
       [2, { user: { userId: 'u-eve', name: ['Eve'] }, openFileNodeId: 'file-a' }],
@@ -210,7 +210,7 @@ describe('useProjectPresence', () => {
       [4, { user: fakeUser('u-bea', 'Bea'), openFileNodeId: 'file-a' }],
     ]);
     const { result } = render({ states, localClientId: 1, openFileNodeId: null });
-    expect(result.current.get('file-a')?.map((participant) => participant.name)).toEqual(['Bea']);
+    expect(result.current.get('file-a')?.map((participant) => participant.name)).toEqual(['Anonymous', 'Bea']);
     expect(result.current.size).toBe(1);
   });
 

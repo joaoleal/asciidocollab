@@ -4,11 +4,10 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { ySyncFacet } from 'y-codemirror.next';
 import { renderAvatarInto } from '@/lib/avatar-svg';
-import { peerAvatarKey, type PeerAwarenessUser } from '@/lib/collab/awareness-user';
+import { ANONYMOUS_PEER_NAME, peerAvatarKey, type PeerAwarenessUser } from '@/lib/collab/awareness-user';
 
 /** Fallbacks matching the stock plugin, used when a peer publishes no colour/name. */
 const DEFAULT_CARET_COLOR = '#30bced';
-const DEFAULT_CARET_NAME = 'Anonymous';
 
 /** Parses a `#rgb` or `#rrggbb` colour to 0–255 channels, or null if it isn't a plain hex colour. */
 function parseHexColor(color: string): { r: number; g: number; b: number } | null {
@@ -95,7 +94,7 @@ export function collectRemoteCarets(
       side: headIndex - anchorIndex > 0 ? -1 : 1,
       user: {
         color: typeof user.color === 'string' ? user.color : DEFAULT_CARET_COLOR,
-        name: typeof user.name === 'string' ? user.name : DEFAULT_CARET_NAME,
+        name: typeof user.name === 'string' ? user.name : ANONYMOUS_PEER_NAME,
         avatarKey: peerAvatarKey(user.avatarKey),
       },
     });

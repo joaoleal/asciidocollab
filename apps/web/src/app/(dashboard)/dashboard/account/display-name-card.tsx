@@ -1,7 +1,7 @@
 "use client";
 
 import { Pressable } from "@/components/ui/pressable";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useDeferredValue, useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -72,6 +72,8 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
   const [isPending, startTransition] = useTransition();
   const successTimerReference = useRef<ReturnType<typeof setTimeout>>(null);
   const { touch, isTouched } = useTouchedFields(FIELDS);
+  // The 46 previews (30 of them animated) redraw at a lower priority than the keystroke that renamed them.
+  const previewName = useDeferredValue(displayName || initialDisplayName);
 
   const colonIndex = selectedAvatarKey.indexOf(':');
   const selectedStyle = colonIndex === -1 ? selectedAvatarKey : selectedAvatarKey.slice(0, colonIndex);
@@ -166,7 +168,7 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                       selectedStyle === key ? "border-primary bg-accent" : "border-border"
                     }`}
                   >
-                    <Avatar avatarKey={key} displayName={displayName || initialDisplayName} size={32} motion={hoveredStyle === key || focusedStyle === key ? "always" : "still"} />
+                    <Avatar avatarKey={key} displayName={previewName} size={32} motion={hoveredStyle === key || focusedStyle === key ? "always" : "still"} />
                     <span className="w-full text-center leading-tight">{entry.label}</span>
                   </Pressable>
                 ))}
@@ -188,7 +190,7 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                         selectedVariant === variant.id ? "border-primary bg-accent" : "border-border"
                       }`}
                     >
-                      <Avatar avatarKey={`${selectedStyle}:${variant.id}`} displayName={displayName || initialDisplayName} size={40} motion="always" />
+                      <Avatar avatarKey={`${selectedStyle}:${variant.id}`} displayName={previewName} size={40} motion="always" />
                     </Pressable>
                   ))}
                 </div>

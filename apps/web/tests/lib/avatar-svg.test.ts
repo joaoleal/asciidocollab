@@ -388,7 +388,8 @@ describe('retrying a style that failed to load', () => {
     expect(spy).toHaveBeenCalledTimes(6);
     expect(element.dataset.state).toBe('error');
 
-    await jest.advanceTimersByTimeAsync(10 * 60_000);
+    // No more fetches until the ten-minute give-up ends (covered with the React avatar).
+    await jest.advanceTimersByTimeAsync(10 * 60_000 - 1);
     expect(spy).toHaveBeenCalledTimes(6);
     release();
   });
