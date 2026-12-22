@@ -13,6 +13,7 @@ import type {
   YjsStateStore,
 } from '@asciidocollab/domain';
 import { CODEMIRROR_TEXT, offsetOfPosition, resolveAnchorRange } from './anchor-positions.js';
+import type { FileTexts } from './apply-edits.js';
 
 /**
  * Key of the direct-connection context that carries who a change is attributed to; the revision
@@ -91,7 +92,7 @@ class YjsLiveText implements LiveTextDocument {
  * journals it as one change of that author; a dormant room is loaded for it and written back after. A read
  * of a loaded room reads the live document; a read of a dormant room decodes its saved state without
  * loading it (the same items, so anchors made there resolve once it is loaded), and loads it only when it
- * has never been saved.
+ * has never been saved, or when its file was saved since, which the load takes in.
  */
 export class YjsLiveDocumentGateway implements LiveDocumentGateway {
   private readonly queues = new Map<string, Promise<void>>();
@@ -99,10 +100,13 @@ export class YjsLiveDocumentGateway implements LiveDocumentGateway {
   /**
    * @param hocuspocus - The server owning the live documents.
    * @param yjsStateStore - Saved states, read for a dormant room.
+   * @param files - Tells whether a saved state still matches its file; a state the file moved on from is
+   *   loaded instead, which brings the file's text into it. Left out where no file backs a document.
    */
   constructor(
     private readonly hocuspocus: Pick<Hocuspocus, 'openDirectConnection' | 'documents'>,
     private readonly yjsStateStore: Pick<YjsStateStore, 'load'>,
+    private readonly files?: Pick<FileTexts, 'matchesFile'>,
   ) {}
 
   /**
@@ -148,7 +152,8 @@ export class YjsLiveDocumentGateway implements LiveDocumentGateway {
         const saved = new Y.Doc();
         try {
           Y.applyUpdate(saved, state);
-          return work(new YjsLiveText(saved, false));
+          // A file saved since the state last saw it is newer; loading the room takes it in.
+          if (this.files === undefined || (await this.files.matchesFile(name, saved))) return work(new YjsLiveText(saved, false));
         } finally {
           saved.destroy();
         }

@@ -52,6 +52,7 @@ function buildTestServer(options: { contentId?: string; activeSession?: boolean 
       read: jest.fn().mockResolvedValue(Buffer.from('= Hello')),
       write: jest.fn().mockResolvedValue(undefined),
     },
+    collaborativeContentEditor: { replaceContent: jest.fn().mockResolvedValue({ success: true, value: undefined }) },
   });
   app.addContentTypeParser('text/plain', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
   decorateApp(app, 'config', { project: { fileContent: { rateLimitMax: 600, rateLimitWindow: 3_600_000 } } });
@@ -363,6 +364,24 @@ describe('PUT /projects/:projectId/files/:fileNodeId/content', () => {
     });
     expect(result.statusCode).toBe(204);
     await app.close();
+  });
+
+  test('puts the saved text into the collaborative document, whose saved live state would otherwise outrank it', async () => {
+    const app = buildTestServer();
+    const replaceContent = jest.fn().mockResolvedValue({ success: true, value: undefined });
+    app.stores.collaborativeContentEditor.replaceContent = replaceContent;
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content`,
+      payload: '= Updated',
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(response.statusCode).toBe(204);
+    expect(replaceContent).toHaveBeenCalledWith(
+      expect.objectContaining({ value: PROJECT_ID }),
+      expect.objectContaining({ value: YJS_STATE_ID }),
+      '= Updated',
+    );
   });
 
   test('returns 409 with { error: { code, message } } when a collaboration session is active', async () => {

@@ -15,6 +15,7 @@ import {
   type ReplaceSelection,
 } from '@asciidocollab/domain';
 import { carryOver, holdsChange } from '@asciidocollab/domain';
+import { rememberFileBytes } from './file-digest.js';
 import { rememberLineEnding } from './line-endings.js';
 import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 
@@ -68,9 +69,17 @@ export interface HeldWritebacks {
    * @returns Once the files hold the last saved text.
    */
   writeHeld(projectId: string, documentName?: string): Promise<void>;
+  /**
+   * Reads the file behind a room as it is now. A full replacement follows a write of that file, so the
+   * document takes these bytes as its own and its write-back may go over them.
+   *
+   * @param documentName - The room.
+   * @returns Its bytes, or null when the document or its file is gone.
+   */
+  currentFile(documentName: string): Promise<Buffer | null>;
 }
 
-/** Knows the files behind the documents, as far as their line endings go. */
+/** Knows the files behind the documents: their line endings, and whether a saved state still matches its file. */
 export interface FileTexts {
   /**
    * The text a room's file will hold once the document is written to it.
@@ -80,6 +89,15 @@ export interface FileTexts {
    * @returns The document's text with the file's line endings.
    */
   fileText(documentName: string, document: Y.Doc): Promise<string>;
+  /**
+   * Tells whether a document's file still holds the bytes the document last took from it or wrote to it.
+   * A file saved some other way since then has moved on, and its saved state must not be read as current.
+   *
+   * @param documentName - The room.
+   * @param document - Its document, as it was saved.
+   * @returns False only when the document knows the bytes and the file holds others.
+   */
+  matchesFile(documentName: string, document: Y.Doc): Promise<boolean>;
 }
 
 /** A request to read the live text of one collaborative document. */
@@ -238,10 +256,13 @@ export async function replaceDocumentContent(
 
   const connection = await hocuspocus.openDirectConnection(roomName);
   try {
+    // Read once the room is loaded: a load takes in a file saved while the room was closed, by itself.
+    const inFile = (await heldWritebacks?.currentFile(roomName)) ?? null;
     await connection.transact((document) => {
       const text = document.getText(COLLAB_TEXT_NAME);
       const live = text.toString();
       rememberLineEnding(document, request.content);
+      if (inFile !== null) rememberFileBytes(document, inFile);
       if (base === undefined || !mayHoldEdits) {
         replaceTextMinimalDiff(text, content);
       } else if (landed.get(roomName) !== change || !holdsChange(base, content, live)) {
@@ -359,6 +380,8 @@ export async function readDocumentContent(
   const document = new Y.Doc();
   try {
     Y.applyUpdate(document, state);
+    // A file saved since this state last saw it is newer than the state: there is nothing live to read.
+    if (!(await fileTexts.matchesFile(roomName, document))) return null;
     return await fileTexts.fileText(roomName, document);
   } finally {
     document.destroy();

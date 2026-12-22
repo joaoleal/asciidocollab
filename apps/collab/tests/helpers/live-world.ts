@@ -100,7 +100,7 @@ export async function liveServer(text: string) {
   const internal = await startInternalEditServer({
     hocuspocus: collab.hocuspocus,
     yjsStateStore,
-    fileTexts: { fileText: async (_room, live) => live.getText('codemirror').toString() },
+    fileTexts: { fileText: async (_room, live) => live.getText('codemirror').toString(), matchesFile: async () => true },
     regexEngine: new Re2RegexEngine(),
     live: {
       readVersioned: new ReadVersionedDocumentUseCase(deps),

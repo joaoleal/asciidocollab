@@ -199,7 +199,10 @@ function fakeHocuspocus(initial = 'a', loadedRooms: Map<string, Y.Doc> = new Map
 }
 
 /** Stands in for the files: all of them have `\n` line breaks. */
-const plainTexts = { fileText: async (_room: string, document: Y.Doc) => document.getText('codemirror').toString() };
+const plainTexts = {
+  fileText: async (_room: string, document: Y.Doc) => document.getText('codemirror').toString(),
+  matchesFile: async () => true,
+};
 
 describe('parseApplyEditsBody', () => {
   const valid = JSON.stringify({

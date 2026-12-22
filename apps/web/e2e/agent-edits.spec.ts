@@ -112,3 +112,75 @@ test('an agent edits an open file beside a person, and a person approves what re
     for (const projectId of projectIds) await cleanupProject(page, projectId);
   }
 });
+
+test('a file a person saves while nobody has it open is what an agent then reads and edits', async ({ page }) => {
+  test.setTimeout(180_000);
+  await ensureTestUser();
+  await loginAdminViaApi(page);
+
+  const stamp = Date.now();
+  const clientName = `E2E saved-file agent ${stamp}`;
+  const bookName = `Saved File Book ${stamp}`;
+  const settings = await required('read agent settings', await page.request.get(`${API_URL}/admin/agents/settings`));
+  const previousMode = stringAt(settings, 'mode');
+  const projectIds: string[] = [];
+  const agentContext = await playwrightRequest.newContext();
+
+  try {
+    await required('turn agents on', await page.request.patch(`${API_URL}/admin/agents/settings`, { data: { mode: 'on' } }));
+    const bookId = await createProject(page, bookName);
+    projectIds.push(bookId);
+    const fileId = await createAdocFile(page, bookId, 'install.adoc', INSTALL);
+    await required(
+      'allow direct edits',
+      await page.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'ALLOWED', allowDirectEdits: true } }),
+    );
+    const { agent, accessToken } = await connectAgent(page, agentContext, clientName, bookName, 'projects:read files:read files:write', {
+      alsoAllow: ['Edit files directly'],
+    });
+    const read = async () => {
+      const answer = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
+      expect(answer.status, answer.text).toBe(200);
+      return { text: answer.text, version: Number((answer.headers['etag'] ?? '').replaceAll('"', '')) };
+    };
+    const textNow = async () => {
+      const { text } = await read();
+      return text;
+    };
+    const storedText = async () => {
+      const response = await page.request.get(`${API_URL}/projects/${bookId}/files/${fileId}/content`);
+      return response.text();
+    };
+    const saved = INSTALL.replace(COMMAND, 'Use the command from the website.');
+
+    await test.step('the agent reads the file, which keeps its live state', async () => {
+      expect(await textNow()).toBe(INSTALL);
+    });
+
+    await test.step('a person saves the file with nobody in it, and the agent reads the save', async () => {
+      const put = await page.request.put(`${API_URL}/projects/${bookId}/files/${fileId}/content`, {
+        headers: { 'content-type': 'text/plain' },
+        data: saved,
+      });
+      expect(put.status(), await put.text()).toBe(204);
+      expect(await textNow()).toBe(saved);
+    });
+
+    await test.step('the agent\'s change lands on the save, which the file keeps', async () => {
+      const { version } = await read();
+      const answer = await agentRequest(agentContext, agent, 'POST', `/agent/v1/projects/${bookId}/files/${fileId}/edits`, {
+        accessToken,
+        json: { baseVersion: version, edits: [change(MEMORY, 'The server needs little memory.')] },
+      });
+      expect(answer.status, answer.text).toBe(200);
+      const expected = saved.replace(MEMORY, 'The server needs little memory.');
+      expect(await textNow()).toBe(expected);
+      await expect.poll(storedText, { timeout: 15_000 }).toBe(expected);
+    });
+  } finally {
+    await agentContext.dispose();
+    await removeClient(page, clientName);
+    await page.request.patch(`${API_URL}/admin/agents/settings`, { data: { mode: previousMode } });
+    for (const projectId of projectIds) await cleanupProject(page, projectId);
+  }
+});

@@ -39,6 +39,15 @@ A gateway read of a dormant room decodes its saved state without loading the roo
 wait until git is done, the Yjs state is still saved. Every such write is announced (`ProjectContentWrites`) before
 the lock is looked up, because git waits for announced writes.
 
+**A file saved while its room is closed:** the file is the document's text while its room is closed, and a REST
+save writes the file. So the document's `file` map keeps the SHA-256 of the bytes it last took from or wrote to its
+file (`src/file-digest.ts`). A load whose file holds other bytes takes the file in, in `afterLoadDocument`, as a change
+nobody made (the revision recorder runs first, `priority` 1000, so the journal drops); a gateway read and
+`read-content` of such a dormant state load the room or answer `null` instead of serving the stale state; and a
+write-back never goes over such a file: it keeps it and logs an error. Writes that waited for git and loads while git
+is at work are git's: its landing (`replaceDocumentContent`) adopts the file it wrote. A digest change made by a store
+uses `SAVED_BY_CALLER`, so it schedules no second store that would keep the room loaded.
+
 **Line endings:** the shared `Y.Text` holds `\n` only, because CodeMirror counts a line break as one character; a `\r`
 in it shifts every offset behind it. Text that enters a document goes through `seedFromFile` or
 `withUnixLineEndings`, and text that leaves it for a file or the API through `PersistenceExtension.fileText`. That puts

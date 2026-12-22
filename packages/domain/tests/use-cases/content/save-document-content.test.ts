@@ -23,6 +23,7 @@ import { ContentId } from '../../../src/value-objects/ids/content-id';
 import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
 import { PermissionDeniedError } from '../../../src/errors/common/permission-denied';
 import { FileNodeNotFoundError } from '../../../src/errors/file-tree/file-node-not-found';
+import { InMemoryCollaborativeContentWriter } from '../../ports/storage/in-memory-collaborative-content-writer';
 
 describe('SaveDocumentContentUseCase', () => {
   let projectRepo: InMemoryProjectRepository;
@@ -360,5 +361,104 @@ describe('SaveDocumentContentUseCase — active-session guard', () => {
     const result = await useCase.execute(actorId2, projectId2, fileNodeId2, Buffer.from('no repo'));
 
     expect(result.success).toBe(true);
+  });
+});
+
+describe('SaveDocumentContentUseCase — the collaborative document follows the save', () => {
+  const actorId3 = UserId.create('550e8400-e29b-41d4-a716-446655440001');
+  const projectId3 = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
+  const rootFolderId3 = FileNodeId.create('880e8400-e29b-41d4-a716-446655440004');
+  const fileNodeId3 = FileNodeId.create('aa0e8400-e29b-41d4-a716-446655440006');
+  const documentId3 = DocumentId.create('bb0e8400-e29b-41d4-a716-446655440007');
+  const yjsStateId3 = YjsStateId.create('dd0e8400-e29b-41d4-a716-446655440009');
+  const filePath3 = FilePath.create('/chapter.adoc');
+
+  async function world() {
+    const projectMemberRepo = new InMemoryProjectMemberRepository();
+    const fileNodeRepo = new InMemoryFileNodeRepository();
+    const documentRepo = new InMemoryDocumentRepository();
+    const fileStore = new InMemoryProjectFileStore();
+    const sessions = new InMemoryCollaborationSessionRepository();
+    const live = new InMemoryCollaborativeContentWriter();
+    const warnings: string[] = [];
+    await fileNodeRepo.save(new FileNode(rootFolderId3, projectId3, null, 'root', FileNodeType.create('folder'), FilePath.create('/')));
+    await fileNodeRepo.save(new FileNode(fileNodeId3, projectId3, rootFolderId3, 'chapter.adoc', FileNodeType.create('file'), filePath3));
+    await documentRepo.save(
+      new Document(documentId3, fileNodeId3, ContentId.create('cc0e8400-e29b-41d4-a716-446655440008'), yjsStateId3, MimeType.create('text/asciidoc')),
+    );
+    await fileStore.write(projectId3, filePath3, Buffer.from('= Chapter\n\nThe first draft.\n'));
+    await projectMemberRepo.addMember(new ProjectMember(projectId3, actorId3, Role.create('editor')));
+    const useCase = new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, sessions, live, {
+      warn: (message) => warnings.push(message),
+    });
+    return { useCase, fileStore, sessions, live, warnings };
+  }
+
+  it('puts the saved text into the collaborative document, which a room an agent opened after the session check holds', async () => {
+    const { useCase, fileStore, live } = await world();
+    // No browser is in the room, so the session check passes; an agent's read loaded the room meanwhile.
+    live.typeAtEnd(projectId3, yjsStateId3, '= Chapter\n\nThe first draft.\n', '');
+
+    const result = await useCase.execute(actorId3, projectId3, fileNodeId3, Buffer.from('= Chapter\n\nWhat the person saved.\n'));
+
+    expect(result.success).toBe(true);
+    expect(live.contentFor(projectId3, yjsStateId3)).toBe('= Chapter\n\nWhat the person saved.\n');
+    const inFile = await fileStore.read(projectId3, filePath3);
+    expect(inFile?.toString()).toBe('= Chapter\n\nWhat the person saved.\n');
+  });
+
+  it('writes the file before the collaborative document takes the text, as a git landing does', async () => {
+    const { useCase, fileStore, live } = await world();
+    const seenInFile: (string | undefined)[] = [];
+    const replace = live.replaceContent.bind(live);
+    live.replaceContent = async (projectId, yjsStateId, target, base) => {
+      const inFile = await fileStore.read(projectId, filePath3);
+      seenInFile.push(inFile?.toString());
+      return replace(projectId, yjsStateId, target, base);
+    };
+
+    await useCase.execute(actorId3, projectId3, fileNodeId3, Buffer.from('= Chapter\n\nSaved.\n'));
+
+    expect(seenInFile).toEqual(['= Chapter\n\nSaved.\n']);
+  });
+
+  it('gives the collaborative document the text with the file\'s line endings, as stored', async () => {
+    const { useCase, fileStore, live } = await world();
+    await fileStore.write(projectId3, filePath3, Buffer.from('= Chapter\r\n\r\nThe first draft.\r\n'));
+
+    await useCase.execute(actorId3, projectId3, fileNodeId3, Buffer.from('= Chapter\n\nSaved.\n'));
+
+    expect(live.contentFor(projectId3, yjsStateId3)).toBe('= Chapter\r\n\r\nSaved.\r\n');
+  });
+
+  it('keeps the save when the collaboration server cannot be reached, and says so: the file holds it for the next load', async () => {
+    const { useCase, fileStore, live, warnings } = await world();
+    live.failNext(new Error('collaboration server unreachable'));
+
+    const result = await useCase.execute(actorId3, projectId3, fileNodeId3, Buffer.from('= Chapter\n\nSaved.\n'));
+
+    expect(result.success).toBe(true);
+    const inFile = await fileStore.read(projectId3, filePath3);
+    expect(inFile?.toString()).toBe('= Chapter\n\nSaved.\n');
+    expect(warnings).toEqual([expect.stringContaining('collaborative document')]);
+  });
+
+  it('leaves the collaborative document alone when a browser is in the room and the save is refused', async () => {
+    const { useCase, sessions, live } = await world();
+    await sessions.open(projectId3, documentId3);
+
+    const result = await useCase.execute(actorId3, projectId3, fileNodeId3, Buffer.from('= Chapter\n\nSaved.\n'));
+
+    expect(result.success).toBe(false);
+    expect(live.contentFor(projectId3, yjsStateId3)).toBeUndefined();
+  });
+
+  it('does not decode bytes that are not text into the collaborative document', async () => {
+    const { useCase, live } = await world();
+
+    const result = await useCase.execute(actorId3, projectId3, fileNodeId3, Buffer.from([0x00, 0xFF, 0xFE, 0x00]));
+
+    expect(result.success).toBe(true);
+    expect(live.contentFor(projectId3, yjsStateId3)).toBeUndefined();
   });
 });

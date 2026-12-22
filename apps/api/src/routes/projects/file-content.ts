@@ -153,6 +153,8 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
           request.server.repos.document,
           request.server.stores.fileStore,
           request.server.repos.collaborationSession,
+          request.server.stores.collaborativeContentEditor,
+          requestLogger(request),
         );
 
         const result = await useCase.execute(actorId, projectId, fileNodeId, content);

@@ -9,6 +9,17 @@ mTLS as the existing endpoints; called only by `apps/api` through the existing `
 
 Versions are time-based numbers that only increase (research D6).
 
+**A file saved while its room is closed.** A document's saved live state remembers the SHA-256 of the bytes it last
+took from its file or wrote to it. A read of a dormant document whose file holds other bytes (a save through
+`PUT /projects/:p/files/:f/content` that did not reach collab, or any other file-store write) does not answer the
+saved state: it loads the room, and the load takes the file's text in as a change nobody made, which drops the
+journal, so an agent holding an older version is told to re-read. `read-content` answers `null` for such a document,
+so the API serves the file. A write-back never goes over a file whose bytes changed since the document last saw them:
+the file is kept, the refusal logged at error level with the room name, and the next load takes the file in. Writes
+that waited for git, and loads while git is at work, are left to git's landing (`apply-full-content`), which adopts
+the file it wrote. `PUT …/content` itself writes the file and then sends the text through `apply-full-content`, as a
+git landing does, so whichever room is open by then holds the save.
+
 ## `POST /internal/collab/read-versioned`
 
 `{ projectId, yjsStateId }` → `{ content: string | null, version }`. Closes the open revision first, so the version

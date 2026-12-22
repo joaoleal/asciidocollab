@@ -131,6 +131,12 @@ export interface RevisionRecorderOptions {
  */
 export class RevisionRecorderExtension implements Extension {
   /**
+   * Runs before every other extension, so the text is observed before anything else changes it once it
+   * is loaded: a file saved while the room was closed, taken in then, is journaled as a change nobody made.
+   */
+  readonly priority = 1000;
+
+  /**
    * @param options - The use case and the logger.
    */
   constructor(private readonly options: RevisionRecorderOptions) {}

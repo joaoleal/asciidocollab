@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Server } from '@hocuspocus/server';
+import { Server, type Extension } from '@hocuspocus/server';
 import * as Y from 'yjs';
 import { FilesystemProjectFileStore, FilesystemYjsStateStore } from '@asciidocollab/infrastructure';
 import type { DocumentRepository, FileNodeRepository, GitContentChangeMonitor, ProjectContentWrites } from '@asciidocollab/domain';
@@ -25,7 +25,11 @@ import { PersistenceExtension } from '../../src/extensions/persistence';
  * document whose file node can be moved — so a test sees exactly what a reopened room loads (the
  * persisted Yjs state, which outranks the file) and what its writeback puts on disk.
  */
-export async function persistedDocumentFixture(gitActivity?: GitContentChangeMonitor, contentWrites?: ProjectContentWrites) {
+export async function persistedDocumentFixture(
+  gitActivity?: GitContentChangeMonitor,
+  contentWrites?: ProjectContentWrites,
+  extensions: Extension[] = [],
+) {
   const storageRoot = await mkdtemp(path.join(tmpdir(), 'collab-landing-'));
   const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
   const yjsStateId = YjsStateId.create('11111111-e29b-41d4-a716-446655440111');
@@ -63,7 +67,7 @@ export async function persistedDocumentFixture(gitActivity?: GitContentChangeMon
   const yjsStateStore = new FilesystemYjsStateStore(storageRoot);
   const fileStore = new FilesystemProjectFileStore(storageRoot);
   const persistence = new PersistenceExtension(yjsStateStore, fileStore, documentRepository, fileNodeRepository, gitActivity, contentWrites);
-  const server = new Server({ port: 0, debounce: 5, maxDebounce: 50, extensions: [new UnloadGuardExtension(), persistence] });
+  const server = new Server({ port: 0, debounce: 5, maxDebounce: 50, extensions: [new UnloadGuardExtension(), persistence, ...extensions] });
   const roomName = `${projectId.value}/${yjsStateId.value}`;
 
   return {

@@ -169,7 +169,7 @@ export async function compositionRoot() {
     documentRepository,
   );
 
-  const liveGateway = new YjsLiveDocumentGateway(server.hocuspocus, yjsStateStore);
+  const liveGateway = new YjsLiveDocumentGateway(server.hocuspocus, yjsStateStore, persistenceExtension);
   const liveSide = {
     journal: revisionJournal,
     gateway: liveGateway,

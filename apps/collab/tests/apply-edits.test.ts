@@ -284,11 +284,16 @@ describe('replaceDocumentContent on a dormant document with persisted Yjs state'
   // A session can open between the file write and the landing reaching the server. It loads the
   // pre-landing state — but it is the same in-memory document the landing then reconciles, so the
   // editor sees the landed text live and its writeback carries it, rather than reverting it.
+  //
+  // Git is at work from its file write until its landing, as the git worker holds its lease that long: a
+  // room that loads in between keeps its state for the landing to reconcile.
   it('reconciles a session that opened between the file write and the landing', async () => {
-    const fixture = await persistedDocumentFixture();
+    let gitAtWork = false;
+    const fixture = await persistedDocumentFixture({ isChangingContent: async () => gitAtWork });
     try {
       await editInSession(fixture.server, fixture.roomName, (text) => text.insert(0, 'before the pull\n'));
       const landed = 'pulled content\n';
+      gitAtWork = true;
       await fixture.fileStore.write(fixture.projectId, FilePath.create('/intro.adoc'), Buffer.from(landed, 'utf8'));
 
       const session = await fixture.server.hocuspocus.openDirectConnection(fixture.roomName);
@@ -299,11 +304,12 @@ describe('replaceDocumentContent on a dormant document with persisted Yjs state'
         });
         expect(seenBeforeLanding).toBe('before the pull\n');
 
-        await replaceDocumentContent(fixture.server.hocuspocus, {
-          projectId: fixture.projectId.value,
-          yjsStateId: fixture.yjsStateId.value,
-          content: landed,
-        });
+        await replaceDocumentContent(
+          fixture.server.hocuspocus,
+          { projectId: fixture.projectId.value, yjsStateId: fixture.yjsStateId.value, content: landed },
+          fixture.persistence,
+        );
+        gitAtWork = false;
 
         let seenAfterLanding = '';
         await session.transact((document) => {
@@ -577,7 +583,10 @@ function encodeText(text: string): Buffer {
 }
 
 /** Stands in for the files: all of them have `\n` line breaks. */
-const plainTexts = { fileText: async (_room: string, document: Y.Doc) => document.getText('codemirror').toString() };
+const plainTexts = {
+  fileText: async (_room: string, document: Y.Doc) => document.getText('codemirror').toString(),
+  matchesFile: async () => true,
+};
 
 describe('readDocumentContent', () => {
   const PROJECT_ID = '770e8400-e29b-41d4-a716-446655440003';
