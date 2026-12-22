@@ -5,6 +5,7 @@ import type { UseReviewItemsResult } from '@/hooks/use-review-items';
 import { CommentRail } from '@/components/review/comment-rail';
 import { ReviewViewStateProvider } from '@/components/review/view-state';
 import { useReviewItems } from '@/hooks/use-review-items';
+import { recordAnimations } from '../../helpers/motion';
 
 jest.mock('@/components/avatar', () => ({
   Avatar: ({ displayName, avatarKey }: { displayName: string; avatarKey: string | null }) =>
@@ -324,5 +325,29 @@ describe('CommentRail', () => {
     primeHook([thread({ id: 'mine', author: { id: 'me', displayName: 'Me', avatarKey: null } })]);
     render(<CommentRail projectId="p1" documentId="d1" ydoc={null} role="editor" currentUserId="me" />);
     expect(screen.getByTestId('review-edit')).toBeInTheDocument();
+  });
+
+  test('when a thread leaves the list, the cards below it slide up instead of jumping', () => {
+    const animations = recordAnimations();
+    // Lays each card out by its place in the list, 80 px apart, as a browser would after each render.
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const siblings = this.dataset.flipKey === undefined ? [] : [...(this.parentElement?.children ?? [])];
+      return DOMRect.fromRect({ x: 0, y: Math.max(siblings.indexOf(this), 0) * 80, width: 300, height: 80 });
+    };
+    try {
+      primeHook([thread({ id: 'c1' }), thread({ id: 'c2' }), thread({ id: 'c3' })]);
+      const { rerender } = renderRail();
+      primeHook([thread({ id: 'c1' }), thread({ id: 'c3' })]);
+      rerender(<CommentRail projectId="p1" documentId="d1" ydoc={null} role="editor" />);
+
+      expect(animations.calls).toHaveLength(1);
+      const [call] = animations.calls;
+      expect(call.element instanceof HTMLElement ? call.element.dataset.flipKey : undefined).toBe('c3');
+      expect(call.keyframes[0]).toEqual({ transform: 'translateY(80px)' });
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+      animations.restore();
+    }
   });
 });
