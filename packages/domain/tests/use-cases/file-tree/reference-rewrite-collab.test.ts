@@ -1,8 +1,7 @@
 import {
   rewriteReferencesForPathChanges,
   clearMainFileIfMatches,
-  type ReferenceRewriteDeps,
-} from '../../../src/use-cases/file-tree/reference-rewrite';
+  type ReferenceRewriteDeps, type RenderAttributesOf } from '../../../src/use-cases/file-tree/reference-rewrite';
 import { RenameFileUseCase } from '../../../src/use-cases/file-tree/rename-file';
 import { MoveFileUseCase } from '../../../src/use-cases/file-tree/move-file';
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
@@ -520,6 +519,11 @@ describe('clearMainFileIfMatches', () => {
   });
 });
 
+/** A main file whose image sits in a region only the PDF render takes, under that region's imagesdir. */
+function pdfOnlyRegion(target: string): string {
+  return `= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\n\nimage::${target}[]\nendif::[]\n`;
+}
+
 describe('rewriteReferencesForPathChanges — image targets resolve from the project root and imagesdir', () => {
   const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
   const rootId = FileNodeId.create('880e8400-e29b-41d4-a716-446655440004');
@@ -554,8 +558,12 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     ));
   }
 
-  function rewrite(changes: Array<[string, string]>) {
-    return rewriteReferencesForPathChanges({ fileNodeRepo, fileStore, projectRepo, renderConfigRepo }, projectId, new Map(changes));
+  function rewrite(changes: Array<[string, string]>, renderAttributes?: RenderAttributesOf) {
+    return rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore, projectRepo, renderConfigRepo, ...(renderAttributes && { renderAttributes }) },
+      projectId,
+      new Map(changes),
+    );
   }
 
   beforeEach(async () => {
@@ -595,19 +603,27 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
   });
 
   it.each([
-    ['an include the HTML render leaves out', 'ifndef::backend-html5[]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n', {}],
-    ['an include a custom attribute turns off', 'ifndef::print[]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n', { print: '' }],
-  ])('rewrites an image without the imagesdir of %s', async (_case, include, customAttributes) => {
-    await renderConfigRepo.save(new ProjectRenderConfig(
-      ProjectRenderConfigId.create('22222222-2222-4222-8222-222222222222'), projectId, { imagesdir: 'images', customAttributes },
-    ));
+    ['an include the HTML render leaves out', 'ifndef::backend-html5[]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n', new Map()],
+    ['an include a render option turns off', 'ifeval::["{doctype}" != "book"]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n', new Map([['doctype', 'book']])],
+  ])('rewrites an image without the imagesdir of %s', async (_case, include, options) => {
+    await setProjectImagesdir('images');
     await write(mainPath, `= Main\n\n${include}\nimage::pic.png[]\n`);
     await write(chapterPath, ':imagesdir: print\n');
 
-    const result = await rewrite([['images/pic.png', 'images/photo.png']]);
+    const result = await rewrite([['images/pic.png', 'images/photo.png']], () => new Map([...options, ['imagesdir', 'images']]));
 
     expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
     expect(await read(mainPath)).toBe(`= Main\n\n${include}\nimage::photo.png[]\n`);
+  });
+
+  it('rewrites an image inside a region only another render takes, under that region\'s imagesdir', async () => {
+    await setProjectImagesdir('images');
+    await write(mainPath, pdfOnlyRegion('a.png'));
+
+    const result = await rewrite([['print/a.png', 'print/b.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe(pdfOnlyRegion('b.png'));
   });
 
   it('leaves an image alone when the renamed file only sits beside the referencing file', async () => {

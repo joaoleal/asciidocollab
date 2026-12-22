@@ -864,7 +864,8 @@ export function useEditorMount({
   // client, warm it up off the typing path, and once the engine is ready reconfigure the grammar
   // compartment to the live lint source (which flips `grammarActive`, disabling nspell above). If the
   // WASM engine fails to load, `grammarActive` stays false so the editor remains fully usable with the
-  // nspell fallback (graceful degradation — Principle X). When inactive, the compartment is emptied.
+  // nspell fallback (graceful degradation — Principle X). When inactive, the compartment is emptied. A
+  // view rebuilt for a new `remountKey` starts with an empty compartment, so it runs again then.
   useEffect(() => {
     const view = viewReference.current;
     if (!view) return;
@@ -929,7 +930,7 @@ export function useEditorMount({
     setGrammarActive(false);
     onGrammarStatusChangeReference.current?.('disabled');
     return;
-  }, [grammarWanted, grammarDialect, ignoreGrammarIssue]);
+  }, [grammarWanted, grammarDialect, ignoreGrammarIssue, remountKey]);
 
   // Reconcile the whole project dictionary into the worker once grammar is active and whenever the
   // terms change, so accepted terms stop being flagged AND removed/cleared terms are flagged again —

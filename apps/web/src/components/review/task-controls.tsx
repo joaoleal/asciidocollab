@@ -88,7 +88,9 @@ export function ReviewTaskControls({
   const latestListed = useRef(listed);
   latestListed.current = listed;
   const answerIsNewer = saved !== null && (saved.listed === listed || saved.answer.updatedAt > listed.updatedAt);
-  const item = answerIsNewer ? { ...listed, ...saved.answer } : listed;
+  const item = answerIsNewer
+    ? { ...listed, ...saved.answer, assignee: saved.answer.assignee, dueDate: saved.answer.dueDate }
+    : listed;
   const dueInputReference = useRef<HTMLInputElement>(null);
 
   if (readOnly) return null;

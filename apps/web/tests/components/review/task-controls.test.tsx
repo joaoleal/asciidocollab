@@ -149,6 +149,20 @@ describe('ReviewTaskControls', () => {
     );
   });
 
+  test('a cleared due date stays cleared when the answer leaves it out', async () => {
+    const members = [{ id: 'u2', displayName: 'Bob' }];
+    const listed = task({ dueDate: '2026-09-15', updatedAt: '2026-01-01T00:00:00.000Z' });
+    // The fixture sets no due date, as the API's answer carries none once it is cleared.
+    const answer = task({ updatedAt: '2026-01-01T00:00:01.000Z' });
+    mockAssign.mockResolvedValueOnce(answer);
+    render(<ReviewTaskControls projectId="p1" item={listed} members={members} />);
+
+    fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '' } });
+    await waitFor(() => expect(screen.getByTestId('task-controls-due-date')).toHaveValue(''));
+    fireEvent.click(screen.getByRole('button', { name: 'Bob' }));
+    await waitFor(() => expect(mockAssign).toHaveBeenLastCalledWith('p1', 't1', { assigneeId: 'u2', dueDate: null }));
+  });
+
   test('editing the due date calls assignTask with the new value', async () => {
     render(<ReviewTaskControls projectId="p1" item={task()} />);
     fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '2026-09-15' } });

@@ -89,6 +89,12 @@ describe('solidifyMermaidColors', () => {
     );
   });
 
+  it('writes a colour in an attribute, and leaves one a label names', () => {
+    expect(solidifyMermaidColors(svg('<rect fill="rgba(0, 0, 0, 0.5)"/><text>overlay: rgba(0, 0, 0, 0.5) or hsl(0, 100%, 50%)</text>'))).toBe(
+      svg('<rect fill="#808080"/><text>overlay: rgba(0, 0, 0, 0.5) or hsl(0, 100%, 50%)</text>'),
+    );
+  });
+
   it.each(['#e8e8e8', 'rgb(1, 2, 3)', 'transparent', 'rgba(var(--ink), 0.5)', 'hsl(var(--ink))'])('leaves %s as it is', (color) => {
     const markup = svg(`<rect fill="${color}"/>`);
     expect(solidifyMermaidColors(markup)).toBe(markup);

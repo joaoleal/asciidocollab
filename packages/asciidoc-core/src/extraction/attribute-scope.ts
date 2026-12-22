@@ -206,12 +206,59 @@ export interface IncludedFileReader {
   readonly resolveInclude: (fromFileId: string, target: string) => string | null;
   /** Attributes the renderer sets outside the source, used only to decide conditional regions. */
   readonly seedAttributes?: ReadonlyMap<string, string>;
+  /**
+   * The include budget and parsed files to share with other scopes, so a caller that asks for many
+   * files bounds its work once instead of once per file; a fresh one per call when absent.
+   */
+  readonly budget?: IncludeWalkBudget;
 }
 
 /**
- * A step that folds one document-order event into `attributes`. With `includes`, a conditional region
- * that is inactive contributes nothing, and an include applies what the part of the file it takes
- * sets, every time it is included, within the limits the include assembler sets.
+ * The work a series of include walks may do together: at most `MAX_INCLUDE_EXPANSIONS` includes,
+ * with the part of each file an include takes parsed once. Share one across the scopes of one task;
+ * the files must not change while it is in use.
+ */
+export class IncludeWalkBudget {
+  private expansions = 0;
+  private readonly parts = new Map<string, WalkEvent[]>();
+
+  /**
+   * Counts one include against the budget.
+   *
+   * @returns Whether the budget allowed it; once spent, every later include is refused.
+   */
+  spend(): boolean {
+    if (this.expansions >= MAX_INCLUDE_EXPANSIONS) return false;
+    this.expansions += 1;
+    return true;
+  }
+
+  /**
+   * The document-order events of the part of a file one include takes, parsed on first use.
+   *
+   * @param fileId - The included file.
+   * @param attributeList - The include directive's attribute list, which may select lines or tags.
+   * @param read - Returns the file's content, or null if unavailable.
+   * @returns The events, empty for a file that cannot be read.
+   */
+  eventsOf(fileId: string, attributeList: string, read: (fileId: string) => string | null): WalkEvent[] {
+    const key = `${fileId}\n${attributeList}`;
+    let events = this.parts.get(key);
+    if (events === undefined) {
+      const content = read(fileId);
+      events = content === null ? [] : documentOrderEvents(selectIncludedLines(content, attributeList));
+      this.parts.set(key, events);
+    }
+    return events;
+  }
+}
+
+/**
+ * A step that folds one document-order event into `attributes`. With `includes`, an include applies
+ * what the part of the file it takes sets, every time it is included, within the limits the include
+ * assembler sets, and leaves out what an inactive conditional region of an included file sets. The
+ * file's own lines count whatever region holds them, as the inheritance walk counts them, so a
+ * position inside a region another backend renders still sees that region's values.
  */
 function attributeFolder(attributes: Map<string, string>, includes: IncludedFileReader | undefined): (event: WalkEvent) => void {
   if (includes === undefined) {
@@ -219,19 +266,7 @@ function attributeFolder(attributes: Map<string, string>, includes: IncludedFile
       if (event.kind === 'attribute' || event.kind === 'inline-set') applyAttributeEvent(event, attributes);
     };
   }
-  // A file may be included many times, so each part taken of it is scanned once.
-  const eventsOfPart = new Map<string, WalkEvent[]>();
-  const eventsOf = (fileId: string, attributeList: string): WalkEvent[] => {
-    const key = `${fileId}\n${attributeList}`;
-    let events = eventsOfPart.get(key);
-    if (events === undefined) {
-      const content = includes.readContent(fileId);
-      events = content === null ? [] : documentOrderEvents(selectIncludedLines(content, attributeList));
-      eventsOfPart.set(key, events);
-    }
-    return events;
-  };
-  let expansions = 0;
+  const budget = includes.budget ?? new IncludeWalkBudget();
   const folderFor = (ancestors: readonly string[], fileId: string): ((event: WalkEvent) => void) => {
     const regions = new ConditionalRegionStack();
     const chain = [...ancestors, fileId];
@@ -244,17 +279,15 @@ function attributeFolder(attributes: Map<string, string>, includes: IncludedFile
         regions.close();
         return;
       }
-      if (!regions.isActive()) return;
       if (event.kind === 'attribute' || event.kind === 'inline-set') {
-        applyAttributeEvent(event, attributes);
+        if (ancestors.length === 0 || regions.isActive()) applyAttributeEvent(event, attributes);
         return;
       }
-      if (chain.length > MAX_INCLUDE_DEPTH || expansions >= MAX_INCLUDE_EXPANSIONS) return;
+      if (!regions.isActive() || chain.length > MAX_INCLUDE_DEPTH) return;
       const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
-      if (includedId === null || chain.includes(includedId)) return;
-      expansions += 1;
+      if (includedId === null || chain.includes(includedId) || !budget.spend()) return;
       const applyIncluded = folderFor(chain, includedId);
-      for (const inner of eventsOf(includedId, event.match[2])) applyIncluded(inner);
+      for (const inner of budget.eventsOf(includedId, event.match[2], includes.readContent)) applyIncluded(inner);
     };
   };
   return folderFor([], includes.fileId);

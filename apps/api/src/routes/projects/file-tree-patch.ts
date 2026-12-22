@@ -1,3 +1,4 @@
+import { renderAttributesOf } from '../../lib/render-attributes';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   RenameFileUseCase,
@@ -65,6 +66,7 @@ export async function fileTreePatchRoutes(app: FastifyInstance): Promise<void> {
             request.server.stores.collaborativeContentEditor,
             request.server.stores.collaborativeContentEditor,
             request.server.repos.projectRenderConfig,
+            renderAttributesOf,
           );
           const renameResult = await renameUseCase.execute(actorId, fileNodeId, name, projectId, requestContextFrom(request));
           if (!renameResult.success) return sendFileTreeError(reply, renameResult.error);
@@ -80,6 +82,7 @@ export async function fileTreePatchRoutes(app: FastifyInstance): Promise<void> {
             request.server.stores.collaborativeContentEditor,
             request.server.repos.project,
             request.server.repos.projectRenderConfig,
+            renderAttributesOf,
           );
           const newParentId = FileNodeId.create(parentId);
           const moveResult = await moveUseCase.execute(actorId, projectId, fileNodeId, newParentId, requestContextFrom(request));
@@ -110,6 +113,7 @@ export async function fileTreePatchRoutes(app: FastifyInstance): Promise<void> {
             request.server.stores.collaborativeContentEditor,
             request.server.stores.collaborativeContentEditor,
             request.server.repos.projectRenderConfig,
+            renderAttributesOf,
           );
           const result = await useCase.execute(actorId, fileNodeId, name, projectId, requestContextFrom(request));
           if (!result.success) return sendFileTreeError(reply, result.error);
@@ -131,6 +135,7 @@ export async function fileTreePatchRoutes(app: FastifyInstance): Promise<void> {
             request.server.stores.collaborativeContentEditor,
             request.server.repos.project,
             request.server.repos.projectRenderConfig,
+            renderAttributesOf,
           );
           const newParentId = FileNodeId.create(parentId);
           const result = await useCase.execute(actorId, projectId, fileNodeId, newParentId, requestContextFrom(request));

@@ -6,6 +6,7 @@ import {
   resolveAttributeReferences,
   resolveAttributeScope,
   resolveAttributeScopesAt,
+  IncludeWalkBudget,
   resolveRenderedAttributeScopesAt,
   buildIncludeGraphWithInheritance,
   extractSymbols,
@@ -363,6 +364,21 @@ describe('resolveRenderedAttributeScopesAt', () => {
         'main.adoc': 'include::settings.adoc[]\n\nimage::x.png[]\n',
         'settings.adoc': 'ifdef::print[]\n:imagesdir: print\nendif::[]\n',
       })).toBe('proj');
+    });
+
+    test('the file\'s own lines count whatever region holds them', () => {
+      expect(scopeAfter({ 'main.adoc': 'ifdef::backend-pdf[]\n:imagesdir: print\n\nimage::x.png[]\nendif::[]\n' })).toBe('print');
+    });
+
+    test('a budget shared between walks bounds their includes together', () => {
+      const budget = new IncludeWalkBudget();
+      const files = new Map([['main.adoc', 'include::a.adoc[]\n\nimage::x.png[]\n'], ['a.adoc', ':imagesdir: images\n']]);
+      const scopeWith = () => resolveRenderedAttributeScopesAt(files.get('main.adoc') ?? '', [20], {
+        includes: { fileId: 'main.adoc', readContent: (id) => files.get(id) ?? null, resolveInclude: (_from, target) => target, budget },
+      })[0].get('imagesdir');
+      for (let spent = 1; spent < 10_000; spent += 1) budget.spend();
+      expect(scopeWith()).toBe('images');
+      expect(scopeWith()).toBeUndefined();
     });
 
     test('a file included again applies again', () => {

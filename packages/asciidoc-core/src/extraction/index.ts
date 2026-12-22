@@ -41,6 +41,7 @@ export {
   resolveAttributeScope,
   resolveAttributeScopesAt,
   resolveRenderedAttributeScopesAt,
+  IncludeWalkBudget,
   type DocumentStartAttributes,
   type IncludedFileReader,
   type ResolvedAttributeReference,

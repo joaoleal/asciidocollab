@@ -33,3 +33,10 @@ export const SVG_ROOT_OPEN_RE = /(<svg\b[^>]*>)/;
 // an unbounded attacker-controlled stream, so the two bounded `[^>]*` runs inside one tag cannot be
 // driven into pathological backtracking here.
 export const INNER_LABEL_TSPAN_RE = /<tspan\b[^>]*\btext-inner-tspan\b[^>]*>([^<]*)<\/tspan>/g;
+
+/**
+ * Matches the places a mermaid SVG writes colours: a whole `<style>` element (mermaid's CSS holds no
+ * `<`), or a single tag with its attributes. Label text between tags is never matched, so a colour a
+ * label merely names stays as written. Bounded input, as above.
+ */
+export const STYLE_OR_TAG_RE = /<style\b[^>]*>[^<]*<\/style>|<[^>]*>/g;

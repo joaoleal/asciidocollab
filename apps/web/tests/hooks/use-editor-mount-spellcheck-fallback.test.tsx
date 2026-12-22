@@ -36,7 +36,17 @@ jest.mock('@/lib/codemirror/editor-spellcheck-linter', () => ({
 
 const noop = (): void => undefined;
 
-function Harness({ grammarEnabled }: { grammarEnabled: boolean }): React.JSX.Element {
+/** How many live grammar sources the editor installed (a view starts with an inert one). */
+let grammarLinters = 0;
+jest.mock('@/lib/codemirror/editor-grammar-linter', () => ({
+  ...(jest.requireActual('@/lib/codemirror/editor-grammar-linter') as object),
+  createGrammarLinter: (deps: unknown) => {
+    if (deps !== null) grammarLinters += 1;
+    return [];
+  },
+}));
+
+function Harness({ grammarEnabled, remountKey }: { grammarEnabled: boolean; remountKey?: string }): React.JSX.Element {
   const result = useEditorMount({
     content: 'Plan the utilisation.\n',
     canEdit: true,
@@ -47,6 +57,7 @@ function Harness({ grammarEnabled }: { grammarEnabled: boolean }): React.JSX.Ele
     spellcheckEnabled: true,
     grammarEnabled,
     grammarLanguageIsEnglish: true,
+    remountKey,
   });
   return <div ref={result.containerReference} />;
 }
@@ -66,6 +77,7 @@ describe('the fallback spell checker', () => {
     engine.status = 'loading';
     engine.listeners.clear();
     spellcheckers.length = 0;
+    grammarLinters = 0;
   });
 
   it('stays off while the grammar engine loads and once it runs', async () => {
@@ -73,6 +85,18 @@ describe('the fallback spell checker', () => {
     expect(spellcheckers).not.toContain(true);
     await finishWarmUp('ready');
     expect(spellcheckers).not.toContain(true);
+  });
+
+  it('checks again in a view rebuilt after a reconnection', async () => {
+    const { rerender } = render(<Harness grammarEnabled remountKey="room" />);
+    await act(async () => { await Promise.resolve(); });
+    await finishWarmUp('ready');
+    const installed = grammarLinters;
+
+    await act(async () => { rerender(<Harness grammarEnabled />); });
+    await act(async () => { rerender(<Harness grammarEnabled remountKey="room" />); });
+    await finishWarmUp('ready');
+    expect(grammarLinters).toBeGreaterThan(installed);
   });
 
   it('takes over when the grammar engine fails to load', async () => {

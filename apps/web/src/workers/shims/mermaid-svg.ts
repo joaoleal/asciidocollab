@@ -26,7 +26,7 @@
  * It runs only on the PDF path (the shim); the on-screen preview keeps mermaid's native output untouched.
  */
 
-import { INNER_LABEL_TSPAN_RE } from './bounded-svg-patterns';
+import { INNER_LABEL_TSPAN_RE, STYLE_OR_TAG_RE } from './bounded-svg-patterns';
 
 /**
  * Flatten mermaid's nested per-word label tspans into one text run per row so prawn-svg lays the text
@@ -63,13 +63,18 @@ function numbersIn(list: string): number[] {
  *
  * Prawn-svg reads neither form and paints a colour it cannot read black, so the pale box behind the text on
  * an arrow came out black with the text hidden in it. A translucent colour becomes what it looks like over
- * the white page. A colour that does not parse is left as it is.
+ * the white page. A colour that does not parse is left as it is, and so is a colour a label's text names.
  *
  * @param svg - The mermaid-rendered SVG markup.
  * @returns The SVG with those colours in hexadecimal.
  */
 export function solidifyMermaidColors(svg: string): string {
-  return svg
+  return svg.replaceAll(STYLE_OR_TAG_RE, solidifyColorsIn);
+}
+
+/** Writes the `rgba(…)` and `hsl(…)` colours of one piece of markup as `#rrggbb`. */
+function solidifyColorsIn(markup: string): string {
+  return markup
     .replaceAll(RGBA_RE, (color, list: string) => {
       const values = numbersIn(list);
       if (values.length !== 4 || values.some((value) => Number.isNaN(value))) return color;

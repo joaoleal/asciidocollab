@@ -51,6 +51,11 @@ function mermaidBlockOf(text: string): RenderableBlock {
   return block;
 }
 
+/** A document whose first diagram stays the same and whose second is `second`. */
+function twoDiagrams(second: string): string {
+  return `[mermaid]\n----\ngraph TD; A-->B\n----\n\n[mermaid]\n----\n${second}\n----\n`;
+}
+
 describe('createMermaidPrerenderer', () => {
   it('selects only mermaid diagrams, ignoring other diagram engines and math', async () => {
     const prerenderer = createMermaidPrerenderer({
@@ -95,6 +100,22 @@ describe('createMermaidPrerenderer', () => {
 
     expect(first.assets[0].sourceHash).toBe(second.assets[0].sourceHash);
     expect([...first.assets[0].bytes]).toEqual([...second.assets[0].bytes]);
+  });
+
+  it('draws only the diagrams that changed since the last run', async () => {
+    const sources: string[] = [];
+    const counting: MermaidRenderer = async (_config, source) => {
+      sources.push(source);
+      return `<svg data-source="${source}"></svg>`;
+    };
+    const prerenderer = createMermaidPrerenderer({ mermaidRenderer: counting, scheduleIdle: runNow });
+
+    const first = await prerenderer.prerender(twoDiagrams('graph TD; C-->D'));
+    const second = await prerenderer.prerender(twoDiagrams('graph TD; C-->E'));
+
+    expect(sources).toEqual(['graph TD; A-->B', 'graph TD; C-->D', 'graph TD; C-->E']);
+    expect(second.assets[0]).toEqual(first.assets[0]);
+    expect(second.assets).toHaveLength(2);
   });
 
   it('schedules its work through the idle scheduler seam', async () => {

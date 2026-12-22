@@ -23,7 +23,7 @@ import { Result } from '../../types/result';
 import { FileNode } from '../../entities/file-node';
 import { Timestamps } from '../../value-objects/common/timestamps';
 import { cascadePathUpdate, buildParentPath } from './file-tree-helpers';
-import { rewriteReferencesForPathChanges, capturePathChanges } from './reference-rewrite';
+import { rewriteReferencesForPathChanges, capturePathChanges, type RenderAttributesOf } from './reference-rewrite';
 
 /** Moves a file or folder to a different parent folder within the same project. */
 export class MoveFileUseCase {
@@ -45,6 +45,8 @@ export class MoveFileUseCase {
     // is found where it is rendered from (the main file's `:imagesdir:` reaches the files it includes).
     private readonly projectRepo?: Pick<ProjectRepository, 'findById'>,
     private readonly renderConfigRepo?: Pick<ProjectRenderConfigRepository, 'findByProjectId'>,
+    // Optional: the attributes a render configuration sets, so conditions on any option are decided as rendered.
+    private readonly renderAttributes?: RenderAttributesOf,
   ) {}
 
   /** Validates membership, moves the file on disk to its new parent path, and updates the database record. */
@@ -129,6 +131,7 @@ export class MoveFileUseCase {
           ...(this.logger && { logger: this.logger }),
           ...(this.projectRepo && { projectRepo: this.projectRepo }),
           ...(this.renderConfigRepo && { renderConfigRepo: this.renderConfigRepo }),
+          ...(this.renderAttributes && { renderAttributes: this.renderAttributes }),
         },
         projectId,
         pathChanges,

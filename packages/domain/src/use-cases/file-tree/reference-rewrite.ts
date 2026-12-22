@@ -6,6 +6,7 @@ import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { ProjectRepository } from '../../ports/project/project.repository';
 import { ProjectRenderConfigRepository } from '../../ports/project/project-render-config.repository';
+import type { RenderConfigData } from '../../entities/project-render-config';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { CollaborativeContentEditor, ContentReplacement } from '../../ports/storage/collaborative-content-editor';
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
@@ -17,6 +18,7 @@ import {
   referenceFormOf,
   referenceTargetFor,
   resolveRenderedAttributeScopesAt,
+  IncludeWalkBudget,
   restoreLineEndings,
   substitutePathAttributes,
 } from '@asciidocollab/asciidoc-core';
@@ -86,9 +88,22 @@ export interface ReferenceRewriteDeps {
    * reaches the files it includes, so an image reference in an included file resolves as rendered.
    */
   projectRepo?: Pick<ProjectRepository, 'findById'>;
-  /** Optional: supplies the project-wide `imagesdir` render option, the default a document can override. */
+  /** Optional: supplies the project's render options, the defaults a document can override. */
   renderConfigRepo?: Pick<ProjectRenderConfigRepository, 'findByProjectId'>;
+  /**
+   * Optional: the attributes a saved render configuration sets, as the renderer receives them (lowercase
+   * name → value, without the soft-default `@`). Without it only the `imagesdir` option counts.
+   */
+  renderAttributes?: RenderAttributesOf;
 }
+
+/**
+ * Turns a saved render configuration into the attributes it sets.
+ *
+ * @param config - The saved render configuration.
+ * @returns Lowercase attribute name → value, without the soft-default `@`.
+ */
+export type RenderAttributesOf = (config: RenderConfigData) => ReadonlyMap<string, string>;
 
 /** A reference edit located by offset within its file, with the literal text it replaces. */
 interface ReferenceEdit {
@@ -114,21 +129,19 @@ const ATTRIBUTE_REFERENCE = /\{[A-Za-z0-9][\w-]*\}/;
 
 /**
  * The attributes every document starts from before its own lines and its includers: the project's
- * custom attributes, which conditional regions and include targets read, and its `imagesdir` render
- * option. They reach the renderer as defaults a document's own entries replace.
+ * render options, which conditional regions, include targets and image targets read. They reach the
+ * renderer as defaults a document's own entries replace.
  */
 async function projectAttributeSeed(
   deps: ReferenceRewriteDeps,
   projectId: ProjectId,
 ): Promise<ReadonlyMap<string, string>> {
   const config = await deps.renderConfigRepo?.findByProjectId(projectId);
-  const seed = new Map<string, string>();
-  for (const [name, value] of Object.entries(config?.config.customAttributes ?? {})) {
-    if (typeof value === 'string') seed.set(name.trim().toLowerCase(), value);
-  }
-  const imagesdir = config?.config.imagesdir;
-  if (typeof imagesdir === 'string' && imagesdir.trim() !== '') seed.set('imagesdir', imagesdir.trim());
-  return seed;
+  if (config === null || config === undefined) return NO_DOCUMENT_ATTRIBUTES;
+  if (deps.renderAttributes !== undefined) return deps.renderAttributes(config.config);
+  const imagesdir = config.config.imagesdir;
+  if (typeof imagesdir !== 'string' || imagesdir.trim() === '') return NO_DOCUMENT_ATTRIBUTES;
+  return new Map([['imagesdir', imagesdir.trim()]]);
 }
 
 /** Split a reference target into its path part and optional `#fragment` (xref only). */
@@ -196,21 +209,26 @@ export async function rewriteReferencesForPathChanges(
     project?.mainFileNodeId?.value ?? null,
   );
   const projectSeed = await projectAttributeSeed(deps, projectId);
+  // One budget for the whole rewrite: every document's scopes share the include limit and the parsed files.
+  const budget = new IncludeWalkBudget();
 
   for (const { node, content, original, document } of scanned) {
     const fromPath = stripLeadingSlash(node.path.value);
 
     const references = extractReferences(node.id.value, content)
       .filter((reference): reference is PathReference => reference.kind !== 'attributeRef');
-    const scopes = resolveRenderedAttributeScopesAt(content, references.map((reference) => reference.range.from), {
+    // Only an image target resolves against the attributes in effect at it.
+    const images = references.filter((reference) => reference.kind === 'image');
+    const imageScopes = resolveRenderedAttributeScopesAt(content, images.map((reference) => reference.range.from), {
       projectDefaults: projectSeed,
       inherited: inherited.attributes.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES,
       inheritedUnsets: inherited.unsets.get(node.id.value),
-      includes: inherited.includesOf(node.id.value),
+      includes: { ...inherited.includesOf(node.id.value), budget },
     });
+    const scopeOf = new Map(images.map((reference, index) => [reference, imageScopes[index]]));
 
     const edits: ReferenceEdit[] = [];
-    for (const [index, reference] of references.entries()) {
+    for (const reference of references) {
       const { pathPart, fragment } = splitTarget(reference);
       if (pathPart === '') continue;
       // A target with `{attr}` references is templated; we can't rewrite it to a literal
@@ -221,7 +239,7 @@ export async function rewriteReferencesForPathChanges(
 
       // An image resolves from the project root plus the `:imagesdir:` in effect at the macro; an
       // include or xref from the referencing file's folder.
-      const scope = scopes[index];
+      const scope = scopeOf.get(reference) ?? projectSeed;
       const resolveTarget = (target: string) => {
         if (reference.kind === 'image') return resolveImageTarget(target, scope);
         // An include Asciidoctor reads as a URL (`ch:one.adoc`) names no file; a cross reference is a path.
