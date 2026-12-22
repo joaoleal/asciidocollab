@@ -888,13 +888,16 @@ export function useEditorMount({
       // failed status — so it is swallowed and warm-up proceeds to report it.
       // Only a real change is sent: setting the dialect empties the client's cached results, and this
       // effect also runs for every new view (a file switch) with the dialect unchanged.
-      // It counts as given once the engine has taken it, so one it refused is offered again next time.
-      const dialectApplied = client && grammarDialectApplied.current !== grammarDialect
-        ? client.setDialect(grammarDialect).then(
-          () => { grammarDialectApplied.current = grammarDialect; },
-          () => { grammarDialectApplied.current = null; },
-        )
-        : Promise.resolve(undefined);
+      // It counts as given as soon as it is sent, so a quick switch back is sent too; one the engine
+      // refuses is forgotten, unless another has been sent since, so it is offered again next time.
+      let dialectApplied: Promise<void> = Promise.resolve();
+      if (client && grammarDialectApplied.current !== grammarDialect) {
+        const requested = grammarDialect;
+        grammarDialectApplied.current = requested;
+        dialectApplied = client.setDialect(requested).catch(() => {
+          if (grammarDialectApplied.current === requested) grammarDialectApplied.current = null;
+        });
+      }
       if (!client) {
         client = createHarperWorkerClient(createHarperEngine(grammarDialect));
         harperClientReference.current = client;

@@ -6,7 +6,7 @@ jest.mock('@/lib/codemirror/asciidoc-language', () => ({ asciidoc: () => [] }));
 jest.mock('@/lib/create-harper-worker', () => ({ createHarperEngine: () => ({}) }));
 
 /** The engine as this suite drives it: it stays on `loading` until a test finishes its warm-up. */
-const engine = { status: 'loading', listeners: new Set<() => void>(), finish: (): void => undefined, dialectChanges: 0, dialectFails: false };
+const engine = { status: 'loading', listeners: new Set<() => void>(), finish: (): void => undefined, dialectChanges: 0, dialectFails: false, dialectsSent: [] as string[], holdDialect: false };
 jest.mock('@/lib/codemirror/harper/harper-worker-client', () => ({
   ...(jest.requireActual('@/lib/codemirror/harper/harper-worker-client') as object),
   createHarperWorkerClient: () => ({
@@ -16,8 +16,10 @@ jest.mock('@/lib/codemirror/harper/harper-worker-client', () => ({
       return () => engine.listeners.delete(listener);
     },
     isReady: () => engine.status === 'ready',
-    setDialect: async () => {
+    setDialect: async (dialect: string) => {
       engine.dialectChanges += 1;
+      engine.dialectsSent.push(dialect);
+      if (engine.holdDialect) await new Promise<never>(() => undefined);
       if (engine.dialectFails) throw new Error('worker busy');
     },
     warmUp: () => new Promise<void>((resolve) => { engine.finish = resolve; }),
@@ -83,6 +85,8 @@ describe('the fallback spell checker', () => {
     engine.listeners.clear();
     engine.dialectChanges = 0;
     engine.dialectFails = false;
+    engine.dialectsSent = [];
+    engine.holdDialect = false;
     spellcheckers.length = 0;
     grammarLinters = 0;
   });
@@ -186,6 +190,16 @@ describe('the fallback spell checker', () => {
     await act(async () => { rerender(<Harness grammarEnabled remountKey="second" dialect="en-GB" />); });
     await finishWarmUp('ready');
     expect(engine.dialectChanges).toBe(2);
+  });
+
+  it('sends the dialect switched back to while the switch away is still pending', async () => {
+    const { rerender } = render(<Harness grammarEnabled dialect="en-US" />);
+    await act(async () => { await Promise.resolve(); });
+    await finishWarmUp('ready');
+    engine.holdDialect = true;
+    await act(async () => { rerender(<Harness grammarEnabled dialect="en-GB" />); });
+    await act(async () => { rerender(<Harness grammarEnabled dialect="en-US" />); });
+    expect(engine.dialectsSent).toEqual(['en-GB', 'en-US']);
   });
 
   it('takes over when the grammar engine fails to load', async () => {
