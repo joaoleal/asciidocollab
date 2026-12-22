@@ -32,6 +32,7 @@ jest.mock('@codemirror/view', () => {
         of: (function_: unknown) => ({ _isUpdateListener: true, _fn: function_ }),
       };
       static lineWrapping: object = {};
+      static theme = () => ({});
       static editable: { of: (value: unknown) => object } = { of: (value: unknown) => ({ editable: value }) };
       static domEventHandlers: (handlers: Record<string, unknown>) => object = (
         handlers: Record<string, unknown>,

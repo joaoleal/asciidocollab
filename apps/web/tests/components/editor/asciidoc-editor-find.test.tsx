@@ -13,6 +13,7 @@ jest.mock('@codemirror/view', () => ({
     state: { doc: { toString: () => string } };
     static updateListener: { of: (function_: unknown) => object } = { of: (function_: unknown) => ({ function_ }) };
     static lineWrapping: object = {};
+    static theme = () => ({});
     static editable: { of: (value: unknown) => object } = { of: (value: unknown) => ({ editable: value }) };
     static domEventHandlers: (handlers: unknown) => object = (_handlers: unknown) => ({});
     static inputHandler: { of: (function_: unknown) => object } = { of: (function_: unknown) => ({ function_ }) };
