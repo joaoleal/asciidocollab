@@ -524,3 +524,52 @@ describe('renderGatingAttributes', () => {
     expect(gating.get('print')).toBe('');
   });
 });
+
+describe('conditions read what the document itself declares over the render seed', () => {
+  const pdfSeed = renderGatingAttributes(PDF_RENDER_INTRINSIC_ATTRIBUTES, new Map([['sectnums', '']]));
+
+  /** The `imagesdir` at the image of `main.adoc`, gated as the PDF render with `sectnums` on. */
+  function imagesdirAtImage(files: Record<string, string>): string | undefined {
+    const main = files['main.adoc'];
+    const [scope] = resolveRenderedAttributeScopesAt(main, [main.indexOf('image::x.png')], {
+      projectDefaults: new Map([['imagesdir', 'proj'], ['sectnums', '']]),
+      includes: {
+        fileId: 'main.adoc',
+        readContent: (id) => files[id] ?? null,
+        resolveInclude: (_from, target) => (target in files ? target : null),
+        seedAttributes: pdfSeed,
+      },
+    });
+    return scope.get('imagesdir');
+  }
+
+  /** The files the include graph reaches from `main.adoc`, gated the same way. */
+  function reached(files: Record<string, string>): string[] {
+    return buildIncludeGraphWithInheritance(
+      'main.adoc', (id) => files[id] ?? null, (_from, target) => (target in files ? target : null), pdfSeed,
+    ).tree.nodes;
+  }
+
+  const doctypeBook = {
+    'main.adoc': '= Book\n:doctype: book\n\nifdef::doctype-article[]\ninclude::front.adoc[]\nendif::[]\n\nimage::x.png[]\n',
+    'front.adoc': ':imagesdir: art\n',
+  };
+  const sectnumsOff = {
+    'main.adoc': ':sectnums!:\n\nifdef::sectnums[]\ninclude::front.adoc[]\nendif::[]\n\nimage::x.png[]\n',
+    'front.adoc': ':imagesdir: art\n',
+  };
+
+  test.each([['a header doctype moves the flags derived from it', doctypeBook], ['an unset option is unset', sectnumsOff]])(
+    'in a document\'s scopes, %s',
+    (_case, files) => {
+      expect(imagesdirAtImage(files)).toBe('proj');
+    },
+  );
+
+  test.each([['a header doctype moves the flags derived from it', doctypeBook], ['an unset option is unset', sectnumsOff]])(
+    'in the include graph, %s',
+    (_case, files) => {
+      expect(reached(files)).toEqual(['main.adoc']);
+    },
+  );
+});

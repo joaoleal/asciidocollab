@@ -11,6 +11,7 @@ import { substitutePathAttributes } from '../attribute-substitution';
 import { ConditionalRegionStack } from '../conditional-regions';
 import { rangeOf } from './text-ranges';
 import { documentOrderEvents, applyAttributeEvent, stripReservedAttributes } from './document-order';
+import { gatingScope } from '../render-intrinsics';
 import { parseIncludeLevelOffset } from './level-offset';
 
 /** The include graph plus, per file, the attributes it inherits from its ancestors. */
@@ -73,12 +74,10 @@ export function buildIncludeGraphWithInheritance(
   // The names unset in document order so far and not set again since.
   const unsets = new Set<string>();
   const inheritedUnsets = new Map<string, ReadonlySet<string>>();
-  const hasSeed = seedAttributes !== undefined && seedAttributes.size > 0;
-  // The scope used ONLY to evaluate conditional gating: the document-order attributes overlaid on the
-  // gating seed (in-document entries win). Kept separate from `attributes` so the render intrinsics
-  // never leak into the inherited values the walk returns. Built lazily — gating directives are rare.
-  const gatingScope = (): ReadonlyMap<string, string> =>
-    hasSeed ? new Map([...seedAttributes, ...attributes]) : attributes;
+  // The scope used ONLY to evaluate conditional gating: the document-order attributes over the gating
+  // seed, with what the documents unset hidden and the doctype flags following the doctype. Kept
+  // separate from `attributes` so the render intrinsics never leak into the inherited values returned.
+  const conditionScope = gatingScope(seedAttributes ?? new Map(), attributes, unsets);
 
   const walk = (fileId: string): void => {
     if (visited.has(fileId)) return;
@@ -100,7 +99,7 @@ export function buildIncludeGraphWithInheritance(
     const regions = new ConditionalRegionStack();
     for (const event of documentOrderEvents(content)) {
       if (event.kind === 'region-open') {
-        regions.open(event.line, gatingScope());
+        regions.open(event.line, conditionScope);
         continue;
       }
       if (event.kind === 'region-close') {

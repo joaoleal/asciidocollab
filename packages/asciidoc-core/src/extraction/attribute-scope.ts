@@ -13,6 +13,7 @@ import { documentOrderEvents, applyAttributeEvent, applyOwnAttributes, attribute
 import { ConditionalRegionStack } from '../conditional-regions';
 import { substitutePathAttributes } from '../attribute-substitution';
 import { buildIncludeGraphWithInheritance } from './include-graph';
+import { gatingScope } from '../render-intrinsics';
 import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, selectIncludedLines } from './include-selectors';
 
 /** Options shared by the project-aware resolvers that walk the include graph from a root file. */
@@ -269,31 +270,17 @@ export class IncludedPartsCache {
 }
 
 /**
- * The attributes a conditional region is decided against: `attributes` over `seed`, read live, so
- * opening a region costs nothing however many attributes are set.
- */
-function overlayScope(seed: ReadonlyMap<string, string>, attributes: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
-  const merged = (): Map<string, string> => new Map([...seed, ...attributes]);
-  return {
-    get: (name) => attributes.get(name) ?? seed.get(name),
-    has: (name) => attributes.has(name) || seed.has(name),
-    get size() { return merged().size; },
-    forEach: (callback) => { for (const [name, value] of merged()) callback(value, name, merged()); },
-    entries: () => merged().entries(),
-    keys: () => merged().keys(),
-    values: () => merged().values(),
-    [Symbol.iterator]: () => merged()[Symbol.iterator](),
-  };
-}
-
-/**
  * A step that folds one document-order event into `attributes`. With `includes`, an include applies
  * what the part of the file it takes sets, every time it is included, within the limits the include
  * assembler sets. A conditional region the render leaves out still applies inside itself, so a
  * position within it (an image only the PDF shows, say) sees what the region sets and includes; at its
  * `endif` the values return to what they were before it opened, as the render never saw them.
  */
-function attributeFolder(attributes: Map<string, string>, includes: IncludedFileReader | undefined): (event: WalkEvent) => void {
+function attributeFolder(
+  attributes: Map<string, string>,
+  includes: IncludedFileReader | undefined,
+  unsets: Set<string>,
+): (event: WalkEvent) => void {
   if (includes === undefined) {
     return (event) => {
       if (event.kind === 'attribute' || event.kind === 'inline-set') applyAttributeEvent(event, attributes);
@@ -305,22 +292,24 @@ function attributeFolder(attributes: Map<string, string>, includes: IncludedFile
   let replayed = 0;
   // One undo journal per open region the render leaves out (its outermost, per file): each change
   // records the value from before the region, so its `endif` restores just what changed inside it.
-  const journals: Array<Map<string, string | undefined>> = [];
+  const journals: Array<Map<string, { readonly value: string | undefined; readonly unset: boolean }>> = [];
   const change = (name: string, apply: () => void): void => {
-    for (const journal of journals) if (!journal.has(name)) journal.set(name, attributes.get(name));
+    for (const journal of journals) {
+      if (!journal.has(name)) journal.set(name, { value: attributes.get(name), unset: unsets.has(name) });
+    }
     apply();
   };
-  const gatingScope = overlayScope(seed, attributes);
+  const conditionScope = gatingScope(seed, attributes, unsets);
   const folderFor = (ancestors: readonly string[], fileId: string): ((event: WalkEvent) => void) => {
     const regions = new ConditionalRegionStack();
     const chain = [...ancestors, fileId];
     // How many regions are open, and the journal of the outermost one the render leaves out.
     let depth = 0;
-    let undo: { readonly depth: number; readonly journal: Map<string, string | undefined> } | null = null;
+    let undo: { readonly depth: number; readonly journal: (typeof journals)[number] } | null = null;
     return (event) => {
       if (event.kind === 'region-open') {
         const wasActive = regions.isActive();
-        regions.open(event.line, gatingScope);
+        regions.open(event.line, conditionScope);
         depth += 1;
         if (wasActive && !regions.isActive()) {
           undo = { depth, journal: new Map() };
@@ -332,8 +321,13 @@ function attributeFolder(attributes: Map<string, string>, includes: IncludedFile
         if (undo !== null && undo.depth === depth) {
           const { journal } = undo;
           journals.splice(journals.indexOf(journal), 1);
-          for (const [name, value] of journal) {
-            change(name, () => (value === undefined ? attributes.delete(name) : attributes.set(name, value)));
+          for (const [name, before] of journal) {
+            change(name, () => {
+              if (before.value === undefined) attributes.delete(name);
+              else attributes.set(name, before.value);
+              if (before.unset) unsets.add(name);
+              else unsets.delete(name);
+            });
           }
           undo = null;
         }
@@ -342,7 +336,11 @@ function attributeFolder(attributes: Map<string, string>, includes: IncludedFile
         return;
       }
       if (event.kind === 'attribute' || event.kind === 'inline-set') {
-        change(event.name, () => applyAttributeEvent(event, attributes));
+        change(event.name, () => {
+          applyAttributeEvent(event, attributes);
+          if (attributes.has(event.name)) unsets.delete(event.name);
+          else if (event.value === null) unsets.add(event.name);
+        });
         return;
       }
       if (chain.length > MAX_INCLUDE_DEPTH) return;
@@ -378,10 +376,21 @@ export function resolveAttributeScopesAt(
   seed: ReadonlyMap<string, string> = new Map(),
   includes?: IncludedFileReader,
 ): Array<ReadonlyMap<string, string>> {
+  return scopesAt(content, positions, seed, includes, new Set());
+}
+
+/** {@link resolveAttributeScopesAt}, starting with the names the file's includers unset. */
+function scopesAt(
+  content: string,
+  positions: readonly number[],
+  seed: ReadonlyMap<string, string>,
+  includes: IncludedFileReader | undefined,
+  unsets: Set<string>,
+): Array<ReadonlyMap<string, string>> {
   const attributes = new Map<string, string>();
   for (const [name, value] of seed) attributes.set(name.toLowerCase(), value);
   const events = documentOrderEvents(content);
-  const apply = attributeFolder(attributes, includes);
+  const apply = attributeFolder(attributes, includes, unsets);
   const order = positions.map((position, index) => ({ position, index })).toSorted((a, b) => a.position - b.position);
   const scopes: Array<ReadonlyMap<string, string>> = Array.from({ length: positions.length }, () => new Map());
   let nextEvent = 0;
@@ -440,5 +449,5 @@ export function resolveRenderedAttributeScopesAt(
     if (!start.inheritedUnsets?.has(name.toLowerCase())) seed.set(name.toLowerCase(), value);
   }
   for (const [name, value] of start.inherited ?? []) seed.set(name.toLowerCase(), value);
-  return resolveAttributeScopesAt(content, positions, seed, start.includes);
+  return scopesAt(content, positions, seed, start.includes, new Set(start.inheritedUnsets));
 }

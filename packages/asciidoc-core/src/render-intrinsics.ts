@@ -96,3 +96,61 @@ export function renderGatingAttributes(
   if (basebackend) merged.set(`basebackend-${basebackend}-doctype-${doctype}`, '');
   return merged;
 }
+
+/** A flag Asciidoctor derives from the doctype: `doctype-book`, `backend-pdf-doctype-book`, `basebackend-pdf-doctype-book`. */
+const DOCTYPE_FLAG = /^(?:doctype-|(?:base)?backend-[^-]+-doctype-)/;
+
+/**
+ * The attributes a conditional region is decided against during a walk: what the document has set so
+ * far over the render's `seed`, read live so opening a region copies nothing. A name the document unset
+ * is unset even when the seed sets it, and the flags derived from the doctype follow the doctype in
+ * effect, so a header `:doctype: book` turns `doctype-article` off as it does in the render.
+ *
+ * @param seed - What the render sets before the document: the output of {@link renderGatingAttributes}.
+ * @param attributes - The walk's running attributes, which this view reads but never changes.
+ * @param unsets - The names the walk has unset and not set again since.
+ * @returns A read-only view that tracks both maps as they change.
+ */
+export function gatingScope(
+  seed: ReadonlyMap<string, string>,
+  attributes: ReadonlyMap<string, string>,
+  unsets: ReadonlySet<string>,
+): ReadonlyMap<string, string> {
+  const plain = (name: string): string | undefined =>
+    attributes.has(name) ? attributes.get(name) : (unsets.has(name) ? undefined : seed.get(name));
+  const derivedFlags = (): Set<string> => {
+    const doctype = plain('doctype');
+    if (doctype === undefined || doctype === '') return new Set();
+    const flags = new Set([`doctype-${doctype}`]);
+    const backend = plain('backend');
+    if (backend) flags.add(`backend-${backend}-doctype-${doctype}`);
+    const basebackend = plain('basebackend');
+    if (basebackend) flags.add(`basebackend-${basebackend}-doctype-${doctype}`);
+    return flags;
+  };
+  const get = (name: string): string | undefined => {
+    if (attributes.has(name)) return attributes.get(name);
+    if (DOCTYPE_FLAG.test(name)) return derivedFlags().has(name) ? '' : undefined;
+    return plain(name);
+  };
+  const merged = (): Map<string, string> => {
+    const all = new Map<string, string>();
+    for (const [name, value] of seed) if (!unsets.has(name) && !DOCTYPE_FLAG.test(name)) all.set(name, value);
+    for (const flag of derivedFlags()) all.set(flag, '');
+    for (const [name, value] of attributes) all.set(name, value);
+    return all;
+  };
+  return {
+    get,
+    has: (name) => get(name) !== undefined,
+    get size() { return merged().size; },
+    forEach: (callback) => {
+      const all = merged();
+      for (const [name, value] of all) callback(value, name, all);
+    },
+    entries: () => merged().entries(),
+    keys: () => merged().keys(),
+    values: () => merged().values(),
+    [Symbol.iterator]: () => merged()[Symbol.iterator](),
+  };
+}
