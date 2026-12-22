@@ -25,9 +25,9 @@ describe('global motion rules', () => {
     const menu = document.querySelector('#menu');
     if (menu === null) throw new Error('menu not mounted');
 
-    document.documentElement.setAttribute('data-input', 'pointer');
+    document.documentElement.dataset.input = 'pointer';
     expect(getComputedStyle(menu).getPropertyValue('animation')).toBe('overlay-in 1s');
-    document.documentElement.setAttribute('data-input', 'keyboard');
+    document.documentElement.dataset.input = 'keyboard';
     expect(getComputedStyle(menu).getPropertyValue('animation')).toBe('none');
   });
 

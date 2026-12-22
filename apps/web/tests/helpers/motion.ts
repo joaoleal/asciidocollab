@@ -7,19 +7,15 @@
  * @returns A function that puts the previous `matchMedia` back.
  */
 export function setReducedMotion(reduce: boolean): () => void {
-  const previous = window.matchMedia;
-  window.matchMedia = (query: string): MediaQueryList => ({
+  const previous = globalThis.matchMedia;
+  // Only what the code under test reads. `Reflect.set` takes it without claiming a full `MediaQueryList`;
+  // the setup file defines `matchMedia` writable but not configurable, so it is assigned, not redefined.
+  Reflect.set(globalThis, 'matchMedia', (query: string) => ({
     matches: reduce && query.includes('prefers-reduced-motion: reduce'),
     media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  });
+  }));
   return () => {
-    window.matchMedia = previous;
+    Reflect.set(globalThis, 'matchMedia', previous);
   };
 }
 

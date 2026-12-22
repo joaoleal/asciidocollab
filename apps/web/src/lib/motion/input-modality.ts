@@ -28,6 +28,11 @@ export function trackInputModality(root: HTMLElement): () => void {
  * @returns True when `prefers-reduced-motion: reduce` matches.
  */
 export function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return globalThis.window !== undefined && typeof globalThis.matchMedia === 'function'
+    && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
+
+/** How long something moving from one place to another takes, in ms; `--motion-move` in CSS. */
+export const MOTION_MOVE_MS = 180;
+/** The easing of every entrance and move; `--motion-ease` in CSS. */
+export const MOTION_EASE = 'cubic-bezier(0.2, 0, 0, 1)';
