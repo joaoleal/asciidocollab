@@ -21,6 +21,7 @@ export function suggestionDto(changes: Partial<SuggestionDto> = {}): SuggestionD
     outcome: 'OPEN',
     expected: untrusted('The old text'),
     text: untrusted('The new text'),
+    image: null,
     rationale: null,
     author: { displayName: 'Writer', kind: 'agent' },
     actsFor: 'Eddie',

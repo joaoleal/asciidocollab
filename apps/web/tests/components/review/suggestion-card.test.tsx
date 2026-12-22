@@ -3,6 +3,7 @@ import type { SuggestionDto } from '@asciidocollab/shared';
 import { SuggestionBulkBar } from '@/components/review/suggestion-bulk-bar';
 import { SuggestionCard, type SuggestionCardProperties } from '@/components/review/suggestion-card';
 import { HostedSuggestionNotice } from '@/components/review/suggestion-decisions';
+import { API_BASE_URL } from '@/lib/api/base-url';
 import { pickOption } from '../../helpers/select';
 import { DecisionsPage, suggestionDto, untrusted } from '../../helpers/suggestions';
 
@@ -18,7 +19,7 @@ function answer(body: unknown): Partial<Response> {
   return { ok: true, status: 200, json: async () => body };
 }
 
-const NOTHING = { accepted: [], outdated: [], skipped: [] };
+const NOTHING = { accepted: [], acceptedFiles: [], outdated: [], skipped: [] };
 
 function show(suggestion: SuggestionDto, more: Partial<SuggestionCardProperties> = {}, canDecide = true) {
   render(
@@ -160,8 +161,68 @@ describe('SuggestionCard', () => {
   });
 });
 
+describe('a suggestion about a whole file', () => {
+  const PNG = { mediaType: 'image/png' };
+
+  it('shows the image it replaces beside the new one, both from the served addresses, and no text change', () => {
+    show(suggestionDto({ op: 'REPLACE_BINARY', fileId: 'f9', filePath: 'images/cover.png', line: null, expected: untrusted(''), text: null, image: { ...PNG, replacedFileId: 'f9' } }));
+    const card = screen.getByRole('group', { name: 'Suggestion of Writer' });
+    expect(within(card).getByRole('img', { name: 'Current image' })).toHaveAttribute('src', `${API_BASE_URL}/projects/p1/assets/f9`);
+    expect(within(card).getByRole('img', { name: 'New image' })).toHaveAttribute('src', `${API_BASE_URL}/projects/p1/suggestions/s1/image`);
+    expect(within(card).getByTestId('suggestion-file-path')).toHaveTextContent('images/cover.png');
+    expect(card).toHaveTextContent('New content for');
+    expect(card.querySelector('del, ins')).toBeNull();
+  });
+
+  it('shows a new image alone, under its path with every character visible', () => {
+    show(suggestionDto({ op: 'ADD_BINARY', fileId: null, filePath: `images/cover${RLO}gnp.png`, line: null, expected: untrusted(''), text: null, image: { ...PNG, replacedFileId: null } }));
+    const card = screen.getByRole('group', { name: 'Suggestion of Writer' });
+    expect(within(card).getByRole('img', { name: 'New image' })).toHaveAttribute('src', `${API_BASE_URL}/projects/p1/suggestions/s1/image`);
+    expect(within(card).queryByRole('img', { name: 'Current image' })).toBeNull();
+    expect(within(within(card).getByTestId('suggestion-file-path')).getByRole('img', { name: 'Right-to-left override (U+202E)' })).toBeInTheDocument();
+    expect(card).toHaveTextContent('New file');
+  });
+
+  it('says a binary that is no image has no picture to show', () => {
+    show(suggestionDto({ op: 'ADD_BINARY', fileId: null, filePath: 'files/data.zip', line: null, expected: untrusted(''), text: null, image: null }));
+    const card = screen.getByRole('group', { name: 'Suggestion of Writer' });
+    expect(card.querySelector('img')).toBeNull();
+    expect(card).toHaveTextContent('Not an image, so there is nothing to show.');
+  });
+
+  it('shows a new text file under its path with every character visible, and its whole text as added', () => {
+    show(suggestionDto({ op: 'CREATE_FILE', fileId: null, filePath: `appendix${RLO}.adoc`, line: null, expected: untrusted(''), text: untrusted('= Appendix') }));
+    const card = screen.getByRole('group', { name: 'Suggestion of Writer' });
+    expect(within(within(card).getByTestId('suggestion-file-path')).getByRole('img', { name: 'Right-to-left override (U+202E)' })).toBeInTheDocument();
+    expect(card).toHaveTextContent('New file');
+    expect(within(card).getByText('= Appendix').closest('ins')).not.toBeNull();
+  });
+
+  it('counts an accepted file as applied, with no Undo for it', async () => {
+    fetchMock.mockResolvedValue(answer({ ...NOTHING, acceptedFiles: [{ id: 's1', fileId: 'f7', path: 'appendix.adoc' }] }));
+    render(
+      <DecisionsPage>
+        <SuggestionCard suggestion={suggestionDto({ op: 'CREATE_FILE', fileId: null, filePath: 'appendix.adoc', line: null, expected: untrusted(''), text: untrusted('= Appendix') })} />
+        <HostedSuggestionNotice />
+      </DecisionsPage>,
+    );
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Accept suggestion' })));
+    expect(screen.getByTestId('suggestion-notice')).toHaveTextContent('1 suggestion applied.');
+    expect(screen.queryByTestId('suggestion-undo')).toBeNull();
+  });
+
+  it('says why a file suggestion no longer applies, without talking of text in a file', async () => {
+    fetchMock.mockResolvedValue(answer({ ...NOTHING, outdated: [{ id: 's1', current: null }] }));
+    show(suggestionDto({ op: 'REPLACE_BINARY', fileId: 'f9', filePath: 'images/cover.png', line: null, expected: untrusted(''), text: null, image: { ...PNG, replacedFileId: 'f9' } }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Accept suggestion' })));
+    expect(screen.getByTestId('suggestion-outdated')).toHaveTextContent('Outdated: the file changed, its path was taken, or the new content expired.');
+    expect(screen.getByTestId('suggestion-outdated')).not.toHaveTextContent('no longer in the file');
+    expect(screen.queryByRole('button', { name: 'Accept suggestion' })).toBeNull();
+  });
+});
+
 describe('the notice of a decision', () => {
-  const APPLIED = { accepted: [{ id: 's1', fileId: 'f1', range: 'AAEC', text: 'The new text', replaced: 'The old text' }], outdated: [], skipped: [{ id: 's9', reason: 'missing' }] };
+  const APPLIED = { accepted: [{ id: 's1', fileId: 'f1', range: 'AAEC', text: 'The new text', replaced: 'The old text' }], acceptedFiles: [], outdated: [], skipped: [{ id: 's9', reason: 'missing' }] };
 
   it('undoes the accept with the ranges it kept', async () => {
     fetchMock.mockResolvedValueOnce(answer(APPLIED)).mockResolvedValueOnce(answer({ undone: 1, left: [] }));

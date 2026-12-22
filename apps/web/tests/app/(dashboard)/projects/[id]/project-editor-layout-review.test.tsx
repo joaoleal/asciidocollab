@@ -556,7 +556,7 @@ describe('ProjectEditorLayout — suggested changes', () => {
   });
 
   test('decides in the text like anywhere else, says so on the page and reads the threads again', async () => {
-    const fetchMock = serve({ '/suggestions/accept': { accepted: [], outdated: [{ id: 's1', current: null }], skipped: [] }, '/suggestions/reject': { rejected: ['s1'], skipped: [] } });
+    const fetchMock = serve({ '/suggestions/accept': { accepted: [], acceptedFiles: [], outdated: [{ id: 's1', current: null }], skipped: [] }, '/suggestions/reject': { rejected: ['s1'], skipped: [] } });
     render(<ProjectEditorLayout {...defaultProps} />);
     fireEvent.click(screen.getByRole('button', { name: 'accept in text' }));
     expect(await screen.findByText(/1 outdated because the text changed/)).toBeInTheDocument();

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, FileText, X } from 'lucide-react';
+import { AlertTriangle, Check, FilePlus, FileText, X } from 'lucide-react';
 import type { SuggestionDto } from '@asciidocollab/shared';
 import { AgentBadge } from '@/components/agents/agent-badge';
 import { Button, IconButton } from '@/components/ui/button';
@@ -12,6 +12,7 @@ import { changeOf } from '@/lib/review/suggestion-diff';
 import { cn } from '@/lib/utilities';
 import { AskedBy } from './asked-by';
 import { focusNeighbour } from './focus-neighbour';
+import { ReviewImages } from './review-images';
 import { useSuggestionDecisions } from './suggestion-decisions';
 import { SuggestionDiffView, VisibleText } from './suggestion-diff-view';
 
@@ -90,6 +91,51 @@ function OutdatedText({ currentText, expected }: { currentText: string | null | 
   );
 }
 
+/** Operations that change a whole file rather than a passage of text. */
+const WHOLE_FILE_OPERATIONS: ReadonlySet<SuggestionDto['op']> = new Set(['CREATE_FILE', 'ADD_BINARY', 'REPLACE_BINARY']);
+
+/** Says why a whole-file suggestion no longer applies; there is no passage whose text could be shown. */
+function OutdatedFile() {
+  return (
+    <div className="rounded-md border border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] p-2 text-xs" data-testid="suggestion-outdated">
+      <span className="inline-flex items-center gap-1 font-medium text-[hsl(var(--warning))]">
+        <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+        Outdated: the file changed, its path was taken, or the new content expired.
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Shows what a whole-file suggestion writes: the path, with every character visible since an agent chose
+ * it, then a new text file's text, or the new image beside the one it replaces. Nothing is written to the
+ * file until somebody accepts.
+ */
+function FileChange({ suggestion, projectId, change }: { suggestion: SuggestionDto; projectId: string; change: ReturnType<typeof changeOf> }) {
+  const { id, op, filePath, image } = suggestion;
+  let content = <SuggestionDiffView change={change} />;
+  if (op !== 'CREATE_FILE') {
+    content =
+      image === null ? (
+        <span className="text-xs text-muted-foreground">Not an image, so there is nothing to show.</span>
+      ) : (
+        <ReviewImages projectId={projectId} replacedFileId={image.replacedFileId} newImagePath={`suggestions/${encodeURIComponent(id)}/image`} />
+      );
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="inline-flex min-w-0 items-center gap-1 text-xs">
+        <FilePlus className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span className="shrink-0 font-medium">{op === 'REPLACE_BINARY' ? 'New content for' : 'New file'}</span>
+        <span className="min-w-0 break-all font-mono" data-testid="suggestion-file-path">
+          {filePath === null ? 'a file that was deleted' : <VisibleText text={filePath} />}
+        </span>
+      </span>
+      {content}
+    </div>
+  );
+}
+
 /**
  * A suggested change on the comment rail, in the detached tray and in the project's review list: who
  * suggests it and why, the change itself, and a tick and a cross for people who may edit. Names, reasons
@@ -99,9 +145,10 @@ function OutdatedText({ currentText, expected }: { currentText: string | null | 
  * @returns The change with its author, reason and place, and the decisions its reader may take.
  */
 export function SuggestionCard({ suggestion, currentText: textInDocument, answers, showFile = false, hovered = false, active = false, onHover, onSelect }: SuggestionCardProperties) {
-  const { canDecide, busy, accept, reject, currentTexts } = useSuggestionDecisions();
+  const { projectId, canDecide, busy, accept, reject, currentTexts } = useSuggestionDecisions();
   const { id, proposal, rationale, outcome, filePath, line, author } = suggestion;
   const change = useMemo(() => changeOf(suggestion), [suggestion]);
+  const wholeFile = WHOLE_FILE_OPERATIONS.has(suggestion.op);
   const [reason, setReason] = useState<string | null>(null);
   const card = useRef<HTMLDivElement>(null);
   // Without the open document, the accept that found it outdated still said what stands there.
@@ -155,7 +202,7 @@ export function SuggestionCard({ suggestion, currentText: textInDocument, answer
           Answers “{answers.body}”
         </Pressable>
       )}
-      {showFile && (
+      {showFile && !wholeFile && (
         <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
           <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
           <span className="truncate">
@@ -169,8 +216,8 @@ export function SuggestionCard({ suggestion, currentText: textInDocument, answer
           <VisibleText text={proposal.title.text} />
         </p>
       )}
-      <SuggestionDiffView change={change} />
-      {outdated && <OutdatedText currentText={currentText} expected={change.before} />}
+      {wholeFile ? <FileChange suggestion={suggestion} projectId={projectId} change={change} /> : <SuggestionDiffView change={change} />}
+      {outdated && (wholeFile ? <OutdatedFile /> : <OutdatedText currentText={currentText} expected={change.before} />)}
       <p className="whitespace-pre-wrap break-words text-xs text-muted-foreground empty:hidden" data-testid="suggestion-rationale">
         <VisibleText text={(rationale ?? proposal?.rationale)?.text ?? ''} />
       </p>

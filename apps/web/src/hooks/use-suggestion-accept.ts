@@ -23,6 +23,8 @@ export type DecisionNotice =
 
 /** What a person can do with suggestions, and what came of it. */
 export interface SuggestionDecisions {
+  /** The project whose suggestions are decided, for the addresses their images are served at. */
+  projectId: string;
   /**
    * Accepts exactly these versions.
    *
@@ -164,7 +166,7 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
         if (outdated.length > 0) {
           setCurrentTexts((known) => new Map([...known, ...outdated.map(({ id, current }): [string, string | null] => [id, current])]));
         }
-        const applied = sum(answers.map(({ accepted }) => accepted.length));
+        const applied = sum(answers.map(({ accepted, acceptedFiles }) => accepted.length + acceptedFiles.length));
         const skipped = sum(answers.map((answer) => answer.skipped.length));
         announce({ kind: 'accepted', applied, outdated: outdated.length, skipped, error }, changesToUndo(answers));
       }),
@@ -196,5 +198,5 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
     [announce, decide, endOffer, projectId],
   );
 
-  return { accept, reject, undo, canUndo, busy, notice, dismiss, currentTexts };
+  return { projectId, accept, reject, undo, canUndo, busy, notice, dismiss, currentTexts };
 }

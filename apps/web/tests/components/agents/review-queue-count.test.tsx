@@ -181,7 +181,7 @@ describe('the project review list', () => {
 
   it('shows each suggestion with its file and accepts from there, with the notice in the dialog', async () => {
     const accepted = [{ id: 's1', fileId: 'f1', range: 'AAEC', text: 'n', replaced: 'o' }];
-    const fetchMock = await open(page([FIRST, SECOND]), { ok: true, status: 200, json: async () => ({ accepted, outdated: [], skipped: [] }) });
+    const fetchMock = await open(page([FIRST, SECOND]), { ok: true, status: 200, json: async () => ({ accepted, acceptedFiles: [], outdated: [], skipped: [] }) });
     const dialog = await screen.findByRole('dialog');
     const card = await within(dialog).findByRole('group', { name: 'Suggestion of Writer' });
     expect(card).toHaveTextContent('docs/install.adoc, line 7');
@@ -205,7 +205,7 @@ describe('the project review list', () => {
     const fetchMock = await open(page([FIRST], { total: 2, nextCursor: 'c1' }), page([SECOND], { total: 2 }), {
       ok: true,
       status: 200,
-      json: async () => ({ accepted: [], outdated: [], skipped: [] }),
+      json: async () => ({ accepted: [], acceptedFiles: [], outdated: [], skipped: [] }),
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Show more (1 of 2)' }));
     await screen.findByRole('group', { name: 'Suggestion of Editor' });

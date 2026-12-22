@@ -19,6 +19,7 @@ function seen(...ids: string[]): SeenSuggestion[] {
 
 const ACCEPTED = {
   accepted: [{ id: 's1', fileId: 'f1', range: 'AAEC', text: 'new', replaced: 'old' }],
+  acceptedFiles: [],
   outdated: [{ id: 's2', current: 'odd' }],
   skipped: [{ id: 's3', reason: 'missing' }],
 };
@@ -40,7 +41,7 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 /** The answer to accepting one suggestion, whose range is its id. */
-const accepted = (id: string) => ({ accepted: [{ id, fileId: 'f1', range: id, text: 'n', replaced: 'o' }], outdated: [], skipped: [] });
+const accepted = (id: string) => ({ accepted: [{ id, fileId: 'f1', range: id, text: 'n', replaced: 'o' }], acceptedFiles: [], outdated: [], skipped: [] });
 
 /** Stands where a promise's own resolver goes. */
 function unset(): void {}

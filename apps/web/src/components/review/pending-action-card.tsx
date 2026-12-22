@@ -1,19 +1,18 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import Image from 'next/image';
 import { Check, X } from 'lucide-react';
 import type { PendingActionDecisionDto, PendingActionDto } from '@asciidocollab/shared';
 import { AgentBadge } from '@/components/agents/agent-badge';
 import { agentFailureMessage } from '@/components/agents/agent-failure-message';
 import { ReauthenticateDialog } from '@/components/agents/reauthenticate-dialog';
 import { IconButton } from '@/components/ui/button';
-import { API_BASE_URL } from '@/lib/api/base-url';
 import { pendingActionsApi } from '@/lib/api/pending-actions';
 import { ApiError } from '@/lib/api/transport';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 import { AskedBy } from './asked-by';
 import { focusNeighbour } from './focus-neighbour';
+import { ReviewImages } from './review-images';
 import { VisibleText } from './suggestion-diff-view';
 
 /** What came of a decision, for the list the card is on: the card itself goes away. */
@@ -46,40 +45,6 @@ function noticeOf({ state, failureReason }: PendingActionDecisionDto): PendingAc
 /** Whether an approval was refused only because the password must be entered again first. */
 function needsPassword(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401 && error.code === 'reauth_required';
-}
-
-/**
- * Shows the image a request would add, beside the one it replaces. Both come from the API's served
- * addresses, which send them unchanged with a sandbox for SVG; an image element never runs an SVG's script.
- */
-function RequestImages({ action }: { action: PendingActionDto }) {
-  const { image, projectId, id } = action;
-  if (image === null) return null;
-  const project = encodeURIComponent(projectId);
-  const pictures = [
-    ...(image.replacedFileId === null
-      ? []
-      : [{ label: 'Current image', src: `${API_BASE_URL}/projects/${project}/assets/${encodeURIComponent(image.replacedFileId)}` }]),
-    { label: 'New image', src: `${API_BASE_URL}/projects/${project}/pending-actions/${encodeURIComponent(id)}/image` },
-  ];
-  return (
-    <div className="grid grid-cols-2 gap-2">
-      {pictures.map(({ label, src }) => (
-        <figure key={label} className="flex min-w-0 flex-col gap-1">
-          <Image
-            src={src}
-            alt={label}
-            unoptimized
-            width={320}
-            height={160}
-            crossOrigin="use-credentials"
-            className="h-40 w-full rounded border bg-muted object-contain"
-          />
-          <figcaption className="text-xs text-muted-foreground">{label}</figcaption>
-        </figure>
-      ))}
-    </div>
-  );
 }
 
 /**
@@ -141,7 +106,9 @@ export function PendingActionCard({ action, onDecided }: PendingActionCardProper
           </li>
         ))}
       </ul>
-      <RequestImages action={action} />
+      {action.image !== null && (
+        <ReviewImages projectId={projectId} replacedFileId={action.image.replacedFileId} newImagePath={`pending-actions/${encodeURIComponent(id)}/image`} />
+      )}
       <span className="text-xs text-muted-foreground">Expires {new Date(expiresAt).toLocaleString()}</span>
       {mayReject && (
         <div className="flex items-center gap-1">
