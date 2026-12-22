@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Settings, Trash2 } from 'lucide-react';
 import { Button, IconButton, type ButtonSize, type ButtonVariant } from '@/components/ui/button';
 import { PRESSED_INDICATOR } from '@/components/ui/pressed-indicator';
+import { INDICATOR_DELAY_MS } from '@/hooks/use-delayed-flag';
 
 const SIZES: ButtonSize[] = ['form', 'toolbar', 'compact'];
 const VARIANTS: ButtonVariant[] = ['default', 'destructive', 'outline', 'secondary', 'ghost'];
@@ -154,15 +155,20 @@ describe('Button', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  test('shows a spinner and ignores presses while busy', () => {
+  test('ignores presses while busy, and shows a spinner only once the work outlasts a short delay', () => {
+    jest.useFakeTimers();
     const onClick = jest.fn();
     render(<Button busy onClick={onClick} icon={<Settings data-testid="icon" />}>Push</Button>);
     const button = screen.getByRole('button', { name: 'Push' });
     button.click();
     expect(onClick).not.toHaveBeenCalled();
     expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(button.querySelector('.animate-spin')).toBeNull();
+    expect(screen.getByTestId('icon')).toBeInTheDocument();
+    act(() => jest.advanceTimersByTime(INDICATOR_DELAY_MS));
     expect(button.querySelector('.animate-spin')).not.toBeNull();
     expect(screen.queryByTestId('icon')).not.toBeInTheDocument();
+    jest.useRealTimers();
   });
 
   test('keeps its name when only the icon is shown', () => {

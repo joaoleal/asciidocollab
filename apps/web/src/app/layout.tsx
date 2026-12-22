@@ -3,6 +3,7 @@ import { Inter, Urbanist, Open_Sans, Noto_Serif, Ubuntu_Mono } from "next/font/g
 import { cookies } from "next/headers";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { InputModalityTracker } from "@/components/input-modality-tracker";
 import "@/styles/globals.css";
 
 const inter = Inter({ subsets: ["latin"] });
@@ -39,6 +40,7 @@ export default async function RootLayout({
   return (
     <html lang="en" className={isDark ? 'dark' : ''}>
       <body className={`${inter.className} ${urbanist.variable} ${openSans.variable} ${notoSerif.variable} ${ubuntuMono.variable}`}>
+        <InputModalityTracker />
         <ThemeProvider>
           <TooltipProvider>{children}</TooltipProvider>
         </ThemeProvider>

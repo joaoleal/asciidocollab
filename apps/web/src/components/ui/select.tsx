@@ -4,6 +4,7 @@ import * as React from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utilities";
+import { OVERLAY_MOTION } from "./motion";
 import { SCROLL_AREA_CLASS } from "./scroll-area";
 import { Tooltip } from "./tooltip";
 
@@ -210,7 +211,11 @@ export function Select<Value extends string>({
             position="popper"
             sideOffset={4}
             collisionPadding={8}
-            className="z-[60] max-h-[min(24rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] max-w-[min(40rem,calc(100vw-1rem))] overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md"
+            className={cn(
+              "z-[60] max-h-[min(24rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] max-w-[min(40rem,calc(100vw-1rem))] overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md",
+              OVERLAY_MOTION,
+              "origin-[var(--radix-select-content-transform-origin)]"
+            )}
           >
             <SelectPrimitive.Viewport className={cn("p-1", SCROLL_AREA_CLASS)}>
               {/* Only while open: Radix would otherwise keep every option of every select mounted. */}

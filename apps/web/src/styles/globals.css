@@ -42,6 +42,53 @@
 
   --animate-accordion-down: accordion-down 0.2s ease-out;
   --animate-accordion-up: accordion-up 0.2s ease-out;
+
+  /* Motion. Enter in 120 ms, leave faster, move in 180 ms; opacity and transform only. */
+  --animate-overlay-in: overlay-in var(--motion-enter) var(--motion-ease) both;
+  --animate-overlay-out: overlay-out var(--motion-exit) ease-in both;
+  --animate-fade-in: fade-in var(--motion-enter) var(--motion-ease) both;
+  --animate-fade-out: fade-out var(--motion-exit) ease-in both;
+  --animate-row-flash: row-flash 1.2s ease-out;
+}
+
+/* Motion: the durations every animation draws on, and the scale an overlay grows from. */
+:root {
+  --motion-enter: 120ms;
+  --motion-exit: 80ms;
+  --motion-move: 180ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --motion-scale-from: 0.97;
+}
+
+@keyframes overlay-in {
+  from { opacity: 0; scale: var(--motion-scale-from); }
+}
+
+@keyframes overlay-out {
+  to { opacity: 0; scale: var(--motion-scale-from); }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes fade-out {
+  to { opacity: 0; }
+}
+
+/* A row the user just made or renamed: a primary wash that settles back to the row's own colour. */
+@keyframes row-flash {
+  from { background-color: hsl(var(--primary) / 0.25); }
+}
+
+/* Reduce Motion drops movement and keeps the short fades. Spinners keep turning: they say work is going on. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-scale-from: 1; }
+}
+
+/* An overlay opened from the keyboard appears at once: someone navigating by key should not wait on it. */
+:root[data-input="keyboard"] .motion-overlay {
+  animation: none;
 }
 
 @keyframes accordion-down {

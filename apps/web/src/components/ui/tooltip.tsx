@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
+import { TOOLTIP_MOTION } from "./motion";
 
 /** How long the pointer rests on a control before its tooltip shows, in ms. Focus shows it at once. */
 export const OPEN_DELAY_MS = 400;
@@ -62,7 +63,7 @@ export function Tooltip({ content, children, side = "bottom" }: TooltipPropertie
           side={side}
           sideOffset={6}
           collisionPadding={8}
-          className="z-[60] max-w-sm whitespace-pre-line break-words rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+          className={`z-[60] max-w-sm whitespace-pre-line break-words rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md ${TOOLTIP_MOTION}`}
         >
           {content}
         </TooltipPrimitive.Content>

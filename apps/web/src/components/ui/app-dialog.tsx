@@ -5,6 +5,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import type { LucideIcon } from "lucide-react";
 import { AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utilities";
+import { FADE_MOTION, OVERLAY_MOTION } from "./motion";
 import { SCROLL_AREA_CLASS } from "./scroll-area";
 
 /** The widths a dialog can have. `full` is for side-by-side editors and also takes the full height. */
@@ -129,12 +130,13 @@ export function AppDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
+        <Dialog.Overlay className={cn("fixed inset-0 z-50 bg-black/50", FADE_MOTION)} />
         <Dialog.Content
           data-testid={testId}
           data-tone={tone}
           className={cn(
             "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border bg-background shadow-lg focus:outline-none",
+            OVERLAY_MOTION,
             WIDTHS[size]
           )}
           onOpenAutoFocus={(event) => {
