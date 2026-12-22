@@ -204,11 +204,12 @@ export async function rewriteReferencesForPathChanges(
   // What each document inherits from the main file and its includers, so an `:imagesdir:` set above an
   // include applies to the images in the included file, as it does when the project is rendered.
   const project = await deps.projectRepo?.findById(projectId);
+  const projectSeed = await projectAttributeSeed(deps, projectId);
   const inherited = projectInheritedScopes(
     scanned.map(({ node, content }) => ({ fileId: node.id.value, path: stripLeadingSlash(node.path.value), content })),
     project?.mainFileNodeId?.value ?? null,
+    projectSeed,
   );
-  const projectSeed = await projectAttributeSeed(deps, projectId);
   // Each included part is parsed once for the whole rewrite; every document keeps its own include limit.
   const parsedParts = new IncludedPartsCache();
 

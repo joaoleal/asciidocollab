@@ -60,10 +60,19 @@ export interface InheritedScopes {
  *
  * @param documents - Every AsciiDoc document in the project, with its resolved content.
  * @param mainFileId - The configured main file id, or null when none is set.
+ * @param renderOptions - The attributes the project's render options set, which decide conditional
+ *   regions as they do in the render (an `ifeval` on `{doctype}`); none by default.
  * @returns Both maps, empty when there is no main file or it is not among `documents`, and the reader
  *   of included files.
  */
-export function projectInheritedScopes(documents: readonly ScannedDocument[], mainFileId: string | null): InheritedScopes {
+export function projectInheritedScopes(
+  documents: readonly ScannedDocument[],
+  mainFileId: string | null,
+  renderOptions: ReadonlyMap<string, string> = new Map(),
+): InheritedScopes {
+  // What decides a conditional region before the documents set anything: the renderer's own
+  // attributes, then the project's options over them.
+  const gating = new Map([...RENDER_INTRINSIC_ATTRIBUTES, ...renderOptions]);
   const byId = new Map(documents.map((document) => [document.fileId, document]));
   const byPath = new Map(documents.map((document) => [document.path, document.fileId]));
 
@@ -81,7 +90,7 @@ export function projectInheritedScopes(documents: readonly ScannedDocument[], ma
     fileId,
     readContent,
     resolveInclude,
-    seedAttributes: RENDER_INTRINSIC_ATTRIBUTES,
+    seedAttributes: gating,
   });
   if (mainFileId === null || !byId.has(mainFileId)) return { attributes: new Map(), unsets: new Map(), includesOf };
 
@@ -89,7 +98,7 @@ export function projectInheritedScopes(documents: readonly ScannedDocument[], ma
     mainFileId,
     readContent,
     resolveInclude,
-    RENDER_INTRINSIC_ATTRIBUTES,
+    gating,
   );
   return { attributes: inheritedAttributes, unsets: inheritedUnsets, includesOf };
 }

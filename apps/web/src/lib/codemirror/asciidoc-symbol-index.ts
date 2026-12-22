@@ -191,14 +191,18 @@ export function buildProjectSymbolIndex(
   // index's nodes/edges and inherited attributes consistent with what is actually rendered (#4).
   const htmlGraph = buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, RENDER_INTRINSIC_ATTRIBUTES);
   const { tree, inheritedAttributes } = htmlGraph;
-  // Another renderer (the PDF engine) takes other `ifdef::backend-…[]` branches, so its files inherit
-  // other values. Walked on first use and kept for this index instance.
-  const graphs = new Map([[RENDER_INTRINSIC_ATTRIBUTES, htmlGraph]]);
-  const graphFor = (intrinsics: ReadonlyMap<string, string>): IncludeGraphResult => {
+  // The scopes images resolve against decide each conditional region as the render does: with the
+  // renderer's own attributes (the PDF engine takes other `ifdef::backend-…[]` branches) and the
+  // project's render options over them (an `ifeval` on `{doctype}`). Walked on first use and kept for
+  // this index instance until the options change.
+  const graphs = new Map<ReadonlyMap<string, string>, { options: ReadonlyMap<string, string>; graph: IncludeGraphResult }>();
+  const graphFor = (intrinsics: ReadonlyMap<string, string>, options: ReadonlyMap<string, string>): IncludeGraphResult => {
     const known = graphs.get(intrinsics);
-    if (known !== undefined) return known;
-    const graph = buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, intrinsics);
-    graphs.set(intrinsics, graph);
+    if (known !== undefined && known.options === options) return known.graph;
+    const graph = options.size === 0 && intrinsics === RENDER_INTRINSIC_ATTRIBUTES
+      ? htmlGraph
+      : buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, new Map([...intrinsics, ...options]));
+    graphs.set(intrinsics, { options, graph });
     return graph;
   };
 
@@ -246,13 +250,16 @@ export function buildProjectSymbolIndex(
       }
       return effective;
     },
-    attributeScopesAt: (fileId, positions, content, intrinsics = RENDER_INTRINSIC_ATTRIBUTES) =>
-      resolveRenderedAttributeScopesAt(content ?? getContent(fileId) ?? '', positions, {
-        projectDefaults: projectAttributes(),
-        inherited: graphFor(intrinsics).inheritedAttributes.get(fileId),
-        inheritedUnsets: graphFor(intrinsics).inheritedUnsets.get(fileId),
+    attributeScopesAt: (fileId, positions, content, intrinsics = RENDER_INTRINSIC_ATTRIBUTES) => {
+      const options = projectAttributes();
+      const graph = graphFor(intrinsics, options);
+      return resolveRenderedAttributeScopesAt(content ?? getContent(fileId) ?? '', positions, {
+        projectDefaults: options,
+        inherited: graph.inheritedAttributes.get(fileId),
+        inheritedUnsets: graph.inheritedUnsets.get(fileId),
         includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: intrinsics },
-      }),
+      });
+    },
     resolveXref: (target) =>
       resolveReference({ kind: 'xref', target, fileId: rootFileId, range: { from: 0, to: 0 } }, symbols),
     resolveAttribute: (name) =>

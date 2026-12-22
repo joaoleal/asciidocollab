@@ -244,6 +244,17 @@ describe('buildProjectSymbolIndex attribute scopes', () => {
     expect(index.attributeScopesAt('main', [position], undefined, PDF_RENDER_INTRINSIC_ATTRIBUTES)[0].get('imagesdir')).toBe('print');
   });
 
+  test('a file included only under a render option inherits what its includer sets', () => {
+    const files: Record<string, string> = {
+      main: ':imagesdir: images\n\nifeval::["{doctype}" == "book"]\ninclude::chapter1.adoc[]\nendif::[]\n',
+      chapter1: 'image::x.png[]\n',
+    };
+    const options = new Map([['doctype', 'book']]);
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf, () => options);
+
+    expect(index.attributeScopesAt('chapter1', [0])[0].get('imagesdir')).toBe('images');
+  });
+
   test('a file only the PDF render includes inherits what its includer sets', () => {
     const files: Record<string, string> = {
       main: ':imagesdir: images\n\nifdef::backend-pdf[]\ninclude::chapter1.adoc[]\nendif::[]\n',
