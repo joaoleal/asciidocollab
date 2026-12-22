@@ -50,6 +50,12 @@ export function parseIncludeLines(attributes: string): Array<[number, number | n
   return ranges;
 }
 
+/** A line of an included file and its 1-based number there. */
+interface NumberedLine {
+  readonly text: string;
+  readonly number: number;
+}
+
 /** How deep includes may nest. */
 export const MAX_INCLUDE_DEPTH = 64;
 
@@ -80,7 +86,7 @@ const TAG_MARKER_RE = /^[ \t]*(?:\/\/|#|;;)[ \t]*(tag|end)::([^[\]]*)\[\][ \t]*$
  *  - when only exclusions are given, every other line is selected by default.
  * A non-matching selector simply yields no lines (graceful empty slice).
  */
-function selectTaggedLines(source: string, selectors: readonly string[]): string {
+function selectTaggedLines(lines: readonly NumberedLine[], selectors: readonly string[]): NumberedLine[] {
   // Parse selectors into name→include directives (last write wins); `!name` ⇒ false.
   const directives = new Map<string, boolean>();
   for (const token of selectors) {
@@ -115,9 +121,9 @@ function selectTaggedLines(source: string, selectors: readonly string[]): string
   // Stack of [tagName, selectWhileOpen]; restoring on `end::` reproduces include-scoped nesting.
   const stack: Array<[string, boolean]> = [];
   let activeTag: string | null = null;
-  const kept: string[] = [];
-  for (const line of source.split('\n')) {
-    const marker = TAG_MARKER_RE.exec(line);
+  const kept: NumberedLine[] = [];
+  for (const line of lines) {
+    const marker = TAG_MARKER_RE.exec(line.text);
     if (marker !== null) {
       const name = marker[2].trim();
       if (marker[1] === 'tag') {
@@ -139,7 +145,7 @@ function selectTaggedLines(source: string, selectors: readonly string[]): string
     }
     if (select) kept.push(line);
   }
-  return kept.join('\n');
+  return kept;
 }
 
 /**
@@ -147,11 +153,8 @@ function selectTaggedLines(source: string, selectors: readonly string[]): string
  * `[start, null]` range is open-ended (to EOF). Out-of-range bounds simply contribute nothing, so an
  * entirely out-of-range selection yields an empty slice (graceful).
  */
-function selectLineRanges(source: string, ranges: ReadonlyArray<readonly [number, number | null]>): string {
-  const lines = source.split('\n');
-  const keep = (oneBased: number): boolean =>
-    ranges.some(([start, end]) => oneBased >= start && (end === null || oneBased <= end));
-  return lines.filter((_line, index) => keep(index + 1)).join('\n');
+function selectLineRanges(lines: readonly NumberedLine[], ranges: ReadonlyArray<readonly [number, number | null]>): NumberedLine[] {
+  return lines.filter(({ number }) => ranges.some(([start, end]) => number >= start && (end === null || number <= end)));
 }
 
 /**
@@ -164,8 +167,30 @@ function selectLineRanges(source: string, ranges: ReadonlyArray<readonly [number
  * @returns The selected lines, or the whole text when the directive has no filter.
  */
 export function selectIncludedLines(source: string, attributes: string): string {
+  return selectIncludedPart(source, attributes).text;
+}
+
+/** The lines an include takes of a file, with where each of them stands in that file. */
+export interface IncludedPart {
+  /** The selected lines, joined. */
+  readonly text: string;
+  /** The 1-based line in the file of each line of {@link IncludedPart.text}. */
+  readonly lineNumbers: readonly number[];
+}
+
+/**
+ * {@link selectIncludedLines}, keeping each selected line's number in the file, so a location in the
+ * part can be traced back to the file.
+ *
+ * @param source - The included file's full text.
+ * @param attributes - The include directive's attribute list.
+ * @returns The selected text and the file line of each of its lines.
+ */
+export function selectIncludedPart(source: string, attributes: string): IncludedPart {
+  let lines: NumberedLine[] = source.split('\n').map((text, index) => ({ text, number: index + 1 }));
   const ranges = parseIncludeLines(attributes);
-  const selected = ranges === null ? source : selectLineRanges(source, ranges);
+  if (ranges !== null) lines = selectLineRanges(lines, ranges);
   const tags = parseIncludeTags(attributes);
-  return tags === null ? selected : selectTaggedLines(selected, tags);
+  if (tags !== null) lines = selectTaggedLines(lines, tags);
+  return { text: lines.map((line) => line.text).join('\n'), lineNumbers: lines.map((line) => line.number) };
 }

@@ -132,9 +132,10 @@ export function createMermaidPrerenderer(deps: MermaidPrerendererDeps = {}): Mer
   const shim = createMermaidShim(deps.mermaidRenderer);
   let latestToken = 0;
   // What each diagram drew last time, by its content hash: a render redraws only what changed, and an
-  // aborted run keeps what it drew. Oldest first, so the oldest is dropped once the cap is reached.
-  const drawn = new Map<string, GeneratedAsset | { readonly failure: string }>();
-  const remember = (hash: string, outcome: GeneratedAsset | { readonly failure: string }): void => {
+  // aborted run keeps what it drew. A failure is not kept: it may be the engine failing to load, which a
+  // later run can get past. Oldest first, so the oldest is dropped once the cap is reached.
+  const drawn = new Map<string, GeneratedAsset>();
+  const remember = (hash: string, outcome: GeneratedAsset): void => {
     drawn.delete(hash);
     drawn.set(hash, outcome);
     if (drawn.size > DRAWN_DIAGRAMS_KEPT) drawn.delete(drawn.keys().next().value ?? hash);
@@ -158,8 +159,7 @@ export function createMermaidPrerenderer(deps: MermaidPrerendererDeps = {}): Mer
       const sourceHash = computeSourceHash({ source: block.source, renderParams: block.params, shimVersion: shim.version });
       const known = drawn.get(sourceHash);
       if (known !== undefined) {
-        if ('failure' in known) diagnostics.push({ line: block.line, message: known.failure });
-        else assets.push(known);
+        assets.push(known);
         continue;
       }
       await waitForIdle(scheduleIdle);
@@ -189,7 +189,6 @@ export function createMermaidPrerenderer(deps: MermaidPrerendererDeps = {}): Mer
         return abortedResult();
       }
       if (!output.ok) {
-        remember(sourceHash, { failure: output.diagnostic.message });
         diagnostics.push({ line: block.line, message: output.diagnostic.message });
         continue;
       }

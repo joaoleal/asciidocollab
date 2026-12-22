@@ -207,36 +207,24 @@ export interface IncludedFileReader {
   /** Attributes the renderer sets outside the source, used only to decide conditional regions. */
   readonly seedAttributes?: ReadonlyMap<string, string>;
   /**
-   * The include budget and parsed files to share with other scopes, so a caller that asks for many
-   * files bounds its work once instead of once per file; a fresh one per call when absent.
+   * The included files already parsed, to share with other scopes of the same files, so a caller that
+   * asks for many files parses each part once; a fresh one per call when absent. Each scope still has
+   * its own include budget.
    */
-  readonly budget?: IncludeWalkBudget;
+  readonly parsedParts?: IncludedPartsCache;
 }
 
 /**
- * The work a series of include walks may do together: at most `MAX_INCLUDE_EXPANSIONS` includes,
- * with the part of each file an include takes parsed once. Share one across the scopes of one task;
- * the files must not change while it is in use.
+ * The document-order events of the parts of files includes take, parsed once and shared by the
+ * scopes of one task. The files must not change while it is in use.
  */
-export class IncludeWalkBudget {
-  private expansions = 0;
+export class IncludedPartsCache {
   private readonly parts = new Map<string, WalkEvent[]>();
-
-  /**
-   * Counts one include against the budget.
-   *
-   * @returns Whether the budget allowed it; once spent, every later include is refused.
-   */
-  spend(): boolean {
-    if (this.expansions >= MAX_INCLUDE_EXPANSIONS) return false;
-    this.expansions += 1;
-    return true;
-  }
 
   /**
    * The document-order events of the part of a file one include takes, parsed on first use.
    *
-   * @param fileId - The included file.
+   * @param fileId - Which file the include names, as `read` knows it.
    * @param attributeList - The include directive's attribute list, which may select lines or tags.
    * @param read - Returns the file's content, or null if unavailable.
    * @returns The events, empty for a file that cannot be read.
@@ -266,7 +254,8 @@ function attributeFolder(attributes: Map<string, string>, includes: IncludedFile
       if (event.kind === 'attribute' || event.kind === 'inline-set') applyAttributeEvent(event, attributes);
     };
   }
-  const budget = includes.budget ?? new IncludeWalkBudget();
+  const parsedParts = includes.parsedParts ?? new IncludedPartsCache();
+  let expansions = 0;
   const folderFor = (ancestors: readonly string[], fileId: string): ((event: WalkEvent) => void) => {
     const regions = new ConditionalRegionStack();
     const chain = [...ancestors, fileId];
@@ -285,9 +274,10 @@ function attributeFolder(attributes: Map<string, string>, includes: IncludedFile
       }
       if (!regions.isActive() || chain.length > MAX_INCLUDE_DEPTH) return;
       const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
-      if (includedId === null || chain.includes(includedId) || !budget.spend()) return;
+      if (includedId === null || chain.includes(includedId) || expansions >= MAX_INCLUDE_EXPANSIONS) return;
+      expansions += 1;
       const applyIncluded = folderFor(chain, includedId);
-      for (const inner of budget.eventsOf(includedId, event.match[2], includes.readContent)) applyIncluded(inner);
+      for (const inner of parsedParts.eventsOf(includedId, event.match[2], includes.readContent)) applyIncluded(inner);
     };
   };
   return folderFor([], includes.fileId);

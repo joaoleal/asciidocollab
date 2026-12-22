@@ -7,7 +7,7 @@ import {
   applyLineAttributes,
   applyLevelOffsetEntry,
 } from '../extraction';
-import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, selectIncludedLines } from '../extraction/include-selectors';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, selectIncludedPart } from '../extraction/include-selectors';
 import {
   ConditionalRegionStack,
   parseConditional,
@@ -367,6 +367,7 @@ export function assembleIncludes(
   // `offset` relative to that base; an unset returns to it. When an include ends, the assembler
   // re-emits the enclosing file's `offset` so a child's offset change cannot leak past its include
   // (Asciidoctor scopes attribute changes to the include; the inlined assembly must match).
+  // `lineNumbers` gives the file line of each line of such a slice, for the source map.
   // `overrideContent`, when provided, is the already-sliced (tag-/line-filtered) source to expand in
   // place of the file's raw content — slicing happens on the RAW child source BEFORE expansion, so
   // nested includes inside a kept region still expand, and attribute/leveloffset resolution applies
@@ -380,10 +381,13 @@ export function assembleIncludes(
     depth: number,
     baseOffset: number,
     overrideContent: string | undefined,
+    lineNumbers: readonly number[] | undefined,
     emit: boolean,
     sources: AssembledSourceMapEntry[] | null,
   ): string => {
     const content = overrideContent ?? readFile(path);
+    // The line of the file a line of `content` is, which differs from its index once a part was taken.
+    const fileLine = (index: number): number => lineNumbers?.[index] ?? index + 1;
     if (content === null) return '';
     const out: string[] = [];
     let offset = baseOffset;
@@ -512,7 +516,8 @@ export function assembleIncludes(
       expansions += 1;
       // Partial include: slice the RAW child source by `tags=`/`lines=` BEFORE expansion. A
       // non-matching or out-of-range selection inlines as no content.
-      const childSource = selectIncludedLines(rawContent, attributeList);
+      const part = selectIncludedPart(rawContent, attributeList);
+      const childSource = part.text;
       // The child renders at the offset in effect here plus its include's `leveloffset=` option.
       // The `leveloffset=` OPTION form is include-scoped (Asciidoctor restores the offset after the
       // include ends), so the parent emits an absolute set before the child and an absolute restore
@@ -529,7 +534,7 @@ export function assembleIncludes(
         // In emit:true + hideMode: emit a placeholder for this top-level include, then scan the child
         // for attribute entries only (emit:false). Sources are NOT tracked inside emit:false scans —
         // the parent attributes all resulting lines to the include directive.
-        const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, false, null);
+        const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, part.lineNumbers, false, null);
         const lines: string[] = [];
         // The placeholder block comes first, ending any paragraph above it before the child's entries.
         if (hideMode && emit) lines.push(...placeholder(resolved.path, directiveLine, childSource));
@@ -565,7 +570,7 @@ export function assembleIncludes(
         lines.push(`:leveloffset: ${absolute(childOffset)}`);
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
       }
-      const child = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, true, sources);
+      const child = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, part.lineNumbers, true, sources);
       lines.push(child);
       if (hasLevelOffsetOption) {
         lines.push(`:leveloffset: ${absolute(offset)}`);
@@ -600,7 +605,7 @@ export function assembleIncludes(
       if (conditionals.applyLine(line, attributes) !== null) {
         if (emit) {
           out.push(line);
-          if (sources !== null) sources.push({ path, sourceLine: lineIndex + 1 });
+          if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
         }
         continue;
       }
@@ -613,11 +618,11 @@ export function assembleIncludes(
       if (inlineCond !== null) {
         if (emit) {
           out.push(line);
-          if (sources !== null) sources.push({ path, sourceLine: lineIndex + 1 });
+          if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
         }
         const condition = parseConditional(inlineCond[1] + ']');
         const active = condition !== null && evaluateConditional(condition, attributes);
-        if (active && conditionals.isActive()) out.push(...expandIncludeLine(inlineCond[2], inlineCond[3], lineIndex + 1));
+        if (active && conditionals.isActive()) out.push(...expandIncludeLine(inlineCond[2], inlineCond[3], fileLine(lineIndex)));
         continue;
       }
       const match = INCLUDE_LINE_RE.exec(line);
@@ -632,13 +637,13 @@ export function assembleIncludes(
         const setEntry = ATTR_SET_LINE_RE.exec(line);
         if (setEntry !== null && VALUE_CONTINUATION_RE.test(setEntry[2])) {
           out.push(line);
-          if (sources !== null) sources.push({ path, sourceLine: lineIndex + 1 });
+          if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
           let joined = setEntry[2];
           while (VALUE_CONTINUATION_RE.test(joined) && lineIndex + 1 < lines.length) {
             lineIndex += 1;
             const continuation = lines[lineIndex];
             out.push(continuation);
-            if (sources !== null) sources.push({ path, sourceLine: lineIndex + 1 });
+            if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
             joined = joined.replace(VALUE_CONTINUATION_RE, '').trimEnd() + ' ' + continuation.trim();
           }
           applyLineAttributes(`:${setEntry[1]}: ${joined.trimEnd()}`, attributes);
@@ -664,7 +669,7 @@ export function assembleIncludes(
               ? substitutePathAttributes(line, attributes)
               : line;
           out.push(emittedLine);
-          if (sources !== null) sources.push({ path, sourceLine: lineIndex + 1 });
+          if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
         } else {
           // emit:false — keep bookkeeping but only emit attribute-entry lines.
           // Snapshot the attribute map to detect inline {set:} mutations on non-attribute-entry prose.
@@ -700,11 +705,11 @@ export function assembleIncludes(
       if (!conditionals.isActive()) {
         if (emit) {
           out.push(line);
-          if (sources !== null) sources.push({ path, sourceLine: lineIndex + 1 });
+          if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
         }
         continue;
       }
-      out.push(...expandIncludeLine(match[1].trim(), match[2], lineIndex + 1));
+      out.push(...expandIncludeLine(match[1].trim(), match[2], fileLine(lineIndex)));
     }
     // No title came, so no header: the held placeholders follow everything else.
     releasePending();
@@ -720,7 +725,7 @@ export function assembleIncludes(
   // include-point offset). Every absolute `:leveloffset:` set/restore the assembler emits around an
   // include is then computed relative to this base, so it composes with (rather than clobbers) the
   // inherited offset the caller separately seeds as a document attribute. 0 for a true root document.
-  const content = expand(rootPath, [rootPath], 0, options.baseOffset ?? 0, undefined, true, sources);
+  const content = expand(rootPath, [rootPath], 0, options.baseOffset ?? 0, undefined, undefined, true, sources);
   if (!withSM) return { content, unresolved };
   return { content, unresolved, sourceMap: { lineToSource: sourceMapAccumulator } };
 }

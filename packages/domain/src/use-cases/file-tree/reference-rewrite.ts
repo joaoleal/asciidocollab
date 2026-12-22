@@ -18,7 +18,7 @@ import {
   referenceFormOf,
   referenceTargetFor,
   resolveRenderedAttributeScopesAt,
-  IncludeWalkBudget,
+  IncludedPartsCache,
   restoreLineEndings,
   substitutePathAttributes,
 } from '@asciidocollab/asciidoc-core';
@@ -209,8 +209,8 @@ export async function rewriteReferencesForPathChanges(
     project?.mainFileNodeId?.value ?? null,
   );
   const projectSeed = await projectAttributeSeed(deps, projectId);
-  // One budget for the whole rewrite: every document's scopes share the include limit and the parsed files.
-  const budget = new IncludeWalkBudget();
+  // Each included part is parsed once for the whole rewrite; every document keeps its own include limit.
+  const parsedParts = new IncludedPartsCache();
 
   for (const { node, content, original, document } of scanned) {
     const fromPath = stripLeadingSlash(node.path.value);
@@ -223,7 +223,7 @@ export async function rewriteReferencesForPathChanges(
       projectDefaults: projectSeed,
       inherited: inherited.attributes.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES,
       inheritedUnsets: inherited.unsets.get(node.id.value),
-      includes: { ...inherited.includesOf(node.id.value), budget },
+      includes: { ...inherited.includesOf(node.id.value), parsedParts },
     });
     const scopeOf = new Map(images.map((reference, index) => [reference, imageScopes[index]]));
 

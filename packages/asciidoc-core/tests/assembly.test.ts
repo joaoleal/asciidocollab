@@ -154,6 +154,16 @@ describe('assembleIncludes shared primitive', () => {
     expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
     expect(result.sourceMap!.lineToSource[0]).toEqual({ path: 'main.adoc', sourceLine: 1 });
   });
+
+  it.each(['lines=3..4', 'tag=part'])('maps a part an include with %s takes to its lines in the file', (selector) => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': `include::child.adoc[${selector}]`,
+      'child.adoc': 'One\n// tag::part[]\nThree\nFour\n// end::part[]',
+    }), { withSourceMap: true });
+    const lines = result.content.split('\n');
+    expect(result.sourceMap!.lineToSource[lines.indexOf('Three')]).toEqual({ path: 'child.adoc', sourceLine: 3 });
+    expect(result.sourceMap!.lineToSource[lines.indexOf('Four')]).toEqual({ path: 'child.adoc', sourceLine: 4 });
+  });
 });
 
 // The child used by the tag-wildcard suite: two tagged regions separated and surrounded by untagged

@@ -1,5 +1,5 @@
 import { render, act } from '@testing-library/react';
-import { useEditorMount } from '@/hooks/use-editor-mount';
+import { GRAMMAR_LOAD_PATIENCE_MS, useEditorMount } from '@/hooks/use-editor-mount';
 
 jest.mock('@/lib/codemirror/asciidoc-language', () => ({ asciidoc: () => [] }));
 jest.mock('@/lib/create-harper-worker', () => ({ createHarperEngine: () => ({}) }));
@@ -97,6 +97,22 @@ describe('the fallback spell checker', () => {
     await act(async () => { rerender(<Harness grammarEnabled remountKey="room" />); });
     await finishWarmUp('ready');
     expect(grammarLinters).toBeGreaterThan(installed);
+  });
+
+  it('covers for a grammar engine that is still loading after a while, until it runs', async () => {
+    jest.useFakeTimers();
+    try {
+      await act(async () => { render(<Harness grammarEnabled />); });
+      expect(spellcheckers).not.toContain(true);
+      await act(async () => { jest.advanceTimersByTime(GRAMMAR_LOAD_PATIENCE_MS); });
+      expect(spellcheckers.at(-1)).toBe(true);
+      engine.status = 'ready';
+      engine.finish();
+      await act(async () => { await jest.runOnlyPendingTimersAsync(); });
+      expect(spellcheckers.at(-1)).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('takes over when the grammar engine fails to load', async () => {

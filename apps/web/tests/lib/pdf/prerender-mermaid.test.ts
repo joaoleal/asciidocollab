@@ -118,6 +118,19 @@ describe('createMermaidPrerenderer', () => {
     expect(second.assets).toHaveLength(2);
   });
 
+  it('tries a diagram that failed again on the next run', async () => {
+    let calls = 0;
+    const failingOnce: MermaidRenderer = async (_config, source) => {
+      calls += 1;
+      if (calls === 1) throw new Error('engine did not load');
+      return `<svg data-source="${source}"></svg>`;
+    };
+    const prerenderer = createMermaidPrerenderer({ mermaidRenderer: failingOnce, scheduleIdle: runNow });
+
+    expect((await prerenderer.prerender(MIXED_DOCUMENT)).assets).toHaveLength(0);
+    expect((await prerenderer.prerender(MIXED_DOCUMENT)).assets).toHaveLength(1);
+  });
+
   it('schedules its work through the idle scheduler seam', async () => {
     const scheduleIdle = jest.fn<void, [() => void]>((callback) => callback());
     const prerenderer = createMermaidPrerenderer({ mermaidRenderer: fakeRenderer, scheduleIdle });

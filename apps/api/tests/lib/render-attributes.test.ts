@@ -7,7 +7,8 @@ describe('renderAttributesOf', () => {
     );
   });
 
-  it('sets nothing for a configuration the current schema rejects', () => {
+  it('sets only the images folder of a configuration the current schema rejects', () => {
+    expect(renderAttributesOf({ doctype: 42, imagesdir: ' images ' })).toEqual(new Map([['imagesdir', 'images']]));
     expect(renderAttributesOf({ doctype: 42 }).size).toBe(0);
   });
 });

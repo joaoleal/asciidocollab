@@ -293,6 +293,9 @@ interface UseEditorMountOptions {
   onCommentFromSelection?: (from: number, to: number) => void;
 }
 
+/** How long the grammar engine may load before the plain spell checker covers for it meanwhile. */
+export const GRAMMAR_LOAD_PATIENCE_MS = 10_000;
+
 /** Manages the full CodeMirror 6 view lifecycle: mount, teardown, content/readOnly sync. */
 export function useEditorMount({
   content,
@@ -374,8 +377,11 @@ export function useEditorMount({
   // nspell's own dictionary knows one English, so running it meanwhile flags the project's correct
   // spellings (`utilisation`) every time a file opens, and unflags them a moment later.
   const [grammarFailed, setGrammarFailed] = useState(false);
+  // Whether the engine has been loading for longer than a load should take; nspell then runs meanwhile,
+  // so a load that never ends does not leave the file with no checking at all.
+  const [grammarSlow, setGrammarSlow] = useState(false);
   const grammarWanted = grammarEnabled && grammarLanguageIsEnglish;
-  const nspellRuns = spellcheckEnabled && !grammarActive && (!grammarWanted || grammarFailed);
+  const nspellRuns = spellcheckEnabled && !grammarActive && (!grammarWanted || grammarFailed || grammarSlow);
   const includePathsReference = useRef<string[]>(includePaths);
   useEffect(() => { includePathsReference.current = includePaths; }, [includePaths]);
   const imagePathsReference = useRef<string[]>(imagePaths);
@@ -898,6 +904,10 @@ export function useEditorMount({
         if (!cancelled) reportStatus();
       });
       reportStatus();
+      setGrammarSlow(false);
+      const slow = setTimeout(() => {
+        if (!cancelled) setGrammarSlow(true);
+      }, GRAMMAR_LOAD_PATIENCE_MS);
       void dialectApplied
         .then(() => activeClient.warmUp())
         .then(() => {
@@ -920,6 +930,7 @@ export function useEditorMount({
         .catch(() => undefined);
       return () => {
         cancelled = true;
+        clearTimeout(slow);
         unsubscribe();
       };
     }

@@ -31,6 +31,12 @@ import { resolveSandboxedPath } from '@/lib/asciidoc/sandbox-path';
  */
 const IMAGE_MACRO_PATTERN = /image:(:)?((?:(?!image:)[^[\n\r])+)\[[^\][]*\]/g;
 
+/**
+ * Text files that are not AsciiDoc and that the engine reads on its own terms: a theme, whose `image:`
+ * values resolve from the theme's own folder, and a bibliography.
+ */
+const NON_DOCUMENT_FILE = /\.(?:ya?ml|bib)$/i;
+
 /** A word character preceding `image:` means it is part of a larger token, not a macro. */
 const WORD_CHARACTER = /\w/;
 
@@ -126,6 +132,7 @@ function imageMacros(input: CollectReferencedAssetsInput): ImageMacro[] {
   const macros: ImageMacro[] = [];
   const seed = seedValues(input);
   for (const [path, content] of Object.entries(input.files)) {
+    if (NON_DOCUMENT_FILE.test(path)) continue;
     const found: Array<{ position: number; target: string }> = [];
     IMAGE_MACRO_PATTERN.lastIndex = 0;
     for (let match = IMAGE_MACRO_PATTERN.exec(content); match !== null; match = IMAGE_MACRO_PATTERN.exec(content)) {
@@ -155,6 +162,15 @@ function discoverThemePath(input: CollectReferencedAssetsInput): string | null {
   if (!declared) return resolved;
   const sandboxed = resolveSandboxedPath('', resolved);
   return sandboxed.ok && input.files[sandboxed.path] !== undefined ? sandboxed.path : null;
+}
+
+/** Add the pictures the theme YAML names with `image:` values, resolved from the theme's own folder, into `paths`. */
+function collectThemeImagePaths(themePath: string, themeContent: string, paths: Set<string>): void {
+  IMAGE_MACRO_PATTERN.lastIndex = 0;
+  for (let match = IMAGE_MACRO_PATTERN.exec(themeContent); match !== null; match = IMAGE_MACRO_PATTERN.exec(themeContent)) {
+    const resolved = resolveSandboxedPath(themePath, match[2].trim());
+    if (resolved.ok) paths.add(resolved.path);
+  }
 }
 
 /** Add the font files the theme YAML names, resolved relative to the theme file's directory, into `paths`. */
@@ -190,7 +206,10 @@ export function collectReferencedAssetPaths(input: CollectReferencedAssetsInput)
   const themePath = discoverThemePath(input);
   if (themePath !== null) {
     const themeContent = input.files[themePath];
-    if (themeContent !== undefined) collectFontPaths(themePath, themeContent, paths);
+    if (themeContent !== undefined) {
+      collectFontPaths(themePath, themeContent, paths);
+      collectThemeImagePaths(themePath, themeContent, paths);
+    }
   }
   return [...paths].toSorted();
 }

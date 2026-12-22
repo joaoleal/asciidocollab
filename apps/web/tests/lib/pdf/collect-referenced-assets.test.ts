@@ -137,6 +137,18 @@ describe('collectReferencedAssetPaths', () => {
     });
   });
 
+  it('takes a picture a theme names from the theme\'s own folder, and none from a bibliography', () => {
+    const paths = collectReferencedAssetPaths({
+      files: {
+        'main.adoc': 'image::cover.png[]\n',
+        'themes/house-theme.yml': 'title-page:\n  background-image: image:bg.png[]\n',
+        'refs.bib': '@misc{a, note = {image:x.png[]}}\n',
+      },
+      attributes: new Map([['imagesdir', 'images'], ['pdf-theme', 'themes/house-theme.yml']]),
+    });
+    expect(paths).toEqual(['images/cover.png', 'themes/bg.png']);
+  });
+
   describe('theme font enumeration', () => {
     it('collects fonts a *-theme.yml catalog names, resolved relative to the theme directory', () => {
       const paths = collectReferencedAssetPaths({
