@@ -523,6 +523,19 @@ describe('usePdfExport', () => {
     expect(result.current.diagnostics).not.toContainEqual(staleDiagnostic);
   });
 
+  it('exports without pre-seeded diagrams when the pre-pass fails', async () => {
+    const prerender = jest.fn(async () => {
+      throw new Error('the mermaid engine did not load');
+    });
+    const { result } = renderExport({ createPrerenderer: () => ({ prerender }) });
+
+    await exportAndSettle(result.current.exportPdf, SNAPSHOT);
+
+    const request = lastRenderRequest();
+    expect(request.mode).toBe('export');
+    expect(request.generatedAssets).toBeUndefined();
+  });
+
   it('omits generatedAssets and exports normally when the document has no mermaid diagrams', async () => {
     const { prerenderer, prerender } = fakePrerenderer({
       assets: [],

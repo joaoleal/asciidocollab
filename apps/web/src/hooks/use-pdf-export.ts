@@ -18,9 +18,13 @@ import {
   createMermaidPrerenderer,
   type MermaidPrerenderDiagnostic,
   type MermaidPrerenderer,
+  type MermaidPrerenderResult,
 } from '@/lib/pdf/prerender-mermaid';
 import { documentTextOf, type SourceLine } from '@/lib/pdf/document-text';
 import { exportFileName } from '@/lib/export-file-name';
+
+/** A pre-pass that produced nothing, for an export whose pre-pass failed. */
+const NO_PREPASS: MermaidPrerenderResult = { assets: [], diagnostics: [], aborted: false };
 
 /** Extension of the artifact this hook produces. */
 const PDF_EXTENSION = 'pdf';
@@ -227,8 +231,18 @@ export function usePdfExport(deps: UsePdfExportDeps = {}): UsePdfExportResult {
       // Scan the RENDER-ROOT file (matching the preview): the worker assembles the document from the
       // root, so its mermaid, included files and all, must be pre-rendered here or it drops from the
       // export.
-      const { text, originOf } = documentTextOf(snapshot);
-      const prepass = await prerenderer.prerender(text, { signal: abort.signal });
+      // The pre-pass failing on its own terms (an include the assembler cannot read, the mermaid engine
+      // failing to load) must not stop the export: it renders with nothing pre-seeded, and the worker
+      // reports each diagram it could not draw.
+      let prepass: MermaidPrerenderResult = NO_PREPASS;
+      let originOf: (line: number) => SourceLine = (line) => ({ path: snapshot.rootPath, line });
+      try {
+        const document = documentTextOf(snapshot);
+        originOf = document.originOf;
+        prepass = await prerenderer.prerender(document.text, { signal: abort.signal });
+      } catch {
+        // Left as NO_PREPASS: the export goes on without pre-seeded diagrams.
+      }
 
       // A newer export superseded this one while its pre-pass ran; drop it silently.
       if (latestRequestIdReference.current !== requestId) return;
