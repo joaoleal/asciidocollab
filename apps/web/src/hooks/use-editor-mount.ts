@@ -888,6 +888,8 @@ export function useEditorMount({
       if (!client) {
         client = createHarperWorkerClient(createHarperEngine(grammarDialect));
         harperClientReference.current = client;
+        // A new engine gets its own time to load; a reused one that is still loading keeps its verdict.
+        setGrammarSlow(false);
       }
 
       let cancelled = false;
@@ -904,7 +906,6 @@ export function useEditorMount({
         if (!cancelled) reportStatus();
       });
       reportStatus();
-      setGrammarSlow(false);
       const slow = setTimeout(() => {
         if (!cancelled) setGrammarSlow(true);
       }, GRAMMAR_LOAD_PATIENCE_MS);

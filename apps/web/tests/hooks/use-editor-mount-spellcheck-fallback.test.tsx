@@ -115,6 +115,20 @@ describe('the fallback spell checker', () => {
     }
   });
 
+  it('keeps covering for a still-loading engine after the view is rebuilt', async () => {
+    jest.useFakeTimers();
+    try {
+      const { rerender } = render(<Harness grammarEnabled remountKey="room" />);
+      await act(async () => { jest.advanceTimersByTime(GRAMMAR_LOAD_PATIENCE_MS); });
+      expect(spellcheckers.at(-1)).toBe(true);
+      await act(async () => { rerender(<Harness grammarEnabled />); });
+      await act(async () => { rerender(<Harness grammarEnabled remountKey="room" />); });
+      expect(spellcheckers.at(-1)).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('takes over when the grammar engine fails to load', async () => {
     await act(async () => { render(<Harness grammarEnabled />); });
     await finishWarmUp('failed');

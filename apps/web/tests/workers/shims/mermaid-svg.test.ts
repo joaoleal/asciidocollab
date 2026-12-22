@@ -79,19 +79,21 @@ describe('flattenMermaidLabelTspans', () => {
 
 describe('solidifyMermaidColors', () => {
   it.each([
-    ['a translucent colour, as it looks over white', 'rgba(232,232,232, 0.8)', '#ededed'],
-    ['an opaque colour with an alpha', 'rgba(185, 185, 185, 1)', '#b9b9b9'],
-    ['a pale hue', 'hsl(80, 100%, 96.2745098039%)', '#f9ffec'],
-    ['a negative hue', 'hsl(-120, 100%, 50%)', '#0000ff'],
-  ])('writes %s in hexadecimal', (_label, color, hex) => {
-    expect(solidifyMermaidColors(svg(`<style>.edgeLabel rect{fill:${color};}</style>`))).toBe(
-      svg(`<style>.edgeLabel rect{fill:${hex};}</style>`),
+    ['a translucent fill, keeping its transparency', 'fill:rgba(232,232,232, 0.8)', 'fill:#e8e8e8;fill-opacity:0.8'],
+    ['an opaque stroke with an alpha', 'stroke: rgba(185, 185, 185, 1) !important', 'stroke: #b9b9b9 !important;stroke-opacity:1 !important'],
+    ['an alpha above one, as opaque', 'fill:rgba(255, 0, 0, 70)', 'fill:#ff0000;fill-opacity:1'],
+    ['any other translucent colour, as it looks over white', 'color:rgba(232,232,232, 0.8)', 'color:#ededed'],
+    ['a pale hue', 'fill:hsl(80, 100%, 96.2745098039%)', 'fill:#f9ffec'],
+    ['a negative hue', 'fill:hsl(-120, 100%, 50%)', 'fill:#0000ff'],
+  ])('writes %s in hexadecimal', (_label, declaration, written) => {
+    expect(solidifyMermaidColors(svg(`<style>.edgeLabel rect{${declaration};}</style>`))).toBe(
+      svg(`<style>.edgeLabel rect{${written};}</style>`),
     );
   });
 
   it('writes a colour in an attribute, and leaves one a label names', () => {
     expect(solidifyMermaidColors(svg('<rect fill="rgba(0, 0, 0, 0.5)"/><text>overlay: rgba(0, 0, 0, 0.5) or hsl(0, 100%, 50%)</text>'))).toBe(
-      svg('<rect fill="#808080"/><text>overlay: rgba(0, 0, 0, 0.5) or hsl(0, 100%, 50%)</text>'),
+      svg('<rect fill="#000000" fill-opacity="0.5"/><text>overlay: rgba(0, 0, 0, 0.5) or hsl(0, 100%, 50%)</text>'),
     );
   });
 

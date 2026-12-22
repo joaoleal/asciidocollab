@@ -141,7 +141,7 @@ describe('collectReferencedAssetPaths', () => {
     const paths = collectReferencedAssetPaths({
       files: {
         'main.adoc': 'image::cover.png[]\n',
-        'themes/house-theme.yml': 'title-page:\n  background-image: image:bg.png[]\n',
+        'themes/house-theme.yml': 'title-page:\n  background-image: image:bg.png[]\n  logo-image: image:https://example.com/logo.png[]\nfooter:\n  image: image:{brand}.png[]\n',
         'refs.bib': '@misc{a, note = {image:x.png[]}}\n',
       },
       attributes: new Map([['imagesdir', 'images'], ['pdf-theme', 'themes/house-theme.yml']]),

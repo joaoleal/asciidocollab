@@ -42,6 +42,12 @@ export function flattenMermaidLabelTspans(svg: string): string {
   return svg.replaceAll(INNER_LABEL_TSPAN_RE, (_whole, text: string) => text);
 }
 
+/**
+ * A fill or stroke given as `rgba(…)`, in CSS (`fill:rgba(…)`, maybe `!important`) or as an attribute
+ * (`fill="rgba(…)`, up to the closing quote).
+ */
+const PAINT_RGBA_RE = /\b(fill|stroke)(:[ \t]*|=")rgba\(([^()]*)\)([ \t]*!important)?/g;
+
 /** Matches a CSS colour written as `rgba(r, g, b, a)` with plain numbers. */
 const RGBA_RE = /rgba\(([^()]*)\)/g;
 
@@ -62,8 +68,10 @@ function numbersIn(list: string): number[] {
  * Write mermaid's `rgba(…)` and `hsl(…)` colours as `#rrggbb` for the exported PDF.
  *
  * Prawn-svg reads neither form and paints a colour it cannot read black, so the pale box behind the text on
- * an arrow came out black with the text hidden in it. A translucent colour becomes what it looks like over
- * the white page. A colour that does not parse is left as it is, and so is a colour a label's text names.
+ * an arrow came out black with the text hidden in it. A translucent fill or stroke keeps its
+ * transparency as `fill-opacity` or `stroke-opacity`, which prawn-svg reads, so what lies under it
+ * still shows; any other translucent colour becomes what it looks like over the white page. A colour
+ * that does not parse is left as it is, and so is a colour a label's text names.
  *
  * @param svg - The mermaid-rendered SVG markup.
  * @returns The SVG with those colours in hexadecimal.
@@ -75,10 +83,19 @@ export function solidifyMermaidColors(svg: string): string {
 /** Writes the `rgba(…)` and `hsl(…)` colours of one piece of markup as `#rrggbb`. */
 function solidifyColorsIn(markup: string): string {
   return markup
+    .replaceAll(PAINT_RGBA_RE, (paint, property: string, separator: string, list: string, important: string | undefined) => {
+      const values = numbersIn(list);
+      if (values.length !== 4 || values.some((value) => Number.isNaN(value))) return paint;
+      const hex = toHex(values.slice(0, 3));
+      const opacity = Math.min(1, Math.max(0, values[3]));
+      if (separator === '="') return `${property}="${hex}" ${property}-opacity="${opacity}`;
+      const flag = important ?? '';
+      return `${property}${separator}${hex}${flag};${property}-opacity:${opacity}${flag}`;
+    })
     .replaceAll(RGBA_RE, (color, list: string) => {
       const values = numbersIn(list);
       if (values.length !== 4 || values.some((value) => Number.isNaN(value))) return color;
-      const alpha = values[3];
+      const alpha = Math.min(1, Math.max(0, values[3]));
       return toHex(values.slice(0, 3).map((channel) => channel * alpha + 255 * (1 - alpha)));
     })
     .replaceAll(HSL_RE, (color, list: string) => {

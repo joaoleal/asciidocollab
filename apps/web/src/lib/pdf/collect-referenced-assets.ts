@@ -19,6 +19,7 @@
  * render pipeline's own image-guard stage warns about those references separately.
  */
 
+import { readsAsUri } from '@asciidocollab/asciidoc-core';
 import { resolveThemePath, stripSoftDefault } from '@asciidocollab/shared';
 import { literalImagePath, resolveImageTarget } from '@/lib/asciidoc/include-path';
 import { resolveSandboxedPath } from '@/lib/asciidoc/sandbox-path';
@@ -168,7 +169,10 @@ function discoverThemePath(input: CollectReferencedAssetsInput): string | null {
 function collectThemeImagePaths(themePath: string, themeContent: string, paths: Set<string>): void {
   IMAGE_MACRO_PATTERN.lastIndex = 0;
   for (let match = IMAGE_MACRO_PATTERN.exec(themeContent); match !== null; match = IMAGE_MACRO_PATTERN.exec(themeContent)) {
-    const resolved = resolveSandboxedPath(themePath, match[2].trim());
+    const target = match[2].trim();
+    // A remote picture is never fetched, and a target that still names an attribute names no file yet.
+    if (readsAsUri(target) || target.includes('{')) continue;
+    const resolved = resolveSandboxedPath(themePath, target);
     if (resolved.ok) paths.add(resolved.path);
   }
 }

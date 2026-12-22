@@ -51,6 +51,19 @@ jest.mock('@/lib/editor-config', () => ({
   PREVIEW_DEBOUNCE_MS: 100,
 }));
 
+// Lets a test make gathering the document text fail, as an include the assembler cannot read could.
+const mockDocumentText = { fails: false };
+jest.mock('@/lib/pdf/document-text', () => {
+  const actual: typeof import('@/lib/pdf/document-text') = jest.requireActual('@/lib/pdf/document-text');
+  return {
+    ...actual,
+    documentTextOf: (snapshot: Parameters<typeof actual.documentTextOf>[0]) => {
+      if (mockDocumentText.fails) throw new Error('unreadable include');
+      return actual.documentTextOf(snapshot);
+    },
+  };
+});
+
 import { createPdfWorker } from '@/lib/create-pdf-worker';
 const mockCreatePdfWorker = createPdfWorker as jest.Mock;
 
@@ -413,6 +426,23 @@ describe('usePdfPreview', () => {
     expect(worker.terminate).not.toHaveBeenCalled();
     unmount();
     expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders without pre-seeded diagrams when gathering the document text fails', async () => {
+    mockDocumentText.fails = true;
+    try {
+      renderHook(() =>
+        usePdfPreview({ snapshot: makeSnapshot({ 'main.adoc': mermaidDocument('B') }), isEnabled: true, prerenderer: makePrerenderer() }),
+      );
+      act(() => jest.advanceTimersByTime(200));
+      await flushPrepass();
+
+      const renders = renderCalls(lastWorker());
+      expect(renders).toHaveLength(1);
+      expect(renders[0]!.request.generatedAssets ?? []).toHaveLength(0);
+    } finally {
+      mockDocumentText.fails = false;
+    }
   });
 
   it('attaches the mermaid pre-pass assets to the preview render request', async () => {

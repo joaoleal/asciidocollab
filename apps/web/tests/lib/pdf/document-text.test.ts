@@ -16,6 +16,11 @@ describe('documentTextOf', () => {
     expect(originOf(3)).toEqual({ path: 'main.adoc', line: 3 });
   });
 
+  it('is the root text unchanged when a file only mentions mermaid in its prose', () => {
+    const root = '= Main\n\ninclude::chapter.adoc[]\n';
+    expect(documentTextOf(snapshotOf({ 'main.adoc': root, 'chapter.adoc': 'Mermaid draws diagrams.\n' })).text).toBe(root);
+  });
+
   it('is the root text unchanged when the root includes nothing', () => {
     const root = `= Main\n\n${DIAGRAM}`;
     expect(documentTextOf(snapshotOf({ 'main.adoc': root, 'chapter.adoc': DIAGRAM })).text).toBe(root);

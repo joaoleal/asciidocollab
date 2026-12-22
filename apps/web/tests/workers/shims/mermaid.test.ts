@@ -39,7 +39,7 @@ describe('mermaid diagram shim', () => {
     const shim = createMermaidShim(async () => '<svg><style>.edgeLabel rect{fill:rgba(232,232,232, 0.8);}</style></svg>');
     const output = await shim.render({ source: 'graph LR', params: {}, preferredFormat: 'svg' });
     if (!output.ok) throw new Error('expected a successful render');
-    expect(new TextDecoder().decode(output.asset.bytes)).toContain('fill:#ededed;');
+    expect(new TextDecoder().decode(output.asset.bytes)).toContain('fill:#e8e8e8;fill-opacity:0.8;');
   });
 
   it('applies the strict, foreignObject-free security configuration', async () => {
