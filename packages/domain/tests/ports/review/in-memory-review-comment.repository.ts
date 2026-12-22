@@ -52,8 +52,13 @@ export class InMemoryReviewCommentRepository implements ReviewCommentRepository 
     this.storage.set(comment.id.value, copyOf(comment));
   }
 
-  async update(comment: ReviewComment): Promise<void> {
+  async update(comment: ReviewComment): Promise<boolean> {
+    const stored = this.storage.get(comment.id.value);
+    const { updatedAt, lineHint } = comment.loaded;
+    if (stored?.projectId.value !== comment.projectId.value) return false;
+    if (stored.updatedAt.getTime() !== updatedAt.getTime() || (stored.anchor?.lineHint ?? null) !== lineHint) return false;
     this.storage.set(comment.id.value, copyOf(comment));
+    return true;
   }
 
   async findById(projectId: ProjectId, id: ReviewCommentId): Promise<ReviewComment | null> {

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bot, Calendar, ListChecks, MessageSquare, UserRound } from 'lucide-react';
 import type { AssignTaskInput, ReviewAgentDto, ReviewItemDto, ReviewItemStatus } from '@asciidocollab/shared';
 import { assignTask, convertReviewItem, listMentionCandidates, setTaskStatus } from '@/lib/api/review';
+import { ApiError } from '@/lib/api/transport';
 import { classifyDueDate, dueDateTextClass, DUE_DATE_TITLE, formatDueDate } from '@/lib/review/due-date';
 import { STATUS_LABELS, STATUS_OPTIONS, STATUS_VARIANTS } from '@/lib/review/status';
 import { cn } from '@/lib/utilities';
@@ -133,6 +134,7 @@ export function ReviewTaskControls({
   const item = answerIsNewer
     ? { ...listed, ...saved.answer, assignee: saved.answer.assignee, dueDate: saved.answer.dueDate }
     : listed;
+  const [changedMeanwhile, setChangedMeanwhile] = useState(false);
   const dueInputReference = useRef<HTMLInputElement>(null);
 
   if (readOnly) return null;
@@ -145,16 +147,22 @@ export function ReviewTaskControls({
   const assigneeIcon = item.assigneeAgent ? <Bot /> : personIcon;
   const dueStatus = item.dueDate ? classifyDueDate(item.dueDate) : null;
 
-  /** Runs `mutation`, guarding against overlap and refetching on success. */
+  /** Runs `mutation`, guarding against overlap and refetching on success, or when the task changed meanwhile. */
   const run = async (mutation: () => Promise<ReviewItemDto>) => {
     if (pending) return;
     setPending(true);
+    setChangedMeanwhile(false);
     try {
       const answer = await mutation();
       setSaved({ listed: latestListed.current, answer });
       onChanged?.();
-    } catch {
-      // A later refetch reconciles; leave the current state in place.
+    } catch (error) {
+      // An agent acts on the text the person read: show the new text and let them look before trying again.
+      if (error instanceof ApiError && error.code === 'ITEM_CHANGED') {
+        setChangedMeanwhile(true);
+        onChanged?.();
+      }
+      // Otherwise a later refetch reconciles; leave the current state in place.
     } finally {
       setPending(false);
     }
@@ -163,8 +171,11 @@ export function ReviewTaskControls({
   const handleConvert = (kind: 'comment' | 'task') =>
     run(() => convertReviewItem(projectId, item.id, { kind }));
 
-  const handleAssign = (assignee: Omit<AssignTaskInput, 'dueDate'>) =>
-    run(() => assignTask(projectId, item.id, { ...assignee, dueDate: item.dueDate ?? null }));
+  // An agent newly given the task acts on its text, so the version shown goes along; the server refuses a newer one.
+  const seen = (grantId: string | null | undefined) => (grantId ? { seenUpdatedAt: item.updatedAt } : {});
+
+  const handleAssign = (assignee: Omit<AssignTaskInput, 'dueDate' | 'seenUpdatedAt'>) =>
+    run(() => assignTask(projectId, item.id, { ...assignee, dueDate: item.dueDate ?? null, ...seen(assignee.assigneeGrantId) }));
 
   // The server replaces the whole assignment, so whoever has the task goes along with a new date.
   const handleDueDate = (value: string) =>
@@ -173,6 +184,7 @@ export function ReviewTaskControls({
         assigneeId,
         ...(assigneeGrantId !== null && { assigneeGrantId }),
         dueDate: value || null,
+        ...seen(assigneeGrantId),
       }),
     );
 
@@ -262,6 +274,11 @@ export function ReviewTaskControls({
           className="absolute inset-0 cursor-pointer opacity-0 focus-visible:outline-none disabled:cursor-not-allowed"
         />
       </span>
+      {changedMeanwhile && (
+        <p role="alert" className="w-full text-xs text-destructive" data-testid="task-controls-changed">
+          This task changed after you opened it. Read it again, then give it to the agent.
+        </p>
+      )}
     </div>
   );
 }

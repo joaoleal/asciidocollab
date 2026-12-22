@@ -120,11 +120,20 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
   }
 
   /**
-   * @param comment - The review item whose changes to persist.
+   * One conditional update, which Postgres serialises on the row, so of two changes of the same version
+   * exactly one matches.
+   *
+   * @param comment - The changed item.
+   * @returns True when stored; false when the item changed or was deleted since it was read.
+   * @throws {Error} Only on a storage failure.
    */
-  async update(comment: ReviewComment): Promise<void> {
-    const data = toPersistenceReviewComment(comment);
-    await this.prisma.reviewComment.update({ where: { id: comment.id.value }, data });
+  async update(comment: ReviewComment): Promise<boolean> {
+    const { updatedAt, lineHint } = comment.loaded;
+    const stored = await this.prisma.reviewComment.updateMany({
+      where: { id: comment.id.value, projectId: comment.projectId.value, updatedAt, anchorLineHint: lineHint },
+      data: toPersistenceReviewComment(comment),
+    });
+    return stored.count === 1;
   }
 
   /**

@@ -114,6 +114,29 @@ export function suggestionDriver(
         ? null
         : { outcome: item.outcome, updatedAt: item.updatedAt, lineHint: item.anchor?.lineHint ?? null };
     },
+    task: async (project) => {
+      const id = randomUUID();
+      await reviews.create(
+        new domain.ReviewComment(idOf(id), projectOf(project), documentOf(project), null, 'task', 'Fix it', user, 'open', null, null, null, null, anchor()),
+      );
+      return id;
+    },
+    readTask: async (project, id) => {
+      const item = await reviews.findById(projectOf(project), idOf(id));
+      return item === null
+        ? null
+        : { body: item.body, status: item.status, assigned: item.assigneeId !== null, lineHint: item.anchor?.lineHint ?? null };
+    },
+    changeTask: async (project, id, change, between) => {
+      const item = await reviews.findById(projectOf(project), idOf(id));
+      if (item === null) return false;
+      if (change === 'body') item.editBody('reworded');
+      else if (change === 'status') item.setStatus('in_progress', user);
+      else item.assign(user, null);
+      await between?.();
+      return reviews.update(item);
+    },
+    remove: (project, id) => reviews.delete(projectOf(project), idOf(id)),
     claim: async (project, seen, now) => {
       const claimed = await reviews.claimForAccept(projectOf(project), versions(seen), now);
       return claimed.map((item) => item.id.value);

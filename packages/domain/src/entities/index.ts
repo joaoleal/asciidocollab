@@ -26,7 +26,7 @@ export { EditorPreferences } from './editor-preferences';
 export { ProjectRenderConfig, type RenderConfigData } from './project-render-config';
 export { ProjectDictionaryTerm } from './project-dictionary-term';
 export { IgnoredLint } from './ignored-lint';
-export { ReviewComment } from './review-comment';
+export { ReviewComment, type ReviewItemVersion } from './review-comment';
 export { ReviewReaction } from './review-reaction';
 export { ReviewMention, type ReviewMentionData } from './review-mention';
 export { AgentRequest, type AgentRequestData } from './agent/agent-request';

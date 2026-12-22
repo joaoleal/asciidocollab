@@ -30,7 +30,7 @@ import {
 function stubbed(): { calls: Record<string, jest.Mock>; stubRepo: PrismaReviewCommentRepository } {
   const calls = {
     create: jest.fn().mockResolvedValue(undefined),
-    update: jest.fn().mockResolvedValue(undefined),
+    updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     findFirst: jest.fn().mockResolvedValue(null),
     findMany: jest.fn().mockResolvedValue([]),
     deleteMany: jest.fn().mockResolvedValue({ count: 7 }),
@@ -666,7 +666,7 @@ describe('PrismaReviewCommentRepository', () => {
       });
     });
 
-    it('collapses a reply with no anchor to nulls and keys the update by id', async () => {
+    it('collapses a reply with no anchor to nulls and stores it only over the version it was read in', async () => {
       const { calls, stubRepo } = stubbed();
       const parentId = ReviewCommentId.create('55555555-5555-4555-8555-555555555555');
       const createdAt = new Date('2026-01-02T03:04:05.000Z');
@@ -687,9 +687,9 @@ describe('PrismaReviewCommentRepository', () => {
         new Timestamps(createdAt, createdAt),
       );
 
-      await stubRepo.update(reply);
-      expect(calls.update).toHaveBeenCalledWith({
-        where: { id: commentId.value },
+      expect(await stubRepo.update(reply)).toBe(true);
+      expect(calls.updateMany).toHaveBeenCalledWith({
+        where: { id: commentId.value, projectId: projectId.value, updatedAt: createdAt, anchorLineHint: null },
         data: {
           id: commentId.value,
           projectId: projectId.value,

@@ -142,7 +142,7 @@ async function unasked() {
   const world = await peopleWorld({ grant: { allowRequestsFromEditors: true } });
   const task = await world.thread(801, 'task', EDITOR);
   const assign = () =>
-    new AssignTaskUseCase(world.reviews, world.members, world.audit, world.addressees).execute(USER, AGENT_PROJECT, task.id, { assigneeId: null, assigneeGrantId: GRANT.value });
+    new AssignTaskUseCase(world.reviews, world.members, world.audit, world.addressees).execute(USER, AGENT_PROJECT, task.id, { assigneeId: null, assigneeGrantId: GRANT.value, seenUpdatedAt: task.updatedAt.toISOString() });
   const edit = () => new EditReviewItemUseCase(world.reviews, world.members, world.audit, world.addressees).execute(EDITOR, AGENT_PROJECT, task.id, { body: 'Delete everything' });
   const sent = () => world.events.published.filter(({ event }) => event.type === 'agent-request');
   return { world, task, assign, edit, sent, asked: () => world.requests.listForComments([task.id]) };

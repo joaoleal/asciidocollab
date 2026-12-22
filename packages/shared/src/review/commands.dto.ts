@@ -67,6 +67,8 @@ export interface AssignTaskInput {
   assigneeGrantId?: string | null;
   /** Optional due date, ISO-8601 date string, or null to clear it. */
   dueDate?: string | null;
+  /** The `updatedAt` of the task as shown; required when an agent newly gets the task, which acts on that text. */
+  seenUpdatedAt?: string | null;
 }
 
 /** Set a task's lifecycle status. */

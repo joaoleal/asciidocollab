@@ -667,7 +667,8 @@ the task, and that every comment it reads carries its author and is marked untru
   an agent; comment text MUST be marked as untrusted data, like document content (FR-032).
 - **FR-093**: People MUST be able to address an agent connected to the project by mentioning it in a comment or reply,
   or by assigning it a task; the mention and assignment pickers MUST list connected agents as "<agent> for <user>",
-  set apart from people.
+  set apart from people. Assigning a task to an agent MUST be refused when the task changed after the
+  person was shown it; the person then sees the new text and can assign it again.
 - **FR-093a**: The same mention picker MUST list the project's members; mentioning a member MUST notify them in the
   notification centre (FR-087) with a link to the thread, and only members who can see the project can be mentioned.
   Agents MUST be able to mention people in their replies; such a mention notifies the person like any other.

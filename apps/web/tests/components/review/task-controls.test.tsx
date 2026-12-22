@@ -3,6 +3,7 @@ import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { ReviewItemDto } from '@asciidocollab/shared';
 import { ReviewStatusControl, ReviewTaskControls, RevertTaskAction } from '@/components/review/task-controls';
 import { assignTask, convertReviewItem, listMentionCandidates, setTaskStatus } from '@/lib/api/review';
+import { ApiError } from '@/lib/api/transport';
 
 jest.mock('@/lib/api/review', () => ({
   assignTask: jest.fn().mockResolvedValue({}),
@@ -34,6 +35,8 @@ const mockCandidates = jest.mocked(listMentionCandidates);
 const writer = { grantId: 'g1', agentName: 'Writer', userName: 'Ana' };
 const mockConvert = convertReviewItem as jest.MockedFunction<typeof convertReviewItem>;
 
+const SHOWN = '2026-12-01T10:00:00.123Z';
+
 const task = (overrides: Partial<ReviewItemDto> = {}): ReviewItemDto => ({
   id: 't1',
   documentId: 'd1',
@@ -44,7 +47,7 @@ const task = (overrides: Partial<ReviewItemDto> = {}): ReviewItemDto => ({
   author: { id: 'u1', displayName: 'Alice', avatarKey: null },
   reactions: [],
   createdAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString(),
+  updatedAt: SHOWN,
   ...overrides,
 });
 
@@ -213,7 +216,7 @@ describe('ReviewTaskControls with agents', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Writer for Ana' }));
     expect(screen.getByText('AI agents')).toBeInTheDocument();
     await waitFor(() =>
-      expect(mockAssign).toHaveBeenCalledWith('p1', 't1', { assigneeId: null, assigneeGrantId: 'g1', dueDate: '2026-09-15' }),
+      expect(mockAssign).toHaveBeenCalledWith('p1', 't1', { assigneeId: null, assigneeGrantId: 'g1', dueDate: '2026-09-15', seenUpdatedAt: SHOWN }),
     );
   });
 
@@ -222,8 +225,44 @@ describe('ReviewTaskControls with agents', () => {
     expect(screen.getByTestId('task-controls-assignee')).toHaveAttribute('aria-label', 'Assignee: Writer for Ana');
     fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '2026-09-15' } });
     await waitFor(() =>
-      expect(mockAssign).toHaveBeenCalledWith('p1', 't1', { assigneeId: null, assigneeGrantId: 'g1', dueDate: '2026-09-15' }),
+      expect(mockAssign).toHaveBeenCalledWith('p1', 't1', { assigneeId: null, assigneeGrantId: 'g1', dueDate: '2026-09-15', seenUpdatedAt: SHOWN }),
     );
+  });
+
+  test('a task that changed since it was shown is read again, and the person is told to look before assigning', async () => {
+    mockAssign.mockRejectedValueOnce(new ApiError(409, 'ITEM_CHANGED', 'changed'));
+    const onChanged = jest.fn();
+    render(<ReviewTaskControls projectId="p1" item={task()} onChanged={onChanged} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Writer for Ana' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This task changed after you opened it. Read it again, then give it to the agent.');
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  test('a retry after reading the new text gives the task to the agent and clears the notice', async () => {
+    mockAssign.mockRejectedValueOnce(new ApiError(409, 'ITEM_CHANGED', 'changed'));
+    const { rerender } = render(<ReviewTaskControls projectId="p1" item={task()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Writer for Ana' }));
+    await screen.findByRole('alert');
+    const NEWER = '2026-12-01T10:05:00.000Z';
+    rerender(<ReviewTaskControls projectId="p1" item={task({ body: 'Do the other thing', updatedAt: NEWER })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Writer for Ana' }));
+    await waitFor(() =>
+      expect(mockAssign).toHaveBeenLastCalledWith('p1', 't1', { assigneeId: null, assigneeGrantId: 'g1', dueDate: null, seenUpdatedAt: NEWER }),
+    );
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
+
+  test.each([
+    ['the server refuses', new ApiError(500, 'INTERNAL_ERROR', 'boom')],
+    ['the network fails', new TypeError('Failed to fetch')],
+  ])('an assignment that fails because %s says nothing about a changed task', async (_case, failure) => {
+    mockAssign.mockRejectedValueOnce(failure);
+    const onChanged = jest.fn();
+    render(<ReviewTaskControls projectId="p1" item={task()} onChanged={onChanged} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Writer for Ana' }));
+    await waitFor(() => expect(mockAssign).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(onChanged).not.toHaveBeenCalled();
   });
 
   test.each([

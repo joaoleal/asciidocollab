@@ -112,12 +112,15 @@ export interface ReviewCommentRepository {
   listByProject(projectId: ProjectId, filters: ListByProjectFilters): Promise<ReviewComment[]>;
 
   /**
-   * Persists changes to an existing item.
+   * Stores a changed item, but only over the version it was read in (`comment.loaded`, line hint
+   * included), in one atomic step: of two people changing the same item at once, the later one cannot
+   * undo the earlier one's change without having seen it.
    *
-   * @param comment - The mutated item to save.
-   * @returns A promise that resolves once the changes are persisted.
+   * @param comment - The changed item.
+   * @returns True when stored; false when the item changed or was deleted since it was read.
+   * @throws {Error} Only on a storage failure.
    */
-  update(comment: ReviewComment): Promise<void>;
+  update(comment: ReviewComment): Promise<boolean>;
 
   /**
    * Deletes one item within a project (a root cascades to its thread + reactions).

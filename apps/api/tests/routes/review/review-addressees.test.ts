@@ -82,12 +82,43 @@ describe('giving a task to an agent', () => {
   test('200: assigns it, asks the agent and answers whom it is with', async () => {
     const askAssignee = jest.fn(async () => undefined);
     const describe = jest.fn(async () => new Map([[ITEM_ID, described({ assigneeAgent: WRITER })]]));
-    const app = await buildServer({ reviewComment: { findById: jest.fn(async () => task()) }, agent: { askAssignee, describe } });
-    const response = await app.inject({ method: 'PATCH', url: itemUrl(), payload: { op: 'assign', assigneeId: null, assigneeGrantId: GRANT_ID } });
+    const shown = task();
+    const app = await buildServer({ reviewComment: { findById: jest.fn(async () => shown) }, agent: { askAssignee, describe } });
+    const response = await app.inject({
+      method: 'PATCH',
+      url: itemUrl(),
+      payload: { op: 'assign', assigneeId: null, assigneeGrantId: GRANT_ID, seenUpdatedAt: shown.updatedAt.toISOString() },
+    });
     expect(response.statusCode).toBe(200);
     expect(response.json().data).toMatchObject({ assignee: null, assigneeAgent: WRITER_DTO });
     expect(askAssignee).toHaveBeenCalledTimes(1);
     await app.close();
+  });
+
+  test('409 ITEM_CHANGED: the task changed since the person saw it, and the agent is not asked', async () => {
+    const askAssignee = jest.fn(async () => undefined);
+    const update = jest.fn(async () => true);
+    const app = await buildServer({ reviewComment: { findById: jest.fn(async () => task()), update }, agent: { askAssignee } });
+    const response = await app.inject({
+      method: 'PATCH',
+      url: itemUrl(),
+      payload: { op: 'assign', assigneeId: null, assigneeGrantId: GRANT_ID, seenUpdatedAt: '2020-01-01T00:00:00.000Z' },
+    });
+    await app.close();
+    expect([response.statusCode, response.json().error.code]).toEqual([409, 'ITEM_CHANGED']);
+    expect([askAssignee.mock.calls.length, update.mock.calls.length]).toEqual([0, 0]);
+  });
+
+  test('400: giving a task to an agent without the version the person saw', async () => {
+    const app = await buildServer({ reviewComment: { findById: jest.fn(async () => task()) } });
+    const missing = await app.inject({ method: 'PATCH', url: itemUrl(), payload: { op: 'assign', assigneeId: null, assigneeGrantId: GRANT_ID } });
+    const malformed = await app.inject({
+      method: 'PATCH',
+      url: itemUrl(),
+      payload: { op: 'assign', assigneeId: null, assigneeGrantId: GRANT_ID, seenUpdatedAt: 'yesterday' },
+    });
+    await app.close();
+    expect([missing.statusCode, malformed.statusCode]).toEqual([400, 400]);
   });
 
   test('400: an agent that is not connected, a malformed id, and a person and an agent at once', async () => {

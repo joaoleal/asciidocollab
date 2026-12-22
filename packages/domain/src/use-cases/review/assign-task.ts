@@ -12,8 +12,10 @@ import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
 import { ReviewItemNotFoundError } from '../../errors/review/review-item-not-found';
 import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
+import { ReviewItemChangedError } from '../../errors/review/review-item-changed';
 import { AUDIT_REVIEW_ASSIGNED } from '../../audit-actions';
 import { recordAuditSuccess } from '../audit-recording';
+import { changeReviewItem } from './change-review-item';
 import { requireProjectEditor } from './review-authorization';
 import { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { AddressReviewItem } from './address-review-item';
@@ -26,6 +28,11 @@ export interface AssignTaskCommand {
   assigneeGrantId?: string | null;
   /** ISO due date, null to clear, or omitted to clear. */
   dueDate?: string | null;
+  /**
+   * The version (`updatedAt`, ISO) of the task the person saw when giving it to an agent: the agent acts on
+   * the text, so it must be the text they read. Needed only when an agent newly gets the task.
+   */
+  seenUpdatedAt?: string | null;
 }
 
 /** Result of {@link AssignTaskUseCase.execute}. */
@@ -72,13 +79,13 @@ export class AssignTaskUseCase {
     );
     if (denial) return { success: false, error: denial };
 
-    const item = await this.reviewCommentRepo.findById(projectId, reviewItemId);
-    if (item === null) {
+    const found = await this.reviewCommentRepo.findById(projectId, reviewItemId);
+    if (found === null) {
       return { success: false, error: new ReviewItemNotFoundError(reviewItemId.value) };
     }
     // The kind mismatch is the most fundamental error — a comment cannot be assigned
     // at all — so it takes precedence over assignee/due-date validation below.
-    if (!item.isTask()) {
+    if (!found.isTask()) {
       return { success: false, error: new ReviewOperationInvalidError('only a task can be assigned') };
     }
 
@@ -106,18 +113,22 @@ export class AssignTaskUseCase {
       const problem = await this.addressees.agentProblem(projectId, assigneeGrantId);
       if (problem !== null) return { success: false, error: problem };
     }
-    const alreadyAssigned = assigneeGrantId !== null && assigneeGrantId.equals(item.assigneeGrantId);
-
-    try {
-      item.assign(assigneeId, dueDate, assigneeGrantId);
-    } catch (error) {
-      if (error instanceof ReviewOperationInvalidError) {
-        return { success: false, error };
-      }
-      throw error;
+    const seen = command.seenUpdatedAt === null || command.seenUpdatedAt === undefined ? null : new Date(command.seenUpdatedAt);
+    if (assigneeGrantId !== null && !assigneeGrantId.equals(found.assigneeGrantId) && (seen === null || Number.isNaN(seen.getTime()))) {
+      return { success: false, error: new ValidationError('the version of the task that was read is required to give it to an agent') };
     }
-
-    await this.reviewCommentRepo.update(item);
+    let alreadyAssigned = false;
+    const changed = await changeReviewItem(this.reviewCommentRepo, found, (item) => {
+      alreadyAssigned = assigneeGrantId !== null && assigneeGrantId.equals(item.assigneeGrantId);
+      // An agent newly asked acts on the text the person read, so a task changed since is refused, not given.
+      if (assigneeGrantId !== null && !alreadyAssigned && item.updatedAt.getTime() !== seen?.getTime()) {
+        return new ReviewItemChangedError(item.id.value);
+      }
+      item.assign(assigneeId, dueDate, assigneeGrantId);
+      return null;
+    });
+    if (!changed.success) return changed;
+    const item = changed.value;
     await recordAuditSuccess(
       this.auditLogRepo,
       {

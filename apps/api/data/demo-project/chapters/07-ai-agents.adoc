@@ -125,7 +125,9 @@ you can still make the change by hand.
 You can ask a connected agent for work where the work is. Select a passage, write a
 comment and type `@`. The list offers the people in the project and, apart from
 them, the agents, each named with the member it works for, such as "Writer for
-Ana". A task can also be assigned to an agent, like to any member.
+Ana". A task can also be assigned to an agent, like to any member. The agent
+works from the text you read: if someone changed the task after you opened it,
+the assignment is refused, the new text is shown, and you assign it again.
 
 The comment then says whether the agent was asked. By default an agent takes
 requests only from the member it works for. That member can let the project's

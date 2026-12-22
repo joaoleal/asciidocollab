@@ -167,15 +167,17 @@ export class AddressReviewItem {
    * @param item - The comment, task or reply being rewritten.
    * @param editorId - Who rewrites it.
    * @param store - Stores the new text.
+   * @returns What `store` answered.
    * @throws {Error} Only on a storage failure.
    */
-  async reword(item: Pick<ReviewComment, 'id'>, editorId: UserId, store: () => Promise<void>): Promise<void> {
+  async reword<T>(item: Pick<ReviewComment, 'id'>, editorId: UserId, store: () => Promise<T>): Promise<T> {
     const { requests } = this.dependencies;
     // Before, so that nothing asked for the old text stands should this process end in between.
     await requests.withdrawAskedByOthers(item.id, editorId);
-    await store();
+    const stored = await store();
     // After, for what was asked while the new text was being stored.
     await requests.withdrawAskedByOthers(item.id, editorId);
+    return stored;
   }
 
   /** Names the author: the agent when one wrote, the person otherwise. */

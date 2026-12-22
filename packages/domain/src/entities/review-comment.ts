@@ -49,6 +49,14 @@ function checkSuggestion(details: SuggestionDetails | null, anchor: ReviewAnchor
   else checkFileSuggestion(details, anchor, documentId);
 }
 
+/** What a stored review item looked like when it was read: a change is stored only over that. */
+export interface ReviewItemVersion {
+  /** Its version. */
+  readonly updatedAt: Date;
+  /** Its line hint, which is re-measured without a new version; null without an anchor or hint. */
+  readonly lineHint: number | null;
+}
+
 /**
  * A single review item — a comment, a task or a suggested change — attached to a document passage.
  * A root item (`parentId === null`) plus its replies forms a thread.
@@ -82,6 +90,7 @@ export class ReviewComment {
   private _anchor: ReviewAnchor | null;
   private _timestamps: Timestamps;
   private _suggestion: SuggestionDetails | null;
+  private readonly _loaded: ReviewItemVersion;
 
   /**
    * @throws {Error} If any structural invariant is violated.
@@ -158,6 +167,7 @@ export class ReviewComment {
     this._anchor = anchor;
     this._timestamps = timestamps;
     this._suggestion = suggestion === null ? null : { ...suggestion };
+    this._loaded = { updatedAt: this.updatedAt, lineHint: this._anchor?.lineHint ?? null };
   }
 
   /** @returns Whether this item is a thread root (has an anchor, may be a task). */
@@ -261,6 +271,11 @@ export class ReviewComment {
   /** @returns A defensive copy of the last-update date. */
   get updatedAt(): Date {
     return new Date(this._timestamps.updatedAt);
+  }
+
+  /** The version and line hint this object was built with, which a store compares with what it holds. */
+  get loaded(): ReviewItemVersion {
+    return { updatedAt: new Date(this._loaded.updatedAt), lineHint: this._loaded.lineHint };
   }
 
   /**
@@ -485,8 +500,9 @@ export class ReviewComment {
     this._timestamps = new Timestamps(createdAt, now < createdAt ? createdAt : now);
   }
 
-  /** Re-stamps the last-update timestamp, preserving creation time. */
+  /** Re-stamps the last-update timestamp, preserving creation time; always later, so two changes never share a version. */
   private _touch(): void {
-    this._timestamps = new Timestamps(this._timestamps.createdAt, new Date());
+    const next = Math.max(Date.now(), this._timestamps.updatedAt.getTime() + 1);
+    this._timestamps = new Timestamps(this._timestamps.createdAt, new Date(next));
   }
 }

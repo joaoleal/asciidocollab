@@ -46,9 +46,13 @@ Each write route has a configurable rate limit under `agent.browser.<route>` unl
 | `POST /auth/reauthenticate` | `{ password }` → stamps `reauthAt` on the session; rate-limited like sign-in, and failures count toward the sign-in lockout (`AuthAttemptTelemetry`); on lockout the session is ended |
 
 The existing review routes gain: `mentions: [{ userId } | { grantId }]` (at most 20) on create and reply;
-`assigneeGrantId` on task assignment (instead of `assigneeId`); and in every item, where they apply, `agent` (the agent
+`assigneeGrantId` on task assignment (instead of `assigneeId`), with `seenUpdatedAt`, the `updatedAt` of the task as
+shown, required when an agent newly gets the task (`400` without it) and refused with `409 ITEM_CHANGED` when the task
+changed since, so the agent never works from text the person did not read; and in every item, where they apply, `agent` (the agent
 that wrote a reply), `assigneeAgent`, `mentions` and `agentRequests: [{ agent: { grantId, agentName, userName },
-delivered, reason: NOT_ALLOWED|FROM_AGENT|GRANT_INACTIVE|TEXT_CHANGED|null, askedBy }]`. They keep the review write limit.
+delivered, reason: NOT_ALLOWED|FROM_AGENT|GRANT_INACTIVE|TEXT_CHANGED|null, askedBy }]`. They keep the review write limit. Every change of a
+comment, task or reply is stored only over the version it was made to (retried on a fresh read up to 5 times), so two
+members changing one item at once cannot undo each other; one that keeps changing answers `409 ITEM_CHANGED`.
 `GET /projects/:projectId/mention-candidates?q=` → `{ data: { members: [{ id, displayName, avatarKey }], agents:
 [{ grantId, agentName, userName }] } }`, any member, at most 20 of each, `q` at most 100 characters (FR-093). No limit:
 read-only, member-only.

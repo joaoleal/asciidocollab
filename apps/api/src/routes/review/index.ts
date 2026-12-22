@@ -378,7 +378,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   // ── Patch an item (edit body / convert / assign / set-status / reopen) ─────
   app.patch<{
     Params: { projectId: string; id: string };
-    Body: { op: string; body?: string; kind?: string; assigneeId?: string | null; assigneeGrantId?: string | null; dueDate?: string | null; status?: string };
+    Body: { op: string; body?: string; kind?: string; assigneeId?: string | null; assigneeGrantId?: string | null; dueDate?: string | null; seenUpdatedAt?: string | null; status?: string };
   }>(
     '/projects/:projectId/review-items/:id',
     {
@@ -399,6 +399,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
             assigneeId: { type: ['string', 'null'] },
             assigneeGrantId: { type: ['string', 'null'], pattern: UUID_V4 },
             dueDate: { type: ['string', 'null'] },
+            seenUpdatedAt: { type: ['string', 'null'], maxLength: 40 },
             status: { type: 'string', enum: ['open', 'in_progress', 'resolved', 'wontfix'] },
           },
         },
@@ -435,13 +436,13 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
           break;
         }
         case 'assign': {
-          const { assigneeId = null, assigneeGrantId = null, dueDate = null } = request.body;
+          const { assigneeId = null, assigneeGrantId = null, dueDate = null, seenUpdatedAt = null } = request.body;
           result = await new AssignTaskUseCase(
             request.server.repos.reviewComment,
             request.server.repos.projectMember,
             request.server.repos.auditLog,
             request.server.agent.addressees,
-          ).execute(actor, projectId, reviewItemId, { assigneeId, assigneeGrantId, dueDate }, context);
+          ).execute(actor, projectId, reviewItemId, { assigneeId, assigneeGrantId, dueDate, seenUpdatedAt }, context);
           break;
         }
         default: {

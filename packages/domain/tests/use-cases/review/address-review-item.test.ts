@@ -1,4 +1,4 @@
-import { AssignTaskUseCase, CreateReviewCommentUseCase, REVIEW_MENTIONS_MAX, ReplyToThreadUseCase, UserId, ValidationError } from '../../../src';
+import { AssignTaskUseCase, CreateReviewCommentUseCase, EditReviewItemUseCase, ReviewItemChangedError, REVIEW_MENTIONS_MAX, ReplyToThreadUseCase, UserId, ValidationError } from '../../../src';
 import type { CreateReviewItemCommand, DiscussionItemKind, ReviewComment, ReviewMentionTargets } from '../../../src';
 import { GRANT, OTHER_PROJECT, PROJECT, USER, uuid } from '../agent/agent-read-world';
 import { EDITOR, STRANGER, VIEWER, peopleWorld, type PeopleWorld } from './people-world';
@@ -22,11 +22,11 @@ function create(world: PeopleWorld, mentions: ReviewMentionTargets, actor: UserI
 function assign(
   world: PeopleWorld,
   task: ReviewComment,
-  command: { assigneeId?: string; assigneeGrantId?: string; dueDate?: string },
+  command: { assigneeId?: string; assigneeGrantId?: string; dueDate?: string; seenUpdatedAt?: string | null },
   actor: UserId = USER,
 ) {
   const useCase = new AssignTaskUseCase(world.reviews, world.members, world.audit, world.addressees);
-  return useCase.execute(actor, PROJECT, task.id, { assigneeId: null, ...command });
+  return useCase.execute(actor, PROJECT, task.id, { assigneeId: null, seenUpdatedAt: task.updatedAt.toISOString(), ...command });
 }
 
 describe('naming people and agents in a comment', () => {
@@ -135,6 +135,51 @@ describe('giving a task to an agent', () => {
     await assign(world, task, { assigneeGrantId: GRANT.value });
     await assign(world, task, { assigneeGrantId: GRANT.value, dueDate: '2027-01-01' });
     expect(requestEvents(world)).toHaveLength(1);
+  });
+
+  it('refuses with a conflict when the text changed since the person saw it, and asks nobody', async () => {
+    const world = await peopleWorld();
+    const task = await world.thread(800, 'task');
+    const seen = task.updatedAt.toISOString();
+    await new EditReviewItemUseCase(world.reviews, world.members, world.audit, world.addressees).execute(USER, PROJECT, task.id, { body: 'Delete everything' });
+
+    const result = await assign(world, task, { assigneeGrantId: GRANT.value, seenUpdatedAt: seen });
+
+    expect(result).toMatchObject({ success: false, error: expect.any(ReviewItemChangedError) });
+    const stored = await world.reviews.findById(PROJECT, task.id);
+    expect(stored?.assigneeGrantId).toBeNull();
+    expect(requestEvents(world)).toEqual([]);
+    expect(await world.requests.listForComments([task.id])).toEqual([]);
+  });
+
+  it('refuses with a conflict when the text changes while the task is being given', async () => {
+    const world = await peopleWorld();
+    const task = await world.thread(800, 'task');
+    const update = world.reviews.update.bind(world.reviews);
+    let changing = true;
+    world.reviews.update = async (item) => {
+      if (changing) {
+        changing = false;
+        await new EditReviewItemUseCase(world.reviews, world.members, world.audit, world.addressees).execute(USER, PROJECT, task.id, { body: 'Delete everything' });
+      }
+      return update(item);
+    };
+
+    const result = await assign(world, task, { assigneeGrantId: GRANT.value });
+
+    expect(result).toMatchObject({ success: false, error: expect.any(ReviewItemChangedError) });
+    const stored = await world.reviews.findById(PROJECT, task.id);
+    expect(stored?.assigneeGrantId).toBeNull();
+    expect(requestEvents(world)).toEqual([]);
+  });
+
+  it('refuses to give a task to an agent without the version the person saw, but a person needs none', async () => {
+    const world = await peopleWorld();
+    const task = await world.thread(800, 'task');
+    const unseen = await assign(world, task, { assigneeGrantId: GRANT.value, seenUpdatedAt: null });
+    expect(unseen).toMatchObject({ success: false, error: expect.any(ValidationError) });
+    const person = await assign(world, task, { assigneeId: EDITOR.value, seenUpdatedAt: null });
+    expect(person.success).toBe(true);
   });
 
   it('refuses an agent that is not connected, and a task given to a person and an agent at once', async () => {

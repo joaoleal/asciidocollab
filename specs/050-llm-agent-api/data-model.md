@@ -192,6 +192,10 @@ the comment in the same transaction, so one made while the text is being rewritt
 
 Task assignment to an agent: `ReviewComment.assigneeGrantId UUID?` beside `assigneeId`; exactly one of the two for an
 agent-assigned task. A task closes when every suggestion with `answersThreadId = task.id` is accepted (FR-096).
+Assigning a task to an agent carries the `updatedAt` the person was shown and is refused when the task has another
+one. Every change of a comment, task or reply is a conditional update on `(id, projectId, updatedAt, anchorLineHint)` as
+read, retried on a fresh read at most 5 times; the line hint is in the condition because collab re-measures it without
+a new version. Each change gives the item a strictly later `updatedAt`, so two changes never share a version.
 
 ---
 

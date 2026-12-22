@@ -10,6 +10,9 @@ export type ContractProject = 'first' | 'second';
 /** One of the two grants a driver prepares, or a person's own suggestion. */
 export type ContractAuthor = 'agent' | 'other-agent' | 'person';
 
+/** One of the changes members make to a task: its text to `reworded`, its status to `in_progress`, or an assignee. */
+export type TaskChange = 'body' | 'status' | 'assignee';
+
 /** The suggestion the contract asks a driver to store. */
 export interface SuggestionInput {
   /** Its project. */
@@ -40,6 +43,14 @@ export interface SuggestionContractDriver {
   reply(project: ContractProject, rootId: string): Promise<string>;
   // Reads outcome, version and line hint of a suggestion, or null when it is gone.
   read(project: ContractProject, id: string): Promise<{ outcome: string; updatedAt: Date; lineHint: number | null } | null>;
+  // Stores an open task with a line hint, assigned to nobody; returns its id.
+  task(project: ContractProject): Promise<string>;
+  // Reads what a member can change of a task, or null when it is gone.
+  readTask(project: ContractProject, id: string): Promise<{ body: string; status: string | null; assigned: boolean; lineHint: number | null } | null>;
+  // Loads a task, makes the change, runs `between` and calls `update`; returns its answer.
+  changeTask(project: ContractProject, id: string, change: TaskChange, between?: () => Promise<unknown>): Promise<boolean>;
+  // Calls `delete`.
+  remove(project: ContractProject, id: string): Promise<void>;
   // Calls `claimForAccept`; returns the claimed ids.
   claim(project: ContractProject, seen: readonly SeenSuggestion[], now: Date): Promise<string[]>;
   // Calls `deleteAccepted`.
@@ -81,6 +92,7 @@ export interface SuggestionContractDriver {
 }
 
 const T0 = new Date('2026-12-01T10:00:00.123Z');
+const CHANGES: readonly TaskChange[] = ['body', 'status', 'assignee'];
 const DAY = 24 * 60 * 60 * 1000;
 const at = (ms: number): Date => new Date(T0.getTime() + ms);
 
@@ -107,6 +119,52 @@ export function describeSuggestionRepositoriesContract(makeDriver: () => Promise
       await driver.markAcceptOutdated('first', [seen.id], later(2));
       return { id: seen.id, updatedAt: later(2) };
     };
+
+    describe('two changes of one item', () => {
+      const untouched = { body: 'Fix it', status: 'open', assigned: false, lineHint: 3 };
+      const changed = { body: { body: 'reworded' }, status: { status: 'in_progress' }, assignee: { assigned: true } };
+
+      it('stores a change of the version that was read', async () => {
+        const id = await driver.task('first');
+        for (const change of CHANGES) expect(await driver.changeTask('first', id, change)).toBe(true);
+        expect(await driver.readTask('first', id)).toEqual({ body: 'reworded', status: 'in_progress', assigned: true, lineHint: 3 });
+      });
+
+      it.each(CHANGES)('refuses a change (%s) of a version that is no longer stored, and keeps the other one', async (late) => {
+        for (const first of CHANGES) {
+          const id = await driver.task('first');
+          expect(await driver.changeTask('first', id, late, () => driver.changeTask('first', id, first))).toBe(false);
+          expect(await driver.readTask('first', id)).toEqual({ ...untouched, ...changed[first] });
+        }
+      });
+
+      it('stores exactly one of several changes of the same version', async () => {
+        const id = await driver.task('first');
+        const allRead = Promise.withResolvers<void>();
+        let waiting = CHANGES.length;
+        const between = (): Promise<void> => {
+          waiting -= 1;
+          if (waiting === 0) allRead.resolve();
+          return allRead.promise;
+        };
+        const stored = await Promise.all(CHANGES.map((change) => driver.changeTask('first', id, change, between)));
+        const winners = CHANGES.filter((_change, index) => stored[index]);
+        expect(winners).toHaveLength(1);
+        expect(await driver.readTask('first', id)).toEqual({ ...untouched, ...changed[winners[0]] });
+      });
+
+      it('refuses a change that would put back an older line hint', async () => {
+        const id = await driver.task('first');
+        expect(await driver.changeTask('first', id, 'status', () => driver.saveLineHint('first', id, 41))).toBe(false);
+        expect(await driver.readTask('first', id)).toEqual({ ...untouched, lineHint: 41 });
+      });
+
+      it('does not bring back an item deleted meanwhile', async () => {
+        const id = await driver.task('first');
+        expect(await driver.changeTask('first', id, 'status', () => driver.remove('first', id))).toBe(false);
+        expect(await driver.readTask('first', id)).toBeNull();
+      });
+    });
 
     it('counts the suggestions answering a thread that may still change the document, those being accepted included', async () => {
       const thread = await driver.comment('first');

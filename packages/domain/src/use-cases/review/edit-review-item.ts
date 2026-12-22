@@ -14,9 +14,11 @@ import { ValidationError } from '../../errors/common/validation-error';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ReviewItemNotFoundError } from '../../errors/review/review-item-not-found';
 import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
+import { ReviewItemChangedError } from '../../errors/review/review-item-changed';
 import { AUDIT_REVIEW_EDITED } from '../../audit-actions';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
 import type { AddressReviewItem } from './address-review-item';
+import { changeReviewItem } from './change-review-item';
 import { requireProjectEditor, REVIEW_RESOURCE_TYPE } from './review-authorization';
 
 /** Command to edit a review item's body. */
@@ -72,13 +74,13 @@ export class EditReviewItemUseCase {
     );
     if (denial) return { success: false, error: denial };
 
-    const item = await this.reviewCommentRepo.findById(projectId, reviewItemId);
-    if (item === null) {
+    const found = await this.reviewCommentRepo.findById(projectId, reviewItemId);
+    if (found === null) {
       return { success: false, error: new ReviewItemNotFoundError(reviewItemId.value) };
     }
 
     // Editors can manage any item, but only the author may rewrite its body.
-    if (item.authorId?.value !== actorId.value) {
+    if (found.authorId?.value !== actorId.value) {
       await recordAuthorizationDenial(
         this.auditLogRepo,
         { actorId, projectId, resourceType: REVIEW_RESOURCE_TYPE, resourceId: reviewItemId.value, reason: 'not_author', context },
@@ -87,10 +89,10 @@ export class EditReviewItemUseCase {
       return { success: false, error: new PermissionDeniedError('Only the author can edit this item', REVIEW_RESOURCE_TYPE, reviewItemId.value, 'not_author') };
     }
 
-    if (item.isSuggestion()) {
+    if (found.isSuggestion()) {
       return { success: false, error: new ReviewOperationInvalidError('a suggestion is replaced, not edited') };
     }
-    if (item.authorGrantId !== null) {
+    if (found.authorGrantId !== null) {
       return { success: false, error: new ReviewOperationInvalidError("an agent's reply is not edited") };
     }
 
@@ -102,10 +104,20 @@ export class EditReviewItemUseCase {
       return { success: false, error: new ValidationError(`review body exceeds ${REVIEW_BODY_MAX_LEN} characters`) };
     }
 
-    const reworded = body !== item.body;
-    item.editBody(body);
-    const store = () => this.reviewCommentRepo.update(item);
-    await (reworded ? this.addressees.reword(item, actorId, store) : store());
+    const reworded = body !== found.body;
+    const changed = await changeReviewItem(
+      this.reviewCommentRepo,
+      found,
+      (item) => {
+        // Whether others' requests end was decided on the text first read; text changed since then decides anew.
+        if ((body !== item.body) !== reworded) return new ReviewItemChangedError(item.id.value);
+        item.editBody(body);
+        return null;
+      },
+      (item) => (reworded ? this.addressees.reword(item, actorId, () => this.reviewCommentRepo.update(item)) : this.reviewCommentRepo.update(item)),
+    );
+    if (!changed.success) return changed;
+    const item = changed.value;
     await recordAuditSuccess(
       this.auditLogRepo,
       {

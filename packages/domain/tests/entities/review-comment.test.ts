@@ -226,6 +226,23 @@ describe('ReviewComment timestamps', () => {
 
     expect(item.createdAt.getTime()).toBe(originalTime);
   });
+  test('gives every change a later version, even two in one millisecond or after a clock step back', () => {
+    const future = new Date(Date.now() + 60_000);
+    const item = new ReviewComment(ROOT, PROJECT, DOCUMENT, null, 'task', 'body', AUTHOR, 'open', null, null, null, null, null, new Timestamps(future, future));
+    item.editBody('one');
+    const first = item.updatedAt.getTime();
+    item.editBody('two');
+    expect([first > future.getTime(), item.updatedAt.getTime() > first]).toEqual([true, true]);
+  });
+
+  test('remembers the version and line hint it was built with, whatever changes after', () => {
+    const at = new Date('2026-12-01T10:00:00.000Z');
+    const anchor = new ReviewAnchor(null, { prefix: '', exact: 'p', suffix: '' }, 4, null, 'located');
+    const item = new ReviewComment(ROOT, PROJECT, DOCUMENT, null, 'comment', 'body', AUTHOR, null, null, null, null, null, anchor, new Timestamps(at, at));
+    item.refreshAnchorLineHint(9);
+    item.editBody('changed');
+    expect(item.loaded).toEqual({ updatedAt: at, lineHint: 4 });
+  });
 });
 
 describe('ReviewComment operations rejected on the wrong kind', () => {

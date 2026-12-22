@@ -6,6 +6,7 @@ import {
 } from '../../audit-actions';
 import type { Document } from '../../entities/document';
 import type { ReviewComment } from '../../entities/review-comment';
+import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
 import type { PermissionDeniedError } from '../../errors/common/permission-denied';
 import type { GitOperationInProgressError } from '../../errors/git/git-operation-in-progress';
 import type { DocumentRepository } from '../../ports/file-tree/document.repository';
@@ -21,6 +22,7 @@ import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
+import { changeReviewItem } from './change-review-item';
 import { requireProjectEditor, REVIEW_RESOURCE_TYPE } from './review-authorization';
 import { auditSuggestions, inLiveBatches, skippedSuggestions, type SkippedSuggestion, type SuggestionAuditDependencies } from './suggestion-decisions';
 import { announceSuggestions } from './suggestion-events';
@@ -151,11 +153,17 @@ export class AcceptSuggestionsUseCase {
     for (const threadId of new Map(threadIds.map((id) => [id.value, id])).values()) {
       // Counted after the applied ones are gone: of two people accepting the last answers at once, the later one finds none left.
       if ((await reviews.countOpenAnswers(projectId, threadId)) > 0) continue;
-      const thread = await reviews.findById(projectId, threadId);
-      if (thread === null || thread.isSuggestion() || thread.isResolved()) continue;
-      if (thread.isTask()) thread.setStatus('resolved', actorId);
-      else thread.resolveAsComment(actorId);
-      await reviews.update(thread);
+      const found = await reviews.findById(projectId, threadId);
+      if (found === null) continue;
+      // Whoever closed or changed it meanwhile decides: a closed one stays as its closer left it.
+      const closed = await changeReviewItem(reviews, found, (item) => {
+        if (item.isSuggestion() || item.isResolved()) return new ReviewOperationInvalidError('already closed');
+        if (item.isTask()) item.setStatus('resolved', actorId);
+        else item.resolveAsComment(actorId);
+        return null;
+      });
+      if (!closed.success) continue;
+      const thread = closed.value;
       await recordAuditSuccess(
         auditLog,
         {

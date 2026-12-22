@@ -107,7 +107,7 @@ describe('ReanchorReviewItemUseCase', () => {
 
   test('an unexpected aggregate failure is not translated into a result error', async () => {
     const anchor = new ReviewAnchor(null, { prefix: '', exact: 'old', suffix: '' }, 1, 'sec-old', 'section');
-    await reviewRepo.update(
+    await reviewRepo.create(
       new UnexpectedlyFailingRoot(ROOT, PROJECT, DOCUMENT, null, 'comment', 'a root', EDITOR, null, null, null, null, null, anchor),
     );
     await expect(useCase.execute(EDITOR, PROJECT, ROOT, command())).rejects.toThrow('aggregate blew up');

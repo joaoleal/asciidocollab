@@ -12,9 +12,9 @@ import { RequestContext } from '../../types/request-context';
 import { DomainError } from '../../errors/domain-error';
 import { ReviewItemNotFoundError } from '../../errors/review/review-item-not-found';
 import { AnchorInvalidError } from '../../errors/review/anchor-invalid';
-import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
 import { AUDIT_REVIEW_REANCHORED } from '../../audit-actions';
 import { recordAuditSuccess } from '../audit-recording';
+import { changeReviewItem } from './change-review-item';
 import { requireProjectEditor } from './review-authorization';
 
 /** The new passage anchor supplied when reattaching a root item. */
@@ -78,8 +78,8 @@ export class ReanchorReviewItemUseCase {
     );
     if (denial) return { success: false, error: denial };
 
-    const item = await this.reviewCommentRepo.findById(projectId, reviewItemId);
-    if (item === null) {
+    const found = await this.reviewCommentRepo.findById(projectId, reviewItemId);
+    if (found === null) {
       return { success: false, error: new ReviewItemNotFoundError(reviewItemId.value) };
     }
 
@@ -95,16 +95,12 @@ export class ReanchorReviewItemUseCase {
       'located',
     );
 
-    try {
+    const changed = await changeReviewItem(this.reviewCommentRepo, found, (item) => {
       item.reanchor(anchor);
-    } catch (error) {
-      if (error instanceof ReviewOperationInvalidError) {
-        return { success: false, error };
-      }
-      throw error;
-    }
-
-    await this.reviewCommentRepo.update(item);
+      return null;
+    });
+    if (!changed.success) return changed;
+    const item = changed.value;
     await recordAuditSuccess(
       this.auditLogRepo,
       {

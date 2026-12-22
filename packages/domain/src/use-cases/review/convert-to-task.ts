@@ -11,9 +11,9 @@ import { Logger } from '../../ports/observability/logger';
 import { RequestContext } from '../../types/request-context';
 import { DomainError } from '../../errors/domain-error';
 import { ReviewItemNotFoundError } from '../../errors/review/review-item-not-found';
-import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
 import { AUDIT_REVIEW_CONVERTED } from '../../audit-actions';
 import { recordAuditSuccess } from '../audit-recording';
+import { changeReviewItem } from './change-review-item';
 import { requireProjectEditor } from './review-authorization';
 
 /** Command to convert a review item between comment and task kinds. */
@@ -65,25 +65,18 @@ export class ConvertToTaskUseCase {
     );
     if (denial) return { success: false, error: denial };
 
-    const item = await this.reviewCommentRepo.findById(projectId, reviewItemId);
-    if (item === null) {
+    const found = await this.reviewCommentRepo.findById(projectId, reviewItemId);
+    if (found === null) {
       return { success: false, error: new ReviewItemNotFoundError(reviewItemId.value) };
     }
 
-    try {
-      if (command.kind === 'task') {
-        item.convertToTask();
-      } else {
-        item.convertToComment();
-      }
-    } catch (error) {
-      if (error instanceof ReviewOperationInvalidError) {
-        return { success: false, error };
-      }
-      throw error;
-    }
-
-    await this.reviewCommentRepo.update(item);
+    const changed = await changeReviewItem(this.reviewCommentRepo, found, (item) => {
+      if (command.kind === 'task') item.convertToTask();
+      else item.convertToComment();
+      return null;
+    });
+    if (!changed.success) return changed;
+    const item = changed.value;
     await recordAuditSuccess(
       this.auditLogRepo,
       {

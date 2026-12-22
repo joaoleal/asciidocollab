@@ -7,6 +7,7 @@ import {
   AnchorInvalidError,
   ReviewOperationInvalidError,
   ReviewCountConflictError,
+  ReviewItemChangedError,
 } from '@asciidocollab/domain';
 
 /** A typed review error mapped to its HTTP status and non-leaky wire code. */
@@ -31,6 +32,7 @@ export function mapReviewError(error: DomainError): MappedReviewError {
   if (error instanceof AnchorInvalidError) return { status: 400, code: 'ANCHOR_INVALID' };
   if (error instanceof ValidationError) return { status: 400, code: 'VALIDATION_ERROR' };
   if (error instanceof ReviewCountConflictError) return { status: 409, code: 'COUNT_CONFLICT' };
+  if (error instanceof ReviewItemChangedError) return { status: 409, code: 'ITEM_CHANGED' };
   if (error instanceof ReviewOperationInvalidError) return { status: 409, code: 'CONFLICT' };
   return { status: 500, code: 'INTERNAL_ERROR' };
 }
