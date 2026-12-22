@@ -114,6 +114,7 @@ describe('toggleInlineFormatChange', () => {
     ['at the end of a role span', 'a [.role]#text‸# b'],
     ['over the whole text of a role span', 'a [.role]#‸text‸# b'],
     ['inside an unconstrained role span', 'a[.role]##te‸xt##b'],
+    ['inside a role span nested in an unconstrained one', '[.a]##x [.b]#y ‸z# w##'],
   ])('changes nothing %s, where no highlight mark would parse', (_where, source) => {
     const state = asciidocState(source);
     expect(toggleInlineFormatChange(state, 'highlight')).toBeNull();

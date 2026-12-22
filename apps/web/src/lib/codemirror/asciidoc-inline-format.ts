@@ -80,6 +80,8 @@ interface InlineContext {
   spans: Map<InlineFormat, InlineSpan>;
   /** The innermost role span's `#` marks and the text between them; its attribute list is left out. */
   roleSpan: InlineSpan | null;
+  /** Whether any enclosing role span is unconstrained (`##`): its closing marks would match a `##` written inside. */
+  inUnconstrainedRoleSpan: boolean;
 }
 
 /** The style spans of `text` containing `[from, to]` (relative to `text`), shifted by `base`, innermost last. */
@@ -93,6 +95,7 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
         const markerLength = text[open + 1] === '#' && text[node.to - 2] === '#' ? 2 : 1;
         if (open === 0 || open + markerLength > from || to > node.to - markerLength) return;
         context.roleSpan = { from: base + open, to: base + node.to, markerLength };
+        if (markerLength === 2) context.inUnconstrainedRoleSpan = true;
         inner.push([open + markerLength, node.to - markerLength]);
         return;
       }
@@ -144,7 +147,7 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
  * parser or none applies.
  */
 function inlineContextAt(state: EditorState): InlineContext {
-  const found: InlineContext = { spans: new Map(), roleSpan: null };
+  const found: InlineContext = { spans: new Map(), roleSpan: null, inUnconstrainedRoleSpan: false };
   const parser = state.facet(language)?.parser;
   const { from, to } = state.selection.main;
   const line = state.doc.lineAt(from);
@@ -184,15 +187,15 @@ export function inlineFormatAt(state: EditorState, format: InlineFormat): Inline
  * the marks.
  *
  * Inside a role span (`[.role]#text#`) a highlight is written with unconstrained marks, which Asciidoctor reads before
- * the span's own: `[.role]#te##x##t#`. Where those marks would touch the span's (`[.role]###x##t#`), or the span is
- * itself unconstrained, no highlight mark would parse, so nothing changes.
+ * the span's own: `[.role]#te##x##t#`. Where those marks would touch the span's (`[.role]###x##t#`), or any enclosing
+ * role span is unconstrained (its `##` would close on them), no highlight mark would parse, so nothing changes.
  *
  * @param state - Editor state the change applies to.
  * @param format - Style toggled.
  * @returns The transaction to dispatch, or `null` when the style cannot be written there.
  */
 export function toggleInlineFormatChange(state: EditorState, format: InlineFormat): TransactionSpec | null {
-  const { spans, roleSpan } = inlineContextAt(state);
+  const { spans, roleSpan, inUnconstrainedRoleSpan } = inlineContextAt(state);
   const span = spans.get(format) ?? null;
   if (span !== null) {
     return {
@@ -207,7 +210,7 @@ export function toggleInlineFormatChange(state: EditorState, format: InlineForma
   const { from, to } = state.selection.main;
   if (format === 'highlight' && roleSpan !== null) {
     const touchesMarks = from === roleSpan.from + roleSpan.markerLength || to === roleSpan.to - roleSpan.markerLength;
-    if (roleSpan.markerLength === 2 || touchesMarks) return null;
+    if (inUnconstrainedRoleSpan || touchesMarks) return null;
     mark = mark.repeat(2);
   }
   const { insert, innerFrom, innerTo } = wrapWith(state.sliceDoc(from, to), mark, placeholder);
