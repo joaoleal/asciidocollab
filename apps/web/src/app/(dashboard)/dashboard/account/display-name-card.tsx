@@ -131,12 +131,19 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                       // A tap sends no matching leave, so touch never starts a preview.
                       if (event.pointerType !== "touch") setHoveredStyle(key);
                     }}
-                    onPointerLeave={() => setHoveredStyle((current) => (current === key ? null : current))}
+                    onPointerLeave={() => {
+                      // A press dragged off the tile ends here, with no pointerup on it.
+                      pointerPressedReference.current = false;
+                      setHoveredStyle((current) => (current === key ? null : current));
+                    }}
                     onPointerDown={() => {
                       pointerPressedReference.current = true;
                     }}
                     // Pressing a tile that already has focus fires no focus event to clear the flag.
                     onPointerUp={() => {
+                      pointerPressedReference.current = false;
+                    }}
+                    onPointerCancel={() => {
                       pointerPressedReference.current = false;
                     }}
                     onFocus={() => {

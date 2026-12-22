@@ -222,16 +222,17 @@ describe('Avatar', () => {
     expect(avatarConstructor).toHaveBeenLastCalledWith('slowStyle', expect.objectContaining({ seed: 'Alice' }));
   });
 
-  test('keeps the placeholder when the style cannot load, and the next avatar tries again', async () => {
+  test('keeps the placeholder when the style cannot load, and another avatar leaves the refetch to the retry', async () => {
     const { container } = render(<Avatar avatarKey="broken" displayName="Alice" />);
     await flushStyleLoads();
 
     expect(container.firstElementChild).toHaveAttribute('data-state', 'loading');
     expect(brokenLoad).toHaveBeenCalledTimes(1);
 
+    // A retry is already queued, so mounting more avatars of the style sends no extra request.
     render(<Avatar avatarKey="broken" displayName="Bob" />);
     await flushStyleLoads();
-    expect(brokenLoad).toHaveBeenCalledTimes(2);
+    expect(brokenLoad).toHaveBeenCalledTimes(1);
   });
 
   test('the server draws the bundled default style, and hydration keeps it', async () => {

@@ -177,7 +177,8 @@ export function waitForAvatarStyle(avatarKey: string | null): () => void {
   if (isAvatarStyleLoaded(avatarKey)) return () => {};
   const { styleKey } = parseAvatarKey(avatarKey);
   styleWaiters.set(styleKey, (styleWaiters.get(styleKey) ?? 0) + 1);
-  loadAvatarStyle(avatarKey).catch(() => {});
+  // During a backoff the queued retry does the next fetch, so mounting avatars cannot hammer the server.
+  if (!retryTimers.has(styleKey)) loadAvatarStyle(avatarKey).catch(() => {});
   let waiting = true;
   return () => {
     if (!waiting) return;
@@ -218,7 +219,9 @@ export function subscribeToAvatarStyles(listener: () => void): () => void {
  * @param uniqueToken - A token unique to this rendered instance, mixed into the SVG id namespace.
  * @param renderOptions - Whether the avatar plays its style's animations.
  * @returns The avatar as an inline SVG string sized to fill its container, or `null` while its style
- * has not loaded yet (see {@link loadAvatarStyle}).
+ * has not loaded yet (see {@link loadAvatarStyle}) or when DiceBear rejected its definition.
+ * @throws {Error} DiceBear's validation error when it rejects the options (a variant naming a value the
+ * style does not have); callers keep their placeholder instead.
  */
 export function buildAvatarSvg(
   avatarKey: string | null,

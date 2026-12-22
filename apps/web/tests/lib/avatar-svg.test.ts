@@ -338,6 +338,25 @@ describe('retrying a style that failed to load', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
+  test('an avatar that starts waiting during the backoff leaves the next fetch to the retry timer', async () => {
+    jest.useFakeTimers();
+    const { waitForAvatarStyle, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['gaze-3d'], 'load').mockRejectedValue(new Error('chunk failed'));
+
+    const first = waitForAvatarStyle('gaze-3d:1');
+    await jest.advanceTimersByTimeAsync(0);
+    const second = waitForAvatarStyle('gaze-3d:2');
+    const third = waitForAvatarStyle('gaze-3d:3');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(spy).toHaveBeenCalledTimes(2);
+    first();
+    second();
+    third();
+  });
+
   test('a style waited for again after everyone left starts from the shortest retry delay', async () => {
     jest.useFakeTimers();
     const { waitForAvatarStyle, styles } = await freshAvatarSvg();
