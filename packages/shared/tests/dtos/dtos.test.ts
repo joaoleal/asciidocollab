@@ -209,6 +209,7 @@ describe('ProjectEvent DTOs', () => {
       { type: 'agent-policy-changed' },
       { type: 'agents-changed' },
       { type: 'members-changed' },
+      { type: 'agent-file-changed', change: 'moved', fileNodeId: '550e8400-e29b-41d4-a716-446655440010', grantId: '550e8400-e29b-41d4-a716-446655440008', approved: false },
     ];
 
     const types = events.map((event) => event.type);
@@ -225,6 +226,7 @@ describe('ProjectEvent DTOs', () => {
       'agent-policy-changed',
       'agents-changed',
       'members-changed',
+      'agent-file-changed',
     ]);
 
     for (const event of events) {
@@ -259,6 +261,10 @@ describe('ProjectEvent DTOs', () => {
         }
         case 'agent-request': {
           expect(Object.keys(event)).toEqual(['type', 'requestId', 'grantId', 'threadId']);
+          break;
+        }
+        case 'agent-file-changed': {
+          expect(Object.keys(event)).toEqual(['type', 'change', 'fileNodeId', 'grantId', 'approved']);
           break;
         }
         default: {
