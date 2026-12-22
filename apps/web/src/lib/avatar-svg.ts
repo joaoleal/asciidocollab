@@ -55,6 +55,17 @@ const pendingStyles = new Map<string, Promise<void>>();
 const styleListeners = new Set<() => void>();
 
 /**
+ * Tells whether the style an avatar key names ships in the bundle, which holds on the server and the
+ * client alike, so both can draw it on the first render.
+ *
+ * @param avatarKey - The configured style/variant key, or null for the default style.
+ * @returns `true` for the bundled default style (and the keys that fall back to it).
+ */
+export function isAvatarStyleBundled(avatarKey: string | null): boolean {
+  return DICEBEAR_STYLES[parseAvatarKey(avatarKey).styleKey].bundled !== undefined;
+}
+
+/**
  * Tells whether the style an avatar key names is ready to draw.
  *
  * @param avatarKey - The configured style/variant key, or null for the default style.

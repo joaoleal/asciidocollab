@@ -143,6 +143,16 @@ describe('loading style definitions on demand', () => {
     expect(build('cats:3', 'Ada Lovelace', 'token')).toMatch(/^<svg/);
   });
 
+  test('only the default style counts as bundled, whatever has loaded since', async () => {
+    const { isAvatarStyleBundled, loadAvatarStyle: load } = await freshAvatarSvg();
+    await load('lorelei');
+
+    expect(isAvatarStyleBundled(null)).toBe(true);
+    expect(isAvatarStyleBundled('initials')).toBe(true);
+    expect(isAvatarStyleBundled('no-such-style')).toBe(true);
+    expect(isAvatarStyleBundled('lorelei:2')).toBe(false);
+  });
+
   test('an unknown style counts as the default, so it never waits', async () => {
     const { buildAvatarSvg: build, isAvatarStyleLoaded } = await freshAvatarSvg();
 

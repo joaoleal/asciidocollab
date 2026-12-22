@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { cn } from '@/lib/utilities';
-import { buildAvatarSvg, isAvatarStyleLoaded, loadAvatarStyle, subscribeToAvatarStyles } from '@/lib/avatar-svg';
-
-// The server never has a style loaded for the client, so it always sends the placeholder; hydration then
-// matches, and React swaps in the avatar right after if the browser already has its style.
-const NOT_LOADED_ON_SERVER = () => false;
+import {
+  buildAvatarSvg,
+  isAvatarStyleBundled,
+  isAvatarStyleLoaded,
+  loadAvatarStyle,
+  subscribeToAvatarStyles,
+} from '@/lib/avatar-svg';
 
 /**
  * When an avatar plays its style's animation: `always` (a preview, such as the account page's variant
@@ -49,7 +51,9 @@ export function Avatar({ avatarKey, displayName, size = 32, className, motion = 
   const styleLoaded = useSyncExternalStore(
     subscribeToAvatarStyles,
     useCallback(() => isAvatarStyleLoaded(avatarKey), [avatarKey]),
-    NOT_LOADED_ON_SERVER,
+    // The server and the hydrating client both go by what the bundle holds, never by what this page has
+    // fetched since, so they agree: the default style draws at once, any other starts as the placeholder.
+    useCallback(() => isAvatarStyleBundled(avatarKey), [avatarKey]),
   );
   useEffect(() => {
     // A style that cannot load keeps the placeholder; the next avatar that needs it retries the fetch.

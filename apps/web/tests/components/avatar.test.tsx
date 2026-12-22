@@ -210,6 +210,23 @@ describe('Avatar', () => {
     expect(brokenLoad).toHaveBeenCalledTimes(2);
   });
 
+  test('the server draws the bundled default style, and hydration keeps it', async () => {
+    const host = document.createElement('div');
+    host.innerHTML = renderToString(<Avatar avatarKey={null} displayName="Alice" />);
+    document.body.append(host);
+    const onRecoverableError = jest.fn();
+
+    expect(host.querySelector('[data-testid="dicebear-svg"]')).not.toBeNull();
+    expect(host.firstElementChild).not.toHaveAttribute('data-state');
+
+    await act(async () => {
+      hydrateRoot(host, <Avatar avatarKey={null} displayName="Alice" />, { onRecoverableError });
+    });
+
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    host.remove();
+  });
+
   test('the server sends the placeholder even for a loaded style, so hydration matches', async () => {
     render(<Avatar avatarKey="bottts:1" displayName="Alice" />);
     await flushStyleLoads();
