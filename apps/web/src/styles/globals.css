@@ -49,6 +49,7 @@
   --animate-fade-in: fade-in var(--motion-enter) var(--motion-ease) both;
   --animate-fade-out: fade-out var(--motion-exit) ease-in both;
   --animate-row-flash: row-flash 1.2s ease-out;
+  --animate-row-leave: fade-out 150ms ease-in both;
 }
 
 /* Motion: the durations every animation draws on, and the scale an overlay grows from. */

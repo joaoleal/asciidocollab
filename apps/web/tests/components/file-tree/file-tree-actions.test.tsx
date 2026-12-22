@@ -820,7 +820,7 @@ describe('FileTreeActions — Download ZIP (root)', () => {
     function renderWithFlash(nodeType: 'file' | 'folder') {
       const flash = jest.fn();
       render(
-        <TreeFlashProvider value={{ flashing: null, flash, settle: jest.fn() }}>
+        <TreeFlashProvider value={{ flashing: new Set(), leaving: new Set(), flash, settle: jest.fn() }}>
           <FileTreeActions
             projectId={projectId}
             fileNodeId={fileNodeId}

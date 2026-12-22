@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { FileTreeNode } from './file-tree-node';
 import { FileTreeActions } from './file-tree-actions';
-import { TreeFlashProvider, useTreeFlashState } from './tree-flash';
+import { TreeFlashProvider, useTreeMotion } from './tree-flash';
 import { DragDropZone } from './drag-drop-zone';
 import { FindPanel } from './find-panel';
 import { MoveConfirmationDialog } from './move-confirmation-dialog';
@@ -175,11 +175,12 @@ function findNodeByPath(node: FileTreeNodeType, path: string): FileTreeNodeType 
 /** Renders the full file tree for a project, with real-time SSE updates and keyboard shortcut support. */
 export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, presenceByFile, statusByFileNodeId, onCollapse, openPathRequest, autoSelectNodeId, refreshSignal }: Properties) {
   const [tree, setTree] = useState<FileTreeNodeType | null>(null);
-  const treeFlash = useTreeFlashState();
   const [fetchError, setFetchError] = useState(false);
   const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
   const [moveDialog, setMoveDialog] = useState<MoveDialogState | null>(null);
   const containerReference = useRef<HTMLDivElement>(null);
+  // Rows others (or the user) add flash; removed rows fade out first, and the rows below slide up.
+  const { shownTree, motion: treeMotion } = useTreeMotion(tree, containerReference);
   const autoExpandedReference = useRef(false);
   const lastRevealedReference = useRef<string | null>(null);
   const pendingScrollReference = useRef<string | null>(null);
@@ -495,7 +496,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
   }, [moveDialog, tree, projectId, fetchTree, setOperationError]);
 
   return (
-    <TreeFlashProvider value={treeFlash}>
+    <TreeFlashProvider value={treeMotion}>
     <div
       ref={containerReference}
       data-testid="file-tree"
@@ -585,10 +586,10 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
             </div>
           )}
           <DragDropZone targetFolderId={tree.id} projectId={projectId} onComplete={fetchTree} onNodeMove={handleRootDrop} className="min-h-[200px]" data-testid="file-tree-drop-zone">
-            {tree.children.length === 0 ? (
+            {(shownTree ?? tree).children.length === 0 ? (
               <p className="p-4 text-sm text-muted-foreground">No files yet. Create your first file.</p>
             ) : (
-              tree.children.map((node) => (
+              (shownTree ?? tree).children.map((node) => (
                 <FileTreeNode
                   key={node.id}
                   node={node}

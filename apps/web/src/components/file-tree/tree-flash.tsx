@@ -1,18 +1,30 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { MOTION_EASE, MOTION_MOVE_MS, prefersReducedMotion } from '@/lib/motion/input-modality';
+import type { FileTreeNode } from './types';
 
 /** How long to wait for a flashed row to appear before giving up on it, in ms. */
 export const FLASH_WAIT_MS = 5000;
+/** How long a removed row takes to fade out, in ms; the `row-leave` keyframes in CSS. */
+export const ROW_LEAVE_MS = 150;
+/**
+ * The most separate additions, or removals, one update may carry and still be animated. A pull or an
+ * upload that changes more than this renders without motion: a tree full of flashes explains nothing.
+ * A folder added or removed with everything in it counts once.
+ */
+export const ANIMATED_CHANGE_LIMIT = 5;
 
-/** The row the user just created or renamed, and the calls that set and clear it. */
+/** Rows that are flashing or fading out, and the calls that set and clear a flash. */
 export interface TreeFlash {
-  /** The node whose row is flashing now, if any. Only one row flashes at a time. */
-  flashing: string | null;
+  /** The nodes whose rows are flashing now. */
+  flashing: ReadonlySet<string>;
+  /** The nodes whose rows are fading out because the node was removed. */
+  leaving: ReadonlySet<string>;
   /**
    * Marks a row to flash; it flashes as soon as it is in the tree.
    *
-   * @param nodeId - The node the user just created or renamed.
+   * @param nodeId - The node that just appeared or was renamed.
    */
   flash: (nodeId: string) => void;
   /**
@@ -23,33 +35,140 @@ export interface TreeFlash {
   settle: (nodeId: string) => void;
 }
 
-const TreeFlashContext = createContext<TreeFlash>({ flashing: null, flash: () => {}, settle: () => {} });
+const EMPTY: ReadonlySet<string> = new Set();
+const TreeFlashContext = createContext<TreeFlash>({ flashing: EMPTY, leaving: EMPTY, flash: () => {}, settle: () => {} });
+
+/** Every node under `root` by id, the root itself excluded. */
+function nodesUnder(root: FileTreeNode): Map<string, FileTreeNode> {
+  const nodes = new Map<string, FileTreeNode>();
+  const walk = (node: FileTreeNode) => {
+    for (const child of node.children) {
+      nodes.set(child.id, child);
+      walk(child);
+    }
+  };
+  walk(root);
+  return nodes;
+}
+
+/** The ids in `from` missing from `against`, and of those the ones whose parent is not missing too. */
+function difference(from: Map<string, FileTreeNode>, against: Map<string, FileTreeNode>) {
+  const all = new Set([...from.keys()].filter((id) => !against.has(id)));
+  const roots = [...all].filter((id) => {
+    const parentId = from.get(id)?.parentId;
+    return parentId === null || parentId === undefined || !all.has(parentId);
+  });
+  return { all, roots };
+}
+
+/** Each rendered row's top edge, relative to the tree's own top. */
+function rowTops(container: HTMLElement): Map<string, number> {
+  const top = container.getBoundingClientRect().top;
+  const tops = new Map<string, number>();
+  for (const row of container.querySelectorAll<HTMLElement>('[data-node-id]')) {
+    if (row.dataset.nodeId !== undefined) tops.set(row.dataset.nodeId, row.getBoundingClientRect().top - top);
+  }
+  return tops;
+}
 
 /**
- * Owns the one-row flash that shows where a file the user just created or renamed landed. Only the
- * user's own single-file actions call `flash`; uploads, pulls and other people's changes never do, so a
- * bulk change never lights up the tree.
+ * Animates what changes in the file tree, whoever changed it: a node that appears flashes its row
+ * once; a node that goes fades out, then the rows below slide up into the gap on transforms only.
+ * The very first tree, a different project, or a change bigger than {@link ANIMATED_CHANGE_LIMIT}
+ * renders at once. A move or a rename keeps the node's id, so it is not an appearance; the user's own
+ * rename flashes through `flash`.
  *
- * @returns The flash state to hand to {@link TreeFlashProvider}.
+ * @param tree - The tree as it is now.
+ * @param container - The element the rows render in, for the slide.
+ * @returns The tree to render (the previous one while a removal fades out), and the flash state.
  */
-export function useTreeFlashState(): TreeFlash {
-  const [flashing, setFlashing] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+export function useTreeMotion(
+  tree: FileTreeNode | null,
+  container: RefObject<HTMLElement | null>,
+): { shownTree: FileTreeNode | null; motion: TreeFlash } {
+  const [shownTree, setShownTree] = useState(tree);
+  const [flashing, setFlashing] = useState<ReadonlySet<string>>(EMPTY);
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(EMPTY);
+  const previous = useRef(tree);
+  const exit = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flashTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // Row positions just before a removal is taken out, for the slide that follows it.
+  const topsBeforeRemoval = useRef<Map<string, number> | null>(null);
 
   const settle = useCallback((nodeId: string) => {
-    setFlashing((current) => (current === nodeId ? null : current));
+    clearTimeout(flashTimers.current.get(nodeId));
+    flashTimers.current.delete(nodeId);
+    setFlashing((current) => {
+      if (!current.has(nodeId)) return current;
+      const next = new Set(current);
+      next.delete(nodeId);
+      return next;
+    });
   }, []);
 
   const flash = useCallback((nodeId: string) => {
-    clearTimeout(timer.current);
-    setFlashing(nodeId);
-    // A row that never appears (its folder is collapsed) must not keep the flash armed forever.
-    timer.current = setTimeout(() => settle(nodeId), FLASH_WAIT_MS);
+    clearTimeout(flashTimers.current.get(nodeId));
+    setFlashing((current) => new Set(current).add(nodeId));
+    // A row that never appears (its folder is collapsed) must not keep its flash armed forever.
+    flashTimers.current.set(nodeId, setTimeout(() => settle(nodeId), FLASH_WAIT_MS));
   }, [settle]);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = tree;
+    clearTimeout(exit.current);
+    if (before === null || tree === null || before.id !== tree.id) {
+      setLeaving(EMPTY);
+      setShownTree(tree);
+      return;
+    }
+    const beforeNodes = nodesUnder(before);
+    const afterNodes = nodesUnder(tree);
+    const arrived = difference(afterNodes, beforeNodes);
+    const removed = difference(beforeNodes, afterNodes);
+    if (arrived.roots.length > 0 && arrived.roots.length <= ANIMATED_CHANGE_LIMIT) {
+      for (const id of arrived.roots) flash(id);
+    }
+    if (removed.roots.length === 0 || removed.roots.length > ANIMATED_CHANGE_LIMIT) {
+      setLeaving(EMPTY);
+      setShownTree(tree);
+      return;
+    }
+    // Keep the rows on screen while they fade, then take them out.
+    setLeaving(removed.all);
+    exit.current = setTimeout(() => {
+      topsBeforeRemoval.current = container.current === null ? null : rowTops(container.current);
+      setLeaving(EMPTY);
+      setShownTree(tree);
+    }, ROW_LEAVE_MS);
+  }, [tree, flash, container]);
 
-  return useMemo(() => ({ flashing, flash, settle }), [flashing, flash, settle]);
+  // The rows below the removed ones start where they were and slide up into the gap.
+  useLayoutEffect(() => {
+    const before = topsBeforeRemoval.current;
+    topsBeforeRemoval.current = null;
+    const element = container.current;
+    if (before === null || element === null || prefersReducedMotion()) return;
+    const after = rowTops(element);
+    for (const row of element.querySelectorAll<HTMLElement>('[data-node-id]')) {
+      const id = row.dataset.nodeId;
+      const from = id === undefined ? undefined : before.get(id);
+      const to = id === undefined ? undefined : after.get(id);
+      if (from === undefined || to === undefined || from - to <= 0 || typeof row.animate !== 'function') continue;
+      row.animate([{ transform: `translateY(${from - to}px)` }, { transform: 'translateY(0)' }], { duration: MOTION_MOVE_MS, easing: MOTION_EASE });
+    }
+  }, [shownTree, container]);
+
+  useEffect(() => {
+    const timers = flashTimers.current;
+    return () => {
+      clearTimeout(exit.current);
+      for (const timer of timers.values()) clearTimeout(timer);
+    };
+  }, []);
+
+  const motion = useMemo(() => ({ flashing, leaving, flash, settle }), [flashing, leaving, flash, settle]);
+  return { shownTree, motion };
 }
 
 /** Gives the tree's rows and actions the flash state. */
@@ -58,7 +177,7 @@ export const TreeFlashProvider = TreeFlashContext.Provider;
 /**
  * Reads the tree's flash state.
  *
- * @returns The row flashing now and the calls that set and clear it.
+ * @returns The rows flashing and fading now, and the calls that set and clear a flash.
  */
 export function useTreeFlash(): TreeFlash {
   return useContext(TreeFlashContext);

@@ -798,7 +798,7 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
     it('washes only that row, once, and clears when the wash ends', () => {
       const settle = jest.fn();
       render(
-        <TreeFlashProvider value={{ flashing: 'file-1', flash: jest.fn(), settle }}>
+        <TreeFlashProvider value={{ flashing: new Set(['file-1']), leaving: new Set(), flash: jest.fn(), settle }}>
           <FileTreeNode node={fileNode} {...properties} />
           <FileTreeNode node={{ ...fileNode, id: 'file-2', name: 'other.adoc', path: '/other.adoc' }} {...properties} />
         </TreeFlashProvider>,
@@ -828,6 +828,18 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
       // Still reachable from the keyboard; focusing it is what widens it.
       expect(screen.getByTestId('file-tree-actions')).not.toHaveAttribute('tabindex', '-1');
     });
+  });
+
+  it('fades a removed node\'s row and hides it from assistive tech while it goes', () => {
+    const properties = { depth: 0, projectId: 'proj-1', canEdit: false, selectedNodeId: null, onSelect: jest.fn(), onContextMenu: jest.fn() };
+    render(
+      <TreeFlashProvider value={{ flashing: new Set(), leaving: new Set(['file-1']), flash: jest.fn(), settle: jest.fn() }}>
+        <FileTreeNode node={fileNode} {...properties} />
+      </TreeFlashProvider>,
+    );
+    const row = screen.getByTestId('tree-node-document.adoc');
+    expect(row).toHaveClass('animate-row-leave', 'pointer-events-none');
+    expect(row).toHaveAttribute('aria-hidden', 'true');
   });
 });
 
