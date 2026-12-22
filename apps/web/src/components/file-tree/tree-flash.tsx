@@ -81,7 +81,8 @@ function rowTops(container: HTMLElement): Map<string, number> {
  * Animates what changes in the file tree, whoever changed it: a node that appears flashes its row
  * once; a node that goes fades out, then the rows below slide up into the gap on transforms only.
  * The very first tree, a different project, or more than {@link ANIMATED_CHANGE_LIMIT} changes within
- * {@link CHANGE_BURST_MS} render at once. A move or a rename keeps the node's id, so it is not an appearance; the user's own
+ * {@link CHANGE_BURST_MS} render at once. A move or a rename keeps the node's id, so it is not an
+ * appearance; the user's own
  * rename flashes through `flash`.
  *
  * @param tree - The tree as it is now.
@@ -157,8 +158,8 @@ export function useTreeMotion(
     burst.current = [...burst.current.filter((at) => now - at < CHANGE_BURST_MS), ...Array.from({ length: changes }, () => now)];
     const calm = burst.current.length <= ANIMATED_CHANGE_LIMIT;
 
-    if (!calm) settleAll();
-    else for (const id of arrived.roots) flash(id);
+    if (calm) for (const id of arrived.roots) flash(id);
+    else settleAll();
 
     if (removed.roots.length === 0 || !calm || removed.roots.length > ANIMATED_CHANGE_LIMIT) {
       reveal();
