@@ -294,7 +294,7 @@ export async function keepForApproval(
   request: AgentReadRequest,
   allowed: AgentAuthorizationAllowed,
   action: Pick<Parameters<CreatePendingAction['execute']>[0], 'projectId' | 'kind' | 'payload' | 'effects'>,
-): Promise<Result<AgentFileWriteResult<never>, AgentRefusedError>> {
+): Promise<Result<Extract<AgentFileWriteResult<never>, { readonly kind: 'pending' }>, AgentRefusedError>> {
   const { grant } = allowed;
   const context = request.context === undefined ? {} : { context: request.context };
   const quota = await dependencies.consumeQuota.execute({ grant, ...context });

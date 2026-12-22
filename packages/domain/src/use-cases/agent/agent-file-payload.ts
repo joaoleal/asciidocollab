@@ -90,6 +90,37 @@ export function createPayload(request: CreateRequest): JsonObject {
 }
 
 /** Reads a stored id, or null when it is not a valid one. */
+/** A commit an agent asked for, waiting for approval. */
+export interface CommitRequest {
+  /** The commit message. */
+  readonly message: string;
+  /** The project paths whose changes it takes, without a leading slash. */
+  readonly files: readonly string[];
+}
+
+/**
+ * Builds the payload of a waiting commit; it is a `DIRECT_WRITE` told apart by its `form`.
+ *
+ * @param request - The message and the files.
+ * @returns What the action stores, as JSON.
+ */
+export function commitPayload({ message, files }: CommitRequest): JsonObject {
+  return { form: 'commit', message, files: [...files] };
+}
+
+/**
+ * Reads a waiting commit back.
+ *
+ * @param payload - The stored payload.
+ * @returns The commit, or null for a payload of another form or one that cannot be read.
+ */
+export function readCommitRequest(payload: JsonObject): CommitRequest | null {
+  const { form, message, files } = payload;
+  if (form !== 'commit' || typeof message !== 'string' || !Array.isArray(files)) return null;
+  const named = files.filter((file): file is string => typeof file === 'string');
+  return named.length === files.length ? { message, files: named } : null;
+}
+
 function idOf<T>(value: unknown, create: (raw: string) => T): T | null {
   if (typeof value !== 'string') return null;
   try {
@@ -154,8 +185,8 @@ export function readCreateRequest(payload: JsonObject): CreateRequest | null {
 }
 
 /**
- * Lists the project paths a request names besides its files: the path of a new file and where a moved one
- * goes. An agent may only learn about a request when every one is still inside its paths.
+ * Lists the project paths a request names besides its files: the path of a new file, where a moved one goes and
+ * the files of a commit. An agent may only learn about a request when every one is still inside its paths.
  *
  * @param payload - The stored request.
  * @returns The paths, without a leading slash.
@@ -166,5 +197,7 @@ export function pendingActionPaths(payload: JsonObject): string[] {
     const value = payload[key];
     if (typeof value === 'string') paths.push(value);
   }
+  const { files } = payload;
+  if (Array.isArray(files)) for (const file of files) if (typeof file === 'string') paths.push(file);
   return paths;
 }

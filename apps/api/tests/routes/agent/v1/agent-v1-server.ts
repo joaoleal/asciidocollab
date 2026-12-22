@@ -69,6 +69,11 @@ export interface ReadStubs {
   replaceBinary: jest.Mock;
   deleteFile: jest.Mock;
   moveFile: jest.Mock;
+  gitStatus: jest.Mock;
+  gitLog: jest.Mock;
+  gitDiff: jest.Mock;
+  commitForAgent: jest.Mock;
+  requestPush: jest.Mock;
 }
 
 /** A built server and the stubs behind it. */
@@ -195,6 +200,11 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     replaceBinary: jest.fn(),
     deleteFile: jest.fn(),
     moveFile: jest.fn(),
+    gitStatus: jest.fn(),
+    gitLog: jest.fn(),
+    gitDiff: jest.fn(),
+    commitForAgent: jest.fn(),
+    requestPush: jest.fn(),
   };
   decorateApp(app, 'config', {
     agent: { api: each(limits.perGrant ?? 1000), apiPerClient: each(1000), streams: { perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 } },
@@ -268,6 +278,11 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     replaceBinary: { execute: stubs.replaceBinary },
     deleteFile: { execute: stubs.deleteFile },
     moveFile: { execute: stubs.moveFile },
+    gitStatus: { execute: stubs.gitStatus },
+    gitLog: { execute: stubs.gitLog },
+    gitDiff: { execute: stubs.gitDiff },
+    commitForAgent: { execute: stubs.commitForAgent },
+    requestPush: { execute: stubs.requestPush },
     countOpenSuggestions: async () => 4,
     streams: { unregister: stubs.unregisterStream },
   });

@@ -11,3 +11,4 @@ export * from './oversight.dto';
 export * from './presence.dto';
 export * from './edit-session.dto';
 export * from './file-writes.dto';
+export * from './git.dto';

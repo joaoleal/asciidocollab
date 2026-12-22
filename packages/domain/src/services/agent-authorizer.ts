@@ -86,8 +86,8 @@ export interface AgentAuthorizerDependencies {
 /** Capabilities a suggest-only project allows: reading and review activity. */
 const SUGGEST_ONLY_CAPABILITIES: ReadonlySet<AgentCapability> = new Set<AgentCapability>(['read', 'review.write', 'git.read']);
 
-/** Capabilities the instance's approval-required mode turns into pending actions: every direct write and creation. */
-const APPROVAL_REQUIRED_CAPABILITIES: ReadonlySet<AgentCapability> = new Set<AgentCapability>(['edit', 'create', 'delete_move']);
+/** Capabilities the instance's approval-required mode turns into pending actions: every direct write, creation and commit. */
+const APPROVAL_REQUIRED_CAPABILITIES: ReadonlySet<AgentCapability> = new Set<AgentCapability>(['edit', 'create', 'delete_move', 'git.commit']);
 
 /** What every layer together decided, before a refusal is recorded. */
 type Decision =

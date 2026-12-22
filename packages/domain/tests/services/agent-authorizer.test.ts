@@ -369,8 +369,8 @@ describe('AgentAuthorizer', () => {
       expect(await refusal({ mode: 'off' }, 'read')).toBe('instance_setting');
     });
 
-    it('turns writes, creations, deletes and moves into requests for approval', async () => {
-      for (const capability of ['edit', 'create', 'delete_move'] as const) {
+    it('turns writes, creations, deletes, moves and commits into requests for approval', async () => {
+      for (const capability of ['edit', 'create', 'delete_move', 'git.commit'] as const) {
         const { decision } = await evaluate({ mode: 'approval_required' }, capability);
         expect(decision.allowed && decision.needsApproval).toBe(true);
       }

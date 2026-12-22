@@ -87,6 +87,15 @@ export interface PendingActionExecutor {
   /** True when approving needs a recent password entry, as sending commits to the remote does. */
   readonly needsReauthentication?: boolean;
   /**
+   * Tells whether running the action writes the project's files, so it runs inside git's guard; an action that
+   * writes none, such as a commit, runs outside it, since git's own work waits for every write announced there.
+   * Without it, every action counts as writing.
+   *
+   * @param action - The action about to run.
+   * @returns False for an action that writes none of the files.
+   */
+  writesProjectFiles?(action: PendingAction): boolean;
+  /**
    * Checks the agent's access and the request's conditions as they are now, then does what was asked.
    *
    * @param approved - The action and its approver.
@@ -247,6 +256,7 @@ export class ApprovePendingAction {
       // Checked before the claim, so the action still waits for the person to come back with their password.
       if (age < 0 || age > REAUTHENTICATION_WINDOW_MS) return { success: false, error: new ReauthenticationRequiredError() };
     }
+    if (executor.writesProjectFiles?.(found.value) === false) return this.run(input, executor);
     // Claimed inside the guard, so that an action git kept from running still waits.
     const guarded = await gitWriteGuard.during(input.projectId, () => this.run(input, executor));
     return guarded.success ? guarded.value : guarded;

@@ -1,5 +1,6 @@
 import type { AgentCapability, AgentScope } from '@asciidocollab/primitives';
 import type { GitOperation } from '../../entities/git-operation';
+import type { PendingAction } from '../../entities/agent/pending-action';
 import { BinaryVersionMismatchError } from '../../errors/content/binary-version-mismatch';
 import { UnsupportedMediaTypeError } from '../../errors/content/unsupported-media-type';
 import { UploadTooLargeError } from '../../errors/content/upload-too-large';
@@ -18,7 +19,7 @@ import { AUDIT_AGENT_FILE_CREATED, AUDIT_AGENT_FILE_DELETED, AUDIT_AGENT_FILE_MO
 import { discardStagedAsset } from '../sweeps/sweep-staged-assets';
 import { replaceFile, uploadFile } from './agent-binary-writes';
 import { isTextFilePath, namedPath, nodeAt, settleFileWrite, type AgentFileDependencies, type AgentNamedPath } from './agent-file-support';
-import { readCreateRequest, readDeleteRequest, readMoveRequest, readReplaceRequest } from './agent-file-payload';
+import { readCommitRequest, readCreateRequest, readDeleteRequest, readMoveRequest, readReplaceRequest } from './agent-file-payload';
 import { moveFile } from './agent-file-writes';
 import { agentPath, projectFile } from './agent-read-support';
 import type { ApprovedAction, ExecutionFailure, PendingActionExecutor } from './decide-pending-action';
@@ -50,7 +51,7 @@ function contextOf({ context }: ApprovedAction): Pick<ApprovedAction, 'context'>
  * @returns The allowed decision, or why the action fails, in words for the approver.
  * @throws {Error} Only on a storage failure.
  */
-async function authorizeAgain(
+export async function authorizeAgain(
   dependencies: Pick<AgentFileDependencies, 'authorizer'>,
   approved: ApprovedAction,
   question: { readonly capability: AgentCapability; readonly scope: AgentScope; readonly paths: readonly string[]; readonly alsoScope?: AgentScope },
@@ -235,14 +236,27 @@ export class DirectWriteExecutor implements PendingActionExecutor {
   /**
    * @param dependencies - The stores and services a file write touches.
    * @param edits - Runs a waiting edit.
+   * @param commits - Runs a waiting commit.
    */
   constructor(
     private readonly dependencies: AgentFileDependencies,
     private readonly edits: PendingActionExecutor,
+    private readonly commits?: PendingActionExecutor,
   ) {}
+
+  /**
+   * Tells a waiting commit, which writes no file and which git's commit would wait for, from the rest.
+   *
+   * @param action - The action about to run.
+   * @returns False for a commit.
+   */
+  writesProjectFiles(action: PendingAction): boolean {
+    return readCommitRequest(action.payload) === null;
+  }
 
   /** @inheritdoc */
   async run(approved: ApprovedAction): Promise<ExecutionFailure> {
+    if (readCommitRequest(approved.action.payload) !== null) return this.commits === undefined ? UNREADABLE : this.commits.run(approved);
     const request = readCreateRequest(approved.action.payload);
     if (request === null) return this.edits.run(approved);
     const named = namedPath(request.path);

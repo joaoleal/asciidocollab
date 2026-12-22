@@ -9,6 +9,7 @@ import {
   BaseVersionRequiredError,
   BinaryVersionMismatchError,
   CollaborativeDocumentUnavailableError,
+  CommitHookRejectedError,
   ContentNotFoundError,
   DeadlineExceededError,
   DomainError,
@@ -20,6 +21,7 @@ import {
   GitOperationInProgressError,
   MainFileNotFoundError,
   MemberNotFoundError,
+  NothingStagedError,
   PermissionDeniedError,
   ProjectNotFoundError,
   RegionClaimedError,
@@ -27,11 +29,14 @@ import {
   ReviewItemNotFoundError,
   ReviewOperationInvalidError,
   StaleVersionError,
+  UnresolvedConflictsError,
   UnsupportedMediaTypeError,
   UploadTooLargeError,
   UserNotFoundError,
   ValidationError,
+  WorkingTreeMissingError,
 } from '@asciidocollab/domain';
+import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import type { ChangedAnchor, ClaimHolder, EditConflict } from '@asciidocollab/domain';
 import { agentProblemType, untrustedText } from '@asciidocollab/shared';
 import type { ClaimHolderDto, EditConflictDto, OAuthErrorCode, OAuthErrorDto, ProblemDetailsDto } from '@asciidocollab/shared';
@@ -166,6 +171,21 @@ function uploadProblem(error: DomainError): ProblemDetailsDto | null {
   return null;
 }
 
+/** Maps why git did not do what an agent asked, or null for another error. */
+function gitProblem(error: DomainError): ProblemDetailsDto | null {
+  if (error instanceof NothingStagedError) return problem('nothing_to_commit', 409, 'Nothing to commit', 'The files named have no changes to commit.');
+  if (error instanceof UnresolvedConflictsError) {
+    return problem('git_conflict', 409, 'Git conflict', 'A git operation waits for its conflicts to be resolved by a person.');
+  }
+  if (error instanceof WorkingTreeMissingError) {
+    return problem('git_repository_required', 409, 'Git repository required', 'The repository needs a person to attach it again.');
+  }
+  if (error instanceof CommitHookRejectedError) {
+    return problem('commit_hook_rejected', 422, 'Commit hook rejected', 'A hook of the repository refused the commit; nothing was committed.');
+  }
+  return null;
+}
+
 /** Maps a change that comes too late or too early for its subject, or null for another error. */
 function stateProblem(error: DomainError): ProblemDetailsDto | null {
   if (error instanceof AgentStateTransitionError || error instanceof ReviewOperationInvalidError) {
@@ -205,7 +225,7 @@ export function domainErrorProblem(error: DomainError): ProblemDetailsDto {
     return problem('collaboration_unavailable', 503, 'Collaboration unavailable', 'The live document cannot be read right now; retry shortly.');
   }
   if (error instanceof AnchorsChangedError) return conflictProblem(editConflictDtos(error.changes));
-  return editProblem(error) ?? uploadProblem(error) ?? stateProblem(error) ?? INTERNAL_ERROR;
+  return editProblem(error) ?? uploadProblem(error) ?? gitProblem(error) ?? stateProblem(error) ?? INTERNAL_ERROR;
 }
 
 /**
@@ -242,6 +262,11 @@ function agentErrorHandler(error: FastifyError | Error, request: FastifyRequest,
     const body = domainErrorProblem(error);
     if (body.status >= 500) request.log.error({ err: error }, 'Unexpected domain error on the agent interface');
     void sendAgentProblem(reply, body);
+    return;
+  }
+  if (error instanceof GitWorkerTransportError) {
+    request.log.warn({ err: error }, 'The git worker could not be reached from the agent interface');
+    void sendAgentProblem(reply, problem('git_unavailable', 503, 'Git unavailable', 'Git cannot be reached right now; retry later.'));
     return;
   }
   const status = statusOf(error);

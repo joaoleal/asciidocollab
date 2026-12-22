@@ -8,6 +8,7 @@ import { agentEditSessionsRoutes } from './edit-sessions';
 import { agentEditsRoutes } from './edits';
 import { agentEventsRoutes } from './events';
 import { agentFileWritesRoutes, agentFilesRoutes } from './files';
+import { agentGitRoutes } from './git';
 import { agentMeRoutes } from './me';
 import { agentOutlineRoutes } from './outline';
 import { agentProjectsRoutes } from './projects';
@@ -80,6 +81,7 @@ export async function agentV1Routes(app: FastifyInstance): Promise<void> {
         await scope.register(agentEditsRoutes);
         await scope.register(agentFileWritesRoutes);
         await scope.register(agentUploadsRoutes);
+        await scope.register(agentGitRoutes);
         await scope.register(agentEditSessionsRoutes);
         await scope.register(agentEventsRoutes);
       });

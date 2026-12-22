@@ -21,6 +21,18 @@ export type { ActiveCloneRegistry } from './project/active-clone-registry';
 // git/
 export type { GitContentChangeMonitor } from './git/git-content-change-monitor';
 export type { ProjectContentWrites } from './git/project-content-writes';
+export type {
+  ProjectGitAccess,
+  ProjectGitChange,
+  ProjectGitChangeState,
+  ProjectGitChangedFile,
+  ProjectGitCommit,
+  ProjectGitDiffQuery,
+  ProjectGitHistoryPage,
+  ProjectGitHistoryQuery,
+  ProjectGitOutgoing,
+  ProjectGitStatus,
+} from './git/project-git-access';
 export type { GitCredentialStore, GitCredentialRecord, GitCredentialSaveInput } from './git/git-credential-store';
 export type { ConflictStageStore, ConflictStages, ConflictUndoSnapshot, GitOperationOutcomeState } from './git/conflict-stage-store';
 export type {

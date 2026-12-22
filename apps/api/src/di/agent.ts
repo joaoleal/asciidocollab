@@ -57,6 +57,12 @@ import {
   MoveFileExecutor,
   BinaryReplaceExecutor,
   DirectWriteExecutor,
+  CommitExecutor,
+  CommitForAgent,
+  ReadAgentGitDiff,
+  ReadAgentGitLog,
+  ReadAgentGitStatus,
+  RequestPushForAgent,
   PushExecutor,
   CreateFileUseCase,
   DeleteFileUseCase,
@@ -118,6 +124,8 @@ import type {
   AcceptSuggestionsDependencies,
   AgentEditDependencies,
   AgentFileDependencies,
+  AgentGitDependencies,
+  ProjectGitAccess,
   CollaborativeContentEditor,
   CollaborativeContentReader,
   GitOperation,
@@ -358,6 +366,16 @@ export interface AgentContainer {
   readonly deleteFile: DeleteAgentFile;
   /** Moves or renames a file for an agent. */
   readonly moveFile: MoveAgentFile;
+  /** Reads the uncommitted changes an agent may see. */
+  readonly gitStatus: ReadAgentGitStatus;
+  /** Reads the history an agent may see. */
+  readonly gitLog: ReadAgentGitLog;
+  /** Reads the differences an agent may see. */
+  readonly gitDiff: ReadAgentGitDiff;
+  /** Commits for an agent, or keeps the commit for approval. */
+  readonly commitForAgent: CommitForAgent;
+  /** Keeps an agent's push for a person's approval. */
+  readonly requestPush: RequestPushForAgent;
   /** Tells an agent where its own request for approval stands. */
   readonly getPendingAction: GetAgentPendingAction;
   /** Approves and runs what an agent asked for. */
@@ -479,6 +497,8 @@ export interface CreateAgentContainerInput {
    * @param operation - The queued operation.
    */
   readonly onGitOperationQueued?: (operation: GitOperation) => void;
+  /** The project's repository, through the process that runs git. */
+  readonly projectGit: ProjectGitAccess;
 }
 
 /**
@@ -761,9 +781,10 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     stagedAssets,
     stagedStore,
   };
+  const git: AgentGitDependencies = { ...files, git: input.projectGit };
   const executors = {
     OVERSIZE_EDIT: heldEdits,
-    DIRECT_WRITE: new DirectWriteExecutor(files, heldEdits),
+    DIRECT_WRITE: new DirectWriteExecutor(files, heldEdits, new CommitExecutor(git)),
     DELETE: new DeleteFileExecutor(files),
     MOVE: new MoveFileExecutor(files),
     BINARY_REPLACE: new BinaryReplaceExecutor(files),
@@ -878,6 +899,11 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     replaceBinary: new ReplaceAgentBinary(files),
     deleteFile: new DeleteAgentFile(files),
     moveFile: new MoveAgentFile(files),
+    gitStatus: new ReadAgentGitStatus(git),
+    gitLog: new ReadAgentGitLog(git),
+    gitDiff: new ReadAgentGitDiff(git),
+    commitForAgent: new CommitForAgent(git),
+    requestPush: new RequestPushForAgent(git),
     getPendingAction: new GetAgentPendingAction({ ...reads, pendingActions }),
     approvePendingAction: new ApprovePendingAction({ ...approvals, gitWriteGuard: decisions.gitWriteGuard, executors }),
     rejectPendingAction: new RejectPendingAction(approvals),

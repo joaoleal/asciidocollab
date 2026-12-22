@@ -6,6 +6,7 @@ import type {
   PrismaSessionStore,
   GitWorkerClient,
 } from '@asciidocollab/infrastructure';
+import { GitWorkerProjectGitAccess } from '@asciidocollab/infrastructure';
 import type {
   UserRepository,
   ProjectRepository,
@@ -303,6 +304,7 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
         renderConfigs: app.repos.projectRenderConfig,
         uploadChecks: app.services.uploadChecks,
         onGitOperationQueued: (operation) => app.gitOperationWatcher.watch(operation),
+        projectGit: new GitWorkerProjectGitAccess(app.stores.gitWorkerClient),
       }),
     );
     await app.register(agentSweepsPlugin);
