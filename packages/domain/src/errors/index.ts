@@ -41,6 +41,7 @@ export { BaseVersionRequiredError } from './content/base-version-required';
 export { StaleVersionError } from './content/stale-version';
 export { UnsupportedMediaTypeError } from './content/unsupported-media-type';
 export { UploadTooLargeError } from './content/upload-too-large';
+export { BinaryVersionMismatchError } from './content/binary-version-mismatch';
 export { EditConflictError, type EditConflict } from './content/edit-conflict';
 export { CollaborativeDocumentUnavailableError } from './content/collaborative-document-unavailable';
 export { ReviewItemNotFoundError } from './review/review-item-not-found';

@@ -86,6 +86,9 @@ describe('formatAuditAction', () => {
   test('names what agents did and what was done to them', () => {
     expect(formatAuditAction('agent.proposed')).toBe('Agent Proposed Changes');
     expect(formatAuditAction('agent.grant_paused')).toBe('Agent Paused');
+    expect(formatAuditAction('agent.file_replaced')).toBe('Agent Replaced File');
+    expect(formatAuditAction('agent.asset_staged')).toBe('Agent Staged File');
+    expect(formatAuditAction('file.replaced')).toBe('File Replaced');
   });
 
   test('unknown action type falls back to raw string', () =>

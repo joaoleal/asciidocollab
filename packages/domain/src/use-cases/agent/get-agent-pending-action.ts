@@ -7,6 +7,7 @@ import type { Result } from '../../types/result';
 import type { PendingActionId } from '../../value-objects/ids/pending-action-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import { agentPath, notFound, projectFile, reportActivity, type ActivityReportDependencies, type AgentReadRequest } from './agent-read-support';
+import { pendingActionPaths } from './agent-file-payload';
 import { pendingActionFiles } from './pending-action-files';
 
 /** What telling an agent about its own request reads. */
@@ -51,6 +52,8 @@ export class GetAgentPendingAction {
       const file = await projectFile(this.dependencies, projectId, fileNodeId);
       if (file !== null) paths.push(agentPath(file));
     }
+    // A new file's path and a moved file's destination are named in the request, not by a file there now.
+    if (action !== null) paths.push(...pendingActionPaths(action.payload));
     const decision = await this.dependencies.authorizer.evaluate(request.principal, projectId, 'read', paths, { scope: 'any', context: request.context });
     if (!decision.allowed) return { success: false, error: new AgentRefusedError(decision.refusal) };
     if (action === null) return notFound();

@@ -114,6 +114,23 @@ export interface AgentsChangedEventDto {
 }
 
 /**
+ * Emitted via SSE when an agent created, replaced, deleted or moved a file. Ids only: the client re-reads
+ * the tree, and a view with the file open names the agent from the project's agent list.
+ */
+export interface AgentFileWriteEventDto {
+  /** Discriminator identifying this as an agent's file write. */
+  type: 'agent-file-changed';
+  /** What happened to the file. */
+  change: 'created' | 'replaced' | 'deleted' | 'moved';
+  /** The file. */
+  fileNodeId: string;
+  /** The grant of the agent that wrote it. */
+  grantId: string;
+  /** Whether a person approved the write first. */
+  approved: boolean;
+}
+
+/**
  * Emitted via SSE when someone left the project or was removed from it. It names nobody; a removed
  * member's own stream ends.
  */
@@ -145,4 +162,5 @@ export type ProjectEventDto =
   | AgentRequestEventDto
   | AgentPolicyChangedEventDto
   | AgentsChangedEventDto
+  | AgentFileWriteEventDto
   | MembersChangedEventDto;

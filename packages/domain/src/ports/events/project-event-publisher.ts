@@ -1,6 +1,9 @@
 import type { PendingActionState } from '@asciidocollab/primitives';
 import { ProjectId } from '../../value-objects/ids/project-id';
 
+/** What an agent did to a file. */
+export type AgentFileChangeKind = 'created' | 'replaced' | 'deleted' | 'moved';
+
 /**
  * A change the people and agents watching a project are told about. A listener re-reads what it is
  * allowed to see from the identifiers. The words of a request and of a rejection travel too, for the
@@ -64,6 +67,18 @@ export type ProjectEvent =
       readonly type: 'agents-changed';
       /** The grant whose access its user narrowed: its open streams check what they may still carry. */
       readonly narrowedGrantId?: string;
+    }
+  | {
+      /** An agent created, replaced, deleted or moved a file; the tree is read again. */
+      readonly type: 'agent-file-changed';
+      /** What happened to the file. */
+      readonly change: AgentFileChangeKind;
+      /** The file. */
+      readonly fileNodeId: string;
+      /** The grant of the agent, whose name a person's view looks up. */
+      readonly grantId: string;
+      /** Whether a person approved it first. */
+      readonly approved: boolean;
     }
   | {
       /** Someone left the project or was removed from it; whoever listens there checks it still may. */

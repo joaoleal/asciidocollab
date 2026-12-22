@@ -289,4 +289,10 @@ describe('AuthorizeStreamEventUseCase', () => {
     const { authorizeEvent, access } = await eventWorld();
     expect(await filter(authorizeEvent, access, { type: 'agents-changed' })).toBeNull();
   });
+
+  it('keeps the notice of an agent’s file write for the browsers', async () => {
+    const { authorizeEvent, access } = await eventWorld();
+    const event = { type: 'agent-file-changed', change: 'deleted', fileNodeId: access.grant.id.value, grantId: access.grant.id.value, approved: false } as const;
+    expect(await filter(authorizeEvent, access, event)).toBeNull();
+  });
 });

@@ -36,6 +36,8 @@ const AGENT_ACTIONS: ReadonlyMap<string, string> = new Map([
   ['agent.file_uploaded', 'Agent Uploaded File'],
   ['agent.file_deleted', 'Agent Deleted File'],
   ['agent.file_moved', 'Agent Moved File'],
+  ['agent.file_replaced', 'Agent Replaced File'],
+  ['agent.asset_staged', 'Agent Staged File'],
   ['agent.committed', 'Agent Committed'],
   ['agent.push_requested', 'Agent Asked to Push'],
   ['agent.pending_action_requested', 'Agent Asked for Approval'],
@@ -180,6 +182,10 @@ export function formatAuditAction(action: string, metadata: Record<string, unkno
 
     case 'file.moved': {
       return 'File Moved';
+    }
+
+    case 'file.replaced': {
+      return 'File Replaced';
     }
 
     case 'authz.denied': {

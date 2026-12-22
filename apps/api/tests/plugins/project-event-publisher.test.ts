@@ -24,6 +24,7 @@ describe('project event publisher', () => {
     { type: 'agent-request', requestId: 'r1', grantId: 'g1', threadId: 't1', from: { displayName: 'Ana', kind: 'person' }, text: 'Fix it' },
     { type: 'agent-policy-changed' },
     { type: 'agents-changed' },
+    { type: 'agent-file-changed', change: 'deleted', fileNodeId: 'f1', grantId: 'g1', approved: false },
     { type: 'members-changed' },
   ])('carries a $type event to the project’s listeners unchanged', async (event) => {
     const app = await buildTestServer();
@@ -46,6 +47,7 @@ describe('project event publisher', () => {
       { type: 'agent-request', requestId: 'r1', grantId: 'g1', threadId: 't1', from: { displayName: 'Bo', kind: 'agent' }, text: 'x' },
       { type: 'agent-policy-changed' },
       { type: 'agents-changed' },
+      { type: 'agent-file-changed', change: 'moved', fileNodeId: 'f1', grantId: 'g1', approved: true },
     ];
     for (const event of events) app.projectEvents.publish(PROJECT, event);
     expect(received.map((event) => toDomainEvent(event))).toEqual(events);
