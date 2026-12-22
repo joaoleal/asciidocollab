@@ -314,6 +314,17 @@ describe('the agent interface', () => {
       });
     });
 
+    it('hands the use case a request origin naming the acting agent, which every audit entry for it records', async () => {
+      server.stubs.readFile.mockResolvedValue(textRead());
+      await get(server.app, FILE_URL);
+      expect(server.stubs.readFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({ agent: { grantId: GRANT_ID, clientId: '550e8400-e29b-41d4-a716-446655440021', agentName: 'Writer' } }),
+        }),
+        expect.anything(),
+      );
+    });
+
     it('answers 304 when the agent already holds the version', async () => {
       server.stubs.readFile.mockResolvedValue(textRead());
       const response = await get(server.app, FILE_URL, { 'if-none-match': '"1765360800123"' });

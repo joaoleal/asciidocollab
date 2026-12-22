@@ -48,6 +48,34 @@ describe('withOrigin', () => {
     expect(result).not.toBe(metadata);
   });
 
+  it('names the acting agent on every entry made for its request: grant, client and name', () => {
+    const context: RequestContext = {
+      ipAddress: '203.0.113.7',
+      agent: { grantId: 'grant-1', clientId: 'client-1', agentName: 'Writer' },
+    };
+
+    expect(withOrigin({ operation: 'file' }, context)).toEqual({
+      operation: 'file',
+      via: 'agent',
+      grantId: 'grant-1',
+      clientId: 'client-1',
+      agentName: 'Writer',
+      origin: { ipAddress: '203.0.113.7', userAgent: undefined },
+    });
+  });
+
+  it('names the agent as come through the MCP server, and keeps who asked for the work', () => {
+    const context: RequestContext = { via: 'mcp', agent: { grantId: 'grant-1', clientId: 'client-1', agentName: 'Writer' } };
+
+    expect(withOrigin({ via: 'agent', requestedById: 'user-2' }, context)).toEqual({
+      via: 'mcp',
+      grantId: 'grant-1',
+      clientId: 'client-1',
+      agentName: 'Writer',
+      requestedById: 'user-2',
+    });
+  });
+
   it('records that an agent acted through the MCP server when the request came that way', () => {
     const context: RequestContext = { ipAddress: '203.0.113.7', via: 'mcp' };
 

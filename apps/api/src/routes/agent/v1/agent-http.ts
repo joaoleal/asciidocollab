@@ -142,13 +142,15 @@ export function pendingWrite(reply: FastifyReply, pendingActionId: PendingAction
  * request carries the agent.
  *
  * @param request - An authenticated agent request.
- * @returns The grant and the request origin, which names the MCP server when the agent came through it.
+ * @returns The grant and the request origin, which names the acting agent, and the MCP server when the agent
+ *   came through it, on every audit entry the request leads to.
  * @throws {Error} When the authentication hook did not run, which is a wiring mistake.
  */
 export function agentReadRequest(request: FastifyRequest): AgentReadRequest {
   const auth = request.agentAuth;
   if (auth === undefined) throw new Error('agent route reached without agent authentication');
-  const context = requestContextFrom(request);
+  const agent = { grantId: auth.grant.id.value, clientId: auth.client.id.value, agentName: auth.client.name };
+  const context = { ...requestContextFrom(request), agent };
   return { principal: auth.principal, context: auth.via === 'mcp' ? { ...context, via: 'mcp' } : context };
 }
 

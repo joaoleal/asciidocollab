@@ -287,7 +287,9 @@ it within 5 minutes (research D10).
 
 ### AuditLog (existing)
 
-No schema change: `metadata` gains `{ via: 'agent' | 'mcp', grantId, agentClientId, agentName, requestedById? }` for agent actions.
+No schema change: `metadata` gains `{ via: 'agent' | 'mcp', grantId, clientId, agentName, requestedById? }` for agent actions.
+`withOrigin` writes the first four on every entry an agent's request leads to, from the request origin the agent
+routes build; the token endpoint's own entries (issue, refresh, revoke) name the client `agentClientId`, as before.
 A direct edit is known before it is made: `AgentEditIntent` (`agent_edit_intents`) holds the audit record the edit gets
 if nobody settles it, `agent.edited` with `outcome: "unknown"`, and no text. It is stored before the call to collab and
 replaced by the real record in one transaction, or dropped when nothing changed. One still there once the collab
