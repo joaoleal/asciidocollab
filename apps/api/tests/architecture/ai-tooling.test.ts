@@ -132,6 +132,16 @@ describe('the AI tooling check', () => {
     expect(runCheck(root)).toMatchObject({ code: 0 });
   });
 
+  it.each([
+    ['ignores it', '/.agents/skills/pinned\n/.claude/skills/pinned\n', 0],
+    ['does not ignore it', '/.claude/skills/pinned\n', 1],
+  ])('checks the ignore lines of a pinned skill that is not installed, when git %s', (_label, ignored, expected) => {
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    put(root, 'skills-lock.json', JSON.stringify({ skills: { pinned: {} } }));
+    put(root, '.gitignore', ignored);
+    expect(runCheck(root)).toMatchObject({ code: expected });
+  });
+
   describe('with a pinned skill installed', () => {
     beforeEach(() => {
       execFileSync('git', ['init', '-q'], { cwd: root });

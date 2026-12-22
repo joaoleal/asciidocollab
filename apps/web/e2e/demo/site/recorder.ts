@@ -203,6 +203,10 @@ export class Actor {
     await this.screencast?.send('Page.stopScreencast').catch(() => undefined);
     if (this.frames.length === 0) throw new Error(`No frames were captured for ${this.name}.`);
     const lines: string[] = [];
+    // A first frame that came after the clip's start is shown from the start, so the footage keeps the
+    // clip's clock.
+    const first = this.frames[0];
+    if (first.t > 0) lines.push(`file '${first.file}'`, `duration ${(first.t / 1000).toFixed(4)}`);
     for (const [index, frame] of this.frames.entries()) {
       const next = this.frames[index + 1]?.t ?? until;
       lines.push(`file '${frame.file}'`, `duration ${Math.max(0.001, (next - frame.t) / 1000).toFixed(4)}`);

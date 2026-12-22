@@ -23,7 +23,7 @@
  * The root is derived from this file's location, so a test can run a copy against a fixture tree.
  */
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -324,14 +324,14 @@ function checkSkills(errors) {
     if (!existsSync(path.join(ROOT, '.git'))) return;
     for (const name of Object.keys(skills)) {
       for (const location of [`.agents/skills/${name}`, `.claude/skills/${name}`]) {
-        const kept = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '--', location], {
-          cwd: ROOT,
-          encoding: 'utf8',
-        });
-        if (kept !== '') {
+        // Asked whether installed or not, so a checkout without the skills (CI) still sees a missing line.
+        const ignored = spawnSync('git', ['check-ignore', '-q', '--no-index', '--', location], { cwd: ROOT }).status === 0;
+        const tracked = execFileSync('git', ['ls-files', '-c', '--', location], { cwd: ROOT, encoding: 'utf8' });
+        if (!ignored) {
+          errors.push(`${location} is installed from skills-lock.json, so it must not be committed. Add /${location} to .gitignore.`);
+        } else if (tracked !== '') {
           errors.push(
-            `${location} is installed from skills-lock.json, so it must not be committed. Add /${location} to ` +
-              `.gitignore and, if it is tracked, run git rm -r --cached ${location}.`,
+            `${location} is installed from skills-lock.json, so it must not be committed. Run git rm -r --cached ${location}.`,
           );
         }
       }
