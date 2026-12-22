@@ -14,11 +14,36 @@ export interface AwarenessUser {
   color: string;
   /** Lighter tint of `color` used for the selection-highlight background. */
   colorLight: string;
-  /**
-   * DiceBear avatar key ("style" or "style:variant"); null for the default style, absent from older clients.
-   * Typed `unknown` because a peer publishes whatever it likes: read it through {@link peerAvatarKey}.
-   */
-  avatarKey?: unknown;
+  /** DiceBear avatar key ("style" or "style:variant"); null for the default style, absent from older clients. */
+  avatarKey?: string | null;
+}
+
+/**
+ * The `user` field as another client published it. The collab server does not validate awareness, so
+ * a peer can put anything in any field: read it through {@link readPeerUser} or {@link peerAvatarKey}.
+ */
+export type PeerAwarenessUser = { readonly [Field in keyof AwarenessUser]?: unknown };
+
+/**
+ * Reads a peer's published `user` field into a usable identity. A peer without a string id and name is
+ * left out (it cannot be deduped or labelled); unusable colours are derived from the id, as the peer's
+ * own client would have, and an unusable avatar key reads as the default style.
+ *
+ * @param value - The `user` field of a peer's awareness state.
+ * @returns The identity, or null when the peer published no usable id or name.
+ */
+export function readPeerUser(value: unknown): AwarenessUser | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const user: PeerAwarenessUser = value;
+  if (typeof user.userId !== 'string' || typeof user.name !== 'string') return null;
+  const derived = colorForUser(user.userId);
+  return {
+    userId: user.userId,
+    name: user.name,
+    color: typeof user.color === 'string' ? user.color : derived.color,
+    colorLight: typeof user.colorLight === 'string' ? user.colorLight : derived.colorLight,
+    avatarKey: peerAvatarKey(user.avatarKey),
+  };
 }
 
 /**

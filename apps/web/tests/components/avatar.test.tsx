@@ -28,6 +28,7 @@ const slowStyle = new Promise<string>((resolve) => {
 });
 const brokenLoad = jest.fn(() => Promise.reject(new Error('chunk failed')));
 const goneLoad = jest.fn<Promise<string>, []>(() => Promise.reject(new Error('chunk 404')));
+const laggingLoad = jest.fn<Promise<string>, []>(() => Promise.reject(new Error('offline')));
 const flakyLoad = jest
   .fn<Promise<string>, []>()
   .mockRejectedValueOnce(new Error('chunk failed'))
@@ -40,6 +41,7 @@ jest.mock('@/lib/avatars', () => ({
     'broken': { load: () => brokenLoad() },
     'flaky': { load: () => flakyLoad() },
     'gone': { load: () => goneLoad() },
+    'lagging': { load: () => laggingLoad() },
     'bad': { load: () => Promise.resolve('badStyle') },
     'initial-face': {
       load: () => Promise.resolve('initialFaceStyle'),
@@ -346,6 +348,27 @@ describe('Avatar', () => {
       expect(holder.innerHTML).toContain('dicebear-svg');
     } finally {
       release?.();
+      jest.useRealTimers();
+    }
+  });
+
+  test('coming back online fetches a style at once, without waiting out its backoff', async () => {
+    jest.useFakeTimers();
+    try {
+      const { container } = render(<Avatar avatarKey="lagging:1" displayName="Alice" />);
+      // Four failures: the next retry is forty seconds away.
+      await act(() => jest.advanceTimersByTimeAsync(5000 + 10_000 + 20_000));
+      expect(laggingLoad).toHaveBeenCalledTimes(4);
+
+      laggingLoad.mockResolvedValue('laggingStyle');
+      await act(async () => {
+        globalThis.dispatchEvent(new Event('online'));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+
+      expect(laggingLoad).toHaveBeenCalledTimes(5);
+      expect(container.firstElementChild).not.toHaveAttribute('data-state');
+    } finally {
       jest.useRealTimers();
     }
   });

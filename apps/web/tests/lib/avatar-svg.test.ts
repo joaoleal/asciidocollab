@@ -393,17 +393,17 @@ describe('retrying a style that failed to load', () => {
     release();
   });
 
-  test('failures spread over separate waits never add up to giving up on the style', async () => {
+  test('failures more than a quiet minute apart never add up to giving up on the style', async () => {
     jest.useFakeTimers();
     const { avatarStyleStatus, waitForAvatarStyle, styles } = await freshAvatarSvg();
     const spy = jest.spyOn(styles['clay'], 'load').mockRejectedValue(new Error('offline'));
 
-    // Eight short waits, each failing once: a flaky connection while a virtualised list scrolls avatars
-    // in and out.
+    // Eight short waits two minutes apart, each failing once: a flaky connection while a virtualised list
+    // scrolls avatars in and out.
     for (let attempt = 0; attempt < 8; attempt += 1) {
       // Each row leaves before its fetch fails, so the failure lands with nobody waiting.
       waitForAvatarStyle('clay')();
-      await jest.advanceTimersByTimeAsync(60_000);
+      await jest.advanceTimersByTimeAsync(120_000);
     }
     expect(spy).toHaveBeenCalledTimes(8);
     expect(avatarStyleStatus('clay')).toBe('loading');
@@ -413,6 +413,22 @@ describe('retrying a style that failed to load', () => {
     await jest.advanceTimersByTimeAsync(0);
     expect(avatarStyleStatus('clay')).toBe('ready');
     release();
+  });
+
+  test('an editor avatar rebuilt every few seconds keeps backing off, then gives up on a dead chunk', async () => {
+    jest.useFakeTimers();
+    const { avatarStyleStatus, renderAvatarInto, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['voxel-bot'], 'load').mockRejectedValue(new Error('chunk 404'));
+
+    // A peer's caret moving line every three seconds for five minutes: each move rebuilds its widget.
+    for (let move = 0; move < 100; move += 1) {
+      const release = renderAvatarInto(new FakeElement(), 'voxel-bot:1', 'Ada Lovelace', `caret-${move}`);
+      await jest.advanceTimersByTimeAsync(3000);
+      release();
+    }
+
+    expect(spy).toHaveBeenCalledTimes(6);
+    expect(avatarStyleStatus('voxel-bot')).toBe('failed');
   });
 
   test('the backoff window ignores changes to the wall clock', async () => {
@@ -433,7 +449,7 @@ describe('retrying a style that failed to load', () => {
     second();
   });
 
-  test('a style waited for again after everyone left starts from the shortest retry delay', async () => {
+  test('a style waited for again after a quiet minute starts from the shortest retry delay', async () => {
     jest.useFakeTimers();
     const { waitForAvatarStyle, styles } = await freshAvatarSvg();
     const spy = jest.spyOn(styles['dogs'], 'load').mockRejectedValue(new Error('chunk failed'));
@@ -442,8 +458,8 @@ describe('retrying a style that failed to load', () => {
     await jest.advanceTimersByTimeAsync(5000 + 10_000 + 20_000);
     expect(spy).toHaveBeenCalledTimes(4);
     first();
-    // Past the window the last failure set (its next delay was 40 seconds).
-    await jest.advanceTimersByTimeAsync(40_000);
+    // A quiet minute past the window the last failure set (its next delay was 40 seconds).
+    await jest.advanceTimersByTimeAsync(40_000 + 60_001);
 
     const second = waitForAvatarStyle('dogs');
     await jest.advanceTimersByTimeAsync(0);

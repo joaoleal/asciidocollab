@@ -66,25 +66,38 @@ const LONGEST_RETRY_DELAY_MS = 60_000;
 const MOST_RETRIES = 5;
 const retryCounts = new Map<string, number>();
 const abandonedStyles = new Set<string>();
-
-// Giving up guards against a chunk that is gone, not against being offline: when the connection comes
-// back, every abandoned style is wanted again, and the avatars still showing it fetch it afresh.
-globalThis.addEventListener?.('online', () => {
-  if (abandonedStyles.size === 0) return;
-  for (const styleKey of abandonedStyles) {
-    retryCounts.delete(styleKey);
-    retryDelays.delete(styleKey);
-    retryNotBefore.delete(styleKey);
-  }
-  abandonedStyles.clear();
-  for (const listener of styleListeners) listener();
-});
+// A run of failures (the retry count and the next delay) survives an avatar leaving, since editor
+// widgets are rebuilt every time a caret moves; only a quiet minute past the backoff window ends it.
+const QUIET_BEFORE_FRESH_RUN_MS = 60_000;
 const retryDelays = new Map<string, number>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 // When the backoff after a style's latest failure ends, on the monotonic clock so a wall-clock step
 // cannot stretch it. It outlives the waiters, so an avatar that unmounts and mounts again (a virtualised
 // row, a reconnecting peer) cannot refetch before then.
 const retryNotBefore = new Map<string, number>();
+
+/** Forgets a style's run of failures, so its next failure backs off from the shortest delay again. */
+function forgetFailures(styleKey: string): void {
+  retryCounts.delete(styleKey);
+  retryDelays.delete(styleKey);
+  retryNotBefore.delete(styleKey);
+}
+
+// Giving up and backing off guard against a chunk that is gone or a server under strain, not against
+// being offline: when the connection comes back, every failed style is fetched at once for the avatars
+// still waiting, and an abandoned one is wanted again by the avatars still showing it.
+globalThis.addEventListener?.('online', () => {
+  const failed = new Set([...retryNotBefore.keys(), ...abandonedStyles]);
+  if (failed.size === 0) return;
+  for (const styleKey of failed) forgetFailures(styleKey);
+  abandonedStyles.clear();
+  for (const [styleKey, timer] of retryTimers) {
+    clearTimeout(timer);
+    retryTimers.delete(styleKey);
+    loadAvatarStyle(styleKey).catch(() => {});
+  }
+  for (const listener of styleListeners) listener();
+});
 
 /** Queues the next fetch of a style for `delay` from now, unless nothing waits for it or one is queued. */
 function queueRetry(styleKey: string, delay: number): void {
@@ -192,9 +205,7 @@ export function loadAvatarStyle(avatarKey: string | null): Promise<void> {
           loadedStyles.set(styleKey, definition);
           clearTimeout(retryTimers.get(styleKey));
           retryTimers.delete(styleKey);
-          retryDelays.delete(styleKey);
-          retryNotBefore.delete(styleKey);
-          retryCounts.delete(styleKey);
+          forgetFailures(styleKey);
           for (const listener of styleListeners) listener();
         },
         (error: unknown) => {
@@ -223,6 +234,7 @@ export function waitForAvatarStyle(avatarKey: string | null): () => void {
   // Within a backoff window the queued retry does the next fetch, so mounting avatars cannot hammer the
   // server; past it, fetch at once.
   const backoffLeft = (retryNotBefore.get(styleKey) ?? 0) - performance.now();
+  if (backoffLeft < -QUIET_BEFORE_FRESH_RUN_MS) forgetFailures(styleKey);
   if (backoffLeft > 0) queueRetry(styleKey, backoffLeft);
   else if (!retryTimers.has(styleKey)) loadAvatarStyle(avatarKey).catch(() => {});
   let waiting = true;
@@ -237,10 +249,6 @@ export function waitForAvatarStyle(avatarKey: string | null): () => void {
     styleWaiters.delete(styleKey);
     clearTimeout(retryTimers.get(styleKey));
     retryTimers.delete(styleKey);
-    retryDelays.delete(styleKey);
-    // Only an unbroken run of failures while avatars wait means the chunk is gone; failures from
-    // separate waits (a blip while a list scrolls) do not add up to giving the style up.
-    retryCounts.delete(styleKey);
   };
 }
 

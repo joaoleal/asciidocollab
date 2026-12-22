@@ -1,5 +1,6 @@
 // Tests for apps/web/src/lib/collab/awareness-user.ts
-import { buildAwarenessUser, peerAvatarKey } from '@/lib/collab/awareness-user';
+import { buildAwarenessUser, peerAvatarKey, readPeerUser } from '@/lib/collab/awareness-user';
+import { colorForUser } from '@/lib/collab/color-for-user';
 import { PRESENCE_COLOR_PALETTE } from '@/lib/editor-config';
 
 describe('buildAwarenessUser', () => {
@@ -30,5 +31,23 @@ describe('peerAvatarKey', () => {
     for (const value of [undefined, null, 1, true, {}, ['cats'], { indexOf: 'x' }]) {
       expect(peerAvatarKey(value)).toBeNull();
     }
+  });
+});
+
+describe('readPeerUser', () => {
+  test('keeps a well-formed peer identity as published', () => {
+    const user = { userId: 'u-1', name: 'Alice', color: '#111111', colorLight: '#11111133', avatarKey: 'cats:2' };
+    expect(readPeerUser(user)).toEqual(user);
+  });
+
+  test('ignores a peer whose user field, id or name is not a string', () => {
+    for (const value of [undefined, null, 'u-1', 7, { name: 'Alice' }, { userId: 1, name: 'Alice' }, { userId: 'u-1', name: { first: 'A' } }]) {
+      expect(readPeerUser(value)).toBeNull();
+    }
+  });
+
+  test('derives the colours and the default avatar when a peer publishes unusable ones', () => {
+    const user = readPeerUser({ userId: 'u-1', name: 'Alice', color: 5, colorLight: ['red'], avatarKey: 1 });
+    expect(user).toEqual({ userId: 'u-1', name: 'Alice', ...colorForUser('u-1'), avatarKey: null });
   });
 });

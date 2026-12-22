@@ -6,15 +6,15 @@ import {
   type PresenceAwareness,
   type PresenceProvider,
 } from '@/hooks/use-project-presence';
-import type { AwarenessUser } from '@/lib/collab/awareness-user';
+import type { PeerAwarenessUser } from '@/lib/collab/awareness-user';
 
-function fakeUser(userId: string, name: string, avatarKey: unknown = null): AwarenessUser {
+function fakeUser(userId: string, name: string, avatarKey: unknown = null): PeerAwarenessUser {
   return { userId, name, color: '#30bced', colorLight: '#30bced33', avatarKey };
 }
 
 interface FakeState {
-  user?: AwarenessUser;
-  openFileNodeId?: string | null;
+  user?: unknown;
+  openFileNodeId?: unknown;
   cursorLine?: number;
 }
 
@@ -200,6 +200,18 @@ describe('useProjectPresence', () => {
     ]);
     const { result } = render({ states, localClientId: 1, openFileNodeId: null });
     expect(result.current.get('file-a')?.[0].avatarKey).toBeNull();
+  });
+
+  test('leaves out a peer whose published name or open file is not a string', () => {
+    const states = new Map<number, FakeState>([
+      [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
+      [2, { user: { userId: 'u-eve', name: ['Eve'] }, openFileNodeId: 'file-a' }],
+      [3, { user: fakeUser('u-mal', 'Mal'), openFileNodeId: { id: 'file-a' } }],
+      [4, { user: fakeUser('u-bea', 'Bea'), openFileNodeId: 'file-a' }],
+    ]);
+    const { result } = render({ states, localClientId: 1, openFileNodeId: null });
+    expect(result.current.get('file-a')?.map((participant) => participant.name)).toEqual(['Bea']);
+    expect(result.current.size).toBe(1);
   });
 
   test('updates when a peer changes only their avatar', () => {
