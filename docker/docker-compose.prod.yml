@@ -482,6 +482,60 @@ services:
         limits: {cpus: "2.0", memory: 2G, pids: 512}
     stop_grace_period: 30s
 
+  # ─── MCP server ─────────────────────────────────────────────────────────────
+  # Serves MCP assistants at /mcp. It is only a client of the agent interface: no
+  # database, no storage, no internal channel, so it joins `edge` alone and calls
+  # the api's public listener like web does. Its DPoP key and every token bound to
+  # it live in memory and die with the container.
+  mcp:
+    build: {<<: *build, target: mcp}
+    image: asciidocollab/mcp:latest
+    restart: unless-stopped
+    networks: [edge]
+    depends_on:
+      api: {condition: service_healthy}
+    environment:
+      ASCIIDOCOLLAB_MCP_HOST: 0.0.0.0
+      ASCIIDOCOLLAB_MCP_PORT: "4005"
+      # Must equal the api's FRONTEND_URL: every proof and the protected resource name it.
+      ASCIIDOCOLLAB_MCP_PUBLIC_URL: https://${ADC_DOMAIN:?run ./docker/generate-secrets.sh first}
+      ASCIIDOCOLLAB_MCP_AGENT_API_URL: http://api:4000
+      # Only Caddy reaches it, and Caddy writes X-Forwarded-For itself (client_address).
+      ASCIIDOCOLLAB_MCP_TRUST_PROXY: "true"
+      # Optional; see CONFIGURATION.md, "MCP server". The upload limit must match the api's.
+      ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES:
+      ASCIIDOCOLLAB_MCP_MAX_SESSIONS:
+      ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_GRANT:
+      ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION:
+      ASCIIDOCOLLAB_MCP_MAX_SUBSCRIPTIONS_PER_SESSION:
+      ASCIIDOCOLLAB_MCP_SESSION_IDLE_MS:
+      ASCIIDOCOLLAB_MCP_STREAM_MAX_AGE_MS:
+      ASCIIDOCOLLAB_MCP_FAILED_AUTH_MAX:
+      ASCIIDOCOLLAB_MCP_FAILED_AUTH_WINDOW_MS:
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - |
+          fetch('http://127.0.0.1:4005/health')
+            .then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    read_only: true
+    # noexec/nosuid: /tmp is the only writable path left in a read-only
+    # container, so deny executing anything dropped there.
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=16m
+    <<: [*hardening]
+    logging: *logging
+    deploy:
+      resources:
+        limits: {cpus: "1.0", memory: 1G, pids: 256}
+    stop_grace_period: 30s
+
   # ─── Edge proxy: TLS termination, automatic HTTPS, path routing ─────────────
   # The only service that publishes ports.
   caddy:
@@ -521,6 +575,7 @@ services:
     depends_on:
       web: {condition: service_started}
       api: {condition: service_started}
+      mcp: {condition: service_started}
     healthcheck:
       test: ["CMD", "caddy", "version"]
       interval: 30s

@@ -17,7 +17,12 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
     public port (4000) on the edge network, as any agent does; it has no
     internal channel and so no mTLS keypair. CI: the `mcp` suite runs in the
     existing Unit tests job and its image in the Docker images job, so no job
-    is added.
+    is added. Built in `docker/`: the `mcp` image target and compose service
+    (edge network only, read-only, no keys), the Caddy route with a 28 MiB
+    body cap for `/mcp*`, and a Docker-job check that `/mcp` answers its DPoP
+    challenge. On apply, `deployment.c4` gains the `mcp` container on the edge
+    network, Caddy's description names `/mcp`, and the Docker images job's
+    description names the `mcp` image.
   '''
 
   add {

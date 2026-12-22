@@ -321,6 +321,37 @@ describe('usePush polling outcomes', () => {
     expect(result.current.pending).toBe(false);
   });
 
+  test('FAILED because the branch or its commits changed after a person approved the push says so', async () => {
+    const { result } = renderHook(() => usePush('proj1', jest.fn()));
+
+    await act(async () => {
+      result.current.start();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalledTimes(1));
+
+    mockGetGitOperation.mockResolvedValue({
+      id: 'op1',
+      kind: 'PUSH',
+      state: 'FAILED',
+      progress: 40,
+      errorCode: 'PUSH_CHANGED_SINCE_APPROVAL',
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+
+    await waitFor(() =>
+      expect(result.current.message).toEqual({
+        tone: 'error',
+        text: 'Nothing was pushed, because the branch or its commits changed after the push was approved. Ask for the push again so a person approves what it would send now.',
+      }),
+    );
+    expect(result.current.pending).toBe(false);
+  });
+
   test('ABORTED stops polling and reports the push as aborted', async () => {
     const onSucceeded = jest.fn();
     const { result } = renderHook(() => usePush('proj1', onSucceeded));

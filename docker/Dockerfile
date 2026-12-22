@@ -10,6 +10,7 @@
 #   target: api         → apps/api         (Fastify REST + internal auth server)
 #   target: collab      → apps/collab      (Hocuspocus WebSocket + internal edit server)
 #   target: git-worker  → apps/git-worker  (runs git/git-lfs: queued operations + internal RPC server)
+#   target: mcp         → apps/mcp         (MCP server: a client of the agent interface, no database)
 #   target: web         → apps/web         (Next.js standalone)
 #
 # Stage graph:
@@ -18,8 +19,9 @@
 #         │                          ├─ prod-api ────────┐
 #         │                          ├─ prod-collab──────┤
 #         │                          ├─ prod-git-worker──┤
+#         │                          ├─ prod-mcp ────────┤
 #         │                          └─ prod-db ─────────┤
-#         └─ runtime ──────────────────────────────────── ┴─ api / collab / git-worker / migrate / web
+#         └─ runtime ──────────────────────────────────── ┴─ api / collab / git-worker / mcp / migrate / web
 #
 # Build context is the REPOSITORY ROOT (compose sets `context: ..`).
 # ─────────────────────────────────────────────────────────────────────────────
@@ -56,6 +58,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json        apps/api/package.json
 COPY apps/collab/package.json     apps/collab/package.json
 COPY apps/git-worker/package.json apps/git-worker/package.json
+COPY apps/mcp/package.json        apps/mcp/package.json
 COPY apps/web/package.json        apps/web/package.json
 COPY packages/asciidoc-core/package.json   packages/asciidoc-core/package.json
 COPY packages/asciidoc-pdf/package.json    packages/asciidoc-pdf/package.json
@@ -84,7 +87,7 @@ FROM build-backend AS artifacts
 RUN set -eu; \
     for p in packages/asciidoc-core packages/asciidoc-pdf \
              packages/db packages/domain packages/infrastructure packages/primitives packages/shared \
-             apps/api apps/collab apps/git-worker; do \
+             apps/api apps/collab apps/git-worker apps/mcp; do \
       if [ -d "/app/$p/dist" ]; then \
         mkdir -p "/artifacts/$p"; \
         cp -R "/app/$p/dist" "/artifacts/$p/dist"; \
@@ -193,6 +196,13 @@ RUN pnpm --filter @asciidocollab/git-worker --prod --config.inject-workspace-pac
            /prod/git-worker/node_modules/re2/vendor \
            /prod/git-worker/node_modules/re2/build/Release/obj.target
 
+# The MCP server depends on `shared` only: no Prisma client, nothing to prune.
+FROM manifests AS prod-mcp
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    CI=true pnpm install --frozen-lockfile --prod --filter "@asciidocollab/mcp..."
+COPY --from=artifacts /artifacts/ ./
+RUN pnpm --filter @asciidocollab/mcp --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/mcp
+
 # The migrate job is the one place that legitimately needs the Prisma CLI, so
 # this install keeps dev dependencies for the db package only.
 FROM manifests AS prod-db
@@ -257,6 +267,15 @@ RUN mkdir -p /data/storage /data/git/conflicts /data/git/tmp && chown -R node:no
 ENV ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT=/data/git/conflicts TMPDIR=/data/git/tmp
 USER node
 EXPOSE 4010
+CMD ["node", "dist/index.js"]
+
+# ─── mcp (MCP server) ─────────────────────────────────────────────────────────
+# No storage, no database and no state to keep: its DPoP key and the tokens bound to it live in memory.
+FROM runtime AS mcp
+WORKDIR /app
+COPY --from=prod-mcp --chown=node:node /prod/mcp ./
+USER node
+EXPOSE 4005
 CMD ["node", "dist/index.js"]
 
 # ─── migrate: applies the schema to Postgres, then exits ──────────────────────

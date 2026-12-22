@@ -985,6 +985,22 @@ Startup refusals, in the process log:
 | git-worker | `Another git worker is running as "<id>" (ASCIIDOCOLLAB_GIT_WORKER_ID)`                                                 | Give this process its own identity, or stop the other one           |
 | git-worker | a configuration error naming a setting (for example `userDataCenterDenyCidrs: must be a list of IPv4/IPv6 CIDR blocks`) | Fix that value                                                      |
 
+## MCP server
+
+`apps/mcp` serves MCP assistants at `<public URL>/mcp`. It holds no data: every tool call becomes one call to the
+agent interface, with a short-lived token it exchanges for the assistant's own and keeps in memory.
+
+| Variable                                | Purpose                                                                                                                       |
+|-----------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_MCP_PUBLIC_URL`          | Required. The public origin, identical to `ASCIIDOCOLLAB_API_FRONTEND_URL`: proofs and the protected resource name it         |
+| `ASCIIDOCOLLAB_MCP_AGENT_API_URL`       | Where the API is reached (default `http://localhost:4000`; `http://api:4000` in `docker/`)                                    |
+| `ASCIIDOCOLLAB_MCP_ALLOWED_ORIGINS`     | Origins whose pages may call it, comma-separated; the public origin when empty                                                |
+| `ASCIIDOCOLLAB_MCP_TRUST_PROXY`         | Count failed authentications by the first `X-Forwarded-For` entry. Only behind the edge proxy                                 |
+| `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES`| The upload limit it shares with the API; its request body limit is the base64 size of it plus 64 KiB, at least 4 MiB         |
+
+Its limits (sessions, sessions per grant, requests in progress, subscriptions, idle time, stream age, failed
+authentications) are listed with their defaults in `.env.example`.
+
 ## Behind a reverse proxy
 
 | Variable                           | Purpose                                                                                                                                                                |

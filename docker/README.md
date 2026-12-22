@@ -4,7 +4,7 @@ Everything Docker-related lives in this folder:
 
 | File                      | Purpose                                              |
 |---------------------------|------------------------------------------------------|
-| `docker-compose.prod.yml` | Production stack (Postgres, api, collab, git-worker, web, Caddy) |
+| `docker-compose.prod.yml` | Production stack (Postgres, api, collab, git-worker, mcp, web, Caddy) |
 | `docker-compose.dev.yml`  | Local development dependencies (Postgres + Mailpit)  |
 | `docker-compose.e2e.yml`  | Isolated end-to-end test stack                       |
 | `Dockerfile`              | Multi-stage build; one image per service             |
@@ -175,6 +175,7 @@ as described in [Several git workers](../CONFIGURATION.md#several-git-workers).
   internet ──443──► │ caddy ──► web:3000                                   │
                     │       ──► api:4000                                   │
                     │       ──► collab:4002 (WebSocket)                    │
+                    │       ──► mcp:4005 ──► api:4000 (agent interface)    │
                     └──────────┬──────────────────────┬───────────────────-┘
                                │                      │
                     ┌──────────┴──── backend network (internal: true) ─────┐
@@ -198,6 +199,7 @@ CORS never enters the picture:
 | `/collab*`                                                   | collab (WebSocket) |
 | `/api*`, `/auth*`, `/admin*`, `/projects*`                   | api                |
 | `/oauth*`, `/.well-known/oauth-*`, `/agent/v1*` (agents)     | api                |
+| `/mcp*` (MCP assistants)                                     | mcp                |
 | everything else, including `/agent-consent` and `/device`    | web                |
 
 If you add a top-level Next.js route, check it against the API prefixes above —
@@ -218,6 +220,19 @@ network, a shared secret, and mutual TLS against a private CA. `generate-secrets
 issues the certificates, so this is on by default with no extra work.
 
 Certificates are issued for the compose service names and expire after 825 days.
+
+### The MCP server
+
+`mcp` serves MCP assistants at `/mcp`. It has no database, no storage and no internal channel: it is a client of
+the agent interface, which it calls on the api's ordinary listener (`api:4000`) over the edge network, like web's
+server rendering does. So it holds no certificate and is not on the backend network. For each assistant session it
+exchanges the assistant's token for a short-lived one bound to its own key, generated at start and held in memory;
+a restart ends every session, and assistants reconnect. Its protected resource metadata,
+`/.well-known/oauth-protected-resource/mcp`, is served by the api.
+
+A file sent through MCP travels as base64 inside JSON, a third larger than the file. The edge allows `/mcp` bodies of
+28 MiB, enough for the 20 MiB upload limit; raise both if you raise `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES`, and pass
+the same value to `mcp`.
 
 ### Rotating secrets
 
@@ -407,7 +422,7 @@ It stays readable only by you.
 - Only the reverse proxy is reachable from outside. The database publishes no
   port at all, and sits on a network with no route off the host.
 - The API, the collaboration server and the git worker authenticate each other with
-  mutual TLS, so no internal endpoint is usable by anything else on the host — including a
+  mutual TLS (the MCP server uses none of their internal channels and holds no key), so no internal endpoint is usable by anything else on the host — including a
   compromised web container.
 - HTTPS is obtained and renewed automatically, HTTP is redirected, and responses
   carry HSTS, a content-security policy, and clickjacking/MIME-sniffing

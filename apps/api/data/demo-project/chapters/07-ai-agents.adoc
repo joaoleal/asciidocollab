@@ -61,6 +61,31 @@ Only agents an instance administrator has approved can be connected. Your
 do, when it was last used, and lets you pause, resume or revoke any of them, or
 revoke them all.
 
+[#ai-mcp]
+=== Connecting an MCP assistant
+
+Assistants that speak the Model Context Protocol (MCP) connect to one address:
+the address of {product-name} followed by `/mcp`, such as
+`https://docs.example.com/mcp`. Add it to the assistant as a remote MCP server.
+The assistant must support MCP sign-in with DPoP-bound tokens.
+
+The assistant needs nothing else. It learns from the address where to sign in,
+then sends you to the same consent page as any other agent, in your browser or
+with a device code. Once you approve, it works under that grant, with the same
+permissions, projects and folders, and the same project policies.
+
+The assistant sees what an agent can do as tools, such as `read_file`,
+`propose_changes` or `edit_file`, and your files as resources it can read and
+follow. The tools that delete, move or replace a file, and the one that asks for
+a push, are marked as destructive, so an assistant that checks with you before a
+risky step does so for these. File text and comments reach it marked as
+untrusted text that people wrote, which a well-behaved assistant reads as
+material and does not obey.
+
+The audit log records its work like any agent's, noting that it came through
+MCP. Pausing or revoking the grant on your *Connected agents* page cuts the
+assistant off at once.
+
 [#ai-policy]
 === The project's agent policy
 

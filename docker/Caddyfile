@@ -7,6 +7,9 @@
 # Routing:
 #   /collab*                        -> collab  (WebSocket)
 #   /api, /auth, /admin, /projects  -> api
+#   /oauth, /.well-known/oauth-*,
+#   /agent/v1                       -> api     (agents)
+#   /mcp                            -> mcp     (MCP server)
 #   everything else                 -> web (Next.js)
 #
 # These prefixes were checked against the Next.js page routes: the app's own
@@ -164,6 +167,17 @@
 		}
 	}
 
+	# ─── MCP server ───────────────────────────────────────────────────────────
+	# Streamable HTTP: JSON-RPC posts and server-sent event streams, which the
+	# proxy flushes as they come. Its protected resource metadata is the api's
+	# (/.well-known/oauth-protected-resource/mcp, above). The edge CSP floor
+	# applies unchanged; nothing here is a page.
+	handle /mcp* {
+		reverse_proxy mcp:4005 {
+			import client_address
+		}
+	}
+
 	# ─── Web application ──────────────────────────────────────────────────────
 	# A page always gets the edge CSP above: whatever policy the web sends is
 	# dropped here, so the `?` there never lets a page replace it.
@@ -178,8 +192,16 @@
 	# The api's own cap is 20 MiB (ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES); this
 	# leaves headroom for multipart framing overhead. If you raise the api limit,
 	# raise this one too, or uploads will fail here with a 413 before reaching it.
-	request_body {
+	#
+	# The MCP server takes a file as base64 inside JSON, a third larger: its own
+	# cap is the base64 size of the upload limit plus 64 KiB (about 26.7 MiB for
+	# 20 MiB), so /mcp gets 28 MiB. Raise it with the upload limit too.
+	@not_mcp not path /mcp*
+	request_body @not_mcp {
 		max_size 25MB
+	}
+	request_body /mcp* {
+		max_size 28MiB
 	}
 
 	log {

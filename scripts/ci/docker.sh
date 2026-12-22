@@ -26,7 +26,7 @@ docker buildx version &>/dev/null || die "docker buildx is required (Docker 23+ 
 
 # Every runtime target in docker/Dockerfile's stage graph. Keep in step with it: a target added there
 # and not here would go unbuilt and untested.
-TARGETS=(migrate api collab git-worker web)
+TARGETS=(migrate api collab git-worker mcp web)
 
 # CI passes --cache-from/--cache-to type=gha to share layers between runs; locally the daemon's own
 # build cache already does that, so the caller supplies whatever it needs and this script adds none.
@@ -89,6 +89,23 @@ for service in api collab git-worker; do
   mounted="$(compose exec -T "$service" ls /run/pki | tr -d '\r' | sort)"
   [ "$mounted" = "$expected" ] || die "$service can read these files in /run/pki: $(echo "$mounted" | tr '\n' ' ')"
 done
+
+# The MCP server has no internal channel, so it is given no key at all.
+if compose exec -T mcp ls /run/pki >/dev/null 2>&1; then die "mcp can read /run/pki; it needs no key."; fi
+
+# The MCP server is only reachable through the edge route, and asks an unauthenticated caller for a DPoP
+# token naming its protected resource metadata, which the api serves.
+step "Checking the MCP route and its discovery …"
+# Busybox wget prints no headers of an error answer, so the web container's node asks, through Caddy.
+challenge="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
+  fetch('https://stack-check.internal/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    .then((r) => console.log(r.status, r.headers.get('www-authenticate')), (e) => console.log('failed', e.message))
+" 2>/dev/null | tr -d '\r' || true)"
+grep -q '^401 DPoP .*resource_metadata="https://stack-check.internal/.well-known/oauth-protected-resource/mcp"' \
+  <<<"$challenge" || die "/mcp did not answer with the MCP server's DPoP challenge: $challenge"
+metadata="$(compose exec -T caddy wget -qO- --no-check-certificate \
+  "https://stack-check.internal/.well-known/oauth-protected-resource/mcp" 2>&1 || true)"
+grep -q '"resource":"https://stack-check.internal/mcp"' <<<"$metadata" || die "The MCP protected resource metadata is missing: $metadata"
 
 # Rate limits and the audit log use the client address, so nobody may choose it: not even a caller with a
 # private address, which is what every client on the same network has.

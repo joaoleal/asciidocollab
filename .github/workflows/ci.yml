@@ -950,7 +950,7 @@ jobs:
         run: ./scripts/ci/artifacts.sh
 
   # ── Production image build ─────────────────────────────────────────────────
-  # docker/Dockerfile builds the four runtime images the production stack ships, from a context that
+  # docker/Dockerfile builds the runtime images the production stack ships, from a context that
   # is the whole repository — so almost any source change can break it, while nothing else in CI
   # compiles it. Without this job a broken Dockerfile is found at deploy time, on the machine least
   # convenient to debug it on.
@@ -981,7 +981,7 @@ jobs:
       # Cache `mode=min` (final layers only), NOT max: the GitHub cache is a single 10 GB per-repo
       # budget shared with pdf-wasm's rbwasm build cache and the built engine. Exporting every
       # intermediate layer could evict those, and an evicted engine now triggers a fresh 15-25 minute
-      # CRuby compile (see the `changes` probe). One scope for all five targets is deliberate — they
+      # CRuby compile (see the `changes` probe). One scope for every target is deliberate — they
       # share the base/toolchain/manifests/deps stages, so a shared scope is a cache hit, not a clash.
       - name: Build every production image and start the stack
         run: |
