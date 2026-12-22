@@ -5,7 +5,10 @@
 
 ## Prerequisites
 
-- Dev stack up: `scripts/dev.sh` (API, collab, web, Postgres; `apps/mcp` once it exists).
+- Dev stack up: `scripts/dev.sh` (API on `:4000`, collab, web on `:3000`, Postgres, and the MCP server at
+  `http://localhost:4005/mcp`). Proofs and resources name the public URL `http://localhost:3000`, which in
+  development routes neither `/mcp`, `/oauth` nor `/.well-known`: point the agent at `:4000` and the MCP client at
+  `:4005` while it signs for `:3000`. Behind the production edge everything is one origin.
 - Two accounts, Rui (owner of project *Book*) and Ana (editor of *Book*); a second project *Secret* owned by Rui.
 - *Book* connected to a git repository (a local bare remote is enough).
 - An admin account to switch the instance setting.

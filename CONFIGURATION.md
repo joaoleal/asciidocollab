@@ -990,6 +990,10 @@ Startup refusals, in the process log:
 `apps/mcp` serves MCP assistants at `<public URL>/mcp`. It holds no data: every tool call becomes one call to the
 agent interface, with a short-lived token it exchanges for the assistant's own and keeps in memory.
 
+In development, `scripts/dev.sh` starts it at `http://localhost:4005/mcp`. Its proofs and protected resource still name
+the public URL, `http://localhost:3000/mcp`, and the development web app routes neither `/mcp` nor `/.well-known` nor
+`/oauth`, so a client there has to be pointed at the MCP and API ports while it signs for the public URL.
+
 | Variable                                | Purpose                                                                                                                       |
 |-----------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|
 | `ASCIIDOCOLLAB_MCP_PUBLIC_URL`          | Required. The public origin, identical to `ASCIIDOCOLLAB_API_FRONTEND_URL`: proofs and the protected resource name it         |

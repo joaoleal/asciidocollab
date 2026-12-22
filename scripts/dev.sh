@@ -112,6 +112,7 @@ PORTS=(
   "collab:${ASCIIDOCOLLAB_COLLAB_PORT:-4002}"
   "collab edits:${ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT:-4003}"
   "git worker:${ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_PORT:-4010}"
+  "MCP server:${ASCIIDOCOLLAB_MCP_PORT:-4005}"
   "git remote:${ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT}"
 )
 if [[ -z "$(docker compose -f "$ROOT/docker/docker-compose.dev.yml" ps --quiet --status running)" ]]; then
@@ -208,6 +209,7 @@ API_PID=""
 COLLAB_PID=""
 GIT_WORKER_PID=""
 GIT_REMOTE_PID=""
+MCP_PID=""
 WEB_PID=""
 
 _cleaned=0
@@ -225,6 +227,7 @@ cleanup() {
   stop_tree "$COLLAB_PID"
   stop_tree "$GIT_WORKER_PID"
   stop_tree "$GIT_REMOTE_PID"
+  stop_tree "$MCP_PID"
   stop_tree "$WEB_PID"
   term_restore
   info "Stopped. Docker services are still running — stop them with: docker compose -f docker/docker-compose.dev.yml down"
@@ -272,6 +275,18 @@ info "Starting git worker …"
   node dist/index.js) &
 GIT_WORKER_PID=$!
 
+# The MCP server is only a client of the agent interface, so it waits for nothing but the API. Every
+# DPoP proof and its protected resource name the public URL, which must be the API's frontend URL,
+# not the port it listens on.
+MCP_PORT="${ASCIIDOCOLLAB_MCP_PORT:-4005}"
+info "Starting MCP server …"
+(cd "$ROOT/apps/mcp" && NODE_ENV=development \
+  ASCIIDOCOLLAB_MCP_PORT="$MCP_PORT" \
+  ASCIIDOCOLLAB_MCP_PUBLIC_URL="${ASCIIDOCOLLAB_MCP_PUBLIC_URL:-${ASCIIDOCOLLAB_API_FRONTEND_URL:-http://localhost:3000}}" \
+  ASCIIDOCOLLAB_MCP_AGENT_API_URL="${ASCIIDOCOLLAB_MCP_AGENT_API_URL:-http://localhost:${API_PORT}}" \
+  node dist/index.js) &
+MCP_PID=$!
+
 # NEXT_DIST_DIR keeps the dev server's Turbopack cache out of `.next`, which every build path
 # (pnpm gate, the e2e scripts, CI) fills with a PRODUCTION build. Sharing one directory let a build
 # rewrite .next/server + .next/static under the live dev cache; the next page compile then
@@ -288,6 +303,7 @@ echo ""
 echo -e "  Web app   →  ${CYAN}http://localhost:3000${RESET}"
 echo -e "  API       →  ${CYAN}http://localhost:4000${RESET}"
 echo -e "  Collab    →  ${CYAN}ws://localhost:${ASCIIDOCOLLAB_COLLAB_PORT:-4002}${RESET}"
+echo -e "  MCP       →  ${CYAN}http://localhost:${MCP_PORT}/mcp${RESET}  (proofs name ${ASCIIDOCOLLAB_MCP_PUBLIC_URL:-${ASCIIDOCOLLAB_API_FRONTEND_URL:-http://localhost:3000}}/mcp)"
 echo -e "  API docs  →  ${CYAN}http://localhost:4000/documentation${RESET}"
 echo -e "  Email UI  →  ${CYAN}http://localhost:8025${RESET}  (captured emails)"
 echo -e "  Git remote → ${CYAN}http://127.0.0.1:${ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT}/<name>.git${RESET}  (token: ${ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN}; handbook.git is seeded)"
@@ -297,4 +313,4 @@ echo -e "  Press ${YELLOW}Ctrl+C${RESET} to stop the app servers."
 echo -e "  Run ${YELLOW}docker compose -f docker/docker-compose.dev.yml down${RESET} to also stop the database."
 echo ""
 
-wait "$API_PID" "$COLLAB_PID" "$GIT_WORKER_PID" "$GIT_REMOTE_PID" "$WEB_PID"
+wait "$API_PID" "$COLLAB_PID" "$GIT_WORKER_PID" "$GIT_REMOTE_PID" "$MCP_PID" "$WEB_PID"
