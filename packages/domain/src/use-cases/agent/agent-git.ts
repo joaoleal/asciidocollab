@@ -387,6 +387,32 @@ function subjectOf(message: string): string {
   return message.split('\n', 1)[0] ?? '';
 }
 
+/**
+ * Lists the paths a commit of the named files touches: the files, and for each pending rename among them
+ * the path it was renamed from, whose deletion the people's commit records with it.
+ *
+ * @param git - The repository's status.
+ * @param projectId - Whose repository git is asked about.
+ * @param actor - As whom git is asked.
+ * @param files - The files the commit names.
+ * @returns Every path the commit touches, the named files first; or why git could not answer.
+ * @throws {Error} Only when the process that runs git cannot be reached.
+ */
+async function committedPaths(
+  git: Pick<ProjectGitAccess, 'status'>,
+  projectId: ProjectId,
+  actor: AgentGrant['userId'],
+  files: readonly string[],
+): Promise<Result<readonly string[], DomainError>> {
+  const status = await git.status(projectId, actor);
+  if (!status.success) return status;
+  const paths = [...files];
+  for (const { path, previousPath, changeType } of status.value.changes) {
+    if (changeType === 'renamed' && previousPath !== null && files.includes(path) && !paths.includes(previousPath)) paths.push(previousPath);
+  }
+  return { success: true, value: paths };
+}
+
 /** Commits pending changes for an agent, through the people's commit, as the agent's user. */
 export class CommitForAgent {
   /**
@@ -417,8 +443,14 @@ export class CommitForAgent {
     if (files.length === 0 || files.length > AGENT_COMMIT_FILES_MAX) {
       return { success: false, error: new ValidationError(`A commit names between 1 and ${AGENT_COMMIT_FILES_MAX} files`) };
     }
-    const question: FileWriteQuestion = { capability: 'git.commit', scope: 'git:commit', paths: files };
-    const allowed = await authorizeFileWrite(this.dependencies, request, projectId, question);
+    const named: FileWriteQuestion = { capability: 'git.commit', scope: 'git:commit', paths: files };
+    const allowedNamed = await authorizeFileWrite(this.dependencies, request, projectId, named);
+    if (!allowedNamed.success) return allowedNamed;
+    // A rename is committed with the deletion of the file it came from, which must be inside the grant too.
+    const touched = await committedPaths(this.dependencies.git, projectId, allowedNamed.value.grant.userId, files);
+    if (!touched.success) return touched;
+    const question: FileWriteQuestion = { ...named, paths: touched.value };
+    const allowed = touched.value.length === files.length ? allowedNamed : await authorizeFileWrite(this.dependencies, request, projectId, question);
     if (!allowed.success) return allowed;
     if (allowed.value.needsApproval) {
       const count = files.length === 1 ? '1 file' : `${files.length} files`;
@@ -463,7 +495,14 @@ export class CommitExecutor implements PendingActionExecutor {
     const { action, approvedById } = approved;
     const request = readCommitRequest(action.payload);
     if (request === null) return 'The request cannot be read any more.';
-    const allowed = await authorizeAgain(this.dependencies, approved, { capability: 'git.commit', scope: 'git:commit', paths: request.files });
+    const named = await authorizeAgain(this.dependencies, approved, { capability: 'git.commit', scope: 'git:commit', paths: request.files });
+    if (!named.success) return named.error;
+    // A rename that appeared since is committed with the deletion of the file it came from: inside the grant too.
+    const touched = await committedPaths(this.dependencies.git, action.projectId, named.value.grant.userId, request.files);
+    if (!touched.success) return commitFailureOf(touched.error);
+    const allowed = touched.value.length === request.files.length
+      ? named
+      : await authorizeAgain(this.dependencies, approved, { capability: 'git.commit', scope: 'git:commit', paths: touched.value });
     if (!allowed.success) return allowed.error;
     const { grant } = allowed.value;
     const made = await this.dependencies.git.commit(action.projectId, grant.userId, { message: request.message, paths: request.files });

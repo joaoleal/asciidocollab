@@ -247,6 +247,22 @@ describe('CommitForAgent', () => {
     expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
   });
 
+  it('answers a rename from outside the grant as a missing file, committing nothing', async () => {
+    const world = await gitWorld();
+    const repository = world.git.connect(PROJECT, { changes: [{ path: 'chapters/one.adoc', previousPath: 'secret/plan.adoc', changeType: 'renamed', state: 'unstaged' }] });
+    expect(await reasonOf(commitFiles(world, ['chapters/one.adoc']))).toBe('not_in_grant');
+    expect(repository.commits).toEqual([]);
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
+  });
+
+  it('commits a rename within the grant, with the file it came from', async () => {
+    const world = await gitWorld();
+    const repository = world.git.connect(PROJECT, { changes: [{ path: 'chapters/one.adoc', previousPath: 'chapters/old.adoc', changeType: 'renamed', state: 'unstaged' }] });
+    const result = await valueOf(commitFiles(world, ['chapters/one.adoc']));
+    expect(result.kind).toBe('applied');
+    expect(repository.commits).toHaveLength(1);
+  });
+
   it('is refused while the project’s switch for commits is off', async () => {
     const world = await gitWorld({ policy: DIRECT_EDITS });
     world.git.connect(PROJECT);
@@ -319,6 +335,23 @@ describe('CommitForAgent', () => {
       });
       expect(await approve.execute({ actorId: USER, projectId: PROJECT, actionId })).toMatchObject({ value: { state: 'APPLIED' } });
       expect(repository.commits).toHaveLength(1);
+    });
+
+    it('answers a rename from outside the grant as a missing file before keeping anything', async () => {
+      const world = await gitWorld();
+      await world.settings.setMode('approval_required');
+      world.git.connect(PROJECT, { changes: [{ path: 'chapters/one.adoc', previousPath: 'secret/plan.adoc', changeType: 'renamed', state: 'unstaged' }] });
+      expect(await reasonOf(commitFiles(world, ['chapters/one.adoc']))).toBe('not_in_grant');
+    });
+
+    it('fails, committing nothing, once a file it names became a rename from outside the grant', async () => {
+      const world = await gitWorld();
+      await world.settings.setMode('approval_required');
+      const repository = world.git.connect(PROJECT);
+      const actionId = await pendingOf(commitFiles(world, ['chapters/one.adoc']));
+      repository.changes.push({ path: 'chapters/one.adoc', previousPath: 'secret/plan.adoc', changeType: 'renamed', state: 'unstaged' });
+      expect(await approver(world).execute({ actorId: USER, projectId: PROJECT, actionId })).toMatchObject({ value: { state: 'FAILED' } });
+      expect(repository.commits).toEqual([]);
     });
 
     it('fails once the project switched commits off', async () => {
