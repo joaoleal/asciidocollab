@@ -114,6 +114,7 @@ describe('GetFileNodeContentUseCase', () => {
       expect(result.value.content).toEqual(documentContent);
       expect(result.value.mimeType.value).toBe('text/asciidoc');
       expect(result.value.contentId).toBe('cc0e8400-e29b-41d4-a716-446655440008');
+      expect(result.value.name).toBe('test.adoc');
     }
   });
 
@@ -256,6 +257,7 @@ describe('GetFileNodeContentUseCase', () => {
       expect(result.value.content).toEqual(imgContent);
       expect(result.value.mimeType.value).toBe('image/png');
       expect(result.value.contentId).toBeUndefined();
+      expect(result.value.name).toBe('photo.png');
     }
   });
 

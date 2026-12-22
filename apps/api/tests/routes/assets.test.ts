@@ -570,6 +570,21 @@ describe('GET /projects/:projectId/images/*', () => {
     await app.close();
   });
 
+  it('downloads a file in a format a browser runs as a page instead of showing it', async () => {
+    jest.spyOn(GetAssetContentByPathUseCase.prototype, 'execute').mockResolvedValue({
+      success: true,
+      value: { bytes: Buffer.from('<script>alert(1)</script>'), mimeType: { value: 'text/html' }, filename: 'big.html' } as never,
+    });
+
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/images/big.html` });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-disposition']).toMatch(/^attachment; filename="big\.html"/);
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    await app.close();
+  });
+
   it('serves an image whose path is far longer than a named route parameter may be', async () => {
     const spy = jest.spyOn(GetAssetContentByPathUseCase.prototype, 'execute').mockResolvedValue({
       success: true,

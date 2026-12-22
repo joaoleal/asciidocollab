@@ -21,6 +21,8 @@ export interface FileNodeContent {
   content: Buffer;
   /** MIME type of the file. */
   mimeType: MimeType;
+  /** The file's name, for a reader that offers it as a download. */
+  name: string;
   /** Content record id — present for text documents, absent for binary assets. */
   contentId?: string;
 }
@@ -88,7 +90,7 @@ export class GetFileNodeContentUseCase {
         ? await this.liveContentReader.readContent(projectId, document.yjsStateId)
         : null;
       if (live?.success && live.value !== null) {
-        return { success: true, value: { content: Buffer.from(live.value, 'utf8'), mimeType: document.mimeType, contentId: document.contentId.value } };
+        return { success: true, value: { content: Buffer.from(live.value, 'utf8'), mimeType: document.mimeType, name: fileNode.name, contentId: document.contentId.value } };
       }
       // A session was active but the live read FAILED (collab server unreachable). Falling back to the
       // file-store projection keeps the read resilient, but the projection may lag unsaved edits, so the
@@ -105,7 +107,7 @@ export class GetFileNodeContentUseCase {
       if (!content) {
         return { success: false, error: new ContentNotFoundError(fileNode.path.value) };
       }
-      return { success: true, value: { content, mimeType: document.mimeType, contentId: document.contentId.value } };
+      return { success: true, value: { content, mimeType: document.mimeType, name: fileNode.name, contentId: document.contentId.value } };
     }
 
     // Fall back to asset record (binary/image files). Asset.id == FileNode.id.
@@ -119,6 +121,6 @@ export class GetFileNodeContentUseCase {
       return { success: false, error: new ContentNotFoundError(fileNode.path.value) };
     }
 
-    return { success: true, value: { content, mimeType: asset.mimeType } };
+    return { success: true, value: { content, mimeType: asset.mimeType, name: fileNode.name } };
   }
 }

@@ -17,21 +17,14 @@ import {
   UnsupportedMediaTypeError,
   UploadTooLargeError,
   isReservedMetadataName,
-  mediaTypeEssence,
 } from '@asciidocollab/domain';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
 import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
-import { buildAttachmentDisposition, sanitizeContentDispositionFilename } from '../../lib/sanitize-filename';
+import { setFileBytesHeaders } from '../../lib/file-bytes-headers';
 import { sendHiddenMetadataError } from './file-tree-errors';
-
-/** The SVG media type. */
-const SVG_MEDIA_TYPE = 'image/svg+xml';
-
-/** Lets an SVG draw with its own inline styles and nothing else: no script, no requests, a unique origin. */
-export const SVG_SANDBOX_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 
 interface AssetContent {
   bytes: Buffer;
@@ -59,16 +52,12 @@ function sendAssetContent(
     return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
   }
 
-  const disposition = options.disposition === 'attachment'
-    ? buildAttachmentDisposition(result.value.filename, sanitizeContentDispositionFilename(result.value.filename) || 'file')
-    : 'inline';
-  reply.status(200)
-    .header('Content-Type', result.value.mimeType.value)
-    .header('Content-Disposition', disposition)
-    .header('X-Content-Type-Options', 'nosniff');
-  // An SVG is a document a browser would run if opened on its own: sandboxed, it runs no script and loads nothing.
-  if (mediaTypeEssence(result.value.mimeType.value) === SVG_MEDIA_TYPE) reply.header('Content-Security-Policy', SVG_SANDBOX_POLICY);
-  if (options.cacheControl) reply.header('Cache-Control', options.cacheControl);
+  setFileBytesHeaders(reply.status(200), {
+    mediaType: result.value.mimeType.value,
+    filename: result.value.filename,
+    disposition: options.disposition,
+    ...(options.cacheControl === undefined ? {} : { cacheControl: options.cacheControl }),
+  });
   return reply.send(result.value.bytes);
 }
 

@@ -182,6 +182,7 @@ export {
   isBinaryFormatPath,
   fitsEditableTextSize,
   documentMimeType,
+  DOCUMENT_MEDIA_TYPES,
   MAX_EDITABLE_TEXT_BYTES,
 } from '../value-objects/files/project-file-kind';
 export type { ProjectFileKind } from '../value-objects/files/project-file-kind';

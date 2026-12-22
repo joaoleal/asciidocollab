@@ -9,16 +9,14 @@ import {
   ProjectNotFoundError,
   ReauthenticationRequiredError,
   UserId,
-  mediaTypeEssence,
 } from '@asciidocollab/domain';
 import type { DomainError } from '@asciidocollab/domain';
 import type { PendingActionDecisionDto } from '@asciidocollab/shared';
 import { sendGitOperationInProgressError } from '../../lib/git-write-lock';
 import { requestContextFrom } from '../../lib/request-context';
-import { buildAttachmentDisposition, sanitizeContentDispositionFilename } from '../../lib/sanitize-filename';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { routeRateLimit } from '../oauth/oauth-http';
-import { SVG_SANDBOX_POLICY } from './assets';
+import { setFileBytesHeaders } from '../../lib/file-bytes-headers';
 import '../../types/session';
 
 const UUID = { type: 'string', format: 'uuid' } as const;
@@ -71,14 +69,9 @@ export async function pendingActionRoutes(app: FastifyInstance): Promise<void> {
         return sendDecisionFailure(reply, result.error);
       }
       const { mediaType, bytes, filename } = result.value;
-      reply
-        .header('Content-Type', mediaType)
-        .header('Content-Disposition', buildAttachmentDisposition(filename, sanitizeContentDispositionFilename(filename) || 'image'))
-        .header('X-Content-Type-Options', 'nosniff')
-        .header('Cache-Control', 'no-store');
-      // Never changed or drawn here: an SVG is sandboxed, so opened on its own it runs no script and loads nothing.
-      if (mediaTypeEssence(mediaType) === 'image/svg+xml') reply.header('Content-Security-Policy', SVG_SANDBOX_POLICY);
-      return reply.send(bytes);
+      // Never changed or drawn here: the bytes go out as they are, downloaded, and an SVG is sandboxed.
+      setFileBytesHeaders(reply, { mediaType, filename, disposition: 'attachment', cacheControl: 'no-store' });
+      return bytes;
     },
   );
 

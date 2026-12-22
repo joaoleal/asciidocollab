@@ -66,6 +66,7 @@ export async function fileDownloadRoute(app: FastifyInstance): Promise<void> {
         return reply
           .header('content-type', 'application/octet-stream')
           .header('content-disposition', disposition)
+          .header('x-content-type-options', 'nosniff')
           .send(source.bytes);
       }
 
@@ -85,6 +86,7 @@ export async function fileDownloadRoute(app: FastifyInstance): Promise<void> {
       return reply
         .header('content-type', 'application/octet-stream')
         .header('content-disposition', disposition)
+        .header('x-content-type-options', 'nosniff')
         .send(stream);
     },
   );

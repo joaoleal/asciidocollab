@@ -173,6 +173,12 @@ describe('GET /projects/:projectId/files/:fileNodeId/download', () => {
     expect(response.headers['content-type']).toMatch(/application\/octet-stream/);
   });
 
+  test('a download is never sniffed into something a browser runs', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/download` });
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+  });
+
   test('folder node returns 400', async () => {
     const app = buildTestServer({ fileNode: makeFolderNode() });
     const response = await app.inject({

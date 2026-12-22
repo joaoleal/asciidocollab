@@ -13,7 +13,7 @@ import type { DomainError } from '../../errors/domain-error';
 import type { AgentAuthorizationAllowed } from '../../services/agent-authorizer';
 import type { Result } from '../../types/result';
 import { MimeType } from '../../value-objects/files/mime-type';
-import { projectFileKind } from '../../value-objects/files/project-file-kind';
+import { DOCUMENT_MEDIA_TYPES, projectFileKind } from '../../value-objects/files/project-file-kind';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { PendingActionId } from '../../value-objects/ids/pending-action-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
@@ -63,8 +63,9 @@ function declaredType(declared: string): Result<MimeType, UnsupportedMediaTypeEr
 }
 
 /**
- * Checks bytes the way the people's upload would keep them: text that becomes an editable document only for
- * its size, anything else with every upload check.
+ * Checks bytes the way the people's upload would keep them: text that becomes an editable document for
+ * its size and for a declared type a document may have (a page type such as `text/xml` holding XHTML is
+ * refused, not quietly renamed), anything else with every upload check.
  *
  * @param dependencies - The shared upload checks.
  * @param path - Where the file goes, which decides whether it is text.
@@ -73,7 +74,7 @@ function declaredType(declared: string): Result<MimeType, UnsupportedMediaTypeEr
  * @returns Success, or why the file is refused.
  * @throws {Error} Only on a storage failure.
  */
-async function checkUpload(
+export async function checkUpload(
   dependencies: Pick<AgentFileDependencies, 'validation'>,
   path: string,
   mediaType: MimeType,
@@ -81,7 +82,12 @@ async function checkUpload(
 ): Promise<Result<void, UnsupportedMediaTypeError | UploadTooLargeError>> {
   if (projectFileKind(path, bytes) === 'document') {
     const limit = await dependencies.validation.limitBytes();
-    return bytes.length > limit ? { success: false, error: new UploadTooLargeError(limit) } : { success: true, value: undefined };
+    if (bytes.length > limit) return { success: false, error: new UploadTooLargeError(limit) };
+    const essence = mediaTypeEssence(mediaType.value);
+    if (!DOCUMENT_MEDIA_TYPES.has(essence)) {
+      return { success: false, error: new UnsupportedMediaTypeError([`A text file is uploaded as ${[...DOCUMENT_MEDIA_TYPES].join(', ')}, not '${essence}'`]) };
+    }
+    return { success: true, value: undefined };
   }
   return dependencies.validation.check(mediaType.value, bytes);
 }

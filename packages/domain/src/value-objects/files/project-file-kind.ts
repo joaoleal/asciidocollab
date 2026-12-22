@@ -122,15 +122,22 @@ export function projectFileKind(path: string, bytes: Uint8Array): ProjectFileKin
 }
 
 /**
- * The media type a text document is stored and served with. A text type is kept; anything else (a guess
- * of `application/octet-stream` for `.gitignore`, `application/json`…) becomes `text/plain`, and so does
- * `text/html`, so that the content endpoint never serves a project file as a page.
+ * The text types a document may be stored and served with: the ones the app shows as text. Any other
+ * text type is either run by a browser (`text/html`, `text/xml` holding XHTML, `text/javascript`…) or
+ * means nothing more to the app than plain text, so it is never kept.
+ */
+export const DOCUMENT_MEDIA_TYPES: ReadonlySet<string> = new Set(['text/plain', 'text/asciidoc', 'text/csv', 'text/markdown']);
+
+/**
+ * The media type a text document is stored and served with. One of {@link DOCUMENT_MEDIA_TYPES} is kept,
+ * in lower case and without parameters; anything else (a guess of `application/octet-stream` for
+ * `.gitignore`, `application/json`, `text/html`, `text/xml`…) becomes `text/plain`, so that the content
+ * endpoint never serves a project file as a page, whoever wrote it.
  *
  * @param mimeType - The type the file arrived with or was guessed to have.
  * @returns The type to record on the document.
  */
 export function documentMimeType(mimeType: string): string {
-  const lower = mimeType.toLowerCase();
-  if (!lower.startsWith('text/') || lower.startsWith('text/html')) return 'text/plain';
-  return mimeType;
+  const essence = (mimeType.split(';')[0] ?? '').trim().toLowerCase();
+  return DOCUMENT_MEDIA_TYPES.has(essence) ? essence : 'text/plain';
 }

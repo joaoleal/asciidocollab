@@ -350,6 +350,16 @@ describe('the agent interface', () => {
       expect(png.headers['content-security-policy']).toBeUndefined();
     });
 
+    it('sends every type the app does not show inline as a download, however it is written', async () => {
+      server.stubs.readFile.mockResolvedValue(binaryRead('text/xml', 'docs/page.xml'));
+      const xml = await get(server.app, FILE_URL);
+      expect(xml.headers['content-disposition']).toContain('attachment');
+      server.stubs.readFile.mockResolvedValue(binaryRead('Image/SVG+XML; charset=utf-8', 'docs/logo.svg'));
+      const svg = await get(server.app, FILE_URL);
+      expect(svg.headers['content-disposition']).toContain('attachment');
+      expect(svg.headers['content-security-policy']).toBe("sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    });
+
     it('answers a missing file and an out-of-grant file with the same 404', async () => {
       server.stubs.readFile.mockResolvedValue(notInGrant());
       const first = await get(server.app, FILE_URL);

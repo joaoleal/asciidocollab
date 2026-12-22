@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { FileNodeId, ProjectId, StaleVersionError } from '@asciidocollab/domain';
+import { FileNodeId, ProjectId, StaleVersionError, mediaTypeEssence } from '@asciidocollab/domain';
 import type { AgentBinaryFile, AgentTextFile, LineRange } from '@asciidocollab/domain';
 import type {
   AgentMovedFileDto,
@@ -10,6 +10,7 @@ import type {
 } from '@asciidocollab/shared';
 import { AGENT_ACTIVITIES } from '@asciidocollab/primitives';
 import { sendAgentProblem, versionGoneProblem } from '../../../plugins/agent-problem-details';
+import { SVG_MEDIA_TYPE, SVG_SANDBOX_POLICY, isShownInline } from '../../../lib/file-bytes-headers';
 import {
   DATE_TIME,
   LINE_RANGE,
@@ -29,11 +30,6 @@ import {
   sendAgentError,
 } from './agent-http';
 
-/** Media types a browser would run or render as a page: always downloaded, never shown inline. */
-const ACTIVE_MEDIA_TYPES: ReadonlySet<string> = new Set(['image/svg+xml', 'text/html', 'application/xhtml+xml']);
-
-/** Locks an SVG opened anyway into a sandbox without scripts or outside requests. */
-const SVG_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 
 const LINES = /^(\d{1,9})-(\d{1,9})$/;
 
@@ -115,12 +111,13 @@ function sendBinary(reply: FastifyReply, file: AgentBinaryFile, fresh: boolean):
     .header('etag', `"sha256:${file.sha256}"`)
     .header('cache-control', 'no-store')
     .header('x-content-type-options', 'nosniff');
-  const mediaType = file.mediaType.toLowerCase();
-  if (ACTIVE_MEDIA_TYPES.has(mediaType)) {
+  const essence = mediaTypeEssence(file.mediaType);
+  // An SVG is a picture the app shows, but opened on its own a browser runs it as a document.
+  if (essence === SVG_MEDIA_TYPE || !isShownInline(essence)) {
     const name = file.path.split('/').at(-1) ?? 'file';
     reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
   }
-  if (mediaType === 'image/svg+xml') reply.header('content-security-policy', SVG_POLICY);
+  if (essence === SVG_MEDIA_TYPE) reply.header('content-security-policy', SVG_SANDBOX_POLICY);
   if (fresh) return reply.status(304).send();
   return reply.type(file.mediaType).send(file.bytes);
 }

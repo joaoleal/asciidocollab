@@ -11,7 +11,6 @@ import {
   ReviewCommentId,
   UserId,
   ValidationError,
-  mediaTypeEssence,
 } from '@asciidocollab/domain';
 import type { DomainError, ReviewQueueItem, SkippedSuggestion, SuggestionVersion } from '@asciidocollab/domain';
 import {
@@ -33,10 +32,9 @@ import { sendGitOperationInProgressError } from '../../lib/git-write-lock';
 import { requestContextFrom } from '../../lib/request-context';
 import { UUID_V4 } from '../../lib/uuid-v4';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
-import { buildAttachmentDisposition, sanitizeContentDispositionFilename } from '../../lib/sanitize-filename';
 import { routeRateLimit } from '../oauth/oauth-http';
 import { toSuggestionDto } from '../review/suggestion-dto';
-import { SVG_SANDBOX_POLICY } from './assets';
+import { setFileBytesHeaders } from '../../lib/file-bytes-headers';
 import { sendPolicyFailure } from './agent-policy';
 
 const PAGE_DEFAULT = 50;
@@ -238,14 +236,9 @@ export async function suggestionRoutes(app: FastifyInstance): Promise<void> {
         return reply.status(404).send(notFound);
       }
       const { mediaType, bytes, filename } = result.value;
-      reply
-        .header('Content-Type', mediaType)
-        .header('Content-Disposition', buildAttachmentDisposition(filename, sanitizeContentDispositionFilename(filename) || 'image'))
-        .header('X-Content-Type-Options', 'nosniff')
-        .header('Cache-Control', 'no-store');
-      // Never changed or drawn here: an SVG is sandboxed, so opened on its own it runs no script and loads nothing.
-      if (mediaTypeEssence(mediaType) === 'image/svg+xml') reply.header('Content-Security-Policy', SVG_SANDBOX_POLICY);
-      return reply.send(bytes);
+      // Never changed or drawn here: the bytes go out as they are, downloaded, and an SVG is sandboxed.
+      setFileBytesHeaders(reply, { mediaType, filename, disposition: 'attachment', cacheControl: 'no-store' });
+      return bytes;
     },
   );
 

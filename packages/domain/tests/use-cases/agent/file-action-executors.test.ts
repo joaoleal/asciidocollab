@@ -22,6 +22,7 @@ import { AUDIT_AGENT_FILE_CREATED, AUDIT_AGENT_FILE_DELETED, AUDIT_AGENT_FILE_RE
 import { GRANT, NOW, PROJECT, USER } from './agent-read-world';
 import { OWNER } from './agent-edit-world';
 import { fileWorld, type FileWorld } from './agent-file-world';
+import { stageBytes } from '../../../src/use-cases/agent/agent-file-support';
 
 const REQUEST = { principal: { grantId: GRANT } };
 const PNG = Buffer.from('a picture');
@@ -257,6 +258,27 @@ describe('approving a write that waited for the instance', () => {
     expect(await world.stored('cover.png')).toEqual(PNG);
     expect(await entryOf(world, AUDIT_AGENT_FILE_UPLOADED)).toBeDefined();
     expect(await world.stagedAssets.findById(PROJECT, StagedAssetId.create(String(staged)))).toBeNull();
+  });
+
+  it('fails, storing nothing, when the staged text is declared as a type a browser runs as a page', async () => {
+    const world = await executorWorld();
+    const grant = await world.grants.findById(GRANT);
+    if (grant === null) throw new Error('no grant');
+    const page = Buffer.from('<html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>');
+    const staged = await stageBytes(world.files, { projectId: PROJECT, grantId: grant.id }, 'text/xml', page);
+    const kept = await world.createPendingAction.execute({
+      grant,
+      agentName: 'Writer',
+      projectId: PROJECT,
+      kind: 'DIRECT_WRITE',
+      requestedById: null,
+      payload: { form: 'upload', path: 'notes.txt', stagedAssetId: staged.id.value },
+      effects: ['Uploads notes.txt'],
+    });
+    if (!kept.success) throw new Error('not kept');
+    expect(await world.approve(kept.value.id)).toMatchObject({ success: true, value: { state: 'FAILED' } });
+    expect(await world.nodeAt('notes.txt')).toBeUndefined();
+    expect(await entryOf(world, AUDIT_AGENT_FILE_UPLOADED)).toBeUndefined();
   });
 
   it('fails when a file took the path since', async () => {

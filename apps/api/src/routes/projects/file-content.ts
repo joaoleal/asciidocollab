@@ -16,6 +16,7 @@ import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { logAuthorizationDenial } from '../audit-log-denial';
 import { requestLogger } from '../../lib/request-logger';
 import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
+import { setFileBytesHeaders } from '../../lib/file-bytes-headers';
 
 /** Registers GET and PUT routes for reading/writing file content. */
 export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
@@ -58,13 +59,14 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
         return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
       }
 
-      const reply200 = reply
-        .status(200)
-        .header('Content-Type', result.value.mimeType.value);
-      if (result.value.contentId) {
-        reply200.header('ETag', `"${result.value.contentId}"`);
+      const { content, mimeType, name, contentId } = result.value;
+      // A document's text and an asset's bytes go out under the same rules as every other file:
+      // never sniffed, downloaded unless the app shows the type inline, an SVG sandboxed.
+      setFileBytesHeaders(reply.status(200), { mediaType: mimeType.value, filename: name, disposition: 'inline' });
+      if (contentId) {
+        reply.header('ETag', `"${contentId}"`);
       }
-      return reply200.send(result.value.content);
+      return content;
     },
   );
 

@@ -5,6 +5,7 @@ import {
   PermissionDeniedError,
   FileNodeNotFoundError,
   ContentNotFoundError,
+  MimeType,
 } from '@asciidocollab/domain';
 import { fileContentRoutes } from '../../src/routes/projects/file-content';
 import { decorateApp } from '../helpers/decorate-app';
@@ -85,6 +86,57 @@ describe('GET /projects/:projectId/files/:fileNodeId/content', () => {
     const first = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content` });
     const second = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content` });
     expect(first.headers['etag']).toBe(second.headers['etag']);
+  });
+});
+
+describe('GET /projects/:projectId/files/:fileNodeId/content headers', () => {
+  const url = `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content`;
+
+  function served(value: { content: Buffer; mimeType: string; name: string; contentId?: string }) {
+    jest.spyOn(GetFileNodeContentUseCase.prototype, 'execute').mockResolvedValue({
+      success: true,
+      value: { content: value.content, mimeType: MimeType.create(value.mimeType), name: value.name, ...(value.contentId === undefined ? {} : { contentId: value.contentId }) },
+    });
+    return buildTestServer().inject({ method: 'GET', url });
+  }
+
+  it('serves a document’s text inline, never sniffed', async () => {
+    const response = await served({ content: Buffer.from('= Hello'), mimeType: 'text/asciidoc', name: 'test.adoc', contentId: CONTENT_ID });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('= Hello');
+    expect(response.headers).toMatchObject({ 'content-type': 'text/asciidoc', 'x-content-type-options': 'nosniff', 'content-disposition': 'inline' });
+    expect(response.headers['content-security-policy']).toBeUndefined();
+  });
+
+  it('downloads a document stored with a type the app does not show, so it never opens as a page', async () => {
+    const page = '<html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>';
+    const response = await served({ content: Buffer.from(page), mimeType: 'text/xml', name: 'notes.txt', contentId: CONTENT_ID });
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.headers['content-disposition']).toMatch(/^attachment; filename="notes\.txt"/);
+  });
+
+  it('serves an SVG that arrived through git in a sandbox that runs no script and loads nothing', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    const response = await served({ content: Buffer.from(svg), mimeType: 'image/svg+xml', name: 'logo.svg' });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers).toMatchObject({
+      'content-type': 'image/svg+xml',
+      'x-content-type-options': 'nosniff',
+      'content-disposition': 'inline',
+      'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+    });
+  });
+
+  it('serves a picture inline, for the image preview', async () => {
+    const response = await served({ content: Buffer.from('png'), mimeType: 'image/png', name: 'photo.png' });
+    expect(response.headers).toMatchObject({ 'content-type': 'image/png', 'x-content-type-options': 'nosniff', 'content-disposition': 'inline' });
+    expect(response.headers['content-security-policy']).toBeUndefined();
+  });
+
+  it('downloads an asset in a format a browser runs as a page', async () => {
+    const response = await served({ content: Buffer.from('<script>alert(1)</script>'), mimeType: 'text/html', name: 'big.html' });
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.headers['content-disposition']).toMatch(/^attachment; filename="big\.html"/);
   });
 });
 

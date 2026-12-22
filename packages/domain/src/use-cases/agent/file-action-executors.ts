@@ -13,11 +13,10 @@ import type { AgentAuthorizationAllowed } from '../../services/agent-authorizer'
 import type { Result } from '../../types/result';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { MimeType } from '../../value-objects/files/mime-type';
-import { projectFileKind } from '../../value-objects/files/project-file-kind';
 import type { StagedAssetId } from '../../value-objects/ids/staged-asset-id';
 import { AUDIT_AGENT_FILE_CREATED, AUDIT_AGENT_FILE_DELETED, AUDIT_AGENT_FILE_MOVED } from '../../audit-actions';
 import { discardStagedAsset } from '../sweeps/sweep-staged-assets';
-import { replaceFile, uploadFile } from './agent-binary-writes';
+import { checkUpload, replaceFile, uploadFile } from './agent-binary-writes';
 import { isTextFilePath, namedPath, nodeAt, settleFileWrite, type AgentFileDependencies, type AgentNamedPath } from './agent-file-support';
 import { readCommitRequest, readCreateRequest, readDeleteRequest, readMoveRequest, readReplaceRequest } from './agent-file-payload';
 import { moveFile } from './agent-file-writes';
@@ -290,10 +289,8 @@ export class DirectWriteExecutor implements PendingActionExecutor {
     grant: AgentAuthorizationAllowed['grant'],
     { mediaType, bytes }: { readonly mediaType: MimeType; readonly bytes: Buffer },
   ): Promise<ExecutionFailure> {
-    if (projectFileKind(named.relative, bytes) === 'asset') {
-      const checked = await this.dependencies.validation.check(mediaType.value, bytes);
-      if (!checked.success) return failureOf(checked.error);
-    }
+    const checked = await checkUpload(this.dependencies, named.relative, mediaType, bytes);
+    if (!checked.success) return failureOf(checked.error);
     const write = { projectId: approved.action.projectId, named, folder, mediaType, bytes, grant, approval: approvalOf(approved), ...contextOf(approved) };
     const uploaded = await uploadFile(this.dependencies, write);
     return uploaded.success ? null : failureOf(uploaded.error);

@@ -108,6 +108,22 @@ describe('AgentUploadAsset', () => {
     expect(await errorOf(upload(world, 'index.html', Buffer.from('<p>'), 'text/plain'))).toBeInstanceOf(ValidationError);
   });
 
+  it('refuses text declared as a type a browser runs as a page, and keeps nothing', async () => {
+    const world = await fileWorld();
+    const page = Buffer.from('<html xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></html>');
+    expect(await errorOf(upload(world, 'notes.txt', page, 'text/xml'))).toBeInstanceOf(UnsupportedMediaTypeError);
+    expect(await world.nodeAt('notes.txt')).toBeUndefined();
+    expect(await actions(world)).toEqual([]);
+  });
+
+  it('keeps text declared as one of the types a document may have', async () => {
+    const world = await fileWorld();
+    const result = await valueOf(upload(world, 'notes.md', Buffer.from('# Notes\n'), 'text/markdown; charset=utf-8'));
+    if (result.kind !== 'applied') throw new Error('expected the upload to land');
+    const document = await world.documents.findByFileNodeId(result.value.fileNodeId);
+    expect(document?.mimeType.value).toBe('text/markdown');
+  });
+
   it('answers a path outside the grant’s paths as a missing folder', async () => {
     const world = await fileWorld({ grant: { pathPatterns: ['images/**'] } });
     expect(await reasonOf(upload(world, 'cover.png'))).toBe('not_in_grant');
