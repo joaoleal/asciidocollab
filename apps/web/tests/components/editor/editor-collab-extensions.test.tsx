@@ -153,12 +153,17 @@ describe('collabExtensions', () => {
       },
     );
 
+    // Another serialiser's null `assoc` is still a position Yjs resolves.
+    const anywhere = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(peerText(), 2));
+    const leaveZoe = publish({ userId: 'u-zoe', name: 'Zoe' }, { anchor: { ...anywhere, assoc: null }, head: { ...anywhere, assoc: null } });
+
     expect(errors).not.toHaveBeenCalled();
-    expect([...view.dom.querySelectorAll('.cm-remoteCaret-name')].map((name) => name.textContent)).toEqual(['Bea']);
+    expect([...view.dom.querySelectorAll('.cm-remoteCaret-name')].map((name) => name.textContent).toSorted()).toEqual(['Bea', 'Zoe']);
     expect(view.dom.querySelector('.cm-ySelection')).not.toBeNull();
 
     leaveEve();
     leaveMal();
+    leaveZoe();
     leaveBea();
     view.destroy();
     awareness.destroy();

@@ -79,6 +79,12 @@ describe('cleanPeerColors', () => {
     expect(states.get(2)?.user).toBe(user);
   });
 
+  test('gives a short caret colour without a tint a full one, since the stock plugin would append 33 to it', () => {
+    const states = new Map<number, Record<string, unknown>>([[2, { user: { userId: 'u-x', color: '#abc' } }]]);
+    cleanPeerColors(states, 1);
+    expect(states.get(2)?.user).toMatchObject({ color: '#abc', colorLight: '#aabbcc33' });
+  });
+
   test('replaces a tint that is not a hex colour with one from the caret colour', () => {
     const states = new Map<number, Record<string, unknown>>([[2, { user: { userId: 'u-x', color: '#ff0000', colorLight: 'red;inset:0' } }]]);
     cleanPeerColors(states, 1);

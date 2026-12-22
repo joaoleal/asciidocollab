@@ -86,7 +86,9 @@ export function cleanPeerColors(states: Map<number, Record<string, unknown>>, lo
     // Rewrite only what is unsafe: a rewritten state no longer matches the peer's heartbeats, each of
     // which then counts as a change. The stock plugin derives a missing tint from the colour itself.
     const color = peerColor(user.color, derived.color);
-    const colorLight = user.colorLight ? peerTint(user.colorLight, fallbackTint(user.color, derived.colorLight)) : user.colorLight;
+    // A short `#abc` would become the invalid `#abc33`, though, so that one gets a full tint.
+    const needsTint = Boolean(user.colorLight) || color.length === 4;
+    const colorLight = needsTint ? peerTint(user.colorLight, fallbackTint(color, derived.colorLight)) : user.colorLight;
     if (color !== user.color || colorLight !== user.colorLight) state.user = { ...user, color, colorLight };
   }
 }

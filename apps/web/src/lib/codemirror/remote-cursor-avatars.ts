@@ -204,7 +204,7 @@ function isYjsId(value: unknown): boolean {
 function isSafeEndpoint(endpoint: unknown, ytext: Y.Text): boolean {
   if (typeof endpoint !== 'object' || endpoint === null) return false;
   const position: { item?: unknown; type?: unknown; tname?: unknown; assoc?: unknown } = endpoint;
-  if (position.assoc !== undefined && !Number.isSafeInteger(position.assoc)) return false;
+  // Yjs only compares `assoc` with zero, which nothing can make throw; it need not be checked.
   if (position.item !== null) return isYjsId(position.item);
   if (position.type !== null && position.type !== undefined) return false;
   if (typeof position.tname !== 'string') return false;
