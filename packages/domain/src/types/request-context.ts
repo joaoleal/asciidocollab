@@ -11,4 +11,6 @@ export interface RequestContext {
   readonly ipAddress?: string;
   /** Client identifier (user-agent) of the request, when available. */
   readonly userAgent?: string;
+  /** Set when an agent's request reached the agent interface through the MCP server of this instance. */
+  readonly via?: 'mcp';
 }

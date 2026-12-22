@@ -108,6 +108,7 @@ import {
   ReadAgentFileUseCase,
   RecheckStreamUseCase,
   RefreshAgentTokenUseCase,
+  ExchangeMcpTokenUseCase,
   RegisterAgentClientUseCase,
   RemoveAgentClientUseCase,
   RevokeAgentTokenUseCase,
@@ -248,6 +249,8 @@ export interface AgentContainer {
   readonly pollDevice: PollDeviceTokenUseCase;
   /** Renews tokens. */
   readonly refresh: RefreshAgentTokenUseCase;
+  /** Trades an MCP token for a short-lived agent-interface token bound to the caller's key. */
+  readonly exchangeMcp: ExchangeMcpTokenUseCase;
   /** Revokes a token. */
   readonly revoke: RevokeAgentTokenUseCase;
   /** Answers an introspection. */
@@ -825,6 +828,19 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     verifyUserCode: new VerifyUserCodeUseCase({ devices, clients, attempts, consentRequests, clock }),
     pollDevice: new PollDeviceTokenUseCase({ clients, devices, grants, issueTokens, settings, clock }),
     refresh: new RefreshAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, issueTokens, settings, auditLogs, clock, logger }),
+    exchangeMcp: new ExchangeMcpTokenUseCase({
+      tokens,
+      grants,
+      clients,
+      settings,
+      dpop,
+      endAgentGrant,
+      auditLogs,
+      clock,
+      addresses,
+      lifetimes: { exchangedTokenTtlMs: config.agent.tokens.exchangedTokenTtlMs },
+      logger,
+    }),
     revoke: new RevokeAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, auditLogs, logger }),
     introspect: new IntrospectAgentTokenUseCase({ clients, tokens, grants, settings, auditLogs, clock, addresses, logger }),
     authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, settings, dpop, endAgentGrant, clock }),

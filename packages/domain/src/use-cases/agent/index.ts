@@ -12,6 +12,7 @@ export * from './start-device-authorization';
 export * from './verify-user-code';
 export * from './poll-device-token';
 export * from './refresh-agent-token';
+export * from './exchange-mcp-token';
 export * from './revoke-agent-token';
 export * from './introspect-agent-token';
 export * from './authenticate-agent-request';

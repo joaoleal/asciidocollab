@@ -68,6 +68,39 @@ export class DpopProofCheck {
     if (proof.nonce === null || !(await this.deps.nonces.accepts(proof.nonce, now))) {
       return { success: false, error: new DpopNonceRequiredError(await this.deps.nonces.issue(now)) };
     }
+    return this.firstUse(proof);
+  }
+
+  /**
+   * Checks a proof an agent sent to the MCP server of this instance, which the MCP server forwards with
+   * a token exchange: valid for that request and never seen before, recorded as used when it passes. The
+   * MCP server issues no nonces, so none is asked for; the proof is no older than 60 seconds all the same.
+   *
+   * @param input - The proof and the MCP request it came with.
+   * @returns The proof's thumbprint and claims, or why it is refused.
+   * @throws {Error} Only on a storage failure.
+   */
+  async checkForwarded(input: DpopProofInput): Promise<Result<VerifiedDpopProof, InvalidDpopProofError>> {
+    if (input.proof === null || input.proof.length === 0) {
+      return { success: false, error: new InvalidDpopProofError('missing') };
+    }
+    const verified = await this.deps.verifier.verify(input.proof, {
+      method: input.method,
+      url: input.url,
+      now: this.deps.clock.now(),
+      ...(input.accessToken === undefined ? {} : { accessToken: input.accessToken }),
+    });
+    if (!verified.success) return verified;
+    return this.firstUse(verified.value);
+  }
+
+  /**
+   * Records a verified proof as used, refusing it when any API process accepted it before.
+   *
+   * @param proof - The verified proof.
+   * @returns The proof, or a `replayed` refusal.
+   */
+  private async firstUse(proof: VerifiedDpopProof): Promise<Result<VerifiedDpopProof, InvalidDpopProofError>> {
     const expiresAt = new Date(proof.issuedAt.getTime() + DPOP_PROOF_MAX_AGE_MS);
     if (await this.deps.replays.seenBefore(proof.jti, proof.jkt, expiresAt)) {
       return { success: false, error: new InvalidDpopProofError('replayed') };

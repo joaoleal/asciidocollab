@@ -3,10 +3,14 @@ import type { KeyObject } from 'node:crypto';
 import { startTestContainer, stopTestContainer } from '@asciidocollab/testing';
 import { buildServer, registerAllRoutes } from '../../../src/index';
 import { installAgentAuthentication } from '../../../src/plugins/agent-auth';
+import { agentReadRequest } from '../../../src/routes/agent/v1/agent-http';
 import { setupTestEnvironment } from '../../helpers/test-environment';
 
 const ISSUER = 'https://docs.example.test';
 const AGENT_RESOURCE = `${ISSUER}/agent/v1`;
+const MCP_RESOURCE = `${ISSUER}/mcp`;
+const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange';
+const ACCESS_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:access_token';
 const TOKEN_URL = `${ISSUER}/oauth/token`;
 const PROBE_PATH = '/agent/v1/probe';
 const REDIRECT_URI = 'https://agent.example.test/callback';
@@ -26,6 +30,8 @@ interface TokenResponse {
   token_type: string;
   refresh_token?: string;
   scope: string;
+  expires_in: number;
+  issued_token_type?: string;
 }
 
 /**
@@ -72,6 +78,17 @@ function proofFor(key: ProofKey, method: string, url: string, nonce?: string, ac
   const payload = base64url(JSON.stringify(claims));
   const signature = sign('sha256', Buffer.from(`${header}.${payload}`), { key: key.privateKey, dsaEncoding: 'ieee-p1363' });
   return `${header}.${payload}.${base64url(signature)}`;
+}
+
+/**
+ * Signs the proof an agent sends with an MCP request.
+ *
+ * @param key - The agent's key.
+ * @param mcpToken - The MCP token the request carries.
+ * @returns The proof.
+ */
+function mcpRequestProof(key: ProofKey, mcpToken: string): string {
+  return proofFor(key, 'POST', MCP_RESOURCE, undefined, mcpToken);
 }
 
 /**
@@ -161,6 +178,24 @@ describe('agent authorization server', () => {
   }
 
   /**
+   * Asks for an exchange as the MCP server, with its own key.
+   *
+   * @param serverKey - The MCP server's key.
+   * @param mcpToken - The subject token.
+   * @param subjectDpop - The agent's proof of its MCP request.
+   * @returns The response.
+   */
+  async function exchange(serverKey: ProofKey, mcpToken: string, subjectDpop: string) {
+    return tokenRequest(serverKey, {
+      grant_type: TOKEN_EXCHANGE_GRANT,
+      subject_token: mcpToken,
+      subject_token_type: ACCESS_TOKEN_TYPE,
+      resource: AGENT_RESOURCE,
+      subject_dpop: subjectDpop,
+    });
+  }
+
+  /**
    * Calls the probe route and reads only its status.
    *
    * @param key - The agent's key.
@@ -176,9 +211,10 @@ describe('agent authorization server', () => {
    * Runs the code flow as the admin user up to the token response.
    *
    * @param key - The agent's key.
+   * @param resource - The interface the tokens are for; the agent interface by default.
    * @returns The issued tokens.
    */
-  async function connectWithCode(key: ProofKey): Promise<TokenResponse> {
+  async function connectWithCode(key: ProofKey, resource = AGENT_RESOURCE): Promise<TokenResponse> {
     const verifier = base64url(randomBytes(32));
     const query = new URLSearchParams({
       response_type: 'code',
@@ -188,7 +224,7 @@ describe('agent authorization server', () => {
       state: 'agent-state',
       code_challenge: base64url(createHash('sha256').update(verifier).digest()),
       code_challenge_method: 'S256',
-      resource: AGENT_RESOURCE,
+      resource,
     });
     const authorize = await app.inject({ method: 'GET', url: `/oauth/authorize?${query}`, headers: { cookie: adminCookie } });
     expect(authorize.statusCode).toBe(302);
@@ -234,7 +270,7 @@ describe('agent authorization server', () => {
     await registerAllRoutes(app);
     await app.register(async (scope) => {
       installAgentAuthentication(scope, { audience: 'AGENT_API' });
-      scope.get(PROBE_PATH, async (request) => ({ grantId: request.agentAuth?.grant.id.value }));
+      scope.get(PROBE_PATH, async (request) => ({ grantId: request.agentAuth?.grant.id.value, via: agentReadRequest(request).context?.via ?? null }));
     });
     await app.ready();
 
@@ -518,6 +554,76 @@ describe('agent authorization server', () => {
     }
     expect(statuses).toEqual([400, 400, 400, 400, 429, 429]);
     expect(code).toBe('DEVICE_CODE_LOCKED');
+  });
+
+  describe('the MCP server trading an MCP token for an agent-interface token', () => {
+    it('describes the MCP server as a protected resource of this authorization server, and lists the exchange', async () => {
+      const resource = await app.inject({ method: 'GET', url: '/.well-known/oauth-protected-resource/mcp' });
+      const metadata = await app.inject({ method: 'GET', url: '/.well-known/oauth-authorization-server' });
+
+      expect(resource.statusCode).toBe(200);
+      expect(resource.json()).toMatchObject({
+        resource: MCP_RESOURCE,
+        authorization_servers: [ISSUER],
+        dpop_bound_access_tokens_required: true,
+      });
+      expect(metadata.json<{ grant_types_supported: string[] }>().grant_types_supported).toContain(TOKEN_EXCHANGE_GRANT);
+    });
+
+    it('issues a short-lived token without refresh, bound to the caller key, whose requests count as coming through MCP', async () => {
+      const agentKey = newProofKey();
+      const serverKey = newProofKey();
+      const mcp = await connectWithCode(agentKey, MCP_RESOURCE);
+
+      const response = await exchange(serverKey, mcp.access_token, mcpRequestProof(agentKey, mcp.access_token));
+
+      expect(response.statusCode).toBe(200);
+      const exchanged = response.json<TokenResponse>();
+      expect(exchanged).toMatchObject({ token_type: 'DPoP', issued_token_type: ACCESS_TOKEN_TYPE, scope: mcp.scope });
+      expect(exchanged).not.toHaveProperty('refresh_token');
+      expect(exchanged.expires_in).toBeLessThanOrEqual(300);
+      const call = await probe(serverKey, exchanged.access_token);
+      expect(call.statusCode).toBe(200);
+      expect(call.json()).toMatchObject({ via: 'mcp' });
+    });
+
+    it('never lets the MCP token itself call the agent interface', async () => {
+      const agentKey = newProofKey();
+      const mcp = await connectWithCode(agentKey, MCP_RESOURCE);
+
+      expect(await probeStatus(agentKey, mcp.access_token)).toBe(401);
+    });
+
+    it('refuses an exchange whose forwarded proof is replayed, and needs no client credentials from the caller', async () => {
+      const agentKey = newProofKey();
+      const mcp = await connectWithCode(agentKey, MCP_RESOURCE);
+      const subjectDpop = mcpRequestProof(agentKey, mcp.access_token);
+
+      const first = await exchange(newProofKey(), mcp.access_token, subjectDpop);
+      const replayed = await exchange(newProofKey(), mcp.access_token, subjectDpop);
+
+      expect(first.statusCode).toBe(200);
+      expect(replayed.statusCode).toBe(400);
+      expect(replayed.json()).toMatchObject({ error: 'invalid_grant' });
+    });
+
+    it('ends the exchanged token with the MCP token it came from', async () => {
+      const agentKey = newProofKey();
+      const serverKey = newProofKey();
+      const mcp = await connectWithCode(agentKey, MCP_RESOURCE);
+      const exchangeResponse = await exchange(serverKey, mcp.access_token, mcpRequestProof(agentKey, mcp.access_token));
+      const exchanged = exchangeResponse.json<TokenResponse>();
+
+      const revoked = await app.inject({
+        method: 'POST',
+        url: '/oauth/revoke',
+        headers: FORM,
+        payload: form({ client_id: clientId, token: mcp.access_token }),
+      });
+
+      expect(revoked.statusCode).toBe(200);
+      expect(await probeStatus(serverKey, exchanged.access_token)).toBe(401);
+    });
   });
 
   it('removes a client only with the state the administrator was shown, revoking its grants', async () => {

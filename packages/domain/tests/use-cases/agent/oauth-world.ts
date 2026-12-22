@@ -12,6 +12,7 @@ import {
   DpopProofCheck,
   EndAgentGrant,
   ExchangeAuthorizationCodeUseCase,
+  ExchangeMcpTokenUseCase,
   hashCredential,
   InstanceAgentSettings,
   IntrospectAgentTokenUseCase,
@@ -66,6 +67,7 @@ export const CLIENT_SECRET = 'confidential-secret-value';
 export const KEY = 'thumbprint-of-the-agent-key';
 export const OTHER_KEY = 'thumbprint-of-another-key';
 export const DAY_MS = 86_400_000;
+export const EXCHANGED_TOKEN_TTL_MS = 300_000;
 
 export const ADDRESSES: AgentServerAddresses = {
   issuer: 'https://docs.example.com',
@@ -255,6 +257,18 @@ export async function oauthWorld() {
     revoke: new RevokeAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, auditLogs }),
     introspect: new IntrospectAgentTokenUseCase({ clients, tokens, grants, settings, auditLogs, clock, addresses: ADDRESSES }),
     authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, settings, dpop, endAgentGrant, clock }),
+    exchangeMcp: new ExchangeMcpTokenUseCase({
+      tokens,
+      grants,
+      clients,
+      settings,
+      dpop,
+      endAgentGrant,
+      auditLogs,
+      clock,
+      addresses: ADDRESSES,
+      lifetimes: { exchangedTokenTtlMs: EXCHANGED_TOKEN_TTL_MS },
+    }),
   };
 }
 

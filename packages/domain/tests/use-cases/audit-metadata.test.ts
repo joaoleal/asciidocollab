@@ -47,4 +47,14 @@ describe('withOrigin', () => {
     expect(metadata).toEqual({ before: 'a' });
     expect(result).not.toBe(metadata);
   });
+
+  it('records that an agent acted through the MCP server when the request came that way', () => {
+    const context: RequestContext = { ipAddress: '203.0.113.7', via: 'mcp' };
+
+    expect(withOrigin({ via: 'agent', grantId: 'g' }, context)).toEqual({
+      via: 'mcp',
+      grantId: 'g',
+      origin: { ipAddress: '203.0.113.7', userAgent: undefined },
+    });
+  });
 });

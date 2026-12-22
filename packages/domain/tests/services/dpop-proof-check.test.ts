@@ -93,4 +93,43 @@ describe('DpopProofCheck', () => {
     const { check, nonce } = await harness();
     expect(await check.currentNonce()).toBe(nonce);
   });
+
+  describe('a proof the agent sent to the MCP server, forwarded with a token exchange', () => {
+    const MCP_URL = 'https://docs.example.com/mcp';
+
+    it('accepts it without a server nonce, since the MCP server issues none, and only once', async () => {
+      const { check } = await harness();
+      const input = {
+        proof: proof({ htm: 'POST', htu: MCP_URL, ath: accessTokenHash('mcp-token') }),
+        method: 'POST',
+        url: MCP_URL,
+        accessToken: 'mcp-token',
+      };
+
+      const first = await check.checkForwarded(input);
+      const replayed = await check.checkForwarded(input);
+
+      expect(first).toEqual({ success: true, value: expect.objectContaining({ jkt: 'key-a', jti: 'jti-1' }) });
+      expect(replayed).toEqual({ success: false, error: new InvalidDpopProofError('replayed') });
+    });
+
+    it('refuses one that is missing, for another address, or bound to another token', async () => {
+      const { check } = await harness();
+      const missing = await check.checkForwarded({ proof: null, method: 'POST', url: MCP_URL, accessToken: 'mcp-token' });
+      const elsewhere = await check.checkForwarded({
+        proof: proof({ htm: 'POST', ath: accessTokenHash('mcp-token') }),
+        method: 'POST',
+        url: MCP_URL,
+        accessToken: 'mcp-token',
+      });
+      const otherToken = await check.checkForwarded({
+        proof: proof({ jti: 'jti-2', htm: 'POST', htu: MCP_URL, ath: accessTokenHash('another-token') }),
+        method: 'POST',
+        url: MCP_URL,
+        accessToken: 'mcp-token',
+      });
+
+      for (const result of [missing, elsewhere, otherToken]) expect(result.success).toBe(false);
+    });
+  });
 });

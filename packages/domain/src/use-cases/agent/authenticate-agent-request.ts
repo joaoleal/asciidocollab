@@ -44,6 +44,8 @@ export interface AuthenticatedAgent {
   readonly client: AgentClient;
   /** Thumbprint of the key the request was signed with. */
   readonly jkt: string;
+  /** `mcp` when the token was exchanged for an MCP token, so the MCP server makes the request for the agent. */
+  readonly via: 'agent' | 'mcp';
 }
 
 /** The stores and services authentication reads. */
@@ -127,6 +129,6 @@ export class AuthenticateAgentRequestUseCase {
     }
     const used = grant.recordUse(now);
     if (used !== grant) await this.deps.grants.recordUse(grant.id, now);
-    return { success: true, value: { principal: { grantId: grant.id }, grant: used, client, jkt: proof.value.jkt } };
+    return { success: true, value: { principal: { grantId: grant.id }, grant: used, client, jkt: proof.value.jkt, via: token.subjectTokenId === null ? 'agent' : 'mcp' } };
   }
 }
