@@ -7,6 +7,7 @@ import {
   AnchorsChangedError,
   ApplyOutcomeUnknownError,
   BaseVersionRequiredError,
+  BinaryVersionMismatchError,
   CollaborativeDocumentUnavailableError,
   ContentNotFoundError,
   DeadlineExceededError,
@@ -26,6 +27,8 @@ import {
   ReviewItemNotFoundError,
   ReviewOperationInvalidError,
   StaleVersionError,
+  UnsupportedMediaTypeError,
+  UploadTooLargeError,
   UserNotFoundError,
   ValidationError,
 } from '@asciidocollab/domain';
@@ -138,11 +141,27 @@ function editProblem(error: DomainError): ProblemDetailsDto | null {
     const stale = problem('version_too_old', 412, 'Version too old', 'The file changed too long ago to follow; read it again.');
     return { ...stale, currentVersion: error.currentVersion };
   }
+  if (error instanceof BinaryVersionMismatchError) {
+    const stale = problem('version_too_old', 412, 'Version too old', 'The file changed since you read it; read it again.');
+    return { ...stale, currentVersion: error.currentVersion };
+  }
   if (error instanceof DeadlineExceededError) {
     return problem('deadline_exceeded', 503, 'Deadline exceeded', 'The live document did not answer in time and nothing changed; retry shortly.');
   }
   if (error instanceof ApplyOutcomeUnknownError) {
     return problem('outcome_unknown', 504, 'Outcome unknown', 'The answer was lost, so the change may have landed; read the file again.');
+  }
+  return null;
+}
+
+/** Maps a file that was refused as sent, or null for another error. */
+function uploadProblem(error: DomainError): ProblemDetailsDto | null {
+  if (error instanceof UnsupportedMediaTypeError) {
+    const refused = problem('unsupported_media_type', 415, 'Unsupported media type', 'The file was refused as sent; `reasons` says why.');
+    return { ...refused, reasons: [...error.reasons] };
+  }
+  if (error instanceof UploadTooLargeError) {
+    return refusalProblem(AgentRefusal.create('limit', `A file may have at most ${error.limitBytes} bytes.`), 413);
   }
   return null;
 }
@@ -186,7 +205,7 @@ export function domainErrorProblem(error: DomainError): ProblemDetailsDto {
     return problem('collaboration_unavailable', 503, 'Collaboration unavailable', 'The live document cannot be read right now; retry shortly.');
   }
   if (error instanceof AnchorsChangedError) return conflictProblem(editConflictDtos(error.changes));
-  return editProblem(error) ?? stateProblem(error) ?? INTERNAL_ERROR;
+  return editProblem(error) ?? uploadProblem(error) ?? stateProblem(error) ?? INTERNAL_ERROR;
 }
 
 /**
@@ -237,6 +256,10 @@ function agentErrorHandler(error: FastifyError | Error, request: FastifyRequest,
   }
   if (status === 413) {
     void sendAgentProblem(reply, refusalProblem(AgentRefusal.create('limit'), 413));
+    return;
+  }
+  if (status === 411) {
+    void sendAgentProblem(reply, problem('length_required', 411, 'Length required', 'Send the file with a Content-Length header.'));
     return;
   }
   if (status === 415) {

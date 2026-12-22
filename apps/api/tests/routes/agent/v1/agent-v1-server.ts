@@ -63,6 +63,12 @@ export interface ReadStubs {
   reportChanges: jest.Mock;
   readFileChanges: jest.Mock;
   listFilePresence: jest.Mock;
+  createFile: jest.Mock;
+  uploadFile: jest.Mock;
+  stageAsset: jest.Mock;
+  replaceBinary: jest.Mock;
+  deleteFile: jest.Mock;
+  moveFile: jest.Mock;
 }
 
 /** A built server and the stubs behind it. */
@@ -146,6 +152,8 @@ export interface AgentV1Limits {
   perGrant?: number;
   /** Failed authentications per address in a minute. */
   failedAuthentication?: number;
+  /** The instance's upload limit, in bytes. */
+  uploadMaxBytes?: number;
 }
 
 /**
@@ -181,10 +189,16 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     reportChanges: jest.fn().mockResolvedValue(null),
     readFileChanges: jest.fn(),
     listFilePresence: jest.fn(),
+    createFile: jest.fn(),
+    uploadFile: jest.fn(),
+    stageAsset: jest.fn(),
+    replaceBinary: jest.fn(),
+    deleteFile: jest.fn(),
+    moveFile: jest.fn(),
   };
   decorateApp(app, 'config', {
     agent: { api: each(limits.perGrant ?? 1000), apiPerClient: each(1000), streams: { perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 } },
-    storage: { maxUploadSizeBytes: 10_485_760 },
+    storage: { maxUploadSizeBytes: limits.uploadMaxBytes ?? 10_485_760 },
   });
   decorateApp(app, 'agent', {
     addresses: { issuer: ISSUER, agentApiResource: `${ISSUER}/agent/v1`, mcpResource: `${ISSUER}/mcp`, verificationUri: `${ISSUER}/device` },
@@ -248,6 +262,12 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     reportChanges: { execute: stubs.reportChanges },
     readFileChanges: { execute: stubs.readFileChanges },
     listFilePresence: { execute: stubs.listFilePresence },
+    createFile: { execute: stubs.createFile },
+    uploadFile: { execute: stubs.uploadFile },
+    stageAsset: { execute: stubs.stageAsset },
+    replaceBinary: { execute: stubs.replaceBinary },
+    deleteFile: { execute: stubs.deleteFile },
+    moveFile: { execute: stubs.moveFile },
     countOpenSuggestions: async () => 4,
     streams: { unregister: stubs.unregisterStream },
   });

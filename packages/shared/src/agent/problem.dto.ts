@@ -58,8 +58,10 @@ export interface ProblemDetailsDto {
   refusal?: AgentRefusalDto;
   /** Present on a 409 for an edit batch whose changes could not all land. */
   conflicts?: EditConflictDto[];
-  /** Present when a version is too old: the version the file is at now. */
-  currentVersion?: number;
+  /** Present when a version is too old: the version the file is at now, a number for text and `sha256:<hex>` for a binary. */
+  currentVersion?: number | string;
+  /** Present on a 415 for a refused file: why, one sentence each. */
+  reasons?: string[];
   /** Present on a 409 for a claim: position of the refused region in the request's `regions`. */
   index?: number;
   /** Present on a 409 for a claim: the agent that holds the region. */

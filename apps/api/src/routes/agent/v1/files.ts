@@ -1,21 +1,30 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { FileNodeId, ProjectId, StaleVersionError } from '@asciidocollab/domain';
 import type { AgentBinaryFile, AgentTextFile, LineRange } from '@asciidocollab/domain';
-import type { FilePresenceDto, FileRevisionsDto } from '@asciidocollab/shared';
+import type {
+  AgentMovedFileDto,
+  AgentPendingWriteDto,
+  AgentWrittenFileDto,
+  FilePresenceDto,
+  FileRevisionsDto,
+} from '@asciidocollab/shared';
 import { AGENT_ACTIVITIES } from '@asciidocollab/primitives';
 import { sendAgentProblem, versionGoneProblem } from '../../../plugins/agent-problem-details';
 import {
   DATE_TIME,
   LINE_RANGE,
   PAGING_QUERY,
+  PENDING_WRITE_SCHEMA,
   PROBLEM_RESPONSES,
   UNTRUSTED_TEXT_SCHEMA,
   UUID,
+  WRITTEN_FILE_SCHEMA,
   agentReadRequest,
   decodeCursor,
   linkNextPage,
   markUntrusted,
   notModified,
+  pendingWrite,
   problemResponse,
   sendAgentError,
 } from './agent-http';
@@ -323,6 +332,139 @@ export async function agentFilesRoutes(app: FastifyInstance): Promise<void> {
           claims: claims.map(({ lines, until }) => ({ lines: [lines.from, lines.to], until: until.toISOString() })),
         })),
       };
+    },
+  );
+}
+
+/** Most characters a project path may have in a request. */
+const PATH_MAX_LENGTH = 4096;
+
+/** JSON schema of a project path an agent names. */
+const PATH_SCHEMA = {
+  type: 'string',
+  minLength: 1,
+  maxLength: PATH_MAX_LENGTH,
+  description: 'A project path inside the grant’s path patterns, such as `docs/guide.adoc`.',
+} as const;
+
+/** The answers a delete or move may get from the project's choice for them. */
+const DELETE_MOVE_RESPONSES = {
+  202: PENDING_WRITE_SCHEMA,
+  ...PROBLEM_RESPONSES,
+  403: problemResponse('Refused: `refusal.reason` `project_switch` when the project keeps deletes and moves away from agents.'),
+  409: problemResponse('`git_operation_in_progress`: git holds the project. Nothing changed.'),
+  422: problemResponse('As many of your requests wait for approval as you may have (`refusal.reason` `limit`). Nothing changed.'),
+} as const;
+
+/**
+ * An agent's creating, deleting and moving of files. Deletes and moves follow the project's choice: never, after a
+ * person's approval, or at once; source and destination both lie inside the grant's paths.
+ *
+ * @param app - The agent scope the routes join.
+ */
+export async function agentFileWritesRoutes(app: FastifyInstance): Promise<void> {
+  const bodyLimit = app.config.storage.maxUploadSizeBytes;
+
+  app.post<{ Params: { projectId: string }; Body: { path: string; content: string } }>(
+    '/projects/:projectId/files',
+    {
+      bodyLimit,
+      config: { agentFamily: 'write' },
+      schema: {
+        summary: 'Create a text file',
+        description:
+          'Only AsciiDoc and plain-text paths; upload other files. The folder must exist. On an instance where agents write ' +
+          'only with approval, a person decides first.',
+        params: { type: 'object', required: ['projectId'], properties: { projectId: UUID } },
+        body: {
+          type: 'object',
+          required: ['path', 'content'],
+          additionalProperties: false,
+          properties: { path: PATH_SCHEMA, content: { type: 'string', description: 'The whole text.' } },
+        },
+        response: {
+          201: WRITTEN_FILE_SCHEMA,
+          202: PENDING_WRITE_SCHEMA,
+          ...PROBLEM_RESPONSES,
+          400: problemResponse('A path that is no text file, or a malformed body.'),
+          409: problemResponse('`file_conflict`: a file is already there; or `git_operation_in_progress`.'),
+          413: problemResponse('More than the instance upload limit (`Agent-Limits: upload=`).'),
+        },
+      },
+    },
+    async (request, reply): Promise<AgentWrittenFileDto | AgentPendingWriteDto | FastifyReply> => {
+      const result = await request.server.agent.createFile.execute(agentReadRequest(request), {
+        projectId: ProjectId.create(request.params.projectId),
+        path: request.body.path,
+        content: request.body.content,
+      });
+      if (!result.success) return sendAgentError(reply, result.error);
+      const written = result.value;
+      if (written.kind === 'pending') return pendingWrite(reply, written.pendingActionId);
+      reply.status(201);
+      return { id: written.value.fileNodeId.value, path: written.value.path, version: null };
+    },
+  );
+
+  app.delete<{ Params: FileRouteParameters }>(
+    '/projects/:projectId/files/:fileId',
+    {
+      config: { agentFamily: 'write' },
+      schema: {
+        summary: 'Delete a file',
+        description: 'Deleted at once, after a person’s approval, or never, as the project chose.',
+        params: FILE_PARAMS,
+        response: { 204: { description: 'Deleted.', type: 'null' }, ...DELETE_MOVE_RESPONSES },
+      },
+    },
+    async (request, reply): Promise<AgentPendingWriteDto | FastifyReply> => {
+      const result = await request.server.agent.deleteFile.execute(agentReadRequest(request), {
+        projectId: ProjectId.create(request.params.projectId),
+        fileNodeId: FileNodeId.create(request.params.fileId),
+      });
+      if (!result.success) return sendAgentError(reply, result.error);
+      if (result.value.kind === 'pending') return pendingWrite(reply, result.value.pendingActionId);
+      return reply.status(204).send();
+    },
+  );
+
+  app.post<{ Params: FileRouteParameters; Body: { newPath: string } }>(
+    '/projects/:projectId/files/:fileId/move',
+    {
+      config: { agentFamily: 'write' },
+      schema: {
+        summary: 'Move or rename a file',
+        description:
+          'Moved at once, after a person’s approval, or never, as the project chose. The new path must lie inside the grant’s ' +
+          'paths too, else the answer is the 404 of a missing file. The folder must exist. References to the file are rewritten.',
+        params: FILE_PARAMS,
+        body: { type: 'object', required: ['newPath'], additionalProperties: false, properties: { newPath: PATH_SCHEMA } },
+        response: {
+          200: {
+            type: 'object',
+            required: ['id', 'path', 'referenceWarnings'],
+            properties: {
+              id: UUID,
+              path: { type: 'string' },
+              referenceWarnings: { type: 'array', items: { type: 'string' }, description: 'References that could not be rewritten.' },
+            },
+          },
+          ...DELETE_MOVE_RESPONSES,
+          400: problemResponse('The same path, or a malformed body.'),
+          409: problemResponse('`file_conflict`: a file is already at the new path; or `git_operation_in_progress`.'),
+        },
+      },
+    },
+    async (request, reply): Promise<AgentMovedFileDto | AgentPendingWriteDto | FastifyReply> => {
+      const result = await request.server.agent.moveFile.execute(agentReadRequest(request), {
+        projectId: ProjectId.create(request.params.projectId),
+        fileNodeId: FileNodeId.create(request.params.fileId),
+        newPath: request.body.newPath,
+      });
+      if (!result.success) return sendAgentError(reply, result.error);
+      const moved = result.value;
+      if (moved.kind === 'pending') return pendingWrite(reply, moved.pendingActionId);
+      return { id: moved.value.fileNodeId.value, path: moved.value.path, referenceWarnings: [...moved.value.referenceWarnings] };
     },
   );
 }

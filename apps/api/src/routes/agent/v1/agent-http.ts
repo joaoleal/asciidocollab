@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { AgentReadRequest, DomainError } from '@asciidocollab/domain';
+import type { AgentReadRequest, DomainError, PendingActionId } from '@asciidocollab/domain';
+import type { AgentPendingWriteDto } from '@asciidocollab/shared';
 import { domainErrorProblem, sendAgentProblem } from '../../../plugins/agent-problem-details';
 import { requestContextFrom } from '../../../lib/request-context';
 
@@ -73,7 +74,11 @@ const PROBLEM_SCHEMA = {
       properties: { reason: { type: 'string' }, detail: { type: 'string' } },
     },
     conflicts: CONFLICTS_SCHEMA,
-    currentVersion: { type: 'integer', description: 'On a `version_too_old`: the version the file is at now.' },
+    currentVersion: {
+      type: ['integer', 'string'],
+      description: 'On a `version_too_old`: the version the file is at now, a number for text and `sha256:<hex>` for a binary.',
+    },
+    reasons: { type: 'array', items: { type: 'string' }, description: 'On an `unsupported_media_type`: why the file was refused.' },
     index: { type: 'integer', description: 'On a refused claim: position of the region in the request.' },
     holder: HOLDER_SCHEMA,
     until: { ...DATE_TIME, description: 'On a refused claim: when the other claim lapses unless its agent goes on.' },
@@ -97,6 +102,40 @@ export const PROBLEM_RESPONSES = {
   404: problemResponse('Missing, or outside the grant: the two are indistinguishable.'),
   429: problemResponse('Rate limited; see `Retry-After`.'),
 } as const;
+
+/** JSON schema of a file an agent created, uploaded or replaced. */
+export const WRITTEN_FILE_SCHEMA = {
+  type: 'object',
+  required: ['id', 'path', 'version'],
+  properties: {
+    id: UUID,
+    path: { type: 'string' },
+    version: {
+      type: ['string', 'null'],
+      description: 'A binary’s `sha256:<hex>`, the `If-Match` of its next replacement; null for text, whose version comes with a read.',
+    },
+  },
+} as const;
+
+/** JSON schema of the answer to a write a person must approve first. */
+export const PENDING_WRITE_SCHEMA = {
+  type: 'object',
+  description: 'Nothing changed yet: a person decides. Follow it at `pending-actions/{id}`.',
+  required: ['pendingActionId'],
+  properties: { pendingActionId: UUID },
+} as const;
+
+/**
+ * Answers a write a person must approve first: 202 with what waits.
+ *
+ * @param reply - The reply whose status becomes 202.
+ * @param pendingActionId - What waits for the decision.
+ * @returns The body to send.
+ */
+export function pendingWrite(reply: FastifyReply, pendingActionId: PendingActionId): AgentPendingWriteDto {
+  reply.status(202);
+  return { pendingActionId: pendingActionId.value };
+}
 
 /**
  * Who asks and from where, as the read use cases take it. The authentication hook has run, so the

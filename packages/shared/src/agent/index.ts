@@ -10,3 +10,4 @@ export * from './events.dto';
 export * from './oversight.dto';
 export * from './presence.dto';
 export * from './edit-session.dto';
+export * from './file-writes.dto';

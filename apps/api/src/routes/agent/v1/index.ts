@@ -7,12 +7,13 @@ import { installAgentRateLimit } from '../../../plugins/agent-rate-limit';
 import { agentEditSessionsRoutes } from './edit-sessions';
 import { agentEditsRoutes } from './edits';
 import { agentEventsRoutes } from './events';
-import { agentFilesRoutes } from './files';
+import { agentFileWritesRoutes, agentFilesRoutes } from './files';
 import { agentMeRoutes } from './me';
 import { agentOutlineRoutes } from './outline';
 import { agentProjectsRoutes } from './projects';
 import { agentReviewRoutes } from './review';
 import { agentSearchRoutes } from './search';
+import { agentUploadsRoutes } from './uploads';
 
 /** Where the agent interface lives. */
 export const AGENT_API_PREFIX = '/agent/v1';
@@ -77,6 +78,8 @@ export async function agentV1Routes(app: FastifyInstance): Promise<void> {
         await scope.register(agentSearchRoutes);
         await scope.register(agentReviewRoutes);
         await scope.register(agentEditsRoutes);
+        await scope.register(agentFileWritesRoutes);
+        await scope.register(agentUploadsRoutes);
         await scope.register(agentEditSessionsRoutes);
         await scope.register(agentEventsRoutes);
       });
