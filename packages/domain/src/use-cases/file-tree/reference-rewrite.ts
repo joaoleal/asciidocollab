@@ -162,10 +162,12 @@ function splitTarget(reference: Reference): { pathPart: string; fragment?: strin
 }
 
 /**
- * How many included events the scope walks of one rewrite replay between them. Ample for a large book,
- * whose includes mostly hold text rather than attribute entries; past it, includes stop applying.
+ * How many lines of included files the scope walks of one rewrite read, plus included events they
+ * replay, between them. The walks run on the request's thread, so this caps how long one rename can
+ * hold it (about a tenth of a second). Ample for a large book, whose parts are read once and mostly hold
+ * text rather than attribute entries; past it, includes stop applying and the rename warns instead.
  */
-const REWRITE_INCLUDED_EVENTS = 5_000_000;
+const REWRITE_INCLUDED_WORK = 1_000_000;
 
 /**
  * Whether a rewritten image target still names, in every render, the file that render read before the
@@ -243,7 +245,7 @@ export async function rewriteReferencesForPathChanges(
     .map((intrinsics) => projectInheritedScopes(documentsScanned, mainFileId, projectSeed, intrinsics));
   // Each included part is parsed once for the whole rewrite, and all the walks share one work budget,
   // so a project that includes large parts many times cannot hold the request for long.
-  const parsedParts = new IncludedPartsCache(REWRITE_INCLUDED_EVENTS);
+  const parsedParts = new IncludedPartsCache(REWRITE_INCLUDED_WORK);
 
   for (const { node, content, original, document } of scanned) {
     const fromPath = stripLeadingSlash(node.path.value);

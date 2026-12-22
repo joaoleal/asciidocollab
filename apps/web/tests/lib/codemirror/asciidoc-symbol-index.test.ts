@@ -232,6 +232,23 @@ describe('buildProjectSymbolIndex attribute scopes', () => {
     expect(scope.get('imagesdir')).toBe('images');
   });
 
+  test('reads and parses an included file once for every scope one index answers', () => {
+    const files: Record<string, string> = { main: '= T\ninclude::chapter1.adoc[]\n\nimage::x.png[]\n', chapter1: ':imagesdir: images\n' };
+    const reads: string[] = [];
+    const index = buildProjectSymbolIndex('main', (id) => {
+      reads.push(id);
+      return files[id] ?? null;
+    }, resolveInclude, 'main', pathOf);
+    const position = files.main.indexOf('image::');
+    reads.length = 0;
+
+    for (let call = 0; call < 3; call += 1) {
+      expect(index.attributeScopesAt('main', [position])[0].get('imagesdir')).toBe('images');
+    }
+
+    expect(reads.filter((id) => id === 'chapter1')).toHaveLength(1);
+  });
+
   test('the PDF render takes its own conditional branches', () => {
     const files: Record<string, string> = {
       main: 'ifdef::backend-html5[]\n:imagesdir: web\nendif::[]\nifdef::backend-pdf[]\ninclude::chapter1.adoc[]\nendif::[]\n\nimage::x.png[]\n',

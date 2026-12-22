@@ -8,6 +8,7 @@ import {
   resolveRenderedAttributeScopesAt,
   effectiveLevelOffset,
   readsAsUri,
+  IncludedPartsCache,
   type IncludeGraphResult,
 } from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../asciidoc/sandbox-path';
@@ -232,6 +233,10 @@ export function buildProjectSymbolIndex(
   // instance so repeated reads are O(1); the index is rebuilt (new instance, fresh cache) whenever
   // content changes, so the cache can never go stale (#7).
   const offsetCache = new Map<string, number>();
+  // The parsed parts of the files includes take, shared by every scope this index answers (each
+  // preview render, completion and link click asks): an included chapter is parsed once per index
+  // instance, not once per question. Like `offsetCache`, it lives as long as the content it read.
+  const parsedParts = new IncludedPartsCache();
 
   return {
     tree,
@@ -258,7 +263,7 @@ export function buildProjectSymbolIndex(
         projectDefaults: options,
         inherited: graph.inheritedAttributes.get(fileId),
         inheritedUnsets: graph.inheritedUnsets.get(fileId),
-        includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: renderGatingAttributes(intrinsics, options) },
+        includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: renderGatingAttributes(intrinsics, options), parsedParts },
       });
     },
     resolveXref: (target) =>

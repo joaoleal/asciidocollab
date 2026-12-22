@@ -231,42 +231,52 @@ export class IncludedPartsCache {
   private readonly parts = new Map<string, WalkEvent[]>();
 
   /**
-   * @param budget - How many included events all the walks sharing this cache may replay between
-   *   them; once spent, they expand no further include. Unlimited by default: each walk still has
+   * @param budget - How many lines of included files all the walks sharing this cache may read, plus
+   *   included events they may replay, between them; once spent, they expand no further include. Unlimited by default: each walk still has
    *   its own {@link MAX_INCLUDED_EVENTS}.
    */
   constructor(private budget: number = Number.POSITIVE_INFINITY) {}
 
   /**
-   * Takes `events` from the shared budget when it holds that many.
+   * Takes `units` from the shared budget when it holds that many.
    *
-   * @param events - How many included events a walk is about to replay.
+   * @param units - How many lines a walk is about to read or included events it is about to replay.
    * @returns Whether the budget covered them; when false nothing was taken.
    */
-  spend(events: number): boolean {
-    if (events > this.budget) return false;
-    this.budget -= events;
+  spend(units: number): boolean {
+    if (units > this.budget) return false;
+    this.budget -= units;
     return true;
   }
 
   /**
-   * The document-order events of the part of a file one include takes, parsed on first use.
+   * The document-order events of the part of a file an include takes, parsed on first use. Reading a
+   * part costs a unit of the budget per line of its file, whatever it sets: otherwise many `lines=` or
+   * `tag=` selections of one large file would each parse it again for free.
    *
    * @param fileId - Which file the include names, as `read` knows it.
    * @param attributeList - The include directive's attribute list, which may select lines or tags.
    * @param read - Returns the file's content, or null if unavailable.
-   * @returns The events, empty for a file that cannot be read.
+   * @returns The events, empty for a file that cannot be read; null when the budget cannot cover
+   *   reading the part.
    */
-  eventsOf(fileId: string, attributeList: string, read: (fileId: string) => string | null): WalkEvent[] {
+  eventsOf(fileId: string, attributeList: string, read: (fileId: string) => string | null): WalkEvent[] | null {
     const key = `${fileId}\n${attributeList}`;
-    let events = this.parts.get(key);
-    if (events === undefined) {
-      const content = read(fileId);
-      events = content === null ? [] : documentOrderEvents(selectIncludedLines(content, attributeList));
-      this.parts.set(key, events);
-    }
+    const known = this.parts.get(key);
+    if (known !== undefined) return known;
+    const content = read(fileId);
+    if (content !== null && !this.spend(lineCount(content))) return null;
+    const events = content === null ? [] : documentOrderEvents(selectIncludedLines(content, attributeList));
+    this.parts.set(key, events);
     return events;
   }
+}
+
+/** How many lines `content` has, counting a last line without a line break. */
+function lineCount(content: string): number {
+  let lines = content.length > 0 && !content.endsWith('\n') ? 1 : 0;
+  for (let index = content.indexOf('\n'); index !== -1; index = content.indexOf('\n', index + 1)) lines += 1;
+  return lines;
 }
 
 /** A walk's step, and whether it has applied every include so far. */
@@ -360,11 +370,14 @@ function attributeFolder(
         });
         return;
       }
+      // The depth and expansion limits are the include assembler's own, and the walk counts from the
+      // file rather than the main file, so the render has reached them too: it drops the include as
+      // well, and the scope stays the one it renders with. Only the work budget below is the walk's own.
       if (chain.length > MAX_INCLUDE_DEPTH) return;
       const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
       if (includedId === null || chain.includes(includedId) || expansions >= MAX_INCLUDE_EXPANSIONS) return;
       const part = parsedParts.eventsOf(includedId, event.match[2], includes.readContent);
-      if (replayed + part.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.length)) {
+      if (part === null || replayed + part.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.length)) {
         unaffordable = true;
         return;
       }

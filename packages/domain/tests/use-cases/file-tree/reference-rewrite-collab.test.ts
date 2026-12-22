@@ -727,6 +727,28 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     expect(await read(mainPath)).toBe(text);
   });
 
+  it('reads and replays about a million lines and events of included files per rename, then warns', async () => {
+    await setProjectImagesdir('images');
+    // Each document's two renders replay the whole chapter; reading it once costs as many lines again.
+    await write(chapterPath, ':a: 1\n'.repeat(MAX_INCLUDED_EVENTS - 1));
+    const documents = 8;
+    for (let index = 0; index < documents; index += 1) {
+      const path = FilePath.create(`/doc-${index}.adoc`);
+      await fileNodeRepo.save(new FileNode(
+        FileNodeId.create(`dd0e8400-e29b-41d4-a716-4466554400${String(10 + index)}`), projectId, rootId, `doc-${index}.adoc`,
+        FileNodeType.create('file'), path,
+      ));
+      await write(path, 'include::docs/parts/chapter.adoc[]\n\nimage::pic.png[]\n');
+    }
+
+    const result = await rewrite([['images/pic.png', 'images/photo.png']]);
+
+    // One read and four documents' two walks fit in a million; the other four documents do not.
+    expect(result.rewrittenFiles).toBe(4);
+    expect(result.warnings).toHaveLength(documents - 4);
+    expect(result.warnings).toEqual(Array.from({ length: documents - 4 }, () => expect.stringContaining('it includes too much')));
+  });
+
   it('rewrites an image both renders read from different folders when the rename moves both alike', async () => {
     await setProjectImagesdir('images');
     await write(mainPath, pdfImagesdirAbove('logo.png'));

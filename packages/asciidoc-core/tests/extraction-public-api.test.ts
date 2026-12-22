@@ -429,7 +429,8 @@ describe('resolveRenderedAttributeScopesAt', () => {
     });
 
     test('walks that share a work budget stop expanding includes once it is spent', () => {
-      const parsedParts = new IncludedPartsCache(1);
+      // Exactly one walk's worth: reading a.adoc's one line, then replaying its one event.
+      const parsedParts = new IncludedPartsCache(2);
       const files = new Map([['main.adoc', 'include::a.adoc[]\n\nimage::x.png[]\n'], ['a.adoc', ':imagesdir: images\n']]);
       const scopeWith = () => resolveRenderedAttributeScopesAt(files.get('main.adoc') ?? '', [20], {
         includes: {
@@ -440,6 +441,23 @@ describe('resolveRenderedAttributeScopesAt', () => {
         },
       })[0].get('imagesdir');
       expect([scopeWith(), scopeWith()]).toEqual(['images', undefined]);
+    });
+
+    test('reading a part counts against the shared work budget, however few attributes it sets', () => {
+      const files = new Map([['main.adoc', 'include::a.adoc[]\n\nimage::x.png[]\n'], ['a.adoc', `${'Text.\n'.repeat(50)}:imagesdir: images\n`]]);
+      const positionWith = (budget: number) => resolveRenderedPositionsAt(files.get('main.adoc') ?? '', [20], {
+        includes: {
+          fileId: 'main.adoc',
+          readContent: (id) => files.get(id) ?? null,
+          resolveInclude: (_from, target) => target,
+          parsedParts: new IncludedPartsCache(budget),
+        },
+      })[0];
+
+      expect(positionWith(10)).toMatchObject({ complete: false });
+      expect(positionWith(10).scope.get('imagesdir')).toBeUndefined();
+      expect(positionWith(52)).toMatchObject({ complete: true });
+      expect(positionWith(52).scope.get('imagesdir')).toBe('images');
     });
 
     test('a file included again applies again', () => {
