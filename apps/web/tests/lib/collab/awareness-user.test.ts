@@ -1,5 +1,5 @@
 // Tests for apps/web/src/lib/collab/awareness-user.ts
-import { buildAwarenessUser, peerAvatarKey, readPeerUser } from '@/lib/collab/awareness-user';
+import { buildAwarenessUser, cleanPeerColors, peerAvatarKey, readPeerUser } from '@/lib/collab/awareness-user';
 import { colorForUser } from '@/lib/collab/color-for-user';
 import { PRESENCE_COLOR_PALETTE } from '@/lib/editor-config';
 
@@ -64,5 +64,13 @@ describe('readPeerUser', () => {
     for (const color of ['', 'red;background:url(x)', '#12', 'var(--x)']) {
       expect(readPeerUser({ userId: 'u-1', name: 'Alice', color, colorLight: color })).toMatchObject(colorForUser('u-1'));
     }
+  });
+});
+
+describe('cleanPeerColors', () => {
+  test('gives a peer without an id the stock caret colour, as its caret would have', () => {
+    const states = new Map<number, Record<string, unknown>>([[2, { user: { name: 'x', color: 'red; inset: 0' } }]]);
+    cleanPeerColors(states, 1);
+    expect(states.get(2)?.user).toEqual({ name: 'x', color: '#30bced', colorLight: '#30bced33' });
   });
 });

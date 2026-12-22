@@ -27,6 +27,9 @@ export type PeerAwarenessUser = { readonly [Field in keyof AwarenessUser]?: unkn
 // The label for a peer that published no usable name, on its caret and in the presence lists alike.
 const ANONYMOUS_PEER_NAME = 'Anonymous';
 
+// y-codemirror's own default for a peer that publishes no colour.
+const STOCK_PEER_COLOR = { color: '#30bced', colorLight: '#30bced33' };
+
 // The colours this app publishes are hex; anything else (an empty string, a CSS expression) is not used.
 // A caret colour is opaque, since its flag's text colour is worked out from it; a tint may be translucent.
 const OPAQUE_HEX_COLOR = /^#(?:[\da-f]{3}|[\da-f]{6})$/i;
@@ -68,7 +71,8 @@ export function cleanPeerColors(states: Map<number, Record<string, unknown>>, lo
   for (const [clientId, state] of states) {
     if (clientId === localClientId || typeof state.user !== 'object' || state.user === null) continue;
     const user: PeerAwarenessUser = state.user;
-    const derived = colorForUser(typeof user.userId === 'string' ? user.userId : '');
+    // Without an id there is no ring colour to match, so the stock y-codemirror default applies.
+    const derived = typeof user.userId === 'string' && user.userId !== '' ? colorForUser(user.userId) : STOCK_PEER_COLOR;
     const color = peerColor(user.color, derived.color);
     const colorLight = peerTint(user.colorLight, derived.colorLight);
     if (color !== user.color || colorLight !== user.colorLight) state.user = { ...user, color, colorLight };
