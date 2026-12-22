@@ -555,6 +555,7 @@ model GitOperation {
   kind              GitOperationKind
   state             GitOperationState @default(QUEUED)
   branch            String?
+  expectedCommits   String[]          @default([]) // a push a person approved: the exact outgoing commits, newest first, it may send; empty for any other operation
   triggeredByUserId String            @db.Uuid
   progress          Int               @default(0) // 0..100
   heartbeatAt       DateTime? // worker liveness; a stale heartbeat on a non-terminal op → swept to FAILED

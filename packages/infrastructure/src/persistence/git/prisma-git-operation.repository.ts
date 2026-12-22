@@ -69,6 +69,7 @@ type GitOperationRow = {
   kind: GitOperationKind;
   state: GitOperationState;
   branch: string | null;
+  expectedCommits: string[] | null;
   triggeredByUserId: string;
   progress: number;
   heartbeatAt: Date | null;
@@ -207,6 +208,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
               kind: input.kind,
               triggeredByUserId: input.triggeredByUserId.value,
               branch: input.branch ?? null,
+              expectedCommits: [...(input.expectedCommits ?? [])],
             },
           }),
         );
@@ -237,6 +239,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
           kind: input.kind,
           triggeredByUserId: input.triggeredByUserId.value,
           branch: input.branch ?? null,
+          expectedCommits: [...(input.expectedCommits ?? [])],
           state: 'RUNNING',
           heartbeatAt: now,
           startedAt: now,
@@ -289,7 +292,7 @@ export class PrismaGitOperationRepository implements WithdrawableFetchRepository
       FROM candidate
       WHERE g."id" = candidate."id"
       RETURNING
-        g."id", g."projectId", g."kind", g."state", g."branch", g."triggeredByUserId",
+        g."id", g."projectId", g."kind", g."state", g."branch", g."expectedCommits", g."triggeredByUserId",
         g."progress", g."heartbeatAt", g."claimId", g."workerId", g."errorCode", g."driftSummary", g."startedAt", g."finishedAt", g."createdAt";
     `;
 
@@ -642,6 +645,7 @@ function toDomainGitOperation(record: GitOperationRow): GitOperation {
     record.createdAt,
     parseDriftSummary(record.driftSummary),
     record.claimId,
+    record.expectedCommits ?? [],
   );
 }
 

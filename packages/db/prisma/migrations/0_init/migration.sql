@@ -290,6 +290,7 @@ CREATE TABLE "GitOperation" (
     "kind" "GitOperationKind" NOT NULL,
     "state" "GitOperationState" NOT NULL DEFAULT 'QUEUED',
     "branch" TEXT,
+    "expectedCommits" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "triggeredByUserId" UUID NOT NULL,
     "progress" INTEGER NOT NULL DEFAULT 0,
     "heartbeatAt" TIMESTAMP(3),

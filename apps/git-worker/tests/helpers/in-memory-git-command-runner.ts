@@ -34,6 +34,7 @@ import type {
   GitMergeInput,
   GitMergeOutcome,
   GitPreviewPullInput,
+  GitPreviewPushInput,
   GitPreviewPullResult,
   GitPreviewPushResult,
   GitPushError,
@@ -156,6 +157,9 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   readonly previewPullCalls: { projectId: ProjectId; input: GitPreviewPullInput }[] = [];
 
   private readonly previewPullResults = new Map<string, GitPreviewPullResult>();
+  /** Every call made to `previewPush`, in call order. */
+  readonly previewPushCalls: { projectId: ProjectId; input: GitPreviewPushInput }[] = [];
+  private readonly previewPushResults = new Map<string, GitPreviewPushResult>();
 
   /** Configures `previewPull` to answer `result` for `projectId`. */
   seedPreviewPull(projectId: ProjectId, result: GitPreviewPullResult): void {
@@ -183,6 +187,11 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
   /** Configures `push` to return `result` for a project. */
   seedPush(projectId: ProjectId, result: GitPushResult): void {
     this.pushResults.set(projectId.value, result);
+  }
+
+  /** Configures what `previewPush` says a push of a project would send. */
+  seedPreviewPush(projectId: ProjectId, result: GitPreviewPushResult): void {
+    this.previewPushResults.set(projectId.value, result);
   }
 
   /** Configures `push` to fail for a project, taking priority over any seeded result. */
@@ -730,8 +739,13 @@ export class InMemoryGitCommandRunner implements GitCommandRunner {
     return { success: true, value: result };
   }
 
-  async previewPush(): Promise<Result<GitPreviewPushResult, GitCommandFailedError>> {
-    throw new Error('not used by these tests');
+  async previewPush(projectId: ProjectId, input: GitPreviewPushInput): Promise<Result<GitPreviewPushResult, GitCommandFailedError>> {
+    this.previewPushCalls.push({ projectId, input });
+    const result = this.previewPushResults.get(projectId.value);
+    if (!result) {
+      throw new Error(`no previewPush result seeded for ${projectId.value}`);
+    }
+    return { success: true, value: result };
   }
 
   async amendCommit(projectId: ProjectId, input: GitAmendInput): Promise<Result<GitCommitResult, GitAmendError>> {

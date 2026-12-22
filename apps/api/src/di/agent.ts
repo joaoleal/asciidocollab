@@ -796,7 +796,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     DELETE: new DeleteFileExecutor(files),
     MOVE: new MoveFileExecutor(files),
     BINARY_REPLACE: new BinaryReplaceExecutor(files),
-    PUSH: new PushExecutor({ ...files, members, gitOperations: input.gitOperations, ...(input.onGitOperationQueued === undefined ? {} : { onQueued: input.onGitOperationQueued }) }),
+    PUSH: new PushExecutor({ ...files, members, gitOperations: input.gitOperations, git: input.projectGit, ...(input.onGitOperationQueued === undefined ? {} : { onQueued: input.onGitOperationQueued }) }),
   };
   const editSessions: AgentSessionDependencies = {
     ...reads,

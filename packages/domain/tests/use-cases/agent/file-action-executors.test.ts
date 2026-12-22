@@ -17,17 +17,28 @@ import {
   StagedAssetId,
   SweepPendingActionsUseCase,
 } from '../../../src';
-import type { AgentFileWriteResult, DomainError, EnqueueGitOperationInput, GitOperation, PendingAction, PendingActionId, ProjectAgentPolicyChange, Result } from '../../../src';
+import type { AgentFileWriteResult, DomainError, EnqueueGitOperationInput, GitOperation, JsonObject, PendingAction, PendingActionId, ProjectAgentPolicyChange, Result } from '../../../src';
 import { AUDIT_AGENT_FILE_CREATED, AUDIT_AGENT_FILE_DELETED, AUDIT_AGENT_FILE_REPLACED, AUDIT_AGENT_FILE_UPLOADED } from '../../../src/audit-actions';
 import { GRANT, NOW, PROJECT, USER } from './agent-read-world';
 import { OWNER } from './agent-edit-world';
 import { fileWorld, type FileWorld } from './agent-file-world';
 import { stageBytes } from '../../../src/use-cases/agent/agent-file-support';
+import { InMemoryProjectGitAccess, type FakeCommit } from '../../ports/git/in-memory-project-git-access';
 
 const REQUEST = { principal: { grantId: GRANT } };
 const PNG = Buffer.from('a picture');
 const NEW_PNG = Buffer.from('another picture');
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+/** The commits a push would send, newest first, when the agent asked for it. */
+const OUTGOING = ['b'.repeat(40), 'a'.repeat(40)];
+
+/** A push request as the agent's request keeps it: the branch and the commits it listed. */
+const LISTED_PUSH: JsonObject = { branch: 'main', commits: [...OUTGOING] };
+
+function commitOf(hash: string): FakeCommit {
+  return { hash, message: `commit ${hash.slice(0, 7)}`, authorName: 'Writer', authoredAt: NOW, files: [] };
+}
 
 const ALLOW_PUSH: ProjectAgentPolicyChange = {
   mode: 'ALLOWED',
@@ -41,6 +52,8 @@ const ALLOW_PUSH: ProjectAgentPolicyChange = {
 interface ExecutorWorld extends FileWorld {
   /** Every push queued, as handed to the queue. */
   readonly queued: EnqueueGitOperationInput[];
+  /** The project's repository, as the process that runs git would answer about it. */
+  readonly git: InMemoryProjectGitAccess;
   approve(actionId: PendingActionId, options?: { actorId?: typeof USER; reauthenticatedAt?: Date | null }): ReturnType<ApprovePendingAction['execute']>;
   reject(actionId: PendingActionId): ReturnType<RejectPendingAction['execute']>;
   action(actionId: PendingActionId): Promise<PendingAction>;
@@ -49,6 +62,8 @@ interface ExecutorWorld extends FileWorld {
 async function executorWorld(setup: Parameters<typeof fileWorld>[0] = {}): Promise<ExecutorWorld> {
   const world = await fileWorld({ grant: { scopes: ['projects:read', 'files:read', 'files:write', 'files:create', 'files:delete', 'review:write', 'git:commit'] }, ...setup });
   const queued: EnqueueGitOperationInput[] = [];
+  const git = new InMemoryProjectGitAccess();
+  git.connect(PROJECT, { branch: 'main', commits: OUTGOING.map(commitOf), unpushed: OUTGOING.length });
   const gitOperations = {
     async enqueue(input: EnqueueGitOperationInput): Promise<GitOperation> {
       queued.push(input);
@@ -64,13 +79,14 @@ async function executorWorld(setup: Parameters<typeof fileWorld>[0] = {}): Promi
       MOVE: new MoveFileExecutor(world.files),
       BINARY_REPLACE: new BinaryReplaceExecutor(world.files),
       DIRECT_WRITE: new DirectWriteExecutor(world.files, new HeldEditExecutor(world.direct)),
-      PUSH: new PushExecutor({ ...world.files, members: world.members, gitOperations }),
+      PUSH: new PushExecutor({ ...world.files, members: world.members, gitOperations, git }),
     },
   });
   const reject = new RejectPendingAction({ ...world.approvals, staged });
   return {
     ...world,
     queued,
+    git,
     approve: (actionId, { actorId = USER, reauthenticatedAt } = {}) =>
       approve.execute({ actorId, projectId: PROJECT, actionId, ...(reauthenticatedAt === undefined ? {} : { reauthenticatedAt }) }),
     reject: (actionId) => reject.execute({ actorId: USER, projectId: PROJECT, actionId }),
@@ -105,7 +121,7 @@ async function replaceWaits(world: ExecutorWorld) {
   return { file, actionId };
 }
 
-async function pushWaits(world: ExecutorWorld, payload: Record<string, string | boolean> = {}) {
+async function pushWaits(world: ExecutorWorld, payload: JsonObject = LISTED_PUSH) {
   const grant = await world.grants.findById(GRANT);
   if (grant === null) throw new Error('no grant');
   const kept = await world.createPendingAction.execute({ grant, agentName: 'Writer', projectId: PROJECT, kind: 'PUSH', requestedById: null, payload, effects: ['Pushes main'] });
@@ -303,19 +319,48 @@ describe('approving a push', () => {
     expect(world.queued).toEqual([]);
   });
 
-  it('queues the push as the approver, through the same queue a person’s push uses', async () => {
+  it('queues the push as the approver, through the same queue a person’s push uses, held to the branch and commits listed', async () => {
     const world = await executorWorld({ policy: ALLOW_PUSH });
     const actionId = await pushWaits(world);
     const approved = await world.approve(actionId, { actorId: OWNER, reauthenticatedAt: new Date(NOW.getTime() - 60_000) });
     expect(approved).toMatchObject({ success: true, value: { state: 'APPLIED' } });
-    expect(world.queued).toEqual([{ projectId: PROJECT, kind: 'PUSH', triggeredByUserId: OWNER, branch: null }]);
+    expect(world.queued).toEqual([{ projectId: PROJECT, kind: 'PUSH', triggeredByUserId: OWNER, branch: 'main', expectedCommits: OUTGOING }]);
   });
 
   it('never forces, whatever the request says', async () => {
     const world = await executorWorld({ policy: ALLOW_PUSH });
-    const actionId = await pushWaits(world, { force: true, branch: '+main' });
+    const actionId = await pushWaits(world, { force: true, branch: 'main', commits: [...OUTGOING] });
     await world.approve(actionId, { reauthenticatedAt: NOW });
-    expect(world.queued).toEqual([{ projectId: PROJECT, kind: 'PUSH', triggeredByUserId: USER, branch: null }]);
+    expect(world.queued).toEqual([{ projectId: PROJECT, kind: 'PUSH', triggeredByUserId: USER, branch: 'main', expectedCommits: OUTGOING }]);
+  });
+
+  it('fails, pushing nothing, when a commit was made since the agent asked', async () => {
+    const world = await executorWorld({ policy: ALLOW_PUSH });
+    const actionId = await pushWaits(world);
+    const repository = world.git.repositories.get(PROJECT.value);
+    if (repository === undefined) throw new Error('no repository');
+    repository.commits.unshift(commitOf('c'.repeat(40)));
+    repository.unpushed += 1;
+    const approved = await world.approve(actionId, { reauthenticatedAt: NOW });
+    expect(approved).toMatchObject({ success: true, value: { state: 'FAILED', failureReason: expect.stringContaining('Nothing was pushed') } });
+    expect(world.queued).toEqual([]);
+  });
+
+  it('fails, pushing nothing, when another branch is checked out since', async () => {
+    const world = await executorWorld({ policy: ALLOW_PUSH });
+    const actionId = await pushWaits(world);
+    const repository = world.git.repositories.get(PROJECT.value);
+    if (repository === undefined) throw new Error('no repository');
+    repository.branch = 'release';
+    expect(await world.approve(actionId, { reauthenticatedAt: NOW })).toMatchObject({ success: true, value: { state: 'FAILED' } });
+    expect(world.queued).toEqual([]);
+  });
+
+  it('fails, pushing nothing, when the request names no branch and commits', async () => {
+    const world = await executorWorld({ policy: ALLOW_PUSH });
+    const actionId = await pushWaits(world, { force: true, branch: '+main' });
+    expect(await world.approve(actionId, { reauthenticatedAt: NOW })).toMatchObject({ success: true, value: { state: 'FAILED' } });
+    expect(world.queued).toEqual([]);
   });
 
   it('fails when the project stopped taking push requests', async () => {

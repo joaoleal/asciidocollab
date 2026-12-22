@@ -72,6 +72,9 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
       null,
       null,
       new Date(),
+      null,
+      null,
+      [...(input.expectedCommits ?? [])],
     );
     this.store(operation);
     return operation;
@@ -136,6 +139,7 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
         operation.createdAt,
         operation.driftSummary,
         operation.claimId,
+        operation.expectedCommits,
       ),
     );
     return true;
@@ -170,6 +174,7 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
       operation.createdAt,
       toState === 'SUCCEEDED' ? (input.driftSummary ?? null) : null,
       toState === 'RUNNING' ? randomUUID() : operation.claimId,
+      operation.expectedCommits,
     );
     this.store(transitioned);
     return { success: true, value: transitioned };
@@ -329,6 +334,7 @@ export class InMemoryGitOperationRepository implements GitOperationRepository {
       operation.createdAt,
       null,
       randomUUID(),
+      operation.expectedCommits,
     );
     this.store(claimed);
     return claimed;

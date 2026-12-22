@@ -5,6 +5,7 @@ import { NonFastForwardError } from '../../../src/errors/git/non-fast-forward';
 import { RepositoryUnreachableError } from '../../../src/errors/git/repository-unreachable';
 import { AuthenticationFailedError } from '../../../src/errors/git/authentication-failed';
 import { GitCommandFailedError } from '../../../src/errors/git/git-command-failed';
+import { PushChangedSinceApprovalError } from '../../../src/errors/git/push-changed-since-approval';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { GitRepository } from '../../../src/entities/git-repository';
 import { GitRepositoryId } from '../../../src/value-objects/ids/git-repository-id';
@@ -24,6 +25,11 @@ const REMOTE_URL = 'https://github.com/example/repo.git';
 const CURRENT_BRANCH = 'main';
 const TOKEN = 'ghp_super-secret-token-value';
 const NEW_HEAD = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+
+/** A commit as the outgoing list names it. */
+function entry(hash: string) {
+  return { hash, message: 'm', authorEmail: 'a@example.com', authorName: 'A', authoredAt: new Date('2024-01-01T00:00:00.000Z') };
+}
 
 async function memberRepoWithRole(role: string | null): Promise<InMemoryProjectMemberRepository> {
   const repo = new InMemoryProjectMemberRepository();
@@ -142,6 +148,49 @@ describe('PushChangesUseCase', () => {
     // Everything else about the row is preserved from the loaded one.
     expect(saved?.currentBranch).toBe(CURRENT_BRANCH);
     expect(saved?.remoteUrl).toBe(REMOTE_URL);
+  });
+
+  describe('a push a person approved', () => {
+    const APPROVED = ['c'.repeat(40), 'b'.repeat(40)];
+    const approved = { branch: CURRENT_BRANCH, commits: APPROVED };
+
+    test('pushes when the branch and the outgoing commits are still the ones approved', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedPreviewPush(PROJECT_ID, { outgoing: APPROVED.map(entry), changedPaths: [] });
+      harness.commandRunner.seedPush(PROJECT_ID, { headCommit: NEW_HEAD });
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, token: TOKEN, approved });
+
+      expect(result.success).toBe(true);
+      expect(harness.commandRunner.previewPushCalls.map((call) => call.input.branch)).toEqual([CURRENT_BRANCH]);
+      expect(harness.commandRunner.pushCalls).toHaveLength(1);
+    });
+
+    test.each([
+      ['a commit made since', ['d'.repeat(40), ...APPROVED]],
+      ['a commit taken away since', [APPROVED[1]]],
+      ['other commits', ['e'.repeat(40), 'f'.repeat(40)]],
+    ])('pushes nothing when the outgoing commits differ: %s', async (_case, outgoing) => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedPreviewPush(PROJECT_ID, { outgoing: outgoing.map(entry), changedPaths: [] });
+      harness.commandRunner.seedPush(PROJECT_ID, { headCommit: NEW_HEAD });
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, token: TOKEN, approved });
+
+      expect(!result.success && result.error).toBeInstanceOf(PushChangedSinceApprovalError);
+      expect(harness.commandRunner.pushCalls).toEqual([]);
+    });
+
+    test('pushes nothing when another branch is checked out', async () => {
+      const harness = await buildHarness();
+      harness.commandRunner.seedPreviewPush(PROJECT_ID, { outgoing: APPROVED.map(entry), changedPaths: [] });
+      harness.commandRunner.seedPush(PROJECT_ID, { headCommit: NEW_HEAD });
+
+      const result = await harness.useCase.execute({ actorId: ACTOR_ID, projectId: PROJECT_ID, token: TOKEN, approved: { ...approved, branch: 'release' } });
+
+      expect(!result.success && result.error).toBeInstanceOf(PushChangedSinceApprovalError);
+      expect(harness.commandRunner.pushCalls).toEqual([]);
+    });
   });
 
   test('a non-fast-forward rejection refuses with NonFastForwardError and leaves the row unchanged', async () => {

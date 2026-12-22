@@ -70,6 +70,11 @@ export interface EnqueueGitOperationInput {
   /** The branch this operation targets, when applicable. */
   branch?: string | null;
   /**
+   * For a push, the exact commits it may send, newest first, as listed to the person who approved it.
+   * The worker pushes only while `branch` is checked out and these are exactly its outgoing commits.
+   */
+  expectedCommits?: readonly string[];
+  /**
    * Writes what the operation will read once it runs (the repository link, the credential). Called by
    * {@link GitOperationRepository.enqueue} only once it is certain the operation will be queued: no
    * other operation is active and nothing else holds the project, so a refused request never

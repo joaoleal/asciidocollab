@@ -193,6 +193,25 @@ describe('PrismaGitOperationRepository', () => {
       expect(await repo.claimNextQueued(30_000)).toBeNull();
     });
 
+    it('hands the worker the branch and the exact commits an approved push may send', async () => {
+      const { project, owner } = await setupProjectAndUser();
+      const commits = ['b'.repeat(40), 'a'.repeat(40)];
+
+      const queued = await repo.enqueue({ projectId: project.id, kind: 'PUSH', triggeredByUserId: owner.id, branch: 'main', expectedCommits: commits });
+      const claimed = await repo.claimNextQueued(30_000);
+
+      expect(queued.expectedCommits).toEqual(commits);
+      expect(claimed?.branch).toBe('main');
+      expect(claimed?.expectedCommits).toEqual(commits);
+    });
+
+    it('holds a person’s own push to nothing in particular', async () => {
+      const { project, owner } = await setupProjectAndUser();
+      await repo.enqueue({ projectId: project.id, kind: 'PUSH', triggeredByUserId: owner.id, branch: null });
+      const claimed = await repo.claimNextQueued(30_000);
+      expect(claimed?.expectedCommits).toEqual([]);
+    });
+
     it('reports a project deleted before the operation was queued as not found', async () => {
       const { owner } = await setupProjectAndUser();
       const gone = createTestProject();

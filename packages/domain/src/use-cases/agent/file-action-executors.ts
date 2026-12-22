@@ -8,12 +8,16 @@ import type { DomainError } from '../../errors/domain-error';
 import { FileConflictError } from '../../errors/file-tree/file-conflict';
 import { GitOperationInProgressError } from '../../errors/git/git-operation-in-progress';
 import type { GitOperationRepository } from '../../ports/git/git-operation-repository';
+import type { ProjectGitAccess } from '../../ports/git/project-git-access';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { AgentAuthorizationAllowed } from '../../services/agent-authorizer';
+import type { JsonObject } from '../../types/json';
 import type { Result } from '../../types/result';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { MimeType } from '../../value-objects/files/mime-type';
+import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { StagedAssetId } from '../../value-objects/ids/staged-asset-id';
+import type { UserId } from '../../value-objects/ids/user-id';
 import { AUDIT_AGENT_FILE_CREATED, AUDIT_AGENT_FILE_DELETED, AUDIT_AGENT_FILE_MOVED } from '../../audit-actions';
 import { discardStagedAsset } from '../sweeps/sweep-staged-assets';
 import { checkUpload, replaceFile, uploadFile } from './agent-binary-writes';
@@ -303,6 +307,8 @@ export interface PushExecutorDependencies extends Pick<AgentFileDependencies, 'a
   readonly members: Pick<ProjectMemberRepository, 'findByCompositeKey'>;
   /** The queue the git worker takes its operations from. */
   readonly gitOperations: Pick<GitOperationRepository, 'enqueue'>;
+  /** What the project's repository would push now, compared with what the approver was shown. */
+  readonly git: Pick<ProjectGitAccess, 'status' | 'outgoing'>;
   /**
    * Told of every operation queued, so the people of the project hear when it ends.
    *
@@ -311,9 +317,28 @@ export interface PushExecutorDependencies extends Pick<AgentFileDependencies, 'a
   readonly onQueued?: (operation: GitOperation) => void;
 }
 
+/** Said when what a push would send is no longer what its approver was shown. */
+const PUSH_CHANGED = 'The branch or the commits to push changed since the agent asked. Nothing was pushed; ask the agent again.';
+
+/**
+ * Reads the branch and the commits, newest first, a push request listed for its approver.
+ *
+ * @param payload - The request as kept.
+ * @returns Both, or null when the request does not name them.
+ */
+function listedPush(payload: JsonObject): { readonly branch: string; readonly commits: readonly string[] } | null {
+  const { branch, commits } = payload;
+  if (typeof branch !== 'string' || !Array.isArray(commits)) return null;
+  const hashes = commits.filter((commit): commit is string => typeof commit === 'string');
+  return hashes.length === commits.length && hashes.length > 0 ? { branch, commits: hashes } : null;
+}
+
 /**
  * Queues a push a person approved, as that person, the same way a person's own push is queued: the git
- * worker pushes the current branch and never forces. Nothing of the request decides how the push runs.
+ * worker pushes the current branch and never forces. It sends exactly what the approver was shown: the
+ * branch and commits the request listed are checked here, and again by the worker while it holds the
+ * project, and the push is refused, sending nothing, when either changed. Nothing else of the request
+ * decides how the push runs.
  */
 export class PushExecutor implements PendingActionExecutor {
   readonly needsReauthentication = true;
@@ -331,14 +356,44 @@ export class PushExecutor implements PendingActionExecutor {
     const member = await this.dependencies.members.findByCompositeKey(projectId, approved.approvedById);
     const role = member?.role.value;
     if (role !== 'owner' && role !== 'editor') return 'Only an editor or owner can push.';
+    const listed = listedPush(approved.action.payload);
+    if (listed === null) return PUSH_CHANGED;
+    const unchanged = await this.stillListed(projectId, approved.approvedById, listed);
+    if (unchanged !== null) return unchanged;
     let operation: GitOperation;
     try {
-      operation = await this.dependencies.gitOperations.enqueue({ projectId, kind: 'PUSH', triggeredByUserId: approved.approvedById, branch: null });
+      operation = await this.dependencies.gitOperations.enqueue({
+        projectId,
+        kind: 'PUSH',
+        triggeredByUserId: approved.approvedById,
+        branch: listed.branch,
+        expectedCommits: listed.commits,
+      });
     } catch (error) {
       if (error instanceof GitOperationInProgressError) return 'Another git operation is running. Nothing was pushed; ask the agent again.';
       throw error;
     }
     this.dependencies.onQueued?.(operation);
     return null;
+  }
+
+  /**
+   * Compares what a push would send now with what the request listed.
+   *
+   * @param projectId - Whose repository git is asked about.
+   * @param approvedById - Who approved, as whom git is asked.
+   * @param listed - The branch and the commits the approver was shown.
+   * @returns Null when both are unchanged, or why nothing is pushed.
+   * @throws {Error} Only when the process that runs git cannot be reached.
+   */
+  private async stillListed(projectId: ProjectId, approvedById: UserId, listed: NonNullable<ReturnType<typeof listedPush>>): Promise<ExecutionFailure> {
+    const status = await this.dependencies.git.status(projectId, approvedById);
+    if (!status.success) return 'Git could not say what the push would send. Nothing was pushed.';
+    if (status.value.branch !== listed.branch) return PUSH_CHANGED;
+    const outgoing = await this.dependencies.git.outgoing(projectId, approvedById);
+    if (!outgoing.success) return 'Git could not say what the push would send. Nothing was pushed.';
+    const hashes = outgoing.value.commits.map(({ hash }) => hash);
+    const same = hashes.length === listed.commits.length && hashes.every((hash, index) => hash === listed.commits[index]);
+    return same ? null : PUSH_CHANGED;
   }
 }

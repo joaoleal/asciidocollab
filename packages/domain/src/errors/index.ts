@@ -101,6 +101,7 @@ export { CommitAlreadyPushedError } from './git/commit-already-pushed';
 export { RepositoryTooLargeError } from './git/repository-too-large';
 export { LiveContentFlushFailedError } from './git/live-content-flush-failed';
 export { NonFastForwardError } from './git/non-fast-forward';
+export { PushChangedSinceApprovalError } from './git/push-changed-since-approval';
 export { GitConflictNotFoundError } from './git/git-conflict-not-found';
 export { NoConflictInProgressError } from './git/no-conflict-in-progress';
 export { InvalidResolutionError } from './git/invalid-resolution';

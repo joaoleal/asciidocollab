@@ -122,7 +122,7 @@ connected.
 |---|---|---|
 | `GET /agent/v1/projects/{p}/git/status`, `/git/log`, `/git/diff` | `git:read` | |
 | `POST /agent/v1/projects/{p}/git/commits` | `git:commit` | `{ message, files[] }`; existing commit use case; switch "git commits" must be on |
-| `POST /agent/v1/projects/{p}/git/push-requests` | `git:commit` | always `202 { pendingActionId }`; approval needs re-authentication; never force (FR-060) |
+| `POST /agent/v1/projects/{p}/git/push-requests` | `git:commit` | always `202 { pendingActionId }`; approval needs re-authentication; never force (FR-060). The request records the checked-out branch and the outgoing commits it lists; the push sends exactly those or nothing: approving fails (nothing queued) when the branch or the outgoing commits differ, and the git worker checks both again while it holds the project, failing the queued push with `PUSH_CHANGED_SINCE_APPROVAL` |
 
 ## Sessions and events
 
