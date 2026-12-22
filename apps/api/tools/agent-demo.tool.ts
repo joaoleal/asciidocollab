@@ -15,6 +15,8 @@
  * - `connect --device` or `connect --code [--redirect-port <port>]`, with optional `--scope`, `--project`
  *   (repeatable), `--path` (repeatable): runs the flow and stores the tokens.
  * - `get <path> [--if-none-match <etag>]`: calls the agent API, for example `get /agent/v1/projects`.
+ * - `send <method> <path> [--body <json>] [--if-match <etag>]`: a write, for example
+ *   `send POST /agent/v1/projects/<id>/proposals --body '{…}'`.
  * - `token`: prints the stored access token, to show that it is refused without its proof.
  *
  * Options for every command: `--api <url>` (where requests go; default `ASCIIDOCOLLAB_AGENT_DEMO_API`
@@ -409,20 +411,36 @@ function requireClient(context: Context): string {
   return context.state.clientId;
 }
 
+/** What one call to the agent API sends besides its method and path. */
+interface CallOptions {
+  /** An `ETag` from an earlier read, for a `304`. */
+  readonly ifNoneMatch?: string;
+  /** An `ETag` the write is conditional on. */
+  readonly ifMatch?: string;
+  /** A JSON body. */
+  readonly body?: string;
+}
+
 /**
  * Calls the agent API once, refreshing first only when the token is about to expire, and once more when
- * a `401` says it already has.
+ * a `401` says it already has, and prints the answer.
  *
  * @param context - Where to send it.
+ * @param method - The HTTP method.
  * @param requestPath - Path and query, for example `/agent/v1/projects`.
- * @param ifNoneMatch - An `ETag` from an earlier read, for a `304`.
+ * @param options - Conditional headers and a JSON body.
  */
-async function get(context: Context, requestPath: string, ifNoneMatch: string | undefined): Promise<void> {
-  const headers: Record<string, string> = ifNoneMatch === undefined ? {} : { 'if-none-match': ifNoneMatch };
-  let response = await withProof(context, 'GET', requestPath, { headers }, await currentAccessToken(context));
+async function call(context: Context, method: string, requestPath: string, options: CallOptions): Promise<void> {
+  const headers: Record<string, string> = {
+    ...(options.ifNoneMatch === undefined ? {} : { 'if-none-match': options.ifNoneMatch }),
+    ...(options.ifMatch === undefined ? {} : { 'if-match': options.ifMatch }),
+    ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+  };
+  const init = { headers, body: options.body };
+  let response = await withProof(context, method, requestPath, init, await currentAccessToken(context));
   if (response.status === 401 && response.headers.get('www-authenticate')?.includes('invalid_token') === true) {
     await refresh(context);
-    response = await withProof(context, 'GET', requestPath, { headers }, await currentAccessToken(context));
+    response = await withProof(context, method, requestPath, init, await currentAccessToken(context));
   }
   say(`${response.status} ${response.statusText}`);
   for (const name of ['etag', 'agent-lines', 'content-type', 'retry-after']) {
@@ -448,6 +466,9 @@ async function register(context: Context, name: string, port: number): Promise<v
     body: JSON.stringify({
       client_name: name,
       redirect_uris: [`http://127.0.0.1:${port}/callback`],
+      // Both flows the tool runs, and the refresh: a client registered without the device grant is refused
+      // `unauthorized_client` by `connect --device`.
+      grant_types: ['authorization_code', 'urn:ietf:params:oauth:grant-type:device_code', 'refresh_token'],
       token_endpoint_auth_method: 'none',
     }),
   });
@@ -478,6 +499,8 @@ async function main(): Promise<void> {
       project: { type: 'string', multiple: true, default: [] },
       path: { type: 'string', multiple: true, default: [] },
       'if-none-match': { type: 'string' },
+      'if-match': { type: 'string' },
+      body: { type: 'string' },
     },
   });
   let api = values.api;
@@ -492,7 +515,7 @@ async function main(): Promise<void> {
   }
   const port = Number.parseInt(values['redirect-port'], 10);
   const details = authorizationDetails(values.project, values.path);
-  const [command, argument] = positionals;
+  const [command, argument, sendPath] = positionals;
   switch (command) {
     case 'register': {
       await register(context, values.name, port);
@@ -508,7 +531,12 @@ async function main(): Promise<void> {
     }
     case 'get': {
       if (argument === undefined) throw new Error('Name a path, for example /agent/v1/projects.');
-      await get(context, argument, values['if-none-match']);
+      await call(context, 'GET', argument, { ifNoneMatch: values['if-none-match'] });
+      break;
+    }
+    case 'send': {
+      if (argument === undefined || sendPath === undefined) throw new Error('Name a method and a path, for example POST /agent/v1/…/proposals.');
+      await call(context, argument.toUpperCase(), sendPath, { ifMatch: values['if-match'], body: values.body });
       break;
     }
     case 'token': {
@@ -516,7 +544,7 @@ async function main(): Promise<void> {
       break;
     }
     default: {
-      throw new Error('Commands: register, connect --device|--code, get <path>, token.');
+      throw new Error('Commands: register, connect --device|--code, get <path>, send <method> <path> [--body <json>], token.');
     }
   }
 }
