@@ -107,13 +107,18 @@ if grep -q '^context_file: ""' "$config"; then
   sed -i 's/^context_file: ""/context_file: AGENTS.md/' "$config"
 fi
 
-# A skill's files are checked against the hash in the lock, so a changed upstream fails here.
+# A skill's files are checked against the hash in the lock, so a changed upstream fails here. The skills
+# are reinstalled when one is missing or the lock differs from the one they were installed from, so a
+# pin bump arrives with the next run.
+INSTALLED_LOCK=.agents/.skills-lock.installed.json
+cmp -s skills-lock.json "$INSTALLED_LOCK" || RESTORE_SKILLS=1
 while read -r name; do
   [[ -f ".agents/skills/$name/SKILL.md" ]] || RESTORE_SKILLS=1
 done < <(node -p 'Object.keys(JSON.parse(require("fs").readFileSync("skills-lock.json", "utf8")).skills).join("\n")')
 if [[ $RESTORE_SKILLS == 1 ]]; then
   step "Installing the third-party skills from skills-lock.json (skills ${SKILLS_CLI_VERSION})"
   DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx -y "skills@${SKILLS_CLI_VERSION}" install --frozen-lockfile -a claude-code </dev/null
+  cp skills-lock.json "$INSTALLED_LOCK"
 fi
 
 step "Linking .agents/skills into .claude/skills"

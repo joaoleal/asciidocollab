@@ -105,6 +105,7 @@ test-results/
 
 # Third-party agent skills and their links, installed by scripts/ai/sync.sh from skills-lock.json. The links have
 # no trailing slash because a pattern with one never matches a symbolic link.
+/.agents/.skills-lock.installed.json
 /.agents/skills/hyperframes
 /.agents/skills/hyperframes-cli
 /.agents/skills/likec4-dsl

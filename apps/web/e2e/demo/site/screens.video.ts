@@ -204,9 +204,13 @@ test('review', async ({ browser }) => {
   await task.getByTestId('task-controls-convert').click();
   await task.getByTestId('task-controls-assignee').click();
   await ana.getByRole('menuitem', { name: 'Peter' }).click();
-  await task.getByTestId('task-controls-due-date').fill('2027-01-15');
+  // Three weeks ahead of the recording, so the task is never shown overdue.
+  const due = new Date(Date.now() + 21 * 24 * 3600 * 1000);
+  await task.getByTestId('task-controls-due-date').fill(due.toISOString().slice(0, 10));
   await expect(task.getByTestId('task-controls-assignee')).toContainText('Peter');
-  await expect(task.getByText('Jan 15, 2027')).toBeVisible();
+  const label = new Date(due.getUTCFullYear(), due.getUTCMonth(), due.getUTCDate())
+    .toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  await expect(task.getByText(label)).toBeVisible();
   await shot(ana, 'review-task', await around([task], 5));
 
   await ana.getByText('All comments & tasks').first().click();
