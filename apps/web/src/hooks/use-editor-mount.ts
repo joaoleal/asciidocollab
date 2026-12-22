@@ -380,6 +380,8 @@ export function useEditorMount({
   // Whether the engine has been loading for longer than a load should take; nspell then runs meanwhile,
   // so a load that never ends does not leave the file with no checking at all.
   const [grammarSlow, setGrammarSlow] = useState(false);
+  // When the current grammar engine has been loading long enough for the fallback to take over.
+  const grammarPatienceEnds = useRef(0);
   const grammarWanted = grammarEnabled && grammarLanguageIsEnglish;
   const nspellRuns = spellcheckEnabled && !grammarActive && (!grammarWanted || grammarFailed || grammarSlow);
   const includePathsReference = useRef<string[]>(includePaths);
@@ -888,12 +890,17 @@ export function useEditorMount({
       if (!client) {
         client = createHarperWorkerClient(createHarperEngine(grammarDialect));
         harperClientReference.current = client;
-        // A new engine gets its own time to load; a reused one that is still loading keeps its verdict.
-        setGrammarSlow(false);
+        // The patience runs from the engine's creation, so a view rebuilt while it loads does not
+        // restart the wait.
+        grammarPatienceEnds.current = Date.now() + GRAMMAR_LOAD_PATIENCE_MS;
       }
 
       let cancelled = false;
       const activeClient = client;
+      // A ready engine lints as soon as the lint source is reinstalled, so the fallback stays off; one
+      // still loading keeps the verdict its wait has already reached.
+      if (activeClient.isReady()) setGrammarSlow(false);
+      else setGrammarSlow(Date.now() >= grammarPatienceEnds.current);
       // Surface the engine's real lifecycle to the panel: `loading` while the WASM warms up, `ready`
       // once it can lint, `failed` if init rejects — so the panel never shows an eternal "loading" for
       // an engine that has actually failed. Report the current status immediately, then on every change.
@@ -907,8 +914,8 @@ export function useEditorMount({
       });
       reportStatus();
       const slow = setTimeout(() => {
-        if (!cancelled) setGrammarSlow(true);
-      }, GRAMMAR_LOAD_PATIENCE_MS);
+        if (!cancelled && !activeClient.isReady()) setGrammarSlow(true);
+      }, Math.max(0, grammarPatienceEnds.current - Date.now()));
       void dialectApplied
         .then(() => activeClient.warmUp())
         .then(() => {
@@ -922,6 +929,8 @@ export function useEditorMount({
           viewReference.current.dispatch({
             effects: grammarCompartment.current.reconfigure(createGrammarLinter(deps)),
           });
+          clearTimeout(slow);
+          setGrammarSlow(false);
           setGrammarActive(true);
           reportStatus(); // now `ready`
         })

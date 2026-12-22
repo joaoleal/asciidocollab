@@ -295,6 +295,25 @@ describe('useThemePreview — project fonts', () => {
     expect(result.current.diagnostics).toEqual([]);
   });
 
+  it('mounts a picture the theme names without listing it as a font', () => {
+    const logo = 'branding/logo.png';
+    const text = `${THEME_TEXT}\ntitle-page:\n  logo:\n    image: image:logo.png[]\n`;
+    const { cache } = cacheWith([BRAND_FONT, logo]);
+    renderHook(() => useThemePreview(text, true, [], undefined, THEME_PATH, cache));
+    const [snapshot] = snapshots();
+    expect(Object.keys(snapshot?.binaryAssets ?? {}).toSorted()).toEqual([BRAND_FONT, logo]);
+    expect(snapshot?.fontPaths).toEqual([BRAND_FONT]);
+  });
+
+  it('warns about a missing picture as a picture, not as a font', () => {
+    const text = 'title-page:\n  logo:\n    image: image:logo.png[]\n';
+    const { cache } = cacheWith([]);
+    const { result } = renderHook(() => useThemePreview(text, true, [], undefined, THEME_PATH, cache));
+    const missing = result.current.diagnostics.find((diagnostic) => diagnostic.resource === 'branding/logo.png');
+    expect(missing?.code).toBe('unsupported-image');
+    expect(missing?.message).not.toContain('font');
+  });
+
   it('renders without a cache, for a theme opened outside a project', () => {
     renderHook(() => useThemePreview(THEME_TEXT, true));
     const [snapshot] = snapshots();

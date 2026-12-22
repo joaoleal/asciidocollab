@@ -29,7 +29,7 @@ import { usePdfPreview } from '@/hooks/use-pdf-preview';
 import { useReferencedAssets } from '@/hooks/use-referenced-assets';
 import type { ProjectAssetCache } from '@/hooks/use-project-asset-cache';
 import type { SnapshotFile } from '@/lib/pdf/build-project-snapshot';
-import { collectReferencedAssetPaths } from '@/lib/pdf/collect-referenced-assets';
+import { collectReferencedAssetPaths, isFontPath } from '@/lib/pdf/collect-referenced-assets';
 import { PDF_RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
 import {
   THEME_PREVIEW_FIGURE,
@@ -143,7 +143,9 @@ function buildThemeSnapshot(
   for (const asset of fontAssets) {
     if (asset.kind !== 'binary') continue;
     binaryAssets[asset.path] = asset.bytes;
-    fontPaths.push(asset.path);
+    // A picture the theme names is mounted too, but listing it as a font makes the engine reject it
+    // as one and add its folder to the font path.
+    if (isFontPath(asset.path)) fontPaths.push(asset.path);
   }
 
   return {
@@ -235,14 +237,25 @@ export function unresolvedThemeResources(
 ): RenderDiagnostic[] {
   return referenced
     .filter((resource) => !availablePaths.has(resource))
-    .map((resource) => ({
-      severity: 'warning' as const,
-      code: 'font-unavailable' as const,
-      resource,
-      message:
-        `${resource} is named by this theme but is not in the project, so the sample is rendered ` +
-        'with a built-in font. Add the file to the project to see it applied.',
-    }));
+    .map((resource): RenderDiagnostic =>
+      isFontPath(resource)
+        ? {
+            severity: 'warning',
+            code: 'font-unavailable',
+            resource,
+            message:
+              `${resource} is named by this theme but is not in the project, so the sample is rendered ` +
+              'with a built-in font. Add the file to the project to see it applied.',
+          }
+        : {
+            severity: 'warning',
+            code: 'unsupported-image',
+            resource,
+            message:
+              `${resource} is named by this theme but is not in the project, so the sample is rendered ` +
+              'without it. Add the file to the project to see it applied.',
+          },
+    );
 }
 
 /**

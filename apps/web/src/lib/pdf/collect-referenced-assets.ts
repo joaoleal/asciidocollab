@@ -177,13 +177,24 @@ function collectThemeImagePaths(themePath: string, themeContent: string, paths: 
   }
 }
 
+/**
+ * Whether a referenced path names a font file rather than a picture. A theme names both, and only a font
+ * belongs in the engine's font list or in a warning about a missing typeface.
+ *
+ * @param path - A project-relative path from {@link collectReferencedAssetPaths}.
+ * @returns True for a `.ttf`, `.otf`, `.woff` or `.woff2` file, whatever the case of its extension.
+ */
+export function isFontPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return FONT_FILE_EXTENSIONS.some((extension) => lower.endsWith(extension));
+}
+
 /** Add the font files the theme YAML names, resolved relative to the theme file's directory, into `paths`. */
 function collectFontPaths(themePath: string, themeContent: string, paths: Set<string>): void {
   const tokens = themeContent.match(FONT_TOKEN_PATTERN);
   if (tokens === null) return;
   for (const token of tokens) {
-    const lower = token.toLowerCase();
-    if (!FONT_FILE_EXTENSIONS.some((extension) => lower.endsWith(extension))) continue;
+    if (!isFontPath(token)) continue;
     // The renderer resolves these itself, out of its own bundle; the project has no such file and
     // asking for one produces a warning about a font that is actually working.
     if (RENDERER_FONT_DIR_PLACEHOLDERS.some((placeholder) => token.startsWith(placeholder))) continue;

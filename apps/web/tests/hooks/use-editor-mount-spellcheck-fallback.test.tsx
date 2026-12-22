@@ -129,6 +129,36 @@ describe('the fallback spell checker', () => {
     }
   });
 
+  it('stays off when grammar checking is switched back on after the engine has been running a while', async () => {
+    jest.useFakeTimers();
+    try {
+      const { rerender } = render(<Harness grammarEnabled />);
+      engine.status = 'ready';
+      engine.finish();
+      await act(async () => { await jest.runOnlyPendingTimersAsync(); });
+      await act(async () => { jest.advanceTimersByTime(GRAMMAR_LOAD_PATIENCE_MS * 2); });
+      await act(async () => { rerender(<Harness grammarEnabled={false} />); });
+      expect(spellcheckers.at(-1)).toBe(true);
+      await act(async () => { rerender(<Harness grammarEnabled />); });
+      expect(spellcheckers.at(-1)).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('covers for a loading engine on time even when the file changes while it waits', async () => {
+    jest.useFakeTimers();
+    try {
+      const { rerender } = render(<Harness grammarEnabled remountKey="first" />);
+      await act(async () => { jest.advanceTimersByTime(GRAMMAR_LOAD_PATIENCE_MS - 1000); });
+      await act(async () => { rerender(<Harness grammarEnabled remountKey="second" />); });
+      await act(async () => { jest.advanceTimersByTime(1000); });
+      expect(spellcheckers.at(-1)).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('takes over when the grammar engine fails to load', async () => {
     await act(async () => { render(<Harness grammarEnabled />); });
     await finishWarmUp('failed');
