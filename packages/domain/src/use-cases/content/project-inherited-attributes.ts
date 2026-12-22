@@ -1,4 +1,10 @@
-import { buildIncludeGraphWithInheritance, readsAsUri, RENDER_INTRINSIC_ATTRIBUTES, type IncludedFileReader } from '@asciidocollab/asciidoc-core';
+import {
+  buildIncludeGraphWithInheritance,
+  readsAsUri,
+  renderGatingAttributes,
+  RENDER_INTRINSIC_ATTRIBUTES,
+  type IncludedFileReader,
+} from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
 
 /** A project AsciiDoc document paired with the content the scan parses. */
@@ -62,6 +68,8 @@ export interface InheritedScopes {
  * @param mainFileId - The configured main file id, or null when none is set.
  * @param renderOptions - The attributes the project's render options set, which decide conditional
  *   regions as they do in the render (an `ifeval` on `{doctype}`); none by default.
+ * @param intrinsics - What the renderer sets itself, which decides `ifdef::backend-…[]` regions; the
+ *   HTML preview's by default.
  * @returns Both maps, empty when there is no main file or it is not among `documents`, and the reader
  *   of included files.
  */
@@ -69,10 +77,10 @@ export function projectInheritedScopes(
   documents: readonly ScannedDocument[],
   mainFileId: string | null,
   renderOptions: ReadonlyMap<string, string> = new Map(),
+  intrinsics: ReadonlyMap<string, string> = RENDER_INTRINSIC_ATTRIBUTES,
 ): InheritedScopes {
-  // What decides a conditional region before the documents set anything: the renderer's own
-  // attributes, then the project's options over them.
-  const gating = new Map([...RENDER_INTRINSIC_ATTRIBUTES, ...renderOptions]);
+  // What decides a conditional region before the documents set anything.
+  const gating = renderGatingAttributes(intrinsics, renderOptions);
   const byId = new Map(documents.map((document) => [document.fileId, document]));
   const byPath = new Map(documents.map((document) => [document.path, document.fileId]));
 

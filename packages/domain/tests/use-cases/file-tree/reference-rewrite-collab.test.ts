@@ -631,6 +631,22 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     expect(await read(chapterPath)).toBe('image::b.png[]\n');
   });
 
+  it.each([
+    ['only the PDF render includes', 'ifndef::backend-html5[]', {}],
+    ['a doctype option opens', 'ifdef::doctype-book[]', { doctype: 'book' }],
+  ])('rewrites an image in a file the main file includes where %s', async (_case, opener, config) => {
+    await useMainFile();
+    await write(mainPath, `= Main\n:imagesdir: img\n\n${opener}\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n`);
+    await write(chapterPath, 'image::logo.png[]\n');
+    await renderConfigRepo.save(new ProjectRenderConfig(ProjectRenderConfigId.create('22222222-2222-4222-8222-222222222222'), projectId, config));
+
+    const result = await rewrite([['img/logo.png', 'img/brand.png']], (saved) =>
+      new Map(Object.entries(saved).map(([name, value]) => [name, String(value)])));
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(chapterPath)).toBe('image::brand.png[]\n');
+  });
+
   it('rewrites an image inside a region only another render takes, under that region\'s imagesdir', async () => {
     await setProjectImagesdir('images');
     await write(mainPath, pdfOnlyRegion('a.png'));

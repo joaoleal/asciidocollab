@@ -7,6 +7,9 @@ import {
   resolveAttributeScope,
   resolveAttributeScopesAt,
   IncludedPartsCache,
+  renderGatingAttributes,
+  RENDER_INTRINSIC_ATTRIBUTES,
+  PDF_RENDER_INTRINSIC_ATTRIBUTES,
   resolveRenderedAttributeScopesAt,
   buildIncludeGraphWithInheritance,
   extractSymbols,
@@ -366,6 +369,21 @@ describe('resolveRenderedAttributeScopesAt', () => {
       })).toBe('proj');
     });
 
+    test('a region the render leaves out applies inside itself, includes too, and not after its end', () => {
+      const main = 'ifdef::backend-pdf[]\ninclude::print.adoc[]\nimage::in.png[]\nendif::[]\nimage::after.png[]\n';
+      const files: Record<string, string> = { 'main.adoc': main, 'print.adoc': ':imagesdir: print\n' };
+      const scopes = resolveRenderedAttributeScopesAt(main, [main.indexOf('image::in'), main.indexOf('image::after')], {
+        projectDefaults: new Map([['imagesdir', 'proj']]),
+        includes: {
+          fileId: 'main.adoc',
+          readContent: (id) => files[id] ?? null,
+          resolveInclude: (_from, target) => (target in files ? target : null),
+          seedAttributes: new Map([['backend-html5', '']]),
+        },
+      });
+      expect(scopes.map((scope) => scope.get('imagesdir'))).toEqual(['print', 'proj']);
+    });
+
     test('the file\'s own lines count whatever region holds them', () => {
       expect(scopeAfter({ 'main.adoc': 'ifdef::backend-pdf[]\n:imagesdir: print\n\nimage::x.png[]\nendif::[]\n' })).toBe('print');
     });
@@ -440,5 +458,23 @@ describe('setextTitleLevel', () => {
     ['----', '----'], ['Title', '-=-=-'], ['Title', '#####'], ['', '--'],
   ])('%j over %j is no title', (title, underline) => {
     expect(setextTitleLevel(title, underline)).toBeNull();
+  });
+});
+
+describe('renderGatingAttributes', () => {
+  test('a doctype option moves the flags derived from the doctype', () => {
+    const gating = renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, new Map([['doctype', 'book']]));
+    expect(gating.get('doctype')).toBe('book');
+    expect(gating.has('doctype-book')).toBe(true);
+    expect(gating.has('backend-html5-doctype-book')).toBe(true);
+    expect(gating.has('basebackend-html-doctype-book')).toBe(true);
+    expect(gating.has('doctype-article')).toBe(false);
+    expect(gating.has('backend-html5-doctype-article')).toBe(false);
+  });
+
+  test('without a doctype option the renderer\'s own flags stay', () => {
+    expect(renderGatingAttributes(PDF_RENDER_INTRINSIC_ATTRIBUTES, new Map([['print', '']]))).toEqual(
+      new Map([...PDF_RENDER_INTRINSIC_ATTRIBUTES, ['print', '']]),
+    );
   });
 });

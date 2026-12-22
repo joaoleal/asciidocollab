@@ -1,5 +1,6 @@
 import {
   buildIncludeGraphWithInheritance,
+  renderGatingAttributes,
   extractSymbols,
   extractReferences,
   extractOwnAttributes,
@@ -201,7 +202,7 @@ export function buildProjectSymbolIndex(
     if (known !== undefined && known.options === options) return known.graph;
     const graph = options.size === 0 && intrinsics === RENDER_INTRINSIC_ATTRIBUTES
       ? htmlGraph
-      : buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, new Map([...intrinsics, ...options]));
+      : buildIncludeGraphWithInheritance(rootFileId, getContent, resolveInclude, renderGatingAttributes(intrinsics, options));
     graphs.set(intrinsics, { options, graph });
     return graph;
   };
@@ -257,7 +258,7 @@ export function buildProjectSymbolIndex(
         projectDefaults: options,
         inherited: graph.inheritedAttributes.get(fileId),
         inheritedUnsets: graph.inheritedUnsets.get(fileId),
-        includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: intrinsics },
+        includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: renderGatingAttributes(intrinsics, options) },
       });
     },
     resolveXref: (target) =>

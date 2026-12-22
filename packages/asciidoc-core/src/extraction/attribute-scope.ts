@@ -244,9 +244,9 @@ export class IncludedPartsCache {
 /**
  * A step that folds one document-order event into `attributes`. With `includes`, an include applies
  * what the part of the file it takes sets, every time it is included, within the limits the include
- * assembler sets, and leaves out what an inactive conditional region of an included file sets. The
- * file's own lines count whatever region holds them, as the inheritance walk counts them, so a
- * position inside a region another backend renders still sees that region's values.
+ * assembler sets. A conditional region the render leaves out still applies inside itself, so a
+ * position within it (an image only the PDF shows, say) sees what the region sets and includes; at its
+ * `endif` the values return to what they were before it opened, as the render never saw them.
  */
 function attributeFolder(attributes: Map<string, string>, includes: IncludedFileReader | undefined): (event: WalkEvent) => void {
   if (includes === undefined) {
@@ -259,20 +259,32 @@ function attributeFolder(attributes: Map<string, string>, includes: IncludedFile
   const folderFor = (ancestors: readonly string[], fileId: string): ((event: WalkEvent) => void) => {
     const regions = new ConditionalRegionStack();
     const chain = [...ancestors, fileId];
+    // How many regions are open, and the values from before the outermost one the render leaves out.
+    let depth = 0;
+    let before: { readonly depth: number; readonly attributes: Map<string, string> } | null = null;
     return (event) => {
       if (event.kind === 'region-open') {
+        const wasActive = regions.isActive();
         regions.open(event.line, new Map([...(includes.seedAttributes ?? []), ...attributes]));
+        depth += 1;
+        if (wasActive && !regions.isActive()) before = { depth, attributes: new Map(attributes) };
         return;
       }
       if (event.kind === 'region-close') {
+        if (before !== null && before.depth === depth) {
+          attributes.clear();
+          for (const [name, value] of before.attributes) attributes.set(name, value);
+          before = null;
+        }
         regions.close();
+        depth = Math.max(0, depth - 1);
         return;
       }
       if (event.kind === 'attribute' || event.kind === 'inline-set') {
-        if (ancestors.length === 0 || regions.isActive()) applyAttributeEvent(event, attributes);
+        applyAttributeEvent(event, attributes);
         return;
       }
-      if (!regions.isActive() || chain.length > MAX_INCLUDE_DEPTH) return;
+      if (chain.length > MAX_INCLUDE_DEPTH) return;
       const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
       if (includedId === null || chain.includes(includedId) || expansions >= MAX_INCLUDE_EXPANSIONS) return;
       expansions += 1;

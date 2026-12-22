@@ -18,6 +18,8 @@ import {
   referenceFormOf,
   referenceTargetFor,
   resolveRenderedAttributeScopesAt,
+  RENDER_INTRINSIC_ATTRIBUTES,
+  PDF_RENDER_INTRINSIC_ATTRIBUTES,
   IncludedPartsCache,
   restoreLineEndings,
   substitutePathAttributes,
@@ -202,14 +204,15 @@ export async function rewriteReferencesForPathChanges(
   }
 
   // What each document inherits from the main file and its includers, so an `:imagesdir:` set above an
-  // include applies to the images in the included file, as it does when the project is rendered.
+  // include applies to the images in the included file, as it does when the project is rendered. The
+  // HTML and PDF renders take different `ifdef::backend-…[]` branches, and an image either of them shows
+  // is kept up to date, so both are asked.
   const project = await deps.projectRepo?.findById(projectId);
   const projectSeed = await projectAttributeSeed(deps, projectId);
-  const inherited = projectInheritedScopes(
-    scanned.map(({ node, content }) => ({ fileId: node.id.value, path: stripLeadingSlash(node.path.value), content })),
-    project?.mainFileNodeId?.value ?? null,
-    projectSeed,
-  );
+  const documentsScanned = scanned.map(({ node, content }) => ({ fileId: node.id.value, path: stripLeadingSlash(node.path.value), content }));
+  const mainFileId = project?.mainFileNodeId?.value ?? null;
+  const renders = [RENDER_INTRINSIC_ATTRIBUTES, PDF_RENDER_INTRINSIC_ATTRIBUTES]
+    .map((intrinsics) => projectInheritedScopes(documentsScanned, mainFileId, projectSeed, intrinsics));
   // Each included part is parsed once for the whole rewrite; every document keeps its own include limit.
   const parsedParts = new IncludedPartsCache();
 
@@ -220,13 +223,14 @@ export async function rewriteReferencesForPathChanges(
       .filter((reference): reference is PathReference => reference.kind !== 'attributeRef');
     // Only an image target resolves against the attributes in effect at it.
     const images = references.filter((reference) => reference.kind === 'image');
-    const imageScopes = resolveRenderedAttributeScopesAt(content, images.map((reference) => reference.range.from), {
-      projectDefaults: projectSeed,
-      inherited: inherited.attributes.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES,
-      inheritedUnsets: inherited.unsets.get(node.id.value),
-      includes: { ...inherited.includesOf(node.id.value), parsedParts },
-    });
-    const scopeOf = new Map(images.map((reference, index) => [reference, imageScopes[index]]));
+    const scopesPerRender = renders.map((inherited) =>
+      resolveRenderedAttributeScopesAt(content, images.map((reference) => reference.range.from), {
+        projectDefaults: projectSeed,
+        inherited: inherited.attributes.get(node.id.value) ?? NO_DOCUMENT_ATTRIBUTES,
+        inheritedUnsets: inherited.unsets.get(node.id.value),
+        includes: { ...inherited.includesOf(node.id.value), parsedParts },
+      }));
+    const scopesOf = new Map(images.map((reference, index) => [reference, scopesPerRender.map((scopes) => scopes[index])]));
 
     const edits: ReferenceEdit[] = [];
     for (const reference of references) {
@@ -240,7 +244,12 @@ export async function rewriteReferencesForPathChanges(
 
       // An image resolves from the project root plus the `:imagesdir:` in effect at the macro; an
       // include or xref from the referencing file's folder.
-      const scope = scopeOf.get(reference) ?? projectSeed;
+      // The HTML render's scope, unless only the PDF render's points the image at a changed file.
+      const scopes = scopesOf.get(reference) ?? [projectSeed];
+      const scope = scopes.find((candidate) => {
+        const target = resolveImageTarget(spelled, candidate);
+        return target.ok && pathChanges.has(target.path);
+      }) ?? scopes[0];
       const resolveTarget = (target: string) => {
         if (reference.kind === 'image') return resolveImageTarget(target, scope);
         // An include Asciidoctor reads as a URL (`ch:one.adoc`) names no file; a cross reference is a path.
