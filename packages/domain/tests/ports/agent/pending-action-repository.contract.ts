@@ -280,9 +280,9 @@ export function describePendingActionRepositoryContract(makeDriver: () => Promis
 
     it('lets no more than allowed in when many are asked for at once', async () => {
       const input = { project: 'first' as const, createdAt: T0, expiresAt: at(DAY) };
-      const created = await Promise.all(Array.from({ length: 6 }, () => driver.createWithin(input, 3)));
-      expect(created.filter((id) => id !== null)).toHaveLength(3);
-      expect(await driver.listOpen('first')).toHaveLength(3);
+      const created = await Promise.all(Array.from({ length: 96 }, () => driver.createWithin(input, 48)));
+      expect(created.filter((id) => id !== null)).toHaveLength(48);
+      expect(await driver.listOpen('first')).toHaveLength(48);
     });
 
     it('ends only approved actions nobody settled in time, and says why', async () => {
