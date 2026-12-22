@@ -98,7 +98,14 @@
 		#   img-src    data: blob:         embedded images and generated previews.
 		#   connect-src wss://<domain>     the collaboration WebSocket, same origin.
 		#   frame-ancestors 'none'         this app is never framed; blocks clickjacking.
-		Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; child-src 'self' blob:; connect-src 'self' blob: data: wss://{$ADC_DOMAIN}; media-src 'self' blob:; manifest-src 'self'"
+		#
+		# A floor, not a ceiling: `?` sets it only on a response that carries no
+		# policy of its own. The api sends a stricter one where it needs it (an SVG
+		# is served with `sandbox; default-src 'none'`, so it runs no script even
+		# when opened on its own), and this block, deferred by its `-Server`,
+		# would otherwise overwrite it. Pages keep exactly this policy: the web
+		# upstream's own CSP header is dropped below, so it can never replace it.
+		?Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; child-src 'self' blob:; connect-src 'self' blob: data: wss://{$ADC_DOMAIN}; media-src 'self' blob:; manifest-src 'self'"
 	}
 
 	# ─── Collaboration WebSocket ──────────────────────────────────────────────
@@ -158,9 +165,12 @@
 	}
 
 	# ─── Web application ──────────────────────────────────────────────────────
+	# A page always gets the edge CSP above: whatever policy the web sends is
+	# dropped here, so the `?` there never lets a page replace it.
 	handle {
 		reverse_proxy web:3000 {
 			import client_address
+			header_down -Content-Security-Policy
 		}
 	}
 

@@ -11,7 +11,7 @@ the specification itself live in `spec.md` and are not repeated here.
 | SEC-007 | Every OAuth endpoint (authorization, token, device authorization, device-code entry, registration, revocation, introspection) has its own configurable `rateLimitMax`/`rateLimitWindow` pair in the `apps/api/src/config/schema-agent.ts` fragment (composed into `schema.ts` like the other fragments), bound to environment variables, with the limit and its `429` response in the route contract. The agent interface is limited per grant and per client, and live streams are capped per grant. |
 | SEC-008 | Withdrawn: agent writes carry no request keys and the server stores no replies (FR-055, research D8), so no record can be replayed across grants. |
 | SEC-011 | Exact redirect URI matching; authorization-response issuer identification (RFC 9207); PKCE (S256) for every client, confidential ones included; DPoP proof replay protection with server-issued nonces; the consent approval is a browser route under the existing origin check (`apps/api/src/plugins/origin-check.ts`). |
-| SEC-012 | The edge CSP (`docker/Caddyfile`) stays unchanged app-wide. After "Allow", the consent page navigates to the client's redirect from script; only if that is impossible may `form-action` be relaxed, and then on the consent route alone. |
+| SEC-012 | The edge CSP (`docker/Caddyfile`) stays unchanged for every page. It is a floor: an API response that sends a stricter CSP of its own (the SVG sandbox, `sandbox; default-src 'none'`) keeps it, and an API response that sends none gets the edge CSP. After "Allow", the consent page navigates to the client's redirect from script; only if that is impossible may `form-action` be relaxed, and then on the consent route alone. |
 | SEC-013 | The plan's Constitution Check records: the security constitution amendment adding delegated agent credentials beside sessions (drafted with the plan); the egress consent mechanism for Principle X (owner opt-in + member grant naming agent and projects); the "no revert, git is the history" integrity trade-off and its mitigation (changes without review need a git repository). |
 | SEC-014 | Recorded as accepted residual risk: marking content untrusted does not stop prompt injection; the structural controls (live permission cap, review, thresholds, quotas, no agent-triggered requests) are the defence. |
 
@@ -22,7 +22,11 @@ the specification itself live in `spec.md` and are not repeated here.
 - The request size limit for agent and MCP uploads is the same configured value, enforced before the body is read.
 - Downloads are served with the stored media type, `X-Content-Type-Options: nosniff` and
   `Content-Disposition: attachment` for active formats (SVG, HTML), so a file fetched by an agent cannot become an
-  active page on the app's origin.
+  active page on the app's origin. Every route that serves a project file's bytes to a browser (the content endpoint,
+  the asset and image routes, the review images, the download) sends `nosniff`, a download for any type the app does
+  not show inline, and the SVG sandbox, through one helper.
+- A text document is stored only as `text/plain`, `text/asciidoc`, `text/csv` or `text/markdown`, whoever writes it;
+  any other type becomes `text/plain`. An agent upload to a text path declaring another type is refused.
 - MCP binary content is base64 within the same size limit; nothing larger is accepted through MCP.
 
 ## Declined proposals (accepted risks)

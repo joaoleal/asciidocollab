@@ -412,6 +412,11 @@ It stays readable only by you.
 - HTTPS is obtained and renewed automatically, HTTP is redirected, and responses
   carry HSTS, a content-security policy, and clickjacking/MIME-sniffing
   protections.
+- The edge content-security policy is a floor. Every page gets exactly that
+  policy (the web container's own is dropped), and so does every API response
+  that sends none. An API response that sends a stricter policy of its own keeps
+  it: a project file's SVG is served with `sandbox; default-src 'none'`, so it
+  runs no script even when opened on its own, however it reached the project.
 - Containers run as an unprivileged user with a read-only filesystem, no extra
   Linux capabilities, no ability to gain privileges, and CPU, memory and process
   limits. Nothing has access to the Docker socket.
