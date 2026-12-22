@@ -121,6 +121,15 @@ describe('CollabPresenceBar arrivals and departures', () => {
     expect(chip.className).not.toMatch(/scale|translate|overlay/);
   });
 
+  test('the count disappears, rather than reading 0, while the last collaborator fades out', () => {
+    const live = liveAwareness(1, new Map([[1, user('u-local', 'Me')], [2, user('u-bea', 'Bea')]]));
+    render(<CollabPresenceBar awareness={live.awareness} />);
+    live.setStates(new Map([[1, user('u-local', 'Me')]]));
+    act(() => jest.advanceTimersByTime(PRESENCE_LINGER_MS));
+    expect(screen.getByText('Bea')).toBeInTheDocument();
+    expect(screen.queryByTestId('collab-presence-count')).not.toBeInTheDocument();
+  });
+
   test('a departed collaborator stays a few seconds, then fades out and is removed', () => {
     const live = liveAwareness(1, new Map([[1, user('u-local', 'Me')], [2, user('u-bea', 'Bea')], [3, user('u-cam', 'Cam')]]));
     render(<CollabPresenceBar awareness={live.awareness} />);

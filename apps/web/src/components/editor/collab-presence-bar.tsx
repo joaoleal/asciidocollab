@@ -53,9 +53,12 @@ export function CollabPresenceBar({ awareness }: CollabPresenceBarProperties) {
       {shown.map(({ participant, leaving }) => (
         <ParticipantChip key={participant.userId} participant={participant} leaving={leaving} />
       ))}
-      <span data-testid="collab-presence-count" className="ml-1 text-xs tabular-nums">
-        {staying}
-      </span>
+      {/* While the last collaborator fades out, nobody is left to count. */}
+      {staying > 0 && (
+        <span data-testid="collab-presence-count" className="ml-1 text-xs tabular-nums">
+          {staying}
+        </span>
+      )}
     </div>
   );
 }
