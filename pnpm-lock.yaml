@@ -356,11 +356,11 @@ importers:
         specifier: ^6.43.8
         version: 6.43.8
       '@dicebear/core':
-        specifier: ^10.4.0
-        version: 10.4.0
+        specifier: ^11.2.1
+        version: 11.2.1
       '@dicebear/styles':
-        specifier: ^10.3.0
-        version: 10.3.0
+        specifier: ^11.2.1
+        version: 11.2.1
       '@hocuspocus/provider':
         specifier: ^4.5.0
         version: 4.5.0(y-protocols@1.0.7(yjs@13.6.32))(yjs@13.6.32)
@@ -1186,12 +1186,12 @@ packages:
     resolution: {integrity: sha512-Vd/9EVDiu6PPJt9yAh6roZP6El1xHrdvIVGjyBsHR0RYwNHgL7FJPyIIW4fANJNG6FtyZfvlRPpFI4ZM/lubvw==}
     engines: {node: '>=18'}
 
-  '@dicebear/core@10.4.0':
-    resolution: {integrity: sha512-IeMZboyput2XB2Lypf650AZ7YDdqzsp3HIaHWEYe+M9AX9/mylDgHLNdSA0OquUy1clFtGNYWnzibb1ZMJzLFw==}
+  '@dicebear/core@11.2.1':
+    resolution: {integrity: sha512-1Y2stXecpOYSn1JwUDi/2RD6YvBF6w83LZlv9vGDNP989cRCCuKo3p8G9Nyn7QWfYfXF4H6BoRsqgdscZhTFOg==}
     engines: {node: '>=22.0.0'}
 
-  '@dicebear/styles@10.3.0':
-    resolution: {integrity: sha512-cgQXYLQpefkhCIhMMTX9CXOF6yGxjj55W8kV8d/LRUNk4XhZ8iHZfyLRS8Y6Qss0qNnL8CLV7PnzLbWvQ00coA==}
+  '@dicebear/styles@11.2.1':
+    resolution: {integrity: sha512-cPtytQkm2WwnniTjePWZI2jcdFVCGbQj1OLUnSr19MwF18/1ZfM/3W2freOoHguEK7ex1jFJ8KTjFGbMuLKSnQ==}
 
   '@dotenvx/dotenvx@1.75.1':
     resolution: {integrity: sha512-/BITOC9dmS/edY2zQwZNicQ059O6RKabtQfyEafV0nGtfYRNHYy1DIPiYVcov40+tob9hfmBnbR963dS+EQ1DQ==}
@@ -4997,8 +4997,8 @@ packages:
     resolution: {integrity: sha512-yPDz7wqpg1/mmHLmS3tcfTfbw5f1eryXvyghYBffGdERwe+mV7ZcWzTR8LR17Kvqt3qfPurjlonmnq3MKXIOXw==}
     engines: {node: '>= 0.4'}
 
-  es-toolkit@1.50.0:
-    resolution: {integrity: sha512-OyZKhUVvEep9ITEiwHn8GKnMRQIVqoSIX7WnRbkWgJkllCujilqP2rD0u979tkl8wqyc8ICwlc1UBVv/Sl1G6w==}
+  es-toolkit@1.54.0:
+    resolution: {integrity: sha512-FJGi3boRWj37yPXkjLxSJnz0NZoDrBZbmWFz1EBu4bi57oeiOubUrucPwm4TEF4z5G4RIfD28utqMrXa/evTNQ==}
 
   esbuild@0.28.1:
     resolution: {integrity: sha512-HrJrvZv5ayxBzPfwphOoNzkzOIIlifzk0KJrGK2c8R4+LKpMtpYLQeUdjnwjWv/LZlkH2laZk+4w78pi99D4Vw==}
@@ -8944,9 +8944,9 @@ snapshots:
 
   '@csstools/css-tokenizer@3.0.4': {}
 
-  '@dicebear/core@10.4.0': {}
+  '@dicebear/core@11.2.1': {}
 
-  '@dicebear/styles@10.3.0': {}
+  '@dicebear/styles@11.2.1': {}
 
   '@dotenvx/dotenvx@1.75.1':
     dependencies:
@@ -12815,7 +12815,7 @@ snapshots:
       is-date-object: 1.1.0
       is-symbol: 1.1.1
 
-  es-toolkit@1.50.0: {}
+  es-toolkit@1.54.0: {}
 
   esbuild@0.28.1:
     optionalDependencies:
@@ -14574,7 +14574,7 @@ snapshots:
       dagre-d3-es: 7.0.14
       dayjs: 1.11.21
       dompurify: 3.5.1
-      es-toolkit: 1.50.0
+      es-toolkit: 1.54.0
       katex: 0.16.47
       khroma: 2.1.0
       marked: 16.4.2

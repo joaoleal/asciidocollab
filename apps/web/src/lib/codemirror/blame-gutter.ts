@@ -281,7 +281,7 @@ class BlameGutterMarker extends GutterMarker {
       holder.className = 'cm-blame-avatar inline-block shrink-0 overflow-hidden rounded-full';
       blameAvatarCount += 1;
       // nosemgrep: javascript.browser.security.insecure-document-method.insecure-document-method -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML
-      holder.innerHTML = buildAvatarSvg(this.info.avatarKey ?? null, this.info.authorLabel, `blame-${blameAvatarCount}`);
+      holder.innerHTML = buildAvatarSvg(this.info.avatarKey ?? null, this.info.authorLabel, `blame-${blameAvatarCount}`, { animated: false });
       return holder;
     }
     holder.className =

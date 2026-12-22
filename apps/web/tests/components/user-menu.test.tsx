@@ -21,7 +21,9 @@ jest.mock('@/lib/api', () => ({
 }));
 
 jest.mock('@/components/avatar', () => ({
-  Avatar: ({ displayName }: { displayName: string }) => <span data-testid="avatar">{displayName}</span>,
+  Avatar: ({ displayName, motion }: { displayName: string; motion?: string }) => (
+    <span data-testid="avatar" data-motion={motion}>{displayName}</span>
+  ),
 }));
 
 const adminProfile = {
@@ -52,6 +54,11 @@ describe('UserMenu', () => {
     render(<UserMenu profile={regularProfile} />);
     expect(screen.queryAllByText(/administrator settings/i)).toHaveLength(0);
     expect(screen.queryAllByText(/audit log/i)).toHaveLength(0);
+  });
+
+  test('the always-visible account avatar animates only while hovered', () => {
+    render(<UserMenu profile={regularProfile} />);
+    expect(screen.getByTestId('avatar')).toHaveAttribute('data-motion', 'hover');
   });
 
   test('GitHub link has target="_blank"', () => {

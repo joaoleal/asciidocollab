@@ -21,6 +21,7 @@ jest.mock('@/lib/api/members', () => ({
 jest.mock('@/lib/avatar-svg', () => ({
   buildAvatarSvg: (avatarKey: string | null, name: string) =>
     `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}"></svg>`,
+  isAvatarStyleAnimated: () => false,
 }));
 
 const mockList = jest.mocked(listChangedFiles);

@@ -1,17 +1,18 @@
 /* @jest-environment jsdom */
+import { colorForUser } from '@/lib/collab/color-for-user';
 import { collectRemoteCarets, RemoteCaretWidget, readableTextColor } from '@/lib/codemirror/remote-cursor-avatars';
 
 // Stub the DiceBear generator so the widget test stays in jsdom (real DiceBear needs structuredClone)
 // and the embedded avatar is queryable. collectRemoteCarets under test is unaffected — it lives in the
 // module being tested, not in this mocked one.
 jest.mock('@/lib/avatar-svg', () => ({
-  buildAvatarSvg: (avatarKey: string | null, name: string) =>
-    `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}"></svg>`,
+  buildAvatarSvg: (avatarKey: string | null, name: string, _token: string, options?: { animated?: boolean }) =>
+    `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}" data-animated="${String(options?.animated)}"></svg>`,
 }));
 
 interface FakeState {
   cursor?: { anchor?: unknown; head?: unknown } | null;
-  user?: { color?: string; name?: string; avatarKey?: string | null } | null;
+  user?: unknown;
 }
 
 // A resolver that treats a numeric endpoint as its own index and anything else as unlocatable.
@@ -28,6 +29,26 @@ describe('collectRemoteCarets', () => {
     expect(carets[0].clientId).toBe(2);
     expect(carets[0].index).toBe(3);
     expect(carets[0].user).toEqual({ color: '#0f0', name: 'Bea', avatarKey: 'bottts:2' });
+  });
+
+  test('reads an avatar key a peer published as a non-string as the default style', () => {
+    const states = new Map<number, FakeState>([[2, { cursor: { anchor: 0, head: 1 }, user: { name: 'Eve', avatarKey: 1 } }]]);
+    expect(collectRemoteCarets(states, 1, resolveByValue)[0].user.avatarKey).toBeNull();
+  });
+
+  test('falls back to the default name and colour when a peer publishes non-strings', () => {
+    const states = new Map<number, FakeState>([[2, { cursor: { anchor: 0, head: 1 }, user: { name: { first: 'Eve' }, color: 5 } }]]);
+    expect(collectRemoteCarets(states, 1, resolveByValue)[0].user).toEqual({ color: '#30bced', name: 'Anonymous', avatarKey: null });
+  });
+
+  test('falls back to the default name and colour when a peer publishes empty or non-colour strings', () => {
+    const states = new Map<number, FakeState>([[2, { cursor: { anchor: 0, head: 1 }, user: { name: '', color: 'not-a-colour' } }]]);
+    expect(collectRemoteCarets(states, 1, resolveByValue)[0].user).toEqual({ color: '#30bced', name: 'Anonymous', avatarKey: null });
+  });
+
+  test("derives a caret colour from the peer's id, as the presence ring does, when its own is unusable", () => {
+    const states = new Map<number, FakeState>([[2, { cursor: { anchor: 0, head: 1 }, user: { userId: 'u-eve', name: 'Eve', color: 'rgb(1,2,3)' } }]]);
+    expect(collectRemoteCarets(states, 1, resolveByValue)[0].user.color).toBe(colorForUser('u-eve').color);
   });
 
   test('skips entries with no cursor or a missing endpoint', () => {
@@ -77,6 +98,8 @@ describe('RemoteCaretWidget', () => {
     // The mid-dark violet identity colour gets white text for contrast.
     expect(dom.style.getPropertyValue('--remote-fg')).toBe('#ffffff');
     expect(dom.querySelector<SVGElement>('.cm-remoteCaret-avatar svg')?.dataset.name).toBe('Ada');
+    // A caret sits in the text being edited, so its avatar never moves.
+    expect(dom.querySelector<SVGElement>('.cm-remoteCaret-avatar svg')?.dataset.animated).toBe('false');
     expect(dom.querySelector('.cm-remoteCaret-name')?.textContent).toBe('Ada');
     expect(dom.querySelector('.cm-remoteCaret-dot')).not.toBeNull();
   });

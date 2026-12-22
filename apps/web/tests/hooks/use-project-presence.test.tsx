@@ -6,15 +6,15 @@ import {
   type PresenceAwareness,
   type PresenceProvider,
 } from '@/hooks/use-project-presence';
-import type { AwarenessUser } from '@/lib/collab/awareness-user';
+import type { PeerAwarenessUser } from '@/lib/collab/awareness-user';
 
-function fakeUser(userId: string, name: string, avatarKey: string | null = null): AwarenessUser {
+function fakeUser(userId: string, name: string, avatarKey: unknown = null): PeerAwarenessUser {
   return { userId, name, color: '#30bced', colorLight: '#30bced33', avatarKey };
 }
 
 interface FakeState {
-  user?: AwarenessUser;
-  openFileNodeId?: string | null;
+  user?: unknown;
+  openFileNodeId?: unknown;
   cursorLine?: number;
 }
 
@@ -193,6 +193,27 @@ describe('useProjectPresence', () => {
     expect(result.current.get('file-a')?.[0].name).toBe('Beatrice');
   });
 
+  test('reads an avatar key a peer published as a non-string as the default style', () => {
+    const states = new Map<number, FakeState>([
+      [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
+      [2, { user: fakeUser('u-eve', 'Eve', { style: 'cats' }), openFileNodeId: 'file-a' }],
+    ]);
+    const { result } = render({ states, localClientId: 1, openFileNodeId: null });
+    expect(result.current.get('file-a')?.[0].avatarKey).toBeNull();
+  });
+
+  test('lists a peer with no string name as Anonymous, and leaves out one whose open file is not a string', () => {
+    const states = new Map<number, FakeState>([
+      [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
+      [2, { user: { userId: 'u-eve', name: ['Eve'] }, openFileNodeId: 'file-a' }],
+      [3, { user: fakeUser('u-mal', 'Mal'), openFileNodeId: { id: 'file-a' } }],
+      [4, { user: fakeUser('u-bea', 'Bea'), openFileNodeId: 'file-a' }],
+    ]);
+    const { result } = render({ states, localClientId: 1, openFileNodeId: null });
+    expect(result.current.get('file-a')?.map((participant) => participant.name)).toEqual(['Anonymous', 'Bea']);
+    expect(result.current.size).toBe(1);
+  });
+
   test('updates when a peer changes only their avatar', () => {
     const states = new Map<number, FakeState>([
       [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
@@ -283,6 +304,15 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
     const bea = result.current.get('file-a')?.[0];
     expect(bea).toBeDefined();
     expect((bea as { cursorLine?: number }).cursorLine).toBe(7);
+  });
+
+  test('leaves out a cursor line a peer published that is not a finite number', () => {
+    const states = new Map<number, FakeState>([
+      [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
+      [2, { user: fakeUser('u-bea', 'Bea'), openFileNodeId: 'file-a', cursorLine: Number.POSITIVE_INFINITY }],
+    ]);
+    const { result } = render({ states, localClientId: 1, openFileNodeId: null });
+    expect(result.current.get('file-a')?.[0]).not.toHaveProperty('cursorLine');
   });
 
   test('older client without cursorLine still aggregates at file level without crash', () => {

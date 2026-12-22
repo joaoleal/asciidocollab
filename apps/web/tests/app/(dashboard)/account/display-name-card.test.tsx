@@ -15,8 +15,8 @@ jest.mock('@/lib/api', () => ({
 }));
 
 jest.mock('@/components/avatar', () => ({
-  Avatar: ({ avatarKey, displayName }: { avatarKey: string | null; displayName: string }) => (
-    <span data-testid={`avatar-${avatarKey ?? 'null'}`}>{displayName}</span>
+  Avatar: ({ avatarKey, displayName, motion }: { avatarKey: string | null; displayName: string; motion?: string }) => (
+    <span data-testid={`avatar-${avatarKey ?? 'null'}`} data-motion={motion}>{displayName}</span>
   ),
 }));
 
@@ -47,6 +47,24 @@ jest.mock('@/lib/avatars', () => ({
   DEFAULT_AVATAR_STYLE: 'initials',
 }));
 
+/**
+ * Sends the pointer events a finger tap starts with. jsdom has no `PointerEvent`, so `pointerType` is set
+ * on the native events React reads (it builds `onPointerEnter` from `pointerover`).
+ */
+function tapEnter(element: Element): void {
+  for (const type of ['pointerover', 'pointerenter']) {
+    const event = new MouseEvent(type, { bubbles: type === 'pointerover' });
+    Object.defineProperty(event, 'pointerType', { value: 'touch' });
+    fireEvent(element, event);
+  }
+}
+
+/** Moves keyboard focus to an element the way a Tab press does: the key first, then the focus. */
+function tabTo(element: Element): void {
+  fireEvent.keyDown(document, { key: 'Tab' });
+  fireEvent.focus(element);
+}
+
 describe('DisplayNameCard with avatar picker', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -57,6 +75,130 @@ describe('DisplayNameCard with avatar picker', () => {
     for (const label of ['Initials', 'Initial Face', 'Bottts Neutral', 'Pixel Art']) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
+  });
+
+  test('the variant grid previews each animation; a style tile moves only while its tile is pointed at', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    expect(screen.getByTestId('avatar-bottts-neutral:v1')).toHaveAttribute('data-motion', 'always');
+
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+
+    // Anywhere on the tile counts, its label and padding included, not just the small avatar.
+    fireEvent.pointerEnter(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
+    expect(screen.getByTestId('avatar-initials')).toHaveAttribute('data-motion', 'still');
+
+    fireEvent.pointerLeave(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
+  test('a style tile reached with the keyboard previews its animation until focus moves on', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    tabTo(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
+
+    fireEvent.blur(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
+  test('a focused style tile keeps previewing while the mouse passes over another tile', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const focused = screen.getByRole('button', { name: /Pixel Art/ });
+    const other = screen.getByRole('button', { name: /Initial Face/ });
+
+    tabTo(focused);
+    fireEvent.pointerEnter(other);
+    fireEvent.pointerLeave(other);
+
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
+  });
+
+  test('a style tile clicked with the mouse stops previewing once the pointer leaves', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    fireEvent.pointerEnter(tile);
+    fireEvent.pointerDown(tile);
+    fireEvent.focus(tile);
+    fireEvent.pointerUp(tile);
+    fireEvent.pointerLeave(tile);
+
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
+  test('clicking the tile that has keyboard focus stops its preview once the pointer leaves', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    tabTo(tile);
+    // The tile already has focus, so the click fires no focus or blur of its own.
+    fireEvent.pointerEnter(tile);
+    fireEvent.pointerDown(tile);
+    fireEvent.pointerUp(tile);
+    fireEvent.pointerLeave(tile);
+
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
+  test('a key pressed on a tile focused by a click starts its preview', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    fireEvent.pointerDown(tile);
+    fireEvent.focus(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+
+    fireEvent.keyDown(tile, { key: ' ' });
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
+  });
+
+  test('a tap does not pin the preview, though its focus arrives after the finger lifts', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    // The order a touch browser sends: the press, the lift, the leave, then the emulated focus.
+    fireEvent.pointerDown(tile);
+    fireEvent.pointerUp(tile);
+    fireEvent.pointerLeave(tile);
+    fireEvent.focus(tile);
+
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
+  test('after any pointer press, keyboard focus previews again', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    fireEvent.pointerDown(tile);
+    fireEvent.pointerLeave(tile);
+    tabTo(screen.getByRole('button', { name: /Initial Face/ }));
+
+    expect(screen.getByTestId('avatar-initial-face')).toHaveAttribute('data-motion', 'always');
+  });
+
+  test('a shortcut or bare modifier key does not count as moving focus with the keyboard', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    // Click the tile, Alt+Tab away and back: the browser focuses the tile again.
+    fireEvent.pointerDown(tile);
+    fireEvent.keyDown(document, { key: 'Alt', altKey: true });
+    fireEvent.keyDown(document, { key: 'Tab', altKey: true });
+    fireEvent.keyDown(document, { key: 'c', ctrlKey: true });
+    fireEvent.focus(tile);
+
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
+  test('tapping a style tile does not leave its preview running', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+
+    tapEnter(screen.getByRole('button', { name: /Pixel Art/ }));
+
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
   });
 
   test('highlights the active style', () => {

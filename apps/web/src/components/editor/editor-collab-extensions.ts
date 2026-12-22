@@ -4,7 +4,7 @@ import type { Awareness } from 'y-protocols/awareness';
 import { keymap } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { COLLAB_YTEXT_KEY as SHARED_COLLAB_YTEXT_KEY } from '@/lib/editor-config';
-import { remoteCursorAvatars } from '@/lib/codemirror/remote-cursor-avatars';
+import { peerAwarenessGuard, remoteCursorAvatars } from '@/lib/codemirror/remote-cursor-avatars';
 
 /**
  * Key of the shared `Y.Text` the editor binds to. Sourced from the dependency-free editor-config
@@ -16,7 +16,8 @@ export const COLLAB_YTEXT_KEY = SHARED_COLLAB_YTEXT_KEY;
 /**
  * Builds the CodeMirror extension that binds the editor to the collaborative
  * document: `yCollab` reconciles the editor doc to `Y.Text('codemirror')`,
- * syncs the local cursor, and paints remote selection bands from awareness. Its
+ * syncs the local cursor, and paints remote selection bands from awareness, whose
+ * colours and cursors `peerAwarenessGuard` first makes safe. Its
  * stock name-only caret is replaced by `remoteCursorAvatars`, which draws each
  * peer's caret in their identity colour with a hover flag carrying their avatar.
  *
@@ -33,5 +34,6 @@ export const COLLAB_YTEXT_KEY = SHARED_COLLAB_YTEXT_KEY;
 export function collabExtensions(ydoc: Y.Doc, awareness: Awareness): Extension {
   const ytext = ydoc.getText(COLLAB_YTEXT_KEY);
   const undoManager = new Y.UndoManager(ytext, { trackedOrigins: new Set() });
-  return [yCollab(ytext, awareness, { undoManager }), remoteCursorAvatars(), keymap.of(yUndoManagerKeymap)];
+  // The guard goes first, so it cleans every peer's colours and cursor before yCollab paints them.
+  return [peerAwarenessGuard(awareness), yCollab(ytext, awareness, { undoManager }), remoteCursorAvatars(), keymap.of(yUndoManagerKeymap)];
 }

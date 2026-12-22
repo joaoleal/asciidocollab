@@ -5,20 +5,20 @@ import * as Y from 'yjs';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import { presenceRoomName } from '@asciidocollab/shared';
 import { COLLAB_URL } from '@/lib/editor-config';
-import { buildAwarenessUser, type AwarenessUser, type AwarenessUserIdentity } from '@/lib/collab/awareness-user';
+import { buildAwarenessUser, readPeerUser, type AwarenessUserIdentity } from '@/lib/collab/awareness-user';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
 
-/** Awareness state each client publishes into the project presence room. */
+/** Awareness state each client publishes into the project presence room, as received: unchecked. */
 interface PresenceState {
-  /** Identity of the publishing user (avatar/name/colour). */
-  user?: AwarenessUser;
+  /** Identity of the publishing user (avatar/name/colour); read through `readPeerUser`. */
+  user?: unknown;
   /** File node id the publishing user currently has open, or null when none. */
-  openFileNodeId?: string | null;
+  openFileNodeId?: unknown;
   /**
    * 1-based cursor line in the open file. Absent for older clients that don't publish it.
    * Consumers skip it when absent rather than treating it as line 0.
    */
-  cursorLine?: number;
+  cursorLine?: unknown;
 }
 
 /**
@@ -110,8 +110,9 @@ function collectByFile(awareness: PresenceAwareness, localUserId: string): Map<s
   const seenPerFile = new Map<string, Set<string>>();
   for (const [clientId, state] of awareness.getStates()) {
     if (clientId === awareness.clientID) continue;
-    const { user, openFileNodeId } = state;
-    if (!user || !openFileNodeId) continue;
+    const user = readPeerUser(state.user);
+    const { openFileNodeId } = state;
+    if (!user || typeof openFileNodeId !== 'string' || openFileNodeId === '') continue;
     if (user.userId === localUserId) continue; // the viewer's own other tab is not an "other" user
     let seen = seenPerFile.get(openFileNodeId);
     if (!seen) {
@@ -127,8 +128,8 @@ function collectByFile(awareness: PresenceAwareness, localUserId: string): Map<s
       name: user.name,
       color: user.color,
       colorLight: user.colorLight,
-      avatarKey: user.avatarKey ?? null,
-      ...(typeof state.cursorLine === 'number' ? { cursorLine: state.cursorLine } : {}),
+      avatarKey: user.avatarKey,
+      ...(typeof state.cursorLine === 'number' && Number.isFinite(state.cursorLine) ? { cursorLine: state.cursorLine } : {}),
     });
     byFile.set(openFileNodeId, list);
   }

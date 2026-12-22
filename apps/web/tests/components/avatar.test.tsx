@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Avatar } from '@/components/avatar';
 
 const avatarConstructor = jest.fn();
@@ -6,6 +6,11 @@ const avatarConstructor = jest.fn();
 jest.mock('@dicebear/core', () => ({
   Style: class {
     constructor(readonly definition: unknown) {}
+
+    // Initials has nothing to animate, as in the real catalogue; every other stub style blinks.
+    hasAnimations(): boolean {
+      return this.definition !== 'initialsStyle';
+    }
   },
   Avatar: jest.fn().mockImplementation((style: { definition: unknown }, options: unknown) => {
     avatarConstructor(style.definition, options);
@@ -117,5 +122,81 @@ describe('Avatar', () => {
     const uses = [...container.querySelectorAll('use')].map((node) => node.getAttribute('href'));
     expect(uses[0]).toBe(`#${ids[0]}`);
     expect(uses[1]).toBe(`#${ids[1]}`);
+  });
+
+  test('by default stays still until the pointer is over it', () => {
+    // Most avatars stay on screen beside the document (presence bar, file tree, review rail), so none
+    // of them moves unless asked to.
+    render(<Avatar avatarKey="bottts:2" displayName="Alice" />);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
+
+    fireEvent.pointerEnter(screen.getByTestId('dicebear-svg').parentElement!);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
+  });
+
+  test('an always avatar animates without a pointer', () => {
+    render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="always" />);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
+  });
+
+  test('a still avatar never animates', () => {
+    render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="still" />);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
+  });
+
+  test('a hover avatar animates only while the pointer is over it', () => {
+    render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="hover" />);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
+
+    const avatar = screen.getByTestId('dicebear-svg').parentElement!;
+    fireEvent.pointerEnter(avatar);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
+
+    fireEvent.pointerLeave(avatar);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
+  });
+
+  test('a touch does not start the hover animation', () => {
+    render(<Avatar avatarKey="bottts:2" displayName="Alice" />);
+    const avatar = screen.getByTestId('dicebear-svg').parentElement!;
+
+    // jsdom has no `PointerEvent`; React builds `onPointerEnter` from the native `pointerover`.
+    for (const type of ['pointerover', 'pointerenter']) {
+      const event = new MouseEvent(type, { bubbles: type === 'pointerover' });
+      Object.defineProperty(event, 'pointerType', { value: 'touch' });
+      fireEvent(avatar, event);
+    }
+
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
+  });
+
+  test('a style with nothing to animate is not redrawn on hover', () => {
+    render(<Avatar avatarKey="initials" displayName="Alice" />);
+    const draws = avatarConstructor.mock.calls.length;
+
+    fireEvent.pointerEnter(screen.getByTestId('dicebear-svg').parentElement!);
+
+    expect(avatarConstructor).toHaveBeenCalledTimes(draws);
+  });
+
+  test('an avatar switched to hover while already pointed at animates at once', () => {
+    const { rerender } = render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="still" />);
+    fireEvent.pointerEnter(screen.getByTestId('dicebear-svg').parentElement!);
+
+    rerender(<Avatar avatarKey="bottts:2" displayName="Alice" motion="hover" />);
+
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
+  });
+
+  test('a hover avatar whose motion changes while pointed at does not stay animated after the pointer leaves', () => {
+    const { rerender } = render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="hover" />);
+    const avatar = screen.getByTestId('dicebear-svg').parentElement!;
+
+    fireEvent.pointerEnter(avatar);
+    rerender(<Avatar avatarKey="bottts:2" displayName="Alice" motion="still" />);
+    fireEvent.pointerLeave(avatar);
+    rerender(<Avatar avatarKey="bottts:2" displayName="Alice" motion="hover" />);
+
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
   });
 });
