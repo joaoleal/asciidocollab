@@ -5,6 +5,7 @@ import { cn } from '@/lib/utilities';
 import { FolderChevron, NodeIcon } from './node-glyph';
 import { DragDropZone } from './drag-drop-zone';
 import { FileTreeActions } from './file-tree-actions';
+import { useTreeFlash } from './tree-flash';
 import { OpenByOthersMarker } from './open-by-others-marker';
 import { GitStatusBadge, gitStatusStyle, rollUpFolderStatus } from './git-status-badge';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
@@ -56,6 +57,8 @@ interface Properties {
 /** Renders a single file or folder node in the file tree, with expand/collapse and drag-drop support. */
 export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, onSelect, onContextMenu, onUpdate, onError, isExpanded = false, onToggle, expandedState, isProjectRoot = false, onFolderDrop, presenceByFile, statusByFileNodeId, actionRequest }: Properties) {
   const [zipDownloading, setZipDownloading] = useState(false);
+  const { flashing, settle } = useTreeFlash();
+  const flashes = flashing === node.id;
   const [deleting, setDeleting] = useState(false);
   const ownStatus = statusByFileNodeId?.[node.id] ?? 'unchanged';
   const folderRollupStatus =
@@ -120,7 +123,12 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
         'group flex items-center gap-1 py-0.5 px-2 cursor-pointer rounded-sm select-none border-l-2',
         isSelected ? 'bg-primary/10 text-primary border-primary' : 'border-transparent hover:bg-accent',
         deleting && 'cursor-progress text-muted-foreground',
+        // One wash where the user's own new or renamed file landed, then the row's own colour again.
+        flashes && 'animate-row-flash',
       )}
+      onAnimationEnd={flashes ? (event) => {
+        if (event.target === event.currentTarget) settle(node.id);
+      } : undefined}
       style={{ paddingLeft: `${depth * 12 + 8}px` }}
       onClick={handleClick}
       onContextMenu={handleContextMenu}

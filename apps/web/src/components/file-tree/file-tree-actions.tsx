@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ConfirmationDialog } from '@/components/confirmation-dialog';
+import { useTreeFlash } from './tree-flash';
 import { UploadProgressPanel } from './upload-progress-panel';
 import { isRefusedDuringGit, REFUSED_DURING_GIT_MESSAGE } from '@/lib/git/refused-during-git';
 import { useDropUpload } from '@/hooks/use-drop-upload';
@@ -138,6 +139,7 @@ export function FileTreeActions({
   const relativePath = (nodePath ?? '').replace(/^\//, '');
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [inputValue, setInputValue] = useState('');
+  const { flash } = useTreeFlash();
   // Why the open name dialog's last submit was refused. It is shown in the dialog itself: while a
   // dialog is open everything behind it is hidden from screen readers, so the tree's alert would
   // never be heard.
@@ -233,6 +235,7 @@ export function FileTreeActions({
     case 'rename': {
       ok = await handleAction(async () => {
         const warnings = await renameFileNode(projectId, fileNodeId, inputValue);
+        flash(fileNodeId);
         if (warnings.length > 0) onError?.(describeUnrewrittenReferences('Renamed', warnings));
       });
 
@@ -241,6 +244,7 @@ export function FileTreeActions({
     case 'create-file': {
       ok = await handleAction(async () => {
         const created = await createFileNode(projectId, fileNodeId, inputValue);
+        flash(created.fileNodeId);
         // A theme starts as a copy of the renderer's own default rather than empty, so an author has
         // something to edit and their first preview matches what they saw before creating it
         // (FR-010). Seeding is best-effort: a file that exists but could not be seeded is recoverable
@@ -266,7 +270,10 @@ export function FileTreeActions({
     break;
     }
     case 'create-folder': {
-      ok = await handleAction(async () => { await createFolder(projectId, fileNodeId, inputValue); });
+      ok = await handleAction(async () => {
+        const created = await createFolder(projectId, fileNodeId, inputValue);
+        flash(created.fileNodeId);
+      });
 
     break;
     }

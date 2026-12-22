@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { FileTreeNode } from './file-tree-node';
 import { FileTreeActions } from './file-tree-actions';
+import { TreeFlashProvider, useTreeFlashState } from './tree-flash';
 import { DragDropZone } from './drag-drop-zone';
 import { FindPanel } from './find-panel';
 import { MoveConfirmationDialog } from './move-confirmation-dialog';
@@ -174,6 +175,7 @@ function findNodeByPath(node: FileTreeNodeType, path: string): FileTreeNodeType 
 /** Renders the full file tree for a project, with real-time SSE updates and keyboard shortcut support. */
 export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, presenceByFile, statusByFileNodeId, onCollapse, openPathRequest, autoSelectNodeId, refreshSignal }: Properties) {
   const [tree, setTree] = useState<FileTreeNodeType | null>(null);
+  const treeFlash = useTreeFlashState();
   const [fetchError, setFetchError] = useState(false);
   const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
   const [moveDialog, setMoveDialog] = useState<MoveDialogState | null>(null);
@@ -493,6 +495,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
   }, [moveDialog, tree, projectId, fetchTree, setOperationError]);
 
   return (
+    <TreeFlashProvider value={treeFlash}>
     <div
       ref={containerReference}
       data-testid="file-tree"
@@ -611,5 +614,6 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
         </>
       )}
     </div>
+    </TreeFlashProvider>
   );
 }

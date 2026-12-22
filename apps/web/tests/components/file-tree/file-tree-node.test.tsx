@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { FILE_STATUS_STYLES } from '@/components/git/pending-changes-model';
 import { FileTreeNode } from '@/components/file-tree/file-tree-node';
+import { TreeFlashProvider } from '@/components/file-tree/tree-flash';
 
 // The open-by-others marker renders the shared DiceBear avatar; stub it so the tree tests don't
 // generate SVG in jsdom (they assert on the marker, not the avatar image).
@@ -789,5 +790,30 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
       />,
     );
     expect(screen.getByText('document.adoc')).toBeInTheDocument();
+  });
+
+  describe('flash of a row the user just made or renamed', () => {
+    const properties = { depth: 0, projectId: 'proj-1', canEdit: false, selectedNodeId: null, onSelect: jest.fn(), onContextMenu: jest.fn() };
+
+    it('washes only that row, once, and clears when the wash ends', () => {
+      const settle = jest.fn();
+      render(
+        <TreeFlashProvider value={{ flashing: 'file-1', flash: jest.fn(), settle }}>
+          <FileTreeNode node={fileNode} {...properties} />
+          <FileTreeNode node={{ ...fileNode, id: 'file-2', name: 'other.adoc', path: '/other.adoc' }} {...properties} />
+        </TreeFlashProvider>,
+      );
+      const row = screen.getByTestId('tree-node-document.adoc');
+      expect(row).toHaveClass('animate-row-flash');
+      expect(screen.getByTestId('tree-node-other.adoc')).not.toHaveClass('animate-row-flash');
+
+      // An animation inside the row, such as a spinner, is not the row's wash ending.
+      const inner = row.querySelector('span');
+      if (inner === null) throw new Error('row has no content');
+      fireEvent.animationEnd(inner);
+      expect(settle).not.toHaveBeenCalled();
+      fireEvent.animationEnd(row);
+      expect(settle).toHaveBeenCalledWith('file-1');
+    });
   });
 });

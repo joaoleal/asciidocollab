@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { TreeFlashProvider } from '@/components/file-tree/tree-flash';
 import { FileTreeActions } from '@/components/file-tree/file-tree-actions';
 
 // Mock Radix dropdown so items render inline for testing
@@ -811,6 +812,56 @@ describe('FileTreeActions — Download ZIP (root)', () => {
         />,
       );
       expect(screen.queryByText(/Copy path/i)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('flashes the row of what the user just made or renamed', () => {
+    /** Renders the actions inside a tree flash whose `flash` the test watches. */
+    function renderWithFlash(nodeType: 'file' | 'folder') {
+      const flash = jest.fn();
+      render(
+        <TreeFlashProvider value={{ flashing: null, flash, settle: jest.fn() }}>
+          <FileTreeActions
+            projectId={projectId}
+            fileNodeId={fileNodeId}
+            parentId={parentId}
+            nodeType={nodeType}
+            nodeName={nodeType === 'folder' ? 'src' : 'test.adoc'}
+            hasChildren={false}
+            canCreate
+            onUpdate={jest.fn()}
+            onError={jest.fn()}
+          />
+        </TreeFlashProvider>,
+      );
+      return flash;
+    }
+
+    it.each([
+      ['New File', 'new.adoc', 'new-file'],
+      ['New Folder', 'chapters', 'new-folder'],
+    ])('after %s, the created node', async (entry, name, createdId) => {
+      const flash = renderWithFlash('folder');
+      fireEvent.click(screen.getByText(new RegExp(entry, 'i')));
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: name } });
+      fireEvent.click(within(screen.getByTestId('dialog-content')).getByRole('button', { name: 'Create' }));
+      await waitFor(() => expect(flash).toHaveBeenCalledWith(createdId));
+      expect(flash).toHaveBeenCalledTimes(1);
+    });
+
+    it('after a rename, the renamed node', async () => {
+      const flash = renderWithFlash('file');
+      openRenameAndConfirm();
+      await waitFor(() => expect(flash).toHaveBeenCalledWith(fileNodeId));
+    });
+
+    it('not when the rename is refused', async () => {
+      const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
+      renameFileNode.mockRejectedValueOnce(new Error('taken'));
+      const flash = renderWithFlash('file');
+      openRenameAndConfirm();
+      await findDialogRefusal();
+      expect(flash).not.toHaveBeenCalled();
     });
   });
 });
