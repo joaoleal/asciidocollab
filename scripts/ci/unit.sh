@@ -56,10 +56,12 @@ pnpm --filter @asciidocollab/asciidoc-pdf test:ci
 # @fastify/cookie 11.1.2 reaches the (ESM-only) `cookie` package through a dynamic import, which jest's
 # CJS runtime rejects without --experimental-vm-modules. The package's own `test` script sets it; pass it
 # here too since we invoke jest directly for coverage.
-# --runInBand: this suite includes a wall-clock performance budget (failed-sign-in purge); see the
-# shared step above for why performance tests must run isolated on a single worker.
+# --maxWorkers=1: this suite includes a wall-clock performance budget (failed-sign-in purge); see the
+# shared step above for why performance tests must run isolated on a single worker. One worker rather
+# than --runInBand, because jest ignores the config's workerIdleMemoryLimit in band, and under
+# --experimental-vm-modules the heap grows with every suite until the worker is replaced.
 step "API unit tests with coverage …"
-(cd apps/api && NODE_OPTIONS=--experimental-vm-modules npx jest --coverage --coverageReporters=text lcov --runInBand)
+(cd apps/api && NODE_OPTIONS=--experimental-vm-modules npx jest --coverage --coverageReporters=text lcov --maxWorkers=1)
 
 # The collab suite runs under ESM, so it needs --experimental-vm-modules (its own `test` script sets
 # it); pass it here too since we invoke jest directly for coverage.
