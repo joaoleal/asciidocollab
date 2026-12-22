@@ -496,3 +496,20 @@ reader can check them.
   repositories and `DpopReplayCache`; a filesystem `StagedAssetStore`.
 - **Alternatives considered**: Journal and claim logic inside `apps/collab` (the earlier draft: storage and rules
   mixed in a delivery app). Relying on collab handling one request at a time (it does not).
+
+## D24. MCP authenticates each request itself, not through introspection
+
+- **Decision**: `apps/mcp` does not call `POST /oauth/introspect`. It checks every MCP request on its own: the agent's
+  DPoP proof is verified locally (signature, `htm`, `htu` = the MCP URL, `ath` against the presented token, age) and
+  its `jti` remembered; a token whose SHA-256 matches the one the session last exchanged, presented with the same
+  key, is admitted; any other token is exchanged at `/oauth/token` (RFC 8693, D16) and `GET /agent/v1/me` must name
+  the session's grant, or the session ends.
+- **Rationale**: No artifact defined how `apps/mcp` would authenticate to the introspection endpoint, which admits
+  confidential clients only; giving the MCP server a client secret would add a stored credential with no gain.
+  Liveness does not need introspection: the exchanged token is revoked with the MCP token it came from
+  (`AgentToken.subjectTokenId`) and lives at most 5 minutes, so a revoked, paused or expired grant makes the next
+  agent-interface call fail, and the token exchange itself refuses a dead MCP token. The authorization decisions stay
+  the agent interface's, as D16 requires.
+- **Alternatives considered**: introspecting every MCP request (a confidential-client registration for `apps/mcp`, a
+  secret in its environment, and one more call per request for no decision it could make); introspecting once per
+  session (the exchange already proves the token live at that moment).

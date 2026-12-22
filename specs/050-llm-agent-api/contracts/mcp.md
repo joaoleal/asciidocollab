@@ -12,6 +12,11 @@
   the same rights, lives at most 5 minutes, has no refresh token, is held only in memory for the session, and dies with
   the MCP token ([oauth.md](./oauth.md)). It has no database access and imports no domain use case: everything goes through the agent API,
   so outcomes and audit records are identical (US7 scenario 2).
+- Each MCP request authenticates on its own, without `/oauth/introspect` ([research D24](../research.md)): the agent's
+  DPoP proof is checked locally (`htu` = the MCP URL, `ath`, age, `jti` not seen before); a token matching the hash
+  of the one the session last exchanged, under the same key, is admitted; any other token is exchanged and
+  `GET /agent/v1/me` must name the session's grant, or the session ends. A revoked or expired MCP token is noticed
+  when its exchanged token, revoked with it, is refused.
 - Each tool result starts with the `changes` notice when the agent API returned one (US7 scenario 3).
 - Errors: the agent API's Problem Details become tool errors with `isError: true`, keeping `refusal.reason`.
 
