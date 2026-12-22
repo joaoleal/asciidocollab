@@ -5,6 +5,11 @@ Loaded when an agent reads files under `apps/api/`. The git routes follow `apps/
 **Writing project files:** every route that creates, changes, moves or removes them does so inside `writeProjectFiles`
 (`src/lib/git-write-lock.ts`), after the membership check. A bare look at the lock lets git begin before the write.
 
+**Ids in a route path are checked once, for every route.** `requireUuidPathParameters`
+(`src/plugins/uuid-path-parameters.ts`) runs first in `registerPlugins` and gives every route whose path names `:id` or
+`:<something>Id` a last `preHandler` that answers 400 unless each is a UUID v4, so a handler may call `XxxId.create`
+on a path id without a try. A path parameter ending in `Id` that is not a stored id goes in its `NOT_STORED_IDS`.
+
 **Signing in — one way in.** A password is the only way to sign in; SAML 2.0 and Entra ID are planned, and
 no sign-in reads `User.samlSubject` yet. Every route that signs a user in creates the session with
 `startSession` (`apps/api/src/lib/start-session.ts`) and passes what the sign-in was decided on.

@@ -20,6 +20,8 @@ that document must state.
   client is `client_not_allowed`) or `conflicts: [{ index, reason, current }]`. `current` is the text now there, wrapped
   as untrusted; giving it back is audited as a read (`agent.read`, operation `conflict`). It is `null` when the place is
   gone, when the grant lacks `files:read`, and once the texts of one answer reach the read limit.
+- **Ids in the path**: a project, file, item, session, action or other id in the path that is not a UUID answers
+  `400 invalid_request` before the route runs, after authentication; it is never a `404` or a `500`.
 - **Untrusted data**: every response carrying document or comment text sets `Agent-Content-Trust: untrusted` and wraps
   text in `{ "untrusted": true, "text": "…" }` objects in JSON bodies (FR-032, FR-092).
 - **People**: only `{ displayName, kind: "person" | "agent" }` (FR-033).

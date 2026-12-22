@@ -4,6 +4,7 @@ import type { FastifyInstance, InjectOptions } from 'fastify';
 import {
   AcceptSuggestionsUseCase,
   AgentUploadAsset,
+  AgentClientId,
   AgentGrantId,
   AgentRefusal,
   ApprovePendingAction,
@@ -62,6 +63,7 @@ const DOCUMENT_ID = '550e8400-e29b-41d4-a716-446655440005';
 const SUGGESTION_ID = '550e8400-e29b-41d4-a716-446655440006';
 const ACTION_ID = '550e8400-e29b-41d4-a716-446655440007';
 const GRANT_ID = '550e8400-e29b-41d4-a716-446655440008';
+const CLIENT_ID = '550e8400-e29b-41d4-a716-446655440009';
 const SUGGESTED_AT = new Date('2026-12-20T12:00:00.000Z');
 
 /** What applies accepted suggestions and undos to the live documents: the writing of both. */
@@ -330,7 +332,14 @@ async function buildServer(kind: GitOperationKind | null, role: string | null = 
     },
   });
   decorateApp(app, 'agent', { ...suggestionDecisions(app), ...agentEdits(app, role !== null), ...agentFileWrites(app, role !== null) });
-  app.decorateRequest('agentAuth', { getter: () => ({ principal: { grantId: AgentGrantId.create(GRANT_ID) } }) } as never);
+  // What the authentication hook leaves on a request: the grant, the client acting through it, and the principal.
+  app.decorateRequest('agentAuth', {
+    getter: () => ({
+      principal: { grantId: AgentGrantId.create(GRANT_ID) },
+      grant: { id: AgentGrantId.create(GRANT_ID) },
+      client: { id: AgentClientId.create(CLIENT_ID), name: 'Test agent' },
+    }),
+  } as never);
   decorateApp(app, 'stores', { fileStore: {} });
   decorateApp(app, 'services', { uploadChecks: {} });
   // The session the sign-in gives every request; this one has not re-entered its password.
