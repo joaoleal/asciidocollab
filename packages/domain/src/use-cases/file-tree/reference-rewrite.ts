@@ -259,11 +259,14 @@ export async function rewriteReferencesForPathChanges(
         inheritedUnsets: inherited.unsets.get(node.id.value),
         includes: { ...inherited.includesOf(node.id.value), parsedParts },
       }));
-    // The scopes of the renders that show each image; every render's, for one that none shows.
+    // The scopes of the renders that show each image, which needs the render to reach this document
+    // from the main file and its regions to keep the macro; every render's, for one that none shows.
+    const reached = renders.map((inherited) => mainFileId === null || inherited.attributes.has(node.id.value));
     const scopesOf = new Map(images.map((reference, index) => {
       const atImage = positionsPerRender.map((positions) => positions[index]);
-      const shown = atImage.filter(({ rendered }) => rendered);
-      return [reference, (shown.length > 0 ? shown : atImage).map(({ scope }) => scope)];
+      const shown = atImage.filter(({ rendered }, render) => rendered && reached[render]);
+      const considered = shown.length > 0 ? shown : atImage;
+      return [reference, { scopes: considered.map(({ scope }) => scope), complete: considered.every(({ complete }) => complete) }];
     }));
 
     const edits: ReferenceEdit[] = [];
@@ -279,7 +282,7 @@ export async function rewriteReferencesForPathChanges(
       // An image resolves from the project root plus the `:imagesdir:` in effect at the macro; an
       // include or xref from the referencing file's folder.
       // The HTML render's scope, unless only the PDF render's points the image at a changed file.
-      const scopes = scopesOf.get(reference) ?? [projectSeed];
+      const { scopes, complete } = scopesOf.get(reference) ?? { scopes: [projectSeed], complete: true };
       const scope = scopes.find((candidate) => {
         const target = resolveImageTarget(spelled, candidate);
         return target.ok && pathChanges.has(target.path);
@@ -294,6 +297,10 @@ export async function rewriteReferencesForPathChanges(
       if (!resolved.ok) continue; // out-of-sandbox / unresolvable: not ours to touch
       const newRelative = pathChanges.get(resolved.path);
       if (newRelative === undefined) continue; // does not point at a changed file
+      if (!complete) {
+        warnings.push(`${fromPath} still refers to "${pathPart}": it includes too much to work out which images folder applies there.`);
+        continue;
+      }
 
       const slice = content.slice(reference.range.from, reference.range.to);
       const unescaped = reference.kind === 'image'

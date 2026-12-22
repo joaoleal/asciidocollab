@@ -888,13 +888,17 @@ export function useEditorMount({
       // failed status — so it is swallowed and warm-up proceeds to report it.
       // Only a real change is sent: setting the dialect empties the client's cached results, and this
       // effect also runs for every new view (a file switch) with the dialect unchanged.
+      // It counts as given once the engine has taken it, so one it refused is offered again next time.
       const dialectApplied = client && grammarDialectApplied.current !== grammarDialect
-        ? client.setDialect(grammarDialect).catch(() => undefined)
+        ? client.setDialect(grammarDialect).then(
+          () => { grammarDialectApplied.current = grammarDialect; },
+          () => { grammarDialectApplied.current = null; },
+        )
         : Promise.resolve(undefined);
-      grammarDialectApplied.current = grammarDialect;
       if (!client) {
         client = createHarperWorkerClient(createHarperEngine(grammarDialect));
         harperClientReference.current = client;
+        grammarDialectApplied.current = grammarDialect;
         // The patience runs from the engine's creation, so a view rebuilt while it loads does not
         // restart the wait.
         grammarPatienceEnds.current = Date.now() + GRAMMAR_LOAD_PATIENCE_MS;

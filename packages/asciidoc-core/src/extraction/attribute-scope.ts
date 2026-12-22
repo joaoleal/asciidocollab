@@ -269,6 +269,18 @@ export class IncludedPartsCache {
   }
 }
 
+/** A walk's step, and whether it has applied every include so far. */
+interface AttributeFold {
+  /**
+   * Folds one document-order event into the walk's attributes.
+   *
+   * @param event - The next event of the file being walked, in document order.
+   */
+  readonly apply: (event: WalkEvent) => void;
+  /** False once an include was left out because the walk's work budget could not cover it. */
+  readonly complete: () => boolean;
+}
+
 /**
  * A step that folds one document-order event into `attributes`. With `includes`, an include applies
  * what the part of the file it takes sets, every time it is included, within the limits the include
@@ -280,16 +292,21 @@ function attributeFolder(
   attributes: Map<string, string>,
   includes: IncludedFileReader | undefined,
   unsets: Set<string>,
-): (event: WalkEvent) => void {
+): AttributeFold {
   if (includes === undefined) {
-    return (event) => {
-      if (event.kind === 'attribute' || event.kind === 'inline-set') applyAttributeEvent(event, attributes);
+    return {
+      apply: (event) => {
+        if (event.kind === 'attribute' || event.kind === 'inline-set') applyAttributeEvent(event, attributes);
+      },
+      complete: () => true,
     };
   }
   const parsedParts = includes.parsedParts ?? new IncludedPartsCache();
   const seed = includes.seedAttributes ?? new Map<string, string>();
   let expansions = 0;
   let replayed = 0;
+  // Whether an include was left out for want of budget: the scopes after it may then be wrong.
+  let unaffordable = false;
   // One undo journal per open region the render leaves out (its outermost, per file): each change
   // records the value from before the region, so its `endif` restores just what changed inside it.
   const journals: Array<Map<string, { readonly value: string | undefined; readonly unset: boolean }>> = [];
@@ -347,14 +364,17 @@ function attributeFolder(
       const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
       if (includedId === null || chain.includes(includedId) || expansions >= MAX_INCLUDE_EXPANSIONS) return;
       const part = parsedParts.eventsOf(includedId, event.match[2], includes.readContent);
-      if (replayed + part.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.length)) return;
+      if (replayed + part.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.length)) {
+        unaffordable = true;
+        return;
+      }
       expansions += 1;
       replayed += part.length;
       const applyIncluded = folderFor(chain, includedId);
       for (const inner of part) applyIncluded(inner);
     };
   };
-  return folderFor([], includes.fileId);
+  return { apply: folderFor([], includes.fileId), complete: () => !unaffordable };
 }
 
 /**
@@ -401,22 +421,22 @@ function positionsAt(
   const attributes = new Map<string, string>();
   for (const [name, value] of seed) attributes.set(name.toLowerCase(), value);
   const events = documentOrderEvents(content);
-  const apply = attributeFolder(attributes, includes, unsets);
+  const fold = attributeFolder(attributes, includes, unsets);
   // The file's own regions, decided as the walk decides them, so a position knows whether it is shown.
   const regions = new ConditionalRegionStack();
   const conditionScope = gatingScope(includes?.seedAttributes ?? new Map(), attributes, unsets);
   const order = positions.map((position, index) => ({ position, index })).toSorted((a, b) => a.position - b.position);
-  const results: RenderedPosition[] = Array.from({ length: positions.length }, () => ({ scope: new Map(), rendered: true }));
+  const results: RenderedPosition[] = Array.from({ length: positions.length }, () => ({ scope: new Map(), rendered: true, complete: true }));
   let nextEvent = 0;
   for (const { position, index } of order) {
     while (nextEvent < events.length && events[nextEvent].pos < position) {
       const event = events[nextEvent];
       if (event.kind === 'region-open') regions.open(event.line, conditionScope);
       else if (event.kind === 'region-close') regions.close();
-      apply(event);
+      fold.apply(event);
       nextEvent += 1;
     }
-    results[index] = { scope: stripReservedAttributes(attributes), rendered: regions.isActive() };
+    results[index] = { scope: stripReservedAttributes(attributes), rendered: regions.isActive(), complete: fold.complete() };
   }
   return results;
 }
@@ -471,6 +491,11 @@ export interface RenderedPosition {
   readonly scope: ReadonlyMap<string, string>;
   /** False when a conditional region of the file the render leaves out holds the position. */
   readonly rendered: boolean;
+  /**
+   * False when the walk left out an include above the position because its work budget could not
+   * cover it, so `scope` may lack what that include sets.
+   */
+  readonly complete: boolean;
 }
 
 /**

@@ -587,3 +587,19 @@ describe('resolveRenderedPositionsAt', () => {
     expect(resolveRenderedPositionsAt(main, positions, {}).map(({ rendered }) => rendered)).toEqual([false, true]);
   });
 });
+
+describe('resolveRenderedPositionsAt when the work budget runs out', () => {
+  test('marks the positions after an include it could not afford as incomplete', () => {
+    const main = 'image::before.png[]\ninclude::a.adoc[]\nimage::after.png[]\n';
+    const files = new Map([['a.adoc', ':imagesdir: a\n']]);
+    const positions = resolveRenderedPositionsAt(main, [main.indexOf('image::before'), main.indexOf('image::after')], {
+      includes: {
+        fileId: 'main.adoc',
+        readContent: (id) => files.get(id) ?? null,
+        resolveInclude: (_from, target) => target,
+        parsedParts: new IncludedPartsCache(0),
+      },
+    });
+    expect(positions.map(({ complete }) => complete)).toEqual([true, false]);
+  });
+});

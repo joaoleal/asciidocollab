@@ -1,11 +1,12 @@
 import { render, act } from '@testing-library/react';
 import { GRAMMAR_LOAD_PATIENCE_MS, useEditorMount } from '@/hooks/use-editor-mount';
+import type { GrammarDialect } from '@/lib/codemirror/harper/dialect';
 
 jest.mock('@/lib/codemirror/asciidoc-language', () => ({ asciidoc: () => [] }));
 jest.mock('@/lib/create-harper-worker', () => ({ createHarperEngine: () => ({}) }));
 
 /** The engine as this suite drives it: it stays on `loading` until a test finishes its warm-up. */
-const engine = { status: 'loading', listeners: new Set<() => void>(), finish: (): void => undefined, dialectChanges: 0 };
+const engine = { status: 'loading', listeners: new Set<() => void>(), finish: (): void => undefined, dialectChanges: 0, dialectFails: false };
 jest.mock('@/lib/codemirror/harper/harper-worker-client', () => ({
   ...(jest.requireActual('@/lib/codemirror/harper/harper-worker-client') as object),
   createHarperWorkerClient: () => ({
@@ -15,7 +16,10 @@ jest.mock('@/lib/codemirror/harper/harper-worker-client', () => ({
       return () => engine.listeners.delete(listener);
     },
     isReady: () => engine.status === 'ready',
-    setDialect: async () => { engine.dialectChanges += 1; },
+    setDialect: async () => {
+      engine.dialectChanges += 1;
+      if (engine.dialectFails) throw new Error('worker busy');
+    },
     warmUp: () => new Promise<void>((resolve) => { engine.finish = resolve; }),
     lint: async () => [],
     resetWords: async () => undefined,
@@ -46,7 +50,7 @@ jest.mock('@/lib/codemirror/editor-grammar-linter', () => ({
   },
 }));
 
-function Harness({ grammarEnabled, remountKey }: { grammarEnabled: boolean; remountKey?: string }): React.JSX.Element {
+function Harness({ grammarEnabled, remountKey, dialect }: { grammarEnabled: boolean; remountKey?: string; dialect?: GrammarDialect }): React.JSX.Element {
   const result = useEditorMount({
     content: 'Plan the utilisation.\n',
     canEdit: true,
@@ -58,6 +62,7 @@ function Harness({ grammarEnabled, remountKey }: { grammarEnabled: boolean; remo
     grammarEnabled,
     grammarLanguageIsEnglish: true,
     remountKey,
+    ...(dialect && { grammarDialect: dialect }),
   });
   return <div ref={result.containerReference} />;
 }
@@ -77,6 +82,7 @@ describe('the fallback spell checker', () => {
     engine.status = 'loading';
     engine.listeners.clear();
     engine.dialectChanges = 0;
+    engine.dialectFails = false;
     spellcheckers.length = 0;
     grammarLinters = 0;
   });
@@ -167,6 +173,19 @@ describe('the fallback spell checker', () => {
     await act(async () => { rerender(<Harness grammarEnabled remountKey="second" />); });
     await finishWarmUp('ready');
     expect(engine.dialectChanges).toBe(0);
+  });
+
+  it('tries a dialect change again on the next file when the engine refused it', async () => {
+    const { rerender } = render(<Harness grammarEnabled remountKey="first" dialect="en-US" />);
+    await act(async () => { await Promise.resolve(); });
+    await finishWarmUp('ready');
+    engine.dialectFails = true;
+    await act(async () => { rerender(<Harness grammarEnabled remountKey="first" dialect="en-GB" />); });
+    await finishWarmUp('ready');
+    engine.dialectFails = false;
+    await act(async () => { rerender(<Harness grammarEnabled remountKey="second" dialect="en-GB" />); });
+    await finishWarmUp('ready');
+    expect(engine.dialectChanges).toBe(2);
   });
 
   it('takes over when the grammar engine fails to load', async () => {

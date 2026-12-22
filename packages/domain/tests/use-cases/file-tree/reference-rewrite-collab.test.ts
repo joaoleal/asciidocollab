@@ -2,6 +2,7 @@ import {
   rewriteReferencesForPathChanges,
   clearMainFileIfMatches,
   type ReferenceRewriteDeps, type RenderAttributesOf } from '../../../src/use-cases/file-tree/reference-rewrite';
+import { MAX_INCLUDED_EVENTS } from '@asciidocollab/asciidoc-core';
 import { RenameFileUseCase } from '../../../src/use-cases/file-tree/rename-file';
 import { MoveFileUseCase } from '../../../src/use-cases/file-tree/move-file';
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
@@ -696,6 +697,34 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
 
     expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
     expect(await read(mainPath)).toBe(htmlOnlyImage('chart2.png'));
+  });
+
+  it('follows the rename for the render that includes the file, whatever a render that never includes it would read', async () => {
+    await useMainFile();
+    await write(mainPath, '= Main\n:imagesdir: img\n\nifndef::backend-html5[]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n');
+    await write(chapterPath, 'image::logo.png[]\n');
+    await fileNodeRepo.save(new FileNode(
+      FileNodeId.create('cc0e8400-e29b-41d4-a716-446655440008'), projectId, rootId, 'logo.png',
+      FileNodeType.create('file'), FilePath.create('/logo.png'),
+    ));
+
+    const result = await rewrite([['img/logo.png', 'img/brand.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(chapterPath)).toBe('image::brand.png[]\n');
+  });
+
+  it('leaves an image alone, with a warning, below an include too large to follow', async () => {
+    await setProjectImagesdir('images');
+    const text = '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::pic.png[]\n';
+    await write(mainPath, text);
+    await write(chapterPath, `${':a: 1\n'.repeat(MAX_INCLUDED_EVENTS)}:imagesdir: other\n`);
+
+    const result = await rewrite([['images/pic.png', 'images/photo.png']]);
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "pic.png"')]);
+    expect(await read(mainPath)).toBe(text);
   });
 
   it('rewrites an image both renders read from different folders when the rename moves both alike', async () => {
