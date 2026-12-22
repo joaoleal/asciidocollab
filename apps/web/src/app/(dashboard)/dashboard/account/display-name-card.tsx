@@ -114,18 +114,19 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
 
             <div className="space-y-2">
               <Label>Avatar style</Label>
-              <div className="flex gap-1.5 overflow-x-auto pb-1">
+              {/* Wraps rather than scrolls, so every style is in view and each label reads in full. */}
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-1.5">
                 {Object.entries(DICEBEAR_STYLES).map(([key, entry]) => (
                   <Pressable
                     key={key}
                     aria-pressed={selectedStyle === key}
                     onClick={() => setSelectedAvatarKey(key)}
-                    className={`flex flex-col items-center gap-0.5 rounded-md border p-1.5 text-[10px] w-14 flex-shrink-0 transition-colors hover:bg-accent ${
+                    className={`flex flex-col items-center gap-1 rounded-md border p-1.5 text-[11px] transition-colors hover:bg-accent ${
                       selectedStyle === key ? "border-primary bg-accent" : "border-border"
                     }`}
                   >
-                    <Avatar avatarKey={key} displayName={displayName || initialDisplayName} size={32} />
-                    <span className="truncate w-full text-center leading-none">{entry.label}</span>
+                    <Avatar avatarKey={key} displayName={displayName || initialDisplayName} size={32} motion="hover" />
+                    <span className="w-full text-center leading-tight">{entry.label}</span>
                   </Pressable>
                 ))}
               </div>

@@ -62,6 +62,19 @@ describe('the Cats style', () => {
   });
 });
 
+describe('the Gaze 3D, Dogs and Voxel Art styles', () => {
+  test.each([
+    ['gaze-3d', 'Gaze 3D'],
+    ['dogs', 'Dogs'],
+    ['voxel-art', 'Voxel Art'],
+  ])('%s is offered as "%s" with one variant per seed', (key, label) => {
+    const entry = DICEBEAR_STYLES[key];
+
+    expect(entry.label).toBe(label);
+    expect(entry.variants?.map((variant) => variant.options)).toEqual(AVATAR_VARIANT_SEEDS.map((seed) => ({ seed })));
+  });
+});
+
 describe('DEFAULT_AVATAR_STYLE', () => {
   test('points at a style that exists in the catalogue', () => {
     expect(DICEBEAR_STYLES[DEFAULT_AVATAR_STYLE]).toBeDefined();

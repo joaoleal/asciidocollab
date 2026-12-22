@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Avatar } from '@/components/avatar';
 
 const avatarConstructor = jest.fn();
@@ -117,5 +117,27 @@ describe('Avatar', () => {
     const uses = [...container.querySelectorAll('use')].map((node) => node.getAttribute('href'));
     expect(uses[0]).toBe(`#${ids[0]}`);
     expect(uses[1]).toBe(`#${ids[1]}`);
+  });
+
+  test('animates by default', () => {
+    render(<Avatar avatarKey="bottts:2" displayName="Alice" />);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
+  });
+
+  test('a still avatar never animates', () => {
+    render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="still" />);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
+  });
+
+  test('a hover avatar animates only while the pointer is over it', () => {
+    render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="hover" />);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
+
+    const avatar = screen.getByTestId('dicebear-svg').parentElement!;
+    fireEvent.mouseEnter(avatar);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
+
+    fireEvent.mouseLeave(avatar);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
   });
 });

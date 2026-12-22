@@ -156,7 +156,7 @@ export class RemoteCaretWidget extends WidgetType {
     const avatar = document.createElement('span');
     avatar.className = 'cm-remoteCaret-avatar';
     // nosemgrep: javascript.browser.security.insecure-document-method.insecure-document-method -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML
-    avatar.innerHTML = buildAvatarSvg(this.user.avatarKey, this.user.name, `caret-${this.clientId}`);
+    avatar.innerHTML = buildAvatarSvg(this.user.avatarKey, this.user.name, `caret-${this.clientId}`, { animated: false });
     const name = document.createElement('span');
     name.className = 'cm-remoteCaret-name';
     name.textContent = this.user.name;

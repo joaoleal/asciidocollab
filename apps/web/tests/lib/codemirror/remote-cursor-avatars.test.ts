@@ -5,8 +5,8 @@ import { collectRemoteCarets, RemoteCaretWidget, readableTextColor } from '@/lib
 // and the embedded avatar is queryable. collectRemoteCarets under test is unaffected — it lives in the
 // module being tested, not in this mocked one.
 jest.mock('@/lib/avatar-svg', () => ({
-  buildAvatarSvg: (avatarKey: string | null, name: string) =>
-    `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}"></svg>`,
+  buildAvatarSvg: (avatarKey: string | null, name: string, _token: string, options?: { animated?: boolean }) =>
+    `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}" data-animated="${String(options?.animated)}"></svg>`,
 }));
 
 interface FakeState {
@@ -77,6 +77,8 @@ describe('RemoteCaretWidget', () => {
     // The mid-dark violet identity colour gets white text for contrast.
     expect(dom.style.getPropertyValue('--remote-fg')).toBe('#ffffff');
     expect(dom.querySelector<SVGElement>('.cm-remoteCaret-avatar svg')?.dataset.name).toBe('Ada');
+    // A caret sits in the text being edited, so its avatar never moves.
+    expect(dom.querySelector<SVGElement>('.cm-remoteCaret-avatar svg')?.dataset.animated).toBe('false');
     expect(dom.querySelector('.cm-remoteCaret-name')?.textContent).toBe('Ada');
     expect(dom.querySelector('.cm-remoteCaret-dot')).not.toBeNull();
   });

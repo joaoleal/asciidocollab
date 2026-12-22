@@ -8,6 +8,9 @@ import adventurerNeutral from '@dicebear/styles/adventurer-neutral.json';
 import shapes from '@dicebear/styles/shapes.json';
 import identicon from '@dicebear/styles/identicon.json';
 import cats from '@dicebear/styles/cats.json';
+import dogs from '@dicebear/styles/dogs.json';
+import gaze3d from '@dicebear/styles/gaze-3d.json';
+import voxelArt from '@dicebear/styles/voxel-art.json';
 
 /** Number of variant options shown per style in the picker grid. */
 export const AVATAR_VARIANT_COUNT = 30;
@@ -91,6 +94,9 @@ export const DICEBEAR_STYLES: Record<string, DiceBearStyleEntry> = {
   'identicon': { style: identicon, label: 'Identicon', variants: SEED_VARIANTS },
   // Each cat sits in its own scene (room, garden, playground), which doubles as its background.
   'cats': { style: cats, label: 'Cats', variants: SEED_VARIANTS },
+  'dogs': { style: dogs, label: 'Dogs', variants: SEED_VARIANTS },
+  'gaze-3d': { style: gaze3d, label: 'Gaze 3D', variants: SEED_VARIANTS },
+  'voxel-art': { style: voxelArt, label: 'Voxel Art', variants: SEED_VARIANTS },
 };
 
 /** Union type of all supported DiceBear style keys. */

@@ -1,14 +1,21 @@
 'use client';
 
-import { useId, useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { cn } from '@/lib/utilities';
 import { buildAvatarSvg } from '@/lib/avatar-svg';
+
+/**
+ * When an avatar plays its style's animation: `always`, only while the pointer is over it (`hover`, for an
+ * avatar that stays in view on every page), or never (`still`).
+ */
+export type AvatarMotion = 'always' | 'hover' | 'still';
 
 interface AvatarProperties {
   avatarKey: string | null;
   displayName: string;
   size?: number;
   className?: string;
+  motion?: AvatarMotion;
 }
 
 /**
@@ -22,14 +29,19 @@ interface AvatarProperties {
  * resolve every `url(#id)` to the first match, so later copies render with the wrong or missing mask
  * (a robot's sunglasses lenses coming out hollow, for example).
  */
-export function Avatar({ avatarKey, displayName, size = 32, className }: AvatarProperties) {
+export function Avatar({ avatarKey, displayName, size = 32, className, motion = 'always' }: AvatarProperties) {
   // Stable per-instance id (identical across a server render and its hydration) so two renders of the
   // same avatar on one page get distinct SVG element ids instead of colliding.
   const instanceId = useId();
   // Generating the DiceBear SVG (constructor + 5 regex passes + hash) is pure in its inputs, so memoize
   // it. Avatars render per review card/reply/assignee, and a single rail hover re-renders the whole
   // list — without this, every avatar's SVG is rebuilt on the main thread on each hover.
-  const svg = useMemo(() => buildAvatarSvg(avatarKey, displayName, instanceId), [avatarKey, displayName, instanceId]);
+  const [hovered, setHovered] = useState(false);
+  const animated = motion === 'always' || (motion === 'hover' && hovered);
+  const svg = useMemo(
+    () => buildAvatarSvg(avatarKey, displayName, instanceId, { animated }),
+    [avatarKey, displayName, instanceId, animated],
+  );
 
   // The circular crop lives here — not at each call site — so every avatar (review comments, presence
   // bar, file-tree/outline markers, account menu) renders as the same clipped circle. Callers pass
@@ -38,6 +50,8 @@ export function Avatar({ avatarKey, displayName, size = 32, className }: AvatarP
     <span
       className={cn('inline-block shrink-0 overflow-hidden rounded-full [&>svg]:!h-full [&>svg]:!w-full', className)}
       style={{ width: size, height: size }}
+      onMouseEnter={motion === 'hover' ? () => setHovered(true) : undefined}
+      onMouseLeave={motion === 'hover' ? () => setHovered(false) : undefined}
       dangerouslySetInnerHTML={/* nosemgrep: react-dangerouslysetinnerhtml -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML */ { __html: svg }}
     />
   );

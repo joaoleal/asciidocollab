@@ -14,6 +14,11 @@ function innerDimensions(svg: string): string[] {
   return [...svg.replace(/^<svg[^>]*>/, '').matchAll(/\s(width|height)="([^"]*)"/g)].map((match) => match[0]);
 }
 
+/** Every DiceBear animation class and keyframes name in the SVG, deduplicated. */
+function animationNamesOf(svg: string): string[] {
+  return [...new Set([...svg.matchAll(/\bdb[ak]-[\w-]+/g)].map((match) => match[0]))];
+}
+
 /** Every element id in the SVG, in document order. */
 function idsOf(svg: string): string[] {
   return [...svg.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
@@ -52,5 +57,38 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
 
     expect(svg).toContain(`<dc:title>${DICEBEAR_STYLES[DEFAULT_AVATAR_STYLE].label}</dc:title>`);
     expect(svg).toContain('>AL</text>');
+  });
+
+  test.each(['cats:1', 'dogs:1', 'gaze-3d:1', 'voxel-art:1', 'initial-face:1', 'shapes:1'])(
+    'animates %s by default, and leaves reduced-motion viewers a still avatar',
+    (avatarKey) => {
+      const svg = buildAvatarSvg(avatarKey, 'Ada Lovelace', 'token');
+
+      expect(svg).toMatch(/<style>@media \(prefers-reduced-motion:no-preference\)\{@keyframes /);
+      expect(svg).toMatch(/ class="dba-/);
+    },
+  );
+
+  test('draws a still avatar when asked not to animate', () => {
+    const svg = buildAvatarSvg('cats:1', 'Ada Lovelace', 'token', { animated: false });
+
+    expect(svg).not.toContain('<style>');
+    expect(animationNamesOf(svg)).toEqual([]);
+  });
+
+  test('a style with nothing to animate renders the same either way', () => {
+    expect(buildAvatarSvg('pixel-art:1', 'Ada Lovelace', 'token')).toBe(
+      buildAvatarSvg('pixel-art:1', 'Ada Lovelace', 'token', { animated: false }),
+    );
+  });
+
+  test('two animated avatars on one page share no animation class or keyframes name', () => {
+    // DiceBear names its rules from the seed, so two Initial Face variants of one name would otherwise
+    // define the same class twice in the page-wide stylesheet, and the second definition would win.
+    const first = animationNamesOf(buildAvatarSvg('initial-face:1', 'Ada Lovelace', 'first'));
+    const second = animationNamesOf(buildAvatarSvg('initial-face:2', 'Ada Lovelace', 'second'));
+
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.filter((name) => second.includes(name))).toEqual([]);
   });
 });

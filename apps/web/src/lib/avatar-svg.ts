@@ -10,14 +10,26 @@ export function hashToken(input: string): string {
   return hash.toString(36);
 }
 
+/** How one rendered avatar may move. */
+export interface AvatarRenderOptions {
+  /**
+   * Plays the style's own animations (a wagging tail, a blink) when it has any. Defaults to `true`.
+   * Viewers who ask the system for reduced motion always get a still avatar.
+   */
+  animated?: boolean;
+}
+
 /**
  * DiceBear derives SVG element ids from the seed, so avatars sharing inputs emit colliding ids. On one
  * page the browser resolves every `url(#id)` and `href="#id"` to the first match, so later copies render
  * with the wrong or missing mask. Suffix every id and reference with the caller's unique token to keep
- * them isolated.
+ * them isolated. Animation class and keyframes names (`dba-…`, `dbk-…`) need the same: they land in the
+ * page-wide stylesheet and are derived from the seed but not from the other options, so two variants of
+ * one name would define the same class and the later definition would win.
  */
 function namespaceSvgIds(svg: string, token: string): string {
   return svg
+    .replaceAll(/\b(db[ak]-[\da-f]+-\d+)\b/g, `$1-${token}`)
     .replaceAll(/ id="([^"]+)"/g, ` id="$1-${token}"`)
     .replaceAll(/href="#([^"]+)"/g, `href="#$1-${token}"`)
     .replaceAll(/url\(#([^"()]+)\)/g, `url(#$1-${token})`);
@@ -32,9 +44,15 @@ function namespaceSvgIds(svg: string, token: string): string {
  * @param avatarKey - The configured style/variant key, or null for the default style.
  * @param displayName - Seeds the avatar (and stays the seed for Initial Face variants).
  * @param uniqueToken - A token unique to this rendered instance, mixed into the SVG id namespace.
+ * @param renderOptions - Whether the avatar plays its style's animations.
  * @returns The avatar as an inline SVG string sized to fill its container.
  */
-export function buildAvatarSvg(avatarKey: string | null, displayName: string, uniqueToken: string): string {
+export function buildAvatarSvg(
+  avatarKey: string | null,
+  displayName: string,
+  uniqueToken: string,
+  { animated = true }: AvatarRenderOptions = {},
+): string {
   const colonIndex = avatarKey ? avatarKey.indexOf(':') : -1;
   const styleKey = colonIndex === -1 ? (avatarKey ?? DEFAULT_AVATAR_STYLE) : avatarKey!.slice(0, colonIndex);
   const variantValue = colonIndex === -1 ? null : avatarKey!.slice(colonIndex + 1);
@@ -47,6 +65,7 @@ export function buildAvatarSvg(avatarKey: string | null, displayName: string, un
     const variant = entry.variants?.find((candidate) => candidate.id === variantValue);
     if (variant) Object.assign(options, variant.options);
   }
+  options.animation = animated;
   const rawSvg = new DiceBearAvatar(new Style(entry.style), options).toString();
   return namespaceSvgIds(fillContainer(rawSvg), hashToken(`${styleKey}:${variantValue ?? ''}:${displayName}:${uniqueToken}`));
 }

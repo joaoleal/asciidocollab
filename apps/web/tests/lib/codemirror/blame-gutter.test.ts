@@ -16,8 +16,8 @@ import {
 
 // Real DiceBear needs structuredClone, which jsdom lacks; the stub keeps the chosen style queryable.
 jest.mock('@/lib/avatar-svg', () => ({
-  buildAvatarSvg: (avatarKey: string | null, name: string) =>
-    `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}"></svg>`,
+  buildAvatarSvg: (avatarKey: string | null, name: string, _token: string, options?: { animated?: boolean }) =>
+    `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}" data-animated="${String(options?.animated)}"></svg>`,
 }));
 
 describe('formatBlameDate', () => {
@@ -170,6 +170,8 @@ describe('blameGutter', () => {
     const avatar = member.querySelector<HTMLElement>('[data-testid="stub-avatar"]');
     expect(avatar?.dataset.key).toBe('pixel-art');
     expect(avatar?.dataset.name).toBe('Ada Lovelace');
+    // The gutter shows one avatar per line, so none of them moves.
+    expect(avatar?.dataset.animated).toBe('false');
     expect(outsider.querySelector('[data-testid="stub-avatar"]')).toBeNull();
     expect(outsider.querySelector('.cm-blame-initial')?.textContent).toBe('R');
 

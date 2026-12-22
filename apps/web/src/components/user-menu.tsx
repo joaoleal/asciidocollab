@@ -46,7 +46,7 @@ export function UserMenu({ profile }: UserMenuProperties) {
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
-            icon={<Avatar avatarKey={profile.avatarKey} displayName={profile.displayName} size={28} />}
+            icon={<Avatar avatarKey={profile.avatarKey} displayName={profile.displayName} size={28} motion="hover" />}
             opens="menu"
             tooltip="Your account"
           >
