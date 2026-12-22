@@ -301,12 +301,22 @@ describe('computeHeadingLevels reads nothing from a region the HTML preview skip
   const html = new Map([['backend-html5', ''], ['basebackend-html', '']]);
 
   test('a :leveloffset: there moves no heading below it, in a file with no include', () => {
-    const headings = computeHeadingLevels('ifdef::backend-pdf[]\n:leveloffset: +1\nendif::[]\n\n== After\n');
+    const headings = computeHeadingLevels('ifdef::backend-pdf[]\n:leveloffset: +1\nendif::[]\n\n== After\n', 0, undefined, html);
     expect(headings.at(-1)?.effectiveLevel).toBe(1);
   });
 
   test('a :leveloffset: in a region the HTML preview keeps moves the headings below it', () => {
-    const headings = computeHeadingLevels('ifdef::backend-html5[]\n:leveloffset: +1\nendif::[]\n\n== After\n');
+    const headings = computeHeadingLevels('ifdef::backend-html5[]\n:leveloffset: +1\nendif::[]\n\n== After\n', 0, undefined, html);
+    expect(headings.at(-1)?.effectiveLevel).toBe(2);
+  });
+
+  test('a region opened by a render option the caller decides regions with counts', () => {
+    const text = 'ifeval::["{doctype}" == "book"]\n:leveloffset: +1\nendif::[]\n\n== After\n';
+    expect(computeHeadingLevels(text, 0, undefined, new Map([...html, ['doctype', 'book']])).at(-1)?.effectiveLevel).toBe(2);
+  });
+
+  test('with nothing saying how the render decides regions, every region counts', () => {
+    const headings = computeHeadingLevels('ifdef::backend-pdf[]\n:leveloffset: +1\nendif::[]\n\n== After\n');
     expect(headings.at(-1)?.effectiveLevel).toBe(2);
   });
 

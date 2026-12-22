@@ -231,6 +231,12 @@ export class IncludedPartsCache {
   private readonly parts = new Map<string, WalkEvent[]>();
 
   /**
+   * The files whose reading the budget could not cover. Reading costs the whole file whatever part an
+   * include takes, and the budget only shrinks, so no part of them is read again.
+   */
+  private readonly refused = new Set<string>();
+
+  /**
    * @param budget - How many lines of included files all the walks sharing this cache may read, plus
    *   included events they may replay, between them; once spent, they expand no further include. Unlimited by default: each walk still has
    *   its own {@link MAX_INCLUDED_EVENTS}.
@@ -264,8 +270,12 @@ export class IncludedPartsCache {
     const key = `${fileId}\n${attributeList}`;
     const known = this.parts.get(key);
     if (known !== undefined) return known;
+    if (this.refused.has(fileId)) return null;
     const content = read(fileId);
-    if (content !== null && !this.spend(lineCount(content))) return null;
+    if (content !== null && !this.spend(lineCount(content))) {
+      this.refused.add(fileId);
+      return null;
+    }
     const events = content === null ? [] : documentOrderEvents(selectIncludedLines(content, attributeList));
     this.parts.set(key, events);
     return events;

@@ -367,3 +367,18 @@ test('assembleOutline lists a two-line title and reads the entries under it, its
   });
   expect(result.entries.map(({ title }) => title)).toEqual(['Three', 'The Tide']);
 });
+
+describe('assembleOutline levels headings by the regions it keeps them by', () => {
+  test('a :leveloffset: in a region its scope closes moves no heading', () => {
+    const files = { 'main.adoc': '= Doc\n\nifdef::print-only[]\n:leveloffset: +1\nendif::[]\n\n== After\n' };
+    const result = assembleOutline({
+      rootPath: null,
+      openFilePath: 'main.adoc',
+      openFileId: 'id-main',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main' }),
+      scopePreference: 'current',
+    });
+    expect(result.entries.find((entry) => entry.title === 'After')?.level).toBe(1);
+  });
+});

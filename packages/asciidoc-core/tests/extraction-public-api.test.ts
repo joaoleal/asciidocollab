@@ -460,6 +460,24 @@ describe('resolveRenderedAttributeScopesAt', () => {
       expect(positionWith(52).scope.get('imagesdir')).toBe('images');
     });
 
+    test('a file the shared budget could not cover is not read again, for any part of it', () => {
+      const files = new Map([['main.adoc', 'include::a.adoc[]\ninclude::a.adoc[lines=1..5]\n\nimage::x.png[]\n'], ['a.adoc', `${'Text.\n'.repeat(50)}:imagesdir: images\n`]]);
+      const parsedParts = new IncludedPartsCache(10);
+      const reads: string[] = [];
+      const main = files.get('main.adoc') ?? '';
+      const walk = () => resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+        includes: {
+          fileId: 'main.adoc',
+          readContent: (id) => { reads.push(id); return files.get(id) ?? null; },
+          resolveInclude: (_from, target) => target,
+          parsedParts,
+        },
+      })[0];
+
+      expect([walk().complete, walk().complete, walk().complete]).toEqual([false, false, false]);
+      expect(reads).toEqual(['a.adoc']);
+    });
+
     test('a file included again applies again', () => {
       expect(scopeAfter({
         'main.adoc': 'include::reset.adoc[]\ninclude::two.adoc[]\ninclude::reset.adoc[]\n\nimage::x.png[]\n',

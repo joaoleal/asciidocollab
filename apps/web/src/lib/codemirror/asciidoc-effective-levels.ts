@@ -31,7 +31,6 @@ import {
   sectionTitleAt,
 } from '@asciidocollab/asciidoc-core';
 import { INCLUDE_LINE_RE, ConditionalRegionStack } from '../asciidoc/conditional-regions';
-import { RENDER_INTRINSIC_ATTRIBUTES } from '../asciidoc/render-intrinsics';
 
 /** A line that may open a conditional region: whether the walk must track regions at all. */
 const CONDITIONAL_REGION_RE = /^[ \t]*if(?:n?def|eval)::/m;
@@ -187,12 +186,16 @@ export interface IncludeResolutionContext {
  * @param documentText - The file's full text.
  * @param inheritedOffset - The offset inherited from include ancestors (default 0).
  * @param includeContext - Optional context for tracing include-induced leveloffset changes.
+ * @param regionSeed - Without an include context, the attributes that decide conditional regions (what
+ *   a caller already decides them with); a region they close sets nothing. Without either, every region
+ *   counts, as nothing says which the render keeps.
  * @returns One {@link HeadingLevelInfo} per heading line, in document order.
  */
 export function computeHeadingLevels(
   documentText: string,
   inheritedOffset = 0,
   includeContext?: IncludeResolutionContext,
+  regionSeed?: ReadonlyMap<string, string>,
 ): HeadingLevelInfo[] {
   const result: HeadingLevelInfo[] = [];
   const lines = documentText.split('\n');
@@ -231,12 +234,12 @@ export function computeHeadingLevels(
   // included file sets gates a later sibling include. `leveloffset` is retained here for gating (as in
   // the shared engine) but the offset is resolved separately, never read from this map.
   // A conditional region needs the same state, so a `:leveloffset:` or an attribute the render skips
-  // with its region moves nothing here either. Without an include context the walk decides regions as
-  // the HTML preview does.
-  const trackGating = (includeContext !== undefined && documentText.includes('include::')) || CONDITIONAL_REGION_RE.test(documentText);
-  const attributes: Map<string, string> | null = trackGating
-    ? new Map(includeContext === undefined ? RENDER_INTRINSIC_ATTRIBUTES : includeContext.seedAttributes)
-    : null;
+  // with its region moves nothing here either — when something says how the render decides regions.
+  const seed = includeContext === undefined ? regionSeed : includeContext.seedAttributes;
+  const decidesRegions = includeContext !== undefined || regionSeed !== undefined;
+  const trackGating = (includeContext !== undefined && documentText.includes('include::'))
+    || (decidesRegions && CONDITIONAL_REGION_RE.test(documentText));
+  const attributes: Map<string, string> | null = trackGating ? new Map(seed) : null;
   // Gates include expansion, evaluated against the real `attributes` so gating matches the preview.
   const tracingConditionals = trackGating ? new ConditionalRegionStack() : null;
   // What its conditions read: `attributes`, with the doctype flags following the doctype in effect.

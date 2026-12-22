@@ -97,7 +97,9 @@ function extractHeadingsFromText(
   // Index headings by 1-based line so each title can resolve against the attribute scope accumulated
   // up to that point as we walk the document in order.
   const headingByLine = new Map<number, ReturnType<typeof computeHeadingLevels>[number]>();
-  for (const info of computeHeadingLevels(documentText, inheritedOffset)) headingByLine.set(info.line, info);
+  // Levels decide regions with the scope the inactive lines above are decided with, so a heading the
+  // outline keeps is leveled by the same regions.
+  for (const info of computeHeadingLevels(documentText, inheritedOffset, undefined, scope)) headingByLine.set(info.line, info);
   // Working attribute scope, seeded with the inherited scope and extended in document order.
   const attributes = new Map(scope);
   // Tracks the delimiter token of the currently-open verbatim/comment block, or null when outside one.

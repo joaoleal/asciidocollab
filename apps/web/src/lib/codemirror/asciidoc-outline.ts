@@ -128,7 +128,7 @@ function extractHeadings(state: EditorState): SectionOutlineEntry[] {
   try {
     headingLevels = computeHeadingLevels(documentText, inheritedOffset(state), includeContext(state));
   } catch {
-    headingLevels = computeHeadingLevels(documentText, inheritedOffset(state));
+    headingLevels = computeHeadingLevels(documentText, inheritedOffset(state), undefined, scope);
   }
 
   for (const info of headingLevels) {
