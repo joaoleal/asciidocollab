@@ -69,11 +69,42 @@ const STEM_BLOCK: ReadonlySet<string> = new Set(['StemBlock']);
  */
 const LINE_PREFIX = /^[ \t]*(?:(?:={1,6}|#{1,6})[ \t]+|\.(?=[^.\s])|(?:\*{1,5}|-|\.{1,5}|\d+\.)[ \t]+(?:\[[ xX*]\][ \t]+)?)?/;
 
-/** The style spans of `text` containing `[from, to]` (relative to `text`), shifted by `base`, innermost last. */
-function spansIn(parser: Parser, text: string, base: number, from: number, to: number, found: Map<InlineFormat, InlineSpan>): void {
+/**
+ * `[.role]#text#` or `[#id]#text#`: the grammar's node for `#` marks with an attribute list in front. Asciidoctor renders
+ * it as a span carrying the role or id, not a `<mark>`, so it is no highlight; the styles written inside it still count.
+ */
+const ROLE_SPAN_NODE = 'RoleSpan';
+
+/**
+ * Put in front of a style's content when it is read again on its own, so it parses as inline text, never as a line
+ * start (`// x` a comment, `= x` a heading). A word and a space: a mark after it meets the same boundary rules as after
+ * the enclosing style's mark.
+ */
+const INLINE_LEAD = 'x ';
+
+/**
+ * The style spans of `line` containing `[lineFrom, lineTo]` (relative to `line`), shifted by `lineBase`, innermost
+ * last, added to `found`. `nested` marks a style's content rather than a line, which is read as inline text.
+ */
+function spansIn(
+  parser: Parser, line: string, lineBase: number, lineFrom: number, lineTo: number, found: Map<InlineFormat, InlineSpan>, nested = false,
+): void {
+  const lead = nested ? INLINE_LEAD.length : 0;
+  const text = nested ? INLINE_LEAD + line : line;
+  const base = lineBase - lead;
+  const from = lineFrom + lead;
+  const to = lineTo + lead;
   const inner: Array<[number, number]> = [];
   parser.parse(text).iterate({
     enter(node) {
+      if (node.name === ROLE_SPAN_NODE) {
+        const open = text.indexOf(']', node.from) + 1;
+        const markerLength = text[open + 1] === '#' && text[node.to - 2] === '#' ? 2 : 1;
+        if (open > 0 && open + markerLength <= from && to <= node.to - markerLength) {
+          inner.push([open + markerLength, node.to - markerLength]);
+        }
+        return;
+      }
       const format = FORMAT_OF_NODE[node.name];
       if (format === undefined) return;
       const { mark, doubledNode } = FORMATS[format];
@@ -105,7 +136,54 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
     },
   });
   // A style written inside another is one opaque token to the grammar, so its content is read again on its own.
-  for (const [start, end] of inner) spansIn(parser, text.slice(start, end), base + start, from - start, to - start, found);
+  for (const [start, end] of inner) spansIn(parser, text.slice(start, end), base + start, from - start, to - start, found, true);
+}
+
+/**
+ * Whether `[from, to]` (relative to `text`) meets a role span, its edges included, in `text` or in the content of a
+ * style the range meets, which the grammar reads as one opaque token.
+ */
+function meetsRoleSpan(parser: Parser, line: string, lineFrom: number, lineTo: number, nested: boolean): boolean {
+  const lead = nested ? INLINE_LEAD.length : 0;
+  const text = nested ? INLINE_LEAD + line : line;
+  const from = lineFrom + lead;
+  const to = lineTo + lead;
+  let met = false;
+  const inner: Array<[number, number]> = [];
+  parser.parse(text).iterate({
+    enter(node) {
+      if (met) return false;
+      const isRoleSpan = node.name === ROLE_SPAN_NODE;
+      if (!isRoleSpan && FORMAT_OF_NODE[node.name] === undefined) return;
+      if (from > node.to || to < node.from) return;
+      if (isRoleSpan) {
+        met = true;
+        return false;
+      }
+      // Inside the marks, past a role in front of them (`[.role]*bold*`).
+      const open = text[node.from] === '[' ? text.indexOf(']', node.from) + 1 : node.from;
+      inner.push([open + 1, node.to - 1]);
+    },
+  });
+  return met || inner.some(([start, end]) => end > start && meetsRoleSpan(parser, text.slice(start, end), from - start, to - start, true));
+}
+
+/**
+ * Whether the main selection meets a role span on any line it covers, a list or heading marker it starts in included.
+ *
+ * @param state - Editor state asked.
+ * @param parser - The document's AsciiDoc parser.
+ * @returns `true` when a role span is touched anywhere.
+ */
+function selectionMeetsRoleSpan(state: EditorState, parser: Parser): boolean {
+  const { from, to } = state.selection.main;
+  for (let number = state.doc.lineAt(from).number; number <= state.doc.lineAt(to).number; number += 1) {
+    const line = state.doc.line(number);
+    const prefix = LINE_PREFIX.exec(line.text)?.[0].length ?? 0;
+    const base = line.from + prefix;
+    if (meetsRoleSpan(parser, line.text.slice(prefix), from - base, to - base, false)) return true;
+  }
+  return false;
 }
 
 /**
@@ -120,7 +198,7 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
  * @param state - Editor state asked.
  * @returns The styles found, each with its span; empty when there is no parser or none applies.
  */
-function activeInlineFormatSpans(state: EditorState): ReadonlyMap<InlineFormat, InlineSpan> {
+function activeInlineFormatSpans(state: EditorState): Map<InlineFormat, InlineSpan> {
   const found = new Map<InlineFormat, InlineSpan>();
   const parser = state.facet(language)?.parser;
   const { from, to } = state.selection.main;
@@ -160,11 +238,15 @@ export function inlineFormatAt(state: EditorState, format: InlineFormat): Inline
  * keeping the cursor or selection on the same text; elsewhere it wraps the selection, or a selected placeholder, in
  * the marks.
  *
+ * No highlight is written where the selection touches a role span (`[.role]#text#`): a `#` there pairs with the span's
+ * own marks, and a `##` with any other `##` on the line, so the span would break. Nothing changes instead; a highlight
+ * already inside one is still removed.
+ *
  * @param state - Editor state the change applies to.
  * @param format - Style toggled.
- * @returns The transaction to dispatch.
+ * @returns The transaction to dispatch, or `null` when the style cannot be written there.
  */
-export function toggleInlineFormatChange(state: EditorState, format: InlineFormat): TransactionSpec {
+export function toggleInlineFormatChange(state: EditorState, format: InlineFormat): TransactionSpec | null {
   const span = inlineFormatAt(state, format);
   if (span !== null) {
     return {
@@ -174,6 +256,8 @@ export function toggleInlineFormatChange(state: EditorState, format: InlineForma
       ],
     };
   }
+  const parser = state.facet(language)?.parser;
+  if (format === 'highlight' && parser !== undefined && selectionMeetsRoleSpan(state, parser)) return null;
   const { mark, placeholder } = FORMATS[format];
   const { from, to } = state.selection.main;
   const { insert, innerFrom, innerTo } = wrapWith(state.sliceDoc(from, to), mark, placeholder);
@@ -184,12 +268,15 @@ export function toggleInlineFormatChange(state: EditorState, format: InlineForma
  * A command toggling `format`, for key bindings and the toolbar alike.
  *
  * @param format - Style toggled.
- * @returns The command; it handles the key unless the editor is read-only, where it changes nothing.
+ * @returns The command; it handles the key unless the editor is read-only or the style cannot be written there, where
+ * it changes nothing.
  */
 export function toggleInlineFormat(format: InlineFormat): Command {
   return (view) => {
     if (view.state.readOnly) return false;
-    view.dispatch(toggleInlineFormatChange(view.state, format));
+    const change = toggleInlineFormatChange(view.state, format);
+    if (change === null) return false;
+    view.dispatch(change);
     return true;
   };
 }

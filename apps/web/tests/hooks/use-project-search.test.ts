@@ -17,6 +17,12 @@ jest.mock('@/lib/api/project-search', () => ({
 
 const emptyResult = { groups: [], totalMatches: 0, returnedMatches: 0, capped: false, skippedFiles: 0 };
 
+// The hook debounces on a 250 ms timer. On real timers that debounce plus the mocked request races
+// `waitFor`'s one-second wall-clock budget, which a loaded CI runner can exceed; fake timers make
+// the debounce virtual, and `waitFor` advances them deterministically.
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
 describe('useProjectSearch', () => {
   beforeEach(() => {
     searchProjectContent.mockReset();
