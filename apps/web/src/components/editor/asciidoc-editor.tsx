@@ -42,6 +42,7 @@ import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
 import type { XrefTarget } from '@/lib/codemirror/asciidoc-link-handler';
 import type { CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
+import type { AgentFileNotice } from '@/hooks/use-agent-file-notice';
 import { EditorBanners } from './editor-banners';
 import { EditorStatusBar } from './editor-status-bar';
 import { computeMetrics } from '@/lib/codemirror/asciidoc-metrics';
@@ -325,6 +326,10 @@ interface AsciiDocEditorProperties {
   onDecideSuggestion?: SuggestionDecider;
   /** The text agents changed directly, marked with who changed it. */
   agentChanges?: readonly PlacedAgentChange[];
+  /** That an agent deleted or moved this file without approval, or null. */
+  agentFileNotice?: AgentFileNotice | null;
+  /** Puts the agent's notice away. */
+  onDismissAgentFileNotice?: () => void;
 }
 
 /** Live collaboration binding passed to the editor when a file is a collaborative document. */
@@ -395,6 +400,8 @@ export function AsciiDocEditor({
   onCreateCommentFromSelection,
   suggestions,
   agentChanges,
+  agentFileNotice,
+  onDismissAgentFileNotice,
   onDecideSuggestion,
 }: AsciiDocEditorProperties) {
   // The file is on the collab path whenever a binding is present OR a connection state is set —
@@ -953,6 +960,8 @@ export function AsciiDocEditor({
         // any other text without one is stored as a file, which happens to text too large to edit.
         notCoEditableType={!isAsciiDoc}
         blameError={blameEnabled ? blameError : null}
+        agentFileNotice={agentFileNotice}
+        onDismissAgentFileNotice={onDismissAgentFileNotice}
       />
       <div className="flex flex-1 overflow-hidden">
         <div ref={containerReference} className="flex-1 overflow-auto" />

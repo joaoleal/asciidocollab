@@ -3,11 +3,11 @@ import { FileTree } from '@/components/file-tree/file-tree';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
 import type { FileTreeNode } from '@/components/file-tree/types';
 
-let latestStreamHandlers: { onReconnect?: () => void; onConnected?: () => void; onTreeChanged?: () => void } = {};
+let latestStreamHandlers: { onReconnect?: () => void; onConnected?: () => void; onTreeChanged?: () => void; onAgentFileChanged?: () => void } = {};
 
 // Mock dependencies
 jest.mock('@/hooks/use-file-tree-events', () => ({
-  useFileTreeEvents: jest.fn((_projectId: string, handlers: { onFileTreeEvent?: (event: FileTreeEventDto) => void; onReconnect?: () => void; onConnected?: () => void; onTreeChanged?: () => void }) => {
+  useFileTreeEvents: jest.fn((_projectId: string, handlers: { onFileTreeEvent?: (event: FileTreeEventDto) => void; onReconnect?: () => void; onConnected?: () => void; onTreeChanged?: () => void; onAgentFileChanged?: () => void }) => {
     latestStreamHandlers = handlers;
     // expose for test use
     (globalThis as unknown as Record<string, unknown>).__lastOnEvent = handlers.onFileTreeEvent;
@@ -417,6 +417,20 @@ describe('FileTree', () => {
 
     await waitFor(() => expect(screen.getByTestId('node-pulled.adoc')).toBeInTheDocument());
     expect(screen.queryByTestId('node-doc.adoc')).not.toBeInTheDocument();
+  });
+
+  it('re-reads the tree when an agent created, deleted or moved a file', async () => {
+    const moved: FileTreeNode = { ...rootNode, children: [{ ...rootNode.children[0], id: 'file-9', name: 'moved.adoc', type: 'file', path: '/moved.adoc' }] };
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(rootNode) })
+      .mockResolvedValue({ ok: true, json: () => Promise.resolve(moved) });
+    render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => screen.getByTestId('node-doc.adoc'));
+
+    await act(async () => latestStreamHandlers.onAgentFileChanged?.());
+
+    await waitFor(() => expect(screen.getByTestId('node-moved.adoc')).toBeInTheDocument());
   });
 
   it('never lets a slow older answer replace a newer tree', async () => {

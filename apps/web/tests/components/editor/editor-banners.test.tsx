@@ -136,3 +136,28 @@ describe('SessionRefusedNotice', () => {
     expect(shown()).not.toMatch(/keep this page open/);
   });
 });
+
+describe('EditorBanners — an agent deleted or moved the open file', () => {
+  test.each([
+    ['deleted', 'Writer deleted this file without approval.'],
+    ['moved', 'Writer moved this file without approval.'],
+  ] as const)('says the agent %s it', (change, text) => {
+    render(<EditorBanners {...baseProperties} agentFileNotice={{ agentName: 'Writer', change }} onDismissAgentFileNotice={noop} />);
+    expect(screen.getByTestId('agent-file-notice')).toHaveTextContent(text);
+  });
+
+  test('says "An agent" before its name is known, and shows characters nobody can see in a name', () => {
+    const { unmount } = render(<EditorBanners {...baseProperties} agentFileNotice={{ agentName: null, change: 'deleted' }} onDismissAgentFileNotice={noop} />);
+    expect(screen.getByTestId('agent-file-notice')).toHaveTextContent('An agent deleted this file without approval.');
+    unmount();
+    render(<EditorBanners {...baseProperties} agentFileNotice={{ agentName: 'Wri\u202Eter', change: 'moved' }} onDismissAgentFileNotice={noop} />);
+    expect(screen.getByRole('img', { name: /right-to-left/i })).toBeInTheDocument();
+  });
+
+  test('is dismissed with its button', () => {
+    const onDismiss = jest.fn();
+    render(<EditorBanners {...baseProperties} agentFileNotice={{ agentName: 'Writer', change: 'deleted' }} onDismissAgentFileNotice={onDismiss} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,7 +1,9 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { VisibleText } from '@/components/review/suggestion-diff-view';
 import { Button } from '@/components/ui/button';
+import type { AgentFileNotice } from '@/hooks/use-agent-file-notice';
 import type { ConnectionState } from '@/hooks/use-collab-document';
 
 interface EditorBannersProperties {
@@ -27,6 +29,10 @@ interface EditorBannersProperties {
   notCoEditableType?: boolean;
   /** A display message when the inline blame gutter's load was refused, or null/undefined for none. */
   blameError?: string | null;
+  /** That an agent deleted or moved this file without approval, or null/undefined for none. */
+  agentFileNotice?: AgentFileNotice | null;
+  /** Puts the agent's notice away. */
+  onDismissAgentFileNotice?: () => void;
 }
 
 const INFO_CLASS =
@@ -116,6 +122,18 @@ export function DraftBanner({ onRestore, onDiscard }: DraftBannerProperties) {
   );
 }
 
+/** Says that an agent deleted or moved the open file without approval; its name is shown as plain text. */
+function AgentFileBanner({ notice, onDismiss }: { notice: AgentFileNotice; onDismiss?: () => void }) {
+  return (
+    <div role="status" data-testid="agent-file-notice" className={WARNING_CLASS}>
+      <span>
+        {notice.agentName === null ? 'An agent' : <VisibleText text={notice.agentName} />} {notice.change} this file without approval.
+      </span>
+      {onDismiss && <Button size="compact" variant="outline" onClick={onDismiss}>Dismiss</Button>}
+    </div>
+  );
+}
+
 /** Notification strips rendered above the editor canvas. */
 export function EditorBanners({
   externalChange,
@@ -129,6 +147,8 @@ export function EditorBanners({
   collabUnavailable,
   notCoEditableType,
   blameError,
+  agentFileNotice,
+  onDismissAgentFileNotice,
 }: EditorBannersProperties) {
   return (
     <>
@@ -144,6 +164,7 @@ export function EditorBanners({
           <span>{blameError}</span>
         </div>
       )}
+      {agentFileNotice && <AgentFileBanner notice={agentFileNotice} onDismiss={onDismissAgentFileNotice} />}
       {externalChange && (
         <div role="status" className={WARNING_CLASS}>
           <span>This file was updated externally.</span>

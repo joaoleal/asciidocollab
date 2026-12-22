@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { API_BASE_URL } from '@/lib/api/base-url';
 import { listenToEventsWorker } from '@/lib/events-worker';
 import type {
+  AgentFileWriteEventDto,
   ContentChangedEventDto,
   FileTreeEventDto,
   GitStateChangedEventDto,
@@ -62,6 +63,13 @@ export interface ProjectEventHandlers {
    * consumer re-reads what it shows of agent work, such as the notification centre.
    */
   onAgentWorkChanged?: () => void;
+  /**
+   * An agent created, replaced, deleted or moved a file, with or without a person's approval; the
+   * consumer re-reads the tree, or tells the reader of the file.
+   *
+   * @param event - The file write, ids only.
+   */
+  onAgentFileChanged?: (event: AgentFileWriteEventDto) => void;
   /** The SSE connection dropped (fires on error and on each failed retry); the consumer should resync. */
   onReconnect?: () => void;
   /** The SSE connection was (re)established; content is live again. */
@@ -123,6 +131,10 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
         }
         case 'agents-changed': {
           current.onAgentsChanged?.();
+          break;
+        }
+        case 'agent-file-changed': {
+          current.onAgentFileChanged?.(event);
           break;
         }
         case 'proposal-changed':

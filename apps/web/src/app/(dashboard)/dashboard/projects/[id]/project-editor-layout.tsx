@@ -38,6 +38,7 @@ import { ReviewViewStateProvider, SuggestionDecisionsProvider } from '@/componen
 import type { PassageAnswer, SuggestionTarget, TaskMember } from '@/components/review';
 import { useReviewItems } from '@/hooks/use-review-items';
 import { useSuggestionAccept } from '@/hooks/use-suggestion-accept';
+import { useAgentFileNotice } from '@/hooks/use-agent-file-notice';
 import { useAgentChanges } from '@/hooks/use-agent-changes';
 import { useEditorSuggestions } from '@/hooks/use-editor-suggestions';
 import { sortThreadsByDocumentOrder } from '@/lib/review/order';
@@ -251,6 +252,7 @@ export function ProjectEditorLayout({
   const suggestionDecisions = useSuggestionAccept(projectId, reviewItems.refetch);
   const { suggestions, decideSuggestion } = useEditorSuggestions(reviewItems, suggestionDecisions, canEdit);
   const agentChanges = useAgentChanges(projectId, selectedFile?.nodeId ?? null, editorCollab?.doc ?? null);
+  const agentFileNotice = useAgentFileNotice(projectId, selectedFile?.nodeId ?? null, activeAgents.agents);
 
   // Two-way editor↔rail linkage state, owned here so both the rail (explicit props) and the editor
   // decorations (activeReviewId prop) read the same active/hovered ids.
@@ -717,6 +719,8 @@ export function ProjectEditorLayout({
               onCreateCommentFromSelection={commentsAvailable ? handleCreateCommentFromSelection : undefined}
               suggestions={commentsAvailable ? suggestions : undefined}
               agentChanges={agentChanges}
+              agentFileNotice={agentFileNotice.notice}
+              onDismissAgentFileNotice={agentFileNotice.dismiss}
               onDecideSuggestion={decideSuggestion}
             />
           </Panel>

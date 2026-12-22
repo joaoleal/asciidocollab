@@ -132,6 +132,10 @@ interface ContentAreaProperties {
   onDecideSuggestion?: EditorReviewProperties['onDecideSuggestion'];
   /** The text agents changed directly, marked with who changed it. */
   agentChanges?: EditorReviewProperties['agentChanges'];
+  /** That an agent deleted or moved the open file without approval, or null. */
+  agentFileNotice?: EditorReviewProperties['agentFileNotice'];
+  /** Puts the agent's notice away. */
+  onDismissAgentFileNotice?: EditorReviewProperties['onDismissAgentFileNotice'];
 }
 
 /**
@@ -182,6 +186,8 @@ export function ContentArea({
   onCreateCommentFromSelection,
   suggestions,
   agentChanges,
+  agentFileNotice,
+  onDismissAgentFileNotice,
   onDecideSuggestion,
   onGrammarStateChange,
 }: ContentAreaProperties) {
@@ -288,6 +294,8 @@ export function ContentArea({
       onCreateCommentFromSelection={onCreateCommentFromSelection}
       suggestions={suggestions}
       agentChanges={agentChanges}
+      agentFileNotice={agentFileNotice}
+      onDismissAgentFileNotice={onDismissAgentFileNotice}
       onDecideSuggestion={onDecideSuggestion}
     />
   );

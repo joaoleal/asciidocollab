@@ -334,7 +334,8 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     fetchTree();
   }, [fetchTree]);
 
-  useFileTreeEvents(projectId, { onFileTreeEvent: onEvent, onTreeChanged: fetchTree, onReconnect, onConnected });
+  // An agent's file write comes with no tree event of its own, so the tree is read again.
+  useFileTreeEvents(projectId, { onFileTreeEvent: onEvent, onTreeChanged: fetchTree, onAgentFileChanged: fetchTree, onReconnect, onConnected });
 
   // Resolve a Ctrl+click navigation request (project-relative path) to a node and select it.
   // Selecting a file updates `selectedNodeId`, which drives the auto-reveal/scroll effect above.

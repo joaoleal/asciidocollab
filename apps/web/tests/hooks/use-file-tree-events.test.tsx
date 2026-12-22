@@ -65,6 +65,16 @@ describe('useFileTreeEvents', () => {
     expect(onMainFileChanged).not.toHaveBeenCalled();
   });
 
+  it('routes a file write of an agent to onAgentFileChanged only', () => {
+    const onAgentFileChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentFileChanged }));
+    const event = { type: 'agent-file-changed', change: 'deleted', fileNodeId: 'node-7', grantId: 'g1', approved: false };
+    act(() => triggerMessage({ type: 'project-event', event }));
+    expect(onAgentFileChanged).toHaveBeenCalledWith(event);
+    expect(onFileTreeEvent).not.toHaveBeenCalled();
+    expect(onContentChanged).not.toHaveBeenCalled();
+  });
+
   it('routes a content-changed event to onContentChanged only', () => {
     renderHook(() => useFileTreeEvents(projectId, handlers));
     const event = { type: 'content-changed', fileNodeId: 'node-7' };
