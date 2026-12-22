@@ -126,9 +126,15 @@ services:
       # (308) for public traffic. Leaving the api's own redirect on breaks
       # internal callers: server-side rendering calls http://api:4000, gets a 301
       # to https://api:4000, and then fails the TLS handshake against a plaintext
-      # listener (ERR_SSL_WRONG_VERSION_NUMBER). trustProxy stays on so the api
-      # still sees real client IPs for rate limiting.
+      # listener (ERR_SSL_WRONG_VERSION_NUMBER).
       ASCIIDOCOLLAB_API_HTTPS_REDIRECT: "false"
+
+      # Whose X-Forwarded-For and X-Forwarded-Proto the api believes: Caddy's, at
+      # its fixed address on `edge` (see the network below), and nobody else's. So
+      # rate limits and the audit log key on the client Caddy worked out, while a
+      # neighbour that calls the api directly (web's server rendering, mcp) is
+      # known by its own address whatever headers it sends.
+      ASCIIDOCOLLAB_API_TRUST_PROXY: ${ADC_EDGE_PREFIX:-172.16.103}.2
 
       # Session security.
       ASCIIDOCOLLAB_AUTH_SESSION_SECRET: ${ASCIIDOCOLLAB_AUTH_SESSION_SECRET:?run ./docker/generate-secrets.sh first}
@@ -544,6 +550,9 @@ services:
     restart: unless-stopped
     networks:
       edge:
+        # Outside the range Docker hands out on `edge`, so no container started
+        # earlier can hold it. The api trusts forwarded headers from it alone.
+        ipv4_address: ${ADC_EDGE_PREFIX:-172.16.103}.2
         aliases:
           # Safety net. Server rendering calls the api directly via
           # INTERNAL_API_URL, so nothing depends on this today, but it keeps the
@@ -607,8 +616,16 @@ networks:
   backend:
     internal: true
   # Proxy <-> application traffic, plus the outbound access the app needs for
-  # SMTP, ACME and breach-check lookups.
-  edge: {}
+  # SMTP, ACME and breach-check lookups. A fixed /24 so Caddy keeps one address
+  # (.2) the api can trust; containers get addresses from the upper half only.
+  # If it collides with a network of the host, set ADC_EDGE_PREFIX in
+  # docker/.env to the first three octets of a free /24.
+  edge:
+    ipam:
+      config:
+        - subnet: ${ADC_EDGE_PREFIX:-172.16.103}.0/24
+          ip_range: ${ADC_EDGE_PREFIX:-172.16.103}.128/25
+          gateway: ${ADC_EDGE_PREFIX:-172.16.103}.1
   # The git-worker's way out to the git providers. Nothing else joins it.
   git-egress: {}
 

@@ -7,7 +7,7 @@
 #
 # SCOPE, so a pass is not over-read: this proves that every image builds and that every service of
 # docker-compose.prod.yml starts and passes its health check with generated secrets, and that a caller
-# cannot choose the client address the api sees. It sends no other user
+# cannot choose the client address the api sees, while the api sees the one Caddy worked out. It sends no other user
 # requests; the e2e job covers behaviour, against the dev build rather than these images.
 #
 # The images are built with buildx rather than by compose, so CI can pass its layer cache.
@@ -116,5 +116,24 @@ compose exec -T caddy wget -qO- --no-check-certificate --header "X-Forwarded-For
 api_log="$(compose logs --no-log-prefix api)"
 grep -q "forwarded-check" <<<"$api_log" || die "The request for the address check never reached the api."
 if grep -q "$spoofed" <<<"$api_log"; then die "The api believed the X-Forwarded-For a caller sent."; fi
+
+# The api trusts forwarded headers from Caddy's fixed address alone: a request through the edge is known by
+# its client's address, and a neighbour on the network that calls the api directly by its own, whatever it
+# forwards. The MCP server is such a neighbour, and a client of it.
+step "Checking that the api sees the client through the edge, and a direct caller as itself …"
+mcp_address="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q mcp)")"
+[ -n "$mcp_address" ] || die "Could not read the mcp container's address."
+compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 mcp node -e "
+  fetch('https://stack-check.internal/auth/me?edge-address-check').then(() => {}, () => {});
+  fetch('http://api:4000/auth/me?direct-address-check', { headers: { 'x-forwarded-for': '$spoofed' } }).then(() => {}, () => {});
+" >/dev/null 2>&1 || true
+sleep 1
+api_log="$(compose logs --no-log-prefix api)"
+for check in edge-address-check direct-address-check; do
+  line="$(grep "incoming request" <<<"$api_log" | grep "$check" | head -1 || true)"
+  [ -n "$line" ] || die "The request for the $check never reached the api."
+  grep -q "\"remoteAddress\":\"$mcp_address\"" <<<"$line" \
+    || die "The api did not see the caller's own address ($mcp_address) for the $check: $line"
+done
 
 ok "All production images built (${TARGETS[*]}) and the stack they form is healthy."

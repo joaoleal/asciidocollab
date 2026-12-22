@@ -279,3 +279,49 @@ describe('comma-separated-strings format', () => {
     expect(() => cfg.validate({ allowed: 'strict' })).toThrow('must be an array of non-empty strings');
   });
 });
+
+/**
+ * Builds a config holding one proxy-trust value, read from a variable no other test uses.
+ *
+ * @returns The config.
+ */
+function makeTrustProxyConfig() {
+  return convict<{ value: unknown }>({
+    value: { format: 'trust-proxy', default: false, env: 'FORMATS_TEST_TRUST_PROXY_' + Math.random() },
+  });
+}
+
+describe('trust-proxy format', () => {
+  it.each([
+    ['true', true],
+    ['false', false],
+    ['', false],
+  ])('reads %p as %p', (raw, expected) => {
+    const cfg = makeTrustProxyConfig();
+    cfg.set('value', raw);
+    expect(() => cfg.validate({ allowed: 'strict' })).not.toThrow();
+    expect(cfg.get('value')).toBe(expected);
+  });
+
+  it('reads a comma-separated list of addresses and ranges as the only proxies to trust', () => {
+    const cfg = makeTrustProxyConfig();
+    cfg.set('value', '172.16.103.2, 10.0.0.0/8,fd00::/8,::1');
+    expect(() => cfg.validate({ allowed: 'strict' })).not.toThrow();
+    expect(cfg.get('value')).toEqual(['172.16.103.2', '10.0.0.0/8', 'fd00::/8', '::1']);
+  });
+
+  it.each(['caddy', '10.0.0.0/33', 'fd00::/129', '10.0.0.0/', '300.1.1.1', '1'])(
+    'refuses %p, which names no address or range',
+    (entry) => {
+      const cfg = makeTrustProxyConfig();
+      cfg.set('value', `172.16.103.2,${entry}`);
+      expect(() => cfg.validate({ allowed: 'strict' })).toThrow('must be true, false, or addresses and CIDR ranges');
+    },
+  );
+
+  it('refuses a value that is neither a flag nor a list', () => {
+    const cfg = makeTrustProxyConfig();
+    cfg.set('value', 2);
+    expect(() => cfg.validate({ allowed: 'strict' })).toThrow('must be true, false, or addresses and CIDR ranges');
+  });
+});

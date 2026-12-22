@@ -329,6 +329,22 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(statuses).toEqual([401, 429, 401]);
   });
 
+  it('never passes a client address the MCP client names on to the agent interface', async () => {
+    const spoofing = { 'x-forwarded-for': '203.0.113.9', forwarded: 'for=203.0.113.9', 'x-real-ip': '203.0.113.9' };
+
+    const response = await post(h, { ...h.authHeaders(h.agent(GRANT)), ...spoofing });
+
+    expect(response.status).toBe(200);
+    expect(h.api.calls.length).toBeGreaterThan(0);
+    for (const call of h.api.calls) {
+      expect([call.headers['x-forwarded-for'], call.headers.forwarded, call.headers['x-real-ip']]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
+  });
+
   it('refuses a request whose DPoP proof is missing', async () => {
     const agent = h.agent(GRANT);
 

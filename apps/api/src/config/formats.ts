@@ -1,4 +1,5 @@
 import convict from 'convict';
+import { isIP } from 'node:net';
 
 /**
  * Custom convict format for hostname validation.
@@ -185,6 +186,53 @@ convict.addFormat({
     }
     if (value.length > 0 && value.length < 32) {
       throw new Error('must be at least 32 characters (e.g. openssl rand -base64 32)');
+    }
+  },
+});
+
+/**
+ * Tells whether one entry of a proxy list is an IPv4 or IPv6 address or a CIDR range of one.
+ *
+ * @param entry - The trimmed entry.
+ * @returns Whether it names an address or a range.
+ */
+function isAddressOrRange(entry: string): boolean {
+  const [address, prefix, ...rest] = entry.split('/');
+  if (address === undefined || rest.length > 0) return false;
+  const family = isIP(address);
+  if (family === 0) return false;
+  if (prefix === undefined) return true;
+  if (!/^\d{1,3}$/.test(prefix)) return false;
+  return Number(prefix) <= (family === 4 ? 32 : 128);
+}
+
+const TRUST_PROXY_ERROR = 'must be true, false, or addresses and CIDR ranges separated by commas';
+
+/**
+ * Custom convict format for whose `X-Forwarded-*` headers the API believes.
+ *
+ * `true` trusts every caller, `false` (or empty) none, and a comma-separated list of addresses and CIDR ranges
+ * only callers connecting from them, so a deployment can trust its edge proxy without trusting every
+ * neighbour on the network. A name is refused rather than resolved: the trust decision is made per request
+ * against the connecting address, and a name could start meaning another container.
+ */
+convict.addFormat({
+  name: 'trust-proxy',
+  coerce: (value: unknown) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    if (trimmed === 'true') return true;
+    if (trimmed === 'false' || trimmed === '') return false;
+    return trimmed
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+  },
+  validate: (value: unknown) => {
+    if (typeof value === 'boolean') return;
+    if (!Array.isArray(value) || value.length === 0) throw new Error(TRUST_PROXY_ERROR);
+    for (const entry of value) {
+      if (typeof entry !== 'string' || !isAddressOrRange(entry)) throw new Error(`${TRUST_PROXY_ERROR}, got "${String(entry)}"`);
     }
   },
 });

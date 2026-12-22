@@ -6,14 +6,10 @@ async function httpsRedirectPlugin(app: FastifyInstance): Promise<void> {
     return;
   }
 
-  const trustProxy = app.config.api.trustProxy;
-
+  // Fastify reads X-Forwarded-Proto into `request.protocol` only from a caller its `trustProxy` trusts,
+  // which is the same setting, so a header from anyone else cannot skip the redirect.
   app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
-    const forwardedProto = request.headers['x-forwarded-proto'];
-    const proto = trustProxy
-      ? (typeof forwardedProto === 'string' ? forwardedProto : request.protocol)
-      : request.protocol;
-    if (proto === 'http') {
+    if (request.protocol === 'http') {
       const hostHeader = request.headers.host;
       const host = (typeof hostHeader === 'string' ? hostHeader : null) ?? request.hostname;
       const url = request.url;

@@ -782,8 +782,8 @@ What it needs:
 - **The API's `/api/git/webhooks/` path reachable from the provider**, over HTTPS. The endpoint takes
   no session; each delivery is checked against a random per-repository secret, stored encrypted with
   `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`. Every refused delivery gets the same `401`. Behind
-  a reverse proxy, set `ASCIIDOCOLLAB_API_TRUST_PROXY` so the rate limit keys on the real client
-  address.
+  a reverse proxy, set `ASCIIDOCOLLAB_API_TRUST_PROXY` to the proxy's address so the rate limit keys
+  on the real client address.
 - **The provider API hosts reachable at the network layer**: `api.github.com` and
   `api.bitbucket.org` are hosts git itself never contacts. GitLab, GitHub Enterprise and Data
   Center use the remote's host. Do not add the API hosts to `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`.
@@ -1005,7 +1005,7 @@ authentications) are listed with their defaults in `.env.example`.
 
 | Variable                           | Purpose                                                                                                                                                                |
 |------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_API_TRUST_PROXY`    | Trust `X-Forwarded-*` headers. Enable only when the API is reachable exclusively through your proxy                                                                    |
+| `ASCIIDOCOLLAB_API_TRUST_PROXY`    | Whose `X-Forwarded-For` and `X-Forwarded-Proto` to believe: `false` (default, nobody), the addresses and CIDR ranges of your proxies separated by commas, or `true` (every caller; only when nothing but your proxy can reach the API). `docker/` sets it to Caddy's fixed address |
 | `ASCIIDOCOLLAB_API_HTTPS_REDIRECT` | Redirect HTTP to HTTPS at the application. Leave off when the proxy already does it — otherwise internal plaintext callers get redirected into a failing TLS handshake |
 | `ASCIIDOCOLLAB_API_CORS_ORIGINS`   | Allowed browser origins. Unnecessary when the app and API share one origin                                                                                             |
 

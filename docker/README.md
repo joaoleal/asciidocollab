@@ -119,6 +119,19 @@ ADC_TRUSTED_PROXIES=10.0.0.5 10.0.1.0/24
 List only addresses that belong to your proxies. Anyone who connects from a listed address can name
 any client address.
 
+Caddy passes the address it settled on to the api, and the api believes it from Caddy alone: Caddy has
+a fixed address, `.2` of the `edge` network's `/24` (`172.16.103.0/24` unless you change it), and the
+api's `ASCIIDOCOLLAB_API_TRUST_PROXY` names that one address. A container that calls the api directly,
+such as web's server rendering or the MCP server, is known by its own address whatever headers it
+sends. If that range is already used on your host, pick a free `/24` and give its first three octets:
+
+```sh
+# docker/.env
+ADC_EDGE_PREFIX=10.213.7
+```
+
+Changing it recreates the `edge` network on the next `docker compose … up -d`.
+
 ### Git sync settings
 
 Git sync works without any settings: users connect GitHub, GitLab, Bitbucket Cloud
