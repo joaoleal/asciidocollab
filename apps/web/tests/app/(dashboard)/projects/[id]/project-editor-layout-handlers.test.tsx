@@ -234,6 +234,7 @@ jest.mock('@/hooks/use-project-presence', () => ({
 }));
 
 const mockRefreshIndex = jest.fn();
+const mockLoadDocument = jest.fn();
 const mockGetFiles = jest.fn((): Record<string, string> => ({}));
 const mockLineOf = jest.fn((_fileId: string, offset: number) => offset + 100);
 const mockPathOf = jest.fn((id: string): string | null => `/path/${id}.adoc`);
@@ -260,6 +261,7 @@ jest.mock('@/hooks/use-project-symbol-index', () => ({
     getIndex: () => mockIndexValue,
     getFiles: mockGetFiles,
     refresh: mockRefreshIndex,
+    loadDocument: mockLoadDocument,
     resolvedScopeOf: () => new Map<string, string>(),
     fileIdForPath: () => null,
     reachableDocVersion: 0,
@@ -386,6 +388,8 @@ beforeEach(() => {
   mockCollabDoc = { doc: null, awareness: null, connectionState: 'synced' };
   mockSelectFile.mockReset();
   mockRefreshIndex.mockReset();
+  mockLoadDocument.mockReset();
+  mockLoadDocument.mockResolvedValue({ unreadable: [], fileListRead: true });
   mockGetFiles.mockReset();
   mockGetFiles.mockReturnValue({});
   mockExportPdf.mockReset();
@@ -513,12 +517,12 @@ describe('ProjectEditorLayout — PDF export', () => {
   test('the export waits for a transiently-absent render root to (re)load before dispatching', async () => {
     mockFileSelection = adocFile('mainfile-1');
     const rootPath = '/path/mainfile-1.adoc';
-    // The root is missing from the snapshot source until a rebuild (re)loads it.
+    // The root is missing from the snapshot source until loading the document brings it.
     let rootAvailable = false;
     mockGetFiles.mockImplementation((): Record<string, string> => (rootAvailable ? { [rootPath]: '= Doc' } : {}));
-    mockRefreshIndex.mockImplementation(() => {
+    mockLoadDocument.mockImplementation(() => {
       rootAvailable = true;
-      return Promise.resolve();
+      return Promise.resolve({ unreadable: [], fileListRead: true });
     });
 
     render(<ProjectEditorLayout {...defaultProps} mainFileNodeId="mainfile-1" />);
@@ -526,9 +530,9 @@ describe('ProjectEditorLayout — PDF export', () => {
       fireEvent.click(screen.getByRole('button', { name: /export to pdf/i }));
     });
 
-    // The guard forced a rebuild and only dispatched once the root content had arrived.
+    // The export loaded the document and only dispatched once the root content had arrived.
     await waitFor(() => expect(mockExportPdf).toHaveBeenCalledTimes(1));
-    expect(mockRefreshIndex).toHaveBeenCalled();
+    expect(mockLoadDocument).toHaveBeenCalled();
     expect(mockExportPdf.mock.calls[0][0]).toEqual(expect.objectContaining({ rootPath }));
   });
 
@@ -589,9 +593,9 @@ describe('ProjectEditorLayout — HTML export', () => {
     const rootPath = '/path/mainfile-1.adoc';
     let rootAvailable = false;
     mockGetFiles.mockImplementation((): Record<string, string> => (rootAvailable ? { [rootPath]: '= Doc' } : {}));
-    mockRefreshIndex.mockImplementation(() => {
+    mockLoadDocument.mockImplementation(() => {
       rootAvailable = true;
-      return Promise.resolve();
+      return Promise.resolve({ unreadable: [], fileListRead: true });
     });
 
     render(<ProjectEditorLayout {...defaultProps} mainFileNodeId="mainfile-1" />);
@@ -600,7 +604,7 @@ describe('ProjectEditorLayout — HTML export', () => {
     });
 
     await waitFor(() => expect(mockExportHtml).toHaveBeenCalledTimes(1));
-    expect(mockRefreshIndex).toHaveBeenCalled();
+    expect(mockLoadDocument).toHaveBeenCalled();
     expect(mockExportHtml.mock.calls[0][0].files).toEqual({ [rootPath]: '= Doc' });
   });
 });

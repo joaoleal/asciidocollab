@@ -31,6 +31,7 @@ import { useProjectRenderConfig } from '@/hooks/use-project-render-config';
 import { usePdfExtensionBundle } from '@/hooks/use-pdf-extension-bundle';
 import { useHtmlExport } from '@/hooks/use-html-export';
 import { usePdfExport } from '@/hooks/use-pdf-export';
+import type { DocumentLoad } from '@/hooks/use-project-symbol-index';
 import { usePdfPreview } from '@/hooks/use-pdf-preview';
 import { isAsciiDocFile } from '@/components/asciidoc-preview';
 import {
@@ -52,24 +53,27 @@ type DiagnosticLocation = NonNullable<RenderDiagnostic['location']>;
 /** Stable empty attribute seed used when no render root is resolved yet (keeps identity stable). */
 const NO_EXPORT_ATTRIBUTES: ReadonlyMap<string, string> = new Map();
 
-/** How long the export waits for a transiently-absent render root to (re)load before giving up. */
-const EXPORT_ROOT_WAIT_TIMEOUT_MS = 10_000;
-/** Poll cadence while waiting for the render root's content to arrive. */
-const EXPORT_ROOT_WAIT_INTERVAL_MS = 100;
+/** An export the whole document could not be loaded for, and what to tell its author. */
+interface DocumentLoadFailure {
+  /** The export the author asked for. */
+  readonly format: 'PDF' | 'HTML';
+  /** What could not be loaded, in words the author can act on. */
+  readonly message: string;
+}
 
 /**
- * Poll `predicate` until it is true or the timeout elapses. Used to wait for the render root's content
- * to land in the symbol index before an export dispatches. Returns the final predicate result.
+ * Words for a document that could not be loaded whole, or null when it was.
+ *
+ * @param load - What loading the document found.
+ * @returns The message, or null when every file arrived.
  */
-async function waitUntil(
-  predicate: () => boolean,
-  { timeoutMs, intervalMs }: { timeoutMs: number; intervalMs: number },
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate() && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+function documentLoadMessage(load: DocumentLoad): string | null {
+  if (!load.fileListRead) {
+    return "The project's file list could not be loaded, so the files the document includes cannot be found. Nothing was exported; try again.";
   }
-  return predicate();
+  if (load.unreadable.length === 0) return null;
+  const files = load.unreadable.join(', ');
+  return `${files} could not be loaded, and the export would have been missing ${load.unreadable.length === 1 ? 'it' : 'them'}. Nothing was exported; try again.`;
 }
 
 interface UseEditorRenderPipelineOptions {
@@ -82,7 +86,7 @@ interface UseEditorRenderPipelineOptions {
   projectIndex: ProjectSymbolIndex | null;
   getProjectFiles: () => Record<string, string>;
   resolvedScopeOf: (fileId: string) => ReadonlyMap<string, string>;
-  refreshProjectIndex: () => Promise<void>;
+  loadDocument: () => Promise<DocumentLoad>;
   fileIdForPath: (path: string) => string | null;
   reachableDocVersion: number;
   liveContent: string;
@@ -122,7 +126,7 @@ export function useEditorRenderPipeline({
   projectIndex,
   getProjectFiles,
   resolvedScopeOf,
-  refreshProjectIndex,
+  loadDocument,
   fileIdForPath,
   reachableDocVersion,
   liveContent,
@@ -393,39 +397,34 @@ export function useEditorRenderPipeline({
     ],
   );
 
+  // The export the whole document last could not be loaded for; cleared when the next export starts.
+  const [documentLoadFailure, setDocumentLoadFailure] = useState<DocumentLoadFailure | null>(null);
   /**
-   * Guarantee the render root's content is present before an export dispatches.
+   * Loads the whole document before an export dispatches: the render root and every file it includes.
    *
-   * Every export names the main document as its root, and every engine fails outright if that path
-   * carries no content: the PDF engine reports "root document is missing from the project snapshot",
-   * and the HTML render has nothing to assemble includes from. The symbol index fetches file content
-   * asynchronously, so the root can be transiently absent even while `exportMainPath` is already known
-   * and the button is enabled: at first load, or for a frame after a file-tree / content-changed SSE
-   * event invalidates and refetches it (exactly the shape the E2E export test hit — a fresh project
-   * whose main file was just created/configured). A memo-based button gate cannot close the SSE window
-   * (the invalidation does not change `projectIndex`'s identity), so the click handler is
-   * authoritative: if the root content is missing, force a rebuild and wait for it.
+   * The symbol index fetches content in the background, so at first load, or just after a file-tree or
+   * content-changed event, the root or an included file can still be missing while the button is
+   * already enabled. A render taken then is not an error the engine can see: the root missing fails it
+   * outright, but an include missing renders "Unresolved directive" in its place and the export
+   * succeeds. So every export waits for the load, and a file that cannot be loaded stops the export
+   * with a notice that names it rather than downloading a document with a hole in it.
    *
-   * If it still has not arrived the caller falls through deliberately: the engine then surfaces its
-   * own specific, user-visible error rather than the click silently doing nothing.
+   * @param format - The export asked for, named in the notice.
+   * @returns Whether the whole document is loaded and the export may go ahead.
    */
-  const ensureRootLoaded = useCallback(async () => {
-    const rootLoaded = (): boolean =>
-      exportMainPath === null ||
-      Object.prototype.hasOwnProperty.call(getProjectFiles(), exportMainPath);
-    if (rootLoaded()) return;
-    await refreshProjectIndex();
-    await waitUntil(rootLoaded, {
-      timeoutMs: EXPORT_ROOT_WAIT_TIMEOUT_MS,
-      intervalMs: EXPORT_ROOT_WAIT_INTERVAL_MS,
-    });
-  }, [exportMainPath, getProjectFiles, refreshProjectIndex]);
+  const loadWholeDocument = useCallback(async (format: DocumentLoadFailure['format']): Promise<boolean> => {
+    setDocumentLoadFailure(null);
+    const message = documentLoadMessage(await loadDocument());
+    if (message === null) return true;
+    setDocumentLoadFailure({ format, message });
+    return false;
+  }, [loadDocument]);
 
   // One-click export: enumerate the referenced assets, AWAIT their bytes (so nothing renders as a
   // placeholder in the downloaded file), then build the snapshot with them and render.
   const handleExportPdf = useCallback(async () => {
     if (exportOpenPath === null) return;
-    await ensureRootLoaded();
+    if (!(await loadWholeDocument('PDF'))) return;
 
     const assetPaths = collectReferencedAssetPaths({ files: getRenderFiles(), attributes: exportAttributes, ...imageScopes });
     const binaryFiles = await loadAssets(assetPaths);
@@ -434,7 +433,7 @@ export function useEditorRenderPipeline({
     const snapshot = buildSnapshot(binaryFiles, exportMainPath, exportAttributes);
     if (snapshot === null) return;
     exportPdf(snapshot);
-  }, [exportOpenPath, getRenderFiles, exportAttributes, imageScopes, exportMainPath, loadAssets, buildSnapshot, exportPdf, ensureRootLoaded]);
+  }, [exportOpenPath, getRenderFiles, exportAttributes, imageScopes, exportMainPath, loadAssets, buildSnapshot, exportPdf, loadWholeDocument]);
 
   // ── Export to HTML ──────────────────────────────────────────────────────────────────────────
   // The same whole-document scope as the PDF export, rendered by the engine that already draws the
@@ -451,7 +450,7 @@ export function useEditorRenderPipeline({
 
   const handleExportHtml = useCallback(async () => {
     if (exportOpenPath === null) return;
-    await ensureRootLoaded();
+    if (!(await loadWholeDocument('HTML'))) return;
     const htmlExport = renderConfig.htmlExport;
     exportHtml({
       // The export always renders the configured main document — never the preview's per-open-file
@@ -468,7 +467,7 @@ export function useEditorRenderPipeline({
   }, [
     exportOpenPath,
     exportMainPath,
-    ensureRootLoaded,
+    loadWholeDocument,
     getProjectFiles,
     projectName,
     projectRenderAttributes,
@@ -809,6 +808,7 @@ export function useEditorRenderPipeline({
     exportPhase,
     exportError,
     exportDiagnostics,
+    documentLoadFailure,
     handleExportPdf,
     isExportingHtml,
     htmlExportPhase,
