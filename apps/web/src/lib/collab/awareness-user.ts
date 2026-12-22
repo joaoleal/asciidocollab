@@ -83,8 +83,10 @@ export function cleanPeerColors(states: Map<number, Record<string, unknown>>, lo
     const user: PeerAwarenessUser = state.user;
     // Without an id there is no ring colour to match, so the stock y-codemirror default applies.
     const derived = typeof user.userId === 'string' && user.userId !== '' ? colorForUser(user.userId) : STOCK_PEER_COLOR;
+    // Rewrite only what is unsafe: a rewritten state no longer matches the peer's heartbeats, each of
+    // which then counts as a change. The stock plugin derives a missing tint from the colour itself.
     const color = peerColor(user.color, derived.color);
-    const colorLight = peerTint(user.colorLight, fallbackTint(user.color, derived.colorLight));
+    const colorLight = user.colorLight ? peerTint(user.colorLight, fallbackTint(user.color, derived.colorLight)) : user.colorLight;
     if (color !== user.color || colorLight !== user.colorLight) state.user = { ...user, color, colorLight };
   }
 }

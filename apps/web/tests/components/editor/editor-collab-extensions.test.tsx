@@ -142,6 +142,9 @@ describe('collabExtensions', () => {
     };
     const peerText = () => doc.getText(COLLAB_YTEXT_KEY);
     const leaveEve = publish({ userId: 'u-eve', name: 'Eve' }, { anchor: 5, head: { item: { client: 'x', clock: 'y' } } });
+    // No `item` key at all: fine once normalised, but y-codemirror reads the raw object and throws.
+    const end = { tname: COLLAB_YTEXT_KEY, assoc: 0 };
+    const leaveMal = publish({ userId: 'u-mal', name: 'Mal' }, { anchor: end, head: end });
     const leaveBea = publish(
       { userId: 'u-bea', name: 'Bea', color: '#8a5cff' },
       {
@@ -155,10 +158,30 @@ describe('collabExtensions', () => {
     expect(view.dom.querySelector('.cm-ySelection')).not.toBeNull();
 
     leaveEve();
+    leaveMal();
     leaveBea();
     view.destroy();
     awareness.destroy();
     doc.destroy();
     errors.mockRestore();
+  });
+
+  test("a peer's cursor naming another shared type adds nothing to this client's document", () => {
+    const doc = new Y.Doc();
+    const awareness = new Awareness(doc);
+    const view = mountCollabEditor(doc, awareness);
+    const peerDoc = new Y.Doc();
+    const peer = new Awareness(peerDoc);
+    const junk = { type: null, tname: 'junk-1', item: null, assoc: 0 };
+    peer.setLocalState({ user: { userId: 'u-eve', name: 'Eve' }, cursor: { anchor: junk, head: junk } });
+
+    applyAwarenessUpdate(awareness, encodeAwarenessUpdate(peer, [peerDoc.clientID]), 'remote');
+
+    expect(doc.share.has('junk-1')).toBe(false);
+    view.destroy();
+    peer.destroy();
+    awareness.destroy();
+    peerDoc.destroy();
+    doc.destroy();
   });
 });

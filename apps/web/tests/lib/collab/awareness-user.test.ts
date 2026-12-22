@@ -72,8 +72,15 @@ describe('readPeerUser', () => {
 });
 
 describe('cleanPeerColors', () => {
-  test("tints a peer's selection from its own caret colour when it publishes no usable tint", () => {
-    const states = new Map<number, Record<string, unknown>>([[2, { user: { userId: 'u-x', color: '#ff0000' } }]]);
+  test('leaves a well-formed peer as it is, a missing tint included, so its heartbeats stay unchanged', () => {
+    const user = { userId: 'u-x', color: '#ff0000' };
+    const states = new Map<number, Record<string, unknown>>([[2, { user }]]);
+    cleanPeerColors(states, 1);
+    expect(states.get(2)?.user).toBe(user);
+  });
+
+  test('replaces a tint that is not a hex colour with one from the caret colour', () => {
+    const states = new Map<number, Record<string, unknown>>([[2, { user: { userId: 'u-x', color: '#ff0000', colorLight: 'red;inset:0' } }]]);
     cleanPeerColors(states, 1);
     expect(states.get(2)?.user).toMatchObject({ color: '#ff0000', colorLight: '#ff000033' });
   });
@@ -81,6 +88,7 @@ describe('cleanPeerColors', () => {
   test('gives a peer without an id the stock caret colour, as its caret would have', () => {
     const states = new Map<number, Record<string, unknown>>([[2, { user: { name: 'x', color: 'red; inset: 0' } }]]);
     cleanPeerColors(states, 1);
-    expect(states.get(2)?.user).toEqual({ name: 'x', color: '#30bced', colorLight: '#30bced33' });
+    // The tint stays absent: the stock plugin derives it from the colour, `#30bced33`.
+    expect(states.get(2)?.user).toEqual({ name: 'x', color: '#30bced', colorLight: undefined });
   });
 });
