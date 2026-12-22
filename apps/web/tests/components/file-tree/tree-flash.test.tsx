@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { ANIMATED_CHANGE_LIMIT, FLASH_WAIT_MS, ROW_LEAVE_MS, useTreeMotion } from '@/components/file-tree/tree-flash';
+import { ANIMATED_CHANGE_LIMIT, CHANGE_BURST_MS, FLASH_WAIT_MS, ROW_LEAVE_MS, useTreeMotion } from '@/components/file-tree/tree-flash';
 import type { FileTreeNode } from '@/components/file-tree/types';
 import { recordAnimations } from '../../helpers/motion';
 
@@ -41,6 +41,33 @@ describe('useTreeMotion', () => {
     const many = Array.from({ length: ANIMATED_CHANGE_LIMIT + 1 }, (_, index) => node(`f${index}`, 'root'));
     rerender({ current: root(...many) });
     expect(result.current.motion.flashing.size).toBe(0);
+  });
+
+  test('an upload that arrives one file per update still renders without flashing once past the limit', () => {
+    const files: FileTreeNode[] = [];
+    const { result, rerender } = mount(root());
+    for (let index = 0; index < ANIMATED_CHANGE_LIMIT + 3; index++) {
+      files.push(node(`f${index}`, 'root'));
+      rerender({ current: root(...files) });
+      act(() => jest.advanceTimersByTime(20));
+    }
+    expect(result.current.motion.flashing.size).toBe(0);
+
+    // Once the burst is over, a single new file flashes again.
+    act(() => jest.advanceTimersByTime(CHANGE_BURST_MS));
+    rerender({ current: root(...files, node('later', 'root')) });
+    expect([...result.current.motion.flashing]).toEqual(['later']);
+  });
+
+  test('updates that keep coming during a fade do not hold the removed row on screen', () => {
+    const { result, rerender } = mount(root(node('a', 'root'), node('b', 'root')));
+    rerender({ current: root(node('a', 'root')) });
+    act(() => jest.advanceTimersByTime(ROW_LEAVE_MS - 50));
+    rerender({ current: root(node('a', 'root'), node('c', 'root')) });
+    act(() => jest.advanceTimersByTime(50));
+
+    expect(result.current.motion.leaving.size).toBe(0);
+    expect(result.current.shownTree?.children.map((child) => child.id)).toEqual(['a', 'c']);
   });
 
   test('a removed node fades out before it leaves the rendered tree', () => {

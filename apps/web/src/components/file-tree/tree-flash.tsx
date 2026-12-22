@@ -14,6 +14,12 @@ export const ROW_LEAVE_MS = 150;
  * A folder added or removed with everything in it counts once.
  */
 export const ANIMATED_CHANGE_LIMIT = 5;
+/**
+ * The window, in ms, over which changes add up against {@link ANIMATED_CHANGE_LIMIT}. An upload or a
+ * bulk delete reaches the tree as one event per item, each its own update, so a per-update count alone
+ * would let every one of them flash.
+ */
+export const CHANGE_BURST_MS = 1000;
 
 /** Rows that are flashing or fading out, and the calls that set and clear a flash. */
 export interface TreeFlash {
@@ -74,8 +80,8 @@ function rowTops(container: HTMLElement): Map<string, number> {
 /**
  * Animates what changes in the file tree, whoever changed it: a node that appears flashes its row
  * once; a node that goes fades out, then the rows below slide up into the gap on transforms only.
- * The very first tree, a different project, or a change bigger than {@link ANIMATED_CHANGE_LIMIT}
- * renders at once. A move or a rename keeps the node's id, so it is not an appearance; the user's own
+ * The very first tree, a different project, or more than {@link ANIMATED_CHANGE_LIMIT} changes within
+ * {@link CHANGE_BURST_MS} render at once. A move or a rename keeps the node's id, so it is not an appearance; the user's own
  * rename flashes through `flash`.
  *
  * @param tree - The tree as it is now.
@@ -94,6 +100,8 @@ export function useTreeMotion(
   const shown = useRef(tree);
   const exit = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flashTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // When each recent change happened, for the burst count.
+  const burst = useRef<number[]>([]);
   // Row positions just before a removal is taken out, for the slide that follows it.
   const topsBeforeRemoval = useRef<Map<string, number> | null>(null);
 
@@ -108,6 +116,12 @@ export function useTreeMotion(
     });
   }, []);
 
+  const settleAll = useCallback(() => {
+    for (const timer of flashTimers.current.values()) clearTimeout(timer);
+    flashTimers.current.clear();
+    setFlashing(EMPTY);
+  }, []);
+
   const flash = useCallback((nodeId: string) => {
     clearTimeout(flashTimers.current.get(nodeId));
     setFlashing((current) => new Set(current).add(nodeId));
@@ -119,34 +133,45 @@ export function useTreeMotion(
     const before = previous.current;
     const onScreen = shown.current;
     previous.current = tree;
-    clearTimeout(exit.current);
-    const showNow = () => {
-      shown.current = tree;
+    // Shows the latest tree. A pending exit shows it too, whatever arrived since it was armed.
+    const reveal = () => {
+      clearTimeout(exit.current);
+      exit.current = undefined;
+      shown.current = previous.current;
       setLeaving(EMPTY);
-      setShownTree(tree);
+      setShownTree(previous.current);
     };
     if (before === null || onScreen === null || tree === null || before.id !== tree.id) {
-      showNow();
+      burst.current = [];
+      reveal();
       return;
     }
     const afterNodes = nodesUnder(tree);
-    const arrived = difference(afterNodes, nodesUnder(before));
+    const beforeNodes = nodesUnder(before);
+    const arrived = difference(afterNodes, beforeNodes);
     // Removals count against the tree on screen, so a row still fading from an earlier removal keeps fading.
     const removed = difference(nodesUnder(onScreen), afterNodes);
-    if (arrived.roots.length > 0 && arrived.roots.length <= ANIMATED_CHANGE_LIMIT) {
-      for (const id of arrived.roots) flash(id);
-    }
-    if (removed.roots.length === 0 || removed.roots.length > ANIMATED_CHANGE_LIMIT) {
-      showNow();
+
+    const now = Date.now();
+    const changes = arrived.roots.length + difference(beforeNodes, afterNodes).roots.length;
+    burst.current = [...burst.current.filter((at) => now - at < CHANGE_BURST_MS), ...Array.from({ length: changes }, () => now)];
+    const calm = burst.current.length <= ANIMATED_CHANGE_LIMIT;
+
+    if (!calm) settleAll();
+    else for (const id of arrived.roots) flash(id);
+
+    if (removed.roots.length === 0 || !calm || removed.roots.length > ANIMATED_CHANGE_LIMIT) {
+      reveal();
       return;
     }
-    // Keep the rows on screen while they fade, then take them out.
+    // Keep the rows on screen while they fade, then take them out. A later removal joins the fade
+    // under way; nothing that arrives meanwhile pushes the deadline back.
     setLeaving(removed.all);
-    exit.current = setTimeout(() => {
+    exit.current ??= setTimeout(() => {
       topsBeforeRemoval.current = container.current === null ? null : rowTops(container.current);
-      showNow();
+      reveal();
     }, ROW_LEAVE_MS);
-  }, [tree, flash, container]);
+  }, [tree, flash, settleAll, container]);
 
   // The rows below the removed ones start where they were and slide up into the gap.
   useLayoutEffect(() => {
