@@ -82,8 +82,7 @@ function rowTops(container: HTMLElement): Map<string, number> {
  * once; a node that goes fades out, then the rows below slide up into the gap on transforms only.
  * The very first tree, a different project, or more than {@link ANIMATED_CHANGE_LIMIT} changes within
  * {@link CHANGE_BURST_MS} render at once. A move or a rename keeps the node's id, so it is not an
- * appearance; the user's own
- * rename flashes through `flash`.
+ * appearance; the user's own rename flashes through `flash`.
  *
  * @param tree - The tree as it is now.
  * @param container - The element the rows render in, for the slide.
