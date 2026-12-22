@@ -28,18 +28,51 @@ export type PeerAwarenessUser = { readonly [Field in keyof AwarenessUser]?: unkn
 const ANONYMOUS_PEER_NAME = 'Anonymous';
 
 // The colours this app publishes are hex; anything else (an empty string, a CSS expression) is not used.
-const HEX_COLOR = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
+// A caret colour is opaque, since its flag's text colour is worked out from it; a tint may be translucent.
+const OPAQUE_HEX_COLOR = /^#(?:[\da-f]{3}|[\da-f]{6})$/i;
+const HEX_TINT = /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i;
 
 /**
- * Reads a colour a peer published, keeping it only when it is a hex colour, so it is safe to put in a
- * style and actually shows.
+ * Reads a caret colour a peer published, keeping it only when it is an opaque hex colour, so it is safe
+ * to put in a style and its flag text can be made readable on it.
  *
  * @param value - The colour field as received from a peer.
- * @param fallback - Used when the value is not a hex colour.
+ * @param fallback - Used when the value is not an opaque hex colour.
  * @returns The peer's colour, or `fallback`.
  */
 export function peerColor(value: unknown, fallback: string): string {
-  return typeof value === 'string' && HEX_COLOR.test(value) ? value : fallback;
+  return typeof value === 'string' && OPAQUE_HEX_COLOR.test(value) ? value : fallback;
+}
+
+/**
+ * Reads a selection tint a peer published, keeping it only when it is a hex colour, translucent or not.
+ *
+ * @param value - The tint field as received from a peer.
+ * @param fallback - Used when the value is not a hex colour.
+ * @returns The peer's tint, or `fallback`.
+ */
+function peerTint(value: unknown, fallback: string): string {
+  return typeof value === 'string' && HEX_TINT.test(value) ? value : fallback;
+}
+
+/**
+ * Replaces, in place, every peer colour in the received awareness states that is not a hex colour. The
+ * stock y-codemirror remote selections read `user.color` and `user.colorLight` straight into inline
+ * styles, so a peer could otherwise publish CSS (`red; position: fixed; inset: 0`) that covers everyone
+ * else's editor. Only this client's copy of a peer's state changes.
+ *
+ * @param states - The awareness states, keyed by client id, as the awareness holds them.
+ * @param localClientId - This client's own id, whose state is left alone.
+ */
+export function cleanPeerColors(states: Map<number, Record<string, unknown>>, localClientId: number): void {
+  for (const [clientId, state] of states) {
+    if (clientId === localClientId || typeof state.user !== 'object' || state.user === null) continue;
+    const user: PeerAwarenessUser = state.user;
+    const derived = colorForUser(typeof user.userId === 'string' ? user.userId : '');
+    const color = peerColor(user.color, derived.color);
+    const colorLight = peerTint(user.colorLight, derived.colorLight);
+    if (color !== user.color || colorLight !== user.colorLight) state.user = { ...user, color, colorLight };
+  }
 }
 
 /**
@@ -70,7 +103,7 @@ export function readPeerUser(value: unknown): AwarenessUser | null {
     userId: user.userId,
     name: peerName(user.name),
     color: peerColor(user.color, derived.color),
-    colorLight: peerColor(user.colorLight, derived.colorLight),
+    colorLight: peerTint(user.colorLight, derived.colorLight),
     avatarKey: peerAvatarKey(user.avatarKey),
   };
 }

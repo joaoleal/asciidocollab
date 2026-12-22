@@ -4,7 +4,8 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { ySyncFacet } from 'y-codemirror.next';
 import { renderAvatarInto } from '@/lib/avatar-svg';
-import { peerAvatarKey, peerColor, peerName, type PeerAwarenessUser } from '@/lib/collab/awareness-user';
+import { colorForUser } from '@/lib/collab/color-for-user';
+import { cleanPeerColors, peerAvatarKey, peerColor, peerName, type PeerAwarenessUser } from '@/lib/collab/awareness-user';
 
 /** Fallbacks matching the stock plugin, used when a peer publishes no colour/name. */
 const DEFAULT_CARET_COLOR = '#30bced';
@@ -93,7 +94,11 @@ export function collectRemoteCarets(
       // The caret sits outside its selection: after the anchor when the head trails it, before otherwise.
       side: headIndex - anchorIndex > 0 ? -1 : 1,
       user: {
-        color: peerColor(user.color, DEFAULT_CARET_COLOR),
+        // A peer with an id gets the colour its presence ring has; one without, the stock default.
+        color: peerColor(
+          user.color,
+          typeof user.userId === 'string' && user.userId !== '' ? colorForUser(user.userId).color : DEFAULT_CARET_COLOR,
+        ),
         name: peerName(user.name),
         avatarKey: peerAvatarKey(user.avatarKey),
       },
@@ -335,4 +340,56 @@ const remoteCursorsTheme = EditorView.baseTheme({
  */
 export function remoteCursorAvatars(): Extension {
   return [remoteCursorsTheme, remoteCursorsPlugin];
+}
+
+/** The part of a y-protocols `Awareness` the peer-colour guard listens to. */
+interface ColorGuardAwareness {
+  /** This client's own awareness id. */
+  readonly clientID: number;
+  /**
+   * Returns every known client's state, keyed by client id.
+   *
+   * @returns The live map the awareness holds, so a change made to an entry is what every reader sees.
+   */
+  getStates(): Map<number, Record<string, unknown>>;
+  /**
+   * Subscribes to awareness events.
+   *
+   * @param event - `change` or `update`.
+   * @param handler - Called on each such event.
+   */
+  on(event: 'change' | 'update', handler: () => void): void;
+  /**
+   * Unsubscribes a handler.
+   *
+   * @param event - The event it was subscribed to.
+   * @param handler - The handler to remove.
+   */
+  off(event: 'change' | 'update', handler: () => void): void;
+}
+
+/**
+ * Keeps peers' colours to hex colours in this client's awareness, for as long as the editor is open, so
+ * the stock y-codemirror remote selections cannot be fed CSS (see {@link cleanPeerColors}). It must come
+ * before `yCollab` in the extensions: plugins are built in order, so its listeners run before the stock
+ * plugin's on every awareness event.
+ *
+ * @param awareness - The provider's awareness instance.
+ * @returns The CodeMirror extension.
+ */
+export function peerColorGuard(awareness: ColorGuardAwareness): Extension {
+  return ViewPlugin.define(() => {
+    const clean = () => cleanPeerColors(awareness.getStates(), awareness.clientID);
+    clean();
+    // `update` fires for every received state, `change` only when one differs; both replace the
+    // state object, so both are cleaned.
+    awareness.on('change', clean);
+    awareness.on('update', clean);
+    return {
+      destroy() {
+        awareness.off('change', clean);
+        awareness.off('update', clean);
+      },
+    };
+  });
 }

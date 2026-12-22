@@ -52,6 +52,12 @@ describe('readPeerUser', () => {
     expect(readPeerUser({ userId: 'u-1', name: '  ' })?.name).toBe('Anonymous');
   });
 
+  test('keeps a translucent tint but not a translucent caret colour, whose flag text could not be read', () => {
+    const user = readPeerUser({ userId: 'u-1', name: 'Alice', color: '#ffff', colorLight: '#11223344' });
+    expect(user?.color).toBe(colorForUser('u-1').color);
+    expect(user?.colorLight).toBe('#11223344');
+  });
+
   test('derives the colours and the default avatar when a peer publishes unusable ones', () => {
     const user = readPeerUser({ userId: 'u-1', name: 'Alice', color: 5, colorLight: ['red'], avatarKey: 1 });
     expect(user).toEqual({ userId: 'u-1', name: 'Alice', ...colorForUser('u-1'), avatarKey: null });

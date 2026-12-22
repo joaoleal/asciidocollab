@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { Awareness } from 'y-protocols/awareness';
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { collabExtensions, COLLAB_YTEXT_KEY } from '@/components/editor/editor-collab-extensions';
@@ -91,6 +91,39 @@ describe('collabExtensions', () => {
 
     view.destroy();
     awareness.destroy();
+    doc.destroy();
+  });
+
+  test("a peer's colours reach no inline style unless they are hex colours", () => {
+    const doc = new Y.Doc();
+    const awareness = new Awareness(doc);
+    const view = mountCollabEditor(doc, awareness);
+    const ytext = doc.getText(COLLAB_YTEXT_KEY);
+    ytext.insert(0, 'hello world\nsecond line\nthird line');
+
+    // A peer on its own copy of the document publishes CSS in its colours, over the wire.
+    const peerDoc = new Y.Doc();
+    Y.applyUpdate(peerDoc, Y.encodeStateAsUpdate(doc));
+    const peer = new Awareness(peerDoc);
+    const peerText = peerDoc.getText(COLLAB_YTEXT_KEY);
+    const injected = 'red; position: fixed; inset: 0; z-index: 99999';
+    peer.setLocalState({
+      user: { userId: 'u-eve', name: 'Eve', color: injected, colorLight: injected },
+      cursor: {
+        anchor: Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(peerText, 2)),
+        head: Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(peerText, 30)),
+      },
+    });
+    applyAwarenessUpdate(awareness, encodeAwarenessUpdate(peer, [peerDoc.clientID]), 'remote');
+
+    const styled = [...view.dom.querySelectorAll<HTMLElement>('[style]')].map((element) => element.getAttribute('style') ?? '');
+    expect(view.dom.querySelector('.cm-ySelection')).not.toBeNull();
+    expect(styled.filter((style) => style.includes('position'))).toEqual([]);
+
+    view.destroy();
+    peer.destroy();
+    awareness.destroy();
+    peerDoc.destroy();
     doc.destroy();
   });
 });
