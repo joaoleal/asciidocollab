@@ -162,6 +162,71 @@ Text an agent changed keeps a mark for 30 days; point at it to read which agent
 changed it, for whom and when. To get an old text back, use
 <<git,the project's git history>>.
 
+[#ai-pending]
+=== Requests waiting for approval
+
+Some things an agent does wait for a person. They appear behind *Waiting for
+review*, next to the suggestions, as *requests*: a large deletion of text, a file
+to delete or move when the project asks for approval, a commit when the instance
+requires approval for every write, and every push.
+
+A request lists everything it would do, word for word: the files it deletes, the
+review comments that go with them, the commits a push sends. The agent's user or
+a project owner can approve it, and any editor can reject it. Undecided, it
+expires after 24 hours.
+
+When you approve, {product-name} checks the agent's grant, your role and the
+project's policy again, and that the files are still as the agent saw them. If something changed in between, nothing happens and the
+notice says why.
+
+[#ai-files]
+=== Files: creating, deleting and moving
+
+An agent with the permission *Create and upload files* can add text files and
+upload images, PDFs and other files, in a project whose owners switched on
+*Create files*.
+
+Deleting and moving files is the owners' choice, under *Delete and move files*:
+
+Never:: Agents cannot delete or move files at all.
+After a person approves:: Every delete or move waits as a request.
+Without approval:: The agent deletes or moves the file at once. The project's
+activity and audit log record it with the agent's name, and if you have the file
+open, the editor tells you which agent deleted or moved it.
+
+[#ai-binary]
+=== Images and other binary files
+
+Every file an agent uploads passes the same checks as yours. Its content must be
+what its name and type say, so an HTML page named `photo.png` is refused. An SVG
+must stick to drawing: one with a script, an event handler or a link that leaves
+the file is refused, and the agent is told why. {product-name} never changes the
+file to make it pass.
+
+When an agent wants to replace an image, its request shows the current image
+beside the new one, so you see what you approve.
+
+[#ai-git-agents]
+=== Commits and pushes
+
+With *Commit to git* switched on, an agent with the permission *Commit, and ask
+for pushes* can commit the files it may see. With *Ask for a push* switched on, it can also
+ask for a push, and a person always decides on it.
+
+Approving a push asks for your password again, unless you entered it in the last
+five minutes. A wrong password counts toward the sign-in lockout like one on the
+sign-in page, and a lockout signs you out. A push never forces: if the remote has
+moved on, it fails and nothing on the remote changes.
+
+[#ai-no-revert]
+=== Why there is no revert button
+
+{product-name} has no button that undoes what an agent did. A file deleted
+without approval is gone from the project, and a direct edit replaces the text.
+The way back is <<git,the project's git history>>, which keeps every committed
+version of every file. That is why the choices that skip review are available
+only while the project is connected to a git repository.
+
 [#ai-presence]
 === Seeing agents at work
 
