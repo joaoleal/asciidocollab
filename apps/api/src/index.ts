@@ -55,6 +55,7 @@ import type {
   RegistrationInvitationNotifier,
   EmailVerificationNotifier,
   ActiveCloneRegistry,
+  UploadContentChecks,
 } from '@asciidocollab/domain';
 import { loadConfig, getConfig } from './config';
 import { createRepositories } from './di/repositories';
@@ -176,6 +177,8 @@ export interface AppContainer {
     emailVerificationNotifier: EmailVerificationNotifier;
     /** Bounds each user to one clone in flight; shared by every request this server serves. */
     activeCloneRegistry: ActiveCloneRegistry;
+    /** The content checks every binary upload passes: the media-type sniffer and the SVG validator. */
+    uploadChecks: UploadContentChecks;
     /**
      * Store for the encrypted per-project git credential, keyed with the dedicated
      * `git.credentialEncryptionKey` (never the session encryption key). Undefined when no
@@ -436,6 +439,7 @@ declare module 'fastify' {
       registrationInvitationNotifier: RegistrationInvitationNotifier;
       emailVerificationNotifier: EmailVerificationNotifier;
       activeCloneRegistry: ActiveCloneRegistry;
+      uploadChecks: UploadContentChecks;
       gitCredentialStore: GitCredentialStore | undefined;
       gitCredentialRenewal: GitCredentialRenewal | undefined;
       gitOAuthStateEncryption: SessionEncryption;

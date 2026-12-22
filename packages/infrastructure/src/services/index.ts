@@ -106,3 +106,5 @@ export { GitWorkerRepositoryWebhookDeregistrar } from './git-worker-repository-w
 export { JoseDpopProofVerifier, DPOP_ALGORITHMS, normaliseHtu } from './dpop-proof-verifier';
 export { HmacDpopNonceIssuer, DPOP_NONCE_SLOT_MS } from './dpop-nonce-issuer';
 export { SignedAgentConsentRequests } from './signed-agent-consent-requests';
+export { MagicByteMediaTypeSniffer } from './media-type-sniffer';
+export { StrictSvgValidator, SVG_MAX_DEPTH_DEFAULT, SVG_MAX_ELEMENTS_DEFAULT, type SvgLimits } from './svg-validator';

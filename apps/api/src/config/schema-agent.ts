@@ -97,6 +97,14 @@ export interface AgentTokenLifetimesConfig {
   exchangedTokenTtlMs: number;
 }
 
+/** Limits on the tree of an uploaded SVG, checked before it is kept. */
+export interface AgentSvgConfig {
+  /** Deepest element nesting, the root counting as one. */
+  maxDepth: number;
+  /** Most elements in one file. */
+  maxElements: number;
+}
+
 /** Limits on agent event streams. */
 export interface AgentStreamsConfig {
   /** Streams one grant may hold open at once. */
@@ -133,6 +141,8 @@ export interface AgentConfig {
   defaults: AgentDefaultsConfig;
   /** Event stream limits. */
   streams: AgentStreamsConfig;
+  /** Limits on uploaded SVG files, people's and agents' alike. */
+  svg: AgentSvgConfig;
   /** Limits on the project list's stream of agent changes. */
   browserStreams: AgentBrowserStreamsConfig;
   /** How long the API waits for a collab call before giving up, in milliseconds; also each write's deadline. */
@@ -345,6 +355,10 @@ export const agentSchema: convict.Schema<AgentConfig> = {
       'How often an open agent event stream re-runs its authorization, in milliseconds.',
       30_000,
     ),
+  },
+  svg: {
+    maxDepth: positiveInt('SVG_MAX_DEPTH', 'Deepest element nesting an uploaded SVG may have; deeper files are refused.', 64),
+    maxElements: positiveInt('SVG_MAX_ELEMENTS', 'Most elements an uploaded SVG may have; larger files are refused.', 50_000),
   },
   browserStreams: {
     perUserCap: positiveInt(

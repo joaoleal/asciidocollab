@@ -40,6 +40,17 @@ export interface AssetRepository {
   save(asset: Asset): Promise<void>;
 
   /**
+   * Stores what a binary file is after its bytes were written again: its type, size and digest, the
+   * digest null unless the writer computed it from the bytes it wrote, so the next read computes it.
+   * Creates the record when there is none.
+   *
+   * @param asset - The record as it should now be stored.
+   * @returns Resolves when stored.
+   * @throws {Error} Only on a storage failure.
+   */
+  replace(asset: Asset): Promise<void>;
+
+  /**
    * Stores the digest a reader computed for an asset whose writer left it empty. Changes nothing else, so
    * it cannot undo a concurrent writer's metadata.
    *

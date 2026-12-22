@@ -846,6 +846,12 @@ export class GitChangeReconciler {
     drift: LandingDrift,
   ): Promise<Document | null> {
     const shouldBeDocument = projectFileKind(gitPath, change.content) === 'document';
+    if (!shouldBeDocument && existingDocument === null) {
+      // Still an asset with new bytes: its record follows them, and the digest of the old bytes goes, so
+      // the next read computes it and no version check passes against bytes that are gone.
+      await this.assetRepo.replace(new Asset(fileNodeId, MimeType.create(change.mimeType), BigInt(change.content.length)));
+      return null;
+    }
     if (shouldBeDocument === (existingDocument !== null)) return existingDocument;
 
     if (existingDocument && activeDocumentIds.has(existingDocument.id.value)) {

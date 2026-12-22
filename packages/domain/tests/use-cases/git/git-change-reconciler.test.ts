@@ -1251,6 +1251,59 @@ function failAfter(h: Harness, count: number): () => void {
   };
 }
 
+describe('GitChangeReconciler — the digest of a binary file whose bytes git wrote', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01]);
+  const OTHER_PNG = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x02, 0x03]);
+
+  /** Seeds an image whose digest an earlier read stored. */
+  async function seedHashedImage(h: Harness, path: string): Promise<FileNode> {
+    const node = await seedAsset(h, path, PNG);
+    await h.assetRepo.recordSha256(node.id, 'a'.repeat(64));
+    return node;
+  }
+
+  /** A binary change, which `modified` would write as text. */
+  function binary(type: 'added' | 'modified', path: string, content: Buffer): GitMergeFileChange {
+    return { type, path, content, mimeType: 'image/png' };
+  }
+
+  it('clears the digest of an image git changed, and records its new size', async () => {
+    const h = await makeHarness();
+    const node = await seedHashedImage(h, 'logo.png');
+
+    const result = await h.reconciler.apply(PROJECT_ID, [binary('modified', 'logo.png', OTHER_PNG)]);
+
+    expect(result.success).toBe(true);
+    const asset = await h.assetRepo.findById(node.id);
+    expect(asset?.sha256).toBeNull();
+    expect(asset?.sizeBytes).toBe(BigInt(OTHER_PNG.length));
+    expect(await h.fileStore.read(PROJECT_ID, node.path)).toEqual(OTHER_PNG);
+  });
+
+  it('clears the digest of an image git renamed and changed', async () => {
+    const h = await makeHarness();
+    const node = await seedHashedImage(h, 'old.png');
+
+    const result = await h.reconciler.apply(PROJECT_ID, [{ type: 'renamed', fromPath: 'old.png', toPath: 'new.png', content: OTHER_PNG, mimeType: 'image/png' }]);
+
+    expect(result.success).toBe(true);
+    const stored1 = await h.assetRepo.findById(node.id);
+    expect(stored1?.sha256).toBeNull();
+  });
+
+  it('records an image git added without a digest, so the next read computes it', async () => {
+    const h = await makeHarness();
+
+    await h.reconciler.apply(PROJECT_ID, [binary('added', 'new.png', PNG)]);
+
+    const nodes = await h.fileNodeRepo.findByProjectId(PROJECT_ID);
+    const node = nodes.find((candidate) => candidate.path.value === '/new.png');
+    expect(node).toBeDefined();
+    const stored2 = await h.assetRepo.findById(node!.id);
+    expect(stored2?.sha256).toBeNull();
+  });
+});
+
 describe('GitChangeReconciler — landing what an earlier run left', () => {
   const CHANGES: readonly GitMergeFileChange[] = [
     added('chapters/new.adoc', 'new\n'),

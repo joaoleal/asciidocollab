@@ -262,6 +262,8 @@ describe('provisionDemoProject', () => {
     // Text files became documents; the SVG became an asset.
     expect(state.documents.size).toBe(DEMO_FILES.filter((f) => f.kind === 'text').length);
     expect(state.assets.size).toBe(DEMO_FILES.filter((f) => f.kind === 'asset').length);
+    // Provisioning computes no digest, so the first read of each binary file does.
+    expect([...state.assets.values()].every((asset) => asset.sha256 === null)).toBe(true);
 
     // Render config selects the bundled theme.
     expect(state.renderConfigs.get(DEMO_PROJECT_ID)?.config.pdfTheme).toBe('theme/showcase-theme.yml');

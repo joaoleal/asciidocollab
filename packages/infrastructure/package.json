@@ -22,7 +22,8 @@
     "jose": "6.2.8",
     "nodemailer": "^10.6.7",
     "pino": "^10.3.1",
-    "re2": "^1.26.1"
+    "re2": "^1.26.1",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@asciidocollab/testing": "workspace:*",

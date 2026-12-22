@@ -1659,6 +1659,18 @@ describe('CloneProjectUseCase', () => {
       expect(copied?.sizeBytes).toBe(BigInt(LOGO_BYTES.length));
     });
 
+    test('records a copied binary file without a digest, so a read of the copy computes its own', async () => {
+      await assetRepo.recordSha256(SOURCE_LOGO_ID, 'a'.repeat(64));
+
+      const result = await useCase.execute(OWNER_ID, SOURCE_PROJECT_ID, 'Handbook copy');
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      const cloneLogoNode = await nodeAt(fileNodeRepo, result.value.project.id, SOURCE_ASSET_PATH);
+      const stored1 = await assetRepo.findById(cloneLogoNode.id);
+      expect(stored1?.sha256).toBeNull();
+    });
+
     test('makes a text file an older rule stored as an asset a document in the copy', async () => {
       await documentRepo.delete(SOURCE_NOTES_DOCUMENT_ID);
       await assetRepo.save(new Asset(SOURCE_NOTES_ID, MimeType.create('application/octet-stream'), BigInt(NOTES_BYTES.length)));

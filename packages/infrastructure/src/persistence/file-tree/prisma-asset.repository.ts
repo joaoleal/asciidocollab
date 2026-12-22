@@ -34,7 +34,17 @@ export class PrismaAssetRepository implements AssetRepository {
     });
   }
 
-  /** Removes an asset by its FileNode id. */
+  /**
+   * Stores what the asset is after its bytes were written again, creating the row when there is none.
+   *
+   * @param asset - The record as it should now be stored.
+   * @returns Resolves when stored.
+   * @throws {Error} Only on a database failure.
+   */
+  async replace(asset: Asset): Promise<void> {
+    await this.save(asset);
+  }
+
   /**
    * Stores a reader's digest; `updateMany` so a deleted asset is a no-op rather than an error.
    *

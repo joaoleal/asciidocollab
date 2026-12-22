@@ -34,6 +34,11 @@ export class InMemoryAssetRepository implements AssetRepository {
     this.storage.set(asset.id.value, asset);
   }
 
+  /** Stores the record whether or not one is there. */
+  async replace(asset: Asset): Promise<void> {
+    this.storage.set(asset.id.value, asset);
+  }
+
   /** Replaces the stored asset with a copy carrying the digest; a missing asset stays missing. */
   async recordSha256(id: FileNodeId, sha256: string): Promise<void> {
     const asset = this.storage.get(id.value);

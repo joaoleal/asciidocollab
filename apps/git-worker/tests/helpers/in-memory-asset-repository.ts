@@ -28,6 +28,10 @@ export class InMemoryAssetRepository implements AssetRepository {
     this.storage.set(asset.id.value, asset);
   }
 
+  async replace(asset: Asset): Promise<void> {
+    this.storage.set(asset.id.value, asset);
+  }
+
   async recordSha256(id: FileNodeId, sha256: string): Promise<void> {
     const asset = this.storage.get(id.value);
     if (asset !== undefined) this.storage.set(id.value, asset.withSha256(sha256));

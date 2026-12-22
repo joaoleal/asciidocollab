@@ -301,3 +301,7 @@ export type { LiveDocumentGateway, LiveTextDocument, LiveRange, LivePerson } fro
 export { selectsClaim } from './live/region-claim-store';
 export type { RegionClaimStore, ClaimAttempt, ClaimSelection } from './live/region-claim-store';
 export type { AgentPresencePublisher, AgentPresenceEntry, PublishedClaim, PublishedPlace } from './live/agent-presence-publisher';
+
+// content/
+export type { MediaTypeSniffer } from './content/media-type-sniffer';
+export type { SvgValidator, SvgVerdict } from './content/svg-validator';

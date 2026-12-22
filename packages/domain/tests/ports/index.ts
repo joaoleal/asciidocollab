@@ -61,3 +61,7 @@ export { InMemoryProjectEventPublisher } from './events/in-memory-project-event-
 export { InMemoryStreamRegistry } from './events/in-memory-stream-registry';
 export { InMemoryProjectContentWrites } from './git/in-memory-project-content-writes';
 export { InMemoryNotificationRepository } from './notification/in-memory-notification.repository';
+
+// content/
+export { FakeMediaTypeSniffer } from './content/fake-media-type-sniffer';
+export { FakeSvgValidator } from './content/fake-svg-validator';

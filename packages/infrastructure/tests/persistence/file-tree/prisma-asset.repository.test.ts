@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { AssetRepository, UserRepository, ProjectRepository, Project, FileNodeId } from '@asciidocollab/domain';
+import { Asset, AssetRepository, MimeType, UserRepository, ProjectRepository, Project, FileNodeId } from '@asciidocollab/domain';
 import { PrismaClient } from '@prisma/client';
 import { PrismaAssetRepository } from '../../../src/persistence/file-tree/prisma-asset.repository';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
@@ -68,6 +68,24 @@ describe('PrismaAssetRepository', () => {
     expect(found?.mimeType.value).toBe(asset.mimeType.value);
 
     await expect(repo.recordSha256(FileNodeId.create('00000000-0000-4000-8000-000000000002'), 'd'.repeat(64))).resolves.toBeUndefined();
+  });
+
+  it('replaces what an existing asset is, clearing a digest the writer did not compute, and creates a missing one', async () => {
+    const project = await setupProject();
+    const { fileNodeId } = await setupFileNode(project.id.value);
+    await repo.save(createTestAsset(fileNodeId));
+    await repo.recordSha256(fileNodeId, 'd'.repeat(64));
+
+    await repo.replace(new Asset(fileNodeId, MimeType.create('image/webp'), 7n));
+    const replaced = await repo.findById(fileNodeId);
+    expect(replaced?.mimeType.value).toBe('image/webp');
+    expect(replaced?.sizeBytes).toBe(7n);
+    expect(replaced?.sha256).toBeNull();
+
+    const { fileNodeId: missing } = await setupFileNode(project.id.value, 'other.png');
+    await repo.replace(new Asset(missing, MimeType.create('image/png'), 3n, undefined, null, 'e'.repeat(64)));
+    const stored1 = await repo.findById(missing);
+    expect(stored1?.sha256).toBe('e'.repeat(64));
   });
 
   it('should return null when finding by non-existent id', async () => {

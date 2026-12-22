@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="1" height="1" onClick="alert(2)"/></svg>

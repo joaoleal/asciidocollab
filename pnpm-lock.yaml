@@ -704,6 +704,9 @@ importers:
       re2:
         specifier: ^1.26.1
         version: 1.26.1
+      saxes:
+        specifier: 6.0.0
+        version: 6.0.0
     devDependencies:
       '@asciidocollab/testing':
         specifier: workspace:*

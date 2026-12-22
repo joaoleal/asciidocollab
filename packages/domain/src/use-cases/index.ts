@@ -183,7 +183,8 @@ export {
   MAX_EDITABLE_TEXT_BYTES,
 } from '../value-objects/files/project-file-kind';
 export type { ProjectFileKind } from '../value-objects/files/project-file-kind';
-export { UploadAssetUseCase } from './content/upload-asset';
+export { UploadAssetUseCase, type UploadContentChecks } from './content/upload-asset';
+export { UploadValidation, ALLOWED_UPLOAD_MEDIA_TYPES, mediaTypeEssence, type UploadValidationDependencies } from './content/upload-validation';
 export { GetAssetContentUseCase } from './content/get-asset-content';
 export { GetAssetContentByPathUseCase } from './content/get-asset-content-by-path';
 export { GetKeyBindingsUseCase } from './settings/get-key-bindings';
