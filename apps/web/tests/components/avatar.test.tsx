@@ -30,6 +30,7 @@ const brokenLoad = jest.fn(() => Promise.reject(new Error('chunk failed')));
 const goneLoad = jest.fn<Promise<string>, []>(() => Promise.reject(new Error('chunk 404')));
 const laggingLoad = jest.fn<Promise<string>, []>(() => Promise.reject(new Error('offline')));
 const outageLoad = jest.fn<Promise<string>, []>(() => Promise.reject(new Error('502')));
+const bouncingLoad = jest.fn<Promise<string>, []>(() => Promise.reject(new Error('chunk 404')));
 const flakyLoad = jest
   .fn<Promise<string>, []>()
   .mockRejectedValueOnce(new Error('chunk failed'))
@@ -43,6 +44,7 @@ jest.mock('@/lib/avatars', () => ({
     'flaky': { load: () => flakyLoad() },
     'gone': { load: () => goneLoad() },
     'outage': { load: () => outageLoad() },
+    'bouncing': { load: () => bouncingLoad() },
     'lagging': { load: () => laggingLoad() },
     'bad': { load: () => Promise.resolve('badStyle') },
     'initial-face': {
@@ -369,6 +371,32 @@ describe('Avatar', () => {
 
       expect(outageLoad).toHaveBeenCalledTimes(7);
       expect(container.firstElementChild).not.toHaveAttribute('data-state');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a style given up on again after coming online stays given up for the full ten minutes', async () => {
+    jest.useFakeTimers();
+    const giveUpRun = 5000 + 10_000 + 20_000 + 40_000 + 60_000;
+    try {
+      render(<Avatar avatarKey="bouncing:1" displayName="Alice" />);
+      await act(() => jest.advanceTimersByTimeAsync(giveUpRun));
+      expect(bouncingLoad).toHaveBeenCalledTimes(6);
+
+      // Online again three minutes later: a second run, given up on too.
+      await act(() => jest.advanceTimersByTimeAsync(45_000));
+      await act(async () => {
+        globalThis.dispatchEvent(new Event('online'));
+        await jest.advanceTimersByTimeAsync(giveUpRun);
+      });
+      expect(bouncingLoad).toHaveBeenCalledTimes(12);
+
+      // Past the first give-up's ten minutes, the second's end only here.
+      await act(() => jest.advanceTimersByTimeAsync(10 * 60_000 - 1));
+      expect(bouncingLoad).toHaveBeenCalledTimes(12);
+      await act(() => jest.advanceTimersByTimeAsync(1));
+      expect(bouncingLoad).toHaveBeenCalledTimes(13);
     } finally {
       jest.useRealTimers();
     }

@@ -68,6 +68,8 @@ const MOST_RETRIES = 5;
 const GIVE_UP_FOR_MS = 10 * 60_000;
 const retryCounts = new Map<string, number>();
 const abandonedStyles = new Set<string>();
+// The timer that wants each given-up style again, cancelled when coming online wants it sooner.
+const giveUpTimers = new Map<string, ReturnType<typeof setTimeout>>();
 // A run of failures (the retry count and the next delay) survives an avatar leaving, since editor
 // widgets are rebuilt every time a caret moves; only a quiet minute past the backoff window ends it.
 const QUIET_BEFORE_FRESH_RUN_MS = 60_000;
@@ -93,6 +95,8 @@ globalThis.addEventListener?.('online', () => {
   if (failed.size === 0) return;
   for (const styleKey of failed) forgetFailures(styleKey);
   abandonedStyles.clear();
+  for (const timer of giveUpTimers.values()) clearTimeout(timer);
+  giveUpTimers.clear();
   for (const [styleKey, timer] of retryTimers) {
     clearTimeout(timer);
     retryTimers.delete(styleKey);
@@ -119,12 +123,16 @@ function scheduleRetry(styleKey: string): void {
   if (retries >= MOST_RETRIES) {
     abandonedStyles.add(styleKey);
     for (const listener of styleListeners) listener();
-    setTimeout(() => {
-      // Already wanted again if the browser came online meanwhile.
-      if (!abandonedStyles.delete(styleKey)) return;
-      forgetFailures(styleKey);
-      for (const listener of styleListeners) listener();
-    }, GIVE_UP_FOR_MS);
+    clearTimeout(giveUpTimers.get(styleKey));
+    giveUpTimers.set(
+      styleKey,
+      setTimeout(() => {
+        giveUpTimers.delete(styleKey);
+        abandonedStyles.delete(styleKey);
+        forgetFailures(styleKey);
+        for (const listener of styleListeners) listener();
+      }, GIVE_UP_FOR_MS),
+    );
     return;
   }
   retryCounts.set(styleKey, retries + 1);
@@ -242,7 +250,8 @@ export function waitForAvatarStyle(avatarKey: string | null): () => void {
   // Within a backoff window the queued retry does the next fetch, so mounting avatars cannot hammer the
   // server; past it, fetch at once.
   const backoffLeft = (retryNotBefore.get(styleKey) ?? 0) - performance.now();
-  if (backoffLeft < -QUIET_BEFORE_FRESH_RUN_MS) forgetFailures(styleKey);
+  // A fetch still in flight is no quiet period, however long it hangs.
+  if (backoffLeft < -QUIET_BEFORE_FRESH_RUN_MS && !pendingStyles.has(styleKey)) forgetFailures(styleKey);
   if (backoffLeft > 0) queueRetry(styleKey, backoffLeft);
   else if (!retryTimers.has(styleKey)) loadAvatarStyle(avatarKey).catch(() => {});
   let waiting = true;

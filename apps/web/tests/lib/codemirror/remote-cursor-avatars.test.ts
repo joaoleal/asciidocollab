@@ -50,6 +50,11 @@ describe('collectRemoteCarets', () => {
     expect(collectRemoteCarets(states, 1, resolveByValue)[0].user).toEqual({ color: '#30bced', name: 'Anonymous', avatarKey: null });
   });
 
+  test('falls back to the default name and colour when a peer publishes empty or non-colour strings', () => {
+    const states = new Map<number, FakeState>([[2, { cursor: { anchor: 0, head: 1 }, user: { name: '', color: 'not-a-colour' } }]]);
+    expect(collectRemoteCarets(states, 1, resolveByValue)[0].user).toEqual({ color: '#30bced', name: 'Anonymous', avatarKey: null });
+  });
+
   test('skips entries with no cursor or a missing endpoint', () => {
     const states = new Map<number, FakeState>([
       [2, { user: { name: 'A' } }],

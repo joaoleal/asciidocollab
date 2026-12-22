@@ -49,10 +49,14 @@ describe('readPeerUser', () => {
   test('names a peer that published no string name Anonymous, as its caret is labelled', () => {
     expect(readPeerUser({ userId: 'u-1', name: { first: 'A' } })?.name).toBe('Anonymous');
     expect(readPeerUser({ userId: 'u-1' })?.name).toBe('Anonymous');
+    expect(readPeerUser({ userId: 'u-1', name: '  ' })?.name).toBe('Anonymous');
   });
 
   test('derives the colours and the default avatar when a peer publishes unusable ones', () => {
     const user = readPeerUser({ userId: 'u-1', name: 'Alice', color: 5, colorLight: ['red'], avatarKey: 1 });
     expect(user).toEqual({ userId: 'u-1', name: 'Alice', ...colorForUser('u-1'), avatarKey: null });
+    for (const color of ['', 'red;background:url(x)', '#12', 'var(--x)']) {
+      expect(readPeerUser({ userId: 'u-1', name: 'Alice', color, colorLight: color })).toMatchObject(colorForUser('u-1'));
+    }
   });
 });

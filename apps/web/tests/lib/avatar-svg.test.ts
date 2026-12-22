@@ -432,6 +432,26 @@ describe('retrying a style that failed to load', () => {
     expect(avatarStyleStatus('voxel-bot')).toBe('failed');
   });
 
+  test('a fetch that hangs past the quiet minute does not start the run of failures over', async () => {
+    jest.useFakeTimers();
+    const { avatarStyleStatus, waitForAvatarStyle, styles } = await freshAvatarSvg();
+    // A server under strain: each request hangs for ninety seconds, then fails.
+    const spy = jest
+      .spyOn(styles['shapes'], 'load')
+      .mockImplementation(() => new Promise((_resolve, reject) => setTimeout(() => reject(new Error('504')), 90_000)));
+
+    const held = waitForAvatarStyle('shapes');
+    // Widgets mounting and leaving every ten seconds, as carets do.
+    for (let second = 0; second < 700; second += 10) {
+      waitForAvatarStyle('shapes')();
+      await jest.advanceTimersByTimeAsync(10_000);
+    }
+
+    expect(spy).toHaveBeenCalledTimes(6);
+    expect(avatarStyleStatus('shapes')).toBe('failed');
+    held();
+  });
+
   test('the backoff window ignores changes to the wall clock', async () => {
     jest.useFakeTimers();
     const { waitForAvatarStyle, styles } = await freshAvatarSvg();

@@ -4,7 +4,7 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { ySyncFacet } from 'y-codemirror.next';
 import { renderAvatarInto } from '@/lib/avatar-svg';
-import { ANONYMOUS_PEER_NAME, peerAvatarKey, type PeerAwarenessUser } from '@/lib/collab/awareness-user';
+import { peerAvatarKey, peerColor, peerName, type PeerAwarenessUser } from '@/lib/collab/awareness-user';
 
 /** Fallbacks matching the stock plugin, used when a peer publishes no colour/name. */
 const DEFAULT_CARET_COLOR = '#30bced';
@@ -93,8 +93,8 @@ export function collectRemoteCarets(
       // The caret sits outside its selection: after the anchor when the head trails it, before otherwise.
       side: headIndex - anchorIndex > 0 ? -1 : 1,
       user: {
-        color: typeof user.color === 'string' ? user.color : DEFAULT_CARET_COLOR,
-        name: typeof user.name === 'string' ? user.name : ANONYMOUS_PEER_NAME,
+        color: peerColor(user.color, DEFAULT_CARET_COLOR),
+        name: peerName(user.name),
         avatarKey: peerAvatarKey(user.avatarKey),
       },
     });

@@ -24,12 +24,37 @@ export interface AwarenessUser {
  */
 export type PeerAwarenessUser = { readonly [Field in keyof AwarenessUser]?: unknown };
 
-/** The label for a peer that published no usable name, on its caret and in the presence lists alike. */
-export const ANONYMOUS_PEER_NAME = 'Anonymous';
+// The label for a peer that published no usable name, on its caret and in the presence lists alike.
+const ANONYMOUS_PEER_NAME = 'Anonymous';
+
+// The colours this app publishes are hex; anything else (an empty string, a CSS expression) is not used.
+const HEX_COLOR = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
+
+/**
+ * Reads a colour a peer published, keeping it only when it is a hex colour, so it is safe to put in a
+ * style and actually shows.
+ *
+ * @param value - The colour field as received from a peer.
+ * @param fallback - Used when the value is not a hex colour.
+ * @returns The peer's colour, or `fallback`.
+ */
+export function peerColor(value: unknown, fallback: string): string {
+  return typeof value === 'string' && HEX_COLOR.test(value) ? value : fallback;
+}
+
+/**
+ * Reads a name a peer published, keeping it only when it has something to show.
+ *
+ * @param value - The name field as received from a peer.
+ * @returns The name, or `Anonymous` for anything that is not a non-blank string.
+ */
+export function peerName(value: unknown): string {
+  return typeof value === 'string' && value.trim() !== '' ? value : ANONYMOUS_PEER_NAME;
+}
 
 /**
  * Reads a peer's published `user` field into a usable identity. A peer without a string id is left out
- * (it cannot be deduped); a missing name reads as {@link ANONYMOUS_PEER_NAME}, unusable colours are
+ * (it cannot be deduped); a missing name reads as `Anonymous`, unusable colours are
  * derived from the id as the peer's own client would have, and an unusable avatar key reads as the
  * default style.
  *
@@ -43,9 +68,9 @@ export function readPeerUser(value: unknown): AwarenessUser | null {
   const derived = colorForUser(user.userId);
   return {
     userId: user.userId,
-    name: typeof user.name === 'string' ? user.name : ANONYMOUS_PEER_NAME,
-    color: typeof user.color === 'string' ? user.color : derived.color,
-    colorLight: typeof user.colorLight === 'string' ? user.colorLight : derived.colorLight,
+    name: peerName(user.name),
+    color: peerColor(user.color, derived.color),
+    colorLight: peerColor(user.colorLight, derived.colorLight),
     avatarKey: peerAvatarKey(user.avatarKey),
   };
 }
