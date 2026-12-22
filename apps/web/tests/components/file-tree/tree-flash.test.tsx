@@ -55,6 +55,27 @@ describe('useTreeMotion', () => {
     expect(result.current.shownTree?.children.map((child) => child.id)).toEqual(['a']);
   });
 
+  test('a second removal during a fade keeps the first row fading, and both leave together', () => {
+    const { result, rerender } = mount(root(node('a', 'root'), node('b', 'root'), node('c', 'root')));
+    rerender({ current: root(node('b', 'root'), node('c', 'root')) });
+    act(() => jest.advanceTimersByTime(ROW_LEAVE_MS / 2));
+    rerender({ current: root(node('c', 'root')) });
+
+    expect([...result.current.motion.leaving].toSorted()).toEqual(['a', 'b']);
+    expect(result.current.shownTree?.children.map((child) => child.id)).toEqual(['a', 'b', 'c']);
+    act(() => jest.advanceTimersByTime(ROW_LEAVE_MS));
+    expect(result.current.motion.leaving.size).toBe(0);
+    expect(result.current.shownTree?.children.map((child) => child.id)).toEqual(['c']);
+  });
+
+  test('a row restored during its fade stops fading', () => {
+    const { result, rerender } = mount(root(node('a', 'root'), node('b', 'root')));
+    rerender({ current: root(node('a', 'root')) });
+    rerender({ current: root(node('a', 'root'), node('b', 'root')) });
+    expect(result.current.motion.leaving.size).toBe(0);
+    expect(result.current.shownTree?.children.map((child) => child.id)).toEqual(['a', 'b']);
+  });
+
   test('removing a folder fades its rows too, and counts as one removal', () => {
     const folder = node('chapters', 'root', Array.from({ length: ANIMATED_CHANGE_LIMIT + 3 }, (_, index) => node(`c${index}`, 'chapters')));
     const { result, rerender } = mount(root(node('a', 'root'), folder));

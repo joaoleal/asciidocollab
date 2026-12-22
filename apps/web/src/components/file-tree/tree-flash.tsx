@@ -90,6 +90,8 @@ export function useTreeMotion(
   const [flashing, setFlashing] = useState<ReadonlySet<string>>(EMPTY);
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(EMPTY);
   const previous = useRef(tree);
+  // The tree on screen, which lags `tree` while a removal fades out.
+  const shown = useRef(tree);
   const exit = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flashTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // Row positions just before a removal is taken out, for the slide that follows it.
@@ -115,31 +117,34 @@ export function useTreeMotion(
 
   useLayoutEffect(() => {
     const before = previous.current;
+    const onScreen = shown.current;
     previous.current = tree;
     clearTimeout(exit.current);
-    if (before === null || tree === null || before.id !== tree.id) {
+    const showNow = () => {
+      shown.current = tree;
       setLeaving(EMPTY);
       setShownTree(tree);
+    };
+    if (before === null || onScreen === null || tree === null || before.id !== tree.id) {
+      showNow();
       return;
     }
-    const beforeNodes = nodesUnder(before);
     const afterNodes = nodesUnder(tree);
-    const arrived = difference(afterNodes, beforeNodes);
-    const removed = difference(beforeNodes, afterNodes);
+    const arrived = difference(afterNodes, nodesUnder(before));
+    // Removals count against the tree on screen, so a row still fading from an earlier removal keeps fading.
+    const removed = difference(nodesUnder(onScreen), afterNodes);
     if (arrived.roots.length > 0 && arrived.roots.length <= ANIMATED_CHANGE_LIMIT) {
       for (const id of arrived.roots) flash(id);
     }
     if (removed.roots.length === 0 || removed.roots.length > ANIMATED_CHANGE_LIMIT) {
-      setLeaving(EMPTY);
-      setShownTree(tree);
+      showNow();
       return;
     }
     // Keep the rows on screen while they fade, then take them out.
     setLeaving(removed.all);
     exit.current = setTimeout(() => {
       topsBeforeRemoval.current = container.current === null ? null : rowTops(container.current);
-      setLeaving(EMPTY);
-      setShownTree(tree);
+      showNow();
     }, ROW_LEAVE_MS);
   }, [tree, flash, container]);
 

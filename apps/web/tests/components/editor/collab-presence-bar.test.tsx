@@ -149,6 +149,18 @@ describe('CollabPresenceBar arrivals and departures', () => {
     expect(screen.queryByText('Bea')).not.toBeInTheDocument();
   });
 
+  test('opening another document shows only who is in it: nobody lingers from the one left', () => {
+    const first = liveAwareness(1, new Map([[1, user('u-local', 'Me')], [2, user('u-bob', 'Bob')]]));
+    const { rerender } = render(<CollabPresenceBar awareness={first.awareness} />);
+    expect(screen.getByText('Bob')).toBeInTheDocument();
+
+    const second = liveAwareness(5, new Map([[5, user('u-local', 'Me')], [6, user('u-cam', 'Cam')]]));
+    rerender(<CollabPresenceBar awareness={second.awareness} />);
+    expect(screen.queryByText('Bob')).not.toBeInTheDocument();
+    expect(screen.getByText('Cam')).toBeInTheDocument();
+    expect(screen.getByTestId('collab-presence-count')).toHaveTextContent('1');
+  });
+
   test('a collaborator who reconnects inside the window keeps the same chip and never animates out', () => {
     const live = liveAwareness(1, new Map([[1, user('u-local', 'Me')], [2, user('u-bea', 'Bea')]]));
     render(<CollabPresenceBar awareness={live.awareness} />);

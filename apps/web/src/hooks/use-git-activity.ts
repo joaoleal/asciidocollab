@@ -18,6 +18,12 @@ import type { GitOperationStatusDto } from '@asciidocollab/shared';
 /** How often the project's active operation is re-read while this hook is mounted. */
 const POLL_INTERVAL_MS = 4000;
 
+/**
+ * How long a success stays in `finishedOperation`, in ms: long enough for the indicator to show its
+ * check mark and fade it out, then it is forgotten, so an indicator mounted later does not repeat it.
+ */
+export const FINISHED_HELD_MS = 2000;
+
 /** ApiError status codes that mean "this project has no connected git repository" — not a failure. */
 const NOT_CONNECTED_STATUSES: ReadonlySet<number> = new Set([404]);
 
@@ -32,7 +38,8 @@ export interface UseGitActivity {
   error: string | null;
   /**
    * The last operation seen running that then ended in success, so the indicator can say so for a
-   * moment. Null until one does; a failed or aborted operation never lands here.
+   * moment. Null until one does, and again {@link FINISHED_HELD_MS} later; a failed or aborted
+   * operation never lands here.
    */
   finishedOperation: GitOperationStatusDto | null;
 }
@@ -96,6 +103,12 @@ export function useGitActivity(projectId: string, enabled: boolean = true): UseG
       }
     }
   }, [projectId, announceIfSucceeded]);
+
+  useEffect(() => {
+    if (finishedOperation === null) return;
+    const forget = setTimeout(() => setFinishedOperation(null), FINISHED_HELD_MS);
+    return () => clearTimeout(forget);
+  }, [finishedOperation]);
 
   useEffect(() => {
     // Gate polling on the project being git-connected. A not-connected project resolves to a clean

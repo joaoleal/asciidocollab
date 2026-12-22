@@ -88,6 +88,11 @@ export interface CommentRailProperties {
   onMutated?: () => void;
 }
 
+/** The key a thread's card carries in the rail. */
+function threadKey(thread: ThreadDto): string {
+  return thread.root.id;
+}
+
 /** Applies the current filter to the fetched threads (server already handles resolved). */
 function filterThreads(threads: ThreadDto[], mode: FilterMode): ThreadDto[] {
   if (mode === 'tasks') return threads.filter((thread) => thread.root.kind === 'task');
@@ -170,7 +175,7 @@ export function CommentRail({
 
   // A resolved or deleted thread leaves the list; the cards below it slide up rather than jump.
   const cardList = useRef<HTMLDivElement>(null);
-  useFlipOnRemoval(cardList, cards.map((thread) => thread.root.id));
+  const shownCards = useFlipOnRemoval(cardList, cards, threadKey);
 
   return (
     <section
@@ -267,7 +272,7 @@ export function CommentRail({
         />
 
         <div ref={cardList} className="flex flex-col gap-2">
-          {cards.map((thread) => (
+          {shownCards.map((thread) => (
             <div key={thread.root.id} data-flip-key={thread.root.id}>
               <ReviewThreadCard
                 projectId={projectId}

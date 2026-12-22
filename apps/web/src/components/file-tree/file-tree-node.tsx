@@ -166,25 +166,25 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
         </span>
       )}
       {isProjectRoot && (
-        <a
-          href={`${API_BASE_URL}/projects/${projectId}/download`}
-          download
-          aria-disabled={zipDownloading || undefined}
-          aria-label="Download as ZIP"
-          className={cn(
-            ROW_ACTION_SLOT,
-            'p-1 rounded hover:bg-muted',
-            zipDownloading && 'pointer-events-none opacity-50',
-          )}
-          onClick={(event) => {
-            if (zipDownloading) { event.preventDefault(); return; }
-            setZipDownloading(true);
-            setTimeout(() => setZipDownloading(false), 1000);
-          }}
-        >
-          <ArchiveIcon className="h-4 w-4" />
-          <span className="sr-only">Download as ZIP</span>
-        </a>
+        // The slot collapses; the link inside carries the padding, so at rest nothing is left of it.
+        // A download in progress keeps it shown, dimmed, whether or not the pointer is on the row.
+        <span className={cn(ROW_ACTION_SLOT, zipDownloading && 'w-auto overflow-visible opacity-50')}>
+          <a
+            href={`${API_BASE_URL}/projects/${projectId}/download`}
+            download
+            aria-disabled={zipDownloading || undefined}
+            aria-label="Download as ZIP"
+            className={cn('block p-1 rounded hover:bg-muted', zipDownloading && 'pointer-events-none')}
+            onClick={(event) => {
+              if (zipDownloading) { event.preventDefault(); return; }
+              setZipDownloading(true);
+              setTimeout(() => setZipDownloading(false), 1000);
+            }}
+          >
+            <ArchiveIcon className="h-4 w-4" />
+            <span className="sr-only">Download as ZIP</span>
+          </a>
+        </span>
       )}
       {canEdit && (
         // Stop clicks on the actions menu (trigger and items) from bubbling to the row's onClick,

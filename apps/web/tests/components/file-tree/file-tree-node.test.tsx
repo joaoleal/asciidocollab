@@ -828,6 +828,23 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
       // Still reachable from the keyboard; focusing it is what widens it.
       expect(screen.getByTestId('file-tree-actions')).not.toHaveAttribute('tabindex', '-1');
     });
+
+    it('the ZIP slot takes no width at rest, padding included, and shows while a download runs', () => {
+      jest.useFakeTimers();
+      render(<FileTreeNode node={rootFolderNode} {...properties} canEdit={false} isProjectRoot />);
+      const link = screen.getByRole('link', { name: /download as zip/i });
+      const slot = link.parentElement;
+      expect(slot).toHaveClass('w-0', 'overflow-hidden', 'opacity-0');
+      // Padding on the zero-width element itself would keep 8 px of it.
+      expect(slot?.className).not.toMatch(/\bp-\d/);
+
+      fireEvent.click(link);
+      expect(slot).toHaveClass('w-auto', 'overflow-visible', 'opacity-50');
+      expect(slot).not.toHaveClass('w-0', 'opacity-0');
+      act(() => jest.advanceTimersByTime(1000));
+      expect(slot).toHaveClass('w-0', 'opacity-0');
+      jest.useRealTimers();
+    });
   });
 
   it('fades a removed node\'s row and hides it from assistive tech while it goes', () => {

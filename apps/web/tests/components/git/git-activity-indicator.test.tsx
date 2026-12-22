@@ -5,6 +5,7 @@ import {
   gitActivityStyle,
   type GitActivityIndicatorProperties,
 } from '@/components/git/git-activity-indicator';
+import { FINISHED_HELD_MS } from '@/hooks/use-git-activity';
 import type { GitOperationKind, GitOperationState, GitOperationStatusDto } from '@asciidocollab/shared';
 
 function operation(overrides: Partial<GitOperationStatusDto> = {}): GitOperationStatusDto {
@@ -121,6 +122,13 @@ describe('GitActivityIndicator when an operation succeeds', () => {
     act(() => jest.advanceTimersByTime(100));
     expect(screen.queryByTestId('git-activity-indicator')).not.toBeInTheDocument();
     expect(status).toBeEmptyDOMElement();
+  });
+
+  test('the check mark is gone before the activity hook forgets the operation', () => {
+    const finished = operation({ id: 'op-1', kind: 'PUSH', state: 'SUCCEEDED' });
+    render(<GitActivityIndicator activeOperation={null} finishedOperation={finished} />);
+    act(() => jest.advanceTimersByTime(FINISHED_HELD_MS - 1));
+    expect(screen.queryByTestId('git-activity-indicator')).not.toBeInTheDocument();
   });
 
   test('a new running operation takes the place of the check mark', () => {

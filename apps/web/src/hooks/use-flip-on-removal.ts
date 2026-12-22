@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { MOTION_EASE, MOTION_MOVE_MS, prefersReducedMotion } from '@/lib/motion/input-modality';
 
 /** The attribute that names each animated child of the list; its value is the child's key. */
@@ -18,28 +18,59 @@ function measure(list: HTMLElement): Map<string, number> {
 }
 
 /**
- * When exactly one child leaves a list, slides the children after it up from where they were into
- * the gap, instead of jumping. Moves only `transform`, so nothing is laid out again while it runs.
- * Any other change (several items at once, an addition) just renders: animating it would be motion
- * that explains nothing.
+ * `items` with the one item `previous` had and `items` lacks put back in its place, or `null` when the
+ * change is anything other than exactly one removal.
+ */
+function withRemovedItem<T>(previous: readonly T[], items: readonly T[], keyOf: (item: T) => string): readonly T[] | null {
+  const now = new Set(items.map(keyOf));
+  const before = new Set(previous.map(keyOf));
+  const removed = previous.filter((item) => !now.has(keyOf(item)));
+  if (removed.length !== 1 || items.some((item) => !before.has(keyOf(item)))) return null;
+  const at = previous.indexOf(removed[0]);
+  return [...items.slice(0, at), removed[0], ...items.slice(at)];
+}
+
+/**
+ * When exactly one item leaves a list, slides the items after it up from where they were into the
+ * gap, instead of jumping. Moves only `transform`, so nothing is laid out again while it runs. Any
+ * other change (several items at once, an addition) just renders: animating it would be motion that
+ * explains nothing.
+ *
+ * The positions are read from the page just before the item goes: for one render that is never
+ * painted, the list keeps the leaving item, so a card that grew since the last change is measured
+ * as it is now. Renders that change no key measure nothing.
  *
  * @param list - The list whose direct children carry `data-flip-key`.
- * @param keys - The children's keys in order, as rendered now.
+ * @param items - The items in order, as they are now.
+ * @param keyOf - The key each item's child carries in `data-flip-key`.
+ * @returns The items to render: `items`, or for that one unpainted render, `items` with the leaving one.
  */
-export function useFlipOnRemoval(list: RefObject<HTMLElement | null>, keys: readonly string[]): void {
-  const previousKeys = useRef<readonly string[]>(keys);
-  const previousTops = useRef(new Map<string, number>());
+export function useFlipOnRemoval<T>(list: RefObject<HTMLElement | null>, items: readonly T[], keyOf: (item: T) => string): readonly T[] {
+  const signature = JSON.stringify(items.map(keyOf));
+  const [seen, setSeen] = useState({ signature, items });
+  const [outgoing, setOutgoing] = useState<readonly T[] | null>(null);
+  const tops = useRef<Map<string, number> | null>(null);
 
+  // Adjusting state while rendering, when the keys change: React renders again at once, before committing.
+  if (seen.signature !== signature) {
+    setSeen({ signature, items });
+    setOutgoing(prefersReducedMotion() ? null : withRemovedItem(seen.items, items, keyOf));
+  }
+
+  // The list still holds the leaving item: measure, then let it go before the browser paints.
   useLayoutEffect(() => {
+    if (outgoing === null) return;
+    tops.current = list.current === null ? null : measure(list.current);
+    setOutgoing(null);
+  }, [outgoing, list]);
+
+  // The item is gone: start each row below from where it was.
+  useLayoutEffect(() => {
+    const before = tops.current;
     const element = list.current;
-    if (element === null) return;
-    const before = previousTops.current;
+    if (outgoing !== null || before === null || element === null) return;
+    tops.current = null;
     const now = measure(element);
-    const removed = previousKeys.current.filter((key) => !keys.includes(key));
-    const added = keys.filter((key) => !previousKeys.current.includes(key));
-    previousKeys.current = keys;
-    previousTops.current = now;
-    if (removed.length !== 1 || added.length > 0 || prefersReducedMotion()) return;
     for (const child of element.querySelectorAll<HTMLElement>(`:scope > [${FLIP_KEY_ATTRIBUTE}]`)) {
       const key = child.getAttribute(FLIP_KEY_ATTRIBUTE);
       const from = key === null ? undefined : before.get(key);
@@ -52,5 +83,7 @@ export function useFlipOnRemoval(list: RefObject<HTMLElement | null>, keys: read
         { duration: MOTION_MOVE_MS, easing: MOTION_EASE },
       );
     }
-  }, [list, keys]);
+  }, [outgoing, list]);
+
+  return outgoing ?? items;
 }

@@ -1532,6 +1532,24 @@ describe('PdfPreviewPanel refreshing pages already on screen', () => {
     }
   });
 
+  test('the note sits over the pages, never over the diagnostics below them', () => {
+    jest.useFakeTimers();
+    try {
+      const diagnostic: RenderDiagnostic = { severity: 'warning', code: 'remote-skipped', resource: 'https://cdn.example.com/logo.png', message: 'Remote image was skipped.' };
+      const { rerender } = render(<PdfPreviewPanel pdf={makePdf()} isRendering={false} diagnostics={[diagnostic]} />);
+      rerender(<PdfPreviewPanel pdf={makePdf()} isRendering diagnostics={[diagnostic]} />);
+      act(() => jest.advanceTimersByTime(INDICATOR_DELAY_MS));
+
+      // Positioned against the page area: its containing block holds the pages and not the diagnostics.
+      const area = screen.getByTestId('pdf-preview-refreshing').parentElement;
+      expect(area).toHaveClass('relative');
+      expect(area).toContainElement(screen.getByLabelText('Rendered PDF pages'));
+      expect(area).not.toContainElement(screen.getByText(/remote image was skipped/i));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('a refresh shorter than the delay never shows the note', () => {
     jest.useFakeTimers();
     try {

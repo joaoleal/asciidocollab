@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useGitActivity } from '@/hooks/use-git-activity';
+import { FINISHED_HELD_MS, useGitActivity } from '@/hooks/use-git-activity';
 import { ApiError } from '@/lib/api/transport';
 import type { GitOperationStatusDto } from '@asciidocollab/shared';
 
@@ -204,6 +204,17 @@ describe('useGitActivity: the outcome of an operation that stopped running', () 
     const { result } = await runThenStop();
     await waitFor(() => expect(result.current.finishedOperation).toEqual(succeeded));
     expect(mockGetGitOperation).toHaveBeenCalledWith('proj1', 'op1');
+  });
+
+  test('forgets the success once it has been shown, so a remounted indicator does not repeat it', async () => {
+    const succeeded = { ...RUNNING_OPERATION, state: 'SUCCEEDED' as const, progress: 100 };
+    mockGetGitOperation.mockResolvedValue(succeeded);
+    const { result } = await runThenStop();
+    await waitFor(() => expect(result.current.finishedOperation).toEqual(succeeded));
+    act(() => {
+      jest.advanceTimersByTime(FINISHED_HELD_MS);
+    });
+    expect(result.current.finishedOperation).toBeNull();
   });
 
   test('reports nothing for a failure', async () => {

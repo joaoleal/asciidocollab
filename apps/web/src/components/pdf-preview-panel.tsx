@@ -1154,55 +1154,58 @@ export function PdfPreviewPanel({
           describes and never sits among the rendered pages. */}
       <RenderStatsOverlay title="Page preview" rows={pageRenderStatRows(stats)} />
 
-      <div ref={scrollReference} className="relative flex-1 overflow-auto">
-        {/* The stack grows to `max-content` (as wide as the widest page) but never narrower than the
-            viewport, so a zoomed page never overflows its own container and its left edge stays
-            scrollable; each page wrapper's `mx-auto` centres it while it still fits. */}
-        <div
-          ref={pagesReference}
-          aria-label="Rendered PDF pages"
-          onClick={handlePagesClick}
-          className={cn(
-            "flex min-h-full w-max min-w-full flex-col gap-4 p-4",
-            pdf === null && "hidden"
-          )}
-        />
-        {showEmptyState ? (
-          <div className="flex min-h-full items-start justify-center p-4">
-            <p className="mt-8 text-sm text-muted-foreground">{EMPTY_LABEL}</p>
-          </div>
-        ) : null}
-
-        {/* Before the first pages there is nothing to cover, so the status sits where they will be. */}
-        {isRendering && pdf === null ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="flex items-center gap-2">
-              <Loader2
-                className="h-4 w-4 animate-spin text-primary"
-                aria-hidden="true"
-              />
-              <span role="status" className="text-sm text-muted-foreground">
-                {statusLabel}
-              </span>
+      {/* The page area: the refresh note below is placed against it, so it never covers the diagnostics. */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={scrollReference} className="relative flex-1 overflow-auto">
+          {/* The stack grows to `max-content` (as wide as the widest page) but never narrower than the
+              viewport, so a zoomed page never overflows its own container and its left edge stays
+              scrollable; each page wrapper's `mx-auto` centres it while it still fits. */}
+          <div
+            ref={pagesReference}
+            aria-label="Rendered PDF pages"
+            onClick={handlePagesClick}
+            className={cn(
+              "flex min-h-full w-max min-w-full flex-col gap-4 p-4",
+              pdf === null && "hidden"
+            )}
+          />
+          {showEmptyState ? (
+            <div className="flex min-h-full items-start justify-center p-4">
+              <p className="mt-8 text-sm text-muted-foreground">{EMPTY_LABEL}</p>
             </div>
+          ) : null}
+
+          {/* Before the first pages there is nothing to cover, so the status sits where they will be. */}
+          {isRendering && pdf === null ? (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="flex items-center gap-2">
+                <Loader2
+                  className="h-4 w-4 animate-spin text-primary"
+                  aria-hidden="true"
+                />
+                <span role="status" className="text-sm text-muted-foreground">
+                  {statusLabel}
+                </span>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {/* A refresh keeps the pages on screen untouched until the new ones swap in, so nothing is
+            veiled or blurred while the author types; a small note says a render is under way, and only
+            once it has run long enough to be worth saying. */}
+        {showRefreshNote ? (
+          <div
+            data-testid="pdf-preview-refreshing"
+            className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-1.5 rounded-md border bg-background/90 px-2 py-1 shadow-sm animate-fade-in"
+          >
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
+            <span role="status" className="text-xs text-muted-foreground">
+              {statusLabel}
+            </span>
           </div>
         ) : null}
       </div>
-
-      {/* A refresh keeps the pages on screen untouched until the new ones swap in, so nothing is
-          veiled or blurred while the author types; a small note says a render is under way, and only
-          once it has run long enough to be worth saying. */}
-      {showRefreshNote ? (
-        <div
-          data-testid="pdf-preview-refreshing"
-          className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-1.5 rounded-md border bg-background/90 px-2 py-1 shadow-sm animate-fade-in"
-        >
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
-          <span role="status" className="text-xs text-muted-foreground">
-            {statusLabel}
-          </span>
-        </div>
-      ) : null}
 
       {hasDiagnostics ? (
         <div className="border-t border-border p-3">

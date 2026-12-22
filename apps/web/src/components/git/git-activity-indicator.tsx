@@ -72,7 +72,10 @@ export function gitActivityStyle(operation: GitOperationStatusDto): GitActivityS
   };
 }
 
-/** How long the check mark for a finished operation stays, in ms, before it fades out. */
+/**
+ * How long the check mark for a finished operation stays, in ms, before it fades out. With the fade it
+ * must end within `FINISHED_HELD_MS`, after which `useGitActivity` forgets the operation.
+ */
 export const FINISHED_SHOWN_MS = 1500;
 /** How long that fade-out lasts, in ms; `--motion-exit` in CSS. */
 const FINISHED_EXIT_MS = 80;
