@@ -74,6 +74,11 @@ step "Collaboration server unit tests with coverage …"
 step "Git-worker unit tests with coverage …"
 (cd apps/git-worker && NODE_OPTIONS=--experimental-vm-modules npx jest --coverage --coverageReporters=text lcov)
 
+# The MCP server runs under ESM too (same reason as collab, above). Its parity suite starts the real
+# MCP server and an agent interface stand-in on loopback ports, so it needs nothing from outside.
+step "MCP server unit tests with coverage …"
+(cd apps/mcp && NODE_OPTIONS=--experimental-vm-modules npx jest --coverage --coverageReporters=text lcov)
+
 # --runInBand: this suite includes wall-clock performance budgets (print-preview font metrics, render
 # worker timings); see the shared step above for why performance tests must run isolated on a single
 # worker. This is the same command as the package's own `test:ci` (jest --coverage) with the added

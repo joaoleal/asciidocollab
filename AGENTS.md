@@ -46,6 +46,7 @@ apps/web          Next.js 16 App Router; CodeMirror 6 + Yjs; Asciidoctor.js prev
 apps/api          Fastify; password sign-in with server-side sessions; Nodemailer         → apps/api/AGENTS.md
 apps/collab       Hocuspocus 4 collaboration server, native ESM                          → apps/collab/AGENTS.md
 apps/git-worker   the only process that runs git/git-lfs or calls GitHub, GitLab or Bitbucket → apps/git-worker/AGENTS.md
+apps/mcp          MCP server for LLM agents; only an HTTP client of /agent/v1, imports `shared` only → apps/mcp/AGENTS.md
 packages/domain           entities, value objects, ports, use cases; zero external deps
 packages/infrastructure   PostgreSQL via Prisma, filesystem stores, adapters implementing domain ports
 packages/shared           browser-safe wire DTOs, zod schemas, wire constants
@@ -106,6 +107,7 @@ report.
 | `packages/infrastructure/src/` or `packages/infrastructure/tests/` | `pnpm --filter @asciidocollab/infrastructure test` |
 | `apps/collab/src/` or `apps/collab/tests/`                         | `pnpm --filter @asciidocollab/collab test`     |
 | `apps/git-worker/src/` or `apps/git-worker/tests/`                 | `pnpm --filter @asciidocollab/git-worker test` |
+| `apps/mcp/src/` or `apps/mcp/tests/`                               | `pnpm --filter @asciidocollab/mcp test`        |
 | `packages/asciidoc-pdf/`                                           | `pnpm --filter @asciidocollab/asciidoc-pdf test`, and `test:engine` (needs the built wasm engine) |
 | `apps/web/e2e/`                                                    | E2E suite: see the `quality-gate` skill        |
 

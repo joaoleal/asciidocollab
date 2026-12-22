@@ -13,7 +13,11 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
 
     Deployment on apply: an `mcp` container on the edge network (port 4005),
     Caddy routes `/mcp*` to it and `/oauth*`, `/agent/v1*` and
-    `/.well-known/oauth-*` to the API.
+    `/.well-known/oauth-*` to the API. The `mcp` container calls the api's
+    public port (4000) on the edge network, as any agent does; it has no
+    internal channel and so no mTLS keypair. CI: the `mcp` suite runs in the
+    existing Unit tests job and its image in the Docker images job, so no job
+    is added.
   '''
 
   add {
@@ -255,6 +259,9 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       gitWorkerProjectGit -[implements]-> asciidocollab.domain.projectGit 'implements'
       gitWorkerProjectGit -> gitWorkerClient 'calls the git worker through'
     }
+
+    // The dependency rule: `mcp` declares and may import `shared` only.
+    asciidocollab.mcp -[depends]-> asciidocollab.shared
 
     // Who calls whom.
     agent -[calls]-> asciidocollab.mcp.mcpServer 'uses tools through'

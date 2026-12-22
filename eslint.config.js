@@ -114,6 +114,7 @@ module.exports = tseslint.config(
           './apps/api/tsconfig.eslint.json',
           './apps/collab/tsconfig.eslint.json',
           './apps/git-worker/tsconfig.eslint.json',
+          './apps/mcp/tsconfig.eslint.json',
           './apps/web/tsconfig.eslint.json',
         ],
         tsconfigRootDir: __dirname,

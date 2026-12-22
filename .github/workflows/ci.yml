@@ -164,6 +164,7 @@ jobs:
             packages/domain/coverage/
             apps/api/coverage/
             apps/collab/coverage/
+            apps/mcp/coverage/
             apps/web/coverage/
           retention-days: 7
 
