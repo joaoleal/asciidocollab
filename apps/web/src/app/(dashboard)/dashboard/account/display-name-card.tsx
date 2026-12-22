@@ -39,6 +39,8 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
   const router = useRouter();
   const [displayName, setDisplayName] = useState(initialDisplayName);
   const [selectedAvatarKey, setSelectedAvatarKey] = useState<string>(initialAvatarKey ?? DEFAULT_AVATAR_STYLE);
+  // The style tile under the pointer previews its animation; the others stay still.
+  const [hoveredStyle, setHoveredStyle] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -121,11 +123,13 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                     key={key}
                     aria-pressed={selectedStyle === key}
                     onClick={() => setSelectedAvatarKey(key)}
+                    onMouseEnter={() => setHoveredStyle(key)}
+                    onMouseLeave={() => setHoveredStyle((current) => (current === key ? null : current))}
                     className={`flex flex-col items-center gap-1 rounded-md border p-1.5 text-[11px] transition-colors hover:bg-accent ${
                       selectedStyle === key ? "border-primary bg-accent" : "border-border"
                     }`}
                   >
-                    <Avatar avatarKey={key} displayName={displayName || initialDisplayName} size={32} motion="hover" />
+                    <Avatar avatarKey={key} displayName={displayName || initialDisplayName} size={32} motion={hoveredStyle === key ? "always" : "still"} />
                     <span className="w-full text-center leading-tight">{entry.label}</span>
                   </Pressable>
                 ))}

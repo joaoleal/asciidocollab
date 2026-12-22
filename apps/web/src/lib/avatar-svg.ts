@@ -156,16 +156,18 @@ export function buildAvatarSvg(
 
 /**
  * Draws an avatar into an element outside React (an editor widget): at once when its style is ready,
- * otherwise as soon as it loads. The element stays empty if the style cannot load.
+ * otherwise as soon as it loads. Meanwhile the element carries `data-state="loading"`, as a React
+ * `Avatar` does, so its styles can show the same muted placeholder; it keeps that state if the style
+ * cannot load or cannot be drawn.
  *
- * @param element - Receives the SVG markup.
+ * @param element - Receives the SVG markup and the loading state.
  * @param avatarKey - The configured style/variant key, or null for the default style.
  * @param displayName - Seeds the avatar.
  * @param uniqueToken - A token unique to this rendered instance, mixed into the SVG id namespace.
  * @param renderOptions - Whether the avatar plays its style's animations.
  */
 export function renderAvatarInto(
-  element: Pick<Element, 'innerHTML'>,
+  element: Pick<HTMLElement, 'innerHTML' | 'dataset'>,
   avatarKey: string | null,
   displayName: string,
   uniqueToken: string,
@@ -174,13 +176,18 @@ export function renderAvatarInto(
   const draw = () => {
     // nosemgrep: javascript.browser.security.insecure-document-method.insecure-document-method -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML
     element.innerHTML = buildAvatarSvg(avatarKey, displayName, uniqueToken, renderOptions) ?? '';
+    delete element.dataset.state;
   };
   if (isAvatarStyleLoaded(avatarKey)) {
     draw();
     return;
   }
-  // A style that cannot load leaves the element empty; a later avatar retries the fetch.
-  loadAvatarStyle(avatarKey).then(draw, () => {});
+  element.dataset.state = 'loading';
+  // A style that cannot load, or a definition DiceBear rejects, leaves the placeholder; a later avatar
+  // retries the fetch.
+  loadAvatarStyle(avatarKey)
+    .then(draw)
+    .catch(() => {});
 }
 
 /**

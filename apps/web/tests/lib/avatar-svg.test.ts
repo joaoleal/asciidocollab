@@ -9,6 +9,13 @@ const ALL_AVATAR_KEYS = Object.entries(DICEBEAR_STYLES).flatMap(([styleKey, entr
   ...(entry.variants ?? []).map((variant) => `${styleKey}:${variant.id}`),
 ]);
 
+/** Draws an avatar whose style the suite has loaded, failing the test if it comes back empty. */
+function drawn(...arguments_: Parameters<typeof buildAvatarSvg>): string {
+  const svg = buildAvatarSvg(...arguments_);
+  expect(svg).not.toBeNull();
+  return svg ?? '';
+}
+
 /** Every `width`/`height` attribute below the root `<svg>` tag, in document order. */
 function innerDimensions(svg: string): string[] {
   return [...svg.replace(/^<svg[^>]*>/, '').matchAll(/\s(width|height)="([^"]*)"/g)].map((match) => match[0]);
@@ -30,7 +37,7 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
   });
 
   test.each(ALL_AVATAR_KEYS)('renders %s as a container-sized SVG', (avatarKey) => {
-    const svg = buildAvatarSvg(avatarKey, 'Ada Lovelace', 'token');
+    const svg = drawn(avatarKey, 'Ada Lovelace', 'token');
 
     expect(svg.startsWith('<svg')).toBe(true);
     expect(svg).toMatch(/^<svg[^>]*\swidth="100%"/);
@@ -44,20 +51,20 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
       const entry = DICEBEAR_STYLES[styleKey];
       const raw = new Avatar(new Style(await entry.load()), { ...entry.options, seed }).toString();
 
-      expect(innerDimensions(buildAvatarSvg(avatarKey, 'Ada Lovelace', 'token'))).toEqual(innerDimensions(raw));
+      expect(innerDimensions(drawn(avatarKey, 'Ada Lovelace', 'token'))).toEqual(innerDimensions(raw));
     },
   );
 
   test('two instances of one avatar share no element id', () => {
-    const first = idsOf(buildAvatarSvg('lorelei:3', 'Ada Lovelace', 'first'));
-    const second = idsOf(buildAvatarSvg('lorelei:3', 'Ada Lovelace', 'second'));
+    const first = idsOf(drawn('lorelei:3', 'Ada Lovelace', 'first'));
+    const second = idsOf(drawn('lorelei:3', 'Ada Lovelace', 'second'));
 
     expect(first.length).toBeGreaterThan(0);
     expect(first.filter((id) => second.includes(id))).toEqual([]);
   });
 
   test('an unknown style falls back to the default style', () => {
-    const svg = buildAvatarSvg('no-such-style', 'Ada Lovelace', 'token');
+    const svg = drawn('no-such-style', 'Ada Lovelace', 'token');
 
     expect(svg).toContain(`<dc:title>${DICEBEAR_STYLES[DEFAULT_AVATAR_STYLE].label}</dc:title>`);
     expect(svg).toContain('>AL</text>');
@@ -66,7 +73,7 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
   test.each(['cats:1', 'dogs:1', 'gaze-3d:1', 'voxel-art:1', 'initial-face:1', 'shapes:1'])(
     'animates %s by default, and leaves reduced-motion viewers a still avatar',
     (avatarKey) => {
-      const svg = buildAvatarSvg(avatarKey, 'Ada Lovelace', 'token');
+      const svg = drawn(avatarKey, 'Ada Lovelace', 'token');
 
       expect(svg).toMatch(/<style>@media \(prefers-reduced-motion:no-preference\)\{@keyframes /);
       expect(svg).toMatch(/ class="dba-/);
@@ -74,23 +81,23 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
   );
 
   test('draws a still avatar when asked not to animate', () => {
-    const svg = buildAvatarSvg('cats:1', 'Ada Lovelace', 'token', { animated: false });
+    const svg = drawn('cats:1', 'Ada Lovelace', 'token', { animated: false });
 
     expect(svg).not.toContain('<style>');
     expect(animationNamesOf(svg)).toEqual([]);
   });
 
   test('a style with nothing to animate renders the same either way', () => {
-    expect(buildAvatarSvg('pixel-art:1', 'Ada Lovelace', 'token')).toBe(
-      buildAvatarSvg('pixel-art:1', 'Ada Lovelace', 'token', { animated: false }),
+    expect(drawn('pixel-art:1', 'Ada Lovelace', 'token')).toBe(
+      drawn('pixel-art:1', 'Ada Lovelace', 'token', { animated: false }),
     );
   });
 
   test('two animated avatars on one page share no animation class or keyframes name', () => {
     // DiceBear names its rules from the seed, so two Initial Face variants of one name would otherwise
     // define the same class twice in the page-wide stylesheet, and the second definition would win.
-    const first = animationNamesOf(buildAvatarSvg('initial-face:1', 'Ada Lovelace', 'first'));
-    const second = animationNamesOf(buildAvatarSvg('initial-face:2', 'Ada Lovelace', 'second'));
+    const first = animationNamesOf(drawn('initial-face:1', 'Ada Lovelace', 'first'));
+    const second = animationNamesOf(drawn('initial-face:2', 'Ada Lovelace', 'second'));
 
     expect(first.length).toBeGreaterThan(0);
     expect(first.filter((name) => second.includes(name))).toEqual([]);
@@ -101,7 +108,7 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
     expect(palette).toEqual(expect.arrayContaining([expect.stringMatching(/^#[\da-f]{6}$/)]));
 
     for (const seed of ['1', '2', '3', '4', '5']) {
-      const svg = buildAvatarSvg(`${styleKey}:${seed}`, 'Ada Lovelace', 'token');
+      const svg = drawn(`${styleKey}:${seed}`, 'Ada Lovelace', 'token');
 
       expect(svg).toContain('data-dicebear-component="body"');
       expect(svg).not.toContain('data-dicebear-component="scene"');
@@ -198,32 +205,74 @@ describe('loading style definitions on demand', () => {
   });
 });
 
+/** Stands in for a DOM element: the markup and data attributes `renderAvatarInto` writes. */
+class FakeElement {
+  innerHTML = '';
+  readonly dataset: DOMStringMap = {};
+}
+
 describe('renderAvatarInto', () => {
   test('fills the element at once when the style is ready, and later when it is not', async () => {
     const { renderAvatarInto, loadAvatarStyle: load } = await freshAvatarSvg();
-    const ready = { innerHTML: '' };
-    const waiting = { innerHTML: '' };
+    const ready = new FakeElement();
+    const waiting = new FakeElement();
 
     renderAvatarInto(ready, 'initials', 'Ada Lovelace', 'ready');
     renderAvatarInto(waiting, 'shapes:2', 'Ada Lovelace', 'waiting');
 
     expect(ready.innerHTML).toContain('>AL</text>');
+    expect(ready.dataset.state).toBeUndefined();
     expect(waiting.innerHTML).toBe('');
+    expect(waiting.dataset.state).toBe('loading');
 
     await load('shapes:2');
 
     expect(waiting.innerHTML).toMatch(/^<svg/);
+    expect(waiting.dataset.state).toBeUndefined();
   });
 
-  test('leaves the element empty when the style cannot load', async () => {
+  test('keeps the element an empty placeholder when the style cannot load', async () => {
     const { renderAvatarInto, styles } = await freshAvatarSvg();
     const spy = jest.spyOn(styles['identicon'], 'load').mockRejectedValueOnce(new Error('chunk failed'));
-    const element = { innerHTML: '' };
+    const element = new FakeElement();
 
     renderAvatarInto(element, 'identicon:4', 'Ada Lovelace', 'token');
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(element.innerHTML).toBe('');
+    expect(element.dataset.state).toBe('loading');
     spy.mockRestore();
+  });
+});
+
+describe('renderAvatarInto when drawing fails after a late load', () => {
+  test('swallows the error, leaving the placeholder, instead of an unhandled rejection', async () => {
+    let fresh: (typeof import('@/lib/avatar-svg') & { styles: typeof DICEBEAR_STYLES }) | undefined;
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('@dicebear/core', () => ({
+        Style: class {
+          constructor() {
+            throw new Error('definition rejected');
+          }
+        },
+        Avatar: class {},
+      }));
+      const avatarSvg = await import('@/lib/avatar-svg');
+      const { DICEBEAR_STYLES: styles } = await import('@/lib/avatars');
+      fresh = { ...avatarSvg, styles };
+    });
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    const element = new FakeElement();
+
+    fresh!.renderAvatarInto(element, 'pixel-art:1', 'Ada Lovelace', 'token');
+    await fresh!.loadAvatarStyle('pixel-art:1');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    process.off('unhandledRejection', unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(element.innerHTML).toBe('');
+    expect(element.dataset.state).toBe('loading');
+    jest.dontMock('@dicebear/core');
   });
 });

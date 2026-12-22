@@ -59,10 +59,20 @@ describe('DisplayNameCard with avatar picker', () => {
     }
   });
 
-  test('the variant grid previews each animation; the style tiles move only while hovered', () => {
+  test('the variant grid previews each animation; a style tile moves only while its tile is hovered', () => {
     render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
     expect(screen.getByTestId('avatar-bottts-neutral:v1')).toHaveAttribute('data-motion', 'always');
-    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'hover');
+
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+
+    // Anywhere on the tile counts, its label and padding included, not just the small avatar.
+    fireEvent.mouseEnter(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
+    expect(screen.getByTestId('avatar-initials')).toHaveAttribute('data-motion', 'still');
+
+    fireEvent.mouseLeave(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
   });
 
   test('highlights the active style', () => {
