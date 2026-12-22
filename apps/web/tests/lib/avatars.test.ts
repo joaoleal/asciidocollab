@@ -51,22 +51,15 @@ describe('DICEBEAR_STYLES', () => {
   });
 });
 
-describe('the Cats style', () => {
-  test('is offered as "Cats", drawn in its scene, with one variant per seed', () => {
-    const cats = DICEBEAR_STYLES['cats'];
-
-    expect(cats.label).toBe('Cats');
-    expect(cats.style).toMatchObject({ components: { scene: expect.any(Object) } });
-    expect(cats.options).toBeUndefined();
-    expect(cats.variants?.map((variant) => variant.options)).toEqual(AVATAR_VARIANT_SEEDS.map((seed) => ({ seed })));
-  });
-});
-
-describe('the Gaze 3D, Dogs and Voxel Art styles', () => {
+describe('the animal, 3D and voxel styles', () => {
   test.each([
-    ['gaze-3d', 'Gaze 3D'],
+    ['cats', 'Cats'],
     ['dogs', 'Dogs'],
+    ['gaze-3d', 'Gaze 3D'],
     ['voxel-art', 'Voxel Art'],
+    ['clay', 'Clay'],
+    ['voxel-bot', 'Voxel Bot'],
+    ['critters', 'Critters'],
   ])('%s is offered as "%s" with one variant per seed', (key, label) => {
     const entry = DICEBEAR_STYLES[key];
 

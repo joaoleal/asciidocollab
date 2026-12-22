@@ -135,7 +135,7 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
             {variants.length > 0 && (
               <div className="space-y-2">
                 <Label>Variant</Label>
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(3.25rem,1fr))] gap-2">
                   {variants.map((variant, index) => (
                     <Pressable
                       key={variant.id}
@@ -143,7 +143,7 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                       tooltip={`Variant ${index + 1}`}
                       aria-pressed={selectedVariant === variant.id}
                       onClick={() => setSelectedAvatarKey(`${selectedStyle}:${variant.id}`)}
-                      className={`rounded-md border p-1.5 transition-colors hover:bg-accent ${
+                      className={`flex justify-center rounded-md border p-1.5 transition-colors hover:bg-accent ${
                         selectedVariant === variant.id ? "border-primary bg-accent" : "border-border"
                       }`}
                     >

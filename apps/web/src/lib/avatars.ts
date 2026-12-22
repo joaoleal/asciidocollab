@@ -11,6 +11,9 @@ import cats from '@dicebear/styles/cats.json';
 import dogs from '@dicebear/styles/dogs.json';
 import gaze3d from '@dicebear/styles/gaze-3d.json';
 import voxelArt from '@dicebear/styles/voxel-art.json';
+import clay from '@dicebear/styles/clay.json';
+import voxelBot from '@dicebear/styles/voxel-bot.json';
+import critters from '@dicebear/styles/critters.json';
 
 /** Number of variant options shown per style in the picker grid. */
 export const AVATAR_VARIANT_COUNT = 30;
@@ -61,6 +64,10 @@ export interface DiceBearStyleEntry {
 // invisibly against the page. Force a soft background palette so they stay legible.
 const PORTRAIT_BG = { backgroundColor: ['#b6e3f4', '#c0aede', '#ffd5dc', '#d1d4f9'] };
 
+// Cats and Dogs draw a room or garden behind the animal by default. The animal reads better on a
+// plain colour, so drop the scene and use the portrait palette instead.
+const PLAIN_ANIMAL = { ...PORTRAIT_BG, sceneProbability: 0 };
+
 // Random styles vary the whole avatar by changing the seed.
 const SEED_VARIANTS: readonly AvatarVariant[] = AVATAR_VARIANT_SEEDS.map((seed) => ({
   id: seed,
@@ -92,11 +99,13 @@ export const DICEBEAR_STYLES: Record<string, DiceBearStyleEntry> = {
   'adventurer-neutral': { style: adventurerNeutral, label: 'Adventurer Neutral', options: PORTRAIT_BG, variants: SEED_VARIANTS },
   'shapes': { style: shapes, label: 'Shapes', variants: SEED_VARIANTS },
   'identicon': { style: identicon, label: 'Identicon', variants: SEED_VARIANTS },
-  // Each cat sits in its own scene (room, garden, playground), which doubles as its background.
-  'cats': { style: cats, label: 'Cats', variants: SEED_VARIANTS },
-  'dogs': { style: dogs, label: 'Dogs', variants: SEED_VARIANTS },
+  'cats': { style: cats, label: 'Cats', options: PLAIN_ANIMAL, variants: SEED_VARIANTS },
+  'dogs': { style: dogs, label: 'Dogs', options: PLAIN_ANIMAL, variants: SEED_VARIANTS },
   'gaze-3d': { style: gaze3d, label: 'Gaze 3D', variants: SEED_VARIANTS },
   'voxel-art': { style: voxelArt, label: 'Voxel Art', variants: SEED_VARIANTS },
+  'clay': { style: clay, label: 'Clay', variants: SEED_VARIANTS },
+  'voxel-bot': { style: voxelBot, label: 'Voxel Bot', variants: SEED_VARIANTS },
+  'critters': { style: critters, label: 'Critters', variants: SEED_VARIANTS },
 };
 
 /** Union type of all supported DiceBear style keys. */

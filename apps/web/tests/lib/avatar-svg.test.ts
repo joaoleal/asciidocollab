@@ -91,4 +91,17 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
     expect(first.length).toBeGreaterThan(0);
     expect(first.filter((name) => second.includes(name))).toEqual([]);
   });
+
+  test.each(['cats', 'dogs'])('draws %s on a plain colour, without the scene behind the animal', (styleKey) => {
+    const palette = DICEBEAR_STYLES[styleKey].options?.backgroundColor;
+    expect(palette).toEqual(expect.arrayContaining([expect.stringMatching(/^#[\da-f]{6}$/)]));
+
+    for (const seed of ['1', '2', '3', '4', '5']) {
+      const svg = buildAvatarSvg(`${styleKey}:${seed}`, 'Ada Lovelace', 'token');
+
+      expect(svg).toContain('data-dicebear-component="body"');
+      expect(svg).not.toContain('data-dicebear-component="scene"');
+      expect(svg).toMatch(new RegExp(`fill="(${(palette as string[]).join('|')})"`));
+    }
+  });
 });
