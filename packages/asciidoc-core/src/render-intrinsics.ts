@@ -68,7 +68,8 @@ export const PDF_RENDER_INTRINSIC_ATTRIBUTES: ReadonlyMap<string, string> = new 
  * The attributes that decide a conditional region before a document sets anything: the renderer's
  * own, with the project's render options over them. An option that sets the doctype also moves the
  * flags Asciidoctor derives from it (`doctype-book`, `backend-html5-doctype-book`), so an
- * `ifdef::doctype-book[]` region opens as it does in the render.
+ * `ifdef::doctype-book[]` region opens as it does in the render. Renderer attributes without a doctype,
+ * as the PDF set is, gate as the `article` the render defaults to.
  *
  * @param intrinsics - What the renderer sets: {@link RENDER_INTRINSIC_ATTRIBUTES} or {@link PDF_RENDER_INTRINSIC_ATTRIBUTES}.
  * @param options - The project's render options as attribute values (lowercase name → value).
@@ -79,8 +80,12 @@ export function renderGatingAttributes(
   options: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, string> {
   const merged = new Map([...intrinsics, ...options]);
-  const doctype = options.get('doctype');
-  if (doctype === undefined || doctype === '') return merged;
+  // The PDF set leaves the doctype out so the render reads it from the header, and the render then
+  // falls back to `article`; a region gated on the doctype must open as it does there.
+  const option = options.get('doctype');
+  const doctype = option === undefined || option === '' ? (merged.has('doctype') ? undefined : 'article') : option;
+  if (doctype === undefined) return merged;
+  merged.set('doctype', doctype);
   for (const name of merged.keys()) {
     if (name.startsWith('doctype-') || /^(?:base)?backend-[^-]+-doctype-/.test(name)) merged.delete(name);
   }

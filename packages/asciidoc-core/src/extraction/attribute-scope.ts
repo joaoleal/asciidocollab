@@ -215,11 +215,38 @@ export interface IncludedFileReader {
 }
 
 /**
+ * How many events of included parts one walk replays at most. An include whose part would take the walk
+ * past it is not expanded, so a file that includes a large part thousands of times costs a bounded
+ * amount of work, as the include assembler's expansion limit bounds the render.
+ */
+export const MAX_INCLUDED_EVENTS = 100_000;
+
+/**
  * The document-order events of the parts of files includes take, parsed once and shared by the
- * scopes of one task. The files must not change while it is in use.
+ * scopes of one task, with an optional work budget those scopes share. The files must not change
+ * while it is in use.
  */
 export class IncludedPartsCache {
   private readonly parts = new Map<string, WalkEvent[]>();
+
+  /**
+   * @param budget - How many included events all the walks sharing this cache may replay between
+   *   them; once spent, they expand no further include. Unlimited by default: each walk still has
+   *   its own {@link MAX_INCLUDED_EVENTS}.
+   */
+  constructor(private budget: number = Number.POSITIVE_INFINITY) {}
+
+  /**
+   * Takes `events` from the shared budget when it holds that many.
+   *
+   * @param events - How many included events a walk is about to replay.
+   * @returns Whether the budget covered them; when false nothing was taken.
+   */
+  spend(events: number): boolean {
+    if (events > this.budget) return false;
+    this.budget -= events;
+    return true;
+  }
 
   /**
    * The document-order events of the part of a file one include takes, parsed on first use.
@@ -242,6 +269,24 @@ export class IncludedPartsCache {
 }
 
 /**
+ * The attributes a conditional region is decided against: `attributes` over `seed`, read live, so
+ * opening a region costs nothing however many attributes are set.
+ */
+function overlayScope(seed: ReadonlyMap<string, string>, attributes: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  const merged = (): Map<string, string> => new Map([...seed, ...attributes]);
+  return {
+    get: (name) => attributes.get(name) ?? seed.get(name),
+    has: (name) => attributes.has(name) || seed.has(name),
+    get size() { return merged().size; },
+    forEach: (callback) => { for (const [name, value] of merged()) callback(value, name, merged()); },
+    entries: () => merged().entries(),
+    keys: () => merged().keys(),
+    values: () => merged().values(),
+    [Symbol.iterator]: () => merged()[Symbol.iterator](),
+  };
+}
+
+/**
  * A step that folds one document-order event into `attributes`. With `includes`, an include applies
  * what the part of the file it takes sets, every time it is included, within the limits the include
  * assembler sets. A conditional region the render leaves out still applies inside itself, so a
@@ -255,41 +300,60 @@ function attributeFolder(attributes: Map<string, string>, includes: IncludedFile
     };
   }
   const parsedParts = includes.parsedParts ?? new IncludedPartsCache();
+  const seed = includes.seedAttributes ?? new Map<string, string>();
   let expansions = 0;
+  let replayed = 0;
+  // One undo journal per open region the render leaves out (its outermost, per file): each change
+  // records the value from before the region, so its `endif` restores just what changed inside it.
+  const journals: Array<Map<string, string | undefined>> = [];
+  const change = (name: string, apply: () => void): void => {
+    for (const journal of journals) if (!journal.has(name)) journal.set(name, attributes.get(name));
+    apply();
+  };
+  const gatingScope = overlayScope(seed, attributes);
   const folderFor = (ancestors: readonly string[], fileId: string): ((event: WalkEvent) => void) => {
     const regions = new ConditionalRegionStack();
     const chain = [...ancestors, fileId];
-    // How many regions are open, and the values from before the outermost one the render leaves out.
+    // How many regions are open, and the journal of the outermost one the render leaves out.
     let depth = 0;
-    let before: { readonly depth: number; readonly attributes: Map<string, string> } | null = null;
+    let undo: { readonly depth: number; readonly journal: Map<string, string | undefined> } | null = null;
     return (event) => {
       if (event.kind === 'region-open') {
         const wasActive = regions.isActive();
-        regions.open(event.line, new Map([...(includes.seedAttributes ?? []), ...attributes]));
+        regions.open(event.line, gatingScope);
         depth += 1;
-        if (wasActive && !regions.isActive()) before = { depth, attributes: new Map(attributes) };
+        if (wasActive && !regions.isActive()) {
+          undo = { depth, journal: new Map() };
+          journals.push(undo.journal);
+        }
         return;
       }
       if (event.kind === 'region-close') {
-        if (before !== null && before.depth === depth) {
-          attributes.clear();
-          for (const [name, value] of before.attributes) attributes.set(name, value);
-          before = null;
+        if (undo !== null && undo.depth === depth) {
+          const { journal } = undo;
+          journals.splice(journals.indexOf(journal), 1);
+          for (const [name, value] of journal) {
+            change(name, () => (value === undefined ? attributes.delete(name) : attributes.set(name, value)));
+          }
+          undo = null;
         }
         regions.close();
         depth = Math.max(0, depth - 1);
         return;
       }
       if (event.kind === 'attribute' || event.kind === 'inline-set') {
-        applyAttributeEvent(event, attributes);
+        change(event.name, () => applyAttributeEvent(event, attributes));
         return;
       }
       if (chain.length > MAX_INCLUDE_DEPTH) return;
       const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
       if (includedId === null || chain.includes(includedId) || expansions >= MAX_INCLUDE_EXPANSIONS) return;
+      const part = parsedParts.eventsOf(includedId, event.match[2], includes.readContent);
+      if (replayed + part.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.length)) return;
       expansions += 1;
+      replayed += part.length;
       const applyIncluded = folderFor(chain, includedId);
-      for (const inner of parsedParts.eventsOf(includedId, event.match[2], includes.readContent)) applyIncluded(inner);
+      for (const inner of part) applyIncluded(inner);
     };
   };
   return folderFor([], includes.fileId);

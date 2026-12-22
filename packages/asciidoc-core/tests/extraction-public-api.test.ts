@@ -8,6 +8,7 @@ import {
   resolveAttributeScopesAt,
   IncludedPartsCache,
   renderGatingAttributes,
+  MAX_INCLUDED_EVENTS,
   RENDER_INTRINSIC_ATTRIBUTES,
   PDF_RENDER_INTRINSIC_ATTRIBUTES,
   resolveRenderedAttributeScopesAt,
@@ -404,6 +405,42 @@ describe('resolveRenderedAttributeScopesAt', () => {
       expect(reads).toEqual(['a.adoc']);
     });
 
+    test('regions the render leaves out, nested across an include, leave nothing behind', () => {
+      expect(scopeAfter({
+        'main.adoc': 'ifdef::backend-pdf[]\ninclude::p.adoc[]\n:imagesdir: mid\nendif::[]\n\nimage::x.png[]\n',
+        'p.adoc': ':imagesdir: p\nifdef::print[]\n:imagesdir: q\n:extra: 1\nendif::[]\n',
+      })).toBe('proj');
+    });
+
+    test('a walk expands no include past its share of included lines', () => {
+      const big = ':a: 1\n'.repeat(1000);
+      const repeats = MAX_INCLUDED_EVENTS / 1000;
+      expect(scopeAfter({
+        'main.adoc': `${'include::big.adoc[]\n'.repeat(repeats)}include::last.adoc[]\n\nimage::x.png[]\n`,
+        'big.adoc': big,
+        'last.adoc': ':imagesdir: last\n',
+      })).toBe('proj');
+      expect(scopeAfter({
+        'main.adoc': `${'include::big.adoc[]\n'.repeat(repeats - 1)}include::last.adoc[]\n\nimage::x.png[]\n`,
+        'big.adoc': big,
+        'last.adoc': ':imagesdir: last\n',
+      })).toBe('last');
+    });
+
+    test('walks that share a work budget stop expanding includes once it is spent', () => {
+      const parsedParts = new IncludedPartsCache(1);
+      const files = new Map([['main.adoc', 'include::a.adoc[]\n\nimage::x.png[]\n'], ['a.adoc', ':imagesdir: images\n']]);
+      const scopeWith = () => resolveRenderedAttributeScopesAt(files.get('main.adoc') ?? '', [20], {
+        includes: {
+          fileId: 'main.adoc',
+          readContent: (id) => files.get(id) ?? null,
+          resolveInclude: (_from, target) => target,
+          parsedParts,
+        },
+      })[0].get('imagesdir');
+      expect([scopeWith(), scopeWith()]).toEqual(['images', undefined]);
+    });
+
     test('a file included again applies again', () => {
       expect(scopeAfter({
         'main.adoc': 'include::reset.adoc[]\ninclude::two.adoc[]\ninclude::reset.adoc[]\n\nimage::x.png[]\n',
@@ -473,8 +510,17 @@ describe('renderGatingAttributes', () => {
   });
 
   test('without a doctype option the renderer\'s own flags stay', () => {
-    expect(renderGatingAttributes(PDF_RENDER_INTRINSIC_ATTRIBUTES, new Map([['print', '']]))).toEqual(
-      new Map([...PDF_RENDER_INTRINSIC_ATTRIBUTES, ['print', '']]),
+    expect(renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, new Map([['print', '']]))).toEqual(
+      new Map([...RENDER_INTRINSIC_ATTRIBUTES, ['print', '']]),
     );
+  });
+
+  test('a PDF render that no option gives a doctype is gated as the article it renders', () => {
+    const gating = renderGatingAttributes(PDF_RENDER_INTRINSIC_ATTRIBUTES, new Map([['print', '']]));
+    expect(gating.get('doctype')).toBe('article');
+    expect(gating.has('doctype-article')).toBe(true);
+    expect(gating.has('backend-pdf-doctype-article')).toBe(true);
+    expect(gating.has('basebackend-pdf-doctype-article')).toBe(true);
+    expect(gating.get('print')).toBe('');
   });
 });

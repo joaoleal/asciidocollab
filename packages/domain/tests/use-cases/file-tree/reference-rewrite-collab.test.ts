@@ -524,6 +524,11 @@ function pdfOnlyRegion(target: string): string {
   return `= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\n\nimage::${target}[]\nendif::[]\n`;
 }
 
+/** A main file whose image sits after a region that sets an imagesdir only the PDF render takes. */
+function pdfImagesdirAbove(target: string): string {
+  return `= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\nendif::[]\n\nimage::${target}[]\n`;
+}
+
 describe('rewriteReferencesForPathChanges — image targets resolve from the project root and imagesdir', () => {
   const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
   const rootId = FileNodeId.create('880e8400-e29b-41d4-a716-446655440004');
@@ -655,6 +660,32 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
 
     expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
     expect(await read(mainPath)).toBe(pdfOnlyRegion('b.png'));
+  });
+
+  it('leaves an image alone, with a warning, when the other render reads it from a file the rename leaves', async () => {
+    await setProjectImagesdir('images');
+    const text = '= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\nendif::[]\n\nimage::logo.png[]\n';
+    await write(mainPath, text);
+    await fileNodeRepo.save(new FileNode(
+      FileNodeId.create('cc0e8400-e29b-41d4-a716-446655440008'), projectId, rootId, 'logo.png',
+      FileNodeType.create('file'), FilePath.create('/images/logo.png'),
+    ));
+
+    const result = await rewrite([['print/logo.png', 'print/logo2.png']]);
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "logo.png"')]);
+    expect(await read(mainPath)).toBe(text);
+  });
+
+  it('rewrites an image both renders read from different folders when the rename moves both alike', async () => {
+    await setProjectImagesdir('images');
+    await write(mainPath, pdfImagesdirAbove('logo.png'));
+
+    const result = await rewrite([['print/logo.png', 'print/logo2.png'], ['images/logo.png', 'images/logo2.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe(pdfImagesdirAbove('logo2.png'));
   });
 
   it('leaves an image alone when the renamed file only sits beside the referencing file', async () => {

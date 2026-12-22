@@ -42,6 +42,7 @@ export {
   resolveAttributeScopesAt,
   resolveRenderedAttributeScopesAt,
   IncludedPartsCache,
+  MAX_INCLUDED_EVENTS,
   type DocumentStartAttributes,
   type IncludedFileReader,
   type ResolvedAttributeReference,

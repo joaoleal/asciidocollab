@@ -162,6 +162,33 @@ function splitTarget(reference: Reference): { pathPart: string; fragment?: strin
 }
 
 /**
+ * How many included events the scope walks of one rewrite replay between them. Ample for a large book,
+ * whose includes mostly hold text rather than attribute entries; past it, includes stop applying.
+ */
+const REWRITE_INCLUDED_EVENTS = 5_000_000;
+
+/**
+ * Whether a rewritten image target still names, in every render, the file that render read before the
+ * rename (at its new path when the rename moved it). Renders that resolve the macro against different
+ * `imagesdir` values can disagree, and a target that follows the rename in one must not break the other.
+ * A render whose old target names no file in the project showed no picture, so it has nothing to lose.
+ */
+function everyRenderFollows(
+  before: string,
+  after: string,
+  scopes: readonly ReadonlyMap<string, string>[],
+  pathChanges: ReadonlyMap<string, string>,
+  filePaths: ReadonlySet<string>,
+): boolean {
+  return scopes.every((scope) => {
+    const was = resolveImageTarget(before, scope);
+    if (!was.ok || (!filePaths.has(was.path) && !pathChanges.has(was.path))) return true;
+    const now = resolveImageTarget(after, scope);
+    return now.ok && now.path === (pathChanges.get(was.path) ?? was.path);
+  });
+}
+
+/**
  * Rewrite `include::`/`image::`/`xref:` targets across the project after one or
  * more files change path, so the references keep resolving. Only
  * targets that resolve (sandbox-confined) to a changed path are touched. An include or xref target is
@@ -187,6 +214,7 @@ export async function rewriteReferencesForPathChanges(
   const documents = nodes.filter((node) => node.type.value === 'file' && isAsciiDocumentFileName(node.name));
   let rewrittenFiles = 0;
   const warnings: string[] = [];
+  const filePaths = new Set(nodes.filter((node) => node.type.value === 'file').map((node) => stripLeadingSlash(node.path.value)));
 
   // Read each file's CURRENT content for the scan: live Yjs content for a file open in a collab
   // room (so an unsaved reference is still found), else the file store. Built once, reused per file.
@@ -213,8 +241,9 @@ export async function rewriteReferencesForPathChanges(
   const mainFileId = project?.mainFileNodeId?.value ?? null;
   const renders = [RENDER_INTRINSIC_ATTRIBUTES, PDF_RENDER_INTRINSIC_ATTRIBUTES]
     .map((intrinsics) => projectInheritedScopes(documentsScanned, mainFileId, projectSeed, intrinsics));
-  // Each included part is parsed once for the whole rewrite; every document keeps its own include limit.
-  const parsedParts = new IncludedPartsCache();
+  // Each included part is parsed once for the whole rewrite, and all the walks share one work budget,
+  // so a project that includes large parts many times cannot hold the request for long.
+  const parsedParts = new IncludedPartsCache(REWRITE_INCLUDED_EVENTS);
 
   for (const { node, content, original, document } of scanned) {
     const fromPath = stripLeadingSlash(node.path.value);
@@ -281,6 +310,10 @@ export async function rewriteReferencesForPathChanges(
       const verification = resolveTarget(newTarget);
       if (!verification.ok || verification.path !== newRelative) {
         warnings.push(`${fromPath} still refers to "${pathPart}": no reference written there resolves to the new location.`);
+        continue;
+      }
+      if (reference.kind === 'image' && !everyRenderFollows(spelled, newTarget, scopes, pathChanges, filePaths)) {
+        warnings.push(`${fromPath} still refers to "${pathPart}": the HTML and PDF renders read it from different folders, and no one target follows the rename in both.`);
         continue;
       }
 
