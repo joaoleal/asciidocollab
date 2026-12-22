@@ -64,12 +64,13 @@ const FIRST_RETRY_DELAY_MS = 5000;
 const LONGEST_RETRY_DELAY_MS = 60_000;
 const retryDelays = new Map<string, number>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+// When the backoff after a style's latest failure ends; it outlives the waiters, so an avatar that
+// unmounts and mounts again (a virtualised row, a reconnecting peer) cannot refetch before then.
+const retryNotBefore = new Map<string, number>();
 
-/** Schedules another fetch of a style that just failed, unless nothing waits for it or one is queued. */
-function scheduleRetry(styleKey: string): void {
+/** Queues the next fetch of a style for `delay` from now, unless nothing waits for it or one is queued. */
+function queueRetry(styleKey: string, delay: number): void {
   if (!styleWaiters.get(styleKey) || retryTimers.has(styleKey)) return;
-  const delay = retryDelays.get(styleKey) ?? FIRST_RETRY_DELAY_MS;
-  retryDelays.set(styleKey, Math.min(delay * 2, LONGEST_RETRY_DELAY_MS));
   retryTimers.set(
     styleKey,
     setTimeout(() => {
@@ -77,6 +78,14 @@ function scheduleRetry(styleKey: string): void {
       if (styleWaiters.get(styleKey)) loadAvatarStyle(styleKey).catch(() => {});
     }, delay),
   );
+}
+
+/** Backs off after a failed fetch: the next one waits five seconds, then twice as long each time. */
+function scheduleRetry(styleKey: string): void {
+  const delay = retryDelays.get(styleKey) ?? FIRST_RETRY_DELAY_MS;
+  retryDelays.set(styleKey, Math.min(delay * 2, LONGEST_RETRY_DELAY_MS));
+  retryNotBefore.set(styleKey, Date.now() + delay);
+  queueRetry(styleKey, delay);
 }
 
 /**
@@ -152,6 +161,7 @@ export function loadAvatarStyle(avatarKey: string | null): Promise<void> {
           clearTimeout(retryTimers.get(styleKey));
           retryTimers.delete(styleKey);
           retryDelays.delete(styleKey);
+          retryNotBefore.delete(styleKey);
           for (const listener of styleListeners) listener();
         },
         (error: unknown) => {
@@ -177,8 +187,11 @@ export function waitForAvatarStyle(avatarKey: string | null): () => void {
   if (isAvatarStyleLoaded(avatarKey)) return () => {};
   const { styleKey } = parseAvatarKey(avatarKey);
   styleWaiters.set(styleKey, (styleWaiters.get(styleKey) ?? 0) + 1);
-  // During a backoff the queued retry does the next fetch, so mounting avatars cannot hammer the server.
-  if (!retryTimers.has(styleKey)) loadAvatarStyle(avatarKey).catch(() => {});
+  // Within a backoff window the queued retry does the next fetch, so mounting avatars cannot hammer the
+  // server; past it, fetch at once.
+  const backoffLeft = (retryNotBefore.get(styleKey) ?? 0) - Date.now();
+  if (backoffLeft > 0) queueRetry(styleKey, backoffLeft);
+  else if (!retryTimers.has(styleKey)) loadAvatarStyle(avatarKey).catch(() => {});
   let waiting = true;
   return () => {
     if (!waiting) return;

@@ -357,6 +357,24 @@ describe('retrying a style that failed to load', () => {
     third();
   });
 
+  test('an avatar that comes back within the backoff window waits out the rest of it', async () => {
+    jest.useFakeTimers();
+    const { waitForAvatarStyle, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['voxel-bot'], 'load').mockRejectedValue(new Error('chunk failed'));
+
+    const first = waitForAvatarStyle('voxel-bot');
+    await jest.advanceTimersByTimeAsync(1000);
+    first();
+    // Unmounting and remounting (a virtualised list, a reconnecting peer) must not refetch at once.
+    const second = waitForAvatarStyle('voxel-bot');
+    await jest.advanceTimersByTimeAsync(3999);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(1);
+    expect(spy).toHaveBeenCalledTimes(2);
+    second();
+  });
+
   test('a style waited for again after everyone left starts from the shortest retry delay', async () => {
     jest.useFakeTimers();
     const { waitForAvatarStyle, styles } = await freshAvatarSvg();
@@ -366,6 +384,8 @@ describe('retrying a style that failed to load', () => {
     await jest.advanceTimersByTimeAsync(5000 + 10_000 + 20_000);
     expect(spy).toHaveBeenCalledTimes(4);
     first();
+    // Past the window the last failure set (its next delay was 40 seconds).
+    await jest.advanceTimersByTimeAsync(40_000);
 
     const second = waitForAvatarStyle('dogs');
     await jest.advanceTimersByTimeAsync(0);
