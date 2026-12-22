@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { VisibleText } from '@/components/review/suggestion-diff-view';
+import { VisibleText } from '@/components/review/visible-text';
 import { Button } from '@/components/ui/button';
 import type { AgentFileNotice } from '@/hooks/use-agent-file-notice';
 import type { ConnectionState } from '@/hooks/use-collab-document';

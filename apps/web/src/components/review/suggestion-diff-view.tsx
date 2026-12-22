@@ -2,7 +2,6 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { INVISIBLE_CHAR_CLASS, splitInvisible } from '@/lib/codemirror/invisible-char-marks';
 import {
   createBlockDiff,
   describeSize,
@@ -14,29 +13,13 @@ import {
 } from '@/lib/review/suggestion-diff';
 import { splitLineUnits } from '@/lib/git/three-way-merge';
 import { cn } from '@/lib/utilities';
+import { VisibleText } from './visible-text';
+
+export { VisibleText } from './visible-text';
 
 const REMOVED = 'rounded-sm bg-[hsl(var(--diff-removed)/0.22)] line-through decoration-[hsl(var(--diff-removed))]';
 const ADDED = 'rounded-sm bg-[hsl(var(--diff-added)/0.24)] no-underline shadow-[inset_0_-1.5px_0_hsl(var(--diff-added))]';
 const TEXT = 'whitespace-pre-wrap break-words font-mono text-xs';
-
-/**
- * Shows untrusted text as it is, with characters nobody can see drawn by name.
- *
- * @param props - What to draw.
- * @param props.text - The characters to show; never read as HTML.
- * @returns Plain runs, with a named mark for each invisible character.
- */
-export function VisibleText({ text }: { text: string }) {
-  return splitInvisible(text).map(({ text: characters, mark }, index) =>
-    mark === null ? (
-      <Fragment key={index}>{characters}</Fragment>
-    ) : (
-      <span key={index} role="img" aria-label={mark.title} title={mark.title} className={INVISIBLE_CHAR_CLASS}>
-        {mark.label}
-      </span>
-    ),
-  );
-}
 
 /** A change short enough to read in one go: kept, struck and added words in a row. */
 function ShortChange({ change }: { change: TextChange }) {
