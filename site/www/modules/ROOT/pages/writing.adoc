@@ -52,8 +52,3 @@ image::writing-rename.webp["The Refactor symbol dialog listing every place in th
 * Search and replace across every file in the project.
 * Spelling in nine languages, and grammar in English, with a dictionary the project shares.
 * A choice of editor themes, text sizes and keyboard shortcuts.
-
-.Limits today
-****
-* The preview uses Asciidoctor.js. Ruby-only Asciidoctor extensions don't run in it.
-****
