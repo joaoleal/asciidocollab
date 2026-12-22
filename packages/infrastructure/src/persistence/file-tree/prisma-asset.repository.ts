@@ -46,15 +46,28 @@ export class PrismaAssetRepository implements AssetRepository {
   }
 
   /**
-   * Stores a reader's digest; `updateMany` so a deleted asset is a no-op rather than an error.
+   * Stores a reader's digest in one conditional update, matched on the row as the reader read it (no
+   * digest yet, the same type, size and times), so a writer's save in between makes it a no-op, as does a
+   * deleted asset.
    *
-   * @param id - The asset's file node.
+   * @param read - The asset as the reader found it.
    * @param sha256 - Lowercase hex digest of the bytes read.
-   * @returns Resolves when stored.
+   * @returns Whether the digest was stored.
    * @throws {Error} Only on a database failure.
    */
-  async recordSha256(id: FileNodeId, sha256: string): Promise<void> {
-    await this.prisma.asset.updateMany({ where: { id: id.value }, data: { sha256 } });
+  async recordSha256(read: Asset, sha256: string): Promise<boolean> {
+    const recorded = await this.prisma.asset.updateMany({
+      where: {
+        id: read.id.value,
+        sha256: null,
+        mimeType: read.mimeType.value,
+        sizeBytes: read.sizeBytes,
+        uploadedAt: read.uploadedAt,
+        updatedAt: read.updatedAt,
+      },
+      data: { sha256 },
+    });
+    return recorded.count > 0;
   }
 
   /**

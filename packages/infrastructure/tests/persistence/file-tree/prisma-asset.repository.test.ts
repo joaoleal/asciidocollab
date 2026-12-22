@@ -6,6 +6,7 @@ import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
 import { createTestUser, createTestProject, createTestAsset } from '../../helpers/test-data';
+import { describeAssetRepositoryContract } from '../../../../domain/tests/ports/file-tree/asset-repository.contract';
 
 describe('PrismaAssetRepository', () => {
   let container: TestContainer;
@@ -62,19 +63,24 @@ describe('PrismaAssetRepository', () => {
     const { fileNodeId } = await setupFileNode(project.id.value);
     const asset = createTestAsset(fileNodeId);
     await repo.save(asset);
-    await repo.recordSha256(asset.id, 'd'.repeat(64));
+    const read = await repo.findById(asset.id);
+    if (read === null) throw new Error('expected the asset');
+    expect(await repo.recordSha256(read, 'd'.repeat(64))).toBe(true);
     const found = await repo.findById(asset.id);
     expect(found?.sha256).toBe('d'.repeat(64));
     expect(found?.mimeType.value).toBe(asset.mimeType.value);
 
-    await expect(repo.recordSha256(FileNodeId.create('00000000-0000-4000-8000-000000000002'), 'd'.repeat(64))).resolves.toBeUndefined();
+    const missing = new Asset(FileNodeId.create('00000000-0000-4000-8000-000000000002'), MimeType.create('image/png'), 1n);
+    expect(await repo.recordSha256(missing, 'd'.repeat(64))).toBe(false);
   });
 
   it('replaces what an existing asset is, clearing a digest the writer did not compute, and creates a missing one', async () => {
     const project = await setupProject();
     const { fileNodeId } = await setupFileNode(project.id.value);
     await repo.save(createTestAsset(fileNodeId));
-    await repo.recordSha256(fileNodeId, 'd'.repeat(64));
+    const read = await repo.findById(fileNodeId);
+    if (read === null) throw new Error('expected the asset');
+    expect(await repo.recordSha256(read, 'd'.repeat(64))).toBe(true);
 
     await repo.replace(new Asset(fileNodeId, MimeType.create('image/webp'), 7n));
     const replaced = await repo.findById(fileNodeId);
@@ -126,6 +132,23 @@ describe('PrismaAssetRepository', () => {
     await repo.delete(asset.id);
     const found = await repo.findById(asset.id);
     expect(found).toBeNull();
+  });
+
+  describeAssetRepositoryContract<Asset>(async () => {
+    const project = await setupProject();
+    return {
+      async file() {
+        const { fileNodeId } = await setupFileNode(project.id.value, `${randomUUID()}.png`);
+        return fileNodeId.value;
+      },
+      write: (fileId, sizeBytes, writtenAt) => repo.replace(new Asset(FileNodeId.create(fileId), MimeType.create('image/png'), sizeBytes, writtenAt)),
+      async read(fileId) {
+        const asset = await repo.findById(FileNodeId.create(fileId));
+        return asset === null ? null : { read: asset, snapshot: { sizeBytes: asset.sizeBytes, sha256: asset.sha256 } };
+      },
+      record: (read, sha256) => repo.recordSha256(read, sha256),
+      remove: (fileId) => repo.delete(FileNodeId.create(fileId)),
+    };
   });
 
   async function setupProject(): Promise<Project> {

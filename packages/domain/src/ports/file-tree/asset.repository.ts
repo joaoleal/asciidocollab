@@ -51,15 +51,18 @@ export interface AssetRepository {
   replace(asset: Asset): Promise<void>;
 
   /**
-   * Stores the digest a reader computed for an asset whose writer left it empty. Changes nothing else, so
-   * it cannot undo a concurrent writer's metadata.
+   * Stores the digest a reader computed for an asset whose writer left it empty, atomically and only while
+   * the asset is still exactly as the reader read it: no digest yet, and the same size and write times. A
+   * writer that stored the asset again since may have stored other bytes, so the digest is not kept and a
+   * later version check never passes against bytes that are gone. Changes nothing else, so it cannot undo
+   * a concurrent writer's metadata.
    *
-   * @param id - The asset's file node.
+   * @param read - The asset as the reader found it before reading the bytes.
    * @param sha256 - Lowercase hex digest of the bytes read.
-   * @returns Resolves when stored; does nothing when the asset no longer exists.
+   * @returns Whether the digest was stored; false when the asset changed, has a digest or is gone.
    * @throws {Error} Only on a storage failure.
    */
-  recordSha256(id: FileNodeId, sha256: string): Promise<void>;
+  recordSha256(read: Asset, sha256: string): Promise<boolean>;
 
   /**
    * Removes an asset by its FileNode id.

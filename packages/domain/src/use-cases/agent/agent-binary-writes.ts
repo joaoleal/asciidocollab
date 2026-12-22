@@ -425,7 +425,7 @@ export async function currentDigest(
   const stored = await dependencies.fileStore.read(file.projectId, file.path);
   if (stored === null) return null;
   const sha256 = sha256Of(stored);
-  await dependencies.assets.recordSha256(file.id, sha256);
+  await dependencies.assets.recordSha256(asset, sha256);
   return sha256;
 }
 

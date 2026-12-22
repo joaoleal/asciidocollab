@@ -1258,7 +1258,9 @@ describe('GitChangeReconciler — the digest of a binary file whose bytes git wr
   /** Seeds an image whose digest an earlier read stored. */
   async function seedHashedImage(h: Harness, path: string): Promise<FileNode> {
     const node = await seedAsset(h, path, PNG);
-    await h.assetRepo.recordSha256(node.id, 'a'.repeat(64));
+    const asset = await h.assetRepo.findById(node.id);
+    if (asset === null) throw new Error('expected the seeded image');
+    await h.assetRepo.recordSha256(asset, 'a'.repeat(64));
     return node;
   }
 

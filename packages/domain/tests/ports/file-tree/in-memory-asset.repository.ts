@@ -2,6 +2,17 @@ import { Asset } from '../../../src/entities/asset';
 import { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
 import { AssetRepository } from '../../../src/ports/file-tree/asset.repository';
 
+/** Whether a stored asset is still as a reader found it: no digest yet, the same type, size and times. */
+function unchangedSince(stored: Asset, read: Asset): boolean {
+  return (
+    stored.sha256 === null &&
+    stored.mimeType.value === read.mimeType.value &&
+    stored.sizeBytes === read.sizeBytes &&
+    stored.uploadedAt.getTime() === read.uploadedAt.getTime() &&
+    (stored.updatedAt?.getTime() ?? null) === (read.updatedAt?.getTime() ?? null)
+  );
+}
+
 /** In-memory implementation of AssetRepository for use in tests. */
 export class InMemoryAssetRepository implements AssetRepository {
   private readonly storage = new Map<string, Asset>();
@@ -39,10 +50,15 @@ export class InMemoryAssetRepository implements AssetRepository {
     this.storage.set(asset.id.value, asset);
   }
 
-  /** Replaces the stored asset with a copy carrying the digest; a missing asset stays missing. */
-  async recordSha256(id: FileNodeId, sha256: string): Promise<void> {
-    const asset = this.storage.get(id.value);
-    if (asset !== undefined) this.storage.set(id.value, asset.withSha256(sha256));
+  /**
+   * Stores a copy carrying the digest while the stored asset is still the one read (compared field by
+   * field, never by instance); anything else is left as it is.
+   */
+  async recordSha256(read: Asset, sha256: string): Promise<boolean> {
+    const asset = this.storage.get(read.id.value);
+    if (asset === undefined || !unchangedSince(asset, read)) return false;
+    this.storage.set(read.id.value, asset.withSha256(sha256));
+    return true;
   }
 
   /** Removes the asset with the given FileNode id from memory. */

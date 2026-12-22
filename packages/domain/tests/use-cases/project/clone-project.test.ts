@@ -1660,7 +1660,9 @@ describe('CloneProjectUseCase', () => {
     });
 
     test('records a copied binary file without a digest, so a read of the copy computes its own', async () => {
-      await assetRepo.recordSha256(SOURCE_LOGO_ID, 'a'.repeat(64));
+      const logo = await assetRepo.findById(SOURCE_LOGO_ID);
+      if (logo === null) throw new Error('expected the source logo');
+      await assetRepo.recordSha256(logo, 'a'.repeat(64));
 
       const result = await useCase.execute(OWNER_ID, SOURCE_PROJECT_ID, 'Handbook copy');
 

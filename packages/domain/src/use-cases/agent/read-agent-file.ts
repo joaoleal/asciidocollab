@@ -158,7 +158,7 @@ export class ReadAgentFileUseCase {
       let sha256 = asset.sha256;
       if (sha256 === null) {
         sha256 = createHash('sha256').update(bytes).digest('hex');
-        await this.dependencies.assets.recordSha256(asset.id, sha256);
+        await this.dependencies.assets.recordSha256(asset, sha256);
       }
       result = { kind: 'binary', id: file.id, path, mediaType: asset.mimeType.value, size: bytes.length, sha256, bytes };
     } else {
