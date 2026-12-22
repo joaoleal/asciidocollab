@@ -4,7 +4,11 @@
  *
  * - Reading a 1 MiB file: p95 under 300 ms.
  * - An anchored edit batch of 100 changes: p95 under 500 ms.
- * - Presence: a person sees an agent start and stop editing within 5 s.
+ * - Presence: a person sees an agent connect and disconnect within 5 s, in the list of the project's active
+ *   agents the project header shows, re-read on each `agents-changed` event as the browser does. The agent
+ *   connects by opening its event stream, which lists it as connected until the stream closes. The
+ *   editor's "editing" badge comes over collab awareness, which only a browser shows; the presence e2e
+ *   spec holds it to the same 5 s.
  *
  * It needs a project whose agent policy allows direct edits (so a connected git repository), an agent
  * connected to it with `pnpm agent:demo connect --device --scope "projects:read files:read files:write"`
@@ -347,28 +351,29 @@ async function followAgentsChanged(
 }
 
 /**
- * Waits until the person's list of active agents shows the agent editing, or no longer editing, re-reading
- * it on each `agents-changed` event as the browser does.
+ * Waits until the person's list of active agents shows the agent connected through a live stream, or no
+ * longer, re-reading it on each `agents-changed` event as the browser does.
  *
  * @param person - The session.
  * @param projectId - Whose active agents are listed.
  * @param events - The person's event stream.
- * @param editing - Whether to wait for the agent to be shown editing, or for it no longer to be.
+ * @param connected - Whether to wait for the agent to be shown connected, or for it no longer to be.
  * @returns Whether the list showed it before the timeout.
  */
 async function untilShown(
   person: Person,
   projectId: string,
   events: { next: (timeoutMs: number) => Promise<boolean> },
-  editing: boolean,
+  connected: boolean,
 ): Promise<boolean> {
   const deadline = performance.now() + PRESENCE_TIMEOUT_MS;
   for (;;) {
     const listed = await personCall(person, 'GET', `/projects/${projectId}/agents?active=true`);
     const rows: unknown = typeof listed === 'object' && listed !== null ? Reflect.get(listed, 'data') : [];
-    const shownEditing =
-      Array.isArray(rows) && rows.some((row: unknown) => typeof row === 'object' && row !== null && Reflect.get(row, 'activity') === 'EDITING');
-    if (shownEditing === editing) return true;
+    // A row without an end to its active window is an agent holding a live stream.
+    const shownConnected =
+      Array.isArray(rows) && rows.some((row: unknown) => typeof row === 'object' && row !== null && Reflect.get(row, 'activeUntil') === null);
+    if (shownConnected === connected) return true;
     const left = deadline - performance.now();
     if (left <= 0 || !(await events.next(left))) return false;
   }
@@ -521,22 +526,22 @@ async function main(): Promise<void> {
     try {
       const presence: number[] = [];
       for (let run = 0; run < Number(values.presence); run += 1) {
-        let sessionId = '';
+        let stream: AbortController | null = null;
         const started = await timed(async () => {
-          const { text } = await agentCall(agent, 'POST', `/agent/v1/projects/${projectId}/edit-sessions`, 201, {
-            files: [batchFileId],
-            activity: 'EDITING',
-          });
-          sessionId = stringMember(JSON.parse(text), 'id');
-          if (!(await untilShown(person, projectId, events, true))) throw new Error('The person never saw the agent start editing.');
+          stream = new AbortController();
+          const path = `/agent/v1/projects/${projectId}/events`;
+          const response = await withProof(agent, 'GET', path, { headers: { accept: 'text/event-stream' } }, await accessToken(agent));
+          if (response.status !== 200) throw new Error(`The agent's event stream answered ${response.status}.`);
+          void response.body?.pipeTo(new WritableStream(), { signal: stream.signal }).catch(() => null);
+          if (!(await untilShown(person, projectId, events, true))) throw new Error('The person never saw the agent connect.');
         });
         const stopped = await timed(async () => {
-          await agentCall(agent, 'DELETE', `/agent/v1/projects/${projectId}/edit-sessions/${sessionId}`, 204);
-          if (!(await untilShown(person, projectId, events, false))) throw new Error('The person never saw the agent stop editing.');
+          stream?.abort();
+          if (!(await untilShown(person, projectId, events, false))) throw new Error('The person never saw the agent disconnect.');
         });
         presence.push(started, stopped);
       }
-      results.push(report({ name: 'Presence seen by a person (start and stop)', durations: presence, statistic: 'max', targetMs: 5000 }));
+      results.push(report({ name: 'Presence seen by a person (connect and disconnect)', durations: presence, statistic: 'max', targetMs: 5000 }));
     } finally {
       events.close();
     }
