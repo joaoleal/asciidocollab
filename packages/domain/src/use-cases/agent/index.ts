@@ -49,6 +49,7 @@ export * from './agent-file-support';
 export * from './agent-file-payload';
 export * from './agent-file-writes';
 export * from './agent-binary-writes';
+export * from './file-action-executors';
 export * from './agent-edit-support';
 export * from './held-edit-payload';
 export * from './pending-action-events';

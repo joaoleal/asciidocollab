@@ -298,6 +298,11 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
         reviews: app.repos.reviewComment,
         contentWrites: app.repos.contentWrites,
         gitOperations: app.repos.gitOperation,
+        yjsStateStore: app.stores.yjsStateStore,
+        contentEditor: app.stores.collaborativeContentEditor,
+        renderConfigs: app.repos.projectRenderConfig,
+        uploadChecks: app.services.uploadChecks,
+        onGitOperationQueued: (operation) => app.gitOperationWatcher.watch(operation),
       }),
     );
     await app.register(agentSweepsPlugin);

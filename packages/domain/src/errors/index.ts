@@ -21,6 +21,7 @@ export { UnsupportedFileNameError } from './file-tree/unsupported-file-name';
 export { MemberNotFoundError } from './members/member-not-found';
 export { ValidationError } from './common/validation-error';
 export { InvalidTokenError } from './auth/invalid-token';
+export { ReauthenticationRequiredError } from './auth/reauthentication-required';
 export { PasswordReuseError } from './auth/password-reuse';
 export { InvalidPasswordError } from './auth/invalid-password';
 export { ProjectAlreadyArchivedError } from './project/project-already-archived';

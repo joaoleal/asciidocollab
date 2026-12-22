@@ -1,6 +1,6 @@
 import { AUDIT_AGENT_PENDING_ACTION_APPROVED, AUDIT_AGENT_PENDING_ACTION_EXPIRED } from '../../audit-actions';
 import type { PendingActionRepository } from '../../ports/agent/pending-action.repository';
-import { recordPendingActionDecision, type PendingActionDecisionDependencies } from '../agent/decide-pending-action';
+import { recordPendingActionDecision, releaseStaged, type PendingActionDecisionDependencies } from '../agent/decide-pending-action';
 import { announcePendingAction } from '../agent/pending-action-events';
 import { ACCEPT_SETTLE_GRACE_MS } from './sweep-suggestions';
 
@@ -8,7 +8,7 @@ import { ACCEPT_SETTLE_GRACE_MS } from './sweep-suggestions';
 const NOT_CONFIRMED = 'The server stopped before the change was confirmed, so it may have been made. Check the file; it is not tried again.';
 
 /** What a sweep of the agents' requests touches. */
-export interface SweepPendingActionsDependencies extends Pick<PendingActionDecisionDependencies, 'events' | 'auditLog' | 'clock' | 'logger'> {
+export interface SweepPendingActionsDependencies extends Pick<PendingActionDecisionDependencies, 'events' | 'auditLog' | 'clock' | 'logger' | 'staged'> {
   /** The actions. */
   readonly pendingActions: Pick<PendingActionRepository, 'expireBefore' | 'failUnsettled'>;
   /** How long the live side may take to answer an approved change, in milliseconds. */
@@ -45,11 +45,13 @@ export class SweepPendingActionsUseCase {
     const now = clock.now();
     const expired = await pendingActions.expireBefore(now);
     for (const action of expired) {
+      await releaseStaged(this.dependencies.staged, action);
       announcePendingAction(events, action);
       await recordPendingActionDecision(this.dependencies, { action: AUDIT_AGENT_PENDING_ACTION_EXPIRED, actorId: null }, action);
     }
     const unsettled = await pendingActions.failUnsettled(new Date(now.getTime() - collabDeadlineMs - ACCEPT_SETTLE_GRACE_MS), NOT_CONFIRMED);
     for (const action of unsettled) {
+      await releaseStaged(this.dependencies.staged, action);
       announcePendingAction(events, action);
       // The approval itself was never recorded: that happens with the outcome.
       const decision = { action: AUDIT_AGENT_PENDING_ACTION_APPROVED, actorId: action.decidedById };

@@ -47,6 +47,23 @@ import {
   ConsumeAgentQuotaUseCase,
   CreatePendingAction,
   EditAgentFile,
+  CreateAgentFile,
+  DeleteAgentFile,
+  MoveAgentFile,
+  AgentUploadAsset,
+  StageAgentAsset,
+  ReplaceAgentBinary,
+  DeleteFileExecutor,
+  MoveFileExecutor,
+  BinaryReplaceExecutor,
+  DirectWriteExecutor,
+  PushExecutor,
+  CreateFileUseCase,
+  DeleteFileUseCase,
+  MoveFileUseCase,
+  RenameFileUseCase,
+  UploadAssetUseCase,
+  UploadValidation,
   GetAgentPendingAction,
   HeldEditExecutor,
   ListAgentChangeMarkers,
@@ -100,6 +117,13 @@ import {
 import type {
   AcceptSuggestionsDependencies,
   AgentEditDependencies,
+  AgentFileDependencies,
+  CollaborativeContentEditor,
+  CollaborativeContentReader,
+  GitOperation,
+  ProjectRenderConfigRepository,
+  UploadContentChecks,
+  YjsStateStore,
   AgentGrantId,
   AgentReadDependencies,
   AgentReviewDependencies,
@@ -322,6 +346,18 @@ export interface AgentContainer {
   readonly rejectSuggestions: RejectSuggestionsUseCase;
   /** Changes a text file for an agent, or keeps the change for a person's approval. */
   readonly editFile: EditAgentFile;
+  /** Creates a text file for an agent. */
+  readonly createFile: CreateAgentFile;
+  /** Uploads a file for an agent. */
+  readonly uploadFile: AgentUploadAsset;
+  /** Keeps a binary file aside for an agent's suggestion. */
+  readonly stageAsset: StageAgentAsset;
+  /** Replaces a binary file's bytes for an agent. */
+  readonly replaceBinary: ReplaceAgentBinary;
+  /** Deletes a file for an agent. */
+  readonly deleteFile: DeleteAgentFile;
+  /** Moves or renames a file for an agent. */
+  readonly moveFile: MoveAgentFile;
   /** Tells an agent where its own request for approval stands. */
   readonly getPendingAction: GetAgentPendingAction;
   /** Approves and runs what an agent asked for. */
@@ -429,6 +465,20 @@ export interface CreateAgentContainerInput {
   readonly gitOperations: GitOperationRepository;
   /** Accounts: names in notices, the administrator flag. */
   readonly users: UserRepository;
+  /** Live documents' stored state, removed with a deleted file. */
+  readonly yjsStateStore: YjsStateStore;
+  /** Rewrites references to a moved file in open documents. */
+  readonly contentEditor: CollaborativeContentEditor & CollaborativeContentReader;
+  /** The project-wide render options, for references to images. */
+  readonly renderConfigs: ProjectRenderConfigRepository;
+  /** The content checks every binary upload passes. */
+  readonly uploadChecks: UploadContentChecks;
+  /**
+   * Told of every git operation an approved request queued, so the project's people hear when it ends.
+   *
+   * @param operation - The queued operation.
+   */
+  readonly onGitOperationQueued?: (operation: GitOperation) => void;
 }
 
 /**
@@ -684,7 +734,41 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     collabDeadlineMs: decisions.collabDeadlineMs,
   };
   const heldEdits = new HeldEditExecutor(directEdits);
-  const approvals = { pendingActions, members, grants, events: input.events, auditLog: auditLogs, clock, logger };
+  const staged = { assets: stagedAssets, store: stagedStore };
+  const approvals = { pendingActions, members, grants, events: input.events, auditLog: auditLogs, clock, logger, staged };
+  const { fileStore, contentEditor } = input;
+  const files: AgentFileDependencies = {
+    ...directEdits,
+    fileTree: {
+      create: new CreateFileUseCase(members, input.fileNodes, input.documents, input.assets, fileStore, auditLogs, logger),
+      delete: new DeleteFileUseCase(members, input.fileNodes, input.documents, auditLogs, fileStore, input.yjsStateStore, logger, input.projects),
+      move: new MoveFileUseCase(members, input.fileNodes, fileStore, auditLogs, logger, input.documents, contentEditor, contentEditor, input.projects, input.renderConfigs),
+      rename: new RenameFileUseCase(members, input.fileNodes, auditLogs, fileStore, logger, input.projects, input.documents, contentEditor, contentEditor, input.renderConfigs),
+      uploads: new UploadAssetUseCase(
+        members,
+        input.fileNodes,
+        input.assets,
+        input.documents,
+        fileStore,
+        input.systemSettings,
+        config.storage.maxUploadSizeBytes,
+        auditLogs,
+        input.uploadChecks,
+        logger,
+      ),
+    },
+    validation: new UploadValidation({ ...input.uploadChecks, settings: input.systemSettings, defaultMaxBytes: config.storage.maxUploadSizeBytes }),
+    stagedAssets,
+    stagedStore,
+  };
+  const executors = {
+    OVERSIZE_EDIT: heldEdits,
+    DIRECT_WRITE: new DirectWriteExecutor(files, heldEdits),
+    DELETE: new DeleteFileExecutor(files),
+    MOVE: new MoveFileExecutor(files),
+    BINARY_REPLACE: new BinaryReplaceExecutor(files),
+    PUSH: new PushExecutor({ ...files, members, gitOperations: input.gitOperations, ...(input.onGitOperationQueued === undefined ? {} : { onQueued: input.onGitOperationQueued }) }),
+  };
   const editSessions: AgentSessionDependencies = {
     ...reads,
     documents: input.documents,
@@ -788,12 +872,14 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     rejectSuggestions: new RejectSuggestionsUseCase({ ...decisions, reviews: input.reviews }),
     sweepSuggestions: new SweepSuggestionsUseCase({ ...decisions, reviews: input.reviews }),
     editFile: new EditAgentFile(directEdits),
+    createFile: new CreateAgentFile(files),
+    uploadFile: new AgentUploadAsset(files),
+    stageAsset: new StageAgentAsset(files),
+    replaceBinary: new ReplaceAgentBinary(files),
+    deleteFile: new DeleteAgentFile(files),
+    moveFile: new MoveAgentFile(files),
     getPendingAction: new GetAgentPendingAction({ ...reads, pendingActions }),
-    approvePendingAction: new ApprovePendingAction({
-      ...approvals,
-      gitWriteGuard: decisions.gitWriteGuard,
-      executors: { OVERSIZE_EDIT: heldEdits, DIRECT_WRITE: heldEdits },
-    }),
+    approvePendingAction: new ApprovePendingAction({ ...approvals, gitWriteGuard: decisions.gitWriteGuard, executors }),
     rejectPendingAction: new RejectPendingAction(approvals),
     sweepEdits: new SweepAgentEditsUseCase({ intents, clock, collabDeadlineMs: decisions.collabDeadlineMs }),
     sweepPendingActions: new SweepPendingActionsUseCase({ ...approvals, collabDeadlineMs: decisions.collabDeadlineMs }),

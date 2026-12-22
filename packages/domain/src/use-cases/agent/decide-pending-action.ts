@@ -8,6 +8,7 @@ import type { PendingAction } from '../../entities/agent/pending-action';
 import type { ProjectMember } from '../../entities/project-member';
 import { AgentStateTransitionError } from '../../errors/agent/agent-state-transition';
 import { PendingActionNotFoundError } from '../../errors/agent/pending-action-not-found';
+import { ReauthenticationRequiredError } from '../../errors/auth/reauthentication-required';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import type { GitOperationInProgressError } from '../../errors/git/git-operation-in-progress';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -24,6 +25,8 @@ import type { PendingActionId } from '../../value-objects/ids/pending-action-id'
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
+import { discardStagedAsset, type DiscardStagedAssetDependencies } from '../sweeps/sweep-staged-assets';
+import { StagedAssetId } from '../../value-objects/ids/staged-asset-id';
 import { announcePendingAction } from './pending-action-events';
 
 /** The resource type recorded on the audit entries about an action. */
@@ -45,6 +48,8 @@ export interface PendingActionDecisionDependencies {
   readonly clock: Clock;
   /** Sink for a record that failed. */
   readonly logger?: Logger;
+  /** Files kept aside for an action, let go once it is turned down. */
+  readonly staged?: DiscardStagedAssetDependencies;
 }
 
 /** A person's decision about one action. */
@@ -55,9 +60,14 @@ export interface DecidePendingActionInput {
   readonly projectId: ProjectId;
   /** The action. */
   readonly actionId: PendingActionId;
+  /** When the person last entered their password, or null; some actions need that to be recent. */
+  readonly reauthenticatedAt?: Date | null;
   /** The request origin. */
   readonly context?: RequestContext;
 }
+
+/** How recently a person must have entered their password to approve an action that needs it: five minutes. */
+export const REAUTHENTICATION_WINDOW_MS = 5 * 60 * 1000;
 
 /** An approved action with the person who approved it. */
 export interface ApprovedAction {
@@ -74,6 +84,8 @@ export type ExecutionFailure = string | null;
 
 /** Runs one kind of approved action. */
 export interface PendingActionExecutor {
+  /** True when approving needs a recent password entry, as sending commits to the remote does. */
+  readonly needsReauthentication?: boolean;
   /**
    * Checks the agent's access and the request's conditions as they are now, then does what was asked.
    *
@@ -94,6 +106,9 @@ export interface ApprovePendingActionDependencies extends PendingActionDecisionD
 
 /** Why a decision was not recorded. */
 export type DecidePendingActionError = PendingActionNotFoundError | PermissionDeniedError | AgentStateTransitionError;
+
+/** Why an approval was not recorded, besides why no decision would be. */
+export type ApprovePendingActionError = DecidePendingActionError | ReauthenticationRequiredError | GitOperationInProgressError;
 
 /**
  * Tells whether a person may approve what an agent asked for: its own user, and owners of the project.
@@ -182,6 +197,25 @@ export async function recordPendingActionDecision(
 }
 
 /**
+ * Lets go of the bytes an action kept aside, once it will never run.
+ *
+ * @param staged - The staged files and their bytes, when the composition keeps any.
+ * @param action - The closed action.
+ * @throws {Error} Only on a storage failure.
+ */
+export async function releaseStaged(staged: DiscardStagedAssetDependencies | undefined, action: Pick<PendingAction, 'payload'>): Promise<void> {
+  const { stagedAssetId } = action.payload;
+  if (staged === undefined || typeof stagedAssetId !== 'string') return;
+  let id: StagedAssetId;
+  try {
+    id = StagedAssetId.create(stagedAssetId);
+  } catch {
+    return;
+  }
+  await discardStagedAsset(staged, id);
+}
+
+/**
  * Lets the agent's user or a project owner approve what an agent asked for, and does it. Approval is no
  * bypass: the agent's access and the request's conditions are checked again as it runs, and an action that
  * no longer holds fails with the reason. Of several people deciding at once exactly one takes effect.
@@ -197,15 +231,22 @@ export class ApprovePendingAction {
    *
    * @param input - Who approves what.
    * @returns The action, `APPLIED` or `FAILED` with the reason; that it does not exist; a refusal; that it
-   *   does not wait any more; or that git holds the project, with the action still waiting.
+   *   does not wait any more; that the person must enter their password again first; or that git holds the
+   *   project, with the action still waiting.
    * @throws {Error} Only on a storage failure; the action is `FAILED` then too.
    */
-  async execute(input: DecidePendingActionInput): Promise<Result<PendingAction, DecidePendingActionError | GitOperationInProgressError>> {
-    const { gitWriteGuard, executors } = this.dependencies;
+  async execute(input: DecidePendingActionInput): Promise<Result<PendingAction, ApprovePendingActionError>> {
+    const { gitWriteGuard, executors, clock } = this.dependencies;
     const found = await decidable(this.dependencies, input, { may: mayApprovePendingAction, reason: 'not_the_agents_user_or_owner' });
     if (!found.success) return found;
     const executor = executors[found.value.kind];
     if (executor === undefined) return { success: false, error: new AgentStateTransitionError(`Nothing runs a ${found.value.kind} action`) };
+    if (executor.needsReauthentication === true) {
+      const at = input.reauthenticatedAt ?? null;
+      const age = at === null ? Number.POSITIVE_INFINITY : clock.now().getTime() - at.getTime();
+      // Checked before the claim, so the action still waits for the person to come back with their password.
+      if (age < 0 || age > REAUTHENTICATION_WINDOW_MS) return { success: false, error: new ReauthenticationRequiredError() };
+    }
     // Claimed inside the guard, so that an action git kept from running still waits.
     const guarded = await gitWriteGuard.during(input.projectId, () => this.run(input, executor));
     return guarded.success ? guarded.value : guarded;
@@ -261,6 +302,7 @@ export class RejectPendingAction {
     if (!found.success) return found;
     const rejected = await pendingActions.claimForDecision(projectId, actionId, { state: 'REJECTED', by: actorId, at: clock.now() });
     if (rejected === null) return { success: false, error: new AgentStateTransitionError('The action does not wait for a decision any more') };
+    await releaseStaged(this.dependencies.staged, rejected);
     announcePendingAction(events, rejected);
     await recordPendingActionDecision(this.dependencies, { action: AUDIT_AGENT_PENDING_ACTION_REJECTED, actorId, ...(context === undefined ? {} : { context }) }, rejected);
     return { success: true, value: rejected };
