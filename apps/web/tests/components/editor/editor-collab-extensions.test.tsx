@@ -120,4 +120,45 @@ describe('collabExtensions', () => {
     peerDoc.destroy();
     doc.destroy();
   });
+
+  test("a peer's malformed cursor neither breaks the carets nor the selections of the others", () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const doc = new Y.Doc();
+    const awareness = new Awareness(doc);
+    const view = mountCollabEditor(doc, awareness);
+    const ytext = doc.getText(COLLAB_YTEXT_KEY);
+    ytext.insert(0, 'hello world');
+
+    const publish = (user: object, cursor: object) => {
+      const peerDoc = new Y.Doc();
+      Y.applyUpdate(peerDoc, Y.encodeStateAsUpdate(doc));
+      const peer = new Awareness(peerDoc);
+      peer.setLocalState({ user, cursor });
+      applyAwarenessUpdate(awareness, encodeAwarenessUpdate(peer, [peerDoc.clientID]), 'remote');
+      return () => {
+        peer.destroy();
+        peerDoc.destroy();
+      };
+    };
+    const peerText = () => doc.getText(COLLAB_YTEXT_KEY);
+    const leaveEve = publish({ userId: 'u-eve', name: 'Eve' }, { anchor: 5, head: { item: { client: 'x', clock: 'y' } } });
+    const leaveBea = publish(
+      { userId: 'u-bea', name: 'Bea', color: '#8a5cff' },
+      {
+        anchor: Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(peerText(), 1)),
+        head: Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(peerText(), 4)),
+      },
+    );
+
+    expect(errors).not.toHaveBeenCalled();
+    expect([...view.dom.querySelectorAll('.cm-remoteCaret-name')].map((name) => name.textContent)).toEqual(['Bea']);
+    expect(view.dom.querySelector('.cm-ySelection')).not.toBeNull();
+
+    leaveEve();
+    leaveBea();
+    view.destroy();
+    awareness.destroy();
+    doc.destroy();
+    errors.mockRestore();
+  });
 });

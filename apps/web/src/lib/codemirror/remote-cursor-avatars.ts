@@ -188,6 +188,29 @@ export class RemoteCaretWidget extends WidgetType {
 }
 
 /**
+ * Resolves a cursor endpoint a peer published against the live document. Yjs throws on one that is not
+ * a relative position at all (a number, a malformed item id), which is read as unlocatable.
+ */
+function absolutePosition(endpoint: unknown, ydoc: Y.Doc): Y.AbsolutePosition | null {
+  try {
+    return Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(endpoint), ydoc);
+  } catch {
+    return null;
+  }
+}
+
+/** Tells whether a peer's cursor endpoint is so malformed that resolving it throws. */
+function isMalformedEndpoint(endpoint: unknown, ydoc: Y.Doc): boolean {
+  if (endpoint == null) return false;
+  try {
+    Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(endpoint), ydoc);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Rebuilds the remote carets from awareness. Resolving each peer's relative-position cursor against the
  * live doc happens here; the pure {@link collectRemoteCarets} does the rest.
  */
@@ -199,8 +222,7 @@ function buildRemoteCaretDecorations(view: EditorView): DecorationSet {
   const resolveIndex = (endpoint: unknown): number | null => {
     // Peers publish their cursor as a relative-position JSON; rebuild it, then resolve to an absolute
     // index against the live doc. A position from stale or foreign text resolves to null and is dropped.
-    const relative = Y.createRelativePositionFromJSON(endpoint);
-    const absolute = Y.createAbsolutePositionFromRelativePosition(relative, ydoc);
+    const absolute = absolutePosition(endpoint, ydoc);
     return absolute && absolute.type === ytext ? absolute.index : null;
   };
   const carets = collectRemoteCarets(facet.awareness.getStates(), facet.awareness.doc.clientID, resolveIndex);
@@ -325,8 +347,8 @@ export function remoteCursorAvatars(): Extension {
   return [remoteCursorsTheme, remoteCursorsPlugin];
 }
 
-/** The part of a y-protocols `Awareness` the peer-colour guard listens to. */
-interface ColorGuardAwareness {
+/** The part of a y-protocols `Awareness` the peer awareness guard cleans and listens to. */
+interface GuardedAwareness {
   /** This client's own awareness id. */
   readonly clientID: number;
   /**
@@ -352,20 +374,33 @@ interface ColorGuardAwareness {
 }
 
 /**
- * Keeps peers' colours to hex colours in this client's awareness, for as long as the editor is open, so
- * the stock y-codemirror remote selections cannot be fed CSS (see {@link cleanPeerColors}). It must come
- * before `yCollab` in the extensions: plugins are built in order, so its listeners run before the stock
+ * Keeps what peers publish safe for the stock y-codemirror remote selections, for as long as the editor
+ * is open: colours are kept to hex colours (see {@link cleanPeerColors}), since they go straight into
+ * inline styles, and a cursor whose endpoints make Yjs throw is dropped, since that would crash the
+ * stock plugin and this one. Only this client's copy of a peer's state changes. It must come before
+ * `yCollab` in the extensions: plugins are built in order, so its listeners run before the stock
  * plugin's on every awareness event.
  *
  * @param awareness - The provider's awareness instance.
  * @returns The CodeMirror extension.
  */
-export function peerColorGuard(awareness: ColorGuardAwareness): Extension {
-  return ViewPlugin.define(() => {
-    const clean = () => cleanPeerColors(awareness.getStates(), awareness.clientID);
+export function peerAwarenessGuard(awareness: GuardedAwareness): Extension {
+  return ViewPlugin.define((view) => {
+    const ydoc = view.state.facet(ySyncFacet).ytext.doc;
+    const clean = () => {
+      const states = awareness.getStates();
+      cleanPeerColors(states, awareness.clientID);
+      if (ydoc === null) return;
+      for (const [clientId, state] of states) {
+        if (clientId === awareness.clientID || typeof state.cursor !== 'object' || state.cursor === null) continue;
+        const cursor: { anchor?: unknown; head?: unknown } = state.cursor;
+        if (isMalformedEndpoint(cursor.anchor, ydoc) || isMalformedEndpoint(cursor.head, ydoc)) state.cursor = null;
+      }
+    };
     clean();
     // `update` fires for every received state, `change` only when one differs; both replace the
-    // state object, so both are cleaned.
+    // state object, so both are cleaned. A peer whose state gets cleaned no longer matches what it
+    // re-sends, so its heartbeats count as changes: a few extra redraws, for a malformed peer only.
     awareness.on('change', clean);
     awareness.on('update', clean);
     return {

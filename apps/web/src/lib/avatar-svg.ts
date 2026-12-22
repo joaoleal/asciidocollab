@@ -96,7 +96,13 @@ export function buildAvatarSvg(
 
   // DiceBear refuses a seed over 1024 characters by throwing, and a name can come from a peer or a git
   // author: keep its start, which is what the initials are drawn from anyway.
-  const seed = [...displayName].slice(0, LONGEST_SEED).join('');
+  let seed = '';
+  let codePoints = 0;
+  for (const character of displayName) {
+    if (codePoints === LONGEST_SEED) break;
+    seed += character;
+    codePoints += 1;
+  }
   const options: Record<string, unknown> = { seed, ...entry.options };
   if (variantValue !== null) {
     // Seed variants override the seed (whole avatar changes); Initial Face variants
@@ -106,7 +112,7 @@ export function buildAvatarSvg(
   }
   options.animation = animated;
   const rawSvg = new DiceBearAvatar(style, options).toString();
-  return namespaceSvgIds(fillContainer(rawSvg), hashToken(`${styleKey}:${variantValue ?? ''}:${displayName}:${uniqueToken}`));
+  return namespaceSvgIds(fillContainer(rawSvg), hashToken(`${styleKey}:${variantValue ?? ''}:${seed}:${uniqueToken}`));
 }
 
 /**
