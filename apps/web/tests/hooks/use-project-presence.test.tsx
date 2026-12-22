@@ -306,6 +306,15 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
     expect((bea as { cursorLine?: number }).cursorLine).toBe(7);
   });
 
+  test('leaves out a cursor line a peer published that is not a finite number', () => {
+    const states = new Map<number, FakeState>([
+      [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
+      [2, { user: fakeUser('u-bea', 'Bea'), openFileNodeId: 'file-a', cursorLine: Number.POSITIVE_INFINITY }],
+    ]);
+    const { result } = render({ states, localClientId: 1, openFileNodeId: null });
+    expect(result.current.get('file-a')?.[0]).not.toHaveProperty('cursorLine');
+  });
+
   test('older client without cursorLine still aggregates at file level without crash', () => {
     const states = new Map<number, FakeState>([
       [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],

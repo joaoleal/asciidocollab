@@ -45,6 +45,8 @@ function parseAvatarKey(avatarKey: string | null): { styleKey: string; variantVa
   };
 }
 
+const LONGEST_SEED = 1024;
+
 // Each definition is parsed into a DiceBear `Style` on its first draw and kept: parsing validates and
 // clones the whole definition, too much to repeat for every avatar on a page.
 const parsedStyles = new Map<string, Style>();
@@ -92,7 +94,10 @@ export function buildAvatarSvg(
   const style = parsedStyle(styleKey);
   const entry = DICEBEAR_STYLES[styleKey];
 
-  const options: Record<string, unknown> = { seed: displayName, ...entry.options };
+  // DiceBear refuses a seed over 1024 characters by throwing, and a name can come from a peer or a git
+  // author: keep its start, which is what the initials are drawn from anyway.
+  const seed = [...displayName].slice(0, LONGEST_SEED).join('');
+  const options: Record<string, unknown> = { seed, ...entry.options };
   if (variantValue !== null) {
     // Seed variants override the seed (whole avatar changes); Initial Face variants
     // override the eyes and background, leaving the name seed so the initials persist.

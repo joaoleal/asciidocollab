@@ -120,3 +120,15 @@ describe('isAvatarStyleAnimated', () => {
   });
 });
 
+describe('a display name longer than DiceBear accepts as a seed', () => {
+  test('still draws, seeded by the start of the name', () => {
+    const name = `Ada ${'x'.repeat(2000)}`;
+
+    const svg = buildAvatarSvg('cats:1', name, 'token');
+    const initials = buildAvatarSvg('initials', name, 'token');
+
+    expect(svg).toMatch(/^<svg/);
+    expect(initials).toContain('>AX</text>');
+  });
+});
+

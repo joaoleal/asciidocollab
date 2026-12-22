@@ -129,7 +129,7 @@ function collectByFile(awareness: PresenceAwareness, localUserId: string): Map<s
       color: user.color,
       colorLight: user.colorLight,
       avatarKey: user.avatarKey,
-      ...(typeof state.cursorLine === 'number' ? { cursorLine: state.cursorLine } : {}),
+      ...(typeof state.cursorLine === 'number' && Number.isFinite(state.cursorLine) ? { cursorLine: state.cursorLine } : {}),
     });
     byFile.set(openFileNodeId, list);
   }
