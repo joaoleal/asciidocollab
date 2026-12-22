@@ -212,6 +212,15 @@ services:
       ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX:
       ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_WINDOW:
 
+      # Settings that MCP traffic, which all reaches the api from the mcp container's address,
+      # may need raised; passed through like the git settings above. See README.md, "LLM agents
+      # and MCP". The upload limit must be the one mcp is given.
+      ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES:
+      ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX:
+      ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_WINDOW:
+      ASCIIDOCOLLAB_AGENT_FAILED_AUTHENTICATION_RATE_LIMIT_MAX:
+      ASCIIDOCOLLAB_AGENT_FAILED_AUTHENTICATION_RATE_LIMIT_WINDOW:
+
       # Email. The api refuses to start without EMAIL_FROM.
       ASCIIDOCOLLAB_AUTH_EMAIL_FROM: ${ASCIIDOCOLLAB_AUTH_EMAIL_FROM:?set this in docker/.env}
       ASCIIDOCOLLAB_AUTH_SMTP_HOST: ${ASCIIDOCOLLAB_AUTH_SMTP_HOST:-}

@@ -477,3 +477,35 @@ docker compose -f docker/docker-compose.prod.yml exec postgres psql -U asciidoco
   log aggregation or metrics — connect those to your own infrastructure.
 - **Upgrades apply database migrations automatically.** Take a backup first; see
   [Upgrading](#upgrading).
+
+#### LLM agents and MCP
+
+These are accepted trade-offs of the agent interface, not defects waiting for a fix.
+
+- **Revocation reaches streams on other api replicas within 30 seconds.** Revoking or pausing a grant, removing a
+  member, switching a project's agents off or the instance's setting closes the agent's event streams at once on the
+  api process that handled the change. Any other api process notices on its next periodic check of each stream,
+  every 30 seconds (`ASCIIDOCOLLAB_AGENT_STREAM_RECHECK_PERIOD_MS`). This stack runs one api, so the case arises only
+  if you run more.
+- **Versions, change reports and claims live in the collaboration server's memory.** The revision journal behind
+  `ETag`s and "what changed since" answers, and the regions agents claimed, are lost when `collab` restarts. Nothing
+  in a document is lost: after a restart an agent's old version is "too old", so its change report says to re-read,
+  its next edit is refused with the current version, and it claims its regions again.
+- **One internal call between the last permission check and a write.** An agent's write is checked again just
+  before it is applied, then sent to `collab`. A role downgrade or revocation that commits during that one call (at
+  most 5 seconds; `collab` drops work whose deadline passed) does not stop the write already on its way.
+- **Prompt injection is not prevented.** File text and comments reach agents marked as untrusted text written by
+  people, but nothing makes an agent obey that marking. The defence is structural: an agent never exceeds its user's
+  current role, owners choose what agents may do per project, changes go through review unless the owners decide
+  otherwise and the project has git history to return to, large deletions wait for a person, and daily quotas and the
+  audit log bound and record what an agent does.
+- **Restarting `mcp` ends every MCP session.** Its DPoP key and the tokens it exchanged live only in its memory, so
+  each assistant has to reconnect, and opens a new session with its own token, after a restart or an upgrade.
+- **The api sees all MCP traffic as coming from the `mcp` container.** `mcp` calls the api directly and does not
+  pass on the assistant's address, so every per-address limit on the api counts all MCP assistants together: the
+  token endpoint's limit (`ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX`, 60 a minute by default), which every new
+  MCP session and every renewed token spends, and the failed-authentication limit
+  (`ASCIIDOCOLLAB_AGENT_FAILED_AUTHENTICATION_RATE_LIMIT_MAX`, 30 a minute), which a token the api refuses to
+  exchange spends. `mcp` limits failed authentications per assistant address before it calls the api
+  (`ASCIIDOCOLLAB_MCP_FAILED_AUTH_MAX`), and the agent interface itself is limited per grant and per client, not per
+  address. Raise the two api limits in `docker/.env` if many assistants use MCP at once.
