@@ -7,7 +7,9 @@ import { collabExtensions, COLLAB_YTEXT_KEY } from '@/components/editor/editor-c
 // The remote-caret widget embeds a DiceBear avatar; stub the generator so this suite stays in jsdom
 // (real DiceBear needs structuredClone) and the avatar is queryable.
 jest.mock('@/lib/avatar-svg', () => ({
-  buildAvatarSvg: (avatarKey: string | null, name: string) => `<svg data-testid="stub-avatar" data-name="${name}"></svg>`,
+  renderAvatarInto: (element: Element, _avatarKey: string | null, name: string) => {
+    element.innerHTML = `<svg data-testid="stub-avatar" data-name="${name}"></svg>`;
+  },
 }));
 
 function mountCollabEditor(doc: Y.Doc, awareness: Awareness) {

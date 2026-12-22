@@ -1,19 +1,4 @@
 import initials from '@dicebear/styles/initials.json';
-import initialFace from '@dicebear/styles/initial-face.json';
-import botttsNeutral from '@dicebear/styles/bottts-neutral.json';
-import pixelArt from '@dicebear/styles/pixel-art.json';
-import funEmoji from '@dicebear/styles/fun-emoji.json';
-import lorelei from '@dicebear/styles/lorelei.json';
-import adventurerNeutral from '@dicebear/styles/adventurer-neutral.json';
-import shapes from '@dicebear/styles/shapes.json';
-import identicon from '@dicebear/styles/identicon.json';
-import cats from '@dicebear/styles/cats.json';
-import dogs from '@dicebear/styles/dogs.json';
-import gaze3d from '@dicebear/styles/gaze-3d.json';
-import voxelArt from '@dicebear/styles/voxel-art.json';
-import clay from '@dicebear/styles/clay.json';
-import voxelBot from '@dicebear/styles/voxel-bot.json';
-import critters from '@dicebear/styles/critters.json';
 
 /** Number of variant options shown per style in the picker grid. */
 export const AVATAR_VARIANT_COUNT = 30;
@@ -50,8 +35,13 @@ export interface AvatarVariant {
 
 /** A single entry in the DiceBear style catalogue. */
 export interface DiceBearStyleEntry {
-  /** DiceBear style definition (JSON), passed to `new Avatar(style, options)`. */
-  style: object;
+  /**
+   * Fetches the DiceBear style definition (JSON) passed to `new Style(definition)`. Each one is its own
+   * chunk: the definitions total about 880 KB, and a page needs only the styles its avatars use.
+   */
+  load: () => Promise<object>;
+  /** The definition itself, for the one style shipped in the bundle (the default) so it never waits. */
+  bundled?: object;
   /** Human-readable label displayed in the avatar picker. */
   label: string;
   /** Extra options merged into the `Avatar` constructor for this style, for example background colour. */
@@ -90,22 +80,22 @@ const EYE_VARIANTS: readonly AvatarVariant[] = Array.from({ length: AVATAR_VARIA
 });
 
 export const DICEBEAR_STYLES: Record<string, DiceBearStyleEntry> = {
-  'initials': { style: initials, label: 'Initials' },
-  'initial-face': { style: initialFace, label: 'Initial Face', variants: EYE_VARIANTS },
-  'bottts-neutral': { style: botttsNeutral, label: 'Bottts Neutral', variants: SEED_VARIANTS },
-  'pixel-art': { style: pixelArt, label: 'Pixel Art', variants: SEED_VARIANTS },
-  'fun-emoji': { style: funEmoji, label: 'Fun Emoji', variants: SEED_VARIANTS },
-  'lorelei': { style: lorelei, label: 'Lorelei', options: PORTRAIT_BG, variants: SEED_VARIANTS },
-  'adventurer-neutral': { style: adventurerNeutral, label: 'Adventurer Neutral', options: PORTRAIT_BG, variants: SEED_VARIANTS },
-  'shapes': { style: shapes, label: 'Shapes', variants: SEED_VARIANTS },
-  'identicon': { style: identicon, label: 'Identicon', variants: SEED_VARIANTS },
-  'cats': { style: cats, label: 'Cats', options: PLAIN_ANIMAL, variants: SEED_VARIANTS },
-  'dogs': { style: dogs, label: 'Dogs', options: PLAIN_ANIMAL, variants: SEED_VARIANTS },
-  'gaze-3d': { style: gaze3d, label: 'Gaze 3D', variants: SEED_VARIANTS },
-  'voxel-art': { style: voxelArt, label: 'Voxel Art', variants: SEED_VARIANTS },
-  'clay': { style: clay, label: 'Clay', variants: SEED_VARIANTS },
-  'voxel-bot': { style: voxelBot, label: 'Voxel Bot', variants: SEED_VARIANTS },
-  'critters': { style: critters, label: 'Critters', variants: SEED_VARIANTS },
+  'initials': { bundled: initials, load: () => Promise.resolve(initials), label: 'Initials' },
+  'initial-face': { load: () => import('@dicebear/styles/initial-face.json').then((module) => module.default), label: 'Initial Face', variants: EYE_VARIANTS },
+  'bottts-neutral': { load: () => import('@dicebear/styles/bottts-neutral.json').then((module) => module.default), label: 'Bottts Neutral', variants: SEED_VARIANTS },
+  'pixel-art': { load: () => import('@dicebear/styles/pixel-art.json').then((module) => module.default), label: 'Pixel Art', variants: SEED_VARIANTS },
+  'fun-emoji': { load: () => import('@dicebear/styles/fun-emoji.json').then((module) => module.default), label: 'Fun Emoji', variants: SEED_VARIANTS },
+  'lorelei': { load: () => import('@dicebear/styles/lorelei.json').then((module) => module.default), label: 'Lorelei', options: PORTRAIT_BG, variants: SEED_VARIANTS },
+  'adventurer-neutral': { load: () => import('@dicebear/styles/adventurer-neutral.json').then((module) => module.default), label: 'Adventurer Neutral', options: PORTRAIT_BG, variants: SEED_VARIANTS },
+  'shapes': { load: () => import('@dicebear/styles/shapes.json').then((module) => module.default), label: 'Shapes', variants: SEED_VARIANTS },
+  'identicon': { load: () => import('@dicebear/styles/identicon.json').then((module) => module.default), label: 'Identicon', variants: SEED_VARIANTS },
+  'cats': { load: () => import('@dicebear/styles/cats.json').then((module) => module.default), label: 'Cats', options: PLAIN_ANIMAL, variants: SEED_VARIANTS },
+  'dogs': { load: () => import('@dicebear/styles/dogs.json').then((module) => module.default), label: 'Dogs', options: PLAIN_ANIMAL, variants: SEED_VARIANTS },
+  'gaze-3d': { load: () => import('@dicebear/styles/gaze-3d.json').then((module) => module.default), label: 'Gaze 3D', variants: SEED_VARIANTS },
+  'voxel-art': { load: () => import('@dicebear/styles/voxel-art.json').then((module) => module.default), label: 'Voxel Art', variants: SEED_VARIANTS },
+  'clay': { load: () => import('@dicebear/styles/clay.json').then((module) => module.default), label: 'Clay', variants: SEED_VARIANTS },
+  'voxel-bot': { load: () => import('@dicebear/styles/voxel-bot.json').then((module) => module.default), label: 'Voxel Bot', variants: SEED_VARIANTS },
+  'critters': { load: () => import('@dicebear/styles/critters.json').then((module) => module.default), label: 'Critters', variants: SEED_VARIANTS },
 };
 
 /** Union type of all supported DiceBear style keys. */

@@ -1,10 +1,29 @@
 import { DICEBEAR_STYLES, DEFAULT_AVATAR_STYLE, AVATAR_VARIANT_SEEDS, INITIAL_FACE_EYE_VARIANTS } from '@/lib/avatars';
 
 describe('DICEBEAR_STYLES', () => {
-  test('initials and initial-face are distinct styles, not the same one', () => {
-    expect(DICEBEAR_STYLES['initials']).toBeDefined();
-    expect(DICEBEAR_STYLES['initial-face']).toBeDefined();
-    expect(DICEBEAR_STYLES['initials'].style).not.toBe(DICEBEAR_STYLES['initial-face'].style);
+  test('initials and initial-face are distinct styles, not the same one', async () => {
+    const [initials, initialFace] = await Promise.all([
+      DICEBEAR_STYLES['initials'].load(),
+      DICEBEAR_STYLES['initial-face'].load(),
+    ]);
+    expect(initials).not.toBe(initialFace);
+  });
+
+  test.each(Object.keys(DICEBEAR_STYLES))('%s loads a DiceBear style definition', async (key) => {
+    await expect(DICEBEAR_STYLES[key].load()).resolves.toMatchObject({
+      canvas: expect.any(Object),
+      components: expect.any(Object),
+    });
+  });
+
+  test('only the default style ships in the bundle; every other one loads on first use', async () => {
+    for (const [key, entry] of Object.entries(DICEBEAR_STYLES)) {
+      if (key === DEFAULT_AVATAR_STYLE) {
+        expect(entry.bundled).toBe(await entry.load());
+      } else {
+        expect(entry.bundled).toBeUndefined();
+      }
+    }
   });
 
   test('initials has label "Initials"', () => {
@@ -15,27 +34,12 @@ describe('DICEBEAR_STYLES', () => {
     expect(DICEBEAR_STYLES['initial-face'].label).toBe('Initial Face');
   });
 
-  test('bottts-neutral is defined with a style', () => {
-    expect(DICEBEAR_STYLES['bottts-neutral']).toBeDefined();
-    expect(DICEBEAR_STYLES['bottts-neutral'].style).toBeDefined();
-  });
-
-  test('adventurer-neutral is defined with a style', () => {
-    expect(DICEBEAR_STYLES['adventurer-neutral']).toBeDefined();
-    expect(DICEBEAR_STYLES['adventurer-neutral'].style).toBeDefined();
-  });
-
   test('bottts (old key) is no longer in DICEBEAR_STYLES', () => {
     expect(DICEBEAR_STYLES['bottts']).toBeUndefined();
   });
 
   test('adventurer (old key) is no longer in DICEBEAR_STYLES', () => {
     expect(DICEBEAR_STYLES['adventurer']).toBeUndefined();
-  });
-
-  test('lorelei is defined with a style', () => {
-    expect(DICEBEAR_STYLES['lorelei']).toBeDefined();
-    expect(DICEBEAR_STYLES['lorelei'].style).toBeDefined();
   });
 
   test('lorelei has backgroundColor options so it renders visibly', () => {

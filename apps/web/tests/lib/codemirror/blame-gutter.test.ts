@@ -16,8 +16,15 @@ import {
 
 // Real DiceBear needs structuredClone, which jsdom lacks; the stub keeps the chosen style queryable.
 jest.mock('@/lib/avatar-svg', () => ({
-  buildAvatarSvg: (avatarKey: string | null, name: string, _token: string, options?: { animated?: boolean }) =>
-    `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}" data-animated="${String(options?.animated)}"></svg>`,
+  renderAvatarInto: (
+    element: Element,
+    avatarKey: string | null,
+    name: string,
+    _token: string,
+    options?: { animated?: boolean },
+  ) => {
+    element.innerHTML = `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}" data-animated="${String(options?.animated)}"></svg>`;
+  },
 }));
 
 describe('formatBlameDate', () => {

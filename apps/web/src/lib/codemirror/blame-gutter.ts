@@ -18,7 +18,7 @@
  */
 import { StateEffect, StateField, type Extension, type Transaction } from '@codemirror/state';
 import { GutterMarker, gutter } from '@codemirror/view';
-import { buildAvatarSvg } from '@/lib/avatar-svg';
+import { renderAvatarInto } from '@/lib/avatar-svg';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 
 /** Whether a blame line's author is known — a tokenized style, never a literal color. */
@@ -280,8 +280,7 @@ class BlameGutterMarker extends GutterMarker {
     if (this.info.hasAuthor) {
       holder.className = 'cm-blame-avatar inline-block shrink-0 overflow-hidden rounded-full';
       blameAvatarCount += 1;
-      // nosemgrep: javascript.browser.security.insecure-document-method.insecure-document-method -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML
-      holder.innerHTML = buildAvatarSvg(this.info.avatarKey ?? null, this.info.authorLabel, `blame-${blameAvatarCount}`, { animated: false });
+      renderAvatarInto(holder, this.info.avatarKey ?? null, this.info.authorLabel, `blame-${blameAvatarCount}`, { animated: false });
       return holder;
     }
     holder.className =

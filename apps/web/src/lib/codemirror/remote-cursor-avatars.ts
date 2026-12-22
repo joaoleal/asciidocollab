@@ -3,7 +3,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { ySyncFacet } from 'y-codemirror.next';
-import { buildAvatarSvg } from '@/lib/avatar-svg';
+import { renderAvatarInto } from '@/lib/avatar-svg';
 
 /** Fallbacks matching the stock plugin, used when a peer publishes no colour/name. */
 const DEFAULT_CARET_COLOR = '#30bced';
@@ -155,8 +155,7 @@ export class RemoteCaretWidget extends WidgetType {
     flag.className = 'cm-remoteCaret-flag';
     const avatar = document.createElement('span');
     avatar.className = 'cm-remoteCaret-avatar';
-    // nosemgrep: javascript.browser.security.insecure-document-method.insecure-document-method -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML
-    avatar.innerHTML = buildAvatarSvg(this.user.avatarKey, this.user.name, `caret-${this.clientId}`, { animated: false });
+    renderAvatarInto(avatar, this.user.avatarKey, this.user.name, `caret-${this.clientId}`, { animated: false });
     const name = document.createElement('span');
     name.className = 'cm-remoteCaret-name';
     name.textContent = this.user.name;

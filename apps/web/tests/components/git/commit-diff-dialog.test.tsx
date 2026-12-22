@@ -21,7 +21,14 @@ jest.mock('@/lib/api/members', () => ({
 jest.mock('@/lib/avatar-svg', () => ({
   buildAvatarSvg: (avatarKey: string | null, name: string) =>
     `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}"></svg>`,
+  // Every style counts as loaded, so the avatar draws on the first render.
+  isAvatarStyleLoaded: () => true,
+  loadAvatarStyle: () => Promise.resolve(),
+  subscribeToAvatarStyles: () => mockUnsubscribe,
 }));
+
+/** Nothing ever loads, so there is nothing to stop listening for. */
+function mockUnsubscribe(): void {}
 
 const mockList = jest.mocked(listChangedFiles);
 const mockFileDiff = jest.mocked(getFileDiff);

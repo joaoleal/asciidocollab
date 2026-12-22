@@ -1,5 +1,5 @@
 import { Avatar, Style } from '@dicebear/core';
-import { buildAvatarSvg } from '@/lib/avatar-svg';
+import { buildAvatarSvg, loadAvatarStyle } from '@/lib/avatar-svg';
 import { DEFAULT_AVATAR_STYLE, DICEBEAR_STYLES } from '@/lib/avatars';
 
 // Runs the installed DiceBear core, unmocked. The core validates every option against the style
@@ -25,6 +25,10 @@ function idsOf(svg: string): string[] {
 }
 
 describe('buildAvatarSvg with the installed DiceBear', () => {
+  beforeAll(async () => {
+    await Promise.all(Object.keys(DICEBEAR_STYLES).map((styleKey) => loadAvatarStyle(styleKey)));
+  });
+
   test.each(ALL_AVATAR_KEYS)('renders %s as a container-sized SVG', (avatarKey) => {
     const svg = buildAvatarSvg(avatarKey, 'Ada Lovelace', 'token');
 
@@ -35,10 +39,10 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
 
   test.each(['bottts-neutral:1', 'pixel-art:1', 'lorelei:1'])(
     'sizes only the root of %s and leaves the drawing\'s own dimensions alone',
-    (avatarKey) => {
+    async (avatarKey) => {
       const [styleKey, seed] = avatarKey.split(':');
       const entry = DICEBEAR_STYLES[styleKey];
-      const raw = new Avatar(new Style(entry.style), { ...entry.options, seed }).toString();
+      const raw = new Avatar(new Style(await entry.load()), { ...entry.options, seed }).toString();
 
       expect(innerDimensions(buildAvatarSvg(avatarKey, 'Ada Lovelace', 'token'))).toEqual(innerDimensions(raw));
     },
@@ -103,5 +107,113 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
       expect(svg).not.toContain('data-dicebear-component="scene"');
       expect(svg).toMatch(new RegExp(`fill="(${(palette as string[]).join('|')})"`));
     }
+  });
+});
+
+type FreshModules = typeof import('@/lib/avatar-svg') & { styles: typeof DICEBEAR_STYLES };
+
+/** Fresh copies of the module and the catalogue it reads, so its cache of loaded styles starts empty. */
+async function freshAvatarSvg(): Promise<FreshModules> {
+  let fresh: FreshModules | undefined;
+  await jest.isolateModulesAsync(async () => {
+    const avatarSvg = await import('@/lib/avatar-svg');
+    const { DICEBEAR_STYLES: styles } = await import('@/lib/avatars');
+    fresh = { ...avatarSvg, styles };
+  });
+  return fresh!;
+}
+
+describe('loading style definitions on demand', () => {
+  test('the default style draws at once, without loading anything', async () => {
+    const { buildAvatarSvg: build, isAvatarStyleLoaded } = await freshAvatarSvg();
+
+    expect(isAvatarStyleLoaded('initials')).toBe(true);
+    expect(build('initials', 'Ada Lovelace', 'token')).toContain('>AL</text>');
+  });
+
+  test('any other style draws nothing until its definition has loaded', async () => {
+    const { buildAvatarSvg: build, isAvatarStyleLoaded, loadAvatarStyle: load } = await freshAvatarSvg();
+
+    expect(isAvatarStyleLoaded('cats:3')).toBe(false);
+    expect(build('cats:3', 'Ada Lovelace', 'token')).toBeNull();
+
+    await load('cats:3');
+
+    expect(isAvatarStyleLoaded('cats:7')).toBe(true);
+    expect(build('cats:3', 'Ada Lovelace', 'token')).toMatch(/^<svg/);
+  });
+
+  test('an unknown style counts as the default, so it never waits', async () => {
+    const { buildAvatarSvg: build, isAvatarStyleLoaded } = await freshAvatarSvg();
+
+    expect(isAvatarStyleLoaded('no-such-style')).toBe(true);
+    expect(build('no-such-style', 'Ada Lovelace', 'token')).toContain('>AL</text>');
+  });
+
+  test('tells subscribers when a style arrives, and stops once they unsubscribe', async () => {
+    const { loadAvatarStyle: load, subscribeToAvatarStyles } = await freshAvatarSvg();
+    const listener = jest.fn();
+    const unsubscribe = subscribeToAvatarStyles(listener);
+
+    await load('dogs');
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    await load('clay');
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  test('asks for each definition once, however many avatars wait on it', async () => {
+    const { loadAvatarStyle: load, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['voxel-bot'], 'load');
+
+    await Promise.all([load('voxel-bot:1'), load('voxel-bot:2'), load('voxel-bot')]);
+    await load('voxel-bot:3');
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  test('a failed load is not remembered, so the next avatar tries again', async () => {
+    const { loadAvatarStyle: load, isAvatarStyleLoaded, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['critters'], 'load').mockRejectedValueOnce(new Error('chunk failed'));
+
+    await expect(load('critters')).rejects.toThrow('chunk failed');
+    expect(isAvatarStyleLoaded('critters')).toBe(false);
+
+    await load('critters');
+    expect(isAvatarStyleLoaded('critters')).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+});
+
+describe('renderAvatarInto', () => {
+  test('fills the element at once when the style is ready, and later when it is not', async () => {
+    const { renderAvatarInto, loadAvatarStyle: load } = await freshAvatarSvg();
+    const ready = { innerHTML: '' };
+    const waiting = { innerHTML: '' };
+
+    renderAvatarInto(ready, 'initials', 'Ada Lovelace', 'ready');
+    renderAvatarInto(waiting, 'shapes:2', 'Ada Lovelace', 'waiting');
+
+    expect(ready.innerHTML).toContain('>AL</text>');
+    expect(waiting.innerHTML).toBe('');
+
+    await load('shapes:2');
+
+    expect(waiting.innerHTML).toMatch(/^<svg/);
+  });
+
+  test('leaves the element empty when the style cannot load', async () => {
+    const { renderAvatarInto, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['identicon'], 'load').mockRejectedValueOnce(new Error('chunk failed'));
+    const element = { innerHTML: '' };
+
+    renderAvatarInto(element, 'identicon:4', 'Ada Lovelace', 'token');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(element.innerHTML).toBe('');
+    spy.mockRestore();
   });
 });
