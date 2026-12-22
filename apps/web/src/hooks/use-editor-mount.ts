@@ -382,6 +382,8 @@ export function useEditorMount({
   const [grammarSlow, setGrammarSlow] = useState(false);
   // When the current grammar engine has been loading long enough for the fallback to take over.
   const grammarPatienceEnds = useRef(0);
+  // The dialect the grammar engine was last given, so a new view does not set it again.
+  const grammarDialectApplied = useRef<string | null>(null);
   const grammarWanted = grammarEnabled && grammarLanguageIsEnglish;
   const nspellRuns = spellcheckEnabled && !grammarActive && (!grammarWanted || grammarFailed || grammarSlow);
   const includePathsReference = useRef<string[]>(includePaths);
@@ -884,9 +886,12 @@ export function useEditorMount({
       // triggers runs on the old dialect and flags British spellings in an American document (or the
       // reverse) until the next keystroke. A rejection here is not fatal — the client reports its own
       // failed status — so it is swallowed and warm-up proceeds to report it.
-      const dialectApplied = client
+      // Only a real change is sent: setting the dialect empties the client's cached results, and this
+      // effect also runs for every new view (a file switch) with the dialect unchanged.
+      const dialectApplied = client && grammarDialectApplied.current !== grammarDialect
         ? client.setDialect(grammarDialect).catch(() => undefined)
         : Promise.resolve(undefined);
+      grammarDialectApplied.current = grammarDialect;
       if (!client) {
         client = createHarperWorkerClient(createHarperEngine(grammarDialect));
         harperClientReference.current = client;

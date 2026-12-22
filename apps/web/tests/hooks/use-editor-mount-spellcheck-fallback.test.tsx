@@ -5,7 +5,7 @@ jest.mock('@/lib/codemirror/asciidoc-language', () => ({ asciidoc: () => [] }));
 jest.mock('@/lib/create-harper-worker', () => ({ createHarperEngine: () => ({}) }));
 
 /** The engine as this suite drives it: it stays on `loading` until a test finishes its warm-up. */
-const engine = { status: 'loading', listeners: new Set<() => void>(), finish: (): void => undefined };
+const engine = { status: 'loading', listeners: new Set<() => void>(), finish: (): void => undefined, dialectChanges: 0 };
 jest.mock('@/lib/codemirror/harper/harper-worker-client', () => ({
   ...(jest.requireActual('@/lib/codemirror/harper/harper-worker-client') as object),
   createHarperWorkerClient: () => ({
@@ -15,7 +15,7 @@ jest.mock('@/lib/codemirror/harper/harper-worker-client', () => ({
       return () => engine.listeners.delete(listener);
     },
     isReady: () => engine.status === 'ready',
-    setDialect: async () => undefined,
+    setDialect: async () => { engine.dialectChanges += 1; },
     warmUp: () => new Promise<void>((resolve) => { engine.finish = resolve; }),
     lint: async () => [],
     resetWords: async () => undefined,
@@ -76,6 +76,7 @@ describe('the fallback spell checker', () => {
   beforeEach(() => {
     engine.status = 'loading';
     engine.listeners.clear();
+    engine.dialectChanges = 0;
     spellcheckers.length = 0;
     grammarLinters = 0;
   });
@@ -157,6 +158,15 @@ describe('the fallback spell checker', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('keeps the engine\'s settings, and so its cached results, when only the file changes', async () => {
+    const { rerender } = render(<Harness grammarEnabled remountKey="first" />);
+    await act(async () => { await Promise.resolve(); });
+    await finishWarmUp('ready');
+    await act(async () => { rerender(<Harness grammarEnabled remountKey="second" />); });
+    await finishWarmUp('ready');
+    expect(engine.dialectChanges).toBe(0);
   });
 
   it('takes over when the grammar engine fails to load', async () => {
