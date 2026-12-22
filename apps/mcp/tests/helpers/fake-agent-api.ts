@@ -32,10 +32,16 @@ export interface CannedAnswer {
   readonly json?: unknown;
   /** Raw bytes, sent as they are. */
   readonly bytes?: Buffer;
+  /**
+   * Writes a long-lived answer, such as an event stream, after the headers; ends it when it likes.
+   *
+   * @param response - The answer, its headers sent.
+   */
+  readonly stream?: (response: ServerResponse) => void;
 }
 
 /** A route: what it answers, given the call. */
-export type RouteHandler = (call: ReceivedCall) => CannedAnswer;
+export type RouteHandler = (call: ReceivedCall) => CannedAnswer | Promise<CannedAnswer>;
 
 /** An MCP token the stand-in knows: its grant and the agent key it is bound to. */
 interface McpTokenRecord {
@@ -209,7 +215,44 @@ export class FakeAgentApi {
     const url = request.url ?? '/';
     if (request.method === 'POST' && url === '/oauth/token') return this.token(request, body, response);
     if (url.startsWith('/agent/v1/')) return this.agentCall(request, body, response);
+    const metadata = request.method === 'GET' ? this.metadata(url) : undefined;
+    if (metadata !== undefined) {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(metadata));
+      return;
+    }
     response.writeHead(404).end();
+  }
+
+  /**
+   * The discovery documents, shaped as the API serves them: the MCP resource's protected resource
+   * metadata (RFC 9728) and the authorization server metadata (RFC 8414).
+   *
+   * @param url - The path asked for.
+   * @returns The document, or undefined for another path.
+   */
+  private metadata(url: string): unknown {
+    if (url === '/.well-known/oauth-protected-resource/mcp') {
+      return {
+        resource: `${this.publicUrl}/mcp`,
+        authorization_servers: [this.publicUrl],
+        scopes_supported: ['projects:read', 'files:read'],
+        bearer_methods_supported: ['header'],
+        dpop_bound_access_tokens_required: true,
+        dpop_signing_alg_values_supported: ['ES256', 'EdDSA'],
+      };
+    }
+    if (url === '/.well-known/oauth-authorization-server') {
+      return {
+        issuer: this.publicUrl,
+        authorization_endpoint: `${this.publicUrl}/oauth/authorize`,
+        token_endpoint: `${this.publicUrl}/oauth/token`,
+        response_types_supported: ['code'],
+        grant_types_supported: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:device_code', TOKEN_EXCHANGE_GRANT],
+        code_challenge_methods_supported: ['S256'],
+        dpop_signing_alg_values_supported: ['ES256', 'EdDSA'],
+      };
+    }
+    return undefined;
   }
 
   /**
@@ -305,11 +348,17 @@ export class FakeAgentApi {
     const call: ReceivedCall = { method: request.method ?? '', url, headers: request.headers, body, grantId: record.grantId };
     this.calls.push(call);
     const handler = this.match(request.method ?? '', path.slice('/agent/v1'.length));
-    const answer: CannedAnswer = handler === undefined ? { status: 404, json: { type: 'https://asciidocollab.dev/problems/not_found', title: 'Not Found', status: 404 } } : handler(call);
+    const answer: CannedAnswer = handler === undefined ? { status: 404, json: { type: 'https://asciidocollab.dev/problems/not_found', title: 'Not Found', status: 404 } } : await handler(call);
     const headers: Record<string, string> = { 'dpop-nonce': this.nonce, ...answer.headers };
     if (answer.json !== undefined) {
       headers['content-type'] ??= answer.status >= 400 ? 'application/problem+json' : 'application/json';
       response.writeHead(answer.status, headers).end(JSON.stringify(answer.json));
+      return;
+    }
+    if (answer.stream !== undefined) {
+      response.writeHead(answer.status, headers);
+      response.flushHeaders();
+      answer.stream(response);
       return;
     }
     response.writeHead(answer.status, headers).end(answer.bytes ?? Buffer.alloc(0));

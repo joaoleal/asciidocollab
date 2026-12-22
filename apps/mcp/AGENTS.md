@@ -13,14 +13,22 @@ place here; a route the agent interface gains gets its tool here (`src/tools.ts`
 **Tokens.** An agent brings an `MCP`-audience access token, DPoP-bound to its key. On the first request of a session the
 server exchanges it (RFC 8693, `grant_type` token-exchange at `/oauth/token`) for an `AGENT_API` token bound to this
 server's own key, forwarding the agent's proof of that request as `subject_dpop`. The exchanged token is held in
-memory for the session only, reused until less than 60 seconds of its five minutes are left or the agent interface
-refuses it, and dies with the MCP token. The MCP token is never sent to the agent interface (no token passthrough).
+memory for the session only, reused until 60 seconds of its life are left (half its life, for one living a minute or
+less) or the agent interface refuses it, and dies with the MCP token. The exchange needs the agent's proof of a POST to
+`/mcp`, so a renewed MCP token is first accepted on a POST; a GET stream presenting a token the session has not
+exchanged is refused. The MCP token is never sent to the agent interface (no token passthrough).
 `src/agent-api-client.ts` owns all of this; nothing else talks to the API.
 
 **Every request authenticates.** A session id is never a credential: each MCP request carries its own token and
 proof, the proof is checked here (`src/dpop.ts`, `node:crypto`, no JOSE library) and its `jti` remembered, and a
 token other than the one the session was opened with is exchanged and must belong to the same grant, or the
-session is dropped. The process's own DPoP key is generated at start and never stored.
+session is dropped (`GET /me` names the grant). The process's own DPoP key is generated at start and never stored. It
+does not call `/oauth/introspect`: a token's liveness reaches it through the exchanged token, which dies with it.
+
+**Bounded.** Sessions in total and per grant, requests in progress per session, subscriptions per session, idle
+time, stream age (two hours at most), failed authentications per address, and the request body (derived from the
+instance upload limit by `bodyLimitFor`) are all limits in `src/config.ts`. Subscriptions share one agent event stream
+per project; a stream that ends while no exchanged token is held waits for the next request's credentials.
 
 **Untrusted text.** Tool results carry the agent interface's answers as they came: JSON bodies already wrap people's
 text as `{ untrusted: true, text }`, and a file read is wrapped the same way here. A changes notice comes first.

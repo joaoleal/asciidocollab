@@ -99,6 +99,22 @@ describe('AgentApiClient', () => {
     expect(granted()).toBe(2);
   });
 
+  it('uses a token that lives under a minute for half its life before exchanging again', async () => {
+    const session = h.client.openSession();
+    h.api.exchangedLifetimeSeconds = 30;
+    await session.call({ method: 'GET', path: '/projects' }, subject(h.agentKey));
+    const granted = () => h.api.exchanges.filter((exchange) => exchange.status === 200).length;
+
+    h.clock.now += 14_000;
+    await session.call({ method: 'GET', path: '/projects' }, subject(h.agentKey));
+    const before = granted();
+    h.clock.now += 2000;
+    await session.call({ method: 'GET', path: '/projects' }, subject(h.agentKey));
+
+    expect(before).toBe(1);
+    expect(granted()).toBe(2);
+  });
+
   it('retries once with the server nonce, at the token endpoint and the agent interface', async () => {
     const session = h.client.openSession();
     await session.call({ method: 'GET', path: '/projects' }, subject(h.agentKey));

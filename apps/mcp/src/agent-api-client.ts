@@ -68,13 +68,17 @@ export class ExchangeRefusedError extends Error {
 const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange';
 const ACCESS_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:access_token';
 
-/** An exchanged token is used until less than this much of its life is left. */
+/**
+ * An exchanged token is used until less than this much of its life is left; a token that lives no
+ * longer than this is used for half its life.
+ */
 export const TOKEN_RENEWAL_MARGIN_MS = 60_000;
 
 /** The exchanged token a session holds, in memory only. */
 interface HeldToken {
   readonly token: string;
-  readonly expiresAt: number;
+  /** When it is exchanged again rather than used. */
+  readonly renewAt: number;
 }
 
 /**
@@ -129,7 +133,7 @@ interface ClientState {
 
 /**
  * One MCP session's view of the agent interface. It exchanges the agent's MCP token once, keeps the
- * exchanged token in memory, uses it until less than a minute of its life is left or the agent
+ * exchanged token in memory, uses it until a minute of its life is left (half, for one living a minute or less) or the agent
  * interface refuses it, and only then exchanges again, with the credentials of the MCP request being
  * served. Every call is signed with this server's own key; the MCP token itself never reaches the agent
  * interface.
@@ -207,7 +211,7 @@ export class AgentApiSession {
   }
 
   /**
-   * Gives a usable token: the held one while more than a minute of it is left, else a new exchange.
+   * Gives a usable token: the held one until its renewal time, else a new exchange.
    * Concurrent calls share one exchange.
    *
    * @param subject - Credentials for a new exchange, or null when none can be made.
@@ -216,7 +220,7 @@ export class AgentApiSession {
    */
   private async token(subject: SubjectCredentials | null): Promise<HeldToken> {
     const now = this.state.now();
-    if (this.held !== null && this.held.expiresAt - now >= TOKEN_RENEWAL_MARGIN_MS) return this.held;
+    if (this.held !== null && now < this.held.renewAt) return this.held;
     if (this.pending !== null) return this.pending;
     if (subject === null) throw new ExchangeRefusedError(401, 'reauthentication_required');
     this.pending = this.requestExchange(subject);
@@ -263,7 +267,8 @@ export class AgentApiSession {
         const token = answer['access_token'];
         const expiresIn = answer['expires_in'];
         if (typeof token !== 'string' || typeof expiresIn !== 'number') throw new ExchangeRefusedError(response.status, 'invalid_response');
-        return { token, expiresAt: this.state.now() + expiresIn * 1000 };
+        const lifetime = expiresIn * 1000;
+        return { token, renewAt: this.state.now() + (lifetime > TOKEN_RENEWAL_MARGIN_MS ? lifetime - TOKEN_RENEWAL_MARGIN_MS : lifetime / 2) };
       }
       const code = typeof answer['error'] === 'string' ? answer['error'] : 'invalid_response';
       if (!asksForNonce(response, code) || attempt === 1) throw new ExchangeRefusedError(response.status, code);

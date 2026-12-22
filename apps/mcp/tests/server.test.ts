@@ -1,0 +1,346 @@
+import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
+import { startMcpHarness } from './helpers/mcp-harness.js';
+import type { McpHarness } from './helpers/mcp-harness.js';
+
+const GRANT = '550e8400-e29b-41d4-a716-446655440101';
+const OTHER_GRANT = '550e8400-e29b-41d4-a716-446655440102';
+const RESOURCE_METADATA = 'https://docs.example.test/.well-known/oauth-protected-resource/mcp';
+
+/** The body of an MCP `initialize` request. */
+const INITIALIZE = {
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'raw', version: '1' } },
+};
+
+/** The headers every Streamable HTTP POST carries. */
+const MCP_POST = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+
+/**
+ * Registers the `/me` answer of a grant on the stand-in.
+ *
+ * @param h - The harness.
+ */
+function meRoute(h: McpHarness): void {
+  h.api.route('GET', '/me', (call) => ({
+    status: 200,
+    headers: { 'agent-limits': 'read=1048576; batch=100,262144; upload=1048576' },
+    json: { grant: { id: call.grantId, scopes: ['projects:read'] }, client: { name: 'Agent' } },
+  }));
+  h.api.route('GET', '/projects', () => ({ status: 200, json: { items: [] } }));
+}
+
+/**
+ * Posts one raw MCP message.
+ *
+ * @param h - The harness.
+ * @param headers - Headers to send.
+ * @param body - The JSON-RPC message.
+ * @returns The response.
+ */
+async function post(h: McpHarness, headers: Record<string, string>, body: unknown = INITIALIZE): Promise<Response> {
+  return fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers }, body: JSON.stringify(body) });
+}
+
+describe('the MCP server over Streamable HTTP', () => {
+  let h: McpHarness;
+  beforeEach(async () => {
+    h = await startMcpHarness();
+    meRoute(h);
+  });
+  afterEach(async () => {
+    await h.stop();
+  });
+
+  it('answers a request without credentials 401, naming its protected resource metadata', async () => {
+    const response = await post(h, {});
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toBe(`DPoP algs="ES256 EdDSA", resource_metadata="${RESOURCE_METADATA}"`);
+  });
+
+  it('refuses a bearer token and a token without a valid proof, without echoing either', async () => {
+    const agent = h.agent(GRANT);
+    const bearer = await post(h, { authorization: `Bearer ${agent.token}` });
+    const unproven = await post(h, { authorization: `DPoP ${agent.token}`, dpop: 'not-a-proof' });
+    const bodies = `${await bearer.text()}${await unproven.text()}`;
+
+    expect([bearer.status, unproven.status]).toEqual([401, 401]);
+    expect(unproven.headers.get('www-authenticate')).toContain('error="invalid_dpop_proof"');
+    expect(bodies).not.toContain(agent.token);
+  });
+
+  it('refuses a request from a web page of another origin, and serves one from its own', async () => {
+    const agent = h.agent(GRANT);
+    const foreign = await post(h, { ...h.authHeaders(agent), origin: 'https://evil.example.test' });
+    const own = await post(h, { ...h.authHeaders(agent), origin: 'https://docs.example.test' });
+
+    expect(foreign.status).toBe(403);
+    expect(own.status).toBe(200);
+  });
+
+  it('opens a session by exchanging the agent token once, and serves its requests without exchanging again', async () => {
+    const { client } = await h.connect(h.agent(GRANT));
+
+    await client.listTools();
+    await client.callTool({ name: 'list_projects', arguments: {} });
+    await client.callTool({ name: 'list_projects', arguments: {} });
+
+    expect(h.api.exchanges.filter((exchange) => exchange.status === 200)).toHaveLength(1);
+    await client.close();
+  });
+
+  it('refuses a token the authorization server will not exchange, and opens no session', async () => {
+    const stranger = { ...h.agent(GRANT), token: 'never-issued' };
+
+    const response = await post(h, h.authHeaders(stranger));
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('error="invalid_token"');
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  it('never takes a session id as a credential: another person presenting it is refused and the session ends', async () => {
+    const { client, transport } = await h.connect(h.agent(GRANT));
+    const sessionId = transport.sessionId ?? '';
+    const intruder = h.agent(OTHER_GRANT);
+
+    const stolen = await post(h, { ...h.authHeaders(intruder), 'mcp-session-id': sessionId, 'mcp-protocol-version': LATEST_PROTOCOL_VERSION }, {
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/list',
+    });
+
+    expect(stolen.status).toBe(401);
+    expect(h.mcp.sessionCount()).toBe(0);
+    await expect(client.listTools()).rejects.toThrow();
+  });
+
+  it('refuses a request on a session that carries no credentials, and keeps the session', async () => {
+    const { client, transport } = await h.connect(h.agent(GRANT));
+
+    const bare = await post(h, { 'mcp-session-id': transport.sessionId ?? '' }, { jsonrpc: '2.0', id: 9, method: 'tools/list' });
+
+    expect(bare.status).toBe(401);
+    expect(h.mcp.sessionCount()).toBe(1);
+    await client.close();
+  });
+
+  it('takes a renewed token of the same grant on an open session', async () => {
+    const agent = h.agent(GRANT);
+    const { client } = await h.connect(agent);
+    agent.token = 'renewed-token';
+    h.api.issueMcpToken(agent.token, GRANT, agent.key.thumbprint);
+
+    const tools = await client.listTools();
+
+    expect(tools.tools.length).toBeGreaterThan(0);
+    expect(h.api.exchanges.filter((exchange) => exchange.status === 200).map((exchange) => exchange.subject)).toContain('renewed-token');
+    await client.close();
+  });
+
+  it('refuses a proof it has already seen', async () => {
+    const agent = h.agent(GRANT);
+    const headers = h.authHeaders(agent);
+    const first = await post(h, headers);
+    const replayed = await post(h, headers);
+
+    expect(first.status).toBe(200);
+    expect(replayed.status).toBe(401);
+  });
+
+  it('limits failed authentications per address', async () => {
+    const statuses: number[] = [];
+    await h.stop();
+    h = await startMcpHarness({ failedAuthentication: { max: 3, windowMs: 60_000 } });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await post(h, { authorization: 'DPoP wrong', dpop: 'wrong' });
+      statuses.push(response.status);
+    }
+
+    expect(statuses).toEqual([401, 401, 401, 429, 429]);
+  });
+
+  it('opens no session past the configured number', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxSessions: 1 });
+    meRoute(h);
+    await h.connect(h.agent(GRANT));
+
+    const second = await post(h, h.authHeaders(h.agent(GRANT)));
+
+    expect(second.status).toBe(503);
+    expect(h.mcp.sessionCount()).toBe(1);
+  });
+
+  it('opens no more sessions for one grant than it allows, while other grants still open theirs', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxSessionsPerGrant: 1 });
+    meRoute(h);
+    await h.connect(h.agent(GRANT));
+
+    const sameGrant = await post(h, h.authHeaders(h.agent(GRANT)));
+    const otherGrant = await post(h, h.authHeaders(h.agent(OTHER_GRANT)));
+
+    expect([sameGrant.status, otherGrant.status]).toEqual([503, 200]);
+  });
+
+  it('refuses the session token presented with a proof of another key', async () => {
+    const agent = h.agent(GRANT);
+    const { client, transport } = await h.connect(agent);
+    const thief = { ...h.agent(GRANT), token: agent.token };
+
+    const stolen = await post(h, { ...h.authHeaders(thief), 'mcp-session-id': transport.sessionId ?? '', 'mcp-protocol-version': LATEST_PROTOCOL_VERSION }, {
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/list',
+    });
+
+    expect(stolen.status).toBe(401);
+    expect(stolen.headers.get('www-authenticate')).toContain('error="invalid_token"');
+    await client.close();
+  });
+
+  it('closes a session nobody used for its idle time', async () => {
+    await h.stop();
+    h = await startMcpHarness({ sessionIdleMs: 50 });
+    meRoute(h);
+    const opened = await post(h, h.authHeaders(h.agent(GRANT)));
+    await opened.text();
+    expect(h.mcp.sessionCount()).toBe(1);
+
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  it('answers 429 past the requests one session may have in progress', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxConcurrentRequestsPerSession: 1 });
+    meRoute(h);
+    const gate = Promise.withResolvers<void>();
+    h.api.route('GET', '/projects', async () => {
+      await gate.promise;
+      return { status: 200, json: { items: [] } };
+    });
+    const agent = h.agent(GRANT);
+    const { client, transport } = await h.connect(agent);
+    const slow = client.callTool({ name: 'list_projects', arguments: {} });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const second = await post(h, { ...h.authHeaders(agent), 'mcp-session-id': transport.sessionId ?? '', 'mcp-protocol-version': LATEST_PROTOCOL_VERSION }, {
+      jsonrpc: '2.0',
+      id: 99,
+      method: 'tools/list',
+    });
+    gate.resolve();
+    await slow;
+
+    expect(second.status).toBe(429);
+    await client.close();
+  });
+
+  it('refuses a body over its limit before reading it', async () => {
+    const agent = h.agent(GRANT);
+    const response = await fetch(h.localUrl, {
+      method: 'POST',
+      headers: { ...MCP_POST, ...h.authHeaders(agent) },
+      body: JSON.stringify({ ...INITIALIZE, padding: 'x'.repeat(h.mcp.bodyLimit) }),
+    });
+
+    expect(response.status).toBe(413);
+  });
+
+  it('closes a listening stream once it reaches its maximum age', async () => {
+    await h.stop();
+    h = await startMcpHarness({ streamMaxAgeMs: 200 });
+    meRoute(h);
+    const agent = h.agent(GRANT);
+    const opened = await post(h, h.authHeaders(agent));
+    const sessionId = opened.headers.get('mcp-session-id') ?? '';
+    await opened.text();
+
+    const stream = await fetch(h.localUrl, {
+      method: 'GET',
+      headers: { ...h.authHeaders(agent, 'GET'), accept: 'text/event-stream', 'mcp-session-id': sessionId, 'mcp-protocol-version': LATEST_PROTOCOL_VERSION },
+    });
+    const started = Date.now();
+    await stream.text();
+
+    expect(stream.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('answers 404 off its paths, 400 for a message that opens no session, and 404 for a session it does not know', async () => {
+    const agent = h.agent(GRANT);
+    const elsewhere = await fetch(h.localUrl.replace('/mcp', '/admin'));
+    const noSession = await post(h, h.authHeaders(agent), { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const unknown = await post(h, { ...h.authHeaders(agent), 'mcp-session-id': '550e8400-e29b-41d4-a716-446655440999' }, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const garbled = await fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...h.authHeaders(agent) }, body: '{"jsonrpc":' });
+
+    expect([elsewhere.status, noSession.status, unknown.status, garbled.status]).toEqual([404, 400, 404, 400]);
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  it('ends a session its client deletes', async () => {
+    const agent = h.agent(GRANT);
+    const { transport } = await h.connect(agent);
+    expect(h.mcp.sessionCount()).toBe(1);
+
+    await transport.terminateSession();
+
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  it('opens no session when the agent interface cannot say which grant the token acts under', async () => {
+    h.api.route('GET', '/me', () => ({ status: 500, json: { status: 500 } }));
+
+    const response = await post(h, h.authHeaders(h.agent(GRANT)));
+
+    expect(response.status).toBe(502);
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  it('ends the session once its MCP token is revoked, answering the tool call with an error', async () => {
+    h.api.exchangedLifetimeSeconds = 1;
+    // Half of one second: the session exchanges again for every call after that.
+    const agent = h.agent(GRANT);
+    const { client } = await h.connect(agent);
+    h.api.revokeMcpToken(agent.token);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    const result = await client.callTool({ name: 'list_projects', arguments: {} });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(result.isError).toBe(true);
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  it('counts failed authentications by the forwarded address when it sits behind the edge proxy', async () => {
+    await h.stop();
+    h = await startMcpHarness({ trustProxy: true, failedAuthentication: { max: 1, windowMs: 60_000 } });
+    const statuses: number[] = [];
+    for (const address of ['203.0.113.1', '203.0.113.1', '203.0.113.2']) {
+      const response = await post(h, { authorization: 'DPoP wrong', dpop: 'wrong', 'x-forwarded-for': `${address}, 10.0.0.2` });
+      statuses.push(response.status);
+    }
+
+    expect(statuses).toEqual([401, 429, 401]);
+  });
+
+  it('refuses a request whose DPoP proof is missing', async () => {
+    const agent = h.agent(GRANT);
+
+    const response = await post(h, { authorization: `DPoP ${agent.token}` });
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('error="invalid_dpop_proof"');
+  });
+
+  it('answers its health check without credentials', async () => {
+    const response = await fetch(h.localUrl.replace('/mcp', '/health'));
+
+    expect(response.status).toBe(200);
+  });
+});
