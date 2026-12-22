@@ -20,6 +20,9 @@ e2e_git_env() {
   # Beside the file storage, never inside it: a pull would stage it as project content.
   export ASCIIDOCOLLAB_GIT_CONFLICT_STORE_ROOT="$ROOT/.local/e2e/git-conflicts"
   export ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT="$ROOT/.local/e2e/git-remotes"
+  # A spec that waits for a colleague's push to show as "pull available" (apps/web/e2e/helpers/git.ts
+  # pullViaUi) has what is left of its 45 s after the push; the 10 s production sweep could eat it.
+  export ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS=3000
 }
 
 # Starts both and returns once they accept connections. Fails when either exits first.

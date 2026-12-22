@@ -389,6 +389,9 @@ jobs:
           until (exec 3<>/dev/tcp/127.0.0.1/4010) 2>/dev/null; do sleep 1; done
           echo "Git remote and git worker are ready."
         env:
+          # Matches scripts/lib/e2e-git.sh: a spec waiting for a colleague's push to show as "pull available"
+          # (apps/web/e2e/helpers/git.ts pullViaUi) has only what is left of its 45 s after the push.
+          ASCIIDOCOLLAB_GIT_WORKER_BACKGROUND_REFRESH_INTERVAL_MS: 3000
           ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:asciidocollab@localhost:5432/asciidocollab
           ASCIIDOCOLLAB_STORAGE_PATH: ${{ github.workspace }}/.local/e2e/storage
           # The worker edits open documents through the collaboration server.
