@@ -59,6 +59,12 @@ function tapEnter(element: Element): void {
   }
 }
 
+/** Moves keyboard focus to an element the way a Tab press does: the key first, then the focus. */
+function tabTo(element: Element): void {
+  fireEvent.keyDown(document, { key: 'Tab' });
+  fireEvent.focus(element);
+}
+
 describe('DisplayNameCard with avatar picker', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -91,7 +97,7 @@ describe('DisplayNameCard with avatar picker', () => {
     render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
     const tile = screen.getByRole('button', { name: /Pixel Art/ });
 
-    fireEvent.focus(tile);
+    tabTo(tile);
     expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
 
     fireEvent.blur(tile);
@@ -103,7 +109,7 @@ describe('DisplayNameCard with avatar picker', () => {
     const focused = screen.getByRole('button', { name: /Pixel Art/ });
     const other = screen.getByRole('button', { name: /Initial Face/ });
 
-    fireEvent.focus(focused);
+    tabTo(focused);
     fireEvent.pointerEnter(other);
     fireEvent.pointerLeave(other);
 
@@ -117,29 +123,32 @@ describe('DisplayNameCard with avatar picker', () => {
     fireEvent.pointerEnter(tile);
     fireEvent.pointerDown(tile);
     fireEvent.focus(tile);
+    fireEvent.pointerUp(tile);
     fireEvent.pointerLeave(tile);
 
     expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
   });
 
-  test('after clicking a tile that already had focus, keyboard focus still previews', () => {
+  test('a tap does not pin the preview, though its focus arrives after the finger lifts', () => {
     render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
     const tile = screen.getByRole('button', { name: /Pixel Art/ });
 
+    // The order a touch browser sends: the press, the lift, the leave, then the emulated focus.
     fireEvent.pointerDown(tile);
     fireEvent.pointerUp(tile);
-    fireEvent.focus(screen.getByRole('button', { name: /Initial Face/ }));
+    fireEvent.pointerLeave(tile);
+    fireEvent.focus(tile);
 
-    expect(screen.getByTestId('avatar-initial-face')).toHaveAttribute('data-motion', 'always');
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
   });
 
-  test('a press dragged off its tile does not stop the next keyboard focus from previewing', () => {
+  test('after any pointer press, keyboard focus previews again', () => {
     render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
     const tile = screen.getByRole('button', { name: /Pixel Art/ });
 
     fireEvent.pointerDown(tile);
     fireEvent.pointerLeave(tile);
-    fireEvent.focus(screen.getByRole('button', { name: /Initial Face/ }));
+    tabTo(screen.getByRole('button', { name: /Initial Face/ }));
 
     expect(screen.getByTestId('avatar-initial-face')).toHaveAttribute('data-motion', 'always');
   });

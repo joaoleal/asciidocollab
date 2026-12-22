@@ -175,6 +175,7 @@ export class RemoteCaretWidget extends WidgetType {
    * Stops waiting for the avatar's style once CodeMirror discards the caret.
    *
    * @param dom - The caret element {@link toDOM} built.
+   * @throws {never} Releasing cannot fail; for an avatar that already drew it does nothing.
    */
   override destroy(dom: HTMLElement): void {
     avatarReleases.get(dom)?.();

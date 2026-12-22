@@ -1,7 +1,7 @@
 "use client";
 
 import { Pressable } from "@/components/ui/pressable";
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -43,8 +43,24 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
   // stay still. Tracked apart, so the mouse passing over one tile never stops the focused one.
   const [hoveredStyle, setHoveredStyle] = useState<string | null>(null);
   const [focusedStyle, setFocusedStyle] = useState<string | null>(null);
-  // A click focuses the tile too; that focus is the pointer's, so it must not outlast the hover.
-  const pointerPressedReference = useRef(false);
+  // Focus previews only when the keyboard moved it. A click or tap focuses the tile too (a tap's focus
+  // arrives after the finger has lifted), and that preview would outlast the pointer, so the latest
+  // input decides: a key press since the last pointer press means the keyboard is in use.
+  const keyboardInUseReference = useRef(false);
+  useEffect(() => {
+    const onKeyDown = () => {
+      keyboardInUseReference.current = true;
+    };
+    const onPointerDown = () => {
+      keyboardInUseReference.current = false;
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, []);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -128,27 +144,12 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                     aria-pressed={selectedStyle === key}
                     onClick={() => setSelectedAvatarKey(key)}
                     onPointerEnter={(event) => {
-                      // A tap sends no matching leave, so touch never starts a preview.
+                      // Only a hovering pointer previews: a tap is a choice, not a look.
                       if (event.pointerType !== "touch") setHoveredStyle(key);
                     }}
-                    onPointerLeave={() => {
-                      // A press dragged off the tile ends here, with no pointerup on it.
-                      pointerPressedReference.current = false;
-                      setHoveredStyle((current) => (current === key ? null : current));
-                    }}
-                    onPointerDown={() => {
-                      pointerPressedReference.current = true;
-                    }}
-                    // Pressing a tile that already has focus fires no focus event to clear the flag.
-                    onPointerUp={() => {
-                      pointerPressedReference.current = false;
-                    }}
-                    onPointerCancel={() => {
-                      pointerPressedReference.current = false;
-                    }}
+                    onPointerLeave={() => setHoveredStyle((current) => (current === key ? null : current))}
                     onFocus={() => {
-                      if (!pointerPressedReference.current) setFocusedStyle(key);
-                      pointerPressedReference.current = false;
+                      if (keyboardInUseReference.current) setFocusedStyle(key);
                     }}
                     onBlur={() => setFocusedStyle((current) => (current === key ? null : current))}
                     className={`flex flex-col items-center gap-1 rounded-md border p-1.5 text-[11px] transition-colors hover:bg-accent ${

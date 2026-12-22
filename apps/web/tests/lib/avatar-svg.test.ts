@@ -423,8 +423,8 @@ describe('a style DiceBear cannot draw', () => {
   test('an editor avatar for a loaded style that fails to draw keeps the placeholder', async () => {
     const { renderAvatarInto } = await freshAvatarSvgWithCore({
       Style: class {
-        animationNames(): string[] {
-          return [];
+        hasAnimations(): boolean {
+          return false;
         }
       },
       Avatar: class {

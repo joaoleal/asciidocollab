@@ -275,6 +275,7 @@ class BlameGutterMarker extends GutterMarker {
    * Stops waiting for the avatar's style once CodeMirror discards the cell.
    *
    * @param dom - The cell element {@link toDOM} built.
+   * @throws {never} Releasing cannot fail; for an avatar that already drew it does nothing.
    */
   override destroy(dom: Node): void {
     avatarReleases.get(dom)?.();

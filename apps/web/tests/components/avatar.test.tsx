@@ -10,8 +10,8 @@ jest.mock('@dicebear/core', () => ({
     constructor(readonly definition: unknown) {}
 
     // Initials has nothing to animate, as in the real catalogue; every other stub style blinks.
-    animationNames(): string[] {
-      return this.definition === 'initialsStyle' ? [] : ['blink'];
+    hasAnimations(): boolean {
+      return this.definition !== 'initialsStyle';
     }
   },
   Avatar: jest.fn().mockImplementation((style: { definition: unknown }, options: unknown) => {

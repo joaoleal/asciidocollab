@@ -83,7 +83,7 @@ export function Avatar({ avatarKey, displayName, size = 32, className, motion = 
       )}
       style={{ width: size, height: size }}
       data-state={svg === null ? 'loading' : undefined}
-      // A tap sends a pointerenter with no matching leave, so touch never starts the hover animation.
+      // Only a hovering pointer animates the avatar: a tap on a menu or tile is not a look at it.
       onPointerEnter={motion === 'hover' ? (event) => setHovered(event.pointerType !== 'touch') : undefined}
       // Always listening, so a leave while `motion` is briefly something else still ends the hover.
       onPointerLeave={() => setHovered(false)}

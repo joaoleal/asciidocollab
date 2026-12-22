@@ -127,7 +127,7 @@ export function isAvatarStyleLoaded(avatarKey: string | null): boolean {
  * @returns `true` once the style has loaded and carries at least one animation.
  */
 export function isAvatarStyleAnimated(avatarKey: string | null): boolean {
-  return (parsedStyle(parseAvatarKey(avatarKey).styleKey)?.animationNames().length ?? 0) > 0;
+  return parsedStyle(parseAvatarKey(avatarKey).styleKey)?.hasAnimations() ?? false;
 }
 
 /**
