@@ -84,6 +84,16 @@ else
   step "Security Review ${SECURITY_REVIEW_VERSION} already installed"
 fi
 
+# The extensions ship their upstream npm manifests, but nothing here installs or builds them: the agents
+# read their prompts, and their CLIs need a dist/ that is never built. Left in place, those manifests put
+# the extensions' dev dependencies in the repository's dependency graph, so Dependabot opens security PRs
+# against files this script owns, and every such PR fails the generated-files check. Dependabot's
+# `exclude-paths` does not help: it covers version updates only, not security updates.
+step "Removing the extensions' npm manifests"
+find .specify/extensions -mindepth 2 -maxdepth 2 -type f \
+  \( -name package.json -o -name package-lock.json -o -name npm-shrinkwrap.json -o -name pnpm-lock.yaml \
+     -o -name pnpm-workspace.yaml -o -name yarn.lock -o -name bun.lock -o -name bun.lockb \) -delete
+
 # An extension registers its commands only for the default integration. Making each one the default
 # in turn registers every extension command for both agents; Claude stays the default.
 step "Registering extension commands for OpenCode and Claude Code"
