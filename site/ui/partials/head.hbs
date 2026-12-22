@@ -1,13 +1,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{#if (eq page.layout 'home')}}{{site.title}}: collaborative AsciiDoc editing{{else}}{{page.title}} · {{site.title}}{{/if}}</title>
+<title>{{#if (eq page.layout 'home')}}{{site.title}}: collaborative AsciiDoc editing{{else}}{{{detag page.title}}} · {{site.title}}{{/if}}</title>
 {{#if page.description}}
 <meta name="description" content="{{page.description}}">
 {{/if}}
 {{#if page.canonicalUrl}}
 <link rel="canonical" href="{{page.canonicalUrl}}">
 {{/if}}
-<meta property="og:title" content="{{#if page.title}}{{page.title}}{{else}}{{site.title}}{{/if}}">
+<meta property="og:title" content="{{#if page.title}}{{{detag page.title}}}{{else}}{{site.title}}{{/if}}">
 {{#if page.description}}
 <meta property="og:description" content="{{page.description}}">
 {{/if}}
