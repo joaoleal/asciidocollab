@@ -22,9 +22,9 @@ jest.mock('@/components/avatar', () => ({
 
 jest.mock('@/lib/avatars', () => ({
   DICEBEAR_STYLES: {
-    'initials': { bundled: {}, load: () => Promise.resolve({}), label: 'Initials' },
+    'initials': { style: {}, label: 'Initials' },
     'initial-face': {
-      load: () => Promise.resolve({}), label: 'Initial Face',
+      style: {}, label: 'Initial Face',
       variants: [
         { id: 'e1', options: { eyesVariant: 'variant01', backgroundColor: ['#111'] } },
         { id: 'e2', options: { eyesVariant: 'variant02', backgroundColor: ['#222'] } },
@@ -32,7 +32,7 @@ jest.mock('@/lib/avatars', () => ({
       ],
     },
     'bottts-neutral': {
-      load: () => Promise.resolve({}), label: 'Bottts Neutral',
+      style: {}, label: 'Bottts Neutral',
       variants: [
         { id: 'v1', options: { seed: 'v1' } },
         { id: 'v2', options: { seed: 'v2' } },
@@ -40,7 +40,7 @@ jest.mock('@/lib/avatars', () => ({
       ],
     },
     'pixel-art': {
-      load: () => Promise.resolve({}), label: 'Pixel Art',
+      style: {}, label: 'Pixel Art',
       variants: [{ id: 'v1', options: { seed: 'v1' } }],
     },
   },

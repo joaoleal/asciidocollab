@@ -3,7 +3,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view
 import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { ySyncFacet } from 'y-codemirror.next';
-import { renderAvatarInto } from '@/lib/avatar-svg';
+import { buildAvatarSvg } from '@/lib/avatar-svg';
 import { colorForUser } from '@/lib/collab/color-for-user';
 import { cleanPeerColors, peerAvatarKey, peerColor, peerName, type PeerAwarenessUser } from '@/lib/collab/awareness-user';
 
@@ -107,9 +107,6 @@ export function collectRemoteCarets(
   return carets;
 }
 
-// Each caret's way to stop waiting for its avatar style, keyed by the element CodeMirror later destroys.
-const avatarReleases = new WeakMap<Node, () => void>();
-
 /**
  * The remote caret: a thin bar in the peer's identity colour with a hover flag carrying their DiceBear
  * avatar and name — the same avatar shown in the presence bar and on their review comments. Replaces
@@ -164,10 +161,8 @@ export class RemoteCaretWidget extends WidgetType {
     flag.className = 'cm-remoteCaret-flag';
     const avatar = document.createElement('span');
     avatar.className = 'cm-remoteCaret-avatar';
-    avatarReleases.set(
-      caret,
-      renderAvatarInto(avatar, this.user.avatarKey, this.user.name, `caret-${this.clientId}`, { animated: false }),
-    );
+    // nosemgrep: javascript.browser.security.insecure-document-method.insecure-document-method -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML
+    avatar.innerHTML = buildAvatarSvg(this.user.avatarKey, this.user.name, `caret-${this.clientId}`, { animated: false });
     const name = document.createElement('span');
     name.className = 'cm-remoteCaret-name';
     name.textContent = this.user.name;
@@ -175,17 +170,6 @@ export class RemoteCaretWidget extends WidgetType {
     caret.append(flag, wordJoiner);
 
     return caret;
-  }
-
-  /**
-   * Stops waiting for the avatar's style once CodeMirror discards the caret.
-   *
-   * @param dom - The caret element {@link toDOM} built.
-   * @throws {never} Releasing cannot fail; for an avatar that already drew it does nothing.
-   */
-  override destroy(dom: HTMLElement): void {
-    avatarReleases.get(dom)?.();
-    avatarReleases.delete(dom);
   }
 
   /**
@@ -328,7 +312,6 @@ const remoteCursorsTheme = EditorView.baseTheme({
     flex: 'none',
     boxShadow: '0 0 0 1.5px rgba(255, 255, 255, 0.85)',
   },
-  '.cm-remoteCaret-avatar[data-state]': { background: 'hsl(var(--muted))' },
   '.cm-remoteCaret-avatar svg': { display: 'block', width: '100%', height: '100%' },
   '.cm-remoteCaret-name': { paddingRight: '2px' },
 });
