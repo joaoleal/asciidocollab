@@ -322,7 +322,7 @@ const remoteCursorsTheme = EditorView.baseTheme({
     flex: 'none',
     boxShadow: '0 0 0 1.5px rgba(255, 255, 255, 0.85)',
   },
-  '.cm-remoteCaret-avatar[data-state=loading]': { background: 'hsl(var(--muted))' },
+  '.cm-remoteCaret-avatar[data-state]': { background: 'hsl(var(--muted))' },
   '.cm-remoteCaret-avatar svg': { display: 'block', width: '100%', height: '100%' },
   '.cm-remoteCaret-name': { paddingRight: '2px' },
 });

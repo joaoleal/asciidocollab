@@ -104,7 +104,8 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
   });
 
   test.each(['cats', 'dogs'])('draws %s on a plain colour, without the scene behind the animal', (styleKey) => {
-    const palette = DICEBEAR_STYLES[styleKey].options?.backgroundColor;
+    const configured: unknown = DICEBEAR_STYLES[styleKey].options?.backgroundColor;
+    const palette = Array.isArray(configured) ? configured.filter((colour) => typeof colour === 'string') : [];
     expect(palette).toEqual(expect.arrayContaining([expect.stringMatching(/^#[\da-f]{6}$/)]));
 
     for (const seed of ['1', '2', '3', '4', '5']) {
@@ -112,7 +113,7 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
 
       expect(svg).toContain('data-dicebear-component="body"');
       expect(svg).not.toContain('data-dicebear-component="scene"');
-      expect(svg).toMatch(new RegExp(`fill="(${(palette as string[]).join('|')})"`));
+      expect(svg).toMatch(new RegExp(`fill="(${palette.join('|')})"`));
     }
   });
 });
@@ -132,21 +133,21 @@ async function freshAvatarSvg(): Promise<FreshModules> {
 
 describe('loading style definitions on demand', () => {
   test('the default style draws at once, without loading anything', async () => {
-    const { buildAvatarSvg: build, isAvatarStyleLoaded } = await freshAvatarSvg();
+    const { buildAvatarSvg: build, avatarStyleStatus } = await freshAvatarSvg();
 
-    expect(isAvatarStyleLoaded('initials')).toBe(true);
+    expect(avatarStyleStatus('initials')).toBe('ready');
     expect(build('initials', 'Ada Lovelace', 'token')).toContain('>AL</text>');
   });
 
   test('any other style draws nothing until its definition has loaded', async () => {
-    const { buildAvatarSvg: build, isAvatarStyleLoaded, loadAvatarStyle: load } = await freshAvatarSvg();
+    const { buildAvatarSvg: build, avatarStyleStatus, loadAvatarStyle: load } = await freshAvatarSvg();
 
-    expect(isAvatarStyleLoaded('cats:3')).toBe(false);
+    expect(avatarStyleStatus('cats:3')).toBe('loading');
     expect(build('cats:3', 'Ada Lovelace', 'token')).toBeNull();
 
     await load('cats:3');
 
-    expect(isAvatarStyleLoaded('cats:7')).toBe(true);
+    expect(avatarStyleStatus('cats:7')).toBe('ready');
     expect(build('cats:3', 'Ada Lovelace', 'token')).toMatch(/^<svg/);
   });
 
@@ -161,9 +162,9 @@ describe('loading style definitions on demand', () => {
   });
 
   test('an unknown style counts as the default, so it never waits', async () => {
-    const { buildAvatarSvg: build, isAvatarStyleLoaded } = await freshAvatarSvg();
+    const { buildAvatarSvg: build, avatarStyleStatus } = await freshAvatarSvg();
 
-    expect(isAvatarStyleLoaded('no-such-style')).toBe(true);
+    expect(avatarStyleStatus('no-such-style')).toBe('ready');
     expect(build('no-such-style', 'Ada Lovelace', 'token')).toContain('>AL</text>');
   });
 
@@ -192,14 +193,14 @@ describe('loading style definitions on demand', () => {
   });
 
   test('a failed load is not remembered, so the next avatar tries again', async () => {
-    const { loadAvatarStyle: load, isAvatarStyleLoaded, styles } = await freshAvatarSvg();
+    const { loadAvatarStyle: load, avatarStyleStatus, styles } = await freshAvatarSvg();
     const spy = jest.spyOn(styles['critters'], 'load').mockRejectedValueOnce(new Error('chunk failed'));
 
     await expect(load('critters')).rejects.toThrow('chunk failed');
-    expect(isAvatarStyleLoaded('critters')).toBe(false);
+    expect(avatarStyleStatus('critters')).toBe('loading');
 
     await load('critters');
-    expect(isAvatarStyleLoaded('critters')).toBe(true);
+    expect(avatarStyleStatus('critters')).toBe('ready');
     expect(spy).toHaveBeenCalledTimes(2);
     spy.mockRestore();
   });
@@ -274,7 +275,7 @@ describe('renderAvatarInto when drawing fails after a late load', () => {
     process.off('unhandledRejection', unhandled);
     expect(unhandled).not.toHaveBeenCalled();
     expect(element.innerHTML).toBe('');
-    expect(element.dataset.state).toBe('loading');
+    expect(element.dataset.state).toBe('error');
     jest.dontMock('@dicebear/core');
   });
 });
@@ -375,6 +376,41 @@ describe('retrying a style that failed to load', () => {
     second();
   });
 
+  test('gives up after five retries, marking the waiting avatar as failed', async () => {
+    jest.useFakeTimers();
+    const { renderAvatarInto, styles } = await freshAvatarSvg();
+    // A chunk a redeploy removed: every request for it fails.
+    const spy = jest.spyOn(styles['lorelei'], 'load').mockRejectedValue(new Error('chunk 404'));
+    const element = new FakeElement();
+
+    const release = renderAvatarInto(element, 'lorelei:1', 'Ada Lovelace', 'token');
+    await jest.advanceTimersByTimeAsync(5000 + 10_000 + 20_000 + 40_000 + 60_000);
+    expect(spy).toHaveBeenCalledTimes(6);
+    expect(element.dataset.state).toBe('error');
+
+    await jest.advanceTimersByTimeAsync(10 * 60_000);
+    expect(spy).toHaveBeenCalledTimes(6);
+    release();
+  });
+
+  test('the backoff window ignores changes to the wall clock', async () => {
+    jest.useFakeTimers();
+    const { waitForAvatarStyle, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['adventurer-neutral'], 'load').mockRejectedValue(new Error('chunk failed'));
+
+    const first = waitForAvatarStyle('adventurer-neutral');
+    await jest.advanceTimersByTimeAsync(0);
+    first();
+    // The system clock steps back an hour (an NTP correction, a resumed VM).
+    jest.setSystemTime(Date.now() - 3_600_000);
+    await jest.advanceTimersByTimeAsync(5000);
+    const second = waitForAvatarStyle('adventurer-neutral');
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(spy).toHaveBeenCalledTimes(2);
+    second();
+  });
+
   test('a style waited for again after everyone left starts from the shortest retry delay', async () => {
     jest.useFakeTimers();
     const { waitForAvatarStyle, styles } = await freshAvatarSvg();
@@ -457,7 +493,7 @@ describe('a style DiceBear cannot draw', () => {
 
     expect(() => renderAvatarInto(element, 'initials', 'Ada Lovelace', 'token')).not.toThrow();
     expect(element.innerHTML).toBe('');
-    expect(element.dataset.state).toBe('loading');
+    expect(element.dataset.state).toBe('error');
   });
 
   test('a definition DiceBear rejects is validated once, not on every draw', async () => {

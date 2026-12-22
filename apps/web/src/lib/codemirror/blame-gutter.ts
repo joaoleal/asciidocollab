@@ -292,7 +292,7 @@ class BlameGutterMarker extends GutterMarker {
     holder.style.width = `${BLAME_AVATAR_SIZE}px`;
     holder.style.height = `${BLAME_AVATAR_SIZE}px`;
     if (this.info.hasAuthor) {
-      holder.className = 'cm-blame-avatar inline-block shrink-0 overflow-hidden rounded-full data-[state=loading]:bg-muted';
+      holder.className = 'cm-blame-avatar inline-block shrink-0 overflow-hidden rounded-full data-[state]:bg-muted';
       blameAvatarCount += 1;
       avatarReleases.set(
         cell,

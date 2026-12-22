@@ -153,6 +153,20 @@ describe('DisplayNameCard with avatar picker', () => {
     expect(screen.getByTestId('avatar-initial-face')).toHaveAttribute('data-motion', 'always');
   });
 
+  test('a shortcut or bare modifier key does not count as moving focus with the keyboard', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    // Click the tile, Alt+Tab away and back: the browser focuses the tile again.
+    fireEvent.pointerDown(tile);
+    fireEvent.keyDown(document, { key: 'Alt', altKey: true });
+    fireEvent.keyDown(document, { key: 'Tab', altKey: true });
+    fireEvent.keyDown(document, { key: 'c', ctrlKey: true });
+    fireEvent.focus(tile);
+
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
   test('tapping a style tile does not leave its preview running', () => {
     render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
 

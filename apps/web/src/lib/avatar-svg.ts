@@ -59,13 +59,18 @@ const styleListeners = new Set<() => void>();
 const styleWaiters = new Map<string, number>();
 
 // A failed fetch is retried while an avatar still waits for that style, first after five seconds and then
-// twice as long each time, up to a minute.
+// twice as long each time, up to a minute. After five retries the style is given up for the page's life:
+// by then the chunk is most likely gone (a redeploy removes the old build's chunks), not just slow.
 const FIRST_RETRY_DELAY_MS = 5000;
 const LONGEST_RETRY_DELAY_MS = 60_000;
+const MOST_RETRIES = 5;
+const retryCounts = new Map<string, number>();
+const abandonedStyles = new Set<string>();
 const retryDelays = new Map<string, number>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
-// When the backoff after a style's latest failure ends; it outlives the waiters, so an avatar that
-// unmounts and mounts again (a virtualised row, a reconnecting peer) cannot refetch before then.
+// When the backoff after a style's latest failure ends, on the monotonic clock so a wall-clock step
+// cannot stretch it. It outlives the waiters, so an avatar that unmounts and mounts again (a virtualised
+// row, a reconnecting peer) cannot refetch before then.
 const retryNotBefore = new Map<string, number>();
 
 /** Queues the next fetch of a style for `delay` from now, unless nothing waits for it or one is queued. */
@@ -82,9 +87,16 @@ function queueRetry(styleKey: string, delay: number): void {
 
 /** Backs off after a failed fetch: the next one waits five seconds, then twice as long each time. */
 function scheduleRetry(styleKey: string): void {
+  const retries = retryCounts.get(styleKey) ?? 0;
+  if (retries >= MOST_RETRIES) {
+    abandonedStyles.add(styleKey);
+    for (const listener of styleListeners) listener();
+    return;
+  }
+  retryCounts.set(styleKey, retries + 1);
   const delay = retryDelays.get(styleKey) ?? FIRST_RETRY_DELAY_MS;
   retryDelays.set(styleKey, Math.min(delay * 2, LONGEST_RETRY_DELAY_MS));
-  retryNotBefore.set(styleKey, Date.now() + delay);
+  retryNotBefore.set(styleKey, performance.now() + delay);
   queueRetry(styleKey, delay);
 }
 
@@ -118,14 +130,20 @@ export function isAvatarStyleBundled(avatarKey: string | null): boolean {
   return DICEBEAR_STYLES[parseAvatarKey(avatarKey).styleKey].bundled !== undefined;
 }
 
+/** Where an avatar's style stands: drawable, still on its way, or never going to draw on this page. */
+export type AvatarStyleStatus = 'ready' | 'loading' | 'failed';
+
 /**
- * Tells whether the style an avatar key names is ready to draw.
+ * Tells whether the style an avatar key names can be drawn, is still loading, or has failed for good
+ * (DiceBear rejected its definition, or every retry of its fetch failed).
  *
  * @param avatarKey - The configured style/variant key, or null for the default style.
- * @returns `true` when {@link buildAvatarSvg} can draw the key now.
+ * @returns The style's status.
  */
-export function isAvatarStyleLoaded(avatarKey: string | null): boolean {
-  return loadedStyles.has(parseAvatarKey(avatarKey).styleKey);
+export function avatarStyleStatus(avatarKey: string | null): AvatarStyleStatus {
+  const { styleKey } = parseAvatarKey(avatarKey);
+  if (loadedStyles.has(styleKey)) return parsedStyle(styleKey) ? 'ready' : 'failed';
+  return abandonedStyles.has(styleKey) ? 'failed' : 'loading';
 }
 
 /**
@@ -142,7 +160,8 @@ export function isAvatarStyleAnimated(avatarKey: string | null): boolean {
 /**
  * Fetches the style an avatar key names, once however many avatars ask. A failed fetch is forgotten, so
  * the next request tries again, and while any avatar still waits for the style it is retried on a timer,
- * so a placeholder does not outlive a passing network failure.
+ * so a placeholder does not outlive a passing network failure. Avatars call {@link waitForAvatarStyle},
+ * which also stops the retries once nothing waits; this one-shot fetch is for callers that only await it.
  *
  * @param avatarKey - The configured style/variant key, or null for the default style.
  * @returns Resolves once the style is ready to draw.
@@ -162,6 +181,7 @@ export function loadAvatarStyle(avatarKey: string | null): Promise<void> {
           retryTimers.delete(styleKey);
           retryDelays.delete(styleKey);
           retryNotBefore.delete(styleKey);
+          retryCounts.delete(styleKey);
           for (const listener of styleListeners) listener();
         },
         (error: unknown) => {
@@ -184,12 +204,12 @@ export function loadAvatarStyle(avatarKey: string | null): Promise<void> {
  * does nothing.
  */
 export function waitForAvatarStyle(avatarKey: string | null): () => void {
-  if (isAvatarStyleLoaded(avatarKey)) return () => {};
+  if (avatarStyleStatus(avatarKey) !== 'loading') return () => {};
   const { styleKey } = parseAvatarKey(avatarKey);
   styleWaiters.set(styleKey, (styleWaiters.get(styleKey) ?? 0) + 1);
   // Within a backoff window the queued retry does the next fetch, so mounting avatars cannot hammer the
   // server; past it, fetch at once.
-  const backoffLeft = (retryNotBefore.get(styleKey) ?? 0) - Date.now();
+  const backoffLeft = (retryNotBefore.get(styleKey) ?? 0) - performance.now();
   if (backoffLeft > 0) queueRetry(styleKey, backoffLeft);
   else if (!retryTimers.has(styleKey)) loadAvatarStyle(avatarKey).catch(() => {});
   let waiting = true;
@@ -262,8 +282,8 @@ export function buildAvatarSvg(
 /**
  * Draws an avatar into an element outside React (an editor widget): at once when its style is ready,
  * otherwise as soon as it loads, whoever loads it (a retry, or a React avatar of the same style).
- * Meanwhile the element carries `data-state="loading"`, as a React `Avatar` does, so its styles can show
- * the same muted placeholder; it keeps that state if the style cannot be drawn.
+ * Meanwhile the element carries `data-state="loading"`, and `data-state="error"` if the style can never
+ * be drawn, as a React `Avatar` does, so its styles can show the same muted placeholder.
  *
  * @param element - Receives the SVG markup and the loading state.
  * @param avatarKey - The configured style/variant key, or null for the default style.
@@ -289,17 +309,18 @@ export function renderAvatarInto(
     }
     // nosemgrep: javascript.browser.security.insecure-document-method.insecure-document-method -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML
     element.innerHTML = svg ?? '';
-    if (svg === null) element.dataset.state = 'loading';
+    if (svg === null) element.dataset.state = 'error';
     else delete element.dataset.state;
   };
-  if (isAvatarStyleLoaded(avatarKey)) {
+  const status = avatarStyleStatus(avatarKey);
+  if (status !== 'loading') {
     draw();
     return () => {};
   }
   element.dataset.state = 'loading';
   const stopWaiting = waitForAvatarStyle(avatarKey);
   const unsubscribe = subscribeToAvatarStyles(() => {
-    if (!isAvatarStyleLoaded(avatarKey)) return;
+    if (avatarStyleStatus(avatarKey) === 'loading') return;
     release();
     draw();
   });

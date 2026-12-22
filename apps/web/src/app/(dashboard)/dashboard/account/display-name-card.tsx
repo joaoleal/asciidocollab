@@ -20,6 +20,8 @@ import { authApi, ApiError } from "@/lib/api";
 import { useTouchedFields } from "@/hooks/use-touched-fields";
 
 const FIELDS = ["displayName"] as const;
+
+const MODIFIER_KEYS = new Set(["Alt", "AltGraph", "Control", "Meta", "Shift", "CapsLock", "Fn", "OS"]);
 type FieldName = (typeof FIELDS)[number];
 
 const schema = z.object({
@@ -48,7 +50,9 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
   // input decides: a key press since the last pointer press means the keyboard is in use.
   const keyboardInUseReference = useRef(false);
   useEffect(() => {
-    const onKeyDown = () => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A bare modifier or a shortcut (Alt+Tab to another window, Ctrl+C) is not keyboard navigation.
+      if (event.altKey || event.ctrlKey || event.metaKey || MODIFIER_KEYS.has(event.key)) return;
       keyboardInUseReference.current = true;
     };
     const onPointerDown = () => {

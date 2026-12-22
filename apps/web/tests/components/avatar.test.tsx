@@ -294,11 +294,12 @@ describe('Avatar', () => {
     expect(avatarConstructor).not.toHaveBeenCalled();
   });
 
-  test('a definition DiceBear rejects keeps the placeholder instead of breaking the page', async () => {
+  test('a definition DiceBear rejects keeps the placeholder, marked failed, instead of breaking the page', async () => {
     const { container } = render(<Avatar avatarKey="bad:1" displayName="Alice" />);
     await flushStyleLoads();
 
-    expect(container.firstElementChild).toHaveAttribute('data-state', 'loading');
+    expect(container.firstElementChild).toHaveAttribute('data-state', 'error');
+    expect(container.firstElementChild).toHaveClass('bg-muted');
   });
 
   test('a style that failed to load retries by itself, and the waiting avatar then draws', async () => {
