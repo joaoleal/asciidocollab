@@ -1,18 +1,29 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { AGENT_REVIEW_ITEM_STATES, AnchorsChangedError, FileNodeId, ProjectId, ReviewCommentId, ValidationError } from '@asciidocollab/domain';
-import type { AgentReviewEntry, AgentReviewItem, AgentReviewItemState, DomainError, ProposedChange, ReviewComment, ReviewItemKind } from '@asciidocollab/domain';
+import { SUGGESTION_OPERATIONS } from '@asciidocollab/primitives';
+import { AGENT_REVIEW_ITEM_STATES, AnchorsChangedError, FileNodeId, ProjectId, ReviewCommentId, StagedAssetId, ValidationError } from '@asciidocollab/domain';
+import type {
+  AgentReviewEntry,
+  AgentReviewItem,
+  AgentReviewItemState,
+  DomainError,
+  ProposalChange,
+  ProposedChange,
+  ReviewComment,
+  ReviewItemKind,
+} from '@asciidocollab/domain';
 import {
   agentProposalSchema,
   agentReplySchema,
   agentReviewBodySchemas,
   REVIEW_ITEM_KINDS,
-  proposedSuggestionSchema,
+  proposedTextChangeSchema,
   untrustedText,
   withdrawSuggestionsSchema,
 } from '@asciidocollab/shared';
 import type {
   AgentProposalInput,
   AgentProposalResultDto,
+  ProposedTextChangeInput,
   AgentReviewEntryDto,
   AgentReviewItemDto,
   StoredSuggestionDto,
@@ -36,8 +47,6 @@ import { UUID_V4 } from '../../../lib/uuid-v4';
 /** Most bytes a proposal or a replacement may take; the instance's quotas limit how many suggestions fit. */
 const PROPOSAL_BODY_MAX_BYTES = 3 * 1024 * 1024;
 
-/** The operations on a text file; the ones about whole files are not offered yet. */
-const TEXT_OPERATIONS = { REPLACE: 'REPLACE', INSERT: 'INSERT', DELETE: 'DELETE' } as const;
 
 const PROJECT_PARAMS = { type: 'object', required: ['projectId'], properties: { projectId: UUID } } as const;
 
@@ -46,9 +55,9 @@ const STORED_SUGGESTION_SCHEMA = {
   required: ['id', 'op', 'line', 'expected', 'updatedAt'],
   properties: {
     id: UUID,
-    op: { type: 'string', enum: Object.values(TEXT_OPERATIONS) },
-    line: { type: ['integer', 'null'], description: 'The first line it changes, 1-based.' },
-    expected: UNTRUSTED_TEXT_SCHEMA,
+    op: { type: 'string', enum: SUGGESTION_OPERATIONS },
+    line: { type: ['integer', 'null'], description: 'The first line it changes, 1-based; null for a whole file.' },
+    expected: { ...UNTRUSTED_TEXT_SCHEMA, description: 'The text it changes; empty for an insertion and a whole file.' },
     updatedAt: { type: 'string', format: 'date-time' },
   },
 } as const;
@@ -76,7 +85,11 @@ const REVIEW_ITEM_SCHEMA = {
     ...ENTRY_PROPERTIES,
     kind: { type: 'string', enum: REVIEW_ITEM_KINDS },
     state: { type: 'string', enum: AGENT_REVIEW_ITEM_STATES },
-    file: { type: ['object', 'null'], properties: { id: UUID, path: { type: 'string' } } },
+    file: {
+      type: ['object', 'null'],
+      description: 'The file it is on; `id` is null for the file a suggestion would create.',
+      properties: { id: { ...UUID, type: ['string', 'null'] }, path: { type: 'string' } },
+    },
     line: { type: ['integer', 'null'], description: 'The line it was last seen at, 1-based.' },
     quoted: { ...NULLABLE_TEXT, description: 'The passage it is about.' },
     assignee: { ...PERSON_SCHEMA, type: ['object', 'null'] },
@@ -92,23 +105,34 @@ const REVIEW_ITEM_SCHEMA = {
   },
 } as const;
 
-const CONFLICT = problemResponse('`edit_conflict`: `conflicts` names each change whose text is another by now, with that text; nothing was stored.');
 const UNAVAILABLE = problemResponse('The live document cannot be read right now; retry shortly.');
 const INVALID = problemResponse('The body is not acceptable.');
 
-/** Maps one proposed suggestion, or null when it is about a whole or a binary file, or names no valid id. */
-function toChange(suggestion: AgentProposalInput['suggestions'][number]): ProposedChange | null {
-  const { fileId, anchor, expected, op, text, stagedAssetId, rationale } = suggestion;
-  if (op !== 'REPLACE' && op !== 'INSERT' && op !== 'DELETE') return null;
-  if (stagedAssetId !== undefined || !UUID_V4.test(fileId)) return null;
-  return {
-    fileNodeId: FileNodeId.create(fileId),
-    anchor: toEditAnchor(anchor),
-    expected,
-    operation: TEXT_OPERATIONS[op],
-    text: text ?? null,
-    rationale: rationale ?? null,
-  };
+/** Maps a change of text, or null when it names no valid id. */
+function toTextChange({ fileId, anchor, expected, op, text, rationale }: ProposedTextChangeInput): ProposedChange | null {
+  if (!UUID_V4.test(fileId)) return null;
+  return { fileNodeId: FileNodeId.create(fileId), anchor: toEditAnchor(anchor), expected, operation: op, text: text ?? null, rationale: rationale ?? null };
+}
+
+/** Maps one proposed suggestion, of text or of a whole file, or null when it names an id that is not one of ours. */
+function toChange(suggestion: AgentProposalInput['suggestions'][number]): ProposalChange | null {
+  const rationale = suggestion.rationale ?? null;
+  if (suggestion.op === 'CREATE_FILE') return { operation: 'CREATE_FILE', path: suggestion.path, text: suggestion.text, rationale };
+  if (suggestion.op === 'ADD_BINARY') {
+    if (!UUID_V4.test(suggestion.stagedAssetId)) return null;
+    return { operation: 'ADD_BINARY', path: suggestion.path, stagedAssetId: StagedAssetId.create(suggestion.stagedAssetId), rationale };
+  }
+  if (suggestion.op === 'REPLACE_BINARY') {
+    if (!UUID_V4.test(suggestion.stagedAssetId) || !UUID_V4.test(suggestion.fileId)) return null;
+    return {
+      operation: 'REPLACE_BINARY',
+      fileNodeId: FileNodeId.create(suggestion.fileId),
+      stagedAssetId: StagedAssetId.create(suggestion.stagedAssetId),
+      baseSha256: suggestion.baseSha256,
+      rationale,
+    };
+  }
+  return toTextChange(suggestion);
 }
 
 /** Maps a stored suggestion to what its agent is told. */
@@ -135,7 +159,7 @@ function itemDto(item: AgentReviewItem): AgentReviewItemDto {
     ...entryDto(item),
     kind: item.kind,
     state: item.state,
-    file: item.file === null ? null : { id: item.file.id.value, path: item.file.path },
+    file: item.file === null ? null : { id: item.file.id?.value ?? null, path: item.file.path },
     line: item.line,
     quoted: item.quoted,
     assignee: item.assignee,
@@ -253,7 +277,8 @@ export async function agentReviewRoutes(app: FastifyInstance): Promise<void> {
         description:
           'Every anchor and expected text is checked against the live documents first, and nothing is stored unless all fit. ' +
           'A change that touches separate regions becomes one suggestion for each. An insertion names existing text, given ' +
-          'as `expected`, and goes right behind it. Only `REPLACE`, `INSERT` and `DELETE` are accepted.',
+          'as `expected`, and goes right behind it. `CREATE_FILE` proposes a new text file; `ADD_BINARY` a new binary file ' +
+          'and `REPLACE_BINARY` new bytes for one, each from a file you staged, the replacement against the `sha256` you read.',
         params: PROJECT_PARAMS,
         body: { type: 'object' },
         response: {
@@ -264,7 +289,11 @@ export async function agentReviewRoutes(app: FastifyInstance): Promise<void> {
           },
           ...PROBLEM_RESPONSES,
           400: INVALID,
-          409: CONFLICT,
+          409: problemResponse(
+            '`edit_conflict`: `conflicts` names each change whose text is another by now, with that text; `file_conflict`: a new ' +
+              'file’s path is taken. Nothing was stored.',
+          ),
+          412: problemResponse('`version_too_old`: a replaced binary file has other bytes than you read; `currentVersion` names them.'),
           503: UNAVAILABLE,
         },
       },
@@ -297,7 +326,9 @@ export async function agentReviewRoutes(app: FastifyInstance): Promise<void> {
       config: { agentFamily: 'write', agentBody: bodies.replacement },
       schema: {
         summary: 'Put a corrected change in place of one of your outdated suggestions',
-        description: 'The corrected suggestions join the same proposal. Without a rationale they keep the old one.',
+        description:
+          'A change of text only: an outdated suggestion about a whole file is withdrawn and proposed again. The corrected ' +
+          'suggestions join the same proposal. Without a rationale they keep the old one.',
         params: { type: 'object', required: ['projectId', 'suggestionId'], properties: { projectId: UUID, suggestionId: UUID } },
         body: { type: 'object' },
         response: {
@@ -314,8 +345,8 @@ export async function agentReviewRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (request, reply): Promise<{ suggestions: StoredSuggestionDto[] } | FastifyReply> => {
-      const parsed = proposedSuggestionSchema.safeParse(request.body);
-      const change = parsed.success ? toChange(parsed.data) : null;
+      const parsed = proposedTextChangeSchema.safeParse(request.body);
+      const change = parsed.success ? toTextChange(parsed.data) : null;
       if (change === null) return sendAgentError(reply, new ValidationError('The replacement is not valid'));
       const result = await request.server.agent.replaceSuggestion.execute(agentReadRequest(request), {
         projectId: ProjectId.create(request.params.projectId),

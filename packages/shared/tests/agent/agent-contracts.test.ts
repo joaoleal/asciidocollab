@@ -6,6 +6,7 @@ import {
   agentProblemType,
   agentReplySchema,
   agentProposalSchema,
+  proposedTextChangeSchema,
   decideSuggestionsSchema,
   directEditBatchSchema,
   directEditBodySchema,
@@ -151,6 +152,44 @@ describe('proposals', () => {
         { ...suggestion, anchor: { occurrence: { text: 'teh', n: 2 } } },
       ],
     }).success).toBe(true);
+  });
+});
+
+const STAGED = '550e8400-e29b-41d4-a716-446655440077';
+const SHA = 'a'.repeat(64);
+
+/** Whether a proposal holding only `suggestion` is well formed. */
+function propose(suggestion: object): boolean {
+  return agentProposalSchema.safeParse({ title: 'x', rationale: 'y', suggestions: [suggestion] }).success;
+}
+
+describe('proposals about whole files', () => {
+
+  it('accepts a new text file, a new binary file and new bytes for a binary file, each in its own shape', () => {
+    expect(propose({ op: 'CREATE_FILE', path: 'appendix.adoc', text: '= Appendix\n' })).toBe(true);
+    expect(propose({ op: 'ADD_BINARY', path: 'images/diagram.png', stagedAssetId: STAGED, rationale: 'Clearer.' })).toBe(true);
+    expect(propose({ op: 'REPLACE_BINARY', fileId: FILE, stagedAssetId: STAGED, baseSha256: SHA })).toBe(true);
+  });
+
+  it('refuses the fields of another shape, and a shape without its own', () => {
+    expect(propose({ op: 'CREATE_FILE', path: 'a.adoc', text: 'x', stagedAssetId: STAGED })).toBe(false);
+    expect(propose({ op: 'CREATE_FILE', path: 'a.adoc' })).toBe(false);
+    expect(propose({ op: 'ADD_BINARY', path: 'a.png', stagedAssetId: STAGED, text: 'x' })).toBe(false);
+    expect(propose({ op: 'ADD_BINARY', path: 'a.png' })).toBe(false);
+    expect(propose({ op: 'REPLACE_BINARY', fileId: FILE, stagedAssetId: STAGED })).toBe(false);
+    expect(propose({ op: 'REPLACE_BINARY', fileId: FILE, stagedAssetId: STAGED, baseSha256: SHA, path: 'a.png' })).toBe(false);
+    expect(propose({ op: 'REPLACE', fileId: FILE, anchor: { lines: [1, 1] }, expected: 'a', text: 'b', stagedAssetId: STAGED })).toBe(false);
+  });
+
+  it('takes a digest only as 64 lowercase hex characters, and an empty path never', () => {
+    expect(propose({ op: 'REPLACE_BINARY', fileId: FILE, stagedAssetId: STAGED, baseSha256: `sha256:${SHA}` })).toBe(false);
+    expect(propose({ op: 'REPLACE_BINARY', fileId: FILE, stagedAssetId: STAGED, baseSha256: SHA.toUpperCase() })).toBe(false);
+    expect(propose({ op: 'CREATE_FILE', path: '', text: 'x' })).toBe(false);
+  });
+
+  it('corrects an outdated suggestion with a change of text only', () => {
+    expect(proposedTextChangeSchema.safeParse({ fileId: FILE, anchor: { lines: [1, 1] }, expected: 'a', op: 'REPLACE', text: 'b' }).success).toBe(true);
+    expect(proposedTextChangeSchema.safeParse({ op: 'CREATE_FILE', path: 'a.adoc', text: 'x' }).success).toBe(false);
   });
 });
 

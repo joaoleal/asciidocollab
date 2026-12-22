@@ -14,6 +14,7 @@ import {
   ReviewAnchor,
   ReviewComment,
   ReviewCommentId,
+  ReviewItemNotFoundError,
   Timestamps,
   ValidationError,
 } from '@asciidocollab/domain';
@@ -30,6 +31,7 @@ const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440002';
 const GRANT_ID = '550e8400-e29b-41d4-a716-446655440003';
 const ACTION_ID = '550e8400-e29b-41d4-a716-446655440004';
 const FILE_ID = '550e8400-e29b-41d4-a716-446655440005';
+const SUGGESTION_ASSET_ID = '550e8400-e29b-41d4-a716-446655440008';
 const QUEUE_URL = `/projects/${PROJECT_ID}/review-queue`;
 const COUNT_URL = `/projects/${PROJECT_ID}/review-queue/count`;
 const CREATED = new Date('2026-12-20T12:00:00.000Z');
@@ -39,6 +41,7 @@ const createSuggestion = jest.fn();
 const acceptSuggestions = jest.fn();
 const undoAcceptedChanges = jest.fn();
 const rejectSuggestions = jest.fn();
+const readSuggestionImage = jest.fn();
 const LIMIT = { rateLimitMax: 60, rateLimitWindow: 60_000 };
 
 /**
@@ -58,6 +61,7 @@ async function buildTestServer(reviewQueueCount = LIMIT) {
     acceptSuggestions: { execute: acceptSuggestions },
     undoAcceptedChanges: { execute: undoAcceptedChanges },
     rejectSuggestions: { execute: rejectSuggestions },
+    readSuggestionImage: { execute: readSuggestionImage },
     getReviewQueue: { execute: getReviewQueue },
     countReviewQueue: { execute: countReviewQueue },
   });
@@ -193,6 +197,7 @@ describe('GET /projects/:projectId/review-queue', () => {
       kind: 'suggestion',
       suggestion,
       file: { fileNodeId: FileNodeId.create(FILE_ID), path: 'docs/install.adoc' },
+      image: null,
       proposal: null,
       agentName: 'Writer',
       userName: 'Eddie',
@@ -219,6 +224,7 @@ describe('GET /projects/:projectId/review-queue', () => {
             outcome: 'OPEN',
             expected: { untrusted: true, text: 'old' },
             text: { untrusted: true, text: 'new' },
+            image: null,
             rationale: null,
             author: { displayName: 'Writer', kind: 'agent' },
             actsFor: 'Eddie',
@@ -232,6 +238,50 @@ describe('GET /projects/:projectId/review-queue', () => {
       total: 2,
       nextCursor: cursor,
     });
+  });
+
+  it('names the file a suggestion about a whole file creates or replaces, and the new image it brings', async () => {
+    const fileSuggestion = (operation: 'CREATE_FILE' | 'REPLACE_BINARY') =>
+      new ReviewComment(
+        ReviewCommentId.create(operation === 'CREATE_FILE' ? ACTION_ID : GRANT_ID),
+        ProjectId.create(PROJECT_ID),
+        null, null, 'suggestion', '', null, null, null, null, null, null, null,
+        new Timestamps(CREATED, CREATED),
+        {
+          operation,
+          text: operation === 'CREATE_FILE' ? '= Appendix\n' : null,
+          assetId: operation === 'CREATE_FILE' ? null : SUGGESTION_ASSET_ID,
+          targetPath: operation === 'CREATE_FILE' ? 'appendix.adoc' : null,
+          targetFileNodeId: operation === 'CREATE_FILE' ? null : FileNodeId.create(FILE_ID),
+          baseAssetSha256: operation === 'CREATE_FILE' ? null : 'a'.repeat(64),
+          outcome: 'OPEN', rejectReason: null, proposalId: null, grantId: AgentGrantId.create(GRANT_ID), answersThreadId: null, requestedById: null,
+        },
+      );
+    const described = { proposal: null, agentName: 'Writer', userName: 'Eddie', requestedByName: null, kind: 'suggestion' };
+    getReviewQueue.mockResolvedValue({
+      success: true,
+      value: {
+        items: [
+          { ...described, suggestion: fileSuggestion('CREATE_FILE'), file: { fileNodeId: null, path: 'appendix.adoc' }, image: null },
+          {
+            ...described,
+            suggestion: fileSuggestion('REPLACE_BINARY'),
+            file: { fileNodeId: FileNodeId.create(FILE_ID), path: 'images/cover.png' },
+            image: { mediaType: 'image/png', replacedFileId: FileNodeId.create(FILE_ID) },
+          },
+        ],
+        total: 2,
+        next: null,
+      },
+    });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: QUEUE_URL });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().entries.map(({ suggestion }: { suggestion: object }) => suggestion)).toMatchObject([
+      { op: 'CREATE_FILE', fileId: null, filePath: 'appendix.adoc', text: { untrusted: true, text: '= Appendix\n' }, image: null, line: null },
+      { op: 'REPLACE_BINARY', fileId: FILE_ID, filePath: 'images/cover.png', text: null, image: { mediaType: 'image/png', replacedFileId: FILE_ID } },
+    ]);
+    await app.close();
   });
 
   it('reads no filter as every agent and every file, from the first page', async () => {
@@ -319,6 +369,7 @@ describe('deciding suggestions', () => {
       success: true,
       value: {
         accepted: [{ id: ReviewCommentId.create(SUGGESTION_ID), fileNodeId: FileNodeId.create(FILE_ID), range: new Uint8Array([0, 1, 2]), text: 'new', replaced: 'old' }],
+        acceptedFiles: [{ id: ReviewCommentId.create(OTHER_ID), fileNodeId: FileNodeId.create(FILE_ID), path: 'images/cover.png' }],
         outdated: [{ id: ReviewCommentId.create(OTHER_ID), current: 'odd' }],
         skipped: [{ id: ReviewCommentId.create(ACTION_ID), reason: 'missing' }],
       },
@@ -328,6 +379,7 @@ describe('deciding suggestions', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
       accepted: [{ id: SUGGESTION_ID, fileId: FILE_ID, range: 'AAEC', text: 'new', replaced: 'old' }],
+      acceptedFiles: [{ id: OTHER_ID, fileId: FILE_ID, path: 'images/cover.png' }],
       outdated: [{ id: OTHER_ID, current: 'odd' }],
       skipped: [{ id: ACTION_ID, reason: 'missing' }],
     });
@@ -379,5 +431,57 @@ describe('deciding suggestions', () => {
     const app = await buildTestServer();
     const response = await app.inject({ method: 'POST', url, payload });
     expect([response.statusCode, response.json().error.code]).toEqual([400, 'VALIDATION_ERROR']);
+  });
+});
+
+describe('GET /projects/:projectId/suggestions/:id/image', () => {
+  const SUGGESTION_ID = '550e8400-e29b-41d4-a716-446655440006';
+  const url = `/projects/${PROJECT_ID}/suggestions/${SUGGESTION_ID}/image`;
+
+  it('serves the new image unchanged, as a download the browser does not sniff', async () => {
+    readSuggestionImage.mockResolvedValue({ success: true, value: { mediaType: 'image/png', bytes: Buffer.from('png bytes'), filename: 'cover.png' } });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url });
+    expect(response.statusCode).toBe(200);
+    expect(response.rawPayload).toEqual(Buffer.from('png bytes'));
+    expect(response.headers).toMatchObject({
+      'content-type': 'image/png',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+      'content-disposition': expect.stringContaining('attachment'),
+    });
+    expect(response.headers['content-security-policy']).toBeUndefined();
+    const input = readSuggestionImage.mock.calls[0]?.[0];
+    expect([input.actorId.value, input.projectId.value, input.suggestionId.value]).toEqual([ACTOR_ID, PROJECT_ID, SUGGESTION_ID]);
+    await app.close();
+  });
+
+  it('serves an SVG in a sandbox that runs no script and loads nothing', async () => {
+    readSuggestionImage.mockResolvedValue({ success: true, value: { mediaType: 'image/svg+xml', bytes: Buffer.from('<svg/>'), filename: 'logo.svg' } });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-security-policy']).toBe("sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    await app.close();
+  });
+
+  it.each([
+    ['a non-member', new PermissionDeniedError('Permission denied'), 403],
+    ['a missing project', new ProjectNotFoundError(PROJECT_ID), 404],
+    ['a suggestion without an image', new ReviewItemNotFoundError(SUGGESTION_ID), 404],
+  ])('answers %s', async (_name, error, status) => {
+    readSuggestionImage.mockResolvedValue({ success: false, error });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url });
+    expect(response.statusCode).toBe(status);
+    await app.close();
+  });
+
+  it('answers 400 for an id that is no id, without asking for the image', async () => {
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/suggestions/nope/image` });
+    expect(response.statusCode).toBe(400);
+    expect(readSuggestionImage).not.toHaveBeenCalled();
+    await app.close();
   });
 });

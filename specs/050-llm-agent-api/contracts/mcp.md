@@ -30,7 +30,7 @@
 | `who_is_here` | `GET …/presence` | readOnly |
 | `list_review_items` | `GET …/review-items` | readOnly |
 | `reply` | `POST …/replies` | — |
-| `propose_changes` | `POST …/proposals` | — |
+| `propose_changes` | `POST …/proposals` | text changes, new text files, new binary files and new bytes for one (binary ones name a staged asset from `stage_asset`) |
 | `withdraw_suggestions` | `POST …/suggestions/withdraw` | — |
 | `replace_suggestion` | `POST …/suggestions/{id}/replace` | — |
 | `stage_asset` | `POST …/staged-assets` | `{ mimeType, base64 }`, decoded size ≤ instance limit; for binary suggestions (FR-101) |

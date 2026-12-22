@@ -2,8 +2,10 @@ import {
   AgentRefusal,
   AgentRefusedError,
   AnchorsChangedError,
+  BinaryVersionMismatchError,
   CollaborativeDocumentUnavailableError,
   DocumentId,
+  FileConflictError,
   FileNodeId,
   ProjectId,
   Proposal,
@@ -120,6 +122,53 @@ describe('POST /agent/v1/projects/:projectId/proposals', () => {
     expect([input.projectId.value, input.answersThreadId.value, input.changes[0].fileNodeId.value]).toEqual([PROJECT_ID, THREAD_ID, FILE_ID]);
   });
 
+  it('takes new files, new binary files and new bytes for one, and tells the agent what each became', async () => {
+    const staged = '550e8400-e29b-41d4-a716-446655440065';
+    const created = new ReviewComment(
+      ReviewCommentId.create(SUGGESTION_ID), ProjectId.create(PROJECT_ID), null, null, 'suggestion', '', null, null, null, null, null, null, null,
+      new Timestamps(AT, AT),
+      {
+        operation: 'CREATE_FILE', text: '= Appendix\n', assetId: null, targetPath: 'appendix.adoc', targetFileNodeId: null, baseAssetSha256: null,
+        outcome: 'OPEN', rejectReason: null, proposalId: ProposalId.create(PROPOSAL_ID), grantId: null, answersThreadId: null, requestedById: null,
+      },
+    );
+    const proposal = Proposal.create({
+      id: ProposalId.create(PROPOSAL_ID), projectId: ProjectId.create(PROJECT_ID), grantId: null, authorUserId: null, title: 'Pictures',
+      rationale: 'Clearer.', answersThreadId: null, requestedById: null, createdAt: AT,
+    });
+    server.stubs.createProposal.mockResolvedValue({ success: true, value: { proposal, suggestions: [created] } });
+    const response = await post(`${BASE}/proposals`, {
+      ...PROPOSAL,
+      suggestions: [
+        { op: 'CREATE_FILE', path: 'appendix.adoc', text: '= Appendix\n' },
+        { op: 'ADD_BINARY', path: 'images/diagram.png', stagedAssetId: staged, rationale: 'A diagram.' },
+        { op: 'REPLACE_BINARY', fileId: FILE_ID, stagedAssetId: staged, baseSha256: 'a'.repeat(64) },
+      ],
+    });
+    expect(response.statusCode).toBe(201);
+    expect(response.json().suggestions).toEqual([
+      { id: SUGGESTION_ID, op: 'CREATE_FILE', line: null, expected: { untrusted: true, text: '' }, updatedAt: AT.toISOString() },
+    ]);
+    const [, { changes }] = server.stubs.createProposal.mock.calls[0] ?? [];
+    expect(changes).toMatchObject([
+      { operation: 'CREATE_FILE', path: 'appendix.adoc', text: '= Appendix\n', rationale: null },
+      { operation: 'ADD_BINARY', path: 'images/diagram.png', rationale: 'A diagram.' },
+      { operation: 'REPLACE_BINARY', baseSha256: 'a'.repeat(64), rationale: null },
+    ]);
+    expect([changes[1].stagedAssetId.value, changes[2].stagedAssetId.value, changes[2].fileNodeId.value]).toEqual([staged, staged, FILE_ID]);
+  });
+
+  it('answers 409 for a new file at a taken path and 412 with the version there is for a replacement made against another', async () => {
+    const body = { ...PROPOSAL, suggestions: [{ op: 'CREATE_FILE', path: 'appendix.adoc', text: 'x' }] };
+    server.stubs.createProposal
+      .mockResolvedValueOnce({ success: false, error: new FileConflictError('taken') })
+      .mockResolvedValueOnce({ success: false, error: new BinaryVersionMismatchError(`sha256:${'b'.repeat(64)}`) });
+    const taken = await post(`${BASE}/proposals`, body);
+    const moved = await post(`${BASE}/proposals`, body);
+    expect([taken.statusCode, taken.json().type]).toEqual([409, expect.stringMatching(/file_conflict$/)]);
+    expect([moved.statusCode, moved.json().currentVersion]).toEqual([412, `sha256:${'b'.repeat(64)}`]);
+  });
+
   it.each([
     ['no title', { ...PROPOSAL, title: '' }],
     ['no suggestions', { ...PROPOSAL, suggestions: [] }],
@@ -127,6 +176,8 @@ describe('POST /agent/v1/projects/:projectId/proposals', () => {
     ['an anchor of two kinds', { ...PROPOSAL, suggestions: [{ ...SUGGESTION, anchor: { lines: [1, 2], section: 'a' } }] }],
     ['a change to a whole file', { ...PROPOSAL, suggestions: [{ ...SUGGESTION, op: 'CREATE_FILE' }] }],
     ['a staged file', { ...PROPOSAL, suggestions: [{ ...SUGGESTION, stagedAssetId: THREAD_ID }] }],
+    ['a staged file that is no id of ours', { ...PROPOSAL, suggestions: [{ op: 'ADD_BINARY', path: 'a.png', stagedAssetId: '550e8400-e29b-11d4-a716-446655440065' }] }],
+    ['a digest that is not one', { ...PROPOSAL, suggestions: [{ op: 'REPLACE_BINARY', fileId: FILE_ID, stagedAssetId: THREAD_ID, baseSha256: 'sha256:x' }] }],
   ])('answers 400 for %s', async (_case, body) => {
     const response = await post(`${BASE}/proposals`, body);
     expect(response.statusCode).toBe(400);
@@ -151,6 +202,12 @@ describe('POST /agent/v1/projects/:projectId/suggestions/:suggestionId/replace',
     expect([open.statusCode, open.json().type]).toEqual([409, expect.stringMatching(/state_conflict$/)]);
     const malformed = await post(`${BASE}/suggestions/${SUGGESTION_ID}/replace`, { op: 'REPLACE' });
     expect(malformed.statusCode).toBe(400);
+  });
+
+  it('answers 400 for a whole file: an outdated suggestion is corrected with a change of text', async () => {
+    const response = await post(`${BASE}/suggestions/${SUGGESTION_ID}/replace`, { op: 'CREATE_FILE', path: 'a.adoc', text: 'x' });
+    expect(response.statusCode).toBe(400);
+    expect(server.stubs.replaceSuggestion).not.toHaveBeenCalled();
   });
 });
 

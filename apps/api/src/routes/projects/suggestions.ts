@@ -7,9 +7,11 @@ import {
   GitOperationInProgressError,
   PermissionDeniedError,
   ProjectId,
+  ProjectNotFoundError,
   ReviewCommentId,
   UserId,
   ValidationError,
+  mediaTypeEssence,
 } from '@asciidocollab/domain';
 import type { DomainError, ReviewQueueItem, SkippedSuggestion, SuggestionVersion } from '@asciidocollab/domain';
 import {
@@ -31,8 +33,10 @@ import { sendGitOperationInProgressError } from '../../lib/git-write-lock';
 import { requestContextFrom } from '../../lib/request-context';
 import { UUID_V4 } from '../../lib/uuid-v4';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
+import { buildAttachmentDisposition, sanitizeContentDispositionFilename } from '../../lib/sanitize-filename';
 import { routeRateLimit } from '../oauth/oauth-http';
 import { toSuggestionDto } from '../review/suggestion-dto';
+import { SVG_SANDBOX_POLICY } from './assets';
 import { sendPolicyFailure } from './agent-policy';
 
 const PAGE_DEFAULT = 50;
@@ -49,6 +53,11 @@ const UNDO_BODY_MAX_BYTES = 32 * 1024 * 1024;
 
 const UUID = { type: 'string', format: 'uuid' } as const;
 const PROJECT_PARAMETERS = { type: 'object', required: ['projectId'], properties: { projectId: UUID } } as const;
+const SUGGESTION_PARAMETERS = {
+  type: 'object',
+  required: ['projectId', 'suggestionId'],
+  properties: { projectId: UUID, suggestionId: UUID },
+} as const;
 
 /**
  * Maps a queue item to the entry the review panel renders.
@@ -175,7 +184,7 @@ function bytesOf(base64: string): Uint8Array {
 
 /**
  * Registers what editors and owners do with suggestions: make one, accept, undo a fresh accept, and
- * reject. Authorization is the use cases'. Accept and undo change files, so both wait for git inside
+ * reject; and, for every member, the new image a binary suggestion brings. Authorization is the use cases'. Accept and undo change files, so both wait for git inside
  * their use case; each route has its own rate limit.
  *
  * @param app - The verified-session scope the routes join.
@@ -211,6 +220,35 @@ export async function suggestionRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  // No limit of its own, as for a waiting action's image: a member's reads of the review list it is on.
+  app.get<{ Params: { projectId: string; suggestionId: string } }>(
+    '/projects/:projectId/suggestions/:suggestionId/image',
+    { schema: { params: SUGGESTION_PARAMETERS } },
+    async (request, reply) => {
+      const notFound = { error: { code: 'NOT_FOUND', message: 'Image not found' } };
+      if (!UUID_V4.test(request.params.suggestionId)) return reply.status(404).send(notFound);
+      const result = await request.server.agent.readSuggestionImage.execute({
+        actorId: UserId.create(getAuthenticatedUserId(request)),
+        projectId: ProjectId.create(request.params.projectId),
+        suggestionId: ReviewCommentId.create(request.params.suggestionId),
+      });
+      if (!result.success) {
+        if (result.error instanceof PermissionDeniedError) return reply.status(403).send({ error: { code: 'FORBIDDEN', message: 'Permission denied' } });
+        if (result.error instanceof ProjectNotFoundError) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Project not found' } });
+        return reply.status(404).send(notFound);
+      }
+      const { mediaType, bytes, filename } = result.value;
+      reply
+        .header('Content-Type', mediaType)
+        .header('Content-Disposition', buildAttachmentDisposition(filename, sanitizeContentDispositionFilename(filename) || 'image'))
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Cache-Control', 'no-store');
+      // Never changed or drawn here: an SVG is sandboxed, so opened on its own it runs no script and loads nothing.
+      if (mediaTypeEssence(mediaType) === 'image/svg+xml') reply.header('Content-Security-Policy', SVG_SANDBOX_POLICY);
+      return reply.send(bytes);
+    },
+  );
+
   app.post<{ Params: { projectId: string }; Body: unknown }>(
     '/projects/:projectId/suggestions/accept',
     { schema, config: { rateLimit: routeRateLimit(limits.suggestionAccept) } },
@@ -225,7 +263,7 @@ export async function suggestionRoutes(app: FastifyInstance): Promise<void> {
         context: requestContextFrom(request),
       });
       if (!result.success) return sendSuggestionFailure(reply, result.error);
-      const { accepted, outdated, skipped } = result.value;
+      const { accepted, acceptedFiles, outdated, skipped } = result.value;
       return {
         accepted: accepted.map(({ id, fileNodeId, range, text, replaced }) => ({
           id: id.value,
@@ -234,6 +272,7 @@ export async function suggestionRoutes(app: FastifyInstance): Promise<void> {
           text,
           replaced,
         })),
+        acceptedFiles: acceptedFiles.map(({ id, fileNodeId, path }) => ({ id: id.value, fileId: fileNodeId.value, path })),
         outdated: outdated.map(({ id, current }) => ({ id: id.value, current })),
         skipped: skippedDto(skipped),
       };

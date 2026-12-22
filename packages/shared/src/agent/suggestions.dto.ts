@@ -1,6 +1,6 @@
 /** @file Proposals, suggestions, direct edit batches and the reviewer's decisions on the wire. */
 import { z } from 'zod';
-import { SUGGESTION_OPERATIONS, type SuggestionOperation, type SuggestionOutcome } from '@asciidocollab/primitives';
+import type { SuggestionOperation, SuggestionOutcome } from '@asciidocollab/primitives';
 import { agentReplySchema } from './review-items.dto';
 import type { EditConflictDto } from './problem.dto';
 import type { AgentPersonDto, UntrustedTextDto } from './common.dto';
@@ -40,18 +40,50 @@ export const textAnchorSchema = z.union([
 /** A parsed anchor. */
 export type TextAnchorInput = z.infer<typeof textAnchorSchema>;
 
-/** One suggestion of an agent's proposal. */
-export const proposedSuggestionSchema = z
+/** Longest project path a suggestion about a whole file names, in characters. */
+export const AGENT_SUGGESTION_PATH_MAX_LEN = 4096;
+
+/** A project path inside the grant, such as `images/diagram.png`. */
+const projectPathSchema = z.string().min(1).max(AGENT_SUGGESTION_PATH_MAX_LEN);
+
+/** Why one change is suggested, when it needs a reason of its own. */
+const rationaleSchema = z.string().max(4000).optional();
+
+/** A change of a passage of a text file, anchored and checked against the text the agent read. */
+export const proposedTextChangeSchema = z
   .object({
     fileId: uuidSchema,
     anchor: textAnchorSchema,
     expected: changeText(AGENT_CHANGE_TEXT_MAX_LEN),
-    op: z.enum(SUGGESTION_OPERATIONS),
+    op: z.enum(['REPLACE', 'INSERT', 'DELETE']),
     text: changeText(AGENT_CHANGE_TEXT_MAX_LEN).optional(),
-    stagedAssetId: uuidSchema.optional(),
-    rationale: z.string().max(4000).optional(),
+    rationale: rationaleSchema,
   })
   .strict();
+/** A parsed change of text. */
+export type ProposedTextChangeInput = z.infer<typeof proposedTextChangeSchema>;
+
+/**
+ * One suggestion of an agent's proposal, by what it does: a change of text, a new text file, a new binary
+ * file from a staged one, or new bytes for a binary file from a staged one, made against the digest the
+ * agent last read.
+ */
+export const proposedSuggestionSchema = z.discriminatedUnion('op', [
+  proposedTextChangeSchema,
+  z.object({ op: z.literal('CREATE_FILE'), path: projectPathSchema, text: changeText(AGENT_CHANGE_TEXT_MAX_LEN), rationale: rationaleSchema }).strict(),
+  z.object({ op: z.literal('ADD_BINARY'), path: projectPathSchema, stagedAssetId: uuidSchema, rationale: rationaleSchema }).strict(),
+  z
+    .object({
+      op: z.literal('REPLACE_BINARY'),
+      fileId: uuidSchema,
+      stagedAssetId: uuidSchema,
+      baseSha256: z.string().regex(/^[0-9a-f]{64}$/),
+      rationale: rationaleSchema,
+    })
+    .strict(),
+]);
+/** A parsed suggestion of a proposal. */
+export type ProposedSuggestionInput = z.infer<typeof proposedSuggestionSchema>;
 
 /** Body of `POST /agent/v1/projects/{p}/proposals`: anchors are checked before anything is stored. */
 export const agentProposalSchema = z
@@ -127,6 +159,14 @@ export interface SuggestionProposalDto {
   rationale: UntrustedTextDto;
 }
 
+/** The new image a binary suggestion brings, shown beside the one it replaces. */
+export interface SuggestionImageDto {
+  /** What the new image is, such as `image/png`. */
+  mediaType: string;
+  /** The file whose image it replaces, served at `…/assets/{id}`; null when it adds a file. */
+  replacedFileId: string | null;
+}
+
 /** One suggestion as reviewers see it. */
 export interface SuggestionDto {
   /** Suggestion id (a review item). */
@@ -135,9 +175,9 @@ export interface SuggestionDto {
   proposal: SuggestionProposalDto | null;
   /** The grant of the agent that made it, to filter by; null for a person's own. */
   grantId: string | null;
-  /** File it changes; null once that file is gone. */
+  /** File it changes; null once that file is gone, and for a file it would create. */
   fileId: string | null;
-  /** The file's project path; null once that file is gone. */
+  /** The file's project path, or the path of the file it would create; null once that file is gone. */
   filePath: string | null;
   /** The 1-based line it was last seen at, or null. */
   line: number | null;
@@ -147,8 +187,10 @@ export interface SuggestionDto {
   outcome: SuggestionOutcome;
   /** The text it expects at its place; empty for an insertion. */
   expected: UntrustedTextDto;
-  /** The text it puts there, null for a deletion or a binary change. */
+  /** The text it puts there, or a new text file's whole text; null for a deletion or a binary change. */
   text: UntrustedTextDto | null;
+  /** The new image a binary change brings, served at `…/suggestions/{id}/image`; null for any other change. */
+  image: SuggestionImageDto | null;
   /** Why it is suggested, or null when only the proposal says so. */
   rationale: UntrustedTextDto | null;
   /** Who made it. */
@@ -243,6 +285,8 @@ export interface SkippedSuggestionDto {
 export interface AcceptSuggestionsResultDto {
   /** Suggestions applied: where the text is now (opaque, sent back to undo), the text put there and the text it replaced. */
   accepted: { id: string; fileId: string; range: string; text: string; replaced: string }[];
+  /** Files created or replaced; no undo takes them back, git keeps the history. */
+  acceptedFiles: { id: string; fileId: string; path: string }[];
   /** Suggestions not applied, with the text now there; null when that is not known. */
   outdated: { id: string; current: string | null }[];
   /** Suggestions not attempted because they changed since the reviewer saw them or are gone. */
@@ -304,7 +348,7 @@ export interface AgentProposalResultDto {
 export function agentReviewBodySchemas(): Record<'proposal' | 'replacement' | 'withdrawal' | 'reply', Record<string, unknown>> {
   return {
     proposal: { ...z.toJSONSchema(agentProposalSchema) },
-    replacement: { ...z.toJSONSchema(proposedSuggestionSchema) },
+    replacement: { ...z.toJSONSchema(proposedTextChangeSchema) },
     withdrawal: { ...z.toJSONSchema(withdrawSuggestionsSchema) },
     reply: { ...z.toJSONSchema(agentReplySchema) },
   };

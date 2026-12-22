@@ -165,7 +165,7 @@ OPEN ─accept→ ACCEPTING ─applied→ deleted
 
 Target invariant: a text suggestion (`REPLACE`, `INSERT`, `DELETE`) has a `documentId`, or none once its file was
 deleted (the database sets it to null), and is then outdated by definition, with no write needed; `CREATE_FILE` and
-`ADD_BINARY` have a `suggestionTargetPath` and no document; `REPLACE_BINARY` has a `targetFileNodeId`. Comments and
+`ADD_BINARY` have a `suggestionTargetPath` and no document; `REPLACE_BINARY` has a `targetFileNodeId`. `ADD_BINARY` and `REPLACE_BINARY` also have a `suggestionAssetId`; once their staged asset is removed (the database sets it to null) they are outdated by definition, like a text suggestion without its file. Accepting a whole-file suggestion re-checks its target (the path still free and its folder still there, or the replaced file's bytes still those of `baseAssetSha256`) and the staged bytes through the upload checks, then writes through file creation or upload; a failed check makes it `OUTDATED` and writes nothing. Comments and
 tasks always have a `documentId`. The agent learns of an orphaned suggestion from its next listing; an outdated suggestion stays until the agent
 replaces or withdraws it or a person rejects it (FR-045, FR-046).
 
@@ -228,7 +228,8 @@ that died: the sweep ends it as `FAILED` with a reason saying the change may hav
 A binary uploaded by an agent for a suggestion or pending action, not yet in the tree: `(id, projectId, grantId,
 mimeType, sizeBytes, sha256, storageKey, expiresAt)`. Bytes go through the `StagedAssetStore` port, whose root is outside
 every project directory (so they never appear in the file tree or the git working tree); removed
-when its suggestion or action closes or after 24 h.
+when its suggestion is accepted or its action closes, and otherwise after 24 h, so a binary suggestion left
+undecided for a day becomes outdated.
 
 ### Asset (existing)
 

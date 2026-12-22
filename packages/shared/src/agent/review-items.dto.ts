@@ -43,8 +43,8 @@ export interface AgentReviewItemDto extends AgentReviewEntryDto {
   kind: ReviewItemKind;
   /** `open` or `resolved` for a comment, a task's status, `open` or `outdated` for a suggestion. */
   state: 'open' | 'in_progress' | 'resolved' | 'wontfix' | 'outdated';
-  /** The file it is on; null for an own suggestion whose file is gone. */
-  file: { id: string; path: string } | null;
+  /** The file it is on, with a null id for the file a suggestion would create; null for an own suggestion whose file is gone. */
+  file: { id: string | null; path: string } | null;
   /** The 1-based line it was last seen at, or null. */
   line: number | null;
   /** The passage it is about, or null. */

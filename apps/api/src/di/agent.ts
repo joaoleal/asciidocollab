@@ -41,6 +41,7 @@ import {
   SummarizeProjectAgentsUseCase,
   GetReviewQueueUseCase,
   ReadPendingActionImageUseCase,
+  ReadSuggestionImageUseCase,
   CountReviewQueueUseCase,
   CloseEditSession,
   CreateHumanSuggestionUseCase,
@@ -136,6 +137,7 @@ import type {
   AgentGrantId,
   AgentReadDependencies,
   AgentReviewDependencies,
+  FileSuggestionDependencies,
   AgentSessionDependencies,
   DescribedAddressees,
   DescribedSuggestion,
@@ -324,6 +326,8 @@ export interface AgentContainer {
   readonly getReviewQueue: GetReviewQueueUseCase;
   /** Serves the new image a waiting action would write, for the person deciding. */
   readonly readPendingActionImage: ReadPendingActionImageUseCase;
+  /** Reads the new image a binary suggestion brings. */
+  readonly readSuggestionImage: ReadSuggestionImageUseCase;
   /** Counts what waits for a person's decision in a project. */
   readonly countReviewQueue: CountReviewQueueUseCase;
   /** Stores an agent's proposal. */
@@ -687,8 +691,8 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     logger,
   };
   const proposals = new PrismaProposalRepository(prisma);
-  const described = { documents: input.documents, fileNodes: input.fileNodes, proposals, grants, clients, users: input.users };
   const stagedAssets = new PrismaStagedAssetRepository(prisma);
+  const described = { documents: input.documents, fileNodes: input.fileNodes, proposals, grants, clients, users: input.users, stagedAssets };
   // Beside the project directories, never in one: staged bytes must not show in a tree or a working tree.
   const stagedStore = new FilesystemStagedAssetStore(path.join(config.storage.path, STAGED_ASSETS_DIRECTORY));
   const reviewQueue = { ...described, projects: input.projects, members, pendingActions, reviews: input.reviews, stagedAssets };
@@ -706,6 +710,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     clients,
     notifyUsers,
     endAgentGrant,
+    stagedAssets,
   };
   const names = { grants, clients, users: input.users };
   const addressees = new AddressReviewItem({
@@ -730,7 +735,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     notifyUsers,
     logger,
   });
-  const decisions: AcceptSuggestionsDependencies = {
+  const decisions: Omit<AcceptSuggestionsDependencies, keyof FileSuggestionDependencies> = {
     members,
     reviews: input.reviews,
     documents: input.documents,
@@ -874,6 +879,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     getReviewQueue: new GetReviewQueueUseCase(reviewQueue),
     countReviewQueue: new CountReviewQueueUseCase(reviewQueue),
     readPendingActionImage: new ReadPendingActionImageUseCase({ ...reviewQueue, stagedStore }),
+    readSuggestionImage: new ReadSuggestionImageUseCase({ ...reviewQueue, stagedStore }),
     createProposal: new CreateProposalUseCase(agentReview),
     replaceSuggestion: new ReplaceSuggestionUseCase(agentReview),
     withdrawSuggestions: new WithdrawSuggestionsUseCase(agentReview),
@@ -892,7 +898,16 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
       clock,
       logger,
     }),
-    acceptSuggestions: new AcceptSuggestionsUseCase(decisions),
+    // A suggested file is written through the same creation and upload as an agent's own file write.
+    acceptSuggestions: new AcceptSuggestionsUseCase({
+      ...decisions,
+      fileNodes: input.fileNodes,
+      assets: input.assets,
+      fileStore,
+      fileTree: files.fileTree,
+      stagedAssets,
+      stagedStore,
+    }),
     undoAcceptedChanges: new UndoAcceptedChangesForUserUseCase({ ...decisions, documents: input.documents, fileNodes: input.fileNodes }),
     rejectSuggestions: new RejectSuggestionsUseCase({ ...decisions, reviews: input.reviews }),
     sweepSuggestions: new SweepSuggestionsUseCase({ ...decisions, reviews: input.reviews }),
