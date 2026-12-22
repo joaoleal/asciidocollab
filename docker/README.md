@@ -501,6 +501,13 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
   audit log bound and record what an agent does.
 - **Restarting `mcp` ends every MCP session.** Its DPoP key and the tokens it exchanged live only in its memory, so
   each assistant has to reconnect, and opens a new session with its own token, after a restart or an upgrade.
+- **Run one `mcp` replica.** `mcp` remembers the DPoP proof ids it has seen in its own memory, so each process
+  refuses only the replays it saw itself. With two replicas, a captured proof could be replayed once against the
+  other within its 120-second window. This stack runs one; share the replay store before scaling `mcp` out.
+- **An open MCP event stream may keep delivering for up to 30 seconds after revocation.** `mcp` relays the api's
+  event stream for the project, so it ends when the api closes that stream: at once on the api process that handled
+  the change, and within 30 seconds on any other, the same limit as the api's own streams above. Every tool call and
+  resource read after the revocation is refused.
 - **The api sees all MCP traffic as coming from the `mcp` container.** `mcp` calls the api directly and does not
   pass on the assistant's address, so every per-address limit on the api counts all MCP assistants together: the
   token endpoint's limit (`ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX`, 60 a minute by default), which every new

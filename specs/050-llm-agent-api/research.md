@@ -504,12 +504,15 @@ reader can check them.
   its `jti` remembered; a token whose SHA-256 matches the one the session last exchanged, presented with the same
   key, is admitted; any other token is exchanged at `/oauth/token` (RFC 8693, D16) and `GET /agent/v1/me` must name
   the session's grant, or the session ends.
-- **Rationale**: No artifact defined how `apps/mcp` would authenticate to the introspection endpoint, which admits
-  confidential clients only; giving the MCP server a client secret would add a stored credential with no gain.
-  Liveness does not need introspection: the exchanged token is revoked with the MCP token it came from
-  (`AgentToken.subjectTokenId`) and lives at most 5 minutes, so a revoked, paused or expired grant makes the next
-  agent-interface call fail, and the token exchange itself refuses a dead MCP token. The authorization decisions stay
-  the agent interface's, as D16 requires.
+- **Rationale**: The exchange already does what introspection would. It validates the MCP token: active, MCP
+  audience, presented with the same DPoP key, on a live grant; a key mismatch revokes the grant. The exchanged token
+  expires no later than the MCP token or the grant, and is revoked with the MCP token it came from
+  (`AgentToken.subjectTokenId`). Every tool call and resource read reaches the agent interface with that token, and
+  `apps/mcp` serves no cached document data, so a revoked, paused or expired grant takes effect on the next action,
+  without a second round trip per request and without an introspection client secret for `apps/mcp`. The
+  introspection endpoint admits confidential clients only, and no artifact defined how `apps/mcp` would authenticate
+  to it. The authorization decisions stay the agent interface's, as D16 requires.
 - **Alternatives considered**: introspecting every MCP request (a confidential-client registration for `apps/mcp`, a
   secret in its environment, and one more call per request for no decision it could make); introspecting once per
-  session (the exchange already proves the token live at that moment).
+  session (the exchange already proves the token live at that moment); signed JWT access tokens checked locally by
+  `apps/mcp` (rejected: revocation would wait for the token to expire).
