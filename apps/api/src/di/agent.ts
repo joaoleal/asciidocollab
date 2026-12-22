@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 import pino from 'pino';
 import {
@@ -51,6 +52,7 @@ import {
   ListAgentChangeMarkers,
   RejectPendingAction,
   SweepAgentChangeMarkersUseCase,
+  SweepStagedAssetsUseCase,
   SweepAgentEditsUseCase,
   SweepPendingActionsUseCase,
   describeAddressees,
@@ -128,6 +130,8 @@ import type {
   ProjectAgentPolicyRepository,
   ProjectEventPublisher,
   ProjectMemberRepository,
+  StagedAssetRepository,
+  StagedAssetStore,
   StreamRegistry,
   SystemSettingRepository,
   UserRepository,
@@ -138,6 +142,8 @@ import {
   JoseDpopProofVerifier,
   PrismaAgentAuthorizationCodeRepository,
   PrismaAgentChangeMarkerRepository,
+  PrismaStagedAssetRepository,
+  FilesystemStagedAssetStore,
   PrismaAgentEditIntentRepository,
   PrismaAgentClientRepository,
   PrismaAgentDeviceAuthorizationRepository,
@@ -344,6 +350,12 @@ export interface AgentContainer {
   readonly sweepEditSessions: SweepAgentEditSessionsUseCase;
   /** Deletes old marks on text agents changed. */
   readonly sweepChangeMarkers: SweepAgentChangeMarkersUseCase;
+  /** Removes files agents staged once their day is over. */
+  readonly sweepStagedAssets: SweepStagedAssetsUseCase;
+  /** The records of files agents staged. */
+  readonly stagedAssets: StagedAssetRepository;
+  /** The bytes of files agents staged, outside every project directory. */
+  readonly stagedStore: StagedAssetStore;
   /** Outdates unfinished accepts and old suggestions. */
   readonly sweepSuggestions: SweepSuggestionsUseCase;
   /**
@@ -375,6 +387,9 @@ export interface AgentContainer {
   /** Marks the signed-in person's notices read. */
   readonly markNotificationsRead: MarkNotificationsReadUseCase;
 }
+
+/** Directory, under the storage root and beside the project directories, of the files agents staged. */
+export const STAGED_ASSETS_DIRECTORY = '.staged-assets';
 
 /** What the agent container is built from. */
 export interface CreateAgentContainerInput {
@@ -654,6 +669,9 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     logger,
   };
   const markers = new PrismaAgentChangeMarkerRepository(prisma);
+  const stagedAssets = new PrismaStagedAssetRepository(prisma);
+  // Beside the project directories, never in one: staged bytes must not show in a tree or a working tree.
+  const stagedStore = new FilesystemStagedAssetStore(path.join(config.storage.path, STAGED_ASSETS_DIRECTORY));
   const intents = new PrismaAgentEditIntentRepository(prisma);
   const directEdits: AgentEditDependencies = {
     ...reads,
@@ -788,6 +806,9 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     listFilePresence: new ListFilePresence(editSessions),
     sweepEditSessions: new SweepAgentEditSessionsUseCase({ sessions, clock }),
     sweepChangeMarkers: new SweepAgentChangeMarkersUseCase({ markers, clock }),
+    sweepStagedAssets: new SweepStagedAssetsUseCase({ assets: stagedAssets, store: stagedStore, clock }),
+    stagedAssets,
+    stagedStore,
     describeSuggestions: (projectId, suggestions) => describeSuggestions(described, projectId, suggestions),
     countOpenSuggestions: (projectId, grantId) => input.reviews.countOpenSuggestions(projectId, grantId),
     getInstanceSettings: new GetInstanceAgentSettingsUseCase(instanceSettings),

@@ -65,3 +65,4 @@ export { InMemoryNotificationRepository } from './notification/in-memory-notific
 // content/
 export { FakeMediaTypeSniffer } from './content/fake-media-type-sniffer';
 export { FakeSvgValidator } from './content/fake-svg-validator';
+export { InMemoryStagedAssetRepository, InMemoryStagedAssetStore } from './agent/in-memory-staged-asset.repository';

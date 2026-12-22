@@ -52,6 +52,7 @@ export {
   type ProjectAgentPolicyData,
 } from './agent/project-agent-policy';
 export { PendingAction, PENDING_ACTION_LIFETIME_MS, type PendingActionData } from './agent/pending-action';
+export { StagedAsset, STAGED_ASSET_LIFETIME_MS, type StagedAssetData } from './agent/staged-asset';
 export { AgentChangeMarker, AGENT_CHANGE_MARKER_DAYS, type AgentChangeMarkerData } from './agent/agent-change-marker';
 export {
   AgentEditSession,

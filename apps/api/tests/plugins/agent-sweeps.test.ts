@@ -37,7 +37,7 @@ describe('agent sweeps plugin', () => {
     expect(sweepGrants).toHaveBeenCalledTimes(2);
   });
 
-  it('expires undecided requests, abandoned edits, old marks, old suggestions and ended edit sessions, also when another sweep fails', async () => {
+  it('expires undecided requests, abandoned edits, old marks, old suggestions, ended edit sessions and staged files past their day, also when another sweep fails', async () => {
     const app = Fastify();
     const others = {
       sweepSuggestions: { execute: jest.fn().mockResolvedValue({ outdated: 0, removedComments: 0 }) },
@@ -45,6 +45,7 @@ describe('agent sweeps plugin', () => {
       sweepEdits: { execute: jest.fn().mockResolvedValue(1) },
       sweepChangeMarkers: { execute: jest.fn().mockResolvedValue(0) },
       sweepEditSessions: { execute: jest.fn().mockResolvedValue(2) },
+      sweepStagedAssets: { execute: jest.fn().mockResolvedValue(1) },
     };
     const failing = { execute: jest.fn().mockRejectedValue(new Error('database away')) };
     decorateApp(app, 'agent', { sweepCredentials: failing, sweepGrants: failing, ...others });

@@ -104,13 +104,13 @@ describe('UploadAssetUseCase', () => {
     expect(result.success).toBe(true);
   });
 
-  it('rejects bytes over the DB-configured limit with ValidationError (generic message)', async () => {
+  it('rejects bytes over the DB-configured limit, saying only that the file is too large', async () => {
     await systemSettingRepo.set(SETTING_MAX_UPLOAD_SIZE_BYTES, '50');
     const tooBig = Buffer.alloc(100, 0x00);
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'big.png', MimeType.create('image/png'), tooBig);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UploadTooLargeError);
       expect(result.error.message).not.toContain('50');
     }
   });
@@ -121,7 +121,7 @@ describe('UploadAssetUseCase', () => {
     const result = await smallMax.execute(actorId, projectId, rootFolderId, 'big.png', MimeType.create('image/png'), tooBig);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UploadTooLargeError);
     }
   });
 
@@ -190,7 +190,7 @@ describe('UploadAssetUseCase', () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'evil.bin', MimeType.create('text/html'), binary);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UnsupportedMediaTypeError);
     }
   });
 
@@ -199,7 +199,7 @@ describe('UploadAssetUseCase', () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'evil.bin', MimeType.create('text/javascript'), binary);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UnsupportedMediaTypeError);
     }
   });
 
@@ -274,7 +274,7 @@ describe('UploadAssetUseCase', () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'over.png', MimeType.create('image/png'), overBytes);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UploadTooLargeError);
     }
   });
 
@@ -313,7 +313,7 @@ describe('UploadAssetUseCase', () => {
     );
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UploadTooLargeError);
     }
   });
 
@@ -343,7 +343,7 @@ describe('UploadAssetUseCase', () => {
     );
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UploadTooLargeError);
     }
   });
 

@@ -1,7 +1,7 @@
-import { ValidationError } from '../common/validation-error';
+import { DomainError } from '../domain-error';
 
 /** Returned when an upload is larger than the instance's upload limit. Nothing was stored. */
-export class UploadTooLargeError extends ValidationError {
+export class UploadTooLargeError extends DomainError {
   readonly name = 'UploadTooLargeError';
 
   /**

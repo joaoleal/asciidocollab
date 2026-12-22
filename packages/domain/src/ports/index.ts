@@ -305,3 +305,4 @@ export type { AgentPresencePublisher, AgentPresenceEntry, PublishedClaim, Publis
 // content/
 export type { MediaTypeSniffer } from './content/media-type-sniffer';
 export type { SvgValidator, SvgVerdict } from './content/svg-validator';
+export type { StagedAssetRepository, StagedAssetStore } from './agent/staged-asset.repository';

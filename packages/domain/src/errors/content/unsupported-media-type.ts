@@ -1,10 +1,10 @@
-import { ValidationError } from '../common/validation-error';
+import { DomainError } from '../domain-error';
 
 /**
  * Returned when an upload's declared media type is not accepted, does not match the file's bytes, or is an
  * SVG outside the safe subset. Nothing was stored, and the file was not changed.
  */
-export class UnsupportedMediaTypeError extends ValidationError {
+export class UnsupportedMediaTypeError extends DomainError {
   readonly name = 'UnsupportedMediaTypeError';
 
   /**

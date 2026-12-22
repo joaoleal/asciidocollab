@@ -37,6 +37,10 @@ const SWEEPS: readonly Sweep[] = [
     const deleted = await agent.sweepEditSessions.execute();
     return deleted > 0 ? { deleted } : null;
   }],
+  ['staged files', async ({ agent }) => {
+    const removed = await agent.sweepStagedAssets.execute();
+    return removed > 0 ? { removed } : null;
+  }],
 ];
 
 /**
