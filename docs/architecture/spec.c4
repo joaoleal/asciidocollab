@@ -24,6 +24,7 @@ specification {
   color fromApi #EA580C
   color fromCollab #9333EA
   color fromGitWorker #DB2777
+  color fromMcp #CA8A04
   color fromInfrastructure #16A34A
   color fromPdf #0D9488
   color fromShared #6366F1

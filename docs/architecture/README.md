@@ -1,6 +1,6 @@
 # Architecture model
 
-A [LikeC4](https://likec4.dev) model of this repository: what runs and where state lives, the twelve workspaces and how they may depend on each other, the ports and their adapters, the paths an edit, a pull and a PDF take, the production stack, and CI.
+A [LikeC4](https://likec4.dev) model of this repository: what runs and where state lives, the thirteen workspaces and how they may depend on each other, the ports and their adapters, the paths an edit, a pull, a PDF and an agent's edit take, the production stack, and CI.
 
 ## Viewing it
 
@@ -34,13 +34,13 @@ The renderer runs through `npx` at a version pinned in the `Makefile`, so nothin
 
 **What runs**
 
-- **`index`**: level 1, context. Who uses AsciiDoCollab, and what it touches from outside.
+- **`index`**: level 1, context. Who uses AsciiDoCollab, people and AI agents, and what it touches from outside.
 - **`containers`** and **`state`**: level 2. Which process calls which, then which process uses which store.
 - **`production`**: the same processes as containers on one Docker host.
 
 **The source**
 
-- **`layers`**: the twelve workspaces in stacked bands, outermost at the top, and every dependency between them.
+- **`layers`**: the thirteen workspaces in stacked bands, outermost at the top, and every dependency between them.
 
 **Inside the apps**, level 3
 
@@ -56,7 +56,16 @@ The renderer runs through `npx` at a version pinned in the `Makefile`, so nothin
 - **`infrastructure`**: what those adapters reach.
 - **`asciidocPdf`**: the PDF engine.
 
-**Step by step**, as sequences: **`coEdit`**, **`renameFile`**, **`pull`**, **`remotePush`**, **`htmlPreview`** and **`exportPdf`**.
+**Agents**, each small enough to lay out automatically
+
+- **`agentContainers`**: how an agent, the MCP app and a member's browser reach the API.
+- **`agentUseCases`**: which route runs which use case.
+- **`agentPortsUsed`**, **`agentReviewPorts`**, **`agentSweeps`** and **`agentPortsOther`**: what the agent, review, sweep and other use cases reach.
+- **`agentPortsImplemented`** and **`agentAdaptersReach`**: the adapters behind the API-side ports, and what they reach.
+- **`agentLiveState`** and **`agentLiveAdapters`**: the live-side ports collab runs, and their adapters.
+- **`collabAgents`**: the parts of collab agents added.
+
+**Step by step**, as sequences: **`coEdit`**, **`renameFile`**, **`pull`**, **`remotePush`**, **`htmlPreview`**, **`exportPdf`**, **`agentEditFlow`** and **`acceptSuggestionFlow`**.
 
 **`ci`**: which job waits for which, and which can block a merge.
 
@@ -89,7 +98,7 @@ Nothing checks these rules for you. After an edit:
 
 ## Saved layouts
 
-Automatic layout cannot always avoid a crossing, so most views have their positions and connectors saved in `.likec4/<view>.likec4.snap`. Titles, descriptions and colours still come from the sources. `index`, `gitWorkerPorts` and the sequences are laid out automatically.
+Automatic layout cannot always avoid a crossing, so most views have their positions and connectors saved in `.likec4/<view>.likec4.snap`. Titles, descriptions and colours still come from the sources. `index`, `gitWorkerPorts`, the agent views and the sequences are laid out automatically.
 
 When an element or a relationship in a saved view changes:
 
@@ -104,12 +113,12 @@ When an element or a relationship in a saved view changes:
 
 The colour of a line says which workspace it leaves; the view's description lists them. The style says what kind of dependency it is:
 
-- **Solid (`depends`)**: declared in `dependencies`. There are twenty-six.
-- **Dashed, "tests only" (`devdepends`)**: declared only in `devDependencies`. There are five.
+- **Solid (`depends`)**: declared in `dependencies`. There are twenty-nine.
+- **Dashed, "tests only" (`devdepends`)**: declared only in `devDependencies`. There are six.
 
 `onion.config.json` sets what each layer may import, and `scripts/ci/architecture-guard.mjs` fails the build on anything else. Two things it does not tell you:
 
-- It covers nine of the twelve workspaces. `git-worker`, `db` and `testing` are not layers in that file, and have a dashed border here.
+- It covers ten of the thirteen workspaces. `git-worker`, `db` and `testing` are not layers in that file, and have a dashed border here.
 - `api`, `collab`, `git-worker` and `infrastructure` declare `@asciidocollab/db`, but only `testing` imports it. The others import `@prisma/client`, which that package generates.
 
 `shared` and `domain` share a band because neither may depend on the other. `shared` has to work in a browser, so it mirrors a value the domain owns instead of importing it, and a test holds the two equal.

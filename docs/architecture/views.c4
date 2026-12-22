@@ -18,11 +18,12 @@ views {
   // C4 level 1.
   view index {
     title 'Level 1 — System context'
-    description 'Who uses AsciiDoCollab, and which outside services it touches. No internal detail.'
+    description 'Who uses AsciiDoCollab, people and the AI agents acting for them, and which outside services it touches. No internal detail.'
 
     include
       author,
       admin,
+      agent,
       asciidocollab,
       gitHost,
       smtp,
@@ -39,14 +40,17 @@ views {
   view containers of asciidocollab {
     title 'Level 2 — Containers: what runs, and who calls whom'
     description '''
-      Three servers, the git worker and the browser application. While a
+      Four servers, the git worker and the browser application. While a
       document is open, its truth is in `collab`, so the API and the git worker
-      edit it there rather than on disk. Where state lives is in the next view.
+      edit it there rather than on disk. An AI agent calls the API directly or
+      through `mcp`, which is only a client of the API. Where state lives is in
+      the next view.
     '''
 
     include
       author,
       admin,
+      agent,
       gitHost,
       smtp,
       hibp,
@@ -55,7 +59,8 @@ views {
       asciidocollab.web.server,
       asciidocollab.api,
       asciidocollab.collab,
-      asciidocollab.gitWorker
+      asciidocollab.gitWorker,
+      asciidocollab.mcp
 
     // Each of these merges several relationships, which LikeC4 labels `[...]`
     // unless told otherwise. The component views hold the detail.
@@ -82,6 +87,15 @@ views {
     }
     include asciidocollab.api -> gitHost with {
       title 'gets and renews tokens at'
+    }
+    include agent -> asciidocollab.api with {
+      title 'gets tokens, reads and writes through'
+    }
+    include agent -> asciidocollab.mcp with {
+      title 'uses tools through'
+    }
+    include asciidocollab.mcp -> asciidocollab.api with {
+      title 'trades tokens, calls the agent API'
     }
 
     autoLayout TopBottom
@@ -127,7 +141,7 @@ views {
   // outermost at the top. `shared` and `domain` are one band because neither
   // may depend on the other.
   view layers of asciidocollab {
-    title 'The twelve workspaces, in layers'
+    title 'The thirteen workspaces, in layers'
     description '''
       Every workspace and every dependency between them, in layers: outermost at
       the top, the innermost ring at the bottom. A line points at the workspace
@@ -135,16 +149,16 @@ views {
 
       **Line style** says what kind of dependency it is:
 
-      - solid: the workspace uses it (twenty-six)
-      - dashed: only its tests and tooling use it (five)
+      - solid: the workspace uses it (twenty-nine)
+      - dashed: only its tests and tooling use it (six)
 
       **Line colour** says which workspace it leaves: web blue, api orange,
-      collab purple, git-worker pink, infrastructure green, asciidoc-pdf teal,
-      shared indigo, domain red, testing grey. This many lines cannot all avoid
+      collab purple, git-worker pink, mcp yellow, infrastructure green,
+      asciidoc-pdf teal, shared indigo, domain red, testing grey. This many lines cannot all avoid
       each other, so some cross, always at a right angle and always in different
       colours.
 
-      The guard in CI enforces the rule for nine of the twelve. A dashed border
+      The guard in CI enforces the rule for ten of the thirteen. A dashed border
       marks the three it does not cover.
     '''
 
@@ -152,7 +166,7 @@ views {
       color delivery
       opacity 15%
       border solid
-      include asciidocollab.web, asciidocollab.api, asciidocollab.collab, asciidocollab.gitWorker
+      include asciidocollab.web, asciidocollab.api, asciidocollab.collab, asciidocollab.gitWorker, asciidocollab.mcp
     }
     group 'Adapters and tooling' {
       color translation
@@ -179,6 +193,7 @@ views {
     include asciidocollab.api -> asciidocollab.* with { color fromApi }
     include asciidocollab.collab -> asciidocollab.* with { color fromCollab }
     include asciidocollab.gitWorker -> asciidocollab.* with { color fromGitWorker }
+    include asciidocollab.mcp -> asciidocollab.* with { color fromMcp }
     include asciidocollab.infrastructure -> asciidocollab.* with { color fromInfrastructure }
     include asciidocollab.asciidocPdf -> asciidocollab.* with { color fromPdf }
     include asciidocollab.shared -> asciidocollab.* with { color fromShared }
@@ -191,7 +206,7 @@ views {
       border dashed
     }
 
-    rank same { asciidocollab.web, asciidocollab.api, asciidocollab.collab, asciidocollab.gitWorker }
+    rank same { asciidocollab.web, asciidocollab.api, asciidocollab.collab, asciidocollab.gitWorker, asciidocollab.mcp }
     rank same { asciidocollab.asciidocPdf, asciidocollab.infrastructure, asciidocollab.testing, asciidocollab.db }
     rank same { asciidocollab.shared, asciidocollab.domain }
     rank same { asciidocollab.asciidocCore, asciidocollab.primitives }
@@ -205,7 +220,8 @@ views {
     description '''
       Rendering, PDF conversion and grammar checking each run in a worker, so
       none of them holds up typing. What these parts ask of the servers is in a
-      view of its own.
+      view of its own. The agent features talk only to the API, and are in
+      agentContainers.
     '''
 
     include *
@@ -214,6 +230,7 @@ views {
       asciidocollab.asciidocPdf
     // The servers, and those parts whose only relations are with them.
     exclude asciidocollab.web.server, asciidocollab.api, asciidocollab.collab, author, admin, asciidocollab.web.browser.account
+    exclude asciidocollab.web.browser.agentUi
     exclude * -> * where kind is depends or kind is devdepends
     include asciidocollab.web.browser.pdfWorker -> asciidocollab.asciidocPdf with {
       title 'converts with'
@@ -230,7 +247,8 @@ views {
       Every call from the browser. Two connections stay open: the WebSocket to
       collab, and one event stream per project. The page itself comes from the
       Next.js server, which asks the API about the session first, and loads
-      what project and admin pages open with.
+      what project and admin pages open with. The agent features and the routes
+      they call are in agentContainers.
     '''
 
     include
@@ -279,7 +297,8 @@ views {
       Whatever changes a project ends on its event stream. A pull or a branch
       switch is queued, so a watcher announces it once the git worker is done.
       The guards run before every route. The use cases the routes run are in a
-      view of their own, and so are the calls from the browser.
+      view of their own, and so are the calls from the browser. The routes for
+      agents are in the agent views.
     '''
 
     include
@@ -319,7 +338,9 @@ views {
     title 'Level 3 — The API: which use cases each route runs'
     description '''
       A route parses the request, runs a use case and maps its result; the
-      decision is in the domain. The git routes are in the next view.
+      decision is in the domain. The git routes are in the next view. The agent
+      routes, and the agent use cases the admin routes run, are in
+      agentUseCases.
     '''
 
     include
@@ -393,7 +414,8 @@ views {
     description '''
       Everything that happens to a room hangs off the WebSocket server as an
       extension. The internal edit server is the second way in, for the API
-      and the git worker. The domain ports these parts go through are left out.
+      and the git worker. The domain ports these parts go through are left out,
+      and so are the parts agents added, which are in collabAgents.
     '''
 
     include
@@ -521,7 +543,8 @@ views {
     title 'Level 3 — Domain: projects, reviews and grammar'
     description '''
       Cloning and deleting touch everything a project has, so the project use
-      cases reach more ports than any other.
+      cases reach more ports than any other. The agent ports that the project
+      and review use cases reach are in agentPortsOther and agentReviewPorts.
     '''
 
     include
@@ -547,7 +570,8 @@ views {
     title 'Level 3 — Domain: files and their content'
     description '''
       Both directories write through the collaborative content port when a
-      document may be open, and to the file store when it is not.
+      document may be open, and to the file store when it is not. The content
+      checks every upload passes are in agentPortsOther.
     '''
 
     include
@@ -702,7 +726,8 @@ views {
     description '''
       Each adapter that talks to something outside its process. The other three,
       for regular expressions, webhook signatures and the clone registry, only
-      compute, and are in the view of the ports.
+      compute, and are in the view of the ports. The adapters agents added are
+      in agentAdaptersReach.
     '''
 
     include
@@ -763,6 +788,161 @@ views {
     exclude * -> * where kind is depends or kind is devdepends
 
     autoLayout LeftRight 140 40
+  }
+
+  // The agents. Each view is small enough for automatic layout to keep to
+  // *Rules for the diagrams*, and says what it leaves out.
+  view agentContainers {
+    title 'Agents: who calls whom'
+    description '''
+      How an agent, the MCP app and a member's browser reach the API. Inside
+      the MCP app, the MCP server calls the agent API through the agent API
+      client; that call is not drawn. The use cases behind each route are in
+      agentUseCases.
+    '''
+    include agent, author
+    include asciidocollab.mcp.mcpServer, asciidocollab.mcp.agentApiClient
+    include asciidocollab.web.browser.agentUi
+    include asciidocollab.api.oauthRoutes, asciidocollab.api.agentRoutes, asciidocollab.api.agentAccountRoutes
+    exclude asciidocollab.mcp.* -> asciidocollab.mcp.*
+    autoLayout TopBottom 120 80
+  }
+
+  view agentUseCases {
+    title 'Agents: routes to use cases'
+    description '''
+      Which entry points run which use cases. Agent routes hand each request
+      to the agent auth plugin before their use case, and register event
+      streams with the stream registry; those calls inside the API are not
+      drawn. What the use cases reach is in agentPortsUsed, agentReviewPorts,
+      agentSweeps, agentPortsOther and agentLiveState.
+    '''
+    include asciidocollab.api.oauthRoutes, asciidocollab.api.agentRoutes, asciidocollab.api.agentAuth, asciidocollab.api.agentAccountRoutes, asciidocollab.api.adminRoutes, asciidocollab.api.sweepTimers
+    include asciidocollab.collab.editServer, asciidocollab.collab.revisionRecorder
+    include asciidocollab.domain.ucAgent, asciidocollab.domain.ucReview, asciidocollab.domain.ucLive, asciidocollab.domain.ucSweeps, asciidocollab.domain.ucNotifications
+    exclude asciidocollab.api.* -> asciidocollab.api.*
+    autoLayout LeftRight 220 30
+  }
+
+  view agentPortsUsed {
+    title 'Agents: what the agent use cases reach'
+    description '''
+      The ports and the domain rules the agent use cases depend on. They also
+      take the clock, like every rule about time; it is drawn in
+      agentLiveState. The adapters are in agentPortsImplemented.
+    '''
+    include asciidocollab.domain.ucAgent
+    include asciidocollab.domain.agentAuthorizer, asciidocollab.domain.gitWriteGuard, asciidocollab.domain.carryOver
+    include asciidocollab.domain.agentRepos, asciidocollab.domain.consentRequests, asciidocollab.domain.usageCounters, asciidocollab.domain.collabDocService, asciidocollab.domain.dpopPorts, asciidocollab.domain.eventPorts, asciidocollab.domain.contentChecks, asciidocollab.domain.stagedStore, asciidocollab.domain.projectGit
+    autoLayout LeftRight 220 24
+  }
+
+  view agentReviewPorts {
+    title 'Agents: what the review use cases reach'
+    description '''
+      Review now decides what agents propose and ask for, so its use cases
+      reach agent ports and rules as well as the review repositories. They also
+      take the clock. Its other ports are in domainProjects.
+    '''
+    include asciidocollab.domain.ucReview
+    include asciidocollab.domain.reviewRepos, asciidocollab.domain.agentRepos, asciidocollab.domain.collabDocService, asciidocollab.domain.stagedStore, asciidocollab.domain.eventPorts, asciidocollab.domain.agentAuthorizer, asciidocollab.domain.gitWriteGuard
+    autoLayout LeftRight 220 24
+  }
+
+  view agentSweeps {
+    title 'Agents: what the sweeps reach'
+    description '''
+      One sweep per expiry rule, run by the API on a timer. Expiry is also
+      checked on every use, so a sweep only keeps tables small and announces
+      what expired. The sweeps also take the clock.
+    '''
+    include asciidocollab.domain.ucSweeps
+    include asciidocollab.domain.agentRepos, asciidocollab.domain.reviewRepos, asciidocollab.domain.dpopPorts, asciidocollab.domain.stagedStore, asciidocollab.domain.eventPorts
+    autoLayout LeftRight 220 24
+  }
+
+  view agentPortsOther {
+    title 'Agents: what the other use cases reach'
+    description '''
+      The notification centre, and the agent ports that older use cases now
+      reach: uploads go through the content checks, and a project reads its
+      agent policy and ends its grants. The notification centre also takes the
+      clock. The other ports of the content and project use cases are in
+      domainFiles and domainProjects.
+    '''
+    include asciidocollab.domain.ucNotifications, asciidocollab.domain.ucContent, asciidocollab.domain.ucProject
+    include asciidocollab.domain.agentRepos, asciidocollab.domain.contentChecks
+    autoLayout LeftRight 220 24
+  }
+
+  view agentPortsImplemented {
+    title 'Agents: the adapters behind the API-side ports'
+    description '''
+      The domain owns every port and depends on no adapter. The HTTP
+      collaborative editors also implement the older collaborative content
+      port, in portsServices; they call collab's internal edit server, and
+      agentLiveState shows what that server runs.
+    '''
+    include asciidocollab.infrastructure.prismaAgentRepos, asciidocollab.infrastructure.signedConsentRequests, asciidocollab.infrastructure.dpopVerifier, asciidocollab.infrastructure.contentCheckers, asciidocollab.infrastructure.collabClients, asciidocollab.infrastructure.stagedAssetAdapters, asciidocollab.infrastructure.gitWorkerProjectGit, asciidocollab.api.streamRegistry, asciidocollab.api.eventStream
+    include asciidocollab.domain.agentRepos, asciidocollab.domain.consentRequests, asciidocollab.domain.usageCounters, asciidocollab.domain.collabDocService, asciidocollab.domain.dpopPorts, asciidocollab.domain.eventPorts, asciidocollab.domain.contentChecks, asciidocollab.domain.stagedStore, asciidocollab.domain.projectGit
+    exclude * -> * where kind is not implements
+    autoLayout LeftRight 220 24
+  }
+
+  view agentAdaptersReach {
+    title 'Agents: what the agent adapters reach'
+    description '''
+      The agent adapters that talk to something outside their process. The
+      others only compute, or keep their state in the memory of collab or the
+      API.
+    '''
+    include asciidocollab.infrastructure.prismaAgentRepos, asciidocollab.infrastructure.stagedAssetAdapters, asciidocollab.infrastructure.gitWorkerProjectGit, asciidocollab.infrastructure.gitWorkerClient
+    include asciidocollab.postgres, asciidocollab.projectStorage, asciidocollab.gitWorker.rpcServer
+    exclude * -> * where kind is depends or kind is devdepends
+    exclude asciidocollab.gitWorker.rpcServer -> *
+    autoLayout LeftRight 160 40
+  }
+
+  view agentLiveState {
+    title 'Agents: claims, versions and activity'
+    description '''
+      What the live use cases in collab depend on: the version journal, region
+      claims, agent activity, the live document, agent presence, the text rules
+      and the clock. The adapters are in agentLiveAdapters. Quota counters are
+      API-side, in agentPortsUsed.
+    '''
+    include asciidocollab.collab.editServer, asciidocollab.collab.revisionRecorder
+    include asciidocollab.domain.ucLive
+    include asciidocollab.domain.journalStore, asciidocollab.domain.claimStore, asciidocollab.domain.activityStore, asciidocollab.domain.liveDocument, asciidocollab.domain.presencePort, asciidocollab.domain.carryOver, asciidocollab.domain.clock
+    autoLayout TopBottom 120 60
+  }
+
+  view agentLiveAdapters {
+    title 'Agents: the adapters behind the live-side ports'
+    description '''
+      Today the journal, claims and activity live in collab memory and are lost
+      on restart. A database adapter that passes the same contract suite
+      replaces one without touching a use case.
+    '''
+    include asciidocollab.infrastructure.memJournal, asciidocollab.infrastructure.memClaims, asciidocollab.infrastructure.memActivity, asciidocollab.infrastructure.systemClock
+    include asciidocollab.collab.liveDocGateway, asciidocollab.collab.agentPresence
+    include asciidocollab.domain.journalStore, asciidocollab.domain.claimStore, asciidocollab.domain.activityStore, asciidocollab.domain.liveDocument, asciidocollab.domain.presencePort, asciidocollab.domain.clock
+    exclude * -> * where kind is not implements
+    autoLayout LeftRight 220 24
+  }
+
+  view collabAgents {
+    title 'Agents: the parts of collab they added'
+    description '''
+      The WebSocket server reports every change to the revision recorder, and
+      the gateway makes an agent's change through a direct connection, so the
+      person typing receives it like anyone else's. Agent presence sets
+      awareness in the rooms. The rest of collab is in the collab view.
+    '''
+    include asciidocollab.collab.wsServer, asciidocollab.collab.editServer, asciidocollab.collab.revisionRecorder, asciidocollab.collab.liveDocGateway, asciidocollab.collab.agentPresence
+    include asciidocollab.domain.ucLive, asciidocollab.infrastructure.collabClients
+    exclude * -> * where kind is implements
+    autoLayout TopBottom 100 60
   }
 
   // Sequences. Steps name parts rather than the app around them, because the
@@ -999,5 +1179,70 @@ views {
     }
 
     autoLayout TopBottom
+  }
+
+  dynamic view agentEditFlow {
+    title 'An agent edits a file a person is typing in'
+    description '''
+      Rules run in the domain; storage and Yjs stay in adapters. Permission
+      is checked twice; the write happens inside the git write guard and one
+      exclusive step per document.
+    '''
+    variant sequence
+
+    agent -> asciidocollab.mcp.mcpServer 'edit_file (MCP token + DPoP proof)'
+    asciidocollab.mcp.mcpServer -> asciidocollab.mcp.agentApiClient 'edit'
+    asciidocollab.mcp.agentApiClient -> asciidocollab.api.oauthRoutes 'token exchange (forwarded agent proof)'
+    asciidocollab.mcp.agentApiClient <- asciidocollab.api.oauthRoutes '5-minute token tied to the MCP key'
+    asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentRoutes 'POST /edits (baseVersion, anchors, expected text)'
+    asciidocollab.api.agentRoutes -> asciidocollab.api.agentAuth 'authenticate'
+    asciidocollab.api.agentAuth -> asciidocollab.domain.ucAgent 'AuthenticateAgentRequest'
+    asciidocollab.api.agentRoutes -> asciidocollab.domain.ucAgent 'AgentEditFile'
+    asciidocollab.domain.ucAgent -> asciidocollab.domain.agentAuthorizer 'check, then check again before the write'
+    asciidocollab.domain.ucAgent -> asciidocollab.domain.usageCounters 'consume today\'s edit quota'
+    asciidocollab.domain.ucAgent -> asciidocollab.domain.gitWriteGuard 'hold the write announcement'
+    asciidocollab.domain.ucAgent -> asciidocollab.domain.collabDocService 'apply anchored edits (deadline)'
+    asciidocollab.infrastructure.collabClients -> asciidocollab.collab.editServer 'POST apply-anchored-edits'
+    asciidocollab.collab.editServer -> asciidocollab.domain.ucLive 'ApplyAnchoredEdits'
+    asciidocollab.domain.ucLive -> asciidocollab.domain.liveDocument 'exclusive (one at a time per document)'
+    asciidocollab.domain.ucLive -> asciidocollab.domain.journalStore 'changes since baseVersion'
+    asciidocollab.domain.ucLive -> asciidocollab.domain.claimStore 'live claims of other agents'
+    asciidocollab.domain.ucLive -> asciidocollab.domain.carryOver 'carry anchors over later changes'
+    asciidocollab.domain.ucLive -> asciidocollab.collab.liveDocGateway 'transact: expected text still there? replace'
+    asciidocollab.collab.liveDocGateway -> asciidocollab.collab.wsServer 'one Yjs change, sent to the person typing'
+    asciidocollab.domain.ucLive -> asciidocollab.domain.journalStore 'append: next time-based version'
+    asciidocollab.mcp.mcpServer <- asciidocollab.mcp.agentApiClient 'new version, or the conflicts with current text'
+    agent <- asciidocollab.mcp.mcpServer 'result, prefixed with changes made by others'
+
+    style * {
+      size xsmall
+      textSize small
+    }
+  }
+
+  dynamic view acceptSuggestionFlow {
+    title 'A person accepts an agent\'s suggestions'
+    description '''
+      Collab applies every accept to the live document, open in a browser or
+      not. Decided suggestions are deleted; the audit record remains.
+    '''
+    variant sequence
+
+    author -> asciidocollab.web.browser.agentUi 'Accept all'
+    asciidocollab.web.browser.agentUi -> asciidocollab.api.agentAccountRoutes 'POST suggestions/accept (ids, updatedAt)'
+    asciidocollab.api.agentAccountRoutes -> asciidocollab.domain.ucReview 'AcceptSuggestions'
+    asciidocollab.domain.ucReview -> asciidocollab.domain.reviewRepos 'claimForAccept: OPEN → ACCEPTING'
+    asciidocollab.domain.ucReview -> asciidocollab.domain.gitWriteGuard 'hold the write announcement'
+    asciidocollab.domain.ucReview -> asciidocollab.domain.collabDocService 'apply suggestions (deadline)'
+    asciidocollab.infrastructure.collabClients -> asciidocollab.collab.editServer 'POST apply-suggestions'
+    asciidocollab.collab.editServer -> asciidocollab.domain.ucLive 'ApplySuggestions'
+    asciidocollab.domain.ucLive -> asciidocollab.collab.liveDocGateway 'one change by the person'
+    asciidocollab.domain.ucReview -> asciidocollab.domain.reviewRepos 'delete applied, mark the rest outdated'
+    asciidocollab.web.browser.agentUi <- asciidocollab.api.agentAccountRoutes 'applied ranges for Undo, outdated, skipped'
+
+    style * {
+      size xsmall
+      textSize small
+    }
   }
 }
