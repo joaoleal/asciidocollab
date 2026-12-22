@@ -92,7 +92,7 @@ export interface ProjectGitAccess {
   /**
    * Reads the working tree's standing.
    *
-   * @param projectId - The project.
+   * @param projectId - Whose repository is used.
    * @param actorId - The person it is read for.
    * @returns The status, or why not.
    * @throws {Error} Only when the process that runs git cannot be reached.
@@ -102,7 +102,7 @@ export interface ProjectGitAccess {
   /**
    * Reads one page of the checked-out branch's history.
    *
-   * @param projectId - The project.
+   * @param projectId - Whose repository is used.
    * @param actorId - The person it is read for.
    * @param query - The path and the page.
    * @returns The page, or why not.
@@ -113,7 +113,7 @@ export interface ProjectGitAccess {
   /**
    * Lists the files one commit changed.
    *
-   * @param projectId - The project.
+   * @param projectId - Whose repository is used.
    * @param actorId - The person it is read for.
    * @param commit - The commit's hash.
    * @returns The files, or why not.
@@ -124,7 +124,7 @@ export interface ProjectGitAccess {
   /**
    * Reads a difference as unified-diff text.
    *
-   * @param projectId - The project.
+   * @param projectId - Whose repository is used.
    * @param actorId - The person it is read for.
    * @param query - The path and the commits.
    * @returns The text, or why not.
@@ -135,7 +135,7 @@ export interface ProjectGitAccess {
   /**
    * Lists what a push of the checked-out branch would send.
    *
-   * @param projectId - The project.
+   * @param projectId - Whose repository is used.
    * @param actorId - The person it is read for.
    * @returns The outgoing commits, or why not.
    * @throws {Error} Only when the process that runs git cannot be reached.
@@ -145,7 +145,7 @@ export interface ProjectGitAccess {
   /**
    * Commits some of the pending changes to the checked-out branch, as the person.
    *
-   * @param projectId - The project.
+   * @param projectId - Whose repository is used.
    * @param actorId - The person the commit is made by.
    * @param input - The message and the project paths to commit.
    * @param input.message - The commit message.
