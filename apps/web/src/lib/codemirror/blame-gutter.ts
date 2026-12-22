@@ -228,6 +228,9 @@ export function blameTooltip(authorLabel: string, exactDate: string, hash: strin
   return parts.join(' · ');
 }
 
+// Each cell's way to stop waiting for its avatar style, keyed by the element CodeMirror later destroys.
+const avatarReleases = new WeakMap<Node, () => void>();
+
 /** Renders one blame gutter cell: a truncated author label and a compact date, both tokenized. */
 class BlameGutterMarker extends GutterMarker {
   constructor(private readonly info: BlameLineInfo) {
@@ -264,15 +267,25 @@ class BlameGutterMarker extends GutterMarker {
     date.className = `cm-blame-date ${BLAME_DATE_CLASS}`;
     date.textContent = this.info.dateLabel;
 
-    wrapper.append(this.avatarDOM(), author, date);
+    wrapper.append(this.avatarDOM(wrapper), author, date);
     return wrapper;
+  }
+
+  /**
+   * Stops waiting for the avatar's style once CodeMirror discards the cell.
+   *
+   * @param dom - The cell element {@link toDOM} built.
+   */
+  override destroy(dom: Node): void {
+    avatarReleases.get(dom)?.();
+    avatarReleases.delete(dom);
   }
 
   /**
    * A member's configured avatar — the same DiceBear identity their presence marker and review
    * comments show — or, for anyone else, the neutral initial the commit views use.
    */
-  private avatarDOM(): HTMLElement {
+  private avatarDOM(cell: Node): HTMLElement {
     const holder = document.createElement('span');
     holder.setAttribute('aria-hidden', 'true');
     holder.style.width = `${BLAME_AVATAR_SIZE}px`;
@@ -280,7 +293,10 @@ class BlameGutterMarker extends GutterMarker {
     if (this.info.hasAuthor) {
       holder.className = 'cm-blame-avatar inline-block shrink-0 overflow-hidden rounded-full data-[state=loading]:bg-muted';
       blameAvatarCount += 1;
-      renderAvatarInto(holder, this.info.avatarKey ?? null, this.info.authorLabel, `blame-${blameAvatarCount}`, { animated: false });
+      avatarReleases.set(
+        cell,
+        renderAvatarInto(holder, this.info.avatarKey ?? null, this.info.authorLabel, `blame-${blameAvatarCount}`, { animated: false }),
+      );
       return holder;
     }
     holder.className =

@@ -7,8 +7,8 @@ import {
   isAvatarStyleAnimated,
   isAvatarStyleBundled,
   isAvatarStyleLoaded,
-  loadAvatarStyle,
   subscribeToAvatarStyles,
+  waitForAvatarStyle,
 } from '@/lib/avatar-svg';
 
 /**
@@ -52,10 +52,8 @@ export function Avatar({ avatarKey, displayName, size = 32, className, motion = 
     // fetched since, so they agree: the default style draws at once, any other starts as the placeholder.
     useCallback(() => isAvatarStyleBundled(avatarKey), [avatarKey]),
   );
-  useEffect(() => {
-    // A style that cannot load keeps the placeholder and is retried while this avatar waits for it.
-    if (!styleLoaded) loadAvatarStyle(avatarKey).catch(() => {});
-  }, [avatarKey, styleLoaded]);
+  // A style that cannot load keeps the placeholder and is retried while this avatar waits for it.
+  useEffect(() => (styleLoaded ? undefined : waitForAvatarStyle(avatarKey)), [avatarKey, styleLoaded]);
   // A style with nothing to animate draws the same either way, so hovering it changes nothing.
   const animated =
     styleLoaded && isAvatarStyleAnimated(avatarKey) && (motion === 'always' || (motion === 'hover' && hovered));

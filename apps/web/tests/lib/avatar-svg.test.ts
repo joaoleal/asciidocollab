@@ -321,17 +321,35 @@ describe('retrying a style that failed to load', () => {
     expect(element.innerHTML).toMatch(/^<svg/);
   });
 
-  test('stops retrying once nothing waits for the style', async () => {
+  test('stops retrying once nothing waits for that style, whatever else is on screen', async () => {
     jest.useFakeTimers();
-    const { loadAvatarStyle: load, subscribeToAvatarStyles, styles } = await freshAvatarSvg();
+    const { waitForAvatarStyle, subscribeToAvatarStyles, styles } = await freshAvatarSvg();
     const spy = jest.spyOn(styles['voxel-art'], 'load').mockRejectedValue(new Error('chunk failed'));
-    const unsubscribe = subscribeToAvatarStyles(() => {});
+    // Another avatar (the account menu's, say) stays subscribed to style changes throughout.
+    subscribeToAvatarStyles(() => {});
 
-    await expect(load('voxel-art')).rejects.toThrow('chunk failed');
-    unsubscribe();
+    const release = waitForAvatarStyle('voxel-art:2');
+    await jest.advanceTimersByTimeAsync(0);
+    release();
     await jest.advanceTimersByTimeAsync(120_000);
 
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test('an editor avatar released before its style arrives is neither retried nor drawn', async () => {
+    jest.useFakeTimers();
+    const { renderAvatarInto, loadAvatarStyle: load, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['critters'], 'load').mockRejectedValueOnce(new Error('chunk failed'));
+    const element = new FakeElement();
+
+    const release = renderAvatarInto(element, 'critters:1', 'Ada Lovelace', 'token');
+    await jest.advanceTimersByTimeAsync(0);
+    release();
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    await load('critters');
+    expect(element.innerHTML).toBe('');
   });
 });
 
@@ -346,5 +364,60 @@ describe('isAvatarStyleAnimated', () => {
 
     expect(isAvatarStyleAnimated('cats:1')).toBe(true);
     expect(isAvatarStyleAnimated('pixel-art:1')).toBe(false);
+  });
+});
+
+/** Fresh modules whose DiceBear core is replaced by `core`, for drawing failures the real one never has. */
+async function freshAvatarSvgWithCore(core: object): Promise<FreshModules> {
+  let fresh: FreshModules | undefined;
+  await jest.isolateModulesAsync(async () => {
+    jest.doMock('@dicebear/core', () => core);
+    const avatarSvg = await import('@/lib/avatar-svg');
+    const { DICEBEAR_STYLES: styles } = await import('@/lib/avatars');
+    fresh = { ...avatarSvg, styles };
+  });
+  jest.dontMock('@dicebear/core');
+  return fresh!;
+}
+
+describe('a style DiceBear cannot draw', () => {
+  test('an editor avatar for a loaded style that fails to draw keeps the placeholder', async () => {
+    const { renderAvatarInto } = await freshAvatarSvgWithCore({
+      Style: class {
+        animationNames(): string[] {
+          return [];
+        }
+      },
+      Avatar: class {
+        constructor() {
+          throw new Error('options rejected');
+        }
+      },
+    });
+    const element = new FakeElement();
+
+    expect(() => renderAvatarInto(element, 'initials', 'Ada Lovelace', 'token')).not.toThrow();
+    expect(element.innerHTML).toBe('');
+    expect(element.dataset.state).toBe('loading');
+  });
+
+  test('a definition DiceBear rejects is validated once, not on every draw', async () => {
+    const construct = jest.fn(() => {
+      throw new Error('definition rejected');
+    });
+    const { buildAvatarSvg: build, isAvatarStyleAnimated } = await freshAvatarSvgWithCore({
+      Style: class {
+        constructor() {
+          construct();
+        }
+      },
+      Avatar: class {},
+    });
+
+    expect(build('initials', 'Ada Lovelace', 'one')).toBeNull();
+    expect(isAvatarStyleAnimated('initials')).toBe(false);
+    expect(build('initials', 'Ada Lovelace', 'two')).toBeNull();
+
+    expect(construct).toHaveBeenCalledTimes(1);
   });
 });

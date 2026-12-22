@@ -4,6 +4,8 @@ import { collectRemoteCarets, RemoteCaretWidget, readableTextColor } from '@/lib
 // Stub the DiceBear generator so the widget test stays in jsdom (real DiceBear needs structuredClone)
 // and the embedded avatar is queryable. collectRemoteCarets under test is unaffected — it lives in the
 // module being tested, not in this mocked one.
+const mockReleaseAvatar = jest.fn();
+
 jest.mock('@/lib/avatar-svg', () => ({
   renderAvatarInto: (
     element: Element,
@@ -13,6 +15,7 @@ jest.mock('@/lib/avatar-svg', () => ({
     options?: { animated?: boolean },
   ) => {
     element.innerHTML = `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}" data-animated="${String(options?.animated)}"></svg>`;
+    return mockReleaseAvatar;
   },
 }));
 
@@ -76,6 +79,17 @@ describe('collectRemoteCarets', () => {
 
 describe('RemoteCaretWidget', () => {
   const user = { color: '#8a5cff', name: 'Ada', avatarKey: 'bottts:2' };
+
+  test('stops waiting for its avatar style once the editor discards the caret', () => {
+    mockReleaseAvatar.mockClear();
+    const widget = new RemoteCaretWidget(user, 7);
+    const dom = widget.toDOM();
+    expect(mockReleaseAvatar).not.toHaveBeenCalled();
+
+    widget.destroy(dom);
+
+    expect(mockReleaseAvatar).toHaveBeenCalledTimes(1);
+  });
 
   test('renders a caret carrying the identity colour, the avatar, and the name', () => {
     const dom = new RemoteCaretWidget(user, 7).toDOM();

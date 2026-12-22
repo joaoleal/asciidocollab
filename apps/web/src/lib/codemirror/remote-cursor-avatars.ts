@@ -101,6 +101,9 @@ export function collectRemoteCarets(
   return carets;
 }
 
+// Each caret's way to stop waiting for its avatar style, keyed by the element CodeMirror later destroys.
+const avatarReleases = new WeakMap<Node, () => void>();
+
 /**
  * The remote caret: a thin bar in the peer's identity colour with a hover flag carrying their DiceBear
  * avatar and name — the same avatar shown in the presence bar and on their review comments. Replaces
@@ -155,7 +158,10 @@ export class RemoteCaretWidget extends WidgetType {
     flag.className = 'cm-remoteCaret-flag';
     const avatar = document.createElement('span');
     avatar.className = 'cm-remoteCaret-avatar';
-    renderAvatarInto(avatar, this.user.avatarKey, this.user.name, `caret-${this.clientId}`, { animated: false });
+    avatarReleases.set(
+      caret,
+      renderAvatarInto(avatar, this.user.avatarKey, this.user.name, `caret-${this.clientId}`, { animated: false }),
+    );
     const name = document.createElement('span');
     name.className = 'cm-remoteCaret-name';
     name.textContent = this.user.name;
@@ -163,6 +169,16 @@ export class RemoteCaretWidget extends WidgetType {
     caret.append(flag, wordJoiner);
 
     return caret;
+  }
+
+  /**
+   * Stops waiting for the avatar's style once CodeMirror discards the caret.
+   *
+   * @param dom - The caret element {@link toDOM} built.
+   */
+  override destroy(dom: HTMLElement): void {
+    avatarReleases.get(dom)?.();
+    avatarReleases.delete(dom);
   }
 
   /**

@@ -25,7 +25,7 @@ jest.mock('@/lib/avatar-svg', () => ({
   isAvatarStyleLoaded: () => true,
   isAvatarStyleBundled: () => true,
   isAvatarStyleAnimated: () => false,
-  loadAvatarStyle: () => Promise.resolve(),
+  waitForAvatarStyle: () => mockUnsubscribe,
   subscribeToAvatarStyles: () => mockUnsubscribe,
 }));
 

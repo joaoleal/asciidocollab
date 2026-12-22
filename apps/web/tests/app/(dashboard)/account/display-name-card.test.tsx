@@ -22,9 +22,9 @@ jest.mock('@/components/avatar', () => ({
 
 jest.mock('@/lib/avatars', () => ({
   DICEBEAR_STYLES: {
-    'initials': { style: {}, label: 'Initials' },
+    'initials': { bundled: {}, load: () => Promise.resolve({}), label: 'Initials' },
     'initial-face': {
-      style: {}, label: 'Initial Face',
+      load: () => Promise.resolve({}), label: 'Initial Face',
       variants: [
         { id: 'e1', options: { eyesVariant: 'variant01', backgroundColor: ['#111'] } },
         { id: 'e2', options: { eyesVariant: 'variant02', backgroundColor: ['#222'] } },
@@ -32,7 +32,7 @@ jest.mock('@/lib/avatars', () => ({
       ],
     },
     'bottts-neutral': {
-      style: {}, label: 'Bottts Neutral',
+      load: () => Promise.resolve({}), label: 'Bottts Neutral',
       variants: [
         { id: 'v1', options: { seed: 'v1' } },
         { id: 'v2', options: { seed: 'v2' } },
@@ -40,7 +40,7 @@ jest.mock('@/lib/avatars', () => ({
       ],
     },
     'pixel-art': {
-      style: {}, label: 'Pixel Art',
+      load: () => Promise.resolve({}), label: 'Pixel Art',
       variants: [{ id: 'v1', options: { seed: 'v1' } }],
     },
   },
@@ -96,6 +96,18 @@ describe('DisplayNameCard with avatar picker', () => {
 
     fireEvent.blur(tile);
     expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
+  test('a focused style tile keeps previewing while the mouse passes over another tile', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const focused = screen.getByRole('button', { name: /Pixel Art/ });
+    const other = screen.getByRole('button', { name: /Initial Face/ });
+
+    fireEvent.focus(focused);
+    fireEvent.pointerEnter(other);
+    fireEvent.pointerLeave(other);
+
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
   });
 
   test('tapping a style tile does not leave its preview running', () => {

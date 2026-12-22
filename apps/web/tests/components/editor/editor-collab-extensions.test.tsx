@@ -9,8 +9,12 @@ import { collabExtensions, COLLAB_YTEXT_KEY } from '@/components/editor/editor-c
 jest.mock('@/lib/avatar-svg', () => ({
   renderAvatarInto: (element: Element, _avatarKey: string | null, name: string) => {
     element.innerHTML = `<svg data-testid="stub-avatar" data-name="${name}"></svg>`;
+    return mockReleaseAvatar;
   },
 }));
+
+/** Nothing waits on a stubbed avatar, so there is nothing to release. */
+function mockReleaseAvatar(): void {}
 
 function mountCollabEditor(doc: Y.Doc, awareness: Awareness) {
   const parent = document.createElement('div');

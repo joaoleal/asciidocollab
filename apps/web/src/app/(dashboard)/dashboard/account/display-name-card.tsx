@@ -39,8 +39,10 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
   const router = useRouter();
   const [displayName, setDisplayName] = useState(initialDisplayName);
   const [selectedAvatarKey, setSelectedAvatarKey] = useState<string>(initialAvatarKey ?? DEFAULT_AVATAR_STYLE);
-  // The style tile under the mouse, or with keyboard focus, previews its animation; the others stay still.
+  // The style tile under the mouse, and the one with keyboard focus, preview their animation; the others
+  // stay still. Tracked apart, so the mouse passing over one tile never stops the focused one.
   const [hoveredStyle, setHoveredStyle] = useState<string | null>(null);
+  const [focusedStyle, setFocusedStyle] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -128,13 +130,13 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                       if (event.pointerType !== "touch") setHoveredStyle(key);
                     }}
                     onPointerLeave={() => setHoveredStyle((current) => (current === key ? null : current))}
-                    onFocus={() => setHoveredStyle(key)}
-                    onBlur={() => setHoveredStyle((current) => (current === key ? null : current))}
+                    onFocus={() => setFocusedStyle(key)}
+                    onBlur={() => setFocusedStyle((current) => (current === key ? null : current))}
                     className={`flex flex-col items-center gap-1 rounded-md border p-1.5 text-[11px] transition-colors hover:bg-accent ${
                       selectedStyle === key ? "border-primary bg-accent" : "border-border"
                     }`}
                   >
-                    <Avatar avatarKey={key} displayName={displayName || initialDisplayName} size={32} motion={hoveredStyle === key ? "always" : "still"} />
+                    <Avatar avatarKey={key} displayName={displayName || initialDisplayName} size={32} motion={hoveredStyle === key || focusedStyle === key ? "always" : "still"} />
                     <span className="w-full text-center leading-tight">{entry.label}</span>
                   </Pressable>
                 ))}

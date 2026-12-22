@@ -15,6 +15,8 @@ import {
 } from '@/lib/codemirror/blame-gutter';
 
 // Real DiceBear needs structuredClone, which jsdom lacks; the stub keeps the chosen style queryable.
+const mockReleaseAvatar = jest.fn();
+
 jest.mock('@/lib/avatar-svg', () => ({
   renderAvatarInto: (
     element: Element,
@@ -24,6 +26,7 @@ jest.mock('@/lib/avatar-svg', () => ({
     options?: { animated?: boolean },
   ) => {
     element.innerHTML = `<svg data-testid="stub-avatar" data-key="${avatarKey ?? ''}" data-name="${name}" data-animated="${String(options?.animated)}"></svg>`;
+    return mockReleaseAvatar;
   },
 }));
 
@@ -159,6 +162,21 @@ describe('blameGutter', () => {
     expect(cells[0].querySelector('span')?.title).toBe('Author 1 · 2026-08-01 · abc1234 · Commit 1');
     expect(cells[1]).toHaveTextContent('Author 2');
 
+    view.destroy();
+    parent.remove();
+  });
+
+  test('a member avatar stops waiting for its style once its gutter cell is discarded', () => {
+    mockReleaseAvatar.mockClear();
+    const { view, parent } = mount(
+      'first line',
+      linesFrom(1, () => lineInfo({ authorLabel: 'Ada Lovelace', hasAuthor: true, avatarKey: 'pixel-art' })),
+    );
+    expect(mockReleaseAvatar).not.toHaveBeenCalled();
+
+    view.dispatch({ effects: setBlameLinesEffect.of(null) });
+
+    expect(mockReleaseAvatar).toHaveBeenCalledTimes(1);
     view.destroy();
     parent.remove();
   });
