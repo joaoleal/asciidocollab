@@ -816,4 +816,18 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
       expect(settle).toHaveBeenCalledWith('file-1');
     });
   });
+
+  describe('a long name', () => {
+    const properties = { depth: 0, projectId: 'proj-1', canEdit: true, selectedNodeId: null, onSelect: jest.fn(), onContextMenu: jest.fn() };
+
+    it('truncates at the panel edge: the hover-only actions take no width until hovered, focused or open', () => {
+      render(<FileTreeNode node={{ ...fileNode, name: '01-introduction-to-the-whole-guide.adoc' }} {...properties} />);
+      const slot = screen.getByTestId('file-tree-actions').parentElement;
+      expect(slot).toHaveClass('w-0', 'overflow-hidden', 'opacity-0');
+      expect(slot).toHaveClass('group-hover:w-auto', 'group-focus-within:w-auto', 'has-[[data-state=open]]:w-auto');
+      // Still reachable from the keyboard; focusing it is what widens it.
+      expect(screen.getByTestId('file-tree-actions')).not.toHaveAttribute('tabindex', '-1');
+    });
+  });
 });
+
