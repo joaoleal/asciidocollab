@@ -48,6 +48,8 @@ const STACK_FREE_SUITES = ['**/pdf-parity/**', '**/render-equivalence/**'];
 const PDF_ENGINE_SPECS = [
   '**/pdf-preview-responsive.spec.ts',
   '**/pdf-image-embed.spec.ts',
+  // Exports a real PDF, waiting on an include the test holds back.
+  '**/pdf-export-includes.spec.ts',
   // Exports a real PDF per assertion, so it boots the same engine — and additionally shares one
   // administrator drop folder across its tests, which only a single worker can be trusted with.
   // Left in the default project it failed all three retries under gate load while passing alone,

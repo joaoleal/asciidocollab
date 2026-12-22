@@ -131,6 +131,8 @@ test('a file a person saves while nobody has it open is what an agent then reads
     const bookId = await createProject(page, bookName);
     projectIds.push(bookId);
     const fileId = await createAdocFile(page, bookId, 'install.adoc', INSTALL);
+    // Direct edits need a repository: it is how a change applied without review is undone.
+    await initializeViaUi(page, bookId, requireEmptyRemote('e2e-agent-saved-file'), `e2e-agent-saved-file-${stamp}`);
     await required(
       'allow direct edits',
       await page.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'ALLOWED', allowDirectEdits: true } }),
