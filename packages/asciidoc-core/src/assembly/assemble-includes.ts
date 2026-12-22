@@ -629,6 +629,16 @@ export function assembleIncludes(
         continue;
       }
       const match = INCLUDE_LINE_RE.exec(line);
+      if (!match && !conditionals.isActive()) {
+        // Asciidoctor never reads a line of a region it skips, so it sets no attribute and moves no
+        // offset here either. Shown, the line stays for the renderer, which skips it too; in a hidden
+        // subtree, whose conditionals are not emitted, it is dropped, or the renderer would apply it.
+        if (emit) {
+          out.push(line);
+          if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
+        }
+        continue;
+      }
       if (!match) {
         // A wrapping attribute value (`:name: value \` continued on the next line) must be JOINED
         // before tracking, because applyLineAttributes works on a single physical line and would

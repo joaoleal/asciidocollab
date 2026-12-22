@@ -135,6 +135,26 @@ describe('assembleIncludes shared primitive', () => {
     expect(result.content).toBe('Part body');
   });
 
+  it('takes no include target from an entry inside a region the render skips', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':partsdir: web\nifdef::backend-pdf[]\n:partsdir: print\nendif::[]\ninclude::{partsdir}/c.adoc[]',
+      'web/c.adoc': 'Web part',
+      'print/c.adoc': 'Print part',
+    }), { seedAttributes: new Map([['backend-html5', '']]) });
+    expect(result.content).toContain('Web part');
+    expect(result.content).not.toContain('Print part');
+  });
+
+  it('hide mode carries no entry out of a region the render skips', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::child.adoc[]',
+      'child.adoc': ':kept: yes\nifdef::backend-pdf[]\n:skipped: yes\nText {set:inline:yes}\nendif::[]\nHello',
+    }), { showIncludes: false, seedAttributes: new Map([['backend-html5', '']]) });
+    expect(result.content).toContain(':kept: yes');
+    expect(result.content).not.toContain('skipped');
+    expect(result.content).not.toContain('inline');
+  });
+
   it('hide mode suppresses the body but preserves attribute state via a placeholder', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::child.adoc[]',

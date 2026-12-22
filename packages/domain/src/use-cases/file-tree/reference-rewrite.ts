@@ -170,6 +170,18 @@ function splitTarget(reference: Reference): { pathPart: string; fragment?: strin
 const REWRITE_INCLUDED_WORK = 1_000_000;
 
 /**
+ * Whether some `imagesdir` could point an image target at a file the rename changes. Used when the walk
+ * could not follow an include above the macro: what that include sets is unknown, so any folder may sit
+ * in front of the target, and `..` segments may climb out of it.
+ */
+function anyFolderReaches(target: string, pathChanges: ReadonlyMap<string, string>): boolean {
+  if (readsAsUri(target)) return false;
+  const tail = target.split('/').filter((segment) => segment !== '' && segment !== '.' && segment !== '..').join('/');
+  if (tail === '') return false;
+  return [...pathChanges.keys()].some((path) => path === tail || path.endsWith(`/${tail}`));
+}
+
+/**
  * Whether a rewritten image target still names, in every render, the file that render read before the
  * rename (at its new path when the rename moved it). Renders that resolve the macro against different
  * `imagesdir` values can disagree, and a target that follows the rename in one must not break the other.
@@ -285,6 +297,14 @@ export async function rewriteReferencesForPathChanges(
       // include or xref from the referencing file's folder.
       // The HTML render's scope, unless only the PDF render's points the image at a changed file.
       const { scopes, complete } = scopesOf.get(reference) ?? { scopes: [projectSeed], complete: true };
+      // Below an include the walk could not follow, the folder the image resolves against is unknown:
+      // warn about any image some folder could point at a changed file, and touch none.
+      if (!complete) {
+        if (anyFolderReaches(spelled, pathChanges)) {
+          warnings.push(`${fromPath} still refers to "${pathPart}": it includes too much to work out which images folder applies there.`);
+        }
+        continue;
+      }
       const scope = scopes.find((candidate) => {
         const target = resolveImageTarget(spelled, candidate);
         return target.ok && pathChanges.has(target.path);
@@ -299,10 +319,6 @@ export async function rewriteReferencesForPathChanges(
       if (!resolved.ok) continue; // out-of-sandbox / unresolvable: not ours to touch
       const newRelative = pathChanges.get(resolved.path);
       if (newRelative === undefined) continue; // does not point at a changed file
-      if (!complete) {
-        warnings.push(`${fromPath} still refers to "${pathPart}": it includes too much to work out which images folder applies there.`);
-        continue;
-      }
 
       const slice = content.slice(reference.range.from, reference.range.to);
       const unescaped = reference.kind === 'image'

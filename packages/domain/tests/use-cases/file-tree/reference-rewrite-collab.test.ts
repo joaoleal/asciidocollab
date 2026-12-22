@@ -727,6 +727,28 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     expect(await read(mainPath)).toBe(text);
   });
 
+  it('warns, below an include too large to follow, about an image the include may point at the renamed file', async () => {
+    const text = '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::pic.png[]\n';
+    await write(mainPath, text);
+    await write(chapterPath, `${':a: 1\n'.repeat(MAX_INCLUDED_EVENTS)}:imagesdir: pics\n`);
+
+    const result = await rewrite([['pics/pic.png', 'pics/photo.png']]);
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "pic.png": it includes too much')]);
+    expect(await read(mainPath)).toBe(text);
+  });
+
+  it('stays quiet, below an include too large to follow, about an image no folder could point at the renamed file', async () => {
+    const text = '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::other.png[]\n';
+    await write(mainPath, text);
+    await write(chapterPath, `${':a: 1\n'.repeat(MAX_INCLUDED_EVENTS)}:imagesdir: pics\n`);
+
+    const result = await rewrite([['pics/pic.png', 'pics/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 0, warnings: [] });
+  });
+
   it('reads and replays about a million lines and events of included files per rename, then warns', async () => {
     await setProjectImagesdir('images');
     // Each document's two renders replay the whole chapter; reading it once costs as many lines again.

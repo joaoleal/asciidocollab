@@ -240,6 +240,8 @@ function walkLevelOffset(currentFileId: string, base: number, context: LevelOffs
         continue;
       }
       if (event.kind === 'attribute' || event.kind === 'inline-set') {
+        // A region the render skips sets nothing, its `:leveloffset:` included: Asciidoctor never reads it.
+        if (!conditionals.isActive()) continue;
         // Track attribute effects (`:name:` / `{set:}`) so conditional gating reflects what precedes
         // each include; the attribute-form `:leveloffset:` also shifts the running offset in document
         // order (an unset returns to `base`). `leveloffset` is engine-reserved so applyAttributeEvent

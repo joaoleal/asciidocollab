@@ -593,6 +593,33 @@ describe('conditions read what the document itself declares over the render seed
   );
 });
 
+describe('what a region the render skips sets or unsets, in the include graph', () => {
+  const htmlSeed = renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, new Map());
+
+  /** What `ch.adoc` inherits in the HTML render's include graph. */
+  function inherited(main: string): { attributes: ReadonlyMap<string, string> | undefined; unsets: ReadonlySet<string> | undefined } {
+    const files: Record<string, string> = { 'main.adoc': main, 'ch.adoc': 'image::a.png[]\n' };
+    const graph = buildIncludeGraphWithInheritance(
+      'main.adoc', (id) => files[id] ?? null, (_from, target) => (target in files ? target : null), htmlSeed,
+    );
+    return { attributes: graph.inheritedAttributes.get('ch.adoc'), unsets: graph.inheritedUnsets.get('ch.adoc') };
+  }
+
+  test('reaches no file included after the region', () => {
+    const { attributes } = inherited('ifdef::backend-pdf[]\n:imagesdir: pdfimg\n{set:extra:1}\nendif::[]\ninclude::ch.adoc[]\n');
+
+    expect(attributes?.has('imagesdir')).toBe(false);
+    expect(attributes?.has('extra')).toBe(false);
+  });
+
+  test('leaves what was set above the region in place', () => {
+    const { attributes, unsets } = inherited(':imagesdir: web\nifdef::backend-pdf[]\n:imagesdir!:\nendif::[]\ninclude::ch.adoc[]\n');
+
+    expect(attributes?.get('imagesdir')).toBe('web');
+    expect(unsets?.has('imagesdir')).toBe(false);
+  });
+});
+
 describe('resolveRenderedPositionsAt', () => {
   test('tells which positions the render shows, with or without the files the document includes', () => {
     const main = 'ifdef::backend-pdf[]\nimage::pdf.png[]\nendif::[]\nimage::both.png[]\n';

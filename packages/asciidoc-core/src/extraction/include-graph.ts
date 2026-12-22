@@ -107,6 +107,9 @@ export function buildIncludeGraphWithInheritance(
         continue;
       }
       if (event.kind === 'attribute' || event.kind === 'inline-set') {
+        // A region the render skips sets and unsets nothing: Asciidoctor never reads its lines, and
+        // nothing it would include is walked either.
+        if (!regions.isActive()) continue;
         // Apply set/unset/inline-set in document order, resolving nested `{ref}`s in the value
         // against the attributes defined so far, so an inherited value like `:full: {first} Doe` is
         // stored — and inherited — fully expanded (Asciidoctor resolves it at definition time). A

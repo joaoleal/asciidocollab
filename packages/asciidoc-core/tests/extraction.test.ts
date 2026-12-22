@@ -927,6 +927,16 @@ describe('effectiveLevelOffset (attribute-form :leveloffset: + include offsets, 
     ).toBe(0);
   });
 
+  test('a :leveloffset: inside a region the render skips moves nothing', () => {
+    const files = { 'main.adoc': 'ifdef::backend-pdf[]\n:leveloffset: +1\nendif::[]\ninclude::child.adoc[]\n', 'child.adoc': '== C\n' };
+    expect(
+      effectiveLevelOffset({
+        rootFileId: 'main.adoc', fileId: 'child.adoc', readContent: read(files), resolveInclude: resolveInclude(files),
+        seedAttributes: new Map([['backend-html5', '']]),
+      }),
+    ).toBe(0);
+  });
+
   test('a child included with leveloffset=+1 inherits offset +1', () => {
     const files = { 'main.adoc': 'include::child.adoc[leveloffset=+1]\n', 'child.adoc': '= Child Title\n' };
     expect(
