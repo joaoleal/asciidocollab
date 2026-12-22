@@ -99,6 +99,27 @@ export function suggestionDriver(
       await reviews.create(item);
       return { id: item.id.value, updatedAt: at };
     },
+    suggestFile: async (project, operation, at) => {
+      const item = new domain.ReviewComment(
+        idOf(randomUUID()), projectOf(project), null, null, 'suggestion', '', user, null, null, null, null, null, null, new domain.Timestamps(at, at),
+        {
+          operation,
+          text: operation === 'CREATE_FILE' ? 'New.\n' : null,
+          assetId: null,
+          targetPath: operation === 'CREATE_FILE' ? 'new.adoc' : 'new.png',
+          targetFileNodeId: null,
+          baseAssetSha256: null,
+          outcome: 'OPEN',
+          rejectReason: null,
+          proposalId: null,
+          grantId: agent,
+          answersThreadId: null,
+          requestedById: null,
+        },
+      );
+      await reviews.create(item);
+      return { id: item.id.value, updatedAt: at };
+    },
     comment: async (project) => {
       const id = randomUUID();
       await reviews.create(

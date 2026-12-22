@@ -37,6 +37,8 @@ export interface SeenSuggestion {
 export interface SuggestionContractDriver {
   // Stores an open replacement in the project's document.
   suggest(input: SuggestionInput): Promise<SeenSuggestion>;
+  // Stores an agent's suggestion of a new file at a path, with no staged file behind it.
+  suggestFile(project: ContractProject, operation: 'CREATE_FILE' | 'ADD_BINARY', at: Date): Promise<SeenSuggestion>;
   // Stores a comment on the project's document with one reply; returns the root's id.
   comment(project: ContractProject): Promise<string>;
   // Stores a reply to a suggestion or comment.
@@ -277,6 +279,17 @@ export function describeSuggestionRepositoriesContract(makeDriver: () => Promise
       expect(await driver.countOpen('first', null)).toBe(2);
       expect(await driver.countOpen('first', 'agent')).toBe(1);
       expect(await driver.countOpen('second', 'other-agent')).toBe(0);
+    });
+
+    it('counts a new binary file whose staged file is gone as outdated, never claimed, and a new text file as open', async () => {
+      const text = await driver.suggestFile('first', 'CREATE_FILE', at(0));
+      const binary = await driver.suggestFile('first', 'ADD_BINARY', at(1000));
+      expect(await driver.keys('first', null)).toEqual([
+        { id: text.id, open: true },
+        { id: binary.id, open: false },
+      ]);
+      expect(await driver.countOpen('first', 'agent')).toBe(1);
+      expect(await driver.claim('first', [text, binary], at(2000))).toEqual([text.id]);
     });
 
     it('outdates abandoned accepts and old open suggestions, each by its own limit', async () => {

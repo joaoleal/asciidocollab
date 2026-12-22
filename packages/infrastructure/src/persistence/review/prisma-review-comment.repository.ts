@@ -39,14 +39,18 @@ const DISCUSSION: Prisma.ReviewCommentWhereInput = {
   OR: [{ parentId: null }, { parent: { kind: { not: 'SUGGESTION' } } }],
 };
 
-/** Suggestions that can still be accepted: open, and with the file they change still there. */
+/**
+ * Suggestions that can still be accepted: open, with the file they change still there and, for a binary
+ * one, the staged file whose bytes it brings.
+ */
 const ACCEPTABLE: Prisma.ReviewCommentWhereInput = {
   kind: 'SUGGESTION',
   outcome: 'OPEN',
   OR: [
     { suggestionOp: { in: ['REPLACE', 'INSERT', 'DELETE'] }, documentId: { not: null } },
-    { suggestionOp: { in: ['CREATE_FILE', 'ADD_BINARY'] } },
-    { suggestionOp: 'REPLACE_BINARY', targetFileNodeId: { not: null } },
+    { suggestionOp: 'CREATE_FILE' },
+    { suggestionOp: 'ADD_BINARY', suggestionAssetId: { not: null } },
+    { suggestionOp: 'REPLACE_BINARY', targetFileNodeId: { not: null }, suggestionAssetId: { not: null } },
   ],
 };
 
