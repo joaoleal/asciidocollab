@@ -73,3 +73,23 @@ and the server refuses if reality differs; while the list is loading or being re
 
 The same in every diff view: removed is a red background with strikethrough, added is green, and ribbons
 connect the matching regions of the two sides.
+
+## Motion
+
+Motion explains a change the user caused or needs to notice. Anything else stays still.
+
+- **Never animate** the editor text, the caret, the previews while they re-render, outline or grammar updates
+  while typing, remote cursors, hover in dense lists, or anything that loops for attention. Panels open and close
+  instantly, and ribbon rows swap without a fade.
+- **Use the shared pieces:** `OVERLAY_MOTION`, `FADE_MOTION` and `TOOLTIP_MOTION` (`ui/motion.ts`) for Radix
+  overlays, with `transform-origin` set from the Radix variable so a menu grows from its trigger. Use the
+  `animate-fade-*` and `animate-row-flash` utilities, the `--motion-*` tokens in `globals.css`, and `MOTION_MOVE_MS`
+  for Web Animations. Animate only `opacity` and `transform` (FLIP for reordering, as `use-flip-on-removal` does),
+  never height or width.
+- **Keyboard and Reduce Motion:** an overlay opened from the keyboard appears at once (`<html data-input>`). Under
+  Reduce Motion, movement goes (scale, slide, rotation) but short fades and spinners stay. Do not add a blanket
+  `animation: none`.
+- **Busy indicators wait:** `useDelayedFlag` shows a spinner after 300 ms and keeps it for at least 400 ms. `busy`
+  on a button already does this.
+- **What fades must also be said:** a status that disappears on a timer also goes to a `role="status"` region that
+  is always in the page.
