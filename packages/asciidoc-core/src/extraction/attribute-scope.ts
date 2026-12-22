@@ -313,10 +313,16 @@ function attributeFolder(
   }
   const parsedParts = includes.parsedParts ?? new IncludedPartsCache();
   const seed = includes.seedAttributes ?? new Map<string, string>();
-  let expansions = 0;
+  // Expansions of includes the render expands, which share its limit, and of includes inside a region
+  // it skips, which the walk follows only for positions in that region and so limits on its own.
+  let renderedExpansions = 0;
+  let skippedExpansions = 0;
   let replayed = 0;
   // Whether an include was left out for want of budget: the scopes after it may then be wrong.
   let unaffordable = false;
+  // The same, for an include left out inside a region the render skips: only the scopes up to the end
+  // of the outermost such region may be wrong, as its `endif` restores what it set.
+  let unaffordableInSkipped = false;
   // One undo journal per open region the render leaves out (its outermost, per file): each change
   // records the value from before the region, so its `endif` restores just what changed inside it.
   const journals: Array<Map<string, { readonly value: string | undefined; readonly unset: boolean }>> = [];
@@ -327,7 +333,7 @@ function attributeFolder(
     apply();
   };
   const conditionScope = gatingScope(seed, attributes, unsets);
-  const folderFor = (ancestors: readonly string[], fileId: string): ((event: WalkEvent) => void) => {
+  const folderFor = (ancestors: readonly string[], fileId: string, rendered: boolean): ((event: WalkEvent) => void) => {
     const regions = new ConditionalRegionStack();
     const chain = [...ancestors, fileId];
     // How many regions are open, and the journal of the outermost one the render leaves out.
@@ -348,6 +354,7 @@ function attributeFolder(
         if (undo !== null && undo.depth === depth) {
           const { journal } = undo;
           journals.splice(journals.indexOf(journal), 1);
+          if (journals.length === 0) unaffordableInSkipped = false;
           for (const [name, before] of journal) {
             change(name, () => {
               if (before.value === undefined) attributes.delete(name);
@@ -370,24 +377,36 @@ function attributeFolder(
         });
         return;
       }
-      // The depth and expansion limits are the include assembler's own, and the walk counts from the
-      // file rather than the main file, so the render has reached them too: it drops the include as
-      // well, and the scope stays the one it renders with. Only the work budget below is the walk's own.
+      // The depth limit and the expansion limit of rendered includes are the include assembler's own, and
+      // the walk counts from the file rather than the main file, so the render has reached them too: it
+      // drops the include as well, and the scope stays the one it renders with. The limit on includes in
+      // skipped regions and the work budget are the walk's own: an include they cut off leaves it incomplete.
       if (chain.length > MAX_INCLUDE_DEPTH) return;
       const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
-      if (includedId === null || chain.includes(includedId) || expansions >= MAX_INCLUDE_EXPANSIONS) return;
-      const part = parsedParts.eventsOf(includedId, event.match[2], includes.readContent);
-      if (part === null || replayed + part.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.length)) {
-        unaffordable = true;
+      if (includedId === null || chain.includes(includedId)) return;
+      const shown = rendered && regions.isActive();
+      if (shown && renderedExpansions >= MAX_INCLUDE_EXPANSIONS) return;
+      const cutOff = (): void => {
+        if (shown) unaffordable = true;
+        else unaffordableInSkipped = true;
+      };
+      if (!shown && skippedExpansions >= MAX_INCLUDE_EXPANSIONS) {
+        cutOff();
         return;
       }
-      expansions += 1;
+      const part = parsedParts.eventsOf(includedId, event.match[2], includes.readContent);
+      if (part === null || replayed + part.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.length)) {
+        cutOff();
+        return;
+      }
+      if (shown) renderedExpansions += 1;
+      else skippedExpansions += 1;
       replayed += part.length;
-      const applyIncluded = folderFor(chain, includedId);
+      const applyIncluded = folderFor(chain, includedId, shown);
       for (const inner of part) applyIncluded(inner);
     };
   };
-  return { apply: folderFor([], includes.fileId), complete: () => !unaffordable };
+  return { apply: folderFor([], includes.fileId, true), complete: () => !unaffordable && !unaffordableInSkipped };
 }
 
 /**

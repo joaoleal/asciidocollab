@@ -633,6 +633,42 @@ describe('resolveRenderedPositionsAt', () => {
   });
 });
 
+describe('resolveRenderedPositionsAt behind a region the render skips that includes a lot', () => {
+  test('still follows the includes the render expands after it', () => {
+    // 101 × 100 expansions inside a PDF-only region: more than the render's own limit, none of them rendered.
+    const files = new Map([
+      ['fan.adoc', 'include::leaf.adoc[]\n'.repeat(100)],
+      ['leaf.adoc', 'Text.\n'],
+      ['settings.adoc', ':imagesdir: img\n'],
+    ]);
+    const main = `ifdef::backend-pdf[]\n${'include::fan.adoc[]\n'.repeat(101)}endif::[]\ninclude::settings.adoc[]\n\nimage::x.png[]\n`;
+    const [position] = resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+      includes: {
+        fileId: 'main.adoc',
+        readContent: (id) => files.get(id) ?? null,
+        resolveInclude: (_from, target) => target,
+        seedAttributes: new Map([['backend-html5', '']]),
+      },
+    });
+    expect(position.scope.get('imagesdir')).toBe('img');
+    expect(position.complete).toBe(true);
+  });
+
+  test('is incomplete inside that region, below the include it could not follow', () => {
+    const files = new Map([['fan.adoc', 'include::leaf.adoc[]\n'.repeat(100)], ['leaf.adoc', 'Text.\n']]);
+    const main = `ifdef::backend-pdf[]\n${'include::fan.adoc[]\n'.repeat(101)}\nimage::inside.png[]\nendif::[]\n`;
+    const [position] = resolveRenderedPositionsAt(main, [main.indexOf('image::inside')], {
+      includes: {
+        fileId: 'main.adoc',
+        readContent: (id) => files.get(id) ?? null,
+        resolveInclude: (_from, target) => target,
+        seedAttributes: new Map([['backend-html5', '']]),
+      },
+    });
+    expect(position.complete).toBe(false);
+  });
+});
+
 describe('resolveRenderedPositionsAt when the work budget runs out', () => {
   test('marks the positions after an include it could not afford as incomplete', () => {
     const main = 'image::before.png[]\ninclude::a.adoc[]\nimage::after.png[]\n';

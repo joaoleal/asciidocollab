@@ -176,7 +176,9 @@ const REWRITE_INCLUDED_WORK = 1_000_000;
  */
 function anyFolderReaches(target: string, pathChanges: ReadonlyMap<string, string>): boolean {
   if (readsAsUri(target)) return false;
-  const tail = target.split('/').filter((segment) => segment !== '' && segment !== '.' && segment !== '..').join('/');
+  // Whatever comes before the last `..` climbs into the unknown folder; only what follows it is known.
+  const segments = target.split('/');
+  const tail = segments.slice(segments.lastIndexOf('..') + 1).filter((segment) => segment !== '' && segment !== '.').join('/');
   if (tail === '') return false;
   return [...pathChanges.keys()].some((path) => path === tail || path.endsWith(`/${tail}`));
 }

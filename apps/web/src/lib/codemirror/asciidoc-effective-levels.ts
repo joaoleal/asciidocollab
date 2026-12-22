@@ -31,6 +31,10 @@ import {
   sectionTitleAt,
 } from '@asciidocollab/asciidoc-core';
 import { INCLUDE_LINE_RE, ConditionalRegionStack } from '../asciidoc/conditional-regions';
+import { RENDER_INTRINSIC_ATTRIBUTES } from '../asciidoc/render-intrinsics';
+
+/** A line that may open a conditional region: whether the walk must track regions at all. */
+const CONDITIONAL_REGION_RE = /^[ \t]*if(?:n?def|eval)::/m;
 
 /** AsciiDoc section levels run 0 (`=`, doc title) … 5 (`======`). */
 export const MAX_HEADING_LEVEL = 5;
@@ -226,8 +230,13 @@ export function computeHeadingLevels(
   // as the walk descends. The SAME map is threaded into tracePersistedLevelOffset so an attribute an
   // included file sets gates a later sibling include. `leveloffset` is retained here for gating (as in
   // the shared engine) but the offset is resolved separately, never read from this map.
-  const trackGating = includeContext !== undefined && documentText.includes('include::');
-  const attributes: Map<string, string> | null = trackGating ? new Map(includeContext!.seedAttributes) : null;
+  // A conditional region needs the same state, so a `:leveloffset:` or an attribute the render skips
+  // with its region moves nothing here either. Without an include context the walk decides regions as
+  // the HTML preview does.
+  const trackGating = (includeContext !== undefined && documentText.includes('include::')) || CONDITIONAL_REGION_RE.test(documentText);
+  const attributes: Map<string, string> | null = trackGating
+    ? new Map(includeContext === undefined ? RENDER_INTRINSIC_ATTRIBUTES : includeContext.seedAttributes)
+    : null;
   // Gates include expansion, evaluated against the real `attributes` so gating matches the preview.
   const tracingConditionals = trackGating ? new ConditionalRegionStack() : null;
   // What its conditions read: `attributes`, with the doctype flags following the doctype in effect.
@@ -271,7 +280,7 @@ export function computeHeadingLevels(
     // against attributes established ABOVE it, before this line's own definition (a line is never both).
     if (attributes && !trimmed.startsWith('//')) {
       tracingConditionals?.applyLine(line, conditionScope ?? attributes);
-      applyLineAttributes(line, attributes);
+      if (tracingConditionals?.isActive() !== false) applyLineAttributes(line, attributes);
     }
 
     if (trimmed === '') {
@@ -330,7 +339,7 @@ export function computeHeadingLevels(
     // detects a `:leveloffset:` line here; the value application flows through `applyLevelOffsetEntry`.
     // Runs inside a structural block too (a `:leveloffset:` set there persists after the block).
     if (parseLevelOffset(line) !== null) {
-      offset = applyLevelOffsetEntry(line, offset, inheritedOffset);
+      if (tracingConditionals?.isActive() !== false) offset = applyLevelOffsetEntry(line, offset, inheritedOffset);
       cursor += line.length + 1;
       continue;
     }

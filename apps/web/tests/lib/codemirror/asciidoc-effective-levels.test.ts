@@ -297,6 +297,29 @@ describe('computeHeadingLevels decides doctype regions by the document\'s doctyp
   });
 });
 
+describe('computeHeadingLevels reads nothing from a region the HTML preview skips', () => {
+  const html = new Map([['backend-html5', ''], ['basebackend-html', '']]);
+
+  test('a :leveloffset: there moves no heading below it, in a file with no include', () => {
+    const headings = computeHeadingLevels('ifdef::backend-pdf[]\n:leveloffset: +1\nendif::[]\n\n== After\n');
+    expect(headings.at(-1)?.effectiveLevel).toBe(1);
+  });
+
+  test('a :leveloffset: in a region the HTML preview keeps moves the headings below it', () => {
+    const headings = computeHeadingLevels('ifdef::backend-html5[]\n:leveloffset: +1\nendif::[]\n\n== After\n');
+    expect(headings.at(-1)?.effectiveLevel).toBe(2);
+  });
+
+  test('an attribute set there opens no later region', () => {
+    const files = {
+      'main.adoc': 'ifdef::backend-pdf[]\n:chapters:\nendif::[]\n\nifdef::chapters[]\ninclude::shifter.adoc[]\nendif::[]\n\n== After\n',
+      'shifter.adoc': ':leveloffset: +2\n',
+    };
+    const context: IncludeResolutionContext = { ...makeIncludeContext(files, 'main.adoc'), seedAttributes: html };
+    expect(computeHeadingLevels(files['main.adoc'], 0, context).at(-1)?.effectiveLevel).toBe(1);
+  });
+});
+
 // Editor open-file walk must match the verbatim-aware preview (documentOrderEvents) walk.
 describe('computeHeadingLevels open-file walk matches the preview', () => {
   // #2 — an attribute/conditional directive INSIDE a verbatim (listing) block is literal sample text;

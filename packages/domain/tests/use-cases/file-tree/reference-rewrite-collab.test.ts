@@ -739,6 +739,18 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     expect(await read(mainPath)).toBe(text);
   });
 
+  it('warns, below an include too large to follow, about an image whose target climbs out of a folder', async () => {
+    const text = '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::images/../a.png[]\n';
+    await write(mainPath, text);
+    await write(chapterPath, `${':a: 1\n'.repeat(MAX_INCLUDED_EVENTS)}:imagesdir: pics\n`);
+
+    const result = await rewrite([['a.png', 'b.png']]);
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "images/../a.png": it includes too much')]);
+    expect(await read(mainPath)).toBe(text);
+  });
+
   it('stays quiet, below an include too large to follow, about an image no folder could point at the renamed file', async () => {
     const text = '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::other.png[]\n';
     await write(mainPath, text);
