@@ -190,6 +190,7 @@ export function waitForAvatarStyle(avatarKey: string | null): () => void {
     styleWaiters.delete(styleKey);
     clearTimeout(retryTimers.get(styleKey));
     retryTimers.delete(styleKey);
+    retryDelays.delete(styleKey);
   };
 }
 

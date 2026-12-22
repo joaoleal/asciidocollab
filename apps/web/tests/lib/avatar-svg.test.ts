@@ -236,11 +236,13 @@ describe('renderAvatarInto', () => {
     const spy = jest.spyOn(styles['identicon'], 'load').mockRejectedValueOnce(new Error('chunk failed'));
     const element = new FakeElement();
 
-    renderAvatarInto(element, 'identicon:4', 'Ada Lovelace', 'token');
+    const release = renderAvatarInto(element, 'identicon:4', 'Ada Lovelace', 'token');
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(element.innerHTML).toBe('');
     expect(element.dataset.state).toBe('loading');
+    // Stop waiting, which also cancels the retry the failure scheduled.
+    release();
     spy.mockRestore();
   });
 });
@@ -334,6 +336,24 @@ describe('retrying a style that failed to load', () => {
     await jest.advanceTimersByTimeAsync(120_000);
 
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test('a style waited for again after everyone left starts from the shortest retry delay', async () => {
+    jest.useFakeTimers();
+    const { waitForAvatarStyle, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['dogs'], 'load').mockRejectedValue(new Error('chunk failed'));
+
+    const first = waitForAvatarStyle('dogs');
+    await jest.advanceTimersByTimeAsync(5000 + 10_000 + 20_000);
+    expect(spy).toHaveBeenCalledTimes(4);
+    first();
+
+    const second = waitForAvatarStyle('dogs');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(spy).toHaveBeenCalledTimes(5);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(spy).toHaveBeenCalledTimes(6);
+    second();
   });
 
   test('an editor avatar released before its style arrives is neither retried nor drawn', async () => {

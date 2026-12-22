@@ -316,4 +316,17 @@ describe('Avatar', () => {
       jest.useRealTimers();
     }
   });
+
+  test('a hover avatar whose motion changes while pointed at does not stay animated after the pointer leaves', async () => {
+    const { rerender } = render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="hover" />);
+    await flushStyleLoads();
+    const avatar = screen.getByTestId('dicebear-svg').parentElement!;
+
+    fireEvent.pointerEnter(avatar);
+    rerender(<Avatar avatarKey="bottts:2" displayName="Alice" motion="still" />);
+    fireEvent.pointerLeave(avatar);
+    rerender(<Avatar avatarKey="bottts:2" displayName="Alice" motion="hover" />);
+
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
+  });
 });

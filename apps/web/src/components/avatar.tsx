@@ -85,7 +85,8 @@ export function Avatar({ avatarKey, displayName, size = 32, className, motion = 
       data-state={svg === null ? 'loading' : undefined}
       // A tap sends a pointerenter with no matching leave, so touch never starts the hover animation.
       onPointerEnter={motion === 'hover' ? (event) => setHovered(event.pointerType !== 'touch') : undefined}
-      onPointerLeave={motion === 'hover' ? () => setHovered(false) : undefined}
+      // Always listening, so a leave while `motion` is briefly something else still ends the hover.
+      onPointerLeave={() => setHovered(false)}
       dangerouslySetInnerHTML={/* nosemgrep: react-dangerouslysetinnerhtml -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML */ { __html: svg ?? '' }}
     />
   );

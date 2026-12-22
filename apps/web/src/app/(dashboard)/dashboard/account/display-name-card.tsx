@@ -43,6 +43,8 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
   // stay still. Tracked apart, so the mouse passing over one tile never stops the focused one.
   const [hoveredStyle, setHoveredStyle] = useState<string | null>(null);
   const [focusedStyle, setFocusedStyle] = useState<string | null>(null);
+  // A click focuses the tile too; that focus is the pointer's, so it must not outlast the hover.
+  const pointerPressedReference = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -130,7 +132,17 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                       if (event.pointerType !== "touch") setHoveredStyle(key);
                     }}
                     onPointerLeave={() => setHoveredStyle((current) => (current === key ? null : current))}
-                    onFocus={() => setFocusedStyle(key)}
+                    onPointerDown={() => {
+                      pointerPressedReference.current = true;
+                    }}
+                    // Pressing a tile that already has focus fires no focus event to clear the flag.
+                    onPointerUp={() => {
+                      pointerPressedReference.current = false;
+                    }}
+                    onFocus={() => {
+                      if (!pointerPressedReference.current) setFocusedStyle(key);
+                      pointerPressedReference.current = false;
+                    }}
                     onBlur={() => setFocusedStyle((current) => (current === key ? null : current))}
                     className={`flex flex-col items-center gap-1 rounded-md border p-1.5 text-[11px] transition-colors hover:bg-accent ${
                       selectedStyle === key ? "border-primary bg-accent" : "border-border"

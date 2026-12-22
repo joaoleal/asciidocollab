@@ -110,6 +110,29 @@ describe('DisplayNameCard with avatar picker', () => {
     expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
   });
 
+  test('a style tile clicked with the mouse stops previewing once the pointer leaves', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    fireEvent.pointerEnter(tile);
+    fireEvent.pointerDown(tile);
+    fireEvent.focus(tile);
+    fireEvent.pointerLeave(tile);
+
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
+  test('after clicking a tile that already had focus, keyboard focus still previews', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    fireEvent.pointerDown(tile);
+    fireEvent.pointerUp(tile);
+    fireEvent.focus(screen.getByRole('button', { name: /Initial Face/ }));
+
+    expect(screen.getByTestId('avatar-initial-face')).toHaveAttribute('data-motion', 'always');
+  });
+
   test('tapping a style tile does not leave its preview running', () => {
     render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
 
