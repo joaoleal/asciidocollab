@@ -70,6 +70,14 @@ export const MAX_INCLUDE_DEPTH = 64;
  */
 export const MAX_INCLUDE_EXPANSIONS = 10_000;
 
+/**
+ * A ceiling on the characters all the includes of one assembly take between them. The expansion limit
+ * bounds how many includes are expanded, not how large they are: a few thousand expansions of a large
+ * file would build a string of gigabytes, on the main thread for the PDF diagram pre-pass. Ample for any
+ * real book (16 Mi characters); once spent, every further include is gated off with the `limit` reason.
+ */
+export const MAX_INCLUDED_CHARACTERS = 16 * 1024 * 1024;
+
 // A tag marker comment line: `// tag::NAME[]` / `// end::NAME[]` (the AsciiDoc default `//` style,
 // plus the `#` and `;;` comment styles), capturing the kind (`tag`/`end`) and the region NAME. The
 // marker lines themselves are EXCLUDED from a tag-filtered slice.

@@ -56,7 +56,9 @@ export interface InheritedScopes {
   /** File id → the names its includers unset above its include point, which also unset a render option. */
   readonly unsets: Map<string, ReadonlySet<string>>;
   /**
-   * Reads the files a document includes, whether or not a main file is set.
+   * Reads the files a document includes, whether or not a main file is set. It tells the walk when the
+   * main file's render may refuse includes for its limits, so the walk does not take its scopes for the
+   * render's.
    *
    * @param fileId - The document whose includes to follow.
    */
@@ -97,19 +99,21 @@ export function projectInheritedScopes(
     return sandboxed.ok ? (byPath.get(sandboxed.path) ?? null) : null;
   };
 
-  const includesOf = (fileId: string): IncludedFileReader => ({
+  const readerOf = (renderMayDropIncludes: boolean) => (fileId: string): IncludedFileReader => ({
     fileId,
     readContent,
     resolveInclude,
     seedAttributes: gating,
+    renderMayDropIncludes,
   });
-  if (mainFileId === null || !byId.has(mainFileId)) return { attributes: new Map(), unsets: new Map(), includesOf };
+  // With no main file each document renders on its own, and its walk counts the render's limits as it does.
+  if (mainFileId === null || !byId.has(mainFileId)) return { attributes: new Map(), unsets: new Map(), includesOf: readerOf(false) };
 
-  const { inheritedAttributes, inheritedUnsets } = buildIncludeGraphWithInheritance(
+  const { inheritedAttributes, inheritedUnsets, withinIncludeLimits } = buildIncludeGraphWithInheritance(
     mainFileId,
     readContent,
     resolveInclude,
     gating,
   );
-  return { attributes: inheritedAttributes, unsets: inheritedUnsets, includesOf };
+  return { attributes: inheritedAttributes, unsets: inheritedUnsets, includesOf: readerOf(!withinIncludeLimits) };
 }

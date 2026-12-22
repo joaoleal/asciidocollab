@@ -213,6 +213,12 @@ export interface IncludedFileReader {
    * its own include budget.
    */
   readonly parsedParts?: IncludedPartsCache;
+  /**
+   * The render of the main file may refuse includes for its limits before or within this file, as a
+   * graph's `withinIncludeLimits` tells. Those limits count from the main file, so the walk cannot tell
+   * which includes the render expands, and a scope below an include the render shows is incomplete.
+   */
+  readonly renderMayDropIncludes?: boolean;
 }
 
 /**
@@ -309,7 +315,7 @@ interface AttributeFold {
    * @param event - The next event of the file being walked, in document order.
    */
   readonly apply: (event: WalkEvent) => void;
-  /** False once an include was left out because the walk's work budget could not cover it. */
+  /** False once an include was left out because the walk's work budget could not cover it, or the render may have left out one the walk followed. */
   readonly complete: () => boolean;
 }
 
@@ -340,7 +346,8 @@ function attributeFolder(
   let renderedExpansions = 0;
   let skippedExpansions = 0;
   let replayed = 0;
-  // Whether an include was left out for want of budget: the scopes after it may then be wrong.
+  // Whether an include was left out for want of budget, or one the render shows may have been dropped by
+  // the render's limits: the scopes after it may then be wrong.
   let unaffordable = false;
   // The same, for an include left out inside a region the render skips: only the scopes up to the end
   // of the outermost such region may be wrong, as its `endif` restores what it set.
@@ -405,14 +412,17 @@ function attributeFolder(
         });
         return;
       }
-      // The depth limit and the expansion limit of rendered includes are the include assembler's own, and
-      // the walk counts from the file rather than the main file, so the render has reached them too: it
-      // drops the include as well, and the scope stays the one it renders with. The limit on includes in
-      // skipped regions and the work budget are the walk's own: an include they cut off leaves it incomplete.
+      // The depth limit and the expansion limit of rendered includes are the include assembler's own. The
+      // walk counts from the file rather than the main file, so once it reaches them the render has too:
+      // it drops the include as well, and the scope stays the one it renders with. The render may reach
+      // them first, so where the reader says it may, a shown include leaves the walk incomplete. The limit
+      // on includes in skipped regions and the work budget are the walk's own: an include they cut off
+      // leaves it incomplete.
       if (chain.length > MAX_INCLUDE_DEPTH) return;
       const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
       if (includedId === null || chain.includes(includedId)) return;
       const shown = rendered && regions.isActive();
+      if (shown && includes.renderMayDropIncludes === true) unaffordable = true;
       if (shown && renderedExpansions >= MAX_INCLUDE_EXPANSIONS) return;
       const cutOff = (): void => {
         if (shown) unaffordable = true;

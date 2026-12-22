@@ -10,4 +10,12 @@ describe('withRenderGating', () => {
     expect(scope.get('doctype')).toBe('article');
     expect(scope.get('backend')).toBe('html5');
   });
+
+  test('moves the doctype flags to the doctype the file\'s scope sets', () => {
+    const scope = withRenderGating(new Map([['doctype', 'book']]));
+    expect(scope.has('doctype-book')).toBe(true);
+    expect(scope.has('backend-html5-doctype-book')).toBe(true);
+    expect(scope.has('doctype-article')).toBe(false);
+    expect(scope.has('backend-html5-doctype-article')).toBe(false);
+  });
 });

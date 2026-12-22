@@ -20,6 +20,7 @@ import {
   verbatimRanges,
   setextTitleLevel,
 } from '../src/index';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS } from '../src/extraction/include-selectors';
 
 // Direct coverage for the public helpers the domain/editor callers use but the higher-level extraction
 // tests exercise only indirectly (the include assembler's offset/attribute tracking and the editor's
@@ -719,5 +720,73 @@ describe('resolveRenderedPositionsAt when the work budget runs out', () => {
       },
     });
     expect(positions.map(({ complete }) => complete)).toEqual([true, false]);
+  });
+});
+
+describe('resolveRenderedPositionsAt in a file the render may reach past its include limits', () => {
+  const main = 'include::dirs.adoc[]\nimage::x.png[]\n';
+  const files = new Map([['dirs.adoc', ':imagesdir: pics\n']]);
+  const walk = (renderMayDropIncludes: boolean) => resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+    includes: {
+      fileId: 'ch.adoc',
+      readContent: (id) => files.get(id) ?? null,
+      resolveInclude: (_from, target) => target,
+      renderMayDropIncludes,
+    },
+  })[0];
+
+  test('marks a position below an include the render shows as incomplete', () => {
+    const position = walk(true);
+    expect(position.scope.get('imagesdir')).toBe('pics');
+    expect(position.complete).toBe(false);
+  });
+
+  test('keeps it complete when the render keeps every include', () => {
+    expect(walk(false).complete).toBe(true);
+  });
+});
+
+/**
+ * The include graph from `main.adoc`, every target named by its file id.
+ *
+ * @param files - File id → content.
+ * @returns The graph, with whether the render stays within its include limits.
+ */
+function graphOf(files: Map<string, string>): ReturnType<typeof buildIncludeGraphWithInheritance> {
+  return buildIncludeGraphWithInheritance('main.adoc', (id) => files.get(id) ?? null, (_from, target) => (files.has(target) ? target : null));
+}
+
+describe('buildIncludeGraphWithInheritance tells whether the render stays within its include limits', () => {
+
+  test('a small project stays within them', () => {
+    expect(graphOf(new Map([['main.adoc', 'include::a.adoc[]\ninclude::a.adoc[]\n'], ['a.adoc', 'A\n']])).withinIncludeLimits).toBe(true);
+  });
+
+  test('a part included more often than the render expands does not', () => {
+    const main = 'include::p.adoc[]\n'.repeat(MAX_INCLUDE_EXPANSIONS + 1);
+    expect(graphOf(new Map([['main.adoc', main], ['p.adoc', 'P\n']])).withinIncludeLimits).toBe(false);
+  });
+
+  test('a part the graph walks once still counts every time it is included, with what it includes', () => {
+    // Each of the two hundred includes of `p.adoc` expands it and its fifty includes of `q.adoc`.
+    const files = new Map([
+      ['main.adoc', 'include::p.adoc[]\n'.repeat(200)],
+      ['p.adoc', 'include::q.adoc[]\n'.repeat(50)],
+      ['q.adoc', 'Q\n'],
+    ]);
+    expect(graphOf(files).withinIncludeLimits).toBe(false);
+  });
+
+  test('includes that take more characters between them than the render does not', () => {
+    const files = new Map([['main.adoc', 'include::big.adoc[]\n'.repeat(3)], ['big.adoc', 'x'.repeat(MAX_INCLUDED_CHARACTERS / 2)]]);
+    expect(graphOf(files).withinIncludeLimits).toBe(false);
+  });
+
+  test('includes nested deeper than the render follows do not', () => {
+    const files = new Map(Array.from({ length: MAX_INCLUDE_DEPTH + 2 }, (_, index) => [
+      index === 0 ? 'main.adoc' : `f${String(index)}.adoc`,
+      `include::f${String(index + 1)}.adoc[]\n`,
+    ]));
+    expect(graphOf(files).withinIncludeLimits).toBe(false);
   });
 });

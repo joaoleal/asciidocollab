@@ -2,7 +2,7 @@ import {
   rewriteReferencesForPathChanges,
   clearMainFileIfMatches,
   type ReferenceRewriteDeps, type RenderAttributesOf } from '../../../src/use-cases/file-tree/reference-rewrite';
-import { MAX_INCLUDED_EVENTS } from '@asciidocollab/asciidoc-core';
+import { MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_EVENTS } from '@asciidocollab/asciidoc-core';
 import { RenameFileUseCase } from '../../../src/use-cases/file-tree/rename-file';
 import { MoveFileUseCase } from '../../../src/use-cases/file-tree/move-file';
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
@@ -759,6 +759,31 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     const result = await rewrite([['pics/pic.png', 'pics/photo.png']]);
 
     expect(result).toEqual({ rewrittenFiles: 0, warnings: [] });
+  });
+
+  it('warns about an image in a file the main file reaches only after the render has spent its includes', async () => {
+    await useMainFile();
+    const partPath = FilePath.create('/docs/parts/part.adoc');
+    const foldersPath = FilePath.create('/docs/parts/dirs.adoc');
+    await fileNodeRepo.save(new FileNode(
+      FileNodeId.create('ee0e8400-e29b-41d4-a716-446655440020'), projectId, rootId, 'part.adoc', FileNodeType.create('file'), partPath,
+    ));
+    await fileNodeRepo.save(new FileNode(
+      FileNodeId.create('ee0e8400-e29b-41d4-a716-446655440021'), projectId, rootId, 'dirs.adoc', FileNodeType.create('file'), foldersPath,
+    ));
+    // The render expands the part as often as it expands anything, and so refuses the chapter: the image
+    // never resolves against the folder the chapter's own include sets.
+    await write(mainPath, `= Main\n${'include::docs/parts/part.adoc[]\n'.repeat(MAX_INCLUDE_EXPANSIONS)}include::docs/parts/chapter.adoc[]\n`);
+    await write(partPath, 'Part.\n');
+    await write(foldersPath, ':imagesdir: pics\n');
+    const chapter = 'include::dirs.adoc[]\n\nimage::x.png[]\n';
+    await write(chapterPath, chapter);
+
+    const result = await rewrite([['pics/x.png', 'pics/y.png']]);
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([expect.stringContaining('chapter.adoc still refers to "x.png": it includes too much')]);
+    expect(await read(chapterPath)).toBe(chapter);
   });
 
   it('reads and replays about a million lines and events of included files per rename, then warns', async () => {

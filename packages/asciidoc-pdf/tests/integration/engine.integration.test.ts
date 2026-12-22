@@ -83,7 +83,12 @@ interface HarnessSummary {
   readonly determinism: HarnessDeterminism;
   readonly sourceMap: HarnessSourceMap;
   readonly alignment: HarnessAlignment;
-  readonly chapterPages: { readonly heading: number; readonly body: number; readonly before: number };
+  readonly chapterPages: {
+    readonly heading: number;
+    readonly headingPages: readonly number[];
+    readonly body: number;
+    readonly before: number;
+  };
   readonly suggestedWarmBudgetMs: number;
 }
 
@@ -122,6 +127,13 @@ function stringArray(value: unknown, location: string): string[] {
     }
     return item;
   });
+}
+
+function numberArray(value: unknown, location: string): number[] {
+  if (!Array.isArray(value)) {
+    throw new TypeError(`Expected an array at ${location}, got ${typeof value}`);
+  }
+  return value.map((item, index) => numberAt(item, `${location}[${String(index)}]`));
 }
 
 function booleanRecord(value: unknown, location: string): Record<string, boolean> {
@@ -200,6 +212,7 @@ function parseSummary(value: unknown): HarnessSummary {
     alignment: parseAlignment(root['alignment']),
     chapterPages: {
       heading: numberAt(chapterPages['heading'], 'chapterPages.heading'),
+      headingPages: numberArray(chapterPages['headingPages'], 'chapterPages.headingPages'),
       body: numberAt(chapterPages['body'], 'chapterPages.body'),
       before: numberAt(chapterPages['before'], 'chapterPages.before'),
     },
@@ -387,6 +400,8 @@ describe('Asciidoctor-PDF engine (real wasm)', () => {
     expect(summary.chapterPages.before).toBeGreaterThan(0);
     expect(summary.chapterPages.body).toBeGreaterThan(summary.chapterPages.before);
     expect(summary.chapterPages.heading).toBe(summary.chapterPages.body);
+    // No second position for the heading may stay behind where the previous chapter ended.
+    expect(summary.chapterPages.headingPages).toEqual([summary.chapterPages.body]);
   });
 
   it('records each list line at its own layout position, not a shared approximation', () => {

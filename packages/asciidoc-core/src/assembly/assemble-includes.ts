@@ -8,15 +8,10 @@ import {
   applyLineAttributes,
   applyLevelOffsetEntry,
 } from '../extraction';
-import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, selectIncludedPart } from '../extraction/include-selectors';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, selectIncludedPart } from '../extraction/include-selectors';
 
-/**
- * A ceiling on the characters all the includes of one assembly take between them. The expansion limit
- * bounds how many includes are expanded, not how large they are: a few thousand expansions of a large
- * file would build a string of gigabytes, on the main thread for the PDF diagram pre-pass. Ample for any
- * real book (16 Mi characters); once spent, every further include is gated off with the `limit` reason.
- */
-export const MAX_INCLUDED_CHARACTERS = 16 * 1024 * 1024;
+export { MAX_INCLUDED_CHARACTERS } from '../extraction/include-selectors';
+
 import {
   ConditionalRegionStack,
   parseConditional,

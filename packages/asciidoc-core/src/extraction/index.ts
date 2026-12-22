@@ -54,4 +54,4 @@ export {
   buildIncludeGraphWithInheritance,
   type IncludeGraphResult,
 } from './include-graph';
-export { parseIncludeTags, parseIncludeLines } from './include-selectors';
+export { parseIncludeTags, parseIncludeLines, MAX_INCLUDE_EXPANSIONS } from './include-selectors';

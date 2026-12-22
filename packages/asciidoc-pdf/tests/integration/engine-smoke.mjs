@@ -686,7 +686,12 @@ async function main() {
   if (!chapterResult.ok) throw new Error(`Chapter convert failed: ${chapterResult.error.message}`);
   const chapterPageOf = (text) =>
     chapterResult.sourceMap?.find((entry) => entry.line === chapterLines.indexOf(text) + 1)?.page ?? 0;
-  const chapterPages = { heading: chapterPageOf('== Second'), body: chapterPageOf('Two.'), before: chapterPageOf('One.') };
+  // Every entry the heading's line has counts: the map is sorted by page before lookup, so a second entry
+  // left on the previous page wins over the right one.
+  const headingPages = (chapterResult.sourceMap ?? [])
+    .filter((entry) => entry.line === chapterLines.indexOf('== Second') + 1)
+    .map((entry) => entry.page);
+  const chapterPages = { heading: chapterPageOf('== Second'), headingPages, body: chapterPageOf('Two.'), before: chapterPageOf('One.') };
   log(`Chapter heading pages: ${JSON.stringify(chapterPages)}`);
 
   // Suggested warm re-render budget: the measured warm time plus generous headroom, rounded up to a

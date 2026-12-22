@@ -13,6 +13,7 @@ import { rangeOf } from './text-ranges';
 import { documentOrderEvents, applyAttributeEvent, stripReservedAttributes } from './document-order';
 import { gatingScope } from '../render-intrinsics';
 import { parseIncludeLevelOffset } from './level-offset';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS } from './include-selectors';
 
 /** The include graph plus, per file, the attributes it inherits from its ancestors. */
 export interface IncludeGraphResult {
@@ -32,7 +33,25 @@ export interface IncludeGraphResult {
    * the document did not write, such as a project render option.
    */
   inheritedUnsets: Map<string, ReadonlySet<string>>;
+  /**
+   * Whether the render of the root keeps every include the graph follows. The render refuses includes
+   * past the include assembler's limits, counted from the root, so a walk that starts in an included
+   * file cannot tell which of its includes the render expands once they may be reached. Decided on an
+   * upper bound: each include counts every time it is reached, with all it includes, and the whole file
+   * it takes, as gated where the graph first walks it.
+   */
+  withinIncludeLimits: boolean;
 }
+
+/** What the render spends on one file's includes, with what they include: an upper bound. */
+interface IncludeCost {
+  readonly expansions: number;
+  readonly characters: number;
+  /** The longest chain of includes below the file. */
+  readonly depth: number;
+}
+
+const NO_COST: IncludeCost = { expansions: 0, characters: 0, depth: 0 };
 
 /**
  * Build the transitive include graph from a root file, recording the attributes each file
@@ -79,8 +98,12 @@ export function buildIncludeGraphWithInheritance(
   // separate from `attributes` so the render intrinsics never leak into the inherited values returned.
   const conditionScope = gatingScope(seedAttributes ?? new Map(), attributes, unsets);
 
-  const walk = (fileId: string): void => {
-    if (visited.has(fileId)) return;
+  // The cost of each file the walk has finished, for the includes that reach it again.
+  const costs = new Map<string, IncludeCost>();
+
+  const walk = (fileId: string): IncludeCost => {
+    // A file still being walked is an ancestor: the render refuses that include as a cycle.
+    if (visited.has(fileId)) return costs.get(fileId) ?? NO_COST;
     visited.add(fileId);
     nodes.push(fileId);
     // Snapshot what this file inherits from its ancestors, before its own definitions apply. The
@@ -90,7 +113,10 @@ export function buildIncludeGraphWithInheritance(
     inheritedUnsets.set(fileId, new Set(unsets));
 
     const content = readContent(fileId);
-    if (content === null) return;
+    if (content === null) return NO_COST;
+    let expansions = 0;
+    let characters = 0;
+    let depth = 0;
 
     // Per-file region stack (the shared gating authority) — an include is walked only when every
     // enclosing region is active, mirroring the assembler/effectiveLevelOffset so attribute
@@ -131,12 +157,24 @@ export function buildIncludeGraphWithInheritance(
         continue;
       }
       edges.push({ from: fileId, to: resolved, includeDirectiveRange: range, leveloffset: parseIncludeLevelOffset(match[2]) });
-      walk(resolved);
+      const below = walk(resolved);
+      // The render expands only a file it can read; a missing one costs nothing.
+      const included = readContent(resolved);
+      if (included === null) continue;
+      expansions += 1 + below.expansions;
+      characters += included.length + below.characters;
+      depth = Math.max(depth, 1 + below.depth);
     }
+    const cost = { expansions, characters, depth };
+    costs.set(fileId, cost);
+    return cost;
   };
 
-  walk(rootFileId);
-  return { tree: { rootFileId, nodes, edges, unresolved }, inheritedAttributes, inheritedUnsets };
+  const cost = walk(rootFileId);
+  const withinIncludeLimits = cost.expansions <= MAX_INCLUDE_EXPANSIONS
+    && cost.characters <= MAX_INCLUDED_CHARACTERS
+    && cost.depth <= MAX_INCLUDE_DEPTH;
+  return { tree: { rootFileId, nodes, edges, unresolved }, inheritedAttributes, inheritedUnsets, withinIncludeLimits };
 }
 
 /**
