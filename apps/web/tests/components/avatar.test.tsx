@@ -119,8 +119,18 @@ describe('Avatar', () => {
     expect(uses[1]).toBe(`#${ids[1]}`);
   });
 
-  test('animates by default', () => {
+  test('by default stays still until the pointer is over it', () => {
+    // Most avatars stay on screen beside the document (presence bar, file tree, review rail), so none
+    // of them moves unless asked to.
     render(<Avatar avatarKey="bottts:2" displayName="Alice" />);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
+
+    fireEvent.mouseEnter(screen.getByTestId('dicebear-svg').parentElement!);
+    expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
+  });
+
+  test('an always avatar animates without a pointer', () => {
+    render(<Avatar avatarKey="bottts:2" displayName="Alice" motion="always" />);
     expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
   });
 

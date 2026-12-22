@@ -15,8 +15,8 @@ jest.mock('@/lib/api', () => ({
 }));
 
 jest.mock('@/components/avatar', () => ({
-  Avatar: ({ avatarKey, displayName }: { avatarKey: string | null; displayName: string }) => (
-    <span data-testid={`avatar-${avatarKey ?? 'null'}`}>{displayName}</span>
+  Avatar: ({ avatarKey, displayName, motion }: { avatarKey: string | null; displayName: string; motion?: string }) => (
+    <span data-testid={`avatar-${avatarKey ?? 'null'}`} data-motion={motion}>{displayName}</span>
   ),
 }));
 
@@ -57,6 +57,12 @@ describe('DisplayNameCard with avatar picker', () => {
     for (const label of ['Initials', 'Initial Face', 'Bottts Neutral', 'Pixel Art']) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
+  });
+
+  test('the variant grid previews each animation; the style tiles move only while hovered', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    expect(screen.getByTestId('avatar-bottts-neutral:v1')).toHaveAttribute('data-motion', 'always');
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'hover');
   });
 
   test('highlights the active style', () => {

@@ -5,8 +5,9 @@ import { cn } from '@/lib/utilities';
 import { buildAvatarSvg } from '@/lib/avatar-svg';
 
 /**
- * When an avatar plays its style's animation: `always`, only while the pointer is over it (`hover`, for an
- * avatar that stays in view on every page), or never (`still`).
+ * When an avatar plays its style's animation: `always` (a preview, such as the account page's variant
+ * grid), only while the pointer is over it (`hover`, the default, because most avatars stay on screen
+ * beside the document), or never (`still`).
  */
 export type AvatarMotion = 'always' | 'hover' | 'still';
 
@@ -29,7 +30,7 @@ interface AvatarProperties {
  * resolve every `url(#id)` to the first match, so later copies render with the wrong or missing mask
  * (a robot's sunglasses lenses coming out hollow, for example).
  */
-export function Avatar({ avatarKey, displayName, size = 32, className, motion = 'always' }: AvatarProperties) {
+export function Avatar({ avatarKey, displayName, size = 32, className, motion = 'hover' }: AvatarProperties) {
   // Stable per-instance id (identical across a server render and its hydration) so two renders of the
   // same avatar on one page get distinct SVG element ids instead of colliding.
   const instanceId = useId();

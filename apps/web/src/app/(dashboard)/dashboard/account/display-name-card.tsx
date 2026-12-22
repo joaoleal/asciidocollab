@@ -147,7 +147,7 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                         selectedVariant === variant.id ? "border-primary bg-accent" : "border-border"
                       }`}
                     >
-                      <Avatar avatarKey={`${selectedStyle}:${variant.id}`} displayName={displayName || initialDisplayName} size={40} />
+                      <Avatar avatarKey={`${selectedStyle}:${variant.id}`} displayName={displayName || initialDisplayName} size={40} motion="always" />
                     </Pressable>
                   ))}
                 </div>
