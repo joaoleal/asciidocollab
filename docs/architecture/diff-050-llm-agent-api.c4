@@ -66,11 +66,11 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       agentRoutes = module 'Agent routes' {
         technology '/agent/v1, OpenAPI 3.1, Problem Details'
         summary 'Read, search, propose, edit, files, git, sessions, events.'
-        description 'Read, search, propose, edit, create, upload, delete, move, git, edit sessions and the agent event stream.'
+        description 'Read, search, propose, edit, create, upload (raw body; 411 without Content-Length, 413 by length before the body is read, 415 with the reasons), replace binary content (If-Match on the sha256), stage assets, delete, move, git status, log and diff filtered to the grant, commit, push requests, edit sessions and the agent event stream.'
       }
       agentAccountRoutes = module 'Agent account routes' {
         summary 'Connected agents, notifications, consent, policy, review queue.'
-        description 'Under /auth/me and /projects: connected agents, their activity and narrowing, notifications, the consent picker, the project agent policy, suggestions, pending actions and decline-all.'
+        description 'Under /auth/me and /projects: connected agents, their activity and narrowing, notifications, the consent picker, the project agent policy, suggestions, pending actions (with the new image a binary request would write, served sandboxed) and decline-all; POST /auth/reauthenticate, which a push approval needs within five minutes.'
       }
       streamRegistry = module 'Stream registry' {
         summary 'Open agent streams, closed on revocation.'
@@ -95,14 +95,14 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
     extend asciidocollab.web.browser {
       agentUi = module 'Agent features' {
         summary 'Consent, connected agents, suggestions, notifications.'
-        description 'Consent and device pages, connected agents, project agent settings, suggestion cards and bulk actions, agent presence and markers, the notification centre.'
+        description 'Consent and device pages, connected agents, project agent settings, suggestion cards and bulk actions, pending-action cards with the current and new image, the re-authentication dialog, the editor notice of a file an agent deleted or moved without approval, agent presence and markers, the notification centre.'
       }
     }
 
     extend asciidocollab.domain {
       ucAgent = usecases 'agent' {
         summary 'Grants, tokens, agent reads and writes, streams.'
-        description 'Consent, device, token, refresh, revoke, AuthenticateAgentRequest, read, search, propose, edit, what waits for a person\'s approval, the marks on changed text, files, git, sessions, ReportConcurrentChanges, AuthorizeStreamEvent, RecheckStream, narrowing a grant, agent activity.'
+        description 'Consent, device, token, refresh, revoke, AuthenticateAgentRequest, read, search, propose, edit, what waits for a person\'s approval and its executors (delete, move, binary replace, direct write, commit, push, each re-checking at run time), the marks on changed text, files (create, upload, stage, replace, delete, move), git (status, log, diff, commit, push request), sessions, ReportConcurrentChanges, AuthorizeStreamEvent, RecheckStream, narrowing a grant, agent activity.'
       }
       ucLive = usecases 'live' {
         summary 'Run in collab: versions, anchored edits, claims.'
@@ -165,7 +165,15 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
         description 'ProjectEventPublisher and StreamRegistry.'
       }
       contentChecks = port 'Content checks' {
-        description 'MediaTypeSniffer and SvgValidator: refuse, never modify.'
+        description 'MediaTypeSniffer and SvgValidator: refuse, never modify. UploadValidation is the one check every binary write passes.'
+      }
+      stagedStore = port 'Staged assets' {
+        technology 'StagedAssetRepository, StagedAssetStore'
+        description 'Binary files an agent sent for a request, kept outside every project directory for a day.'
+      }
+      projectGit = port 'Project git' {
+        technology 'ProjectGitAccess'
+        description 'Status, history, changed files, diff, outgoing commits and commit of a project, as the acting user; the API never runs git.'
       }
       clock = port 'Clock' {
         description 'Every new time rule takes it.'
@@ -179,6 +187,8 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       ucAgent -> dpopPorts
       ucAgent -> eventPorts
       ucAgent -> contentChecks
+      ucAgent -> stagedStore 'keeps binary requests in'
+      ucAgent -> projectGit 'reads and commits through'
       ucAgent -> clock
       ucReview -> collabDocService 'applies accepts through'
       ucReview -> gitWriteGuard 'accepts and undoes inside'
@@ -218,6 +228,14 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       contentCheckers = adapter 'Magic bytes and SVG allowlist' {
         description 'MediaTypeSniffer and a strict-XML SvgValidator.'
       }
+      stagedAssetAdapters = adapter 'Staged assets' {
+        technology 'PrismaStagedAssetRepository, FilesystemStagedAssetStore'
+        description 'Records in PostgreSQL, bytes under .staged-assets beside the project directories.'
+      }
+      gitWorkerProjectGit = adapter 'Project git over the git worker' {
+        technology 'GitWorkerProjectGitAccess'
+        description 'Implements ProjectGitAccess over HttpGitWorkerClient, mapping the worker\'s errors to domain errors.'
+      }
       collabDocClient = adapter 'HTTP live-document client' {
         technology 'HttpCollaborativeDocumentService'
         description 'The HTTP client of the internal collab endpoints, with a deadline on every write.'
@@ -233,6 +251,9 @@ diff llmAgentApi 'Feature 050: safe API for LLM agents' {
       dpopVerifier -[implements]-> asciidocollab.domain.dpopPorts 'implements'
       contentCheckers -[implements]-> asciidocollab.domain.contentChecks 'implements'
       collabDocClient -[implements]-> asciidocollab.domain.collabDocService 'implements'
+      stagedAssetAdapters -[implements]-> asciidocollab.domain.stagedStore 'implements'
+      gitWorkerProjectGit -[implements]-> asciidocollab.domain.projectGit 'implements'
+      gitWorkerProjectGit -> gitWorkerClient 'calls the git worker through'
     }
 
     // Who calls whom.
