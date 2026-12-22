@@ -4,7 +4,9 @@ import { asciidocState } from './helpers/asciidoc-test-language';
 /** The document and selected text after toggling `format` with the cursor or selection marked by `‸`. */
 function toggle(source: string, format: InlineFormat): { doc: string; selected: string } {
   const state = asciidocState(source);
-  const next = state.update(toggleInlineFormatChange(state, format)).state;
+  const change = toggleInlineFormatChange(state, format);
+  if (change === null) throw new Error(`toggling ${format} changed nothing in ${source}`);
+  const next = state.update(change).state;
   const { from, to } = next.selection.main;
   return { doc: next.doc.toString(), selected: next.sliceDoc(from, to) };
 }
@@ -58,8 +60,22 @@ describe('activeInlineFormats', () => {
     ['inside a comment block', '////\n*bo‸ld*\n////'],
     ['inside a STEM block', '[stem]\n++++\n*x‸*\n++++'],
     ['inside a literal paragraph', 'Intro.\n\n  $ run *x‸*'],
+    ['between two issue numbers', 'see issue #12 and‸ #13 today'],
+    ['between two home-relative paths', 'cd ~/a and‸ ~/b'],
+    ['between two spaced carets', 'x ^ y and‸ ^ z'],
   ])('finds nothing %s', (_where, source) => {
     expect(active(source)).toEqual([]);
+  });
+
+  test('does not read a role span as highlight: Asciidoctor renders it as a styled span, not a mark', () => {
+    expect(active('a [.role]#te‸xt# b')).toEqual([]);
+    expect(active('a[.role]##te‸xt##b')).toEqual([]);
+    expect(active('a [#anchor]#te‸xt# b')).toEqual([]);
+  });
+
+  test('finds the styles written inside a role span', () => {
+    expect(active('[.role]#a *b‸* c#')).toEqual(['bold']);
+    expect(active('a [.role]#te##‸x##t# b')).toEqual(['highlight']);
   });
 
   test('needs the selection wholly inside the styled text', () => {
@@ -78,12 +94,38 @@ describe('toggleInlineFormatChange', () => {
     const result = toggle('some *bo‸ld* text', 'bold');
     expect(result.doc).toBe('some bold text');
     const state = asciidocState('some *bo‸ld* text');
-    const next = state.update(toggleInlineFormatChange(state, 'bold')).state;
+    const next = state.update(toggleInlineFormatChange(state, 'bold') ?? {}).state;
     expect(next.selection.main.head).toBe(7);
   });
 
   test('removes a role-prefixed bold with its role, which would otherwise show as text', () => {
     expect(toggle('a [.role]*‸x‸* b', 'bold')).toEqual({ doc: 'a x b', selected: 'x' });
+  });
+
+  test('highlights inside a role span with unconstrained marks, keeping the role and the span intact', () => {
+    expect(toggle('a [.role]#te‸x‸t# b', 'highlight')).toEqual({ doc: 'a [.role]#te##x##t# b', selected: 'x' });
+    expect(toggle('a [.role]#te‸xt# b', 'highlight').doc).toBe('a [.role]#te##highlight##xt# b');
+    // Toggling again finds the highlight just written and removes it.
+    expect(toggle('a [.role]#te##‸x‸##t# b', 'highlight')).toEqual({ doc: 'a [.role]#text# b', selected: 'x' });
+  });
+
+  test.each([
+    ['at the start of a role span', 'a [.role]#‸text# b'],
+    ['at the end of a role span', 'a [.role]#text‸# b'],
+    ['over the whole text of a role span', 'a [.role]#‸text‸# b'],
+    ['inside an unconstrained role span', 'a[.role]##te‸xt##b'],
+  ])('changes nothing %s, where no highlight mark would parse', (_where, source) => {
+    const state = asciidocState(source);
+    expect(toggleInlineFormatChange(state, 'highlight')).toBeNull();
+  });
+
+  test('still removes other styles inside a role span, and the role stays', () => {
+    expect(toggle('[.role]#a *b‸* c#', 'bold').doc).toBe('[.role]#a b c#');
+  });
+
+  test('leaves text between two lone marks alone and wraps at the cursor instead', () => {
+    expect(toggle('see issue #12 and‸ #13 today', 'highlight').doc).toBe('see issue #12 and#highlight# #13 today');
+    expect(toggle('cd ~/a and‸ ~/b', 'subscript').doc).toBe('cd ~/a and~sub~ ~/b');
   });
 
   test('removes unconstrained markers and keeps a selection on the same text', () => {

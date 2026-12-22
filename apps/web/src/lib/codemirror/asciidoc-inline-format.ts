@@ -69,11 +69,33 @@ const STEM_BLOCK: ReadonlySet<string> = new Set(['StemBlock']);
  */
 const LINE_PREFIX = /^[ \t]*(?:(?:={1,6}|#{1,6})[ \t]+|\.(?=[^.\s])|(?:\*{1,5}|-|\.{1,5}|\d+\.)[ \t]+(?:\[[ xX*]\][ \t]+)?)?/;
 
+/**
+ * `[.role]#text#` or `[#id]#text#`: the grammar's node for `#` marks with an attribute list in front. Asciidoctor renders
+ * it as a span carrying the role or id, not a `<mark>`, so it is no highlight; the styles written inside it still count.
+ */
+const ROLE_SPAN_NODE = 'RoleSpan';
+
+/** What the selection lies inside: each inline style with its span, and the innermost role span, if any. */
+interface InlineContext {
+  spans: Map<InlineFormat, InlineSpan>;
+  /** The innermost role span's `#` marks and the text between them; its attribute list is left out. */
+  roleSpan: InlineSpan | null;
+}
+
 /** The style spans of `text` containing `[from, to]` (relative to `text`), shifted by `base`, innermost last. */
-function spansIn(parser: Parser, text: string, base: number, from: number, to: number, found: Map<InlineFormat, InlineSpan>): void {
+function spansIn(parser: Parser, text: string, base: number, from: number, to: number, context: InlineContext): void {
+  const found = context.spans;
   const inner: Array<[number, number]> = [];
   parser.parse(text).iterate({
     enter(node) {
+      if (node.name === ROLE_SPAN_NODE) {
+        const open = text.indexOf(']', node.from) + 1;
+        const markerLength = text[open + 1] === '#' && text[node.to - 2] === '#' ? 2 : 1;
+        if (open === 0 || open + markerLength > from || to > node.to - markerLength) return;
+        context.roleSpan = { from: base + open, to: base + node.to, markerLength };
+        inner.push([open + markerLength, node.to - markerLength]);
+        return;
+      }
       const format = FORMAT_OF_NODE[node.name];
       if (format === undefined) return;
       const { mark, doubledNode } = FORMATS[format];
@@ -105,7 +127,7 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
     },
   });
   // A style written inside another is one opaque token to the grammar, so its content is read again on its own.
-  for (const [start, end] of inner) spansIn(parser, text.slice(start, end), base + start, from - start, to - start, found);
+  for (const [start, end] of inner) spansIn(parser, text.slice(start, end), base + start, from - start, to - start, context);
 }
 
 /**
@@ -118,10 +140,11 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
  * lift that.
  *
  * @param state - Editor state asked.
- * @returns The styles found, each with its span; empty when there is no parser or none applies.
+ * @returns The styles found, each with its span, and the role span around the selection; empty when there is no
+ * parser or none applies.
  */
-function activeInlineFormatSpans(state: EditorState): ReadonlyMap<InlineFormat, InlineSpan> {
-  const found = new Map<InlineFormat, InlineSpan>();
+function inlineContextAt(state: EditorState): InlineContext {
+  const found: InlineContext = { spans: new Map(), roleSpan: null };
   const parser = state.facet(language)?.parser;
   const { from, to } = state.selection.main;
   const line = state.doc.lineAt(from);
@@ -141,7 +164,7 @@ function activeInlineFormatSpans(state: EditorState): ReadonlyMap<InlineFormat, 
  * @returns The styles, for the toolbar's pressed states.
  */
 export function activeInlineFormats(state: EditorState): ReadonlySet<InlineFormat> {
-  return new Set(activeInlineFormatSpans(state).keys());
+  return new Set(inlineContextAt(state).spans.keys());
 }
 
 /**
@@ -152,7 +175,7 @@ export function activeInlineFormats(state: EditorState): ReadonlySet<InlineForma
  * @returns The span, or `null` when the selection is not inside that style.
  */
 export function inlineFormatAt(state: EditorState, format: InlineFormat): InlineSpan | null {
-  return activeInlineFormatSpans(state).get(format) ?? null;
+  return inlineContextAt(state).spans.get(format) ?? null;
 }
 
 /**
@@ -160,12 +183,17 @@ export function inlineFormatAt(state: EditorState, format: InlineFormat): Inline
  * keeping the cursor or selection on the same text; elsewhere it wraps the selection, or a selected placeholder, in
  * the marks.
  *
+ * Inside a role span (`[.role]#text#`) a highlight is written with unconstrained marks, which Asciidoctor reads before
+ * the span's own: `[.role]#te##x##t#`. Where those marks would touch the span's (`[.role]###x##t#`), or the span is
+ * itself unconstrained, no highlight mark would parse, so nothing changes.
+ *
  * @param state - Editor state the change applies to.
  * @param format - Style toggled.
- * @returns The transaction to dispatch.
+ * @returns The transaction to dispatch, or `null` when the style cannot be written there.
  */
-export function toggleInlineFormatChange(state: EditorState, format: InlineFormat): TransactionSpec {
-  const span = inlineFormatAt(state, format);
+export function toggleInlineFormatChange(state: EditorState, format: InlineFormat): TransactionSpec | null {
+  const { spans, roleSpan } = inlineContextAt(state);
+  const span = spans.get(format) ?? null;
   if (span !== null) {
     return {
       changes: [
@@ -174,8 +202,14 @@ export function toggleInlineFormatChange(state: EditorState, format: InlineForma
       ],
     };
   }
-  const { mark, placeholder } = FORMATS[format];
+  const { placeholder } = FORMATS[format];
+  let { mark } = FORMATS[format];
   const { from, to } = state.selection.main;
+  if (format === 'highlight' && roleSpan !== null) {
+    const touchesMarks = from === roleSpan.from + roleSpan.markerLength || to === roleSpan.to - roleSpan.markerLength;
+    if (roleSpan.markerLength === 2 || touchesMarks) return null;
+    mark = mark.repeat(2);
+  }
   const { insert, innerFrom, innerTo } = wrapWith(state.sliceDoc(from, to), mark, placeholder);
   return { changes: { from, to, insert }, selection: { anchor: from + innerFrom, head: from + innerTo } };
 }
@@ -184,12 +218,15 @@ export function toggleInlineFormatChange(state: EditorState, format: InlineForma
  * A command toggling `format`, for key bindings and the toolbar alike.
  *
  * @param format - Style toggled.
- * @returns The command; it handles the key unless the editor is read-only, where it changes nothing.
+ * @returns The command; it handles the key unless the editor is read-only or the style cannot be written there, where
+ * it changes nothing.
  */
 export function toggleInlineFormat(format: InlineFormat): Command {
   return (view) => {
     if (view.state.readOnly) return false;
-    view.dispatch(toggleInlineFormatChange(view.state, format));
+    const change = toggleInlineFormatChange(view.state, format);
+    if (change === null) return false;
+    view.dispatch(change);
     return true;
   };
 }
