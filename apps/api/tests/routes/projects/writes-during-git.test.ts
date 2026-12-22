@@ -221,6 +221,7 @@ function agentEdits(app: FastifyInstance, allowed: boolean) {
     events: { publish: jest.fn() },
     clock: { now: () => SUGGESTED_AT },
     collabDeadlineMs: 1000,
+    intents: { begin: async () => {}, settle: async () => {} },
     pendingActions: { findById: async () => heldChange('PENDING'), claimForDecision: async () => heldChange('APPROVED'), save: async () => {} },
   };
   return {
