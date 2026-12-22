@@ -83,11 +83,13 @@
     return places;
   }
 
-  /** The step showing at `ms`, and the one before it. */
+  /**
+   * The step showing at `ms`, and the one before it. Between two steps (a cut, a refresh) the step that
+   * just ended stays on screen.
+   */
   function stepsAround(ms) {
     const steps = timeline.steps;
-    let index = steps.findIndex((step) => ms >= step.startMs && ms < step.endMs);
-    if (index === -1) index = ms < (steps[0]?.startMs ?? 0) ? 0 : steps.length - 1;
+    const index = Math.max(0, steps.findLastIndex((step) => step.startMs <= ms));
     return { current: steps[index], previous: steps[Math.max(0, index - 1)] };
   }
 

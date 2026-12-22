@@ -235,10 +235,11 @@ export async function addMember(page: Page, projectId: string, person: Person, r
  */
 export async function settleProject(page: Page, projectId: string): Promise<void> {
   const tree = await page.request.get(`${API_URL}/projects/${projectId}/files`);
-  if (tree.ok()) {
-    const main = findNode(await tree.json(), 'guide.adoc');
-    if (main) await page.request.put(`${API_URL}/projects/${projectId}/main-file`, { data: { mainFileNodeId: main } });
-  }
+  if (!tree.ok()) throw new Error(`Reading the file tree failed: ${tree.status()} ${await tree.text()}`);
+  const main = findNode(await tree.json(), 'guide.adoc');
+  if (!main) throw new Error('The sample project has no guide.adoc');
+  const set = await page.request.put(`${API_URL}/projects/${projectId}/main-file`, { data: { mainFileNodeId: main } });
+  if (!set.ok()) throw new Error(`Setting the main file failed: ${set.status()} ${await set.text()}`);
   const renamed = await page.request.patch(`${API_URL}/api/projects/${projectId}`, { data: { name: PROJECT_NAME } });
   if (!renamed.ok()) throw new Error(`Renaming the project failed: ${renamed.status()} ${await renamed.text()}`);
   for (const term of DICTIONARY) {

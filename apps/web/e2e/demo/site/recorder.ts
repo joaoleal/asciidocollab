@@ -488,11 +488,13 @@ export class Clip {
     const definition = this.script.clips[this.name]?.steps.find((step) => step.id === id);
     const lineMs = (this.durations[this.name]?.[id] ?? 0) * 1000;
     const startMs = this.now();
-    const running = action();
-    await this.guard(layout, running);
-    await running;
-    const due = startMs + lineMs + AFTER_LINE_MS;
-    if (this.now() < due) await sleep(due - this.now());
+    // The hold until the line ends is footage too, so it is watched as well.
+    const held = action().then(async () => {
+      const due = startMs + lineMs + AFTER_LINE_MS;
+      if (this.now() < due) await sleep(due - this.now());
+    });
+    await this.guard(layout, held);
+    await held;
     this.steps.push({
       id,
       startMs,
@@ -518,9 +520,15 @@ export class Clip {
     this.steps.push({ id, startMs, endMs: this.now(), layout, caption: '', audio: null });
   }
 
-  /** Stops every capture, encodes the footage and writes the timeline the editor reads. */
+  /**
+   * Stops every capture, encodes the footage and writes the timeline the editor reads. A clip that
+   * showed a warning gets no timeline, so the editor cannot render it.
+   */
   async finish(): Promise<void> {
-    await sleep(800);
+    const tail = sleep(800);
+    const last = this.steps.at(-1);
+    if (last) await this.guard(last.layout, tail);
+    await tail;
     const end = this.now();
     const actors = [];
     for (const actor of this.actors) actors.push({ name: actor.name, ...(await actor.finishCapture(end)) });
@@ -534,10 +542,12 @@ export class Clip {
       pointers: this.actors.map((actor) => ({ actor: actor.name, samples: actor.samples, clicks: actor.clicks })),
       focus: this.focus,
     };
-    writeFileSync(path.join(this.outputDirectory, 'timeline.json'), `${JSON.stringify(timeline, null, 2)}\n`);
     for (const actor of this.actors) await actor.context.close();
+    const timelineFile = path.join(this.outputDirectory, 'timeline.json');
     if (this.seenWarnings.size > 0) {
+      rmSync(timelineFile, { force: true });
       throw new Error(`The clip shows warnings, so it cannot be used:\n${[...this.seenWarnings].join('\n')}`);
     }
+    writeFileSync(timelineFile, `${JSON.stringify(timeline, null, 2)}\n`);
   }
 }
