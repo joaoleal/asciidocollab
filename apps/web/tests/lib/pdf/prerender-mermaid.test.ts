@@ -127,8 +127,10 @@ describe('createMermaidPrerenderer', () => {
     };
     const prerenderer = createMermaidPrerenderer({ mermaidRenderer: failingOnce, scheduleIdle: runNow });
 
-    expect((await prerenderer.prerender(MIXED_DOCUMENT)).assets).toHaveLength(0);
-    expect((await prerenderer.prerender(MIXED_DOCUMENT)).assets).toHaveLength(1);
+    const failed = await prerenderer.prerender(MIXED_DOCUMENT);
+    const retried = await prerenderer.prerender(MIXED_DOCUMENT);
+    expect(failed.assets).toHaveLength(0);
+    expect(retried.assets).toHaveLength(1);
   });
 
   it('schedules its work through the idle scheduler seam', async () => {
