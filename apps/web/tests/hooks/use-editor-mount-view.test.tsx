@@ -1261,6 +1261,7 @@ function fakeProjectIndex(resolves: boolean): import('@/lib/codemirror/asciidoc-
     inheritedAttributes: () => new Map(),
     effectiveAttributes: () => new Map(),
     inheritedOffset: () => 0,
+    gatingAttributes: () => new Map(),
     // The heading-level walk (decorations + outline) resolves/reads include targets through the index;
     // this fake resolves none, so no include is traced (irrelevant to the xref/affordance assertions).
     resolveInclude: () => null,

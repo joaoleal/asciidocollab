@@ -1,4 +1,5 @@
 import { ViewPlugin, Decoration, EditorView, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { RENDER_INTRINSIC_ATTRIBUTES } from '../asciidoc/render-intrinsics';
 import { Facet, RangeSetBuilder, StateEffect, type Extension } from '@codemirror/state';
 import { computeHeadingLevels, type HeadingLevelInfo, type IncludeResolutionContext } from './asciidoc-effective-levels';
 
@@ -69,7 +70,8 @@ function buildDecorations(
 ): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const includeContext = getIncludeContext?.() ?? undefined;
-  for (const info of computeHeadingLevels(view.state.doc.toString(), getInheritedOffset(), includeContext)) {
+  // With no project index, regions are decided as the HTML preview decides them, as the outline does.
+  for (const info of computeHeadingLevels(view.state.doc.toString(), getInheritedOffset(), includeContext, RENDER_INTRINSIC_ATTRIBUTES)) {
     // A heading whose effective level exceeds the max is not a heading. The Lezer grammar
     // still tokenises it as a Heading (it cannot know the active :leveloffset:), so tag the line to
     // neutralise the grammar's heading colour and render it as body text — see asciidoc-theme.ts.

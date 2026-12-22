@@ -706,6 +706,7 @@ export function useEditorRenderPipeline({
       openFileId: selectedFile.nodeId,
       readFile: (path: string) => files[path] ?? null,
       fileIdForPath: (path: string) => fileIdForPath(path) ?? path,
+      gatingAttributes: projectIndex?.gatingAttributes(),
       scopePreference: 'full',
     });
     // `projectIndex` is included so a rebuild that asynchronously fetches a reachable file's content

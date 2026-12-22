@@ -131,6 +131,13 @@ describe('asciidocHeadingLevels — ViewPlugin decorations', () => {
   });
 });
 
+describe('asciidocHeadingLevels — regions, with no project index', () => {
+  test('decides regions as the HTML preview does, as the outline does', () => {
+    const view = mount('ifdef::backend-pdf[]\n:leveloffset: +1\nendif::[]\nifdef::backend-html5[]\n:leveloffset: +1\nendif::[]\n\n== After');
+    expect(lineClasses(view).at(-1)).toBe('cm-line cm-ad-h2');
+  });
+});
+
 describe('asciidocHeadingLevels — inherited offset', () => {
   test('a non-zero inherited offset shifts the effective level', () => {
     // `== Sub` is raw level 1; an inherited offset of +2 makes its effective level 3.

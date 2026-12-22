@@ -1,4 +1,5 @@
 'use client';
+import { withRenderGating } from '@/lib/asciidoc/region-scope';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -579,7 +580,9 @@ export function useEditorMount({
         getCurrentAttributes: currentAttributes,
         getInheritedAttributes: () => inheritedAttributesReference.current,
         getCrossDocumentAttributeNames: () => crossDocumentNamesReference.current,
-        getOutlineResolvedScope: () => resolvedScopeReference.current,
+        // The renderer's attributes and the project's render options under the file's scope, so the
+        // dimming and the outline decide `ifdef::backend-html5[]` and option regions as the preview does.
+        getOutlineResolvedScope: () => withRenderGating(resolvedScopeReference.current, projectIndexAccessor()?.gatingAttributes()),
         projectIndexAccessor,
         getInheritedOffset: () => inheritedOffsetReference.current,
         getIncludeContext: () => {

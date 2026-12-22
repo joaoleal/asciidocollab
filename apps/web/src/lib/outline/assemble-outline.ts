@@ -1,4 +1,5 @@
 import { assembleIncludes, type UnresolvedInclude } from '@/workers/assemble-includes';
+import { withRenderGating } from '@/lib/asciidoc/region-scope';
 import { computeHeadingLevels, headingTitle } from '@/lib/codemirror/asciidoc-effective-levels';
 import { ConditionalRegionStack } from '@/lib/asciidoc/conditional-regions';
 import { substitutePathAttributes } from '@/lib/asciidoc/include-path';
@@ -41,6 +42,11 @@ export interface AssembleOutlineInput {
   fileIdForPath: (path: string) => string;
   /** Resolved attribute scope for `{attr}` substitution in titles. Defaults to empty. */
   resolvedScope?: ReadonlyMap<string, string>;
+  /**
+   * The renderer's attributes with the project's render options over them, which decide conditional
+   * regions under the resolved scope; the HTML renderer's alone by default.
+   */
+  gatingAttributes?: ReadonlyMap<string, string>;
   /** User scope preference ('full' or 'current'). */
   scopePreference: 'full' | 'current';
 }
@@ -150,7 +156,7 @@ function extractHeadingsFromText(
  */
 export function assembleOutline(input: AssembleOutlineInput): AssembledOutline {
   const { rootPath, openFilePath, openFileId, readFile, fileIdForPath, scopePreference } = input;
-  const scope = input.resolvedScope ?? EMPTY_SCOPE;
+  const scope = withRenderGating(input.resolvedScope ?? EMPTY_SCOPE, input.gatingAttributes);
 
   // Current-file scope: extract headings from the open file only.
   const currentFileOutline = (): AssembledOutline => {

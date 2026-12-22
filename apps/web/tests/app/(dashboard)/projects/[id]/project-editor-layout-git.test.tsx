@@ -235,6 +235,7 @@ const projectIndex = {
   pathOf: (id: string) => `/${id}.adoc`,
   lineOf: (_fileId: string, offset: number) => offset + 1,
   inheritedOffset: () => 0,
+  gatingAttributes: () => new Map(),
   inheritedAttributes: () => new Map<string, string>(),
 };
 jest.mock('@/hooks/use-project-symbol-index', () => ({

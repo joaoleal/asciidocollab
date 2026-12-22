@@ -381,4 +381,21 @@ describe('assembleOutline levels headings by the regions it keeps them by', () =
     });
     expect(result.entries.find((entry) => entry.title === 'After')?.level).toBe(1);
   });
+
+  test.each([
+    ['the HTML renderer opens', 'ifdef::backend-html5[]', undefined],
+    ['a project render option opens', 'ifeval::["{doctype}" == "book"]', new Map([['backend-html5', ''], ['doctype', 'book']])],
+  ])('a :leveloffset: in a region %s moves the headings below it, and its headings stay', (_case, opener, gatingAttributes) => {
+    const files = { 'main.adoc': `= Doc\n\n${opener}\n:leveloffset: +1\n\n== Inside\nendif::[]\n\n== After\n` };
+    const result = assembleOutline({
+      rootPath: null,
+      openFilePath: 'main.adoc',
+      openFileId: 'id-main',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main' }),
+      scopePreference: 'current',
+      gatingAttributes,
+    });
+    expect(result.entries.map((entry) => [entry.title, entry.level])).toEqual([['Doc', 0], ['Inside', 2], ['After', 2]]);
+  });
 });

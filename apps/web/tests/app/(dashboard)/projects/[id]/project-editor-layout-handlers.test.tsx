@@ -248,6 +248,7 @@ function makeIndex(activeFileId = 'f1') {
     pathOf: mockPathOf,
     lineOf: mockLineOf,
     inheritedOffset: mockInheritedOffset,
+    gatingAttributes: () => new Map(),
     inheritedAttributes: () => new Map<string, string>(),
   };
 }
