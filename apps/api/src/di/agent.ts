@@ -40,6 +40,7 @@ import {
   SummarizeProjectAgentsForMembersUseCase,
   SummarizeProjectAgentsUseCase,
   GetReviewQueueUseCase,
+  ReadPendingActionImageUseCase,
   CountReviewQueueUseCase,
   CloseEditSession,
   CreateHumanSuggestionUseCase,
@@ -321,6 +322,8 @@ export interface AgentContainer {
   readonly summarizeForMembers: SummarizeProjectAgentsForMembersUseCase;
   /** Lists what waits for a person's decision in a project. */
   readonly getReviewQueue: GetReviewQueueUseCase;
+  /** Serves the new image a waiting action would write, for the person deciding. */
+  readonly readPendingActionImage: ReadPendingActionImageUseCase;
   /** Counts what waits for a person's decision in a project. */
   readonly countReviewQueue: CountReviewQueueUseCase;
   /** Stores an agent's proposal. */
@@ -685,7 +688,10 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   };
   const proposals = new PrismaProposalRepository(prisma);
   const described = { documents: input.documents, fileNodes: input.fileNodes, proposals, grants, clients, users: input.users };
-  const reviewQueue = { ...described, projects: input.projects, members, pendingActions, reviews: input.reviews };
+  const stagedAssets = new PrismaStagedAssetRepository(prisma);
+  // Beside the project directories, never in one: staged bytes must not show in a tree or a working tree.
+  const stagedStore = new FilesystemStagedAssetStore(path.join(config.storage.path, STAGED_ASSETS_DIRECTORY));
+  const reviewQueue = { ...described, projects: input.projects, members, pendingActions, reviews: input.reviews, stagedAssets };
   const waiting = new PrismaAgentWaitingItemsRepository(prisma);
   const waitingItems = { ...reviewQueue, waiting, events: input.events, auditLog: auditLogs, clock, logger };
   const listActiveProjectAgents = new ListActiveProjectAgentsUseCase(activeAgents);
@@ -739,9 +745,6 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     logger,
   };
   const markers = new PrismaAgentChangeMarkerRepository(prisma);
-  const stagedAssets = new PrismaStagedAssetRepository(prisma);
-  // Beside the project directories, never in one: staged bytes must not show in a tree or a working tree.
-  const stagedStore = new FilesystemStagedAssetStore(path.join(config.storage.path, STAGED_ASSETS_DIRECTORY));
   const intents = new PrismaAgentEditIntentRepository(prisma);
   const directEdits: AgentEditDependencies = {
     ...reads,
@@ -870,6 +873,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     summarizeForMembers: new SummarizeProjectAgentsForMembersUseCase(activeAgents, members),
     getReviewQueue: new GetReviewQueueUseCase(reviewQueue),
     countReviewQueue: new CountReviewQueueUseCase(reviewQueue),
+    readPendingActionImage: new ReadPendingActionImageUseCase({ ...reviewQueue, stagedStore }),
     createProposal: new CreateProposalUseCase(agentReview),
     replaceSuggestion: new ReplaceSuggestionUseCase(agentReview),
     withdrawSuggestions: new WithdrawSuggestionsUseCase(agentReview),

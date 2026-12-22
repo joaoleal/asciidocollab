@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { PendingActionDto } from '@asciidocollab/shared';
 import { PendingActionCard } from '@/components/review/pending-action-card';
+import { API_BASE_URL } from '@/lib/api/base-url';
 
 function action(overrides: Partial<PendingActionDto> = {}): PendingActionDto {
   return {
@@ -20,16 +21,18 @@ function action(overrides: Partial<PendingActionDto> = {}): PendingActionDto {
     failureReason: null,
     createdAt: '2026-12-20T12:00:00.000Z',
     expiresAt: '2026-12-21T12:00:00.000Z',
+    image: null,
     ...overrides,
   };
 }
 
 const onDecided = jest.fn();
 
-function renderCard(overrides: Partial<PendingActionDto> = {}, answer?: Partial<Response> | Error): jest.Mock {
+function renderCard(overrides: Partial<PendingActionDto> = {}, answer?: Partial<Response> | Error, ...later: Partial<Response>[]): jest.Mock {
   const fetchMock = jest.fn();
   if (answer instanceof Error) fetchMock.mockRejectedValue(answer);
-  else fetchMock.mockResolvedValue(answer);
+  else fetchMock.mockResolvedValueOnce(answer);
+  for (const next of later) fetchMock.mockResolvedValueOnce(next);
   globalThis.fetch = fetchMock;
   render(<PendingActionCard action={action(overrides)} onDecided={onDecided} />);
   return fetchMock;
@@ -122,5 +125,46 @@ describe('PendingActionCard', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByText('Eddie or a project owner decides this.')).toBeInTheDocument();
     expect(screen.queryByText(/asked by/)).not.toBeInTheDocument();
+  });
+
+  it('shows the current image beside the new one for a replacement, both from the served addresses', () => {
+    renderCard({ kind: 'BINARY_REPLACE', image: { mediaType: 'image/png', replacedFileId: 'f1' } });
+    expect(screen.getByRole('img', { name: 'Current image' })).toHaveAttribute('src', `${API_BASE_URL}/projects/p1/assets/f1`);
+    expect(screen.getByRole('img', { name: 'New image' })).toHaveAttribute('src', `${API_BASE_URL}/projects/p1/pending-actions/a1/image`);
+  });
+
+  it('shows the one new image for an added file, and none for a request without one', () => {
+    renderCard({ kind: 'DIRECT_WRITE', image: { mediaType: 'image/svg+xml', replacedFileId: null } });
+    expect(screen.getByRole('img', { name: 'New image' })).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'Current image' })).not.toBeInTheDocument();
+  });
+
+  it('asks for the password again when approving needs it, then approves', async () => {
+    const needed = { ok: false, status: 401, json: async () => ({ error: { code: 'reauth_required', message: 'Enter your password again to approve this' } }) };
+    const fetchMock = renderCard({ kind: 'PUSH' }, needed, { ok: true, status: 200, json: async () => ({ reauthenticatedAt: '2026-12-20T12:00:00.000Z' }) }, answered('APPLIED'));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve request' }));
+    const password = await screen.findByLabelText('Password');
+    expect(onDecided).not.toHaveBeenCalled();
+    fireEvent.change(password, { target: { value: 'secret' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm password' }));
+    await waitFor(() => expect(onDecided).toHaveBeenCalledWith({ text: 'Approved. The change is made.', failed: false }));
+    expect(fetchMock.mock.calls.map(([url]) => String(url).replace(API_BASE_URL, ''))).toEqual([
+      '/projects/p1/pending-actions/a1/approve',
+      '/auth/reauthenticate',
+      '/projects/p1/pending-actions/a1/approve',
+    ]);
+  });
+
+  it('decides nothing when the password is not entered again', async () => {
+    const needed = { ok: false, status: 401, json: async () => ({ error: { code: 'reauth_required', message: 'Enter your password again to approve this' } }) };
+    const fetchMock = renderCard({ kind: 'PUSH' }, needed);
+    const approve = screen.getByRole('button', { name: 'Approve request' });
+    fireEvent.click(approve);
+    await screen.findByLabelText('Password');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByLabelText('Password')).not.toBeInTheDocument());
+    expect(onDecided).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(approve).not.toHaveAttribute('aria-disabled', 'true');
   });
 });

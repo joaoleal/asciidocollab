@@ -20,22 +20,28 @@ import {
   GetReviewQueueUseCase,
   PendingAction,
   PendingActionId,
+  PendingActionNotFoundError,
   PermissionDeniedError,
   Project,
   ProjectId,
   ProjectMember,
   ProjectName,
   ProjectNotFoundError,
+  ReadPendingActionImageUseCase,
   Role,
+  StagedAsset,
+  StagedAssetId,
   Timestamps,
   User,
   UserId,
 } from '../../../src';
+import type { PendingActionKind } from '@asciidocollab/primitives';
 import type { CountReviewQueueDependencies, ReviewQueueDependencies, ReviewQueueItem } from '../../../src';
 import type { JsonObject } from '../../../src/types/json';
 import { InMemoryAgentClientRepository } from '../../ports/agent/in-memory-agent-client.repository';
 import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryPendingActionRepository } from '../../ports/agent/in-memory-pending-action.repository';
+import { InMemoryStagedAssetRepository, InMemoryStagedAssetStore } from '../../ports/agent/in-memory-staged-asset.repository';
 import { InMemoryDocumentRepository } from '../../ports/file-tree/in-memory-document.repository';
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
 import { InMemoryProposalRepository } from '../../ports/review/in-memory-proposal.repository';
@@ -120,10 +126,12 @@ async function queueWorld() {
   await fileNodes.save(new FileNode(root, PROJECT, null, 'root', FileNodeType.create('folder'), FilePath.create('/')));
   await fileNodes.save(new FileNode(FILE, PROJECT, root, 'install.adoc', FileNodeType.create('file'), FilePath.create('/install.adoc')));
   await documents.save(new Document(DOCUMENT, FILE, ContentId.create(randomUUID()), YjsStateId.create(randomUUID()), MimeType.create('text/asciidoc')));
+  const stagedAssets = new InMemoryStagedAssetRepository();
+  const stagedStore = new InMemoryStagedAssetStore();
   const dependencies: ReviewQueueDependencies & CountReviewQueueDependencies = {
-    projects, members, pendingActions, grants, clients, users, reviews, proposals, fileNodes, documents,
+    projects, members, pendingActions, grants, clients, users, reviews, proposals, fileNodes, documents, stagedAssets,
   };
-  return { members, pendingActions, grant, reviews, proposals, dependencies };
+  return { members, pendingActions, grant, reviews, proposals, stagedAssets, stagedStore, dependencies };
 }
 
 /** The id of an item, whichever kind it is. */
@@ -143,11 +151,14 @@ type QueueWorld = Awaited<ReturnType<typeof queueWorld>>;
  * @param overrides.requestedById - Who asked the agent for it.
  * @param overrides.payload - The request the action replays.
  * @param overrides.minutes - Minutes after the base time it was requested, for the order.
+ * @param overrides.kind - What the action does.
  * @returns The action.
  */
 async function pending(
   world: QueueWorld,
-  overrides: { projectId?: ProjectId; grantId?: AgentGrantId; requestedById?: UserId; payload?: JsonObject; minutes?: number } = {},
+  overrides: {
+    projectId?: ProjectId; grantId?: AgentGrantId; requestedById?: UserId; payload?: JsonObject; minutes?: number; kind?: PendingActionKind;
+  } = {},
 ): Promise<PendingAction> {
   const createdAt = new Date(NOW.getTime() + (overrides.minutes ?? 0) * 60_000);
   const action = PendingAction.create({
@@ -155,7 +166,7 @@ async function pending(
     projectId: overrides.projectId ?? PROJECT,
     grantId: overrides.grantId ?? world.grant.id,
     requestedById: overrides.requestedById ?? null,
-    kind: 'DELETE',
+    kind: overrides.kind ?? 'DELETE',
     payload: overrides.payload ?? { fileNodeId: FILE.value },
     effects: ['Deletes install.adoc'],
     state: 'PENDING',
@@ -169,7 +180,70 @@ async function pending(
   return action;
 }
 
+/**
+ * Stages a file the way an agent's upload does.
+ *
+ * @param world - The world.
+ * @param mimeType - What the bytes are.
+ * @param bytes - The bytes.
+ * @returns The staged file's id.
+ */
+async function staged(world: QueueWorld, mimeType: string, bytes = Buffer.from('bytes')): Promise<StagedAssetId> {
+  const id = StagedAssetId.create(randomUUID());
+  await world.stagedStore.put(id.value, bytes);
+  await world.stagedAssets.save(
+    StagedAsset.create({
+      id, projectId: PROJECT, grantId: world.grant.id, mimeType, sizeBytes: bytes.length, sha256: 'a'.repeat(64), storageKey: id.value,
+      expiresAt: new Date(NOW.getTime() + 86_400_000), createdAt: NOW,
+    }),
+  );
+  return id;
+}
+
+/**
+ * Stores a binary replacement and an upload waiting for approval, and a deletion.
+ *
+ * @param world - The world.
+ * @param mimeType - What the staged bytes are.
+ * @returns The three actions.
+ */
+async function binaryActions(world: QueueWorld, mimeType: string) {
+  const replaced = await staged(world, mimeType);
+  const replacement = await pending(world, {
+    kind: 'BINARY_REPLACE',
+    payload: { fileNodeId: FILE.value, path: 'cover.png', stagedAssetId: replaced.value, baseSha256: 'b'.repeat(64) },
+  });
+  const added = await staged(world, mimeType);
+  const upload = await pending(world, { kind: 'DIRECT_WRITE', minutes: 1, payload: { form: 'upload', path: 'new.png', stagedAssetId: added.value } });
+  const deletion = await pending(world, { minutes: 2 });
+  return { replacement, upload, deletion };
+}
+
 describe('GetReviewQueueUseCase', () => {
+  it('says which actions bring a new image, and which file it replaces', async () => {
+    const world = await queueWorld();
+    await binaryActions(world, 'image/png');
+    const page = await new GetReviewQueueUseCase(world.dependencies).execute({
+      actorId: VIEWER, projectId: PROJECT, grantId: null, fileNodeId: null, after: null, limit: 50,
+    });
+    if (!page.success) throw page.error;
+    expect(page.value.items.map((item) => (item.kind === 'pending-action' ? item.image : 'suggestion'))).toEqual([
+      { mediaType: 'image/png', replacedFileId: FILE },
+      { mediaType: 'image/png', replacedFileId: null },
+      null,
+    ]);
+  });
+
+  it('shows no image for staged bytes that are not one', async () => {
+    const world = await queueWorld();
+    await binaryActions(world, 'application/pdf');
+    const page = await new GetReviewQueueUseCase(world.dependencies).execute({
+      actorId: VIEWER, projectId: PROJECT, grantId: null, fileNodeId: null, after: null, limit: 50,
+    });
+    if (!page.success) throw page.error;
+    expect(page.value.items.map((item) => (item.kind === 'pending-action' ? item.image : 'suggestion'))).toEqual([null, null, null]);
+  });
+
   it('shows any member the undecided pending actions, oldest first, with the agent and the member it acts for', async () => {
     const world = await queueWorld();
     const first = await pending(world);
@@ -326,6 +400,54 @@ describe('CountReviewQueueUseCase', () => {
 
     const stranger = await count.execute({ actorId: STRANGER, projectId: PROJECT });
     const missing = await count.execute({ actorId: EDITOR, projectId: MISSING_PROJECT });
+
+    expect(stranger.success ? null : stranger.error).toBeInstanceOf(PermissionDeniedError);
+    expect(missing.success ? null : missing.error).toBeInstanceOf(ProjectNotFoundError);
+  });
+});
+
+/**
+ * Builds the image reader over a world.
+ *
+ * @param world - The world.
+ * @returns The use case.
+ */
+function reader(world: QueueWorld): ReadPendingActionImageUseCase {
+  const { projects, members, pendingActions, stagedAssets } = world.dependencies;
+  return new ReadPendingActionImageUseCase({ projects, members, pendingActions, stagedAssets, stagedStore: world.stagedStore });
+}
+
+describe('ReadPendingActionImageUseCase', () => {
+  it('gives any member the new image of a waiting replacement or upload', async () => {
+    const world = await queueWorld();
+    const { replacement, upload } = await binaryActions(world, 'image/svg+xml');
+
+    const read = await reader(world).execute({ actorId: VIEWER, projectId: PROJECT, actionId: replacement.id });
+    const added = await reader(world).execute({ actorId: VIEWER, projectId: PROJECT, actionId: upload.id });
+
+    expect(read).toEqual({ success: true, value: { mediaType: 'image/svg+xml', bytes: Buffer.from('bytes'), filename: 'cover.png' } });
+    expect(added).toMatchObject({ success: true, value: { filename: 'new.png' } });
+  });
+
+  it('answers not found for an action with no image, a decided one, one of another project and staged bytes that are not one', async () => {
+    const world = await queueWorld();
+    const { replacement, deletion } = await binaryActions(world, 'image/png');
+    const pdf = await binaryActions(world, 'application/pdf');
+    const elsewhere = await pending(world, { projectId: OTHER_PROJECT });
+    await world.pendingActions.claimForDecision(PROJECT, replacement.id, { state: 'REJECTED', by: EDITOR, at: NOW });
+
+    for (const action of [deletion, replacement, pdf.upload, elsewhere]) {
+      const result = await reader(world).execute({ actorId: VIEWER, projectId: PROJECT, actionId: action.id });
+      expect(result.success ? null : result.error).toBeInstanceOf(PendingActionNotFoundError);
+    }
+  });
+
+  it('refuses a non-member and answers a missing project as not found', async () => {
+    const world = await queueWorld();
+    const { upload } = await binaryActions(world, 'image/png');
+
+    const stranger = await reader(world).execute({ actorId: STRANGER, projectId: PROJECT, actionId: upload.id });
+    const missing = await reader(world).execute({ actorId: EDITOR, projectId: MISSING_PROJECT, actionId: upload.id });
 
     expect(stranger.success ? null : stranger.error).toBeInstanceOf(PermissionDeniedError);
     expect(missing.success ? null : missing.error).toBeInstanceOf(ProjectNotFoundError);

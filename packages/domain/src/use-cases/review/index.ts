@@ -64,8 +64,10 @@ export type {
 
 // The review queue: what waits for a person's decision
 export { GetReviewQueueUseCase, REVIEW_QUEUE_PAGE_MAX } from './get-review-queue';
-export type { GetReviewQueueInput, ReviewQueueDependencies, ReviewQueueActionItem, ReviewQueueItem, ReviewQueuePage, ReviewQueueSuggestionItem } from './get-review-queue';
+export type { GetReviewQueueInput, PendingActionImage, ReviewQueueDependencies, ReviewQueueActionItem, ReviewQueueItem, ReviewQueuePage, ReviewQueueSuggestionItem } from './get-review-queue';
 export { CountReviewQueueUseCase } from './count-review-queue';
+export { ReadPendingActionImageUseCase } from './read-pending-action-image';
+export type { PendingActionImageContent, ReadPendingActionImageDependencies, ReadPendingActionImageInput } from './read-pending-action-image';
 export type { CountReviewQueueDependencies, CountReviewQueueInput, ReviewQueueCount } from './count-review-queue';
 
 // Suggested changes

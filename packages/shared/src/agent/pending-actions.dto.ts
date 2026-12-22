@@ -3,6 +3,14 @@ import type { PendingActionKind, PendingActionState } from '@asciidocollab/primi
 import type { AgentPersonDto } from './common.dto';
 import type { SuggestionDto } from './suggestions.dto';
 
+/** The image a pending action would add, or put in place of a file, for the person deciding to see. */
+export interface PendingActionImageDto {
+  /** What the new image is, such as `image/png`. */
+  mediaType: string;
+  /** The file whose image it replaces, or null when it adds a file. */
+  replacedFileId: string | null;
+}
+
 /** An agent's request a person must approve before it happens. */
 export interface PendingActionDto {
   /** Pending action id. */
@@ -37,6 +45,8 @@ export interface PendingActionDto {
   createdAt: string;
   /** ISO time it expires unless decided. */
   expiresAt: string;
+  /** The image it would add or replace a file with, served at `…/pending-actions/{id}/image`; null when none. */
+  image: PendingActionImageDto | null;
 }
 
 /** An agent's own request as the agent reads it back. */

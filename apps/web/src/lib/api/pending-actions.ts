@@ -1,5 +1,5 @@
 /** Pending actions API client: deciding what agents ask approval for. */
-import type { PendingActionDecisionDto } from '@asciidocollab/shared';
+import type { PendingActionDecisionDto, ReauthenticatedDto } from '@asciidocollab/shared';
 import { apiRequest } from '@/lib/api/transport';
 
 async function decide(projectId: string, actionId: string, decision: 'approve' | 'reject'): Promise<PendingActionDecisionDto> {
@@ -28,5 +28,16 @@ export const pendingActionsApi = {
    */
   async reject(projectId: string, actionId: string): Promise<PendingActionDecisionDto> {
     return decide(projectId, actionId, 'reject');
+  },
+
+  /**
+   * Enters the signed-in person's password again, which a push approval needs within the last minutes.
+   * Wrong guesses count toward the sign-in lockout, which ends the session.
+   *
+   * @param password - The password as typed.
+   * @returns When the password was accepted.
+   */
+  async reauthenticate(password: string): Promise<ReauthenticatedDto> {
+    return apiRequest('/auth/reauthenticate', { method: 'POST', body: JSON.stringify({ password }) });
   },
 };

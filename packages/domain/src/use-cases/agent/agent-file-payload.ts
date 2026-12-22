@@ -1,3 +1,4 @@
+import type { PendingActionKind } from '@asciidocollab/primitives';
 import type { JsonObject } from '../../types/json';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { StagedAssetId } from '../../value-objects/ids/staged-asset-id';
@@ -200,4 +201,33 @@ export function pendingActionPaths(payload: JsonObject): string[] {
   const { files } = payload;
   if (Array.isArray(files)) for (const file of files) if (typeof file === 'string') paths.push(file);
   return paths;
+}
+
+/** Where the new bytes of a waiting binary write are, and which file they replace. */
+export interface StagedBytesSource {
+  /** The staged bytes. */
+  readonly stagedAssetId: StagedAssetId;
+  /** The file they replace, or null when they make a new one. */
+  readonly replacedFileId: FileNodeId | null;
+  /** The project path the bytes go to. */
+  readonly path: string;
+}
+
+/**
+ * Finds the staged bytes a waiting action would write: a binary replacement's, or a new binary file's.
+ *
+ * @param kind - What the action does.
+ * @param payload - The stored request.
+ * @returns Where the bytes are, or null for an action that writes none.
+ */
+export function stagedBytesOf(kind: PendingActionKind, payload: JsonObject): StagedBytesSource | null {
+  if (kind === 'BINARY_REPLACE') {
+    const replacement = readReplaceRequest(payload);
+    return replacement === null
+      ? null
+      : { stagedAssetId: replacement.stagedAssetId, replacedFileId: replacement.fileNodeId, path: replacement.path };
+  }
+  if (kind !== 'DIRECT_WRITE') return null;
+  const created = readCreateRequest(payload);
+  return created?.form === 'upload' ? { stagedAssetId: created.stagedAssetId, replacedFileId: null, path: created.path } : null;
 }

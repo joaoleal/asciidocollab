@@ -1,12 +1,16 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import Image from 'next/image';
 import { Check, X } from 'lucide-react';
 import type { PendingActionDecisionDto, PendingActionDto } from '@asciidocollab/shared';
 import { AgentBadge } from '@/components/agents/agent-badge';
 import { agentFailureMessage } from '@/components/agents/agent-failure-message';
+import { ReauthenticateDialog } from '@/components/agents/reauthenticate-dialog';
 import { IconButton } from '@/components/ui/button';
+import { API_BASE_URL } from '@/lib/api/base-url';
 import { pendingActionsApi } from '@/lib/api/pending-actions';
+import { ApiError } from '@/lib/api/transport';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 import { AskedBy } from './asked-by';
 import { focusNeighbour } from './focus-neighbour';
@@ -39,6 +43,45 @@ function noticeOf({ state, failureReason }: PendingActionDecisionDto): PendingAc
   return { text: `Approved, but it was not made: ${failureReason ?? 'nobody knows why.'}`, failed: true };
 }
 
+/** Whether an approval was refused only because the password must be entered again first. */
+function needsPassword(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401 && error.code === 'reauth_required';
+}
+
+/**
+ * Shows the image a request would add, beside the one it replaces. Both come from the API's served
+ * addresses, which send them unchanged with a sandbox for SVG; an image element never runs an SVG's script.
+ */
+function RequestImages({ action }: { action: PendingActionDto }) {
+  const { image, projectId, id } = action;
+  if (image === null) return null;
+  const project = encodeURIComponent(projectId);
+  const pictures = [
+    ...(image.replacedFileId === null
+      ? []
+      : [{ label: 'Current image', src: `${API_BASE_URL}/projects/${project}/assets/${encodeURIComponent(image.replacedFileId)}` }]),
+    { label: 'New image', src: `${API_BASE_URL}/projects/${project}/pending-actions/${encodeURIComponent(id)}/image` },
+  ];
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {pictures.map(({ label, src }) => (
+        <figure key={label} className="flex min-w-0 flex-col gap-1">
+          <Image
+            src={src}
+            alt={label}
+            unoptimized
+            width={320}
+            height={160}
+            crossOrigin="use-credentials"
+            className="h-40 w-full rounded border bg-muted object-contain"
+          />
+          <figcaption className="text-xs text-muted-foreground">{label}</figcaption>
+        </figure>
+      ))}
+    </div>
+  );
+}
+
 /**
  * What an agent asks a person to approve, in the project's review list: who asks and for whom, every
  * effect with its whole text, a tick for the agent's user and project owners, and a cross for every editor.
@@ -50,18 +93,24 @@ function noticeOf({ state, failureReason }: PendingActionDecisionDto): PendingAc
 export function PendingActionCard({ action, onDecided }: PendingActionCardProperties) {
   const { id, projectId, agent, actsFor, askedBy, effects, createdAt, expiresAt, mayApprove, mayReject } = action;
   const [sending, setSending] = useState<'approve' | 'reject' | null>(null);
+  const [askingPassword, setAskingPassword] = useState(false);
   const card = useRef<HTMLDivElement>(null);
 
   const decide = async (decision: 'approve' | 'reject') => {
     if (sending !== null) return;
     setSending(decision);
-    focusNeighbour(card.current);
     let notice: PendingActionNotice;
     try {
       notice = noticeOf(await pendingActionsApi[decision](projectId, id));
     } catch (error) {
+      if (decision === 'approve' && needsPassword(error)) {
+        setSending(null);
+        setAskingPassword(true);
+        return;
+      }
       notice = { text: agentFailureMessage(error, `${decision} the request`), failed: true };
     }
+    focusNeighbour(card.current);
     setSending(null);
     onDecided(notice);
   };
@@ -92,6 +141,7 @@ export function PendingActionCard({ action, onDecided }: PendingActionCardProper
           </li>
         ))}
       </ul>
+      <RequestImages action={action} />
       <span className="text-xs text-muted-foreground">Expires {new Date(expiresAt).toLocaleString()}</span>
       {mayReject && (
         <div className="flex items-center gap-1">
@@ -124,6 +174,7 @@ export function PendingActionCard({ action, onDecided }: PendingActionCardProper
           {actsFor} or a project owner {mayReject ? 'can approve' : 'decides'} this.
         </span>
       )}
+      <ReauthenticateDialog open={askingPassword} onOpenChange={setAskingPassword} onReauthenticated={() => void decide('approve')} />
     </div>
   );
 }

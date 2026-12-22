@@ -8,6 +8,7 @@ import {
   PendingActionNotFoundError,
   PermissionDeniedError,
   ProjectId,
+  ProjectNotFoundError,
   ReauthenticationRequiredError,
   UserId,
 } from '@asciidocollab/domain';
@@ -25,6 +26,7 @@ const ACTION_ID = '550e8400-e29b-41d4-a716-446655440004';
 const AT = new Date('2026-12-20T12:00:00.000Z');
 const approve = jest.fn();
 const reject = jest.fn();
+const readImage = jest.fn();
 
 /** Builds the routes with scripted use cases. */
 async function buildTestServer(rateLimitMax = 60, reauthAt?: number) {
@@ -37,7 +39,11 @@ async function buildTestServer(rateLimitMax = 60, reauthAt?: number) {
   const { default: rateLimit } = await import('@fastify/rate-limit');
   await app.register(rateLimit, { global: false });
   decorateApp(app, 'config', { agent: { browser: { pendingActionApprove: limit, pendingActionReject: limit } } });
-  decorateApp(app, 'agent', { approvePendingAction: { execute: approve }, rejectPendingAction: { execute: reject } });
+  decorateApp(app, 'agent', {
+    approvePendingAction: { execute: approve },
+    rejectPendingAction: { execute: reject },
+    readPendingActionImage: { execute: readImage },
+  });
   await app.register(pendingActionRoutes);
   await app.ready();
   return app;
@@ -140,6 +146,49 @@ describe('approving what needs the password entered again', () => {
     const response = await app.inject({ method: 'POST', url });
     expect(response.statusCode).toBe(401);
     expect(response.json()).toEqual({ error: { code: 'reauth_required', message: 'Enter your password again to approve this' } });
+    await app.close();
+  });
+});
+
+describe('GET /projects/:projectId/pending-actions/:id/image', () => {
+  const url = `/projects/${PROJECT_ID}/pending-actions/${ACTION_ID}/image`;
+
+  it('serves the new image unchanged, as a download the browser does not sniff', async () => {
+    readImage.mockResolvedValue({ success: true, value: { mediaType: 'image/png', bytes: Buffer.from('png bytes'), filename: 'cover.png' } });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url });
+    expect(response.statusCode).toBe(200);
+    expect(response.rawPayload).toEqual(Buffer.from('png bytes'));
+    expect(response.headers).toMatchObject({
+      'content-type': 'image/png',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+      'content-disposition': expect.stringContaining('attachment'),
+    });
+    expect(response.headers['content-security-policy']).toBeUndefined();
+    const input = readImage.mock.calls[0]?.[0];
+    expect([input.actorId.value, input.projectId.value, input.actionId.value]).toEqual([ACTOR_ID, PROJECT_ID, ACTION_ID]);
+    await app.close();
+  });
+
+  it('serves an SVG in a sandbox that runs no script and loads nothing', async () => {
+    readImage.mockResolvedValue({ success: true, value: { mediaType: 'image/svg+xml', bytes: Buffer.from('<svg/>'), filename: 'logo.svg' } });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-security-policy']).toBe("sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    await app.close();
+  });
+
+  it.each([
+    ['a non-member', new PermissionDeniedError('Permission denied'), 403],
+    ['a missing project', new ProjectNotFoundError(PROJECT_ID), 404],
+    ['an action without an image', new PendingActionNotFoundError(), 404],
+  ])('answers %s', async (_name, error, status) => {
+    readImage.mockResolvedValue({ success: false, error });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url });
+    expect(response.statusCode).toBe(status);
     await app.close();
   });
 });

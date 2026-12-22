@@ -98,7 +98,7 @@ describe('GET /projects/:projectId/review-queue', () => {
   it('pages what waits for a decision, each pending action with the agent and the member it acts for', async () => {
     getReviewQueue.mockResolvedValue({
       success: true,
-      value: { items: [{ kind: 'pending-action', action: deletion(), agentName: 'Writer', userName: 'Eddie', requestedByName: 'Vera', mayApprove: false, mayReject: true }], total: 1, next: null },
+      value: { items: [{ kind: 'pending-action', action: deletion(), agentName: 'Writer', userName: 'Eddie', requestedByName: 'Vera', mayApprove: false, mayReject: true, image: null }], total: 1, next: null },
     });
     const app = await buildTestServer();
     const response = await app.inject({ method: 'GET', url: `${QUEUE_URL}?agent=${GRANT_ID}&file=${FILE_ID}&limit=10` });
@@ -125,6 +125,7 @@ describe('GET /projects/:projectId/review-queue', () => {
             failureReason: null,
             createdAt: CREATED.toISOString(),
             expiresAt: new Date(CREATED.getTime() + 86_400_000).toISOString(),
+            image: null,
           },
         },
       ],
@@ -139,6 +140,22 @@ describe('GET /projects/:projectId/review-queue', () => {
       FILE_ID,
       10,
     ]);
+  });
+
+  it('says which pending action brings a new image and which file it replaces', async () => {
+    const image = { mediaType: 'image/png', replacedFileId: FileNodeId.create(FILE_ID) };
+    const base = { kind: 'pending-action', action: deletion(), agentName: 'Writer', userName: 'Eddie', requestedByName: null, mayApprove: true, mayReject: true };
+    getReviewQueue.mockResolvedValue({
+      success: true,
+      value: { items: [{ ...base, image }, { ...base, image: { ...image, replacedFileId: null } }], total: 2, next: null },
+    });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: QUEUE_URL });
+    expect(response.json().entries.map((entry: { pendingAction: { image: unknown } }) => entry.pendingAction.image)).toEqual([
+      { mediaType: 'image/png', replacedFileId: FILE_ID },
+      { mediaType: 'image/png', replacedFileId: null },
+    ]);
+    await app.close();
   });
 
   it('lists suggestions with their change, file, proposal and who asked for them', async () => {

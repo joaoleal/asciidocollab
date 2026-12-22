@@ -1,6 +1,7 @@
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ProjectNotFoundError } from '../../errors/project/project-not-found';
 import type { PendingActionRepository, PendingActionSummary } from '../../ports/agent/pending-action.repository';
+import type { StagedAssetRepository } from '../../ports/agent/staged-asset.repository';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { ProjectRepository } from '../../ports/project/project.repository';
 import type { DocumentRepository } from '../../ports/file-tree/document.repository';
@@ -12,6 +13,8 @@ import type { PendingActionId } from '../../value-objects/ids/pending-action-id'
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import type { UserId } from '../../value-objects/ids/user-id';
+import { mediaTypeEssence } from '../content/upload-validation';
+import { stagedBytesOf } from '../agent/agent-file-payload';
 import { mayApprovePendingAction, mayRejectPendingAction } from '../agent/decide-pending-action';
 import { describeSuggestions, type DescribedSuggestion, type DescribeSuggestionsDependencies } from './describe-suggestions';
 import { REVIEW_RESOURCE_TYPE } from './review-authorization';
@@ -26,11 +29,21 @@ export interface ReviewQueueDependencies extends DescribeSuggestionsDependencies
   /** Memberships: every member sees the queue. */
   readonly members: Pick<ProjectMemberRepository, 'findByCompositeKey'>;
   /** Agent actions waiting for a decision. */
-  readonly pendingActions: Pick<PendingActionRepository, 'listOpenKeys' | 'findSummaries'>;
+  readonly pendingActions: Pick<PendingActionRepository, 'listOpenKeys' | 'findSummaries' | 'findById'>;
+  /** The files agents staged, to tell an image apart. */
+  readonly stagedAssets: Pick<StagedAssetRepository, 'findById'>;
   /** Suggestions waiting for a decision. */
   readonly reviews: Pick<ReviewCommentRepository, 'listSuggestionKeys' | 'findSuggestions' | 'countOpenSuggestions'>;
   /** The live document of the file the queue is filtered by. */
   readonly documents: Pick<DocumentRepository, 'findById' | 'findByFileNodeId'>;
+}
+
+/** The new image an action would add or put in place of a file. */
+export interface PendingActionImage {
+  /** What the new image is, such as `image/png`. */
+  readonly mediaType: string;
+  /** The file whose image it replaces, or null when it adds a file. */
+  readonly replacedFileId: FileNodeId | null;
 }
 
 /** An agent's request waiting for approval. */
@@ -49,6 +62,8 @@ export interface ReviewQueueActionItem {
   readonly mayApprove: boolean;
   /** Whether the person reading the queue may turn it down. */
   readonly mayReject: boolean;
+  /** The image it would add or replace a file with, or null when it brings none. */
+  readonly image: PendingActionImage | null;
 }
 
 /** A suggestion waiting for a decision, open or outdated. */
@@ -102,6 +117,16 @@ export async function reviewQueueRefusal(
   if ((await dependencies.projects.findById(projectId)) === null) return new ProjectNotFoundError(projectId.value);
   const member = await dependencies.members.findByCompositeKey(projectId, actorId);
   return member === null ? new PermissionDeniedError('Permission denied', REVIEW_RESOURCE_TYPE, projectId.value, 'not_a_member') : null;
+}
+
+/**
+ * Tells whether a media type is an image a browser shows.
+ *
+ * @param mediaType - The staged file's type.
+ * @returns Whether it is an image.
+ */
+export function isImage(mediaType: string): boolean {
+  return mediaTypeEssence(mediaType).startsWith('image/');
 }
 
 /** One item of the queue before it is loaded: what it is ordered and paged by. */
@@ -220,6 +245,24 @@ export class GetReviewQueueUseCase {
       requestedByName: asker?.displayName ?? null,
       mayApprove: mayApprovePendingAction(actorId, member, grant),
       mayReject: mayRejectPendingAction(actorId, member, grant),
+      image: await this.imageOf(action),
     };
+  }
+
+  /**
+   * Finds the image an action would write. Only a binary replacement or a new binary file can bring one, so
+   * only those load their request; the staged type was checked against the bytes when they arrived.
+   *
+   * @param action - What waits for approval.
+   * @returns The image, or null when the action brings none.
+   */
+  private async imageOf(action: PendingActionSummary): Promise<PendingActionImage | null> {
+    if (action.kind !== 'BINARY_REPLACE' && action.kind !== 'DIRECT_WRITE') return null;
+    const stored = await this.dependencies.pendingActions.findById(action.projectId, action.id);
+    const source = stored === null ? null : stagedBytesOf(stored.kind, stored.payload);
+    if (source === null) return null;
+    const asset = await this.dependencies.stagedAssets.findById(action.projectId, source.stagedAssetId);
+    if (asset === null || !isImage(asset.mimeType)) return null;
+    return { mediaType: asset.mimeType, replacedFileId: source.replacedFileId };
   }
 }

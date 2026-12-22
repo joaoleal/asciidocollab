@@ -63,6 +63,7 @@ const PAGE: ReviewQueuePageDto = {
         failureReason: null,
         createdAt: '2026-12-20T12:00:00.000Z',
         expiresAt: '2026-12-21T12:00:00.000Z',
+        image: null,
       },
     },
   ],

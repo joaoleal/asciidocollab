@@ -78,6 +78,7 @@ function entryOf(item: ReviewQueueItem): ReviewQueueEntryDto {
       failureReason: action.failureReason,
       createdAt: action.createdAt.toISOString(),
       expiresAt: action.expiresAt.toISOString(),
+      image: item.image === null ? null : { mediaType: item.image.mediaType, replacedFileId: item.image.replacedFileId?.value ?? null },
     },
   };
 }
