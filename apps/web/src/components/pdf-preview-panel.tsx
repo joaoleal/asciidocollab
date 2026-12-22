@@ -26,6 +26,7 @@ import type { ScrollRequest } from "@/hooks/use-asciidoc-preview";
 import { assembledEntryAtPdfPosition } from "@/lib/pdf/pdf-click-to-source";
 import { isSelectionDragClick } from "@/lib/preview-selection";
 import { cn } from "@/lib/utilities";
+import { useDelayedFlag } from "@/hooks/use-delayed-flag";
 // The pdf.js text/annotation layers are DOM overlays styled by the library's own global classes; the
 // stylesheet co-locates only the rules the three-layer page stack needs (see the file's header). It is
 // imported by relative path (matching asciidoc-preview.tsx) so the jest css stub matches it.
@@ -984,6 +985,7 @@ export function PdfPreviewPanel({
 
   const hasDiagnostics = diagnostics !== undefined && diagnostics.length > 0;
   const statusLabel = phase ? PHASE_LABELS[phase] : PENDING_LABEL;
+  const showRefreshNote = useDelayedFlag(isRendering && pdf !== null);
   // The empty state and the failure notice are alternatives, never both: one says a preview is coming,
   // the other says this one is not. A refusal that left the invitation underneath it would read as the
   // panel still working on something.
@@ -1171,8 +1173,9 @@ export function PdfPreviewPanel({
           </div>
         ) : null}
 
-        {isRendering ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/60 backdrop-blur-sm">
+        {/* Before the first pages there is nothing to cover, so the status sits where they will be. */}
+        {isRendering && pdf === null ? (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <div className="flex items-center gap-2">
               <Loader2
                 className="h-4 w-4 animate-spin text-primary"
@@ -1185,6 +1188,21 @@ export function PdfPreviewPanel({
           </div>
         ) : null}
       </div>
+
+      {/* A refresh keeps the pages on screen untouched until the new ones swap in, so nothing is
+          veiled or blurred while the author types; a small note says a render is under way, and only
+          once it has run long enough to be worth saying. */}
+      {showRefreshNote ? (
+        <div
+          data-testid="pdf-preview-refreshing"
+          className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-1.5 rounded-md border bg-background/90 px-2 py-1 shadow-sm animate-fade-in"
+        >
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
+          <span role="status" className="text-xs text-muted-foreground">
+            {statusLabel}
+          </span>
+        </div>
+      ) : null}
 
       {hasDiagnostics ? (
         <div className="border-t border-border p-3">
