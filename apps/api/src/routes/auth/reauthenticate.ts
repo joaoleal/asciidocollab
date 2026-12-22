@@ -19,10 +19,23 @@ function endSession(request: FastifyRequest): void {
 }
 
 /**
+ * Keys the route's attempts on the signed-in person, so whoever guesses one account's password counts
+ * every attempt together from any address, and people sharing an address do not use up each other's.
+ * A request without a signed-in person, which the route refuses anyway, counts by address.
+ *
+ * @param request - The attempt.
+ * @returns The key its attempts are counted under.
+ */
+function reauthenticationKey(request: FastifyRequest): string {
+  const { userId } = request.session;
+  return userId === undefined ? `address:${request.ip}` : `user:${userId}`;
+}
+
+/**
  * Registers `POST /auth/reauthenticate`: a signed-in person enters their password again before a decision
  * that needs it, such as approving an agent's push, and the session records when. A wrong password is
- * recorded as a failed sign-in of the account; the route is limited like sign-in, and reaching the limit
- * ends the session. The password is redacted from the logs with every other password field.
+ * recorded as a failed sign-in of the account; the route is limited like sign-in, counted per person
+ * rather than per address, and reaching the limit ends the session. The password is redacted from the logs with every other password field.
  *
  * @param app - The verified-session scope the route joins.
  */
@@ -30,7 +43,7 @@ export async function reauthenticateRoute(app: FastifyInstance): Promise<void> {
   app.post<{ Body: ReauthenticateDto }>(
     '/auth/reauthenticate',
     {
-      config: { rateLimit: signInRateLimit(app, endSession) },
+      config: { rateLimit: { ...signInRateLimit(app, endSession), keyGenerator: reauthenticationKey } },
       schema: {
         body: {
           type: 'object',

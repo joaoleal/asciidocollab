@@ -4,6 +4,7 @@ import { decorateApp } from '../../helpers/decorate-app';
 import '../../../src/types/session';
 
 const USER_ID = '550e8400-e29b-41d4-a716-446655440010';
+const OTHER_USER_ID = '550e8400-e29b-41d4-a716-446655440011';
 const USER = { id: { value: USER_ID }, email: { value: 'ana@example.com' }, passwordHash: 'hash', emailVerified: true, isAdmin: false };
 
 /** The session of the test's requests, which a lockout ends. */
@@ -99,6 +100,27 @@ describe('POST /auth/reauthenticate', () => {
     expect(locked.statusCode).toBe(429);
     expect(session.destroyed).toBe(true);
     expect(session.reauthAt).toBeUndefined();
+    await app.close();
+  });
+
+  it('counts the attempts of one person together, from whatever address they come', async () => {
+    const session: TestSession = { userId: USER_ID, destroyed: false };
+    const { app } = await buildTestServer(session, 2);
+    await app.inject({ ...enter('wrong'), remoteAddress: '203.0.113.1' });
+    await app.inject({ ...enter('wrong'), remoteAddress: '203.0.113.2' });
+    const locked = await app.inject({ ...enter('right'), remoteAddress: '203.0.113.3' });
+    expect(locked.statusCode).toBe(429);
+    await app.close();
+  });
+
+  it('does not count one person’s attempts against another behind the same address', async () => {
+    const session: TestSession = { userId: USER_ID, destroyed: false };
+    const { app } = await buildTestServer(session, 2);
+    await app.inject(enter('wrong'));
+    await app.inject(enter('wrong'));
+    session.userId = OTHER_USER_ID;
+    const other = await app.inject(enter('right'));
+    expect(other.statusCode).toBe(200);
     await app.close();
   });
 });
