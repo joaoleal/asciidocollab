@@ -17,6 +17,11 @@
   of the one the session last exchanged, under the same key, is admitted; any other token is exchanged and
   `GET /agent/v1/me` must name the session's grant, or the session ends. A revoked or expired MCP token is noticed
   when its exchanged token, revoked with it, is refused.
+- Every call to the API, the exchange included, carries `X-Forwarded-For` with the agent's address as this server
+  worked it out (the first `X-Forwarded-For` entry behind the edge proxy, else the connecting address), never one the
+  agent named. The API believes it from the addresses in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` alone, and only to
+  count failed authentication and the token endpoint's limit per agent, so one agent whose tokens fail cannot lock the
+  others out ([oauth.md](./oauth.md)).
 - Each tool result starts with the `changes` notice when the agent API returned one (US7 scenario 3).
 - Errors: the agent API's Problem Details become tool errors with `isError: true`, keeping `refusal.reason`.
 

@@ -820,7 +820,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     settings,
     dpop,
     endAgentGrant,
-    failedAuthentication: new FailedAuthenticationLimiter(config.agent.failedAuthentication),
+    failedAuthentication: new FailedAuthenticationLimiter(config.agent.failedAuthentication, Date.now, config.agent.mcpServerAddresses),
     startAuthorization,
     decideConsent,
     exchangeCode: new ExchangeAuthorizationCodeUseCase({ clients, codes, grants, endAgentGrant, issueTokens, settings, clock }),

@@ -136,6 +136,12 @@ services:
       # known by its own address whatever headers it sends.
       ASCIIDOCOLLAB_API_TRUST_PROXY: ${ADC_EDGE_PREFIX:-172.16.103}.2
 
+      # The MCP server's fixed address on `edge`. A token exchange or agent call from
+      # it is counted, for failed authentication and the token endpoint's limit, under
+      # the assistant address mcp forwards, so one assistant whose tokens fail cannot
+      # lock out the others. Nothing else on the api believes that address.
+      ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES: ${ADC_EDGE_PREFIX:-172.16.103}.3
+
       # Session security.
       ASCIIDOCOLLAB_AUTH_SESSION_SECRET: ${ASCIIDOCOLLAB_AUTH_SESSION_SECRET:?run ./docker/generate-secrets.sh first}
       ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY: ${ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY:?run ./docker/generate-secrets.sh first}
@@ -212,9 +218,9 @@ services:
       ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX:
       ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_WINDOW:
 
-      # Settings that MCP traffic, which all reaches the api from the mcp container's address,
-      # may need raised; passed through like the git settings above. See README.md, "LLM agents
-      # and MCP". The upload limit must be the one mcp is given.
+      # Limits MCP traffic spends, counted per assistant address mcp forwards; passed
+      # through like the git settings above. See README.md, "LLM agents and MCP". The
+      # upload limit must be the one mcp is given.
       ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES:
       ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX:
       ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_WINDOW:
@@ -506,7 +512,12 @@ services:
     build: {<<: *build, target: mcp}
     image: asciidocollab/mcp:latest
     restart: unless-stopped
-    networks: [edge]
+    networks:
+      edge:
+        # Fixed and outside the range Docker hands out, like Caddy's: the api counts
+        # failed agent authentications from this address under the assistant
+        # address mcp forwards, and nobody else's.
+        ipv4_address: ${ADC_EDGE_PREFIX:-172.16.103}.3
     depends_on:
       api: {condition: service_healthy}
     environment:

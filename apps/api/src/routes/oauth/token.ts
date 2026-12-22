@@ -109,7 +109,9 @@ async function issueFor(request: FastifyRequest, form: OAuthForm, jkt: string): 
 export async function oauthTokenRoute(app: FastifyInstance): Promise<void> {
   await app.register(async (scope) => {
     installFailedAuthenticationGuard(scope, (request) => request.server.agent.failedAuthentication);
-    scope.post('/oauth/token', { config: { rateLimit: routeRateLimit(app.config.agent.oauth.token) } }, async (request, reply) => {
+    // Counted per assistant, not per MCP server, as the failures are: every assistant on MCP exchanges from its address.
+    const rateLimit = { ...routeRateLimit(app.config.agent.oauth.token), keyGenerator: (request: FastifyRequest) => request.server.agent.failedAuthentication.clientAddressOf(request) };
+    scope.post('/oauth/token', { config: { rateLimit } }, async (request, reply) => {
       const { agent } = request.server;
       const form = formOf(request);
       const grantType = form['grant_type'];
@@ -131,7 +133,7 @@ export async function oauthTokenRoute(app: FastifyInstance): Promise<void> {
       reply.header('dpop-nonce', await agent.dpop.currentNonce());
       const result = await issueFor(request, form, checked.value.jkt);
       if (result === null) return sendOAuthError(reply, 400, 'unsupported_grant_type');
-      if (countsAsFailedAuthentication(grantType, result)) agent.failedAuthentication.recordFailure(request.ip);
+      if (countsAsFailedAuthentication(grantType, result)) agent.failedAuthentication.recordFailure(agent.failedAuthentication.clientAddressOf(request));
       if (!result.success) return sendOAuthFailure(reply, result.error);
       return sendTokens(reply, result.value, grantType === TOKEN_EXCHANGE_GRANT);
     });

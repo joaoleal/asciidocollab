@@ -135,6 +135,11 @@ export interface AgentConfig {
   browser: Record<AgentBrowserRoute, AgentRateLimit>;
   /** Per-address limit on agent and token requests that fail authentication, applied before any token lookup. */
   failedAuthentication: AgentRateLimit;
+  /**
+   * Addresses and CIDR ranges of the MCP servers. A request from one is counted, for failed authentication and the
+   * token endpoint's limit, under the assistant address it forwards; nobody else's forwarded address is believed.
+   */
+  mcpServerAddresses: string[];
   /** Credential lifetimes. */
   tokens: AgentTokenLifetimesConfig;
   /** Seeds of the instance defaults. */
@@ -298,6 +303,14 @@ export const agentSchema: convict.Schema<AgentConfig> = {
     adminClientRemove: rateLimitSchema('BROWSER', 'adminClientRemove', BROWSER_DEFAULT),
   },
   failedAuthentication: rateLimitSchema('FAILED', 'authentication', { rateLimitMax: 30, rateLimitWindow: MINUTE_MS }),
+  mcpServerAddresses: {
+    doc:
+      'Addresses and CIDR ranges of the MCP servers, separated by commas. A token or agent request from one is counted, for ' +
+      'failed authentication and the token endpoint limit, under the assistant address it forwards. Empty: none.',
+    format: 'address-list',
+    default: [],
+    env: 'ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES',
+  },
   tokens: {
     accessTokenTtlMs: positiveInt('ACCESS_TOKEN_TTL_MS', 'Access token lifetime in milliseconds.', 10 * MINUTE_MS),
     authorizationCodeTtlMs: positiveInt(

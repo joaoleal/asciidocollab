@@ -121,7 +121,7 @@ export class FakeAgentApi {
   /** Every agent-interface call received, oldest first. */
   readonly calls: ReceivedCall[] = [];
   /** Every token-exchange request received, with its outcome status. */
-  readonly exchanges: { status: number; subject: string; callerJkt: string | null }[] = [];
+  readonly exchanges: { status: number; subject: string; callerJkt: string | null; forwardedFor: string | undefined }[] = [];
   /** Lifetime of exchanged tokens, in seconds. */
   exchangedLifetimeSeconds = 300;
   /** The nonce proofs must carry; change it to make the next call a nonce challenge. */
@@ -271,7 +271,8 @@ export class FakeAgentApi {
     });
     const subject = form.get('subject_token') ?? '';
     const answer = (status: number, json: unknown, extra: Record<string, string> = {}) => {
-      this.exchanges.push({ status, subject, callerJkt: caller?.jkt ?? null });
+      const forwardedFor = request.headers['x-forwarded-for'];
+      this.exchanges.push({ status, subject, callerJkt: caller?.jkt ?? null, forwardedFor: typeof forwardedFor === 'string' ? forwardedFor : undefined });
       response.writeHead(status, { 'content-type': 'application/json', 'dpop-nonce': this.nonce, ...extra }).end(JSON.stringify(json));
     };
     if (caller === null) return answer(400, { error: 'invalid_dpop_proof' });

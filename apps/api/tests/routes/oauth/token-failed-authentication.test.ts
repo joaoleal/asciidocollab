@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import rateLimit from '@fastify/rate-limit';
 import { AgentOAuthError, AgentRefusal, AgentRefusedError } from '@asciidocollab/domain';
 import type { AgentOAuthErrorCode } from '@asciidocollab/domain';
 import { FailedAuthenticationLimiter } from '../../../src/plugins/agent-rate-limit';
@@ -16,11 +17,15 @@ const FORM = { 'content-type': 'application/x-www-form-urlencoded', dpop: 'a-pro
  * @param failure - What every grant type's use case answers.
  * @returns The app and the counter.
  */
-async function tokenEndpoint(failure: AgentOAuthError | AgentRefusedError) {
+async function tokenEndpoint(
+  failure: AgentOAuthError | AgentRefusedError,
+  options: { mcpServers?: string[]; tokenLimit?: number } = {},
+) {
   const app = Fastify();
-  const failedAuthentication = new FailedAuthenticationLimiter(LIMIT);
+  await app.register(rateLimit, { global: false });
+  const failedAuthentication = new FailedAuthenticationLimiter(LIMIT, Date.now, options.mcpServers ?? []);
   const answer = jest.fn().mockResolvedValue({ success: false, error: failure });
-  decorateApp(app, 'config', { agent: { oauth: { token: { rateLimitMax: 100, rateLimitWindow: 60_000 } } } });
+  decorateApp(app, 'config', { agent: { oauth: { token: { rateLimitMax: options.tokenLimit ?? 100, rateLimitWindow: 60_000 } } } });
   decorateApp(app, 'agent', {
     addresses: { issuer: 'https://docs.example.test', agentApiResource: '', mcpResource: '', verificationUri: '' },
     dpop: {
@@ -31,6 +36,7 @@ async function tokenEndpoint(failure: AgentOAuthError | AgentRefusedError) {
     exchangeCode: { execute: answer },
     refresh: { execute: answer },
     pollDevice: { execute: answer },
+    exchangeMcp: { execute: answer },
   });
   installOAuthFormParser(app);
   await app.register(oauthTokenRoute);
@@ -70,6 +76,54 @@ async function statusOf(app: Awaited<ReturnType<typeof tokenEndpoint>>['app'], g
 function oauth(code: AgentOAuthErrorCode): AgentOAuthError {
   return new AgentOAuthError(code, 'refused');
 }
+
+/**
+ * Sends one token exchange as the MCP server does, naming the assistant's address.
+ *
+ * @param app - The endpoint.
+ * @param from - The address the request connects from.
+ * @param forwarded - The address it forwards.
+ * @returns The status code.
+ */
+async function exchangeStatus(app: Awaited<ReturnType<typeof tokenEndpoint>>['app'], from: string, forwarded: string): Promise<number> {
+  const response = await app.inject({
+    method: 'POST',
+    url: '/oauth/token',
+    remoteAddress: from,
+    headers: { ...FORM, 'x-forwarded-for': forwarded },
+    payload: `grant_type=${encodeURIComponent('urn:ietf:params:oauth:grant-type:token-exchange')}&subject_token=wrong`,
+  });
+  return response.statusCode;
+}
+
+describe('POST /oauth/token token exchanges from the MCP server', () => {
+  const MCP_SERVER = '172.16.103.3';
+
+  it('counts a refused exchange under the assistant address the MCP server forwards, so one assistant cannot lock out the rest', async () => {
+    const { app } = await tokenEndpoint(oauth('invalid_grant'), { mcpServers: [MCP_SERVER] });
+    const statuses = [];
+    for (const assistant of ['203.0.113.1', '203.0.113.1', '203.0.113.1', '203.0.113.2']) statuses.push(await exchangeStatus(app, MCP_SERVER, assistant));
+    expect(statuses).toEqual([400, 400, 429, 400]);
+    await app.close();
+  });
+
+  it('believes the forwarded address of nobody else', async () => {
+    const { app } = await tokenEndpoint(oauth('invalid_grant'), { mcpServers: [MCP_SERVER] });
+    const statuses = [];
+    for (const named of ['203.0.113.1', '203.0.113.2', '203.0.113.3']) statuses.push(await exchangeStatus(app, '172.16.103.9', named));
+    expect(statuses).toEqual([400, 400, 429]);
+    await app.close();
+  });
+
+  it('keys the endpoint\'s request limit on the forwarded assistant address as well', async () => {
+    const { app } = await tokenEndpoint(oauth('authorization_pending'), { mcpServers: [MCP_SERVER], tokenLimit: 1 });
+    const first = await exchangeStatus(app, MCP_SERVER, '203.0.113.1');
+    const again = await exchangeStatus(app, MCP_SERVER, '203.0.113.1');
+    const another = await exchangeStatus(app, MCP_SERVER, '203.0.113.2');
+    expect([first, again, another]).toEqual([400, 429, 400]);
+    await app.close();
+  });
+});
 
 describe('POST /oauth/token failed-authentication accounting', () => {
   it('counts a wrong client and then refuses the address before any use case runs', async () => {

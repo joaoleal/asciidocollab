@@ -236,3 +236,27 @@ convict.addFormat({
     }
   },
 });
+
+const ADDRESS_LIST_ERROR = 'must be addresses and CIDR ranges separated by commas';
+
+/**
+ * Custom convict format for a list of addresses and CIDR ranges, such as the MCP servers whose forwarded client
+ * address the agent interface's failure counting believes. Empty means none. A name is refused rather than
+ * resolved, for the reason given for `trust-proxy`.
+ */
+convict.addFormat({
+  name: 'address-list',
+  coerce: (value: unknown) => {
+    if (typeof value !== 'string') return value;
+    return value
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+  },
+  validate: (value: unknown) => {
+    if (!Array.isArray(value)) throw new Error(ADDRESS_LIST_ERROR);
+    for (const entry of value) {
+      if (typeof entry !== 'string' || !isAddressOrRange(entry)) throw new Error(`${ADDRESS_LIST_ERROR}, got "${String(entry)}"`);
+    }
+  },
+});

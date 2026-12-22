@@ -238,8 +238,9 @@ function rpcError(message: string): unknown {
  */
 function subjectOf(auth: AuthInfo | undefined): SubjectCredentials | null {
   const proof = auth?.extra?.['proof'];
+  const clientAddress = auth?.extra?.['clientAddress'];
   if (auth === undefined || typeof proof !== 'string') return null;
-  return { mcpToken: auth.token, proof };
+  return { mcpToken: auth.token, proof, ...(typeof clientAddress === 'string' ? { clientAddress } : {}) };
 }
 
 /** Counts failed authentications per address in fixed windows. */
@@ -381,10 +382,11 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * Authenticates one MCP request by its own credentials.
    *
    * @param request - The MCP request with its `Authorization` and `DPoP` headers.
+   * @param clientAddress - The assistant's address as this server worked it out.
    * @returns The caller.
    * @throws {Refusal} 401 when it carries no valid credentials.
    */
-  const authenticate = (request: IncomingMessage): Caller => {
+  const authenticate = (request: IncomingMessage, clientAddress: string): Caller => {
     const authorization = request.headers.authorization;
     if (authorization === undefined) throw new Refusal(401);
     const [scheme, token, ...rest] = authorization.split(' ');
@@ -397,7 +399,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     const verified = verifyDpopProof(proof, { method: request.method ?? 'GET', url: mcpUrl, accessToken: token, now });
     if (!verified.ok) throw new Refusal(401, 'invalid_dpop_proof', true);
     if (!seen.firstUse(`${verified.jkt}:${verified.jti}`, verified.issuedAt, now)) throw new Refusal(401, 'invalid_dpop_proof', true);
-    return { mcpToken: token, proof, jkt: verified.jkt };
+    return { mcpToken: token, proof, jkt: verified.jkt, clientAddress };
   };
 
   /**
@@ -537,7 +539,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     const origin = request.headers.origin;
     if (origin !== undefined && !settings.allowedOrigins.includes(origin)) throw new Refusal(403);
     if (failures.limited(address, Date.now())) throw new Refusal(429);
-    const caller = authenticate(request);
+    const caller = authenticate(request, address);
     let parsed: unknown;
     if (request.method === 'POST') {
       const body = await readBody(request, bodyLimit);
@@ -571,7 +573,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       sendJson(response, 429, rpcError('Too many requests in progress on this session'), { 'retry-after': '1' });
       return;
     }
-    const auth: AuthInfo = { token: caller.mcpToken, clientId: session.grantId, scopes: [], extra: { proof: caller.proof } };
+    const auth: AuthInfo = { token: caller.mcpToken, clientId: session.grantId, scopes: [], extra: { proof: caller.proof, clientAddress: address } };
     session.resources?.resume(auth);
     session.lastUsed = Date.now();
     if (streaming) session.streams += 1;

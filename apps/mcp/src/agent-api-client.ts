@@ -7,6 +7,12 @@ export interface SubjectCredentials {
   readonly mcpToken: string;
   /** The `DPoP` proof of the MCP request, forwarded as `subject_dpop`. */
   readonly proof: string;
+  /**
+   * The assistant's address as this server worked it out, never as the assistant named it. It goes to the
+   * agent interface in `X-Forwarded-For`, which believes it from this server alone, so that failures and the
+   * token endpoint's limit count each assistant apart rather than every assistant as this server.
+   */
+  readonly clientAddress?: string;
 }
 
 /** Where the client sends its requests and how it signs them. */
@@ -141,6 +147,8 @@ interface ClientState {
 export class AgentApiSession {
   private held: HeldToken | null = null;
   private pending: Promise<HeldToken> | null = null;
+  /** The address of the assistant of the latest MCP request, for calls made without one. */
+  private clientAddress: string | undefined;
 
   /**
    * @param state - What the session shares with its client.
@@ -155,6 +163,7 @@ export class AgentApiSession {
    * @throws {ExchangeRefusedError} When the token endpoint refuses.
    */
   async exchange(subject: SubjectCredentials): Promise<void> {
+    this.remember(subject);
     this.held = null;
     await this.token(subject);
   }
@@ -179,6 +188,7 @@ export class AgentApiSession {
    * @throws {Error} On a network failure, a timeout, or an answer over the size limit.
    */
   async call(request: AgentApiRequest, subject: SubjectCredentials | null): Promise<AgentApiResponse> {
+    this.remember(subject);
     let held = await this.token(subject);
     let response = await this.send(request, held.token);
     if (asksForNonce(response)) response = await this.send(request, held.token);
@@ -201,6 +211,7 @@ export class AgentApiSession {
    * @throws {ExchangeRefusedError} When a needed exchange is refused or impossible.
    */
   async stream(path: string, subject: SubjectCredentials | null, signal: AbortSignal): Promise<Response> {
+    this.remember(subject);
     const held = await this.token(subject);
     let response = await this.fetch({ method: 'GET', path, headers: { accept: 'text/event-stream' } }, held.token, signal);
     if (asksForNonce(response)) {
@@ -208,6 +219,16 @@ export class AgentApiSession {
       response = await this.fetch({ method: 'GET', path, headers: { accept: 'text/event-stream' } }, held.token, signal);
     }
     return response;
+  }
+
+  /** Keeps the assistant's address of the MCP request being served, for this call and later background ones. */
+  private remember(subject: SubjectCredentials | null): void {
+    if (subject?.clientAddress !== undefined) this.clientAddress = subject.clientAddress;
+  }
+
+  /** The header naming the assistant's address, when known. */
+  private forwardedFor(): Record<string, string> {
+    return this.clientAddress === undefined ? {} : { 'x-forwarded-for': this.clientAddress };
   }
 
   /**
@@ -257,7 +278,7 @@ export class AgentApiSession {
       });
       const response = await fetch(`${options.apiUrl}/oauth/token`, {
         method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', dpop: proof, 'user-agent': 'asciidocollab-mcp' },
+        headers: { 'content-type': 'application/x-www-form-urlencoded', dpop: proof, 'user-agent': 'asciidocollab-mcp', ...this.forwardedFor() },
         body: form,
         signal: AbortSignal.timeout(options.requestTimeoutMs),
       });
@@ -327,6 +348,7 @@ export class AgentApiSession {
       authorization: `DPoP ${token}`,
       dpop: proof,
       'user-agent': 'asciidocollab-mcp',
+      ...this.forwardedFor(),
     };
     let body: string | Uint8Array<ArrayBuffer> | undefined;
     if (request.json !== undefined) {

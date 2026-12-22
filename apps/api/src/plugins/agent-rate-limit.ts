@@ -1,3 +1,4 @@
+import { BlockList, isIP } from 'node:net';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AgentApiFamily, AgentConfig, AgentRateLimit } from '../config/schema-agent';
 
@@ -96,22 +97,90 @@ export class FixedWindowLimiter {
   }
 }
 
+/** What the address an agent request is counted under is read from. */
+export interface ArrivingRequest {
+  /** The client address as Fastify resolved it. */
+  readonly ip: string;
+  /** The connection the request came on. */
+  readonly socket: { readonly remoteAddress?: string | undefined };
+  /** Its headers. */
+  readonly headers: Readonly<Record<string, string | string[] | undefined>>;
+}
+
+/**
+ * Builds the matcher of the MCP servers' addresses.
+ *
+ * @param entries - Addresses and CIDR ranges, as configuration validated them.
+ * @returns The list, with IPv4 entries also matching their IPv6-mapped form.
+ */
+function addressList(entries: readonly string[]): BlockList {
+  const list = new BlockList();
+  for (const entry of entries) {
+    const [address = '', prefix] = entry.split('/');
+    const type = isIP(address) === 6 ? 'ipv6' : 'ipv4';
+    if (prefix === undefined) list.addAddress(address, type);
+    else list.addSubnet(address, Number(prefix), type);
+  }
+  return list;
+}
+
+/**
+ * Reads the address a connection came from, an IPv6-mapped IPv4 address as the IPv4 one.
+ *
+ * @param address - The socket's remote address.
+ * @returns The address and its family, or null when there is none.
+ */
+function connectingAddress(address: string | undefined): { address: string; type: 'ipv4' | 'ipv6' } | null {
+  if (address === undefined) return null;
+  const mapped = address.startsWith('::ffff:') ? address.slice('::ffff:'.length) : address;
+  if (isIP(mapped) === 4) return { address: mapped, type: 'ipv4' };
+  return isIP(address) === 6 ? { address, type: 'ipv6' } : null;
+}
+
 /**
  * Counts requests that failed authentication per address and refuses an address that has failed too
  * often, before any credential of its next request is looked up. One instance serves both the agent
  * interface and the token endpoint, so guessing on one does not reset the other.
+ *
+ * Every assistant that uses the MCP server reaches the API from that server's address, which would make
+ * them one bucket: one assistant sending tokens that fail would lock out all the rest. The MCP server
+ * limits failures per assistant address itself and forwards that address, so a request that connects from
+ * a configured MCP server is counted under the address it forwards. Nobody else's forwarded address is
+ * believed, and this is the only place the API believes it.
  */
 export class FailedAuthenticationLimiter {
   private readonly limiter = new FixedWindowLimiter();
+  private readonly mcpServers: BlockList;
 
   /**
    * @param limit - Failures allowed per address per window.
    * @param now - Clock in milliseconds; tests pass a controllable one.
+   * @param mcpServers - Addresses and CIDR ranges of the MCP servers whose forwarded client address is believed.
    */
   constructor(
     private readonly limit: AgentRateLimit,
     private readonly now: () => number = Date.now,
-  ) {}
+    mcpServers: readonly string[] = [],
+  ) {
+    this.mcpServers = addressList(mcpServers);
+  }
+
+  /**
+   * Names the address a request to the agent interface or the token endpoint is counted under: the
+   * address the MCP server forwards when the request connects from one, else the client address as Fastify
+   * resolved it.
+   *
+   * @param request - The arriving request.
+   * @returns The address to count it under.
+   */
+  clientAddressOf(request: ArrivingRequest): string {
+    const peer = connectingAddress(request.socket.remoteAddress);
+    if (peer === null || !this.mcpServers.check(peer.address, peer.type)) return request.ip;
+    const forwarded = request.headers['x-forwarded-for'];
+    // The MCP server sends exactly one address of its own making; anything else is not what it sent.
+    const named = typeof forwarded === 'string' ? forwarded.trim() : '';
+    return isIP(named) === 0 ? request.ip : named;
+  }
 
   /**
    * Records one failed authentication from an address.
@@ -232,7 +301,7 @@ export function installFailedAuthenticationGuard(
 ): void {
   scope.addHook('onRequest', async (request, reply) => {
     const counter = typeof limiter === 'function' ? limiter(request) : limiter;
-    const wait = counter.retryAfterSeconds(request.ip);
+    const wait = counter.retryAfterSeconds(counter.clientAddressOf(request));
     if (wait !== null) throw tooManyRequests(reply, wait);
   });
 }
@@ -311,7 +380,7 @@ export function installAgentRateLimit(scope: FastifyInstance, options: AgentRate
   scope.addHook('onResponse', async (request, reply) => {
     if (reply.statusCode === 401 && !options.nonceChallenged(request)) {
       const counter = typeof options.failedAuthentication === 'function' ? options.failedAuthentication(request) : options.failedAuthentication;
-      counter.recordFailure(request.ip);
+      counter.recordFailure(counter.clientAddressOf(request));
     }
   });
 }

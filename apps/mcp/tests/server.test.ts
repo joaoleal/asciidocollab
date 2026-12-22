@@ -329,20 +329,33 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(statuses).toEqual([401, 429, 401]);
   });
 
-  it('never passes a client address the MCP client names on to the agent interface', async () => {
+  it('never passes a client address the MCP client names on to the agent interface, only the one it worked out', async () => {
     const spoofing = { 'x-forwarded-for': '203.0.113.9', forwarded: 'for=203.0.113.9', 'x-real-ip': '203.0.113.9' };
 
     const response = await post(h, { ...h.authHeaders(h.agent(GRANT)), ...spoofing });
 
     expect(response.status).toBe(200);
     expect(h.api.calls.length).toBeGreaterThan(0);
+    const ownAddress = /^(?:::ffff:)?127\.0\.0\.1$|^::1$/;
     for (const call of h.api.calls) {
-      expect([call.headers['x-forwarded-for'], call.headers.forwarded, call.headers['x-real-ip']]).toEqual([
-        undefined,
-        undefined,
-        undefined,
-      ]);
+      expect([call.headers.forwarded, call.headers['x-real-ip']]).toEqual([undefined, undefined]);
+      expect(call.headers['x-forwarded-for']).toMatch(ownAddress);
     }
+    expect(h.api.exchanges.length).toBeGreaterThan(0);
+    for (const { forwardedFor } of h.api.exchanges) expect(forwardedFor).toMatch(ownAddress);
+  });
+
+  it('passes the assistant address it counts failures under on with the exchange and every call, behind the edge proxy', async () => {
+    await h.stop();
+    h = await startMcpHarness({ trustProxy: true });
+    meRoute(h);
+
+    const response = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': '203.0.113.5, 10.0.0.2' });
+
+    expect(response.status).toBe(200);
+    expect(h.api.exchanges.length).toBeGreaterThan(0);
+    expect(h.api.exchanges.map(({ forwardedFor }) => forwardedFor)).toEqual(h.api.exchanges.map(() => '203.0.113.5'));
+    expect(h.api.calls.map((call) => call.headers['x-forwarded-for'])).toEqual(h.api.calls.map(() => '203.0.113.5'));
   });
 
   it('refuses a request whose DPoP proof is missing', async () => {

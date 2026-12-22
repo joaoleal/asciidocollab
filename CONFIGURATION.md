@@ -1005,6 +1005,12 @@ the public URL, `http://localhost:3000/mcp`, and the development web app routes 
 Its limits (sessions, sessions per grant, requests in progress, subscriptions, idle time, stream age, failed
 authentications) are listed with their defaults in `.env.example`.
 
+It names the assistant's address, the one it counts failures under, in `X-Forwarded-For` on every call to the API.
+The API believes it only from the addresses in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` (comma-separated addresses
+and CIDR ranges, empty by default; `docker/` sets it to the MCP server's fixed address), and only for its failed
+authentication limit and the token endpoint's limit, so one assistant whose tokens fail cannot lock out the others.
+List the MCP server alone: whoever controls a listed address can name any address to those two limits.
+
 ## Behind a reverse proxy
 
 | Variable                           | Purpose                                                                                                                                                                |

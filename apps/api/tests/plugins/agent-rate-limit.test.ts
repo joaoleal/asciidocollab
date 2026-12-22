@@ -217,6 +217,59 @@ describe('FailedAuthenticationLimiter', () => {
   });
 });
 
+/**
+ * A request as Fastify sees it: who connected, and the forwarded address it carries.
+ *
+ * @param remoteAddress - The connecting address, which Fastify also resolves the client address to.
+ * @param forwarded - The `X-Forwarded-For` it carries.
+ * @returns The request.
+ */
+function arriving(remoteAddress: string, forwarded?: string) {
+  return {
+    ip: remoteAddress,
+    socket: { remoteAddress },
+    headers: forwarded === undefined ? {} : { 'x-forwarded-for': forwarded },
+  };
+}
+
+describe('FailedAuthenticationLimiter behind the MCP server', () => {
+  const MCP_SERVER = '172.16.103.3';
+
+  it('counts a request from the MCP server under the client address it forwards', () => {
+    const limiter = new FailedAuthenticationLimiter({ rateLimitMax: 1, rateLimitWindow: MINUTE }, () => 0, [MCP_SERVER]);
+    expect(limiter.clientAddressOf(arriving(MCP_SERVER, '203.0.113.9'))).toBe('203.0.113.9');
+    expect(limiter.clientAddressOf(arriving(`::ffff:${MCP_SERVER}`, '203.0.113.9'))).toBe('203.0.113.9');
+  });
+
+  it('believes a forwarded address from nobody but the MCP server', () => {
+    const limiter = new FailedAuthenticationLimiter({ rateLimitMax: 1, rateLimitWindow: MINUTE }, () => 0, [MCP_SERVER]);
+    expect(limiter.clientAddressOf(arriving('172.16.103.9', '203.0.113.9'))).toBe('172.16.103.9');
+    expect(new FailedAuthenticationLimiter({ rateLimitMax: 1, rateLimitWindow: MINUTE }).clientAddressOf(arriving(MCP_SERVER, '203.0.113.9'))).toBe(
+      MCP_SERVER,
+    );
+  });
+
+  it('counts the MCP server itself when what it forwards is no address', () => {
+    const limiter = new FailedAuthenticationLimiter({ rateLimitMax: 1, rateLimitWindow: MINUTE }, () => 0, ['172.16.103.0/29']);
+    expect(limiter.clientAddressOf(arriving(MCP_SERVER))).toBe(MCP_SERVER);
+    expect(limiter.clientAddressOf(arriving(MCP_SERVER, 'not-an-address'))).toBe(MCP_SERVER);
+    expect(limiter.clientAddressOf(arriving(MCP_SERVER, '203.0.113.9, 198.51.100.4'))).toBe(MCP_SERVER);
+  });
+
+  it('keeps one assistant that fails authentication through the MCP server from locking out another', async () => {
+    const counter = new FailedAuthenticationLimiter({ rateLimitMax: 2, rateLimitWindow: MINUTE }, () => 0, ['127.0.0.1']);
+    const { app } = await build({ failedAuthentication: counter });
+    const through = (address: string, headers: Record<string, string> = {}) =>
+      app.inject({ method: 'GET', url: '/agent/v1/files', headers: { ...headers, 'x-forwarded-for': address } });
+    await through('203.0.113.1');
+    await through('203.0.113.1');
+    const locked = await through('203.0.113.1', asAgent(GRANT_A));
+    const other = await through('203.0.113.2', asAgent(GRANT_A));
+    expect([locked.statusCode, other.statusCode]).toEqual([429, 200]);
+    await app.close();
+  });
+});
+
 describe('failed authentication on the token endpoint', () => {
   it('refuses an address over its failure limit before the route runs, with the OAuth error shape', async () => {
     const limiter = new FailedAuthenticationLimiter({ rateLimitMax: 1, rateLimitWindow: MINUTE }, () => 0);

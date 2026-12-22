@@ -123,7 +123,9 @@ Caddy passes the address it settled on to the api, and the api believes it from 
 a fixed address, `.2` of the `edge` network's `/24` (`172.16.103.0/24` unless you change it), and the
 api's `ASCIIDOCOLLAB_API_TRUST_PROXY` names that one address. A container that calls the api directly,
 such as web's server rendering or the MCP server, is known by its own address whatever headers it
-sends. If that range is already used on your host, pick a free `/24` and give its first three octets:
+sends. The one exception is narrow: the MCP server has a fixed address too, `.3`, named in
+`ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES`, and a token exchange or agent call from it is counted, for
+failed authentication and the token endpoint's limit alone, under the assistant address it forwards. If that range is already used on your host, pick a free `/24` and give its first three octets:
 
 ```sh
 # docker/.env
@@ -508,11 +510,12 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
   event stream for the project, so it ends when the api closes that stream: at once on the api process that handled
   the change, and within 30 seconds on any other, the same limit as the api's own streams above. Every tool call and
   resource read after the revocation is refused.
-- **The api sees all MCP traffic as coming from the `mcp` container.** `mcp` calls the api directly and does not
-  pass on the assistant's address, so every per-address limit on the api counts all MCP assistants together: the
-  token endpoint's limit (`ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX`, 60 a minute by default), which every new
-  MCP session and every renewed token spends, and the failed-authentication limit
+- **The api counts MCP assistants apart by the address `mcp` forwards.** `mcp` calls the api directly and names the
+  assistant's address, as Caddy gave it, in `X-Forwarded-For`. The api believes that header from `mcp`'s fixed
+  address (`ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES`) and for two limits only: the failed-authentication limit
   (`ASCIIDOCOLLAB_AGENT_FAILED_AUTHENTICATION_RATE_LIMIT_MAX`, 30 a minute), which a token the api refuses to
-  exchange spends. `mcp` limits failed authentications per assistant address before it calls the api
-  (`ASCIIDOCOLLAB_MCP_FAILED_AUTH_MAX`), and the agent interface itself is limited per grant and per client, not per
-  address. Raise the two api limits in `docker/.env` if many assistants use MCP at once.
+  exchange spends, and the token endpoint's limit (`ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX`, 60 a minute),
+  which every new MCP session and every renewed token spends. So one assistant whose tokens fail locks out only
+  itself. Everything else, the audit log included, still knows MCP traffic by `mcp`'s own address; the agent
+  interface itself is limited per grant and per client. Whoever controls the `mcp` container can name any address
+  to those two limits, which is why the setting lists `mcp` alone.

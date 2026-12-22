@@ -60,6 +60,9 @@ Rate limit: `decision`.
 | `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` (an `MCP`-audience access token), `subject_token_type=…:access_token`, `resource=…/agent/v1`, `subject_dpop` (the DPoP proof the agent sent with its MCP request: `htu` = the MCP URL, at most 60 s old) | any caller: the result can never be broader. An `AGENT_API` access token for the same grant, user and permissions, bound to the key of the caller's own `DPoP` proof, lifetime ≤ 5 minutes, no refresh token, revoked with the subject token (`AgentToken.subjectTokenId`); audit records carry `via: 'mcp'` (research D16) |
 
 Success: `{ access_token, token_type: "DPoP", expires_in: 600, refresh_token, scope, authorization_details }`.
+Rate limit: `token`, and the failed-authentication limit (a wrong client, code, refresh or subject token), both per
+address. A request from an address in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` counts under the agent address the MCP
+server forwards in `X-Forwarded-For`; nobody else's forwarded address is believed ([mcp.md](./mcp.md)).
 `DPoP` nonce: a missing or stale nonce answers `400 use_dpop_nonce` with a `DPoP-Nonce` header; every answer to a request
 whose proof was good, success or not, carries the nonce for the next one.
 

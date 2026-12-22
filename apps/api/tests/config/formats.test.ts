@@ -325,3 +325,36 @@ describe('trust-proxy format', () => {
     expect(() => cfg.validate({ allowed: 'strict' })).toThrow('must be true, false, or addresses and CIDR ranges');
   });
 });
+
+/**
+ * Builds a config holding one address list, read from a variable no other test uses.
+ *
+ * @returns The config.
+ */
+function makeAddressListConfig() {
+  return convict<{ value: unknown }>({
+    value: { format: 'address-list', default: [], env: 'FORMATS_TEST_ADDRESS_LIST_' + Math.random() },
+  });
+}
+
+describe('address-list format', () => {
+  it('reads a comma-separated list of addresses and ranges', () => {
+    const cfg = makeAddressListConfig();
+    cfg.set('value', '172.16.103.3, fd00::/8');
+    expect(() => cfg.validate({ allowed: 'strict' })).not.toThrow();
+    expect(cfg.get('value')).toEqual(['172.16.103.3', 'fd00::/8']);
+  });
+
+  it('reads an empty value as no address at all', () => {
+    const cfg = makeAddressListConfig();
+    cfg.set('value', '');
+    expect(() => cfg.validate({ allowed: 'strict' })).not.toThrow();
+    expect(cfg.get('value')).toEqual([]);
+  });
+
+  it.each(['mcp', 'true', '10.0.0.0/33', '300.1.1.1'])('refuses %p, which names no address or range', (entry) => {
+    const cfg = makeAddressListConfig();
+    cfg.set('value', `172.16.103.3,${entry}`);
+    expect(() => cfg.validate({ allowed: 'strict' })).toThrow('must be addresses and CIDR ranges separated by commas');
+  });
+});
