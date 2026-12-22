@@ -276,3 +276,75 @@ describe('renderAvatarInto when drawing fails after a late load', () => {
     jest.dontMock('@dicebear/core');
   });
 });
+
+describe('retrying a style that failed to load', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test('an editor avatar redraws when someone else loads its style after its own load failed', async () => {
+    const { renderAvatarInto, loadAvatarStyle: load, styles } = await freshAvatarSvg();
+    jest.spyOn(styles['dogs'], 'load').mockRejectedValueOnce(new Error('chunk failed'));
+    const element = new FakeElement();
+
+    renderAvatarInto(element, 'dogs:1', 'Ada Lovelace', 'token');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(element.dataset.state).toBe('loading');
+
+    await load('dogs:2');
+
+    expect(element.innerHTML).toMatch(/^<svg/);
+    expect(element.dataset.state).toBeUndefined();
+  });
+
+  test('retries with growing delays while something waits, then draws', async () => {
+    jest.useFakeTimers();
+    const { renderAvatarInto, styles } = await freshAvatarSvg();
+    const spy = jest
+      .spyOn(styles['clay'], 'load')
+      .mockRejectedValueOnce(new Error('chunk failed'))
+      .mockRejectedValueOnce(new Error('chunk failed'));
+    const element = new FakeElement();
+
+    renderAvatarInto(element, 'clay:1', 'Ada Lovelace', 'token');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(spy).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(spy).toHaveBeenCalledTimes(3);
+
+    expect(element.innerHTML).toMatch(/^<svg/);
+  });
+
+  test('stops retrying once nothing waits for the style', async () => {
+    jest.useFakeTimers();
+    const { loadAvatarStyle: load, subscribeToAvatarStyles, styles } = await freshAvatarSvg();
+    const spy = jest.spyOn(styles['voxel-art'], 'load').mockRejectedValue(new Error('chunk failed'));
+    const unsubscribe = subscribeToAvatarStyles(() => {});
+
+    await expect(load('voxel-art')).rejects.toThrow('chunk failed');
+    unsubscribe();
+    await jest.advanceTimersByTimeAsync(120_000);
+
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('isAvatarStyleAnimated', () => {
+  test('tells the styles that move from the still ones, once loaded', async () => {
+    const { isAvatarStyleAnimated, loadAvatarStyle: load } = await freshAvatarSvg();
+
+    expect(isAvatarStyleAnimated('initials')).toBe(false);
+    expect(isAvatarStyleAnimated('cats:1')).toBe(false);
+
+    await Promise.all([load('cats'), load('pixel-art')]);
+
+    expect(isAvatarStyleAnimated('cats:1')).toBe(true);
+    expect(isAvatarStyleAnimated('pixel-art:1')).toBe(false);
+  });
+});

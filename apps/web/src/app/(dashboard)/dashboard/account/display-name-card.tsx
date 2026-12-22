@@ -39,7 +39,7 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
   const router = useRouter();
   const [displayName, setDisplayName] = useState(initialDisplayName);
   const [selectedAvatarKey, setSelectedAvatarKey] = useState<string>(initialAvatarKey ?? DEFAULT_AVATAR_STYLE);
-  // The style tile under the pointer previews its animation; the others stay still.
+  // The style tile under the mouse, or with keyboard focus, previews its animation; the others stay still.
   const [hoveredStyle, setHoveredStyle] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -123,8 +123,13 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                     key={key}
                     aria-pressed={selectedStyle === key}
                     onClick={() => setSelectedAvatarKey(key)}
-                    onMouseEnter={() => setHoveredStyle(key)}
-                    onMouseLeave={() => setHoveredStyle((current) => (current === key ? null : current))}
+                    onPointerEnter={(event) => {
+                      // A tap sends no matching leave, so touch never starts a preview.
+                      if (event.pointerType !== "touch") setHoveredStyle(key);
+                    }}
+                    onPointerLeave={() => setHoveredStyle((current) => (current === key ? null : current))}
+                    onFocus={() => setHoveredStyle(key)}
+                    onBlur={() => setHoveredStyle((current) => (current === key ? null : current))}
                     className={`flex flex-col items-center gap-1 rounded-md border p-1.5 text-[11px] transition-colors hover:bg-accent ${
                       selectedStyle === key ? "border-primary bg-accent" : "border-border"
                     }`}

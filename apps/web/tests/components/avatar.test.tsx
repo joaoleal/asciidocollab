@@ -8,8 +8,14 @@ const avatarConstructor = jest.fn();
 jest.mock('@dicebear/core', () => ({
   Style: class {
     constructor(readonly definition: unknown) {}
+
+    // Initials has nothing to animate, as in the real catalogue; every other stub style blinks.
+    animationNames(): string[] {
+      return this.definition === 'initialsStyle' ? [] : ['blink'];
+    }
   },
   Avatar: jest.fn().mockImplementation((style: { definition: unknown }, options: unknown) => {
+    if (style.definition === 'badStyle') throw new Error('definition rejected');
     avatarConstructor(style.definition, options);
     return { toString: () => '<svg data-testid="dicebear-svg"><g id="head-x"></g><use href="#head-x"></use></svg>' };
   }),
@@ -20,12 +26,18 @@ const slowStyle = new Promise<string>((resolve) => {
   releaseSlowStyle = resolve;
 });
 const brokenLoad = jest.fn(() => Promise.reject(new Error('chunk failed')));
+const flakyLoad = jest
+  .fn<Promise<string>, []>()
+  .mockRejectedValueOnce(new Error('chunk failed'))
+  .mockResolvedValue('flakyStyle');
 
 jest.mock('@/lib/avatars', () => ({
   DICEBEAR_STYLES: {
     'initials': { bundled: 'initialsStyle', load: () => Promise.resolve('initialsStyle') },
     'slow': { load: () => slowStyle },
     'broken': { load: () => brokenLoad() },
+    'flaky': { load: () => flakyLoad() },
+    'bad': { load: () => Promise.resolve('badStyle') },
     'initial-face': {
       load: () => Promise.resolve('initialFaceStyle'),
       variants: [
@@ -43,6 +55,18 @@ jest.mock('@/lib/avatars', () => ({
   },
   DEFAULT_AVATAR_STYLE: 'initials',
 }));
+
+/**
+ * Sends the pointer events a finger tap starts with. jsdom has no `PointerEvent`, so `pointerType` is set
+ * on the native events React reads (it builds `onPointerEnter` from `pointerover`).
+ */
+function tapEnter(element: Element): void {
+  for (const type of ['pointerover', 'pointerenter']) {
+    const event = new MouseEvent(type, { bubbles: type === 'pointerover' });
+    Object.defineProperty(event, 'pointerType', { value: 'touch' });
+    fireEvent(element, event);
+  }
+}
 
 /** Lets every pending style load settle and the avatars waiting on it re-render. */
 async function flushStyleLoads(): Promise<void> {
@@ -153,7 +177,7 @@ describe('Avatar', () => {
     await flushStyleLoads();
     expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
 
-    fireEvent.mouseEnter(screen.getByTestId('dicebear-svg').parentElement!);
+    fireEvent.pointerEnter(screen.getByTestId('dicebear-svg').parentElement!);
     expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
   });
 
@@ -175,10 +199,10 @@ describe('Avatar', () => {
     expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
 
     const avatar = screen.getByTestId('dicebear-svg').parentElement!;
-    fireEvent.mouseEnter(avatar);
+    fireEvent.pointerEnter(avatar);
     expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: true }));
 
-    fireEvent.mouseLeave(avatar);
+    fireEvent.pointerLeave(avatar);
     expect(avatarConstructor).toHaveBeenLastCalledWith('bottsStyle', expect.objectContaining({ animation: false }));
   });
 
@@ -244,5 +268,52 @@ describe('Avatar', () => {
     expect(onRecoverableError).not.toHaveBeenCalled();
     expect(host.querySelector('[data-testid="dicebear-svg"]')).not.toBeNull();
     host.remove();
+  });
+
+  test('a touch does not start the hover animation', async () => {
+    render(<Avatar avatarKey="bottts:2" displayName="Alice" />);
+    await flushStyleLoads();
+    avatarConstructor.mockClear();
+
+    // A tap emulates pointerenter but never sends the matching leave, so the avatar would keep moving.
+    tapEnter(screen.getByTestId('dicebear-svg').parentElement!);
+
+    expect(avatarConstructor).not.toHaveBeenCalled();
+  });
+
+  test('a style with nothing to animate is not redrawn on hover', async () => {
+    render(<Avatar avatarKey="initials" displayName="Alice" />);
+    await flushStyleLoads();
+    avatarConstructor.mockClear();
+
+    const avatar = screen.getByTestId('dicebear-svg').parentElement!;
+    fireEvent.pointerEnter(avatar);
+    fireEvent.pointerLeave(avatar);
+
+    expect(avatarConstructor).not.toHaveBeenCalled();
+  });
+
+  test('a definition DiceBear rejects keeps the placeholder instead of breaking the page', async () => {
+    const { container } = render(<Avatar avatarKey="bad:1" displayName="Alice" />);
+    await flushStyleLoads();
+
+    expect(container.firstElementChild).toHaveAttribute('data-state', 'loading');
+  });
+
+  test('a style that failed to load retries by itself, and the waiting avatar then draws', async () => {
+    jest.useFakeTimers();
+    try {
+      const { container } = render(<Avatar avatarKey="flaky:1" displayName="Alice" />);
+      await act(() => jest.advanceTimersByTimeAsync(0));
+      expect(container.firstElementChild).toHaveAttribute('data-state', 'loading');
+
+      await act(() => jest.advanceTimersByTimeAsync(5000));
+
+      expect(flakyLoad).toHaveBeenCalledTimes(2);
+      expect(container.firstElementChild).not.toHaveAttribute('data-state');
+      expect(avatarConstructor).toHaveBeenLastCalledWith('flakyStyle', expect.objectContaining({ seed: 'Alice' }));
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

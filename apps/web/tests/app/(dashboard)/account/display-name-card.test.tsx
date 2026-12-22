@@ -47,6 +47,18 @@ jest.mock('@/lib/avatars', () => ({
   DEFAULT_AVATAR_STYLE: 'initials',
 }));
 
+/**
+ * Sends the pointer events a finger tap starts with. jsdom has no `PointerEvent`, so `pointerType` is set
+ * on the native events React reads (it builds `onPointerEnter` from `pointerover`).
+ */
+function tapEnter(element: Element): void {
+  for (const type of ['pointerover', 'pointerenter']) {
+    const event = new MouseEvent(type, { bubbles: type === 'pointerover' });
+    Object.defineProperty(event, 'pointerType', { value: 'touch' });
+    fireEvent(element, event);
+  }
+}
+
 describe('DisplayNameCard with avatar picker', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -59,7 +71,7 @@ describe('DisplayNameCard with avatar picker', () => {
     }
   });
 
-  test('the variant grid previews each animation; a style tile moves only while its tile is hovered', () => {
+  test('the variant grid previews each animation; a style tile moves only while its tile is pointed at', () => {
     render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
     expect(screen.getByTestId('avatar-bottts-neutral:v1')).toHaveAttribute('data-motion', 'always');
 
@@ -67,11 +79,30 @@ describe('DisplayNameCard with avatar picker', () => {
     expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
 
     // Anywhere on the tile counts, its label and padding included, not just the small avatar.
-    fireEvent.mouseEnter(tile);
+    fireEvent.pointerEnter(tile);
     expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
     expect(screen.getByTestId('avatar-initials')).toHaveAttribute('data-motion', 'still');
 
-    fireEvent.mouseLeave(tile);
+    fireEvent.pointerLeave(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
+  test('a style tile reached with the keyboard previews its animation until focus moves on', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    fireEvent.focus(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
+
+    fireEvent.blur(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+  });
+
+  test('tapping a style tile does not leave its preview running', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+
+    tapEnter(screen.getByRole('button', { name: /Pixel Art/ }));
+
     expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
   });
 

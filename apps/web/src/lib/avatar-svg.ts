@@ -54,6 +54,38 @@ const parsedStyles = new Map<string, Style>();
 const pendingStyles = new Map<string, Promise<void>>();
 const styleListeners = new Set<() => void>();
 
+// A failed fetch is retried while anything still waits for the style (a subscribed avatar), first after
+// five seconds and then twice as long each time, up to a minute.
+const FIRST_RETRY_DELAY_MS = 5000;
+const LONGEST_RETRY_DELAY_MS = 60_000;
+const retryDelays = new Map<string, number>();
+const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Schedules another fetch of a style that just failed, unless nothing waits for it or one is queued. */
+function scheduleRetry(styleKey: string): void {
+  if (styleListeners.size === 0 || retryTimers.has(styleKey)) return;
+  const delay = retryDelays.get(styleKey) ?? FIRST_RETRY_DELAY_MS;
+  retryDelays.set(styleKey, Math.min(delay * 2, LONGEST_RETRY_DELAY_MS));
+  retryTimers.set(
+    styleKey,
+    setTimeout(() => {
+      retryTimers.delete(styleKey);
+      if (styleListeners.size > 0) loadAvatarStyle(styleKey).catch(() => {});
+    }, delay),
+  );
+}
+
+/** The parsed DiceBear `Style` for a loaded definition, built on first use and kept. */
+function parsedStyle(styleKey: string): Style | undefined {
+  let style = parsedStyles.get(styleKey);
+  if (style) return style;
+  const definition = loadedStyles.get(styleKey);
+  if (!definition) return undefined;
+  style = new Style(definition);
+  parsedStyles.set(styleKey, style);
+  return style;
+}
+
 /**
  * Tells whether the style an avatar key names ships in the bundle, which holds on the server and the
  * client alike, so both can draw it on the first render.
@@ -76,8 +108,25 @@ export function isAvatarStyleLoaded(avatarKey: string | null): boolean {
 }
 
 /**
+ * Tells whether the style an avatar key names has animations to play, so a still style need not be
+ * redrawn when the pointer comes and goes.
+ *
+ * @param avatarKey - The configured style/variant key, or null for the default style.
+ * @returns `true` once the style has loaded and carries at least one animation.
+ */
+export function isAvatarStyleAnimated(avatarKey: string | null): boolean {
+  try {
+    return (parsedStyle(parseAvatarKey(avatarKey).styleKey)?.animationNames().length ?? 0) > 0;
+  } catch {
+    // A definition DiceBear rejects draws nothing, so it has nothing to animate either.
+    return false;
+  }
+}
+
+/**
  * Fetches the style an avatar key names, once however many avatars ask. A failed fetch is forgotten, so
- * the next request tries again rather than keeping a placeholder for the rest of the page's life.
+ * the next request tries again, and while any avatar still waits for the style it is retried on a timer,
+ * so a placeholder does not outlive a passing network failure.
  *
  * @param avatarKey - The configured style/variant key, or null for the default style.
  * @returns Resolves once the style is ready to draw.
@@ -90,10 +139,19 @@ export function loadAvatarStyle(avatarKey: string | null): Promise<void> {
   if (!pending) {
     pending = DICEBEAR_STYLES[styleKey]
       .load()
-      .then((definition) => {
-        loadedStyles.set(styleKey, definition);
-        for (const listener of styleListeners) listener();
-      })
+      .then(
+        (definition) => {
+          loadedStyles.set(styleKey, definition);
+          clearTimeout(retryTimers.get(styleKey));
+          retryTimers.delete(styleKey);
+          retryDelays.delete(styleKey);
+          for (const listener of styleListeners) listener();
+        },
+        (error: unknown) => {
+          scheduleRetry(styleKey);
+          throw error;
+        },
+      )
       .finally(() => pendingStyles.delete(styleKey));
     pendingStyles.set(styleKey, pending);
   }
@@ -133,13 +191,8 @@ export function buildAvatarSvg(
   { animated = true }: AvatarRenderOptions = {},
 ): string | null {
   const { styleKey, variantValue } = parseAvatarKey(avatarKey);
-  const definition = loadedStyles.get(styleKey);
-  if (!definition) return null;
-  let style = parsedStyles.get(styleKey);
-  if (!style) {
-    style = new Style(definition);
-    parsedStyles.set(styleKey, style);
-  }
+  const style = parsedStyle(styleKey);
+  if (!style) return null;
   const entry = DICEBEAR_STYLES[styleKey];
 
   const options: Record<string, unknown> = { seed: displayName, ...entry.options };
@@ -156,9 +209,9 @@ export function buildAvatarSvg(
 
 /**
  * Draws an avatar into an element outside React (an editor widget): at once when its style is ready,
- * otherwise as soon as it loads. Meanwhile the element carries `data-state="loading"`, as a React
- * `Avatar` does, so its styles can show the same muted placeholder; it keeps that state if the style
- * cannot load or cannot be drawn.
+ * otherwise as soon as it loads, whoever loads it (a retry, or a React avatar of the same style).
+ * Meanwhile the element carries `data-state="loading"`, as a React `Avatar` does, so its styles can show
+ * the same muted placeholder; it keeps that state if the style cannot be drawn.
  *
  * @param element - Receives the SVG markup and the loading state.
  * @param avatarKey - The configured style/variant key, or null for the default style.
@@ -183,11 +236,17 @@ export function renderAvatarInto(
     return;
   }
   element.dataset.state = 'loading';
-  // A style that cannot load, or a definition DiceBear rejects, leaves the placeholder; a later avatar
-  // retries the fetch.
-  loadAvatarStyle(avatarKey)
-    .then(draw)
-    .catch(() => {});
+  const unsubscribe = subscribeToAvatarStyles(() => {
+    if (!isAvatarStyleLoaded(avatarKey)) return;
+    unsubscribe();
+    try {
+      draw();
+    } catch {
+      // A definition DiceBear rejects leaves the placeholder.
+    }
+  });
+  // A failed fetch is retried for as long as this element waits (see `loadAvatarStyle`).
+  loadAvatarStyle(avatarKey).catch(() => {});
 }
 
 /**

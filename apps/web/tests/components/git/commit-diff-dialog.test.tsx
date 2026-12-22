@@ -24,6 +24,7 @@ jest.mock('@/lib/avatar-svg', () => ({
   // Every style counts as loaded, so the avatar draws on the first render.
   isAvatarStyleLoaded: () => true,
   isAvatarStyleBundled: () => true,
+  isAvatarStyleAnimated: () => false,
   loadAvatarStyle: () => Promise.resolve(),
   subscribeToAvatarStyles: () => mockUnsubscribe,
 }));

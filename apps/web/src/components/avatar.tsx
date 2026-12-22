@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore 
 import { cn } from '@/lib/utilities';
 import {
   buildAvatarSvg,
+  isAvatarStyleAnimated,
   isAvatarStyleBundled,
   isAvatarStyleLoaded,
   loadAvatarStyle,
@@ -43,11 +44,7 @@ export function Avatar({ avatarKey, displayName, size = 32, className, motion = 
   // Stable per-instance id (identical across a server render and its hydration) so two renders of the
   // same avatar on one page get distinct SVG element ids instead of colliding.
   const instanceId = useId();
-  // Generating the DiceBear SVG (constructor + 5 regex passes + hash) is pure in its inputs, so memoize
-  // it. Avatars render per review card/reply/assignee, and a single rail hover re-renders the whole
-  // list — without this, every avatar's SVG is rebuilt on the main thread on each hover.
   const [hovered, setHovered] = useState(false);
-  const animated = motion === 'always' || (motion === 'hover' && hovered);
   const styleLoaded = useSyncExternalStore(
     subscribeToAvatarStyles,
     useCallback(() => isAvatarStyleLoaded(avatarKey), [avatarKey]),
@@ -56,13 +53,25 @@ export function Avatar({ avatarKey, displayName, size = 32, className, motion = 
     useCallback(() => isAvatarStyleBundled(avatarKey), [avatarKey]),
   );
   useEffect(() => {
-    // A style that cannot load keeps the placeholder; the next avatar that needs it retries the fetch.
+    // A style that cannot load keeps the placeholder and is retried while this avatar waits for it.
     if (!styleLoaded) loadAvatarStyle(avatarKey).catch(() => {});
   }, [avatarKey, styleLoaded]);
-  const svg = useMemo(
-    () => (styleLoaded ? buildAvatarSvg(avatarKey, displayName, instanceId, { animated }) : null),
-    [styleLoaded, avatarKey, displayName, instanceId, animated],
-  );
+  // A style with nothing to animate draws the same either way, so hovering it changes nothing.
+  const animated =
+    styleLoaded && isAvatarStyleAnimated(avatarKey) && (motion === 'always' || (motion === 'hover' && hovered));
+  // Generating the DiceBear SVG (a render of the cached style, then four namespacing passes and the
+  // root resize) is pure in its inputs, so memoize it. Avatars render per review card, reply and
+  // assignee, and a single rail hover re-renders the whole list: without this every avatar's SVG would
+  // be rebuilt on the main thread on each hover.
+  const svg = useMemo(() => {
+    if (!styleLoaded) return null;
+    try {
+      return buildAvatarSvg(avatarKey, displayName, instanceId, { animated });
+    } catch {
+      // A definition DiceBear rejects keeps the placeholder rather than breaking the page around it.
+      return null;
+    }
+  }, [styleLoaded, avatarKey, displayName, instanceId, animated]);
 
   // The circular crop lives here — not at each call site — so every avatar (review comments, presence
   // bar, file-tree/outline markers, account menu) renders as the same clipped circle. Callers pass
@@ -76,8 +85,9 @@ export function Avatar({ avatarKey, displayName, size = 32, className, motion = 
       )}
       style={{ width: size, height: size }}
       data-state={svg === null ? 'loading' : undefined}
-      onMouseEnter={motion === 'hover' ? () => setHovered(true) : undefined}
-      onMouseLeave={motion === 'hover' ? () => setHovered(false) : undefined}
+      // A tap sends a pointerenter with no matching leave, so touch never starts the hover animation.
+      onPointerEnter={motion === 'hover' ? (event) => setHovered(event.pointerType !== 'touch') : undefined}
+      onPointerLeave={motion === 'hover' ? () => setHovered(false) : undefined}
       dangerouslySetInnerHTML={/* nosemgrep: react-dangerouslysetinnerhtml -- SVG is DiceBear-generated from a fixed first-party style registry, not user HTML */ { __html: svg ?? '' }}
     />
   );
