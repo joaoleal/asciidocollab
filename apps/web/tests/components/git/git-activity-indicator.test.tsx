@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import {
+  FINISHED_SHOWN_MS,
   GitActivityIndicator,
   gitActivityStyle,
   type GitActivityIndicatorProperties,
@@ -66,9 +67,10 @@ function indicatorProperties(
 }
 
 describe('GitActivityIndicator', () => {
-  test('renders nothing when there is no active operation', () => {
-    const { container } = render(<GitActivityIndicator {...indicatorProperties()} />);
-    expect(container).toBeEmptyDOMElement();
+  test('shows and says nothing when there is no active operation', () => {
+    render(<GitActivityIndicator {...indicatorProperties()} />);
+    expect(screen.queryByTestId('git-activity-indicator')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
   test('renders the labelled indicator for a RUNNING pull', () => {
@@ -89,13 +91,41 @@ describe('GitActivityIndicator', () => {
 describe('GitActivityIndicator in the compact header', () => {
   test('keeps the full label as its tooltip, so the icon alone still explains itself', () => {
     render(<GitActivityIndicator {...indicatorProperties({ activeOperation: operation({ kind: 'PUSH', state: 'RUNNING' }) })} />);
-    expect(screen.getByRole('status')).toHaveAttribute('title', 'Git activity: Push in progress');
+    expect(screen.getByTestId('git-activity-indicator')).toHaveAttribute('title', 'Git activity: Push in progress');
   });
 
   test('shows nothing for a remote refresh', () => {
-    const { container } = render(
-      <GitActivityIndicator {...indicatorProperties({ activeOperation: operation({ kind: 'FETCH', state: 'RUNNING' }) })} />,
-    );
-    expect(container).toBeEmptyDOMElement();
+    render(<GitActivityIndicator {...indicatorProperties({ activeOperation: operation({ kind: 'FETCH', state: 'RUNNING' }) })} />);
+    expect(screen.queryByTestId('git-activity-indicator')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+});
+
+describe('GitActivityIndicator when an operation succeeds', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test('shows a check mark for a moment, then fades it out; the status region says it once', () => {
+    const running = operation({ id: 'op-9', kind: 'PULL', state: 'RUNNING' });
+    const { rerender } = render(<GitActivityIndicator activeOperation={running} />);
+    const status = screen.getByRole('status');
+
+    rerender(<GitActivityIndicator activeOperation={null} finishedOperation={{ ...running, state: 'SUCCEEDED' }} />);
+    // The same region, which was in the page all along, now says it.
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toHaveTextContent('Pull finished');
+    expect(screen.getByTestId('git-activity-indicator')).toHaveClass('animate-fade-in');
+
+    act(() => jest.advanceTimersByTime(FINISHED_SHOWN_MS));
+    expect(screen.getByTestId('git-activity-indicator')).toHaveClass('animate-fade-out');
+    act(() => jest.advanceTimersByTime(100));
+    expect(screen.queryByTestId('git-activity-indicator')).not.toBeInTheDocument();
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  test('a new running operation takes the place of the check mark', () => {
+    const finished = operation({ id: 'op-1', kind: 'PUSH', state: 'SUCCEEDED' });
+    render(<GitActivityIndicator activeOperation={operation({ id: 'op-2', kind: 'PULL', state: 'RUNNING' })} finishedOperation={finished} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Git activity: Pull in progress');
   });
 });

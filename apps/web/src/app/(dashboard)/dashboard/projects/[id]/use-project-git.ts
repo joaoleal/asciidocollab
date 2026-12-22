@@ -360,7 +360,7 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
   // system's) whole-project git operation is running, purely from polling the same `GitOperation`
   // row the progress read uses — no separate awareness channel. Its kind words the conflict panel
   // only until the conflict list arrives, which names the paused operation itself (see `useConflicts`).
-  const { activeOperation: activeGitOperation } = useGitActivity(projectId, gitConnected);
+  const { activeOperation: activeGitOperation, finishedOperation: finishedGitOperation } = useGitActivity(projectId, gitConnected);
   const activeKind = activeGitOperation?.kind;
   const branchName = gitStatus?.branch;
   const clearPullMessage = pullInternal.clearMessage;
@@ -498,6 +498,7 @@ export function useProjectGit({ projectId, canEdit }: UseProjectGitOptions) {
     setDiscardDialogOpen,
     canDiscard,
     activeGitOperation,
+    finishedGitOperation,
     conflictLabels,
   };
 }

@@ -348,7 +348,8 @@ describe('ProjectEditorLayout — editor to rail linkage', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
     openCommentsPanel();
     fireEvent.click(screen.getByRole('button', { name: /reattach t1/i }));
-    expect(screen.getByRole('status')).toHaveTextContent(/Select the new passage/i);
+    // The header's git status region is always in the page too, so pick the one that says this.
+    expect(screen.getAllByRole('status').some((status) => /Select the new passage/i.test(status.textContent ?? ''))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /comment on selection/i }));
     await waitFor(() => expect(mockReanchor).toHaveBeenCalledWith('p1', 't1', { anchor: expect.anything() }));
