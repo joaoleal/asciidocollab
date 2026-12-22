@@ -93,7 +93,8 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
   });
 
   test.each(['cats', 'dogs'])('draws %s on a plain colour, without the scene behind the animal', (styleKey) => {
-    const palette = DICEBEAR_STYLES[styleKey].options?.backgroundColor;
+    const configured: unknown = DICEBEAR_STYLES[styleKey].options?.backgroundColor;
+    const palette = Array.isArray(configured) ? configured.filter((colour) => typeof colour === 'string') : [];
     expect(palette).toEqual(expect.arrayContaining([expect.stringMatching(/^#[\da-f]{6}$/)]));
 
     for (const seed of ['1', '2', '3', '4', '5']) {
@@ -101,7 +102,7 @@ describe('buildAvatarSvg with the installed DiceBear', () => {
 
       expect(svg).toContain('data-dicebear-component="body"');
       expect(svg).not.toContain('data-dicebear-component="scene"');
-      expect(svg).toMatch(new RegExp(`fill="(${(palette as string[]).join('|')})"`));
+      expect(svg).toMatch(new RegExp(`fill="(${palette.join('|')})"`));
     }
   });
 });

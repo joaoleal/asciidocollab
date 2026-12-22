@@ -58,6 +58,10 @@ describe('readPeerUser', () => {
     expect(user?.colorLight).toBe('#11223344');
   });
 
+  test("tints a peer from its own caret colour when it publishes no usable tint", () => {
+    expect(readPeerUser({ userId: 'u-1', name: 'Alice', color: '#ff0000' })?.colorLight).toBe('#ff000033');
+  });
+
   test('derives the colours and the default avatar when a peer publishes unusable ones', () => {
     const user = readPeerUser({ userId: 'u-1', name: 'Alice', color: 5, colorLight: ['red'], avatarKey: 1 });
     expect(user).toEqual({ userId: 'u-1', name: 'Alice', ...colorForUser('u-1'), avatarKey: null });
@@ -68,6 +72,12 @@ describe('readPeerUser', () => {
 });
 
 describe('cleanPeerColors', () => {
+  test("tints a peer's selection from its own caret colour when it publishes no usable tint", () => {
+    const states = new Map<number, Record<string, unknown>>([[2, { user: { userId: 'u-x', color: '#ff0000' } }]]);
+    cleanPeerColors(states, 1);
+    expect(states.get(2)?.user).toMatchObject({ color: '#ff0000', colorLight: '#ff000033' });
+  });
+
   test('gives a peer without an id the stock caret colour, as its caret would have', () => {
     const states = new Map<number, Record<string, unknown>>([[2, { user: { name: 'x', color: 'red; inset: 0' } }]]);
     cleanPeerColors(states, 1);

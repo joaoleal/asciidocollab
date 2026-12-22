@@ -72,7 +72,7 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
   const [isPending, startTransition] = useTransition();
   const successTimerReference = useRef<ReturnType<typeof setTimeout>>(null);
   const { touch, isTouched } = useTouchedFields(FIELDS);
-  // The 46 previews (30 of them animated) redraw at a lower priority than the keystroke that renamed them.
+  // The 46 previews (up to 30 of them animated) redraw at a lower priority than the keystroke that renamed them.
   const previewName = useDeferredValue(displayName || initialDisplayName);
 
   const colonIndex = selectedAvatarKey.indexOf(':');

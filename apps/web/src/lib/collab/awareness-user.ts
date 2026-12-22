@@ -59,6 +59,16 @@ function peerTint(value: unknown, fallback: string): string {
 }
 
 /**
+ * The tint for a peer's selection when the peer published none: its own caret colour at 20% opacity,
+ * as y-codemirror derives it, when that colour is usable; the derived tint otherwise.
+ */
+function fallbackTint(peerColorValue: unknown, derivedTint: string): string {
+  if (typeof peerColorValue !== 'string' || !OPAQUE_HEX_COLOR.test(peerColorValue)) return derivedTint;
+  const hex = peerColorValue.length === 4 ? peerColorValue.slice(1).replaceAll(/./g, '$&$&') : peerColorValue.slice(1);
+  return `#${hex}33`;
+}
+
+/**
  * Replaces, in place, every peer colour in the received awareness states that is not a hex colour. The
  * stock y-codemirror remote selections read `user.color` and `user.colorLight` straight into inline
  * styles, so a peer could otherwise publish CSS (`red; position: fixed; inset: 0`) that covers everyone
@@ -74,7 +84,7 @@ export function cleanPeerColors(states: Map<number, Record<string, unknown>>, lo
     // Without an id there is no ring colour to match, so the stock y-codemirror default applies.
     const derived = typeof user.userId === 'string' && user.userId !== '' ? colorForUser(user.userId) : STOCK_PEER_COLOR;
     const color = peerColor(user.color, derived.color);
-    const colorLight = peerTint(user.colorLight, derived.colorLight);
+    const colorLight = peerTint(user.colorLight, fallbackTint(user.color, derived.colorLight));
     if (color !== user.color || colorLight !== user.colorLight) state.user = { ...user, color, colorLight };
   }
 }
@@ -107,7 +117,7 @@ export function readPeerUser(value: unknown): AwarenessUser | null {
     userId: user.userId,
     name: peerName(user.name),
     color: peerColor(user.color, derived.color),
-    colorLight: peerTint(user.colorLight, derived.colorLight),
+    colorLight: peerTint(user.colorLight, fallbackTint(user.color, derived.colorLight)),
     avatarKey: peerAvatarKey(user.avatarKey),
   };
 }
