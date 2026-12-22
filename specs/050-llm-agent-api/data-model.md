@@ -234,7 +234,20 @@ undecided for a day becomes outdated.
 ### Asset (existing)
 
 Gains `sha256 String?`, filled on upload; cleared by every other writer of the bytes (git reconciler, import, clone,
-file create) and computed and saved on the next read when empty (research D15).
+file create) and computed and saved on the next read when empty (research D15). The read saves it in one conditional
+update, only while the row is still as it read it (no digest, same type, size and write times), so a digest of bytes a
+writer replaced meanwhile is never kept.
+
+### GitOperation (existing)
+
+Gains `expectedCommits String[]` (default empty). A push queued for an approved agent request carries the branch in
+`branch` and the outgoing commits the approver was shown, newest first; the worker pushes only while both are still
+what the push would send.
+
+### Document (existing)
+
+`mimeType` is only ever `text/plain`, `text/asciidoc`, `text/csv` or `text/markdown`: the entity records any other type,
+whoever writes it, as `text/plain`.
 
 ---
 
