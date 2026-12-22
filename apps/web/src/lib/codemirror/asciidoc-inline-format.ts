@@ -75,13 +75,11 @@ const LINE_PREFIX = /^[ \t]*(?:(?:={1,6}|#{1,6})[ \t]+|\.(?=[^.\s])|(?:\*{1,5}|-
  */
 const ROLE_SPAN_NODE = 'RoleSpan';
 
-/** What the selection lies inside: each inline style with its span, and the innermost role span, if any. */
+/** What the selection lies inside: each inline style with its span, and whether it meets a role span. */
 interface InlineContext {
   spans: Map<InlineFormat, InlineSpan>;
-  /** The innermost role span's `#` marks and the text between them; its attribute list is left out. */
-  roleSpan: InlineSpan | null;
-  /** Whether any enclosing role span is unconstrained (`##`): its closing marks would match a `##` written inside. */
-  inUnconstrainedRoleSpan: boolean;
+  /** Whether the selection touches a role span anywhere, its edges, attribute list and marks included. */
+  touchesRoleSpan: boolean;
 }
 
 /** The style spans of `text` containing `[from, to]` (relative to `text`), shifted by `base`, innermost last. */
@@ -91,12 +89,13 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
   parser.parse(text).iterate({
     enter(node) {
       if (node.name === ROLE_SPAN_NODE) {
+        if (from > node.to || to < node.from) return;
+        context.touchesRoleSpan = true;
         const open = text.indexOf(']', node.from) + 1;
         const markerLength = text[open + 1] === '#' && text[node.to - 2] === '#' ? 2 : 1;
-        if (open === 0 || open + markerLength > from || to > node.to - markerLength) return;
-        context.roleSpan = { from: base + open, to: base + node.to, markerLength };
-        if (markerLength === 2) context.inUnconstrainedRoleSpan = true;
-        inner.push([open + markerLength, node.to - markerLength]);
+        if (open > 0 && open + markerLength <= from && to <= node.to - markerLength) {
+          inner.push([open + markerLength, node.to - markerLength]);
+        }
         return;
       }
       const format = FORMAT_OF_NODE[node.name];
@@ -143,11 +142,11 @@ function spansIn(parser: Parser, text: string, base: number, from: number, to: n
  * lift that.
  *
  * @param state - Editor state asked.
- * @returns The styles found, each with its span, and the role span around the selection; empty when there is no
+ * @returns The styles found, each with its span, and whether the selection meets a role span; empty when there is no
  * parser or none applies.
  */
 function inlineContextAt(state: EditorState): InlineContext {
-  const found: InlineContext = { spans: new Map(), roleSpan: null, inUnconstrainedRoleSpan: false };
+  const found: InlineContext = { spans: new Map(), touchesRoleSpan: false };
   const parser = state.facet(language)?.parser;
   const { from, to } = state.selection.main;
   const line = state.doc.lineAt(from);
@@ -186,16 +185,16 @@ export function inlineFormatAt(state: EditorState, format: InlineFormat): Inline
  * keeping the cursor or selection on the same text; elsewhere it wraps the selection, or a selected placeholder, in
  * the marks.
  *
- * Inside a role span (`[.role]#text#`) a highlight is written with unconstrained marks, which Asciidoctor reads before
- * the span's own: `[.role]#te##x##t#`. Where those marks would touch the span's (`[.role]###x##t#`), or any enclosing
- * role span is unconstrained (its `##` would close on them), no highlight mark would parse, so nothing changes.
+ * No highlight is written where the selection touches a role span (`[.role]#text#`): a `#` there pairs with the span's
+ * own marks, and a `##` with any other `##` on the line, so the span would break. Nothing changes instead; a highlight
+ * already inside one is still removed.
  *
  * @param state - Editor state the change applies to.
  * @param format - Style toggled.
  * @returns The transaction to dispatch, or `null` when the style cannot be written there.
  */
 export function toggleInlineFormatChange(state: EditorState, format: InlineFormat): TransactionSpec | null {
-  const { spans, roleSpan, inUnconstrainedRoleSpan } = inlineContextAt(state);
+  const { spans, touchesRoleSpan } = inlineContextAt(state);
   const span = spans.get(format) ?? null;
   if (span !== null) {
     return {
@@ -205,14 +204,9 @@ export function toggleInlineFormatChange(state: EditorState, format: InlineForma
       ],
     };
   }
-  const { placeholder } = FORMATS[format];
-  let { mark } = FORMATS[format];
+  if (format === 'highlight' && touchesRoleSpan) return null;
+  const { mark, placeholder } = FORMATS[format];
   const { from, to } = state.selection.main;
-  if (format === 'highlight' && roleSpan !== null) {
-    const touchesMarks = from === roleSpan.from + roleSpan.markerLength || to === roleSpan.to - roleSpan.markerLength;
-    if (inUnconstrainedRoleSpan || touchesMarks) return null;
-    mark = mark.repeat(2);
-  }
   const { insert, innerFrom, innerTo } = wrapWith(state.sliceDoc(from, to), mark, placeholder);
   return { changes: { from, to, insert }, selection: { anchor: from + innerFrom, head: from + innerTo } };
 }

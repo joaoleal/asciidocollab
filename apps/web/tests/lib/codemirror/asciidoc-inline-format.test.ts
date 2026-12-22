@@ -102,22 +102,26 @@ describe('toggleInlineFormatChange', () => {
     expect(toggle('a [.role]*‸x‸* b', 'bold')).toEqual({ doc: 'a x b', selected: 'x' });
   });
 
-  test('highlights inside a role span with unconstrained marks, keeping the role and the span intact', () => {
-    expect(toggle('a [.role]#te‸x‸t# b', 'highlight')).toEqual({ doc: 'a [.role]#te##x##t# b', selected: 'x' });
-    expect(toggle('a [.role]#te‸xt# b', 'highlight').doc).toBe('a [.role]#te##highlight##xt# b');
-    // Toggling again finds the highlight just written and removes it.
+  test('removes a highlight already written inside a role span, keeping the span', () => {
     expect(toggle('a [.role]#te##‸x‸##t# b', 'highlight')).toEqual({ doc: 'a [.role]#text# b', selected: 'x' });
   });
 
+  // Any mark written there would pair with the span's own `#`, or with another `##` on the line.
   test.each([
+    ['in the middle of a role span', 'a [.role]#te‸xt# b'],
+    ['over text in a role span', 'a [.role]#te‸x‸t# b'],
     ['at the start of a role span', 'a [.role]#‸text# b'],
     ['at the end of a role span', 'a [.role]#text‸# b'],
     ['over the whole text of a role span', 'a [.role]#‸text‸# b'],
+    ['over a role span’s marks and text', 'a [.role]‸#text#‸ b'],
+    ['over a whole role span', 'a ‸[.role]#text#‸ b'],
+    ['in a role span’s attribute list', 'a [.ro‸le]#text# b'],
+    ['right after a role span', 'a [.role]#text#‸ b'],
     ['inside an unconstrained role span', 'a[.role]##te‸xt##b'],
     ['inside a role span nested in an unconstrained one', '[.a]##x [.b]#y ‸z# w##'],
-  ])('changes nothing %s, where no highlight mark would parse', (_where, source) => {
-    const state = asciidocState(source);
-    expect(toggleInlineFormatChange(state, 'highlight')).toBeNull();
+    ['inside a role span after a lone ##', 'x ## y [.role]#te‸xt#'],
+  ])('writes no highlight %s', (_where, source) => {
+    expect(toggleInlineFormatChange(asciidocState(source), 'highlight')).toBeNull();
   });
 
   test('still removes other styles inside a role span, and the role stays', () => {
