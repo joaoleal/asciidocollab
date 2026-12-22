@@ -398,12 +398,11 @@ describe('retrying a style that failed to load', () => {
     const { avatarStyleStatus, waitForAvatarStyle, styles } = await freshAvatarSvg();
     const spy = jest.spyOn(styles['clay'], 'load').mockRejectedValue(new Error('offline'));
 
-    // Eight short waits, each failing once and released before its retry: a flaky connection while a
-    // virtualised list scrolls avatars in and out.
+    // Eight short waits, each failing once: a flaky connection while a virtualised list scrolls avatars
+    // in and out.
     for (let attempt = 0; attempt < 8; attempt += 1) {
-      const release = waitForAvatarStyle('clay');
-      await jest.advanceTimersByTimeAsync(0);
-      release();
+      // Each row leaves before its fetch fails, so the failure lands with nobody waiting.
+      waitForAvatarStyle('clay')();
       await jest.advanceTimersByTimeAsync(60_000);
     }
     expect(spy).toHaveBeenCalledTimes(8);

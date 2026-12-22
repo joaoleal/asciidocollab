@@ -157,6 +157,10 @@ export function DisplayNameCard({ displayName: initialDisplayName, avatarKey: in
                     onFocus={() => {
                       if (keyboardInUseReference.current) setFocusedStyle(key);
                     }}
+                    // A key pressed on a tile a click focused fires no focus event, but the keyboard is now in use.
+                    onKeyDown={() => {
+                      if (keyboardInUseReference.current) setFocusedStyle(key);
+                    }}
                     onBlur={() => setFocusedStyle((current) => (current === key ? null : current))}
                     className={`flex flex-col items-center gap-1 rounded-md border p-1.5 text-[11px] transition-colors hover:bg-accent ${
                       selectedStyle === key ? "border-primary bg-accent" : "border-border"

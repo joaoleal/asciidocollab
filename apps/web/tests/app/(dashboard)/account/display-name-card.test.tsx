@@ -143,6 +143,18 @@ describe('DisplayNameCard with avatar picker', () => {
     expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
   });
 
+  test('a key pressed on a tile focused by a click starts its preview', () => {
+    render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
+    const tile = screen.getByRole('button', { name: /Pixel Art/ });
+
+    fireEvent.pointerDown(tile);
+    fireEvent.focus(tile);
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'still');
+
+    fireEvent.keyDown(tile, { key: ' ' });
+    expect(screen.getByTestId('avatar-pixel-art')).toHaveAttribute('data-motion', 'always');
+  });
+
   test('a tap does not pin the preview, though its focus arrives after the finger lifts', () => {
     render(<DisplayNameCard displayName="Alice" avatarKey="bottts-neutral" />);
     const tile = screen.getByRole('button', { name: /Pixel Art/ });

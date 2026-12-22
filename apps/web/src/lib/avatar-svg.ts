@@ -59,13 +59,26 @@ const styleListeners = new Set<() => void>();
 const styleWaiters = new Map<string, number>();
 
 // A failed fetch is retried while an avatar still waits for that style, first after five seconds and then
-// twice as long each time, up to a minute. After five retries the style is given up for the page's life:
-// by then the chunk is most likely gone (a redeploy removes the old build's chunks), not just slow.
+// twice as long each time, up to a minute. After five retries the style is given up until the browser
+// next comes online: by then the chunk is most likely gone (a redeploy removes the old build's chunks).
 const FIRST_RETRY_DELAY_MS = 5000;
 const LONGEST_RETRY_DELAY_MS = 60_000;
 const MOST_RETRIES = 5;
 const retryCounts = new Map<string, number>();
 const abandonedStyles = new Set<string>();
+
+// Giving up guards against a chunk that is gone, not against being offline: when the connection comes
+// back, every abandoned style is wanted again, and the avatars still showing it fetch it afresh.
+globalThis.addEventListener?.('online', () => {
+  if (abandonedStyles.size === 0) return;
+  for (const styleKey of abandonedStyles) {
+    retryCounts.delete(styleKey);
+    retryDelays.delete(styleKey);
+    retryNotBefore.delete(styleKey);
+  }
+  abandonedStyles.clear();
+  for (const listener of styleListeners) listener();
+});
 const retryDelays = new Map<string, number>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 // When the backoff after a style's latest failure ends, on the monotonic clock so a wall-clock step
@@ -315,23 +328,37 @@ export function renderAvatarInto(
     if (svg === null) element.dataset.state = 'error';
     else delete element.dataset.state;
   };
-  const status = avatarStyleStatus(avatarKey);
-  if (status !== 'loading') {
+  if (avatarStyleStatus(avatarKey) === 'ready') {
     draw();
     return () => {};
   }
-  element.dataset.state = 'loading';
-  const stopWaiting = waitForAvatarStyle(avatarKey);
-  const unsubscribe = subscribeToAvatarStyles(() => {
-    if (avatarStyleStatus(avatarKey) === 'loading') return;
-    release();
-    draw();
-  });
-  function release(): void {
-    unsubscribe();
-    stopWaiting();
-  }
-  return release;
+  let stopWaiting: (() => void) | null = null;
+  let unsubscribe: (() => void) | null = null;
+  const update = () => {
+    const status = avatarStyleStatus(avatarKey);
+    if (status === 'loading') {
+      element.dataset.state = 'loading';
+      stopWaiting ??= waitForAvatarStyle(avatarKey);
+      return;
+    }
+    stopWaiting?.();
+    stopWaiting = null;
+    if (status === 'ready') {
+      unsubscribe?.();
+      draw();
+      return;
+    }
+    // Failed: keep listening, since a style given up on is tried again when the browser is back online.
+    element.innerHTML = '';
+    element.dataset.state = 'error';
+  };
+  unsubscribe = subscribeToAvatarStyles(update);
+  update();
+  return () => {
+    unsubscribe?.();
+    stopWaiting?.();
+    stopWaiting = null;
+  };
 }
 
 /**

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { hydrateRoot } from 'react-dom/client';
 import { Avatar } from '@/components/avatar';
+import { renderAvatarInto } from '@/lib/avatar-svg';
 
 const avatarConstructor = jest.fn();
 
@@ -26,6 +27,7 @@ const slowStyle = new Promise<string>((resolve) => {
   releaseSlowStyle = resolve;
 });
 const brokenLoad = jest.fn(() => Promise.reject(new Error('chunk failed')));
+const goneLoad = jest.fn<Promise<string>, []>(() => Promise.reject(new Error('chunk 404')));
 const flakyLoad = jest
   .fn<Promise<string>, []>()
   .mockRejectedValueOnce(new Error('chunk failed'))
@@ -37,6 +39,7 @@ jest.mock('@/lib/avatars', () => ({
     'slow': { load: () => slowStyle },
     'broken': { load: () => brokenLoad() },
     'flaky': { load: () => flakyLoad() },
+    'gone': { load: () => goneLoad() },
     'bad': { load: () => Promise.resolve('badStyle') },
     'initial-face': {
       load: () => Promise.resolve('initialFaceStyle'),
@@ -315,6 +318,34 @@ describe('Avatar', () => {
       expect(container.firstElementChild).not.toHaveAttribute('data-state');
       expect(avatarConstructor).toHaveBeenLastCalledWith('flakyStyle', expect.objectContaining({ seed: 'Alice' }));
     } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a style given up on is tried again when the browser comes back online', async () => {
+    jest.useFakeTimers();
+    const holder = document.createElement('span');
+    let release: (() => void) | null = null;
+    try {
+      const { container } = render(<Avatar avatarKey="gone:1" displayName="Alice" />);
+      release = renderAvatarInto(holder, 'gone:1', 'Alice', 'holder');
+      await act(() => jest.advanceTimersByTimeAsync(5000 + 10_000 + 20_000 + 40_000 + 60_000));
+      expect(goneLoad).toHaveBeenCalledTimes(6);
+      expect(container.firstElementChild).toHaveAttribute('data-state', 'error');
+      expect(holder.dataset.state).toBe('error');
+
+      goneLoad.mockResolvedValue('goneStyle');
+      await act(async () => {
+        globalThis.dispatchEvent(new Event('online'));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+
+      expect(goneLoad).toHaveBeenCalledTimes(7);
+      expect(container.firstElementChild).not.toHaveAttribute('data-state');
+      expect(holder.dataset.state).toBeUndefined();
+      expect(holder.innerHTML).toContain('dicebear-svg');
+    } finally {
+      release?.();
       jest.useRealTimers();
     }
   });
