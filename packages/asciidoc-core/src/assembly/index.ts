@@ -1,5 +1,6 @@
 export {
   assembleIncludes,
+  MAX_INCLUDED_CHARACTERS,
   type AssembleIncludesDependencies,
   type AssembleIncludesOptions,
   type AssembleIncludesResult,

@@ -35,6 +35,13 @@ function holdsMermaidBlock(content: string): boolean {
 const INCLUDE_WORD = /\binclude::/;
 
 /**
+ * How many characters of includes the pre-pass assembles at most. It runs on the main thread for every
+ * preview render, so it takes far less than the worker's own limit; a diagram past it is not drawn
+ * ahead and shows the worker's diagnostic instead.
+ */
+export const DOCUMENT_TEXT_CHARACTERS = 4 * 1024 * 1024;
+
+/**
  * The document text the main-thread mermaid pre-pass scans: the render root with its includes.
  *
  * Both the live preview and the one-click export render the project from the RENDER ROOT
@@ -56,6 +63,7 @@ export function documentTextOf(snapshot: ProjectSnapshot): DocumentText {
   const { content, sourceMap } = assembleIncludes(rootPath, (path) => files[path] ?? null, {
     seedAttributes: apiAttributeSeed(snapshot.attributes),
     withSourceMap: true,
+    maxIncludedCharacters: DOCUMENT_TEXT_CHARACTERS,
   });
   return {
     text: content,

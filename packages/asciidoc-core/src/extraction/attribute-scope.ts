@@ -289,6 +289,18 @@ function lineCount(content: string): number {
   return lines;
 }
 
+/** The walk of one file: its step, and the end of the file. */
+interface FileFold {
+  /**
+   * Folds one document-order event of the file into the walk's attributes.
+   *
+   * @param event - The file's next event, in document order.
+   */
+  readonly apply: (event: WalkEvent) => void;
+  /** Ends what the file left open: a region the render leaves out ends with the file. */
+  readonly finish: () => void;
+}
+
 /** A walk's step, and whether it has applied every include so far. */
 interface AttributeFold {
   /**
@@ -343,13 +355,32 @@ function attributeFolder(
     apply();
   };
   const conditionScope = gatingScope(seed, attributes, unsets);
-  const folderFor = (ancestors: readonly string[], fileId: string, rendered: boolean): ((event: WalkEvent) => void) => {
+  const folderFor = (ancestors: readonly string[], fileId: string, rendered: boolean): FileFold => {
     const regions = new ConditionalRegionStack();
     const chain = [...ancestors, fileId];
     // How many regions are open, and the journal of the outermost one the render leaves out.
     let depth = 0;
     let undo: { readonly depth: number; readonly journal: (typeof journals)[number] } | null = null;
-    return (event) => {
+    // Ends the outermost region the render leaves out: every value changed inside it returns to what it
+    // was before it opened, as the render never saw them.
+    const closeSkippedRegion = (): void => {
+      if (undo === null) return;
+      const { journal } = undo;
+      journals.splice(journals.indexOf(journal), 1);
+      if (journals.length === 0) unaffordableInSkipped = false;
+      for (const [name, before] of journal) {
+        change(name, () => {
+          if (before.value === undefined) attributes.delete(name);
+          else attributes.set(name, before.value);
+          if (before.unset) unsets.add(name);
+          else unsets.delete(name);
+        });
+      }
+      undo = null;
+    };
+    // Regions are file-local, as the include assembler keeps them: one a file leaves open ends with it.
+    const finish = closeSkippedRegion;
+    const apply = (event: WalkEvent): void => {
       if (event.kind === 'region-open') {
         const wasActive = regions.isActive();
         regions.open(event.line, conditionScope);
@@ -361,20 +392,7 @@ function attributeFolder(
         return;
       }
       if (event.kind === 'region-close') {
-        if (undo !== null && undo.depth === depth) {
-          const { journal } = undo;
-          journals.splice(journals.indexOf(journal), 1);
-          if (journals.length === 0) unaffordableInSkipped = false;
-          for (const [name, before] of journal) {
-            change(name, () => {
-              if (before.value === undefined) attributes.delete(name);
-              else attributes.set(name, before.value);
-              if (before.unset) unsets.add(name);
-              else unsets.delete(name);
-            });
-          }
-          undo = null;
-        }
+        if (undo !== null && undo.depth === depth) closeSkippedRegion();
         regions.close();
         depth = Math.max(0, depth - 1);
         return;
@@ -412,11 +430,13 @@ function attributeFolder(
       if (shown) renderedExpansions += 1;
       else skippedExpansions += 1;
       replayed += part.length;
-      const applyIncluded = folderFor(chain, includedId, shown);
-      for (const inner of part) applyIncluded(inner);
+      const included = folderFor(chain, includedId, shown);
+      for (const inner of part) included.apply(inner);
+      included.finish();
     };
+    return { apply, finish };
   };
-  return { apply: folderFor([], includes.fileId, true), complete: () => !unaffordable && !unaffordableInSkipped };
+  return { apply: folderFor([], includes.fileId, true).apply, complete: () => !unaffordable && !unaffordableInSkipped };
 }
 
 /**

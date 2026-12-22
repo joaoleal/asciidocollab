@@ -404,3 +404,13 @@ test('the outline lists Markdown and two-line titles', () => {
 test('the outline leaves out a marker repeated after the title', () => {
   expect(getOutline('## Setup ##\n\n== In C# ==\n\n## C#\n').map(({ title }) => title)).toEqual(['Setup', 'In C#', 'C#']);
 });
+
+describe('asciidoc-outline levels headings by the regions it keeps them by', () => {
+  test('a :leveloffset: in a region its scope closes moves no heading, with no include context', () => {
+    const state = EditorState.create({
+      doc: '= Doc\n\nifdef::print-only[]\n:leveloffset: +1\nendif::[]\n\n== After\n',
+      extensions: [outlineField, asciidocExtension, outlineResolvedScopeFacet.of(() => new Map())],
+    });
+    expect(state.field(outlineField).find((entry) => entry.title === 'After')?.level).toBe(1);
+  });
+});

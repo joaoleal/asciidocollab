@@ -126,7 +126,9 @@ function extractHeadings(state: EditorState): SectionOutlineEntry[] {
   // without a context does no I/O and cannot fail this way, so the fallback is safe.
   let headingLevels: readonly HeadingLevelInfo[];
   try {
-    headingLevels = computeHeadingLevels(documentText, inheritedOffset(state), includeContext(state));
+    // Without an include context, the levels decide regions with the scope the inactive lines above are
+    // decided with, so a heading the outline keeps is leveled by the same regions.
+    headingLevels = computeHeadingLevels(documentText, inheritedOffset(state), includeContext(state), scope);
   } catch {
     headingLevels = computeHeadingLevels(documentText, inheritedOffset(state), undefined, scope);
   }

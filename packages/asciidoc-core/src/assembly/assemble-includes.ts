@@ -9,6 +9,14 @@ import {
   applyLevelOffsetEntry,
 } from '../extraction';
 import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, selectIncludedPart } from '../extraction/include-selectors';
+
+/**
+ * A ceiling on the characters all the includes of one assembly take between them. The expansion limit
+ * bounds how many includes are expanded, not how large they are: a few thousand expansions of a large
+ * file would build a string of gigabytes, on the main thread for the PDF diagram pre-pass. Ample for any
+ * real book (16 Mi characters); once spent, every further include is gated off with the `limit` reason.
+ */
+export const MAX_INCLUDED_CHARACTERS = 16 * 1024 * 1024;
 import {
   ConditionalRegionStack,
   parseConditional,
@@ -128,6 +136,8 @@ export interface AssembleIncludesOptions {
   maxDepth?: number;
   /** Global ceiling on the total number of include expansions across the whole assembly. */
   maxExpansions?: number;
+  /** Global ceiling on the characters every include takes between them; {@link MAX_INCLUDED_CHARACTERS} by default. */
+  maxIncludedCharacters?: number;
   /** Attribute state already in effect where the root's content begins (intrinsics + API attributes). */
   seedAttributes?: ReadonlyMap<string, string>;
   /** When false, suppress included bodies (hide mode) while preserving attribute state. */
@@ -348,8 +358,11 @@ export function assembleIncludes(
   const { readFile, resolveSandboxedPath, buildPlaceholder } = dependencies;
   const maxDepth = options.maxDepth ?? MAX_INCLUDE_DEPTH;
   const maxExpansions = options.maxExpansions ?? MAX_INCLUDE_EXPANSIONS;
+  const maxIncludedCharacters = options.maxIncludedCharacters ?? MAX_INCLUDED_CHARACTERS;
   // Total include expansions performed so far, across every path of the walk — the global fan-out budget.
   let expansions = 0;
+  // Characters the expanded includes took so far, across every path of the walk — the global size budget.
+  let includedCharacters = 0;
   const unresolved: AssembledIncludeRejection[] = [];
   // Attribute values accumulate across the assembled tree so `include::{partsdir}/x.adoc[]`
   // resolves like Asciidoctor (document order; a parent's definitions are in scope for its includes).
@@ -507,7 +520,7 @@ export function assembleIncludes(
       // total budget is spent, refuse further expansions so the worker cannot be driven to OOM by
       // attacker-authored content. Only a real expansion (a found target) counts — a not-found read
       // above expands nothing, so it must not deplete the budget and gate off later valid includes.
-      if (expansions >= maxExpansions) {
+      const refuseOverLimit = (): string[] => {
         unresolved.push({ from: path, target: rawTarget, reason: 'limit' });
         if (!emit) return [];
         if (hideMode) {
@@ -515,12 +528,17 @@ export function assembleIncludes(
         }
         if (sources !== null) sources.push({ path, sourceLine: directiveLine });
         return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
-      }
-      expansions += 1;
+      };
+      if (expansions >= maxExpansions) return refuseOverLimit();
       // Partial include: slice the RAW child source by `tags=`/`lines=` BEFORE expansion. A
       // non-matching or out-of-range selection inlines as no content.
       const part = selectIncludedPart(rawContent, attributeList);
       const childSource = part.text;
+      // The size budget: what the include takes counts, so a large file included many times cannot
+      // build an unbounded document.
+      if (includedCharacters + childSource.length > maxIncludedCharacters) return refuseOverLimit();
+      expansions += 1;
+      includedCharacters += childSource.length;
       // The child renders at the offset in effect here plus its include's `leveloffset=` option.
       // The `leveloffset=` OPTION form is include-scoped (Asciidoctor restores the offset after the
       // include ends), so the parent emits an absolute set before the child and an absolute restore

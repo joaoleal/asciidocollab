@@ -687,6 +687,25 @@ describe('resolveRenderedPositionsAt behind a region the render skips that inclu
   });
 });
 
+describe('resolveRenderedPositionsAt after an included file leaves a skipped region open', () => {
+  test('ends the region with the file, so nothing it set reaches the includer', () => {
+    const files = new Map([
+      ['chapter.adoc', 'ifdef::backend-pdf[]\n:imagesdir: pdf-img\n'],
+    ]);
+    const main = 'include::chapter.adoc[]\n\nimage::a.png[]\n';
+    const [position] = resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+      includes: {
+        fileId: 'main.adoc',
+        readContent: (id) => files.get(id) ?? null,
+        resolveInclude: (_from, target) => target,
+        seedAttributes: new Map([['backend-html5', '']]),
+      },
+    });
+    expect(position.scope.has('imagesdir')).toBe(false);
+    expect(position.complete).toBe(true);
+  });
+});
+
 describe('resolveRenderedPositionsAt when the work budget runs out', () => {
   test('marks the positions after an include it could not afford as incomplete', () => {
     const main = 'image::before.png[]\ninclude::a.adoc[]\nimage::after.png[]\n';

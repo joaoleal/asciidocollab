@@ -1,4 +1,5 @@
 import {
+  MAX_INCLUDED_CHARACTERS,
   assembleIncludes,
   type AssembleIncludesDependencies,
   type SandboxPathResolver,
@@ -153,6 +154,24 @@ describe('assembleIncludes shared primitive', () => {
     expect(result.content).toContain(':kept: yes');
     expect(result.content).not.toContain('skipped');
     expect(result.content).not.toContain('inline');
+  });
+
+  it('expands no include past its share of included characters', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::big.adoc[]\ninclude::big.adoc[]\ninclude::big.adoc[]',
+      'big.adoc': 'x'.repeat(100),
+    }), { maxIncludedCharacters: 250 });
+    expect(result.content.split('x'.repeat(100))).toHaveLength(3);
+    expect(result.unresolved).toEqual([{ from: 'main.adoc', target: 'big.adoc', reason: 'limit' }]);
+  });
+
+  it('bounds the included characters by default', () => {
+    expect(MAX_INCLUDED_CHARACTERS).toBeGreaterThan(0);
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::big.adoc[]\n'.repeat(3),
+      'big.adoc': 'x'.repeat(Math.ceil(MAX_INCLUDED_CHARACTERS / 2)),
+    }));
+    expect(result.unresolved).toEqual([{ from: 'main.adoc', target: 'big.adoc', reason: 'limit' }]);
   });
 
   it('hide mode suppresses the body but preserves attribute state via a placeholder', () => {

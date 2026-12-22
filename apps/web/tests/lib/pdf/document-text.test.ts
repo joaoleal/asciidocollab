@@ -1,5 +1,5 @@
 import type { ProjectSnapshot } from '@asciidocollab/asciidoc-pdf';
-import { documentTextOf } from '@/lib/pdf/document-text';
+import { DOCUMENT_TEXT_CHARACTERS, documentTextOf } from '@/lib/pdf/document-text';
 
 /** A snapshot of `files` rendered from `main.adoc`. */
 function snapshotOf(files: Record<string, string>, attributes: Record<string, string> = {}): ProjectSnapshot {
@@ -53,6 +53,16 @@ describe('documentTextOf', () => {
   it('reads a soft-default render option by its value', () => {
     const files = { 'main.adoc': 'ifdef::doctype-book[]\ninclude::chapter.adoc[]\nendif::[]\n', 'chapter.adoc': DIAGRAM };
     expect(documentTextOf(snapshotOf(files, { doctype: 'book@' })).text).toContain('graph TD');
+  });
+
+  it('takes no more of the includes than the main thread can afford to assemble', () => {
+    const big = 'x'.repeat(Math.ceil(DOCUMENT_TEXT_CHARACTERS / 2));
+    const { text } = documentTextOf(snapshotOf({
+      'main.adoc': `include::big.adoc[]\ninclude::big.adoc[]\ninclude::big.adoc[]\n${DIAGRAM}`,
+      'big.adoc': big,
+    }));
+    expect(text.length).toBeLessThan(DOCUMENT_TEXT_CHARACTERS + 1000);
+    expect(text).toContain('graph TD; A-->B;');
   });
 
   it('is empty when the root file is missing', () => {
