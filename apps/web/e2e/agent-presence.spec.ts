@@ -13,6 +13,8 @@ const OUTSIDE = 'The licence is elsewhere.';
 const INSTALL = `= Installing\n\n${FIRST}\n${SECOND}\n\n${OUTSIDE}\n`;
 /** The two lines of the first paragraph, as an agent names them. */
 const STEPS = [3, 4];
+/** An agent claims lines only where it may suggest or edit; this project lets agents suggest. */
+const CLAIMING = 'projects:read files:read review:write';
 /** How soon a person with the file open has to see an agent come or go. */
 const SOON = { timeout: 5000 };
 
@@ -36,8 +38,8 @@ test('a person sees where an agent works and keeps typing there, while another a
     projectIds.push(bookId);
     await required('allow suggestions', await page.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'SUGGEST_ONLY' } }));
     const fileId = await createAdocFile(page, bookId, 'install.adoc', INSTALL);
-    const writer = await connectAgent(page, agentContext, writerName, bookName, 'projects:read files:read');
-    const rival = await connectAgent(page, agentContext, rivalName, bookName, 'projects:read files:read');
+    const writer = await connectAgent(page, agentContext, writerName, bookName, CLAIMING);
+    const rival = await connectAgent(page, agentContext, rivalName, bookName, CLAIMING);
     const sessions = `/agent/v1/projects/${bookId}/edit-sessions`;
     const open = ({ agent, accessToken }: ConnectedAgent) =>
       agentRequest(agentContext, agent, 'POST', sessions, {
