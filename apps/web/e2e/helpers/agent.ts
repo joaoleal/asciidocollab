@@ -97,20 +97,25 @@ export interface AgentAnswer {
  * @param options.form - Form fields, sent url-encoded.
  * @param options.accessToken - The access token, sent as `Authorization: DPoP`.
  * @param options.json - A JSON body for the agent API.
+ * @param options.bytes - A raw body, such as an upload, sent as `options.contentType`.
+ * @param options.contentType - The media type of `options.bytes`.
  * @param options.timeout - Most milliseconds to wait for the whole body; 0 for an event stream that stays open.
  * @returns The answer.
  */
 export async function agentRequest(
   request: APIRequestContext,
   agent: DemoAgent,
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
-  options: { form?: Record<string, string>; accessToken?: string; json?: object; timeout?: number } = {},
+  options: { form?: Record<string, string>; accessToken?: string; json?: object; bytes?: Buffer; contentType?: string; timeout?: number } = {},
 ): Promise<AgentAnswer> {
   for (let attempt = 0; ; attempt += 1) {
-    const headers: Record<string, string> = { dpop: dpopProof(agent, method, path, options.accessToken) };
+    // The proof names the path without its query, as the server compares it.
+    const headers: Record<string, string> = { dpop: dpopProof(agent, method, path.split('?', 1)[0] ?? path, options.accessToken) };
     if (options.accessToken !== undefined) headers['authorization'] = `DPoP ${options.accessToken}`;
-    const response = await request.fetch(`${agent.api}${path}`, { method, headers, form: options.form, data: options.json, timeout: options.timeout });
+    if (options.contentType !== undefined) headers['content-type'] = options.contentType;
+    const data = options.bytes ?? options.json;
+    const response = await request.fetch(`${agent.api}${path}`, { method, headers, form: options.form, data, timeout: options.timeout });
     const answerHeaders = response.headers();
     const nonce = answerHeaders['dpop-nonce'];
     if (nonce !== undefined) agent.nonce = nonce;

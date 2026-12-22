@@ -343,6 +343,10 @@ jobs:
           ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SOURCE_RATE_LIMIT_MAX: 10000
           # 20 clones per hour in production; the clone spec alone spends six per attempt.
           ASCIIDOCOLLAB_PROJECT_CLONE_RATE_LIMIT_MAX: 10000
+          # The agent specs connect back to back through the device flow as one account; 10 code checks a
+          # minute refuse the last of them. Matches scripts/ci/e2e-local.sh.
+          ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_VERIFY_RATE_LIMIT_MAX: 10000
+          ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_AUTHORIZATION_RATE_LIMIT_MAX: 10000
 
       - name: Wait for API to be ready
         run: |

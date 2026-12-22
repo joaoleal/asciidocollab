@@ -90,6 +90,7 @@ const PREFERENCE_SPECS = [
 const AGENT_SETTING_SPECS = [
   '**/agent-connect.spec.ts',
   '**/agent-edits.spec.ts',
+  '**/agent-files.spec.ts',
   '**/agent-oversight.spec.ts',
   '**/agent-policy.spec.ts',
   '**/agent-presence.spec.ts',

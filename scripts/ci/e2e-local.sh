@@ -145,6 +145,11 @@ export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SOURCE_RATE_LIMIT_MAX=10000
 # in the same way the render-config one was — the dialog reports "too many clones recently" and the
 # test fails on an assertion about the copy that was never made.
 export ASCIIDOCOLLAB_PROJECT_CLONE_RATE_LIMIT_MAX=10000
+# Every agent spec connects its agents through the device flow as the one test account, and the agent
+# specs run back to back: at the production 10 code checks a minute the last of them is refused with
+# "Too many wrong codes", though no code was wrong.
+export ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_VERIFY_RATE_LIMIT_MAX=10000
+export ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_AUTHORIZATION_RATE_LIMIT_MAX=10000
 
 # PDF converter-extension drop folder. The default (/data/pdf-extensions) is a production bind mount
 # that does not exist here, and a missing folder is deliberately the "no extensions offered" case —
