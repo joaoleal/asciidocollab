@@ -1,23 +1,20 @@
 /**
  * @file Starts the real MCP server in front of the agent interface stand-in, and connects agents to it
- * through the real MCP SDK client, each signing its own DPoP proofs the way an MCP client must.
+ * through the real MCP SDK client, each sending its Bearer token the way an MCP client must.
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AgentApiClient } from '../../src/agent-api-client.js';
 import type { AgentApiSession } from '../../src/agent-api-client.js';
-import { generateDpopKey, signDpopProof } from '../../src/dpop.js';
-import type { DpopKey } from '../../src/dpop.js';
 import { createMcpHttpServer } from '../../src/server.js';
 import type { McpHttpServer, McpServerSettings } from '../../src/server.js';
-import { FakeAgentApi } from './fake-agent-api.js';
+import { FakeAgentApi, TEST_INTERNAL_SECRET } from './fake-agent-api.js';
 
 export const PUBLIC_URL = 'https://docs.example.test';
 export const MCP_URL = `${PUBLIC_URL}/mcp`;
 
-/** An agent: its key and the MCP token it holds. */
+/** An agent: the MCP token it holds now. */
 export interface TestAgent {
-  readonly key: DpopKey;
   token: string;
 }
 
@@ -28,7 +25,7 @@ export interface McpHarness {
   /** The local address of `/mcp`, where requests are actually sent. */
   readonly localUrl: string;
   /**
-   * Makes an agent with its own key and an MCP token the stand-in knows.
+   * Makes an agent with an MCP token the stand-in knows.
    *
    * @param grantId - The grant the token acts under.
    * @param token - The token; a fresh one by default.
@@ -36,20 +33,19 @@ export interface McpHarness {
    */
   agent(grantId: string, token?: string): TestAgent;
   /**
-   * Connects an agent with the MCP SDK client, every request signed with the agent's key.
+   * Connects an agent with the MCP SDK client, every request carrying the token the agent then holds.
    *
    * @param agent - The agent.
    * @returns The connected client and its transport.
    */
   connect(agent: TestAgent): Promise<{ client: Client; transport: StreamableHTTPClientTransport }>;
   /**
-   * Signs the credentials of one MCP request.
+   * Words the credentials of one MCP request.
    *
    * @param agent - The agent.
-   * @param method - The HTTP method; POST by default.
-   * @returns The `Authorization` and `DPoP` headers.
+   * @returns The `Authorization` header.
    */
-  authHeaders(agent: TestAgent, method?: string): Record<string, string>;
+  authHeaders(agent: TestAgent): Record<string, string>;
   /**
    * Stops the clients, the MCP server and the stand-in.
    *
@@ -59,17 +55,13 @@ export interface McpHarness {
 }
 
 /**
- * Signs the credentials of one MCP request.
+ * Words the credentials of one MCP request.
  *
  * @param agent - The agent.
- * @param method - The HTTP method.
- * @returns The `Authorization` and `DPoP` headers.
+ * @returns The `Authorization` header.
  */
-function authHeaders(agent: TestAgent, method = 'POST'): Record<string, string> {
-  return {
-    authorization: `DPoP ${agent.token}`,
-    dpop: signDpopProof(agent.key, { method, url: MCP_URL, accessToken: agent.token, now: Date.now() }),
-  };
+function authHeaders(agent: TestAgent): Record<string, string> {
+  return { authorization: `Bearer ${agent.token}` };
 }
 
 /** Settings the tests start from. */
@@ -84,7 +76,6 @@ export const TEST_SETTINGS: McpServerSettings = {
   streamMaxAgeMs: 2 * 60 * 60_000,
   failedAuthentication: { max: 30, windowMs: 60_000 },
   maxUploadBytes: 1_048_576,
-  maxRememberedProofs: 100_000,
   trustedProxies: [],
   maxBodyReads: { total: 8, perAddress: 2 },
 };
@@ -144,8 +135,7 @@ export async function startMcpHarness(overrides: Partial<McpServerSettings> = {}
   await api.start();
   const clientOptions: ConstructorParameters<typeof AgentApiClient>[0] = {
     apiUrl: api.apiUrl,
-    publicUrl: PUBLIC_URL,
-    key: generateDpopKey(),
+    internalSecret: TEST_INTERNAL_SECRET,
     requestTimeoutMs: 5000,
     maxResponseBytes: 4 * 1_048_576,
   };
@@ -162,15 +152,15 @@ export async function startMcpHarness(overrides: Partial<McpServerSettings> = {}
     localUrl,
     agent(grantId, token) {
       tokens += 1;
-      const agent: TestAgent = { key: generateDpopKey(), token: token ?? `mcp-token-${tokens}` };
-      api.issueMcpToken(agent.token, grantId, agent.key.thumbprint);
+      const agent: TestAgent = { token: token ?? `mcp-token-${tokens}` };
+      api.issueMcpToken(agent.token, grantId);
       return agent;
     },
     async connect(agent) {
       const transport = new StreamableHTTPClientTransport(new URL(localUrl), {
         fetch: async (url, init) => {
           const headers = new Headers(init?.headers);
-          for (const [name, value] of Object.entries(authHeaders(agent, init?.method ?? 'GET'))) headers.set(name, value);
+          for (const [name, value] of Object.entries(authHeaders(agent))) headers.set(name, value);
           return fetch(url, { ...init, headers });
         },
       });

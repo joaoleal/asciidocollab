@@ -1,28 +1,23 @@
-import { signDpopProof } from './dpop.js';
-import type { DpopKey } from './dpop.js';
+import { createHash, timingSafeEqual } from 'node:crypto';
 
-/** The credentials an agent sent with the MCP request being served: its MCP token and DPoP proof. */
+/** The credentials an agent sent with the MCP request being served. */
 export interface SubjectCredentials {
   /** The MCP-audience access token. */
   readonly mcpToken: string;
-  /** The `DPoP` proof of the MCP request, forwarded as `subject_dpop`. */
-  readonly proof: string;
   /**
    * The assistant's address as this server worked it out, never as the assistant named it. It goes to the
-   * agent interface in `X-Forwarded-For`, which believes it from this server alone, so that failures and the
-   * token endpoint's limit count each assistant apart rather than every assistant as this server.
+   * API in `X-Forwarded-For`, which believes it from this server alone, so that failures count each
+   * assistant apart rather than every assistant as this server.
    */
   readonly clientAddress?: string;
 }
 
-/** Where the client sends its requests and how it signs them. */
+/** Where the client sends its requests and how it proves itself there. */
 export interface AgentApiClientOptions {
   /** Base URL the requests go to (the API's address on the network this server shares with it). */
   readonly apiUrl: string;
-  /** The public base URL: every proof names it, as the API expects. */
-  readonly publicUrl: string;
-  /** This server's own DPoP key. */
-  readonly key: DpopKey;
+  /** The service secret the API answers this server for. */
+  readonly internalSecret: string;
   /** How long one call may take, in milliseconds. */
   readonly requestTimeoutMs: number;
   /** The largest answer read, in bytes. */
@@ -55,31 +50,31 @@ export interface AgentApiResponse {
   readonly body: Buffer;
 }
 
-/** The token endpoint refused an exchange; its body is never kept beyond the OAuth error code. */
+/** The API refused an exchange; nothing of its answer is kept beyond the error code. */
 export class ExchangeRefusedError extends Error {
   /**
-   * @param status - The token endpoint's status.
-   * @param code - Its OAuth `error` code.
-   * @param retryAfter - Seconds after which asking again may succeed, when the endpoint named them.
+   * @param status - The status of the answer; 401 when no exchange could be asked for.
+   * @param code - Its `error` code.
+   * @param retryAfter - Seconds after which asking again may succeed, when the API named them.
    */
   constructor(
     readonly status: number,
     readonly code: string,
     readonly retryAfter?: number,
   ) {
-    super(`The token exchange was refused: ${code}`);
+    super(`The token exchange was refused with ${status}: ${code}`);
     this.name = 'ExchangeRefusedError';
   }
 
   /**
-   * Whether the refusal says nothing against the token: a rate limit, a paused grant or agents switched off
-   * for now, after which the same token works again. A token endpoint answers `access_denied` to an
-   * exchange only for the last of these.
+   * Whether the token itself is refused. Every other refusal says nothing against it: a limit, a paused
+   * grant, agents switched off, or an API that does not know this server's secret. Telling an assistant
+   * otherwise would make it throw a good token away.
    *
-   * @returns True when the same credentials may be accepted later.
+   * @returns True for a 401 alone.
    */
-  get isTemporary(): boolean {
-    return this.status === 429 || this.code === 'temporarily_unavailable' || this.code === 'access_denied';
+  get refusesToken(): boolean {
+    return this.status === 401;
   }
 }
 
@@ -93,9 +88,11 @@ export function secondsIn(value: string | null): number | undefined {
   return value !== null && /^\d{1,9}$/.test(value) ? Number(value) : undefined;
 }
 
-/** RFC 8693 names. */
-const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange';
-const ACCESS_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:access_token';
+/** The form of a Bearer token (RFC 6750). */
+export const BEARER_TOKEN = /^[\w\-.~+/]+=*$/;
+
+/** An error code as OAuth words one; anything else is not repeated. */
+const ERROR_CODE = /^[a-z_]{1,64}$/;
 
 /**
  * An exchanged token is used until less than this much of its life is left; a token that lives no
@@ -108,18 +105,18 @@ interface HeldToken {
   readonly token: string;
   /** When it is exchanged again rather than used. */
   readonly renewAt: number;
+  /** SHA-256 of the MCP token it was exchanged for; the MCP token itself is not kept. */
+  readonly subjectHash: Buffer;
 }
 
 /**
- * Tells whether a 401 or 400 asks for the server nonce (RFC 9449 §8 and §9).
+ * Hashes a token, so that tokens are compared and kept track of without holding them.
  *
- * @param response - The answer.
- * @param oauthCode - The OAuth `error` of a token-endpoint answer, when read.
- * @returns True for `use_dpop_nonce`.
+ * @param token - An MCP token.
+ * @returns Its SHA-256.
  */
-function asksForNonce(response: { status: number; headers: Headers }, oauthCode?: string): boolean {
-  if (oauthCode === 'use_dpop_nonce') return true;
-  return response.status === 401 && (response.headers.get('www-authenticate') ?? '').includes('error="use_dpop_nonce"');
+export function tokenHash(token: string): Buffer {
+  return createHash('sha256').update(token).digest();
 }
 
 /**
@@ -153,25 +150,26 @@ async function boundedBody(response: Response, limit: number): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-/** What a session shares with its client: addresses, key, limits, clock and the current server nonce. */
+/** What a session shares with its client. */
 interface ClientState {
   readonly options: AgentApiClientOptions;
   readonly now: () => number;
-  nonce: string | undefined;
 }
 
 /**
- * One MCP session's view of the agent interface. It exchanges the agent's MCP token once, keeps the
- * exchanged token in memory, uses it until a minute of its life is left (half, for one living a minute or less) or the agent
- * interface refuses it, and only then exchanges again, with the credentials of the MCP request being
- * served. Every call is signed with this server's own key; the MCP token itself never reaches the agent
- * interface.
+ * One MCP session's view of the agent interface. It exchanges the agent's MCP token, keeps the exchanged
+ * token in memory, uses it until a minute of its life is left (half, for one living a minute or less) or
+ * the agent interface refuses it, and only then exchanges again, with the credentials of the MCP request
+ * being served. The MCP token itself never reaches the agent interface.
  */
 export class AgentApiSession {
   private held: HeldToken | null = null;
-  private pending: Promise<HeldToken> | null = null;
+  /** Exchanges under way by the hash of their MCP token: one token's refusal is never another's. */
+  private readonly pending = new Map<string, Promise<HeldToken>>();
   /** The address of the assistant of the latest MCP request, for calls made without one. */
   private clientAddress: string | undefined;
+  private refused = false;
+  private closed = false;
 
   /**
    * @param state - What the session shares with its client.
@@ -181,9 +179,9 @@ export class AgentApiSession {
   /**
    * Exchanges the agent's MCP token for an agent-interface token now, replacing the one held.
    *
-   * @param subject - The MCP token and the proof of the request it came with.
+   * @param subject - The credentials of the MCP request.
    * @returns Resolves once the new token is held.
-   * @throws {ExchangeRefusedError} When the token endpoint refuses.
+   * @throws {ExchangeRefusedError} When the API refuses.
    */
   async exchange(subject: SubjectCredentials): Promise<void> {
     this.remember(subject);
@@ -192,16 +190,47 @@ export class AgentApiSession {
   }
 
   /**
-   * Forgets the held token, as when the MCP session ends.
+   * Tells whether the token held is still good to use and came from this MCP token, which is then live:
+   * the exchanged token never outlives it. Compared in constant time.
+   *
+   * @param mcpToken - The MCP token a request carries.
+   * @returns True when the request needs no exchange.
    */
-  close(): void {
-    this.held = null;
-    this.pending = null;
+  holdsFor(mcpToken: string): boolean {
+    return this.held !== null && this.state.now() < this.held.renewAt && timingSafeEqual(this.held.subjectHash, tokenHash(mcpToken));
   }
 
   /**
-   * Calls the agent interface. A nonce challenge is answered once; a refused token is exchanged again
-   * once, with the given credentials.
+   * Whether the agent interface refused the token held, well within its life, and none has replaced it:
+   * it, or the MCP token it came from, was revoked.
+   *
+   * @returns True until another token is held.
+   */
+  get wasRefused(): boolean {
+    return this.refused;
+  }
+
+  /**
+   * Takes over the token another session holds, once it is known to act under the same grant. Calls under
+   * way go on: one whose old token is refused finds the new one.
+   *
+   * @param other - The session the token was exchanged on; not used afterwards.
+   */
+  adopt(other: AgentApiSession): void {
+    if (this.closed || other.held === null) return;
+    this.hold(other.held);
+  }
+
+  /**
+   * Forgets the held token, as when the MCP session ends; nothing is exchanged afterwards.
+   */
+  close(): void {
+    this.closed = true;
+    this.held = null;
+  }
+
+  /**
+   * Calls the agent interface. A refused token is exchanged again once, with the given credentials.
    *
    * @param request - Method, path, body and headers to send.
    * @param subject - The credentials of the MCP request being served, or null when none is (a
@@ -212,16 +241,17 @@ export class AgentApiSession {
    */
   async call(request: AgentApiRequest, subject: SubjectCredentials | null): Promise<AgentApiResponse> {
     this.remember(subject);
-    let held = await this.token(subject);
-    let response = await this.send(request, held.token);
-    if (asksForNonce(response)) response = await this.send(request, held.token);
-    if (response.status === 401 && subject !== null) {
+    const held = await this.token(subject);
+    const response = await this.send(request, held.token);
+    if (response.status !== 401) return response;
+    // Another request may have brought a newer token meanwhile; only the refused one is forgotten.
+    if (this.held === held) {
       this.held = null;
-      held = await this.token(subject);
-      response = await this.send(request, held.token);
-      if (asksForNonce(response)) response = await this.send(request, held.token);
+      this.refused = true;
     }
-    return response;
+    if (subject === null) return response;
+    const renewed = await this.token(subject);
+    return this.send(request, renewed.token);
   }
 
   /**
@@ -236,92 +266,99 @@ export class AgentApiSession {
   async stream(path: string, subject: SubjectCredentials | null, signal: AbortSignal): Promise<Response> {
     this.remember(subject);
     const held = await this.token(subject);
-    let response = await this.fetch({ method: 'GET', path, headers: { accept: 'text/event-stream' } }, held.token, signal);
-    if (asksForNonce(response)) {
-      await response.body?.cancel();
-      response = await this.fetch({ method: 'GET', path, headers: { accept: 'text/event-stream' } }, held.token, signal);
-    }
-    return response;
+    return this.fetch({ method: 'GET', path, headers: { accept: 'text/event-stream' } }, held.token, signal);
   }
 
-  /** Keeps the assistant's address of the MCP request being served, for this call and later background ones. */
+  /** Keeps the assistant's address of the MCP request being served, for later background calls. */
   private remember(subject: SubjectCredentials | null): void {
     if (subject?.clientAddress !== undefined) this.clientAddress = subject.clientAddress;
   }
 
-  /** The header naming the assistant's address, when known. */
-  private forwardedFor(): Record<string, string> {
-    return this.clientAddress === undefined ? {} : { 'x-forwarded-for': this.clientAddress };
+  /** The headers every request to the API carries: this server's proof of itself and the assistant's address. */
+  private serviceHeaders(clientAddress: string | undefined): Record<string, string> {
+    return {
+      'x-agent-internal-secret': this.state.options.internalSecret,
+      'user-agent': 'asciidocollab-mcp',
+      ...(clientAddress === undefined ? {} : { 'x-forwarded-for': clientAddress }),
+    };
+  }
+
+  /** Puts a new token in the place of the one held. */
+  private hold(token: HeldToken): void {
+    this.held = token;
+    this.refused = false;
   }
 
   /**
-   * Gives a usable token: the held one until its renewal time, else a new exchange.
-   * Concurrent calls share one exchange.
+   * Gives a usable token: the held one until its renewal time, else a new exchange. Concurrent calls
+   * with the same MCP token share one exchange.
    *
    * @param subject - Credentials for a new exchange, or null when none can be made.
    * @returns The exchanged token and when it ends.
    * @throws {ExchangeRefusedError} When an exchange is needed and refused or impossible.
    */
   private async token(subject: SubjectCredentials | null): Promise<HeldToken> {
-    const now = this.state.now();
-    if (this.held !== null && now < this.held.renewAt) return this.held;
-    if (this.pending !== null) return this.pending;
+    if (this.closed) throw new ExchangeRefusedError(401, 'session_ended');
+    if (this.held !== null && this.state.now() < this.held.renewAt) return this.held;
     if (subject === null) throw new ExchangeRefusedError(401, 'reauthentication_required');
-    this.pending = this.requestExchange(subject);
+    const subjectHash = tokenHash(subject.mcpToken);
+    const key = subjectHash.toString('hex');
+    const underWay = this.pending.get(key);
+    if (underWay !== undefined) return underWay;
+    const exchange = this.requestExchange(subject, subjectHash);
+    this.pending.set(key, exchange);
     try {
-      this.held = await this.pending;
-      return this.held;
+      const token = await exchange;
+      if (!this.closed) this.hold(token);
+      return token;
     } finally {
-      this.pending = null;
+      this.pending.delete(key);
     }
   }
 
   /**
-   * Asks the token endpoint for an exchange, answering one nonce challenge.
+   * Asks the API for an exchange.
    *
-   * @param subject - The MCP token and the agent's proof.
+   * @param subject - The MCP token and the address it came from.
+   * @param subjectHash - The token's SHA-256.
    * @returns The new token.
-   * @throws {ExchangeRefusedError} When refused.
+   * @throws {ExchangeRefusedError} When refused, or answered with no usable token.
    */
-  private async requestExchange(subject: SubjectCredentials): Promise<HeldToken> {
+  private async requestExchange(subject: SubjectCredentials, subjectHash: Buffer): Promise<HeldToken> {
     const { options } = this.state;
-    const form = new URLSearchParams({
-      grant_type: TOKEN_EXCHANGE_GRANT,
-      subject_token: subject.mcpToken,
-      subject_token_type: ACCESS_TOKEN_TYPE,
-      resource: `${options.publicUrl}/agent/v1`,
-      subject_dpop: subject.proof,
-    }).toString();
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const proof = signDpopProof(options.key, {
-        method: 'POST',
-        url: `${options.publicUrl}/oauth/token`,
-        now: this.state.now(),
-        ...(this.state.nonce === undefined ? {} : { nonce: this.state.nonce }),
-      });
-      const response = await fetch(`${options.apiUrl}/oauth/token`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', dpop: proof, 'user-agent': 'asciidocollab-mcp', ...this.forwardedFor() },
-        body: form,
-        signal: AbortSignal.timeout(options.requestTimeoutMs),
-      });
-      this.state.nonce = response.headers.get('dpop-nonce') ?? this.state.nonce;
-      const answer = await this.json(response);
-      if (response.ok) {
-        const token = answer['access_token'];
-        const expiresIn = answer['expires_in'];
-        if (typeof token !== 'string' || typeof expiresIn !== 'number') throw new ExchangeRefusedError(response.status, 'invalid_response');
-        const lifetime = expiresIn * 1000;
-        return { token, renewAt: this.state.now() + (lifetime > TOKEN_RENEWAL_MARGIN_MS ? lifetime - TOKEN_RENEWAL_MARGIN_MS : lifetime / 2) };
-      }
-      const code = typeof answer['error'] === 'string' ? answer['error'] : 'invalid_response';
-      if (!asksForNonce(response, code) || attempt === 1) throw new ExchangeRefusedError(response.status, code, secondsIn(response.headers.get('retry-after')));
+    const response = await fetch(`${options.apiUrl}/internal/agent/exchange`, {
+      method: 'POST',
+      headers: { ...this.serviceHeaders(subject.clientAddress ?? this.clientAddress), 'content-type': 'application/json' },
+      body: JSON.stringify({ token: subject.mcpToken }),
+      // A redirect would carry the secret and the token to wherever it points.
+      redirect: 'manual',
+      signal: AbortSignal.timeout(options.requestTimeoutMs),
+    });
+    const answer = await this.json(response);
+    if (!response.ok) {
+      const code = answer['error'];
+      throw new ExchangeRefusedError(
+        response.status,
+        typeof code === 'string' && ERROR_CODE.test(code) ? code : 'invalid_response',
+        secondsIn(response.headers.get('retry-after')),
+      );
     }
-    throw new ExchangeRefusedError(400, 'use_dpop_nonce');
+    const token = answer['accessToken'];
+    const expiresIn = answer['expiresIn'];
+    // A token no header can carry would be repeated in the error of the call that tries to send it.
+    if (typeof token !== 'string' || !BEARER_TOKEN.test(token) || typeof expiresIn !== 'number') {
+      throw new ExchangeRefusedError(response.status, 'invalid_response');
+    }
+    const lifetime = expiresIn * 1000;
+    return {
+      token,
+      renewAt: this.state.now() + (lifetime > TOKEN_RENEWAL_MARGIN_MS ? lifetime - TOKEN_RENEWAL_MARGIN_MS : lifetime / 2),
+      subjectHash,
+    };
   }
 
   /**
-   * Reads a token-endpoint answer as a JSON object, within the size limit.
+   * Reads an exchange answer as a JSON object, within the size limit.
    *
    * @param response - The answer.
    * @returns Its members; empty when it is no JSON object.
@@ -337,7 +374,7 @@ export class AgentApiSession {
   }
 
   /**
-   * Sends one call and reads its answer within the size limit, keeping the nonce it carries.
+   * Sends one call and reads its answer within the size limit.
    *
    * @param request - The call.
    * @param token - The exchanged token.
@@ -350,7 +387,7 @@ export class AgentApiSession {
   }
 
   /**
-   * Sends one signed call.
+   * Sends one call with the exchanged token.
    *
    * @param request - The call.
    * @param token - The exchanged token.
@@ -358,20 +395,10 @@ export class AgentApiSession {
    * @returns The response, unread.
    */
   private async fetch(request: AgentApiRequest, token: string, signal: AbortSignal): Promise<Response> {
-    const { options } = this.state;
-    const proof = signDpopProof(options.key, {
-      method: request.method,
-      url: `${options.publicUrl}/agent/v1${request.path}`,
-      accessToken: token,
-      now: this.state.now(),
-      ...(this.state.nonce === undefined ? {} : { nonce: this.state.nonce }),
-    });
     const headers: Record<string, string> = {
       ...request.headers,
-      authorization: `DPoP ${token}`,
-      dpop: proof,
-      'user-agent': 'asciidocollab-mcp',
-      ...this.forwardedFor(),
+      ...this.serviceHeaders(this.clientAddress),
+      authorization: `Bearer ${token}`,
     };
     let body: string | Uint8Array<ArrayBuffer> | undefined;
     if (request.json !== undefined) {
@@ -381,35 +408,31 @@ export class AgentApiSession {
       headers['content-type'] = request.body.contentType;
       body = new Uint8Array(request.body.bytes);
     }
-    const response = await fetch(`${options.apiUrl}/agent/v1${request.path}`, {
+    return fetch(`${this.state.options.apiUrl}/agent/v1${request.path}`, {
       method: request.method,
       headers,
+      redirect: 'manual',
       signal,
       ...(body === undefined ? {} : { body }),
     });
-    this.state.nonce = response.headers.get('dpop-nonce') ?? this.state.nonce;
-    return response;
   }
 }
 
-/**
- * The MCP server's client of the agent interface: it holds this server's DPoP key and the server
- * nonce, and opens one session per MCP session.
- */
+/** The MCP server's client of the agent interface: it holds the service secret and opens one session per MCP session. */
 export class AgentApiClient {
   private readonly state: ClientState;
 
   /**
-   * @param options - Addresses, key, limits and clock.
+   * @param options - Address, secret, limits and clock.
    */
   constructor(options: AgentApiClientOptions) {
-    this.state = { options, now: options.now ?? Date.now, nonce: undefined };
+    this.state = { options, now: options.now ?? Date.now };
   }
 
   /**
    * Opens the agent-interface side of one MCP session; it holds no token until its first call.
    *
-   * @returns A session sharing this client's key and nonce.
+   * @returns A session with this client's address and secret.
    */
   openSession(): AgentApiSession {
     return new AgentApiSession(this.state);

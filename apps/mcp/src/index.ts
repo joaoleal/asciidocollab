@@ -1,7 +1,6 @@
-/** @file Starts the MCP server: reads the configuration, makes this server's DPoP key, and listens. */
+/** @file Starts the MCP server: reads the configuration and listens. */
 import { AgentApiClient } from './agent-api-client.js';
 import { loadMcpConfig } from './config.js';
-import { generateDpopKey } from './dpop.js';
 import { logger } from './logger.js';
 import { createMcpHttpServer } from './server.js';
 
@@ -15,11 +14,9 @@ const RESPONSE_ENVELOPE_BYTES = 1_048_576;
  */
 async function main(): Promise<void> {
   const config = loadMcpConfig();
-  // The key lives in memory only: exchanged tokens are bound to it, and all of them die with the process.
   const client = new AgentApiClient({
     apiUrl: config.agentApiUrl,
-    publicUrl: config.server.publicUrl,
-    key: generateDpopKey(),
+    internalSecret: config.agentInternalSecret,
     requestTimeoutMs: config.requestTimeoutMs,
     maxResponseBytes: config.server.maxUploadBytes + RESPONSE_ENVELOPE_BYTES,
   });

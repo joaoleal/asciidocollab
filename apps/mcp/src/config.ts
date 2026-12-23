@@ -1,4 +1,4 @@
-/** @file The MCP server's configuration, from `ASCIIDOCOLLAB_MCP_*` variables. */
+/** @file The MCP server's configuration, from `ASCIIDOCOLLAB_MCP_*` and the variables it shares with the API. */
 import { isIP } from 'node:net';
 import convict from 'convict';
 import type { McpServerSettings } from './server.js';
@@ -9,13 +9,18 @@ export interface McpConfig {
   readonly host: string;
   /** The port to listen on. */
   readonly port: number;
-  /** Where the agent interface and token endpoint are reached, on the network this server shares with the API. */
+  /** Where the agent interface and token exchange are reached, on the network this server shares with the API. */
   readonly agentApiUrl: string;
+  /** The service secret that proves this server to the API; the same value is set there. */
+  readonly agentInternalSecret: string;
   /** How long one agent-interface call may take, in ms. */
   readonly requestTimeoutMs: number;
   /** The HTTP server's settings. */
   readonly server: McpServerSettings;
 }
+
+/** Shortest service secret taken, in characters; the API asks the same. */
+const MIN_SECRET_LENGTH = 32;
 
 /** Longest a listening stream may stay open, in ms: two hours. */
 const MAX_STREAM_AGE_MS = 7_200_000;
@@ -46,6 +51,20 @@ function origin(value: unknown): void {
   }
   if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.pathname !== '/' || url.search !== '' || url.hash !== '') {
     throw new TypeError('must be an http(s) origin, without a path');
+  }
+}
+
+/**
+ * Checks the service secret: long enough not to be guessed, and of characters a header can carry.
+ *
+ * @param value - The value read.
+ * @throws {Error} When it is missing, short or no header value; the text never repeats it.
+ */
+function serviceSecret(value: unknown): void {
+  if (typeof value !== 'string' || value.length < MIN_SECRET_LENGTH || !/^[\u0021-\u007E]+$/.test(value)) {
+    throw new TypeError(
+      `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET must be set to the API's value: at least ${MIN_SECRET_LENGTH} printable ASCII characters without spaces`,
+    );
   }
 }
 
@@ -114,6 +133,13 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       env: 'ASCIIDOCOLLAB_MCP_PUBLIC_URL',
     },
     agentApiUrl: { doc: 'Where the API is reached.', format: origin, default: 'http://localhost:4000', env: 'ASCIIDOCOLLAB_MCP_AGENT_API_URL' },
+    agentInternalSecret: {
+      doc: 'Service secret sent with every call to the API; the same value as there.',
+      format: serviceSecret,
+      default: '',
+      sensitive: true,
+      env: 'ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET',
+    },
     allowedOrigins: {
       doc: 'Origins whose pages may call the server, comma-separated; the public origin when empty.',
       format: String,
@@ -152,12 +178,6 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       default: 20_971_520,
       env: 'ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES',
     },
-    maxRememberedProofs: {
-      doc: 'Proofs of live credentials remembered against replay; past it requests are refused until old ones age out.',
-      format: positive,
-      default: 100_000,
-      env: 'ASCIIDOCOLLAB_MCP_MAX_REMEMBERED_PROOFS',
-    },
     trustedProxies: {
       doc: 'The edge proxy\'s addresses and CIDR ranges, whose first X-Forwarded-For entry is believed; false for none.',
       format: 'mcp-trusted-proxies',
@@ -195,6 +215,7 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
     host: config.get('host'),
     port: config.get('port'),
     agentApiUrl: trimmed(config.get('agentApiUrl')),
+    agentInternalSecret: config.get('agentInternalSecret'),
     requestTimeoutMs: config.get('requestTimeoutMs'),
     server: {
       publicUrl,
@@ -207,7 +228,6 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       streamMaxAgeMs: config.get('streamMaxAgeMs'),
       failedAuthentication: { max: config.get('failedAuthMax'), windowMs: config.get('failedAuthWindowMs') },
       maxUploadBytes: config.get('maxUploadBytes'),
-      maxRememberedProofs: config.get('maxRememberedProofs'),
       trustedProxies: config.get('trustedProxies'),
       maxBodyReads: { total: config.get('maxBodyReads'), perAddress: config.get('maxBodyReadsPerAddress') },
     },

@@ -14,7 +14,7 @@ function capturingLogger(lines: string[]) {
 }
 
 describe('MCP server log redaction', () => {
-  it.each(['cookie', 'Cookie', 'authorization', 'Authorization', 'dpop', 'DPoP'])(
+  it.each(['cookie', 'Cookie', 'authorization', 'Authorization', 'x-agent-internal-secret', 'X-Agent-Internal-Secret'])(
     'blanks the %s header of a logged incoming request',
     (header) => {
       const lines: string[] = [];
@@ -29,11 +29,8 @@ describe('MCP server log redaction', () => {
     'access_token',
     'code',
     'code_verifier',
-    'device_code',
-    'user_code',
-    'subject_token',
-    'subject_dpop',
     'client_secret',
+    'token',
   ])('blanks %s in a logged request body and query', (field) => {
     const lines: string[] = [];
     capturingLogger(lines).info({ req: { body: { [field]: SECRET, keep: 'visible' }, query: { [field]: SECRET } } }, 'probe');
@@ -42,7 +39,7 @@ describe('MCP server log redaction', () => {
     expect(lines.join('')).toContain('visible');
   });
 
-  it.each(['exchangedToken', 'accessToken', 'mcpToken', 'subjectToken', 'proof'])(
+  it.each(['token', 'accessToken', 'mcpToken', 'internalSecret', 'agentInternalSecret'])(
     'blanks the %s an agent-interface call carries, at the top level or one level down',
     (field) => {
       const lines: string[] = [];
@@ -55,9 +52,9 @@ describe('MCP server log redaction', () => {
     },
   );
 
-  it('blanks the authorization and DPoP headers of a logged outgoing call', () => {
+  it('blanks the authorization and service secret headers of a logged outgoing call', () => {
     const lines: string[] = [];
-    capturingLogger(lines).warn({ call: { headers: { authorization: `DPoP ${SECRET}`, dpop: SECRET } } }, 'probe');
+    capturingLogger(lines).warn({ call: { headers: { authorization: `Bearer ${SECRET}`, 'x-agent-internal-secret': SECRET } } }, 'probe');
 
     expect(lines.join('')).not.toContain(SECRET);
   });

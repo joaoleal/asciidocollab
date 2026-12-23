@@ -373,11 +373,51 @@ describe('the MCP resources of project files', () => {
     streams[0]?.end();
 
     await until(() => h.mcp.sessionCount() === 0);
-    const after = await fetch(h.localUrl, {
-      method: 'GET',
-      headers: { accept: 'text/event-stream', 'mcp-session-id': transport.sessionId ?? '', ...h.authHeaders(agent, 'GET') },
-    });
-    expect(after.status).toBe(404);
+    const listen = async (held: { token: string }): Promise<number> => {
+      const response = await fetch(h.localUrl, {
+        method: 'GET',
+        headers: { accept: 'text/event-stream', 'mcp-session-id': transport.sessionId ?? '', ...h.authHeaders(held) },
+      });
+      return response.status;
+    };
+    expect(await listen(agent)).toBe(401);
+    expect(await listen(h.agent(GRANT))).toBe(404);
+  });
+
+  it('keeps the session when the token it was opened with is revoked after a renewed one took its place', async () => {
+    const agent = h.agent(GRANT);
+    const oldToken = agent.token;
+    const { client } = await h.connect(agent);
+    await client.subscribeResource({ uri: uri(TEXT_FILE) });
+    await until(() => streams.length === 1);
+    agent.token = 'renewed-token';
+    h.api.issueMcpToken(agent.token, GRANT);
+    await client.listTools();
+
+    h.api.revokeMcpToken(oldToken);
+    streams[0]?.write(`event: access-revoked\ndata: ${JSON.stringify({ reason: 'grant_state' })}\n\n`);
+    streams[0]?.end();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(h.mcp.sessionCount()).toBe(1);
+  });
+
+  it('closes the listening stream when access ended after the held token was due, so the client comes back with its own', async () => {
+    h.api.exchangedLifetimeSeconds = 1;
+    const agent = h.agent(GRANT);
+    const { client, transport } = await h.connect(agent);
+    await client.subscribeResource({ uri: uri(TEXT_FILE) });
+    await until(() => streams.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    h.api.revokeMcpToken(agent.token);
+    const before = h.api.exchanges.length;
+
+    streams[0]?.write(`event: access-revoked\ndata: ${JSON.stringify({ reason: 'grant_state' })}\n\n`);
+    streams[0]?.end();
+    await until(() => h.api.exchanges.length > before, 5000);
+    await until(() => h.api.exchanges.at(-1)?.status === 401);
+
+    expect(transport.sessionId).toBeDefined();
   });
 });
 
