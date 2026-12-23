@@ -48,6 +48,18 @@ describe('RemoveMemberUseCase', () => {
     await projectMemberRepo.addMember(new ProjectMember(projectId, viewerId, Role.create('viewer')));
   });
 
+  /** The actions audited against the project, in order. */
+  async function auditActions(): Promise<string[]> {
+    const logs = await auditLogRepo.findByProjectId(projectId);
+    return logs.map((log) => log.action);
+  }
+
+  /** The projects a stored grant still covers. */
+  async function liveProjectsOf(grant: { id: Parameters<typeof agents.grants.findById>[0] }): Promise<ProjectId[] | undefined> {
+    const stored = await agents.grants.findById(grant.id);
+    return stored?.liveProjectIds();
+  }
+
   test('owner removes an editor - member removed, audit log created', async () => {
     const result = await useCase.execute(ownerId, projectId, editorId);
     expect(result.success).toBe(true);
@@ -122,6 +134,49 @@ describe('RemoveMemberUseCase', () => {
     expect(await agents.grants.findById(only.id)).toMatchObject({ state: 'REVOKED', revokedReason: 'NO_PROJECTS' });
     const notices = await agents.notifications.listForUser(editorId, { unreadOnly: false, limit: 10 });
     expect(notices.map((notice) => notice.kind)).toEqual(['AGENT_REVOKED']);
+  });
+
+  test('keeps the member, untold and unaudited, when their agents cannot lose the project, and a retry finishes the removal', async () => {
+    const grant = await agents.grant('550e8400-e29b-41d4-a716-446655440085', editorId, [projectId, otherProjectId]);
+    const markProjectRemoved = agents.grants.markProjectRemoved.bind(agents.grants);
+    agents.grants.markProjectRemoved = async () => {
+      throw new Error('grant store unavailable');
+    };
+
+    await expect(useCase.execute(ownerId, projectId, editorId)).rejects.toThrow('grant store unavailable');
+
+    expect(await projectMemberRepo.findByCompositeKey(projectId, editorId)).not.toBeNull();
+    expect(events.published).toEqual([]);
+    expect(await auditActions()).toEqual([]);
+    expect(await liveProjectsOf(grant)).toEqual([projectId, otherProjectId]);
+
+    agents.grants.markProjectRemoved = markProjectRemoved;
+    const retried = await useCase.execute(ownerId, projectId, editorId);
+
+    expect(retried.success).toBe(true);
+    expect(await projectMemberRepo.findByCompositeKey(projectId, editorId)).toBeNull();
+    expect(await liveProjectsOf(grant)).toEqual([otherProjectId]);
+    expect(events.published).toEqual([{ projectId: projectId.value, event: { type: 'members-changed' } }]);
+    expect(await auditActions()).toEqual(['member.removed']);
+  });
+
+  test('ends the member’s agents’ hold on the project while they are still a member, then removes them', async () => {
+    const grant = await agents.grant('550e8400-e29b-41d4-a716-446655440086', editorId, [projectId]);
+    let memberWhenGrantsEnded: ProjectMember | null | undefined;
+    const markProjectRemoved = agents.grants.markProjectRemoved.bind(agents.grants);
+    agents.grants.markProjectRemoved = async (...arguments_) => {
+      memberWhenGrantsEnded = await projectMemberRepo.findByCompositeKey(projectId, editorId);
+      return markProjectRemoved(...arguments_);
+    };
+
+    const result = await useCase.execute(ownerId, projectId, editorId);
+
+    expect(result.success).toBe(true);
+    expect(memberWhenGrantsEnded).not.toBeNull();
+    expect(await projectMemberRepo.findByCompositeKey(projectId, editorId)).toBeNull();
+    expect(await agents.grants.findById(grant.id)).toMatchObject({ state: 'REVOKED', revokedReason: 'NO_PROJECTS' });
+    expect(events.published).toEqual([{ projectId: projectId.value, event: { type: 'members-changed' } }]);
+    expect(await auditActions()).toEqual(['member.removed']);
   });
 
   test('leaves agent grants alone when the removal is refused', async () => {

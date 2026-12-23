@@ -59,7 +59,8 @@ One user's delegation to one client.
 
 **AgentGrantProject** `(grantId, projectId, removedAt?, removedReason?)`: at least one live row per grant (FR-002).
 Removal reasons: `MEMBER_REMOVED` (written by `RemoveMemberUseCase`, which also closes the user's agent streams on the
-project; permanent: re-adding the user does not restore it, FR-019), `OWNER_DISCONNECTED` (also written for every grant
+project, before it removes the membership, so a failure leaves the member in place, unannounced and unaudited, and a
+retry ends only what is left; permanent: re-adding the user does not restore it, FR-019), `OWNER_DISCONNECTED` (also written for every grant
 right before an owner deletes the project, whose rows the deletion then takes with it; a stored grant left without a
 live row reads as `REVOKED` / `NO_PROJECTS`),
 `USER_NARROWED`. Rows are kept for the audit trail.

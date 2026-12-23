@@ -40,7 +40,19 @@ export class RemoveMemberUseCase {
     private readonly logger?: Logger,
   ) {}
 
-  /** Removes a member from the project after verifying owner authorization. */
+  /**
+   * Removes a member from the project after verifying owner authorization. Their agents lose the project
+   * first; only once the membership is gone are the project's listeners told and the removal audited.
+   *
+   * @param actorId - The owner removing the member.
+   * @param projectId - The project the member leaves.
+   * @param targetUserId - The member to remove.
+   * @param context - Where the request came from, for the audit entry.
+   * @returns Nothing on success; `PermissionDeniedError`, `ProjectNotFoundError`, `MemberNotFoundError`
+   *   or `CannotRemoveLastOwnerError` otherwise.
+   * @throws {Error} On a storage failure while ending the agents' hold or removing the membership; a
+   *   failure while ending the agents' hold leaves the member in place.
+   */
   async execute(
     actorId: UserId,
     projectId: ProjectId,
@@ -95,12 +107,14 @@ export class RemoveMemberUseCase {
       }
     }
 
-    await this.projectMemberRepo.removeMember(projectId, targetUserId);
-    // The member's agents lose the project for good, at once.
+    // The member's agents lose the project for good, at once, and before the membership goes: if this
+    // fails the member stays, nothing is announced or audited, and a retry finds only what is left to
+    // end, since a grant that no longer covers the project is not touched again.
     await this.endAgentGrant.removeMember(targetUserId, projectId, {
       actorId,
       ...(context === undefined ? {} : { context }),
     });
+    await this.projectMemberRepo.removeMember(projectId, targetUserId);
 
     // Whoever holds the project's event stream checks its membership again, so theirs ends.
     this.events.publish(projectId, { type: 'members-changed' });
