@@ -34,9 +34,11 @@ describe('global motion rules', () => {
     expect(getComputedStyle(menu).getPropertyValue('animation-duration')).toBe('0s');
     expect(getComputedStyle(menu).getPropertyValue('animation')).not.toBe('none');
 
-    // Closing from the keyboard has nothing to replay, so the overlay goes at once.
+    // The same while it closes: Radix unmounts it when its exit animation ends, and one that is taken away
+    // by a key pressed mid-exit never does.
     menu.dataset.state = 'closed';
-    expect(getComputedStyle(menu).getPropertyValue('animation')).toBe('none');
+    expect(getComputedStyle(menu).getPropertyValue('animation-duration')).toBe('0s');
+    expect(getComputedStyle(menu).getPropertyValue('animation')).not.toBe('none');
   });
 
   test('Reduce Motion removes the growth but keeps fades and spinners', () => {

@@ -37,13 +37,14 @@ test.describe('Menus and dialogs that animate', () => {
     await chooseRowAction(page, 'intro.adoc', 'Rename');
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
+    // The entrance ends before the first key, as it does for a person: a key during it would cut it short,
+    // and the press below would finish it. Any animation after that press was started by the press.
+    const running = () => dialog.evaluate((element) => element.getAnimations().filter((animation) => animation.playState === 'running').length);
+    await expect.poll(running).toBe(0);
     await dialog.getByRole('textbox').fill('');
     await page.keyboard.type('renamed.adoc');
     await expect(page.locator('html')).toHaveAttribute('data-input', 'keyboard');
 
-    // Every entrance has ended; any animation still listed after the press was started by it.
-    const running = () => dialog.evaluate((element) => element.getAnimations().filter((animation) => animation.playState === 'running').length);
-    await expect.poll(running).toBe(0);
     const box = await dialog.getByRole('heading').boundingBox();
     if (box === null) throw new Error('the dialog has no title on screen');
     await page.mouse.move(box.x + 5, box.y + 5);
@@ -55,6 +56,19 @@ test.describe('Menus and dialogs that animate', () => {
     }));
     await page.mouse.up();
     expect(after).toEqual({ running: 0, opacity: '1' });
+  });
+
+  test('a key pressed while a dialog fades out does not keep it on screen', async ({ page }) => {
+    await chooseRowAction(page, 'intro.adoc', 'Delete');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    // A long exit, so the key certainly lands during it.
+    await page.locator('html').evaluate((element) => element.style.setProperty('--motion-exit', '20s'));
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveAttribute('data-state', 'closed');
+    await page.keyboard.press('x');
+    await expect(page.locator('html')).toHaveAttribute('data-input', 'keyboard');
+    await expect(dialog).toHaveCount(0);
   });
 
   test('"Find File" chosen with the mouse leaves the cursor in the search field', async ({ page }) => {
