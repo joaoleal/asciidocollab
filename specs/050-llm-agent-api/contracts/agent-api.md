@@ -129,7 +129,7 @@ connected.
 | `PUT /agent/v1/projects/{p}/files/{f}/content` | `files:write` + `files:delete` | binary replace, `If-Match` required; `200` / `202` / `403 project_switch` per delete-and-move choice (FR-100); the bytes go in only while the file still has the `If-Match` digest, so of two concurrent replaces one lands and the other gets `412` with the version that did, and none of its bytes |
 | `POST /agent/v1/projects/{p}/staged-assets` | `review:write` | stage a binary for a suggestion (FR-101) |
 | `DELETE /agent/v1/projects/{p}/files/{f}` | `files:delete` | `204` / `202 { pendingActionId }` / `403` per choice (FR-059, FR-059a) |
-| `POST /agent/v1/projects/{p}/files/{f}/move` | `files:delete` | `{ newPath }`, same outcomes; source and `newPath` must both be inside the grant's paths (FR-059a), else `404` as for any path outside the grant |
+| `POST /agent/v1/projects/{p}/files/{f}/move` | `files:delete` | `{ newPath }`, same outcomes; source and `newPath` must both be inside the grant's paths (FR-059a), else `404` as for any path outside the grant. Runs a person's own move, so references to the file are rewritten as for a person, with every render option the project sets deciding the conditional regions |
 | `GET /agent/v1/projects/{p}/pending-actions/{id}` | any | `{ id, kind, state, failureReason, createdAt, expiresAt }` of an own pending action; another agent's, and one that touches a file outside the grant's paths, is `404`. Rate limit: the `read` family |
 
 ## Git

@@ -68,8 +68,6 @@ import {
   PushExecutor,
   CreateFileUseCase,
   DeleteFileUseCase,
-  MoveFileUseCase,
-  RenameFileUseCase,
   UploadAssetUseCase,
   UploadValidation,
   GetAgentPendingAction,
@@ -203,6 +201,7 @@ import {
 import { FailedAuthenticationLimiter } from '../plugins/agent-rate-limit';
 import { collabClientConfig } from './stores';
 import type { getConfig } from '../config';
+import { agentPathChanges } from './agent-path-changes';
 
 const pinoLogger = pino({ name: 'agent-container' });
 
@@ -771,14 +770,13 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const heldEdits = new HeldEditExecutor(directEdits);
   const staged = { assets: stagedAssets, store: stagedStore };
   const approvals = { pendingActions, members, grants, events: input.events, auditLog: auditLogs, clock, logger, staged };
-  const { fileStore, contentEditor } = input;
+  const { fileStore } = input;
   const files: AgentFileDependencies = {
     ...directEdits,
     fileTree: {
       create: new CreateFileUseCase(members, input.fileNodes, input.documents, input.assets, fileStore, auditLogs, logger),
       delete: new DeleteFileUseCase(members, input.fileNodes, input.documents, auditLogs, fileStore, input.yjsStateStore, logger, input.projects),
-      move: new MoveFileUseCase(members, input.fileNodes, fileStore, auditLogs, logger, input.documents, contentEditor, contentEditor, input.projects, input.renderConfigs),
-      rename: new RenameFileUseCase(members, input.fileNodes, auditLogs, fileStore, logger, input.projects, input.documents, contentEditor, contentEditor, input.renderConfigs),
+      ...agentPathChanges({ ...input, logger }),
       uploads: new UploadAssetUseCase(
         members,
         input.fileNodes,
