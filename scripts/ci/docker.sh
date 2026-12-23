@@ -7,7 +7,7 @@
 #
 # SCOPE, so a pass is not over-read: this proves that every image builds and that every service of
 # docker-compose.prod.yml starts and passes its health check with generated secrets, and that a caller
-# cannot choose the client address the api sees, while the api sees the one Caddy worked out. It sends no other user
+# cannot choose the client address the api or mcp sees, while both see the one Caddy worked out. It sends no other user
 # requests; the e2e job covers behaviour, against the dev build rather than these images.
 #
 # The images are built with buildx rather than by compose, so CI can pass its layer cache.
@@ -135,5 +135,24 @@ for check in edge-address-check direct-address-check; do
   grep -q "\"remoteAddress\":\"$mcp_address\"" <<<"$line" \
     || die "The api did not see the caller's own address ($mcp_address) for the $check: $line"
 done
+
+# The MCP server counts failed authentications per client address, and believes X-Forwarded-For from Caddy's
+# fixed address alone: a neighbour calling it directly is counted under its own address whatever it forwards,
+# and a client through the edge under the address Caddy worked out.
+step "Checking that mcp believes the forwarded address from Caddy alone …"
+mcp_statuses="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
+  const refused = { authorization: 'DPoP wrong', dpop: 'wrong', 'content-type': 'application/json' };
+  (async () => {
+    let direct = 0;
+    for (let i = 1; i <= 40; i += 1) {
+      const answer = await fetch('http://mcp:4005/mcp', { method: 'POST', headers: { ...refused, 'x-forwarded-for': '203.0.113.' + i }, body: '{}' });
+      direct = answer.status;
+    }
+    const edge = await fetch('https://stack-check.internal/mcp', { method: 'POST', headers: refused, body: '{}' });
+    console.log(direct, edge.status);
+  })().catch((error) => console.log('failed', error.message));
+" 2>/dev/null | tr -d '\r' || true)"
+[ "$mcp_statuses" = "429 429" ] \
+  || die "mcp believed an X-Forwarded-For from a caller other than Caddy, or not Caddy's (direct, edge): $mcp_statuses"
 
 ok "All production images built (${TARGETS[*]}) and the stack they form is healthy."

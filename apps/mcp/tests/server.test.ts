@@ -374,7 +374,7 @@ describe('the MCP server over Streamable HTTP', () => {
 
   it('counts failed authentications by the forwarded address when it sits behind the edge proxy', async () => {
     await h.stop();
-    h = await startMcpHarness({ trustProxy: true, failedAuthentication: { max: 1, windowMs: 60_000 } });
+    h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], failedAuthentication: { max: 1, windowMs: 60_000 } });
     const statuses: number[] = [];
     for (const address of ['203.0.113.1', '203.0.113.1', '203.0.113.2']) {
       const response = await post(h, { authorization: 'DPoP wrong', dpop: 'wrong', 'x-forwarded-for': `${address}, 10.0.0.2` });
@@ -382,6 +382,18 @@ describe('the MCP server over Streamable HTTP', () => {
     }
 
     expect(statuses).toEqual([401, 429, 401]);
+  });
+
+  it('believes X-Forwarded-For only from the edge proxy’s address, so a neighbour cannot pick the address it is counted under', async () => {
+    await h.stop();
+    h = await startMcpHarness({ trustedProxies: ['192.0.2.10', '198.51.100.0/24'], failedAuthentication: { max: 1, windowMs: 60_000 } });
+    const statuses: number[] = [];
+    for (const address of ['203.0.113.1', '203.0.113.2', '203.0.113.3']) {
+      const response = await post(h, { authorization: 'DPoP wrong', dpop: 'wrong', 'x-forwarded-for': address });
+      statuses.push(response.status);
+    }
+
+    expect(statuses).toEqual([401, 429, 429]);
   });
 
   it('never passes a client address the MCP client names on to the agent interface, only the one it worked out', async () => {
@@ -402,7 +414,7 @@ describe('the MCP server over Streamable HTTP', () => {
 
   it('passes the assistant address it counts failures under on with the exchange and every call, behind the edge proxy', async () => {
     await h.stop();
-    h = await startMcpHarness({ trustProxy: true });
+    h = await startMcpHarness({ trustedProxies: ['127.0.0.1'] });
     meRoute(h);
 
     const response = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': '203.0.113.5, 10.0.0.2' });

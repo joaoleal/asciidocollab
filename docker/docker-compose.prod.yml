@@ -526,8 +526,10 @@ services:
       # Must equal the api's FRONTEND_URL: every proof and the protected resource name it.
       ASCIIDOCOLLAB_MCP_PUBLIC_URL: https://${ADC_DOMAIN:?run ./docker/generate-secrets.sh first}
       ASCIIDOCOLLAB_MCP_AGENT_API_URL: http://api:4000
-      # Only Caddy reaches it, and Caddy writes X-Forwarded-For itself (client_address).
-      ASCIIDOCOLLAB_MCP_TRUST_PROXY: "true"
+      # Caddy writes X-Forwarded-For itself (client_address); it is believed from
+      # Caddy's fixed address alone, so a neighbour on `edge` calling mcp directly
+      # is counted under its own address, whatever it forwards.
+      ASCIIDOCOLLAB_MCP_TRUST_PROXY: ${ADC_EDGE_PREFIX:-172.16.103}.2
       # Optional; see CONFIGURATION.md, "MCP server". The upload limit must match the api's.
       ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES:
       ASCIIDOCOLLAB_MCP_MAX_SESSIONS:

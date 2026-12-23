@@ -20,7 +20,8 @@
   never fills the memory; a request naming an unknown session, or none, counts as a failed authentication. A revoked or expired MCP token is noticed
   when its exchanged token, revoked with it, is refused.
 - Every call to the API, the exchange included, carries `X-Forwarded-For` with the agent's address as this server
-  worked it out (the first `X-Forwarded-For` entry behind the edge proxy, else the connecting address), never one the
+  worked it out (the first `X-Forwarded-For` entry of a request from the edge proxy's own address,
+  `ASCIIDOCOLLAB_MCP_TRUST_PROXY`, else the connecting address), never one the
   agent named. The API believes it from the addresses in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` alone, and only to
   count failed authentication and the token endpoint's limit per agent, so one agent whose tokens fail cannot lock the
   others out ([oauth.md](./oauth.md)).

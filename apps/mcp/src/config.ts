@@ -1,4 +1,5 @@
 /** @file The MCP server's configuration, from `ASCIIDOCOLLAB_MCP_*` variables. */
+import { isIP } from 'node:net';
 import convict from 'convict';
 import type { McpServerSettings } from './server.js';
 
@@ -47,6 +48,41 @@ function origin(value: unknown): void {
     throw new TypeError('must be an http(s) origin, without a path');
   }
 }
+
+/**
+ * Splits a comma-separated list of the edge proxy's addresses; `false` or nothing is none.
+ *
+ * @param value - The value read.
+ * @returns The entries, or the value as it came when it is no string.
+ */
+function proxyList(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (trimmed === 'false' || trimmed === '') return [];
+  return trimmed.split(',').map((entry) => entry.trim()).filter((entry) => entry !== '');
+}
+
+/**
+ * Checks a list of addresses and CIDR ranges. `true` is refused: believing every caller's
+ * `X-Forwarded-For` lets any neighbour pick the address it is counted under. A name is refused too, since
+ * it could come to mean another container.
+ *
+ * @param value - The value read.
+ * @throws {Error} When an entry is no address or range.
+ */
+function proxyAddresses(value: unknown): void {
+  const error = 'must be false or the edge proxy\'s addresses and CIDR ranges, comma-separated (never true)';
+  if (!Array.isArray(value)) throw new TypeError(error);
+  for (const entry of value) {
+    if (typeof entry !== 'string') throw new TypeError(error);
+    const [address = '', prefix, ...rest] = entry.split('/');
+    const family = isIP(address);
+    const prefixOk = prefix === undefined || (/^\d{1,3}$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128));
+    if (family === 0 || rest.length > 0 || !prefixOk) throw new TypeError(`${error}, got "${entry}"`);
+  }
+}
+
+convict.addFormat({ name: 'mcp-trusted-proxies', coerce: proxyList, validate: proxyAddresses });
 
 /**
  * Removes the trailing slashes of an address.
@@ -122,10 +158,10 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       default: 100_000,
       env: 'ASCIIDOCOLLAB_MCP_MAX_REMEMBERED_PROOFS',
     },
-    trustProxy: {
-      doc: 'Believe the first X-Forwarded-For entry, as behind the edge proxy.',
-      format: Boolean,
-      default: false,
+    trustedProxies: {
+      doc: 'The edge proxy\'s addresses and CIDR ranges, whose first X-Forwarded-For entry is believed; false for none.',
+      format: 'mcp-trusted-proxies',
+      default: [],
       env: 'ASCIIDOCOLLAB_MCP_TRUST_PROXY',
     },
     requestTimeoutMs: {
@@ -160,7 +196,7 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       failedAuthentication: { max: config.get('failedAuthMax'), windowMs: config.get('failedAuthWindowMs') },
       maxUploadBytes: config.get('maxUploadBytes'),
       maxRememberedProofs: config.get('maxRememberedProofs'),
-      trustProxy: config.get('trustProxy'),
+      trustedProxies: config.get('trustedProxies'),
     },
   };
 }

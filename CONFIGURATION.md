@@ -999,7 +999,7 @@ the public URL, `http://localhost:3000/mcp`, and the development web app routes 
 | `ASCIIDOCOLLAB_MCP_PUBLIC_URL`          | Required. The public origin, identical to `ASCIIDOCOLLAB_API_FRONTEND_URL`: proofs and the protected resource name it         |
 | `ASCIIDOCOLLAB_MCP_AGENT_API_URL`       | Where the API is reached (default `http://localhost:4000`; `http://api:4000` in `docker/`)                                    |
 | `ASCIIDOCOLLAB_MCP_ALLOWED_ORIGINS`     | Origins whose pages may call it, comma-separated; the public origin when empty                                                |
-| `ASCIIDOCOLLAB_MCP_TRUST_PROXY`         | Count failed authentications by the first `X-Forwarded-For` entry. Only behind the edge proxy                                 |
+| `ASCIIDOCOLLAB_MCP_TRUST_PROXY`         | The edge proxy's addresses and CIDR ranges, comma-separated: the first `X-Forwarded-For` entry is believed from them alone. `false` (default) for none; `true` is refused. `docker/` sets Caddy's fixed address |
 | `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES`| The upload limit it shares with the API; its request body limit is the base64 size of it plus 64 KiB, at least 4 MiB         |
 
 Its limits (sessions, sessions per grant, requests in progress, subscriptions, idle time, stream age, failed

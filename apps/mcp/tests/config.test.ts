@@ -22,7 +22,7 @@ describe('the MCP server configuration', () => {
       failedAuthentication: { max: 30, windowMs: 60_000 },
       maxUploadBytes: 20_971_520,
       maxRememberedProofs: 100_000,
-      trustProxy: false,
+      trustedProxies: [],
     });
     expect(config).toMatchObject({ host: '127.0.0.1', port: 4005, agentApiUrl: 'http://localhost:4000', requestTimeoutMs: 30_000 });
   });
@@ -44,7 +44,7 @@ describe('the MCP server configuration', () => {
       ASCIIDOCOLLAB_MCP_FAILED_AUTH_WINDOW_MS: '120000',
       ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES: '1048576',
       ASCIIDOCOLLAB_MCP_MAX_REMEMBERED_PROOFS: '5000',
-      ASCIIDOCOLLAB_MCP_TRUST_PROXY: 'true',
+      ASCIIDOCOLLAB_MCP_TRUST_PROXY: '172.16.103.2, 10.1.0.0/16',
       ASCIIDOCOLLAB_MCP_REQUEST_TIMEOUT_MS: '10000',
     });
 
@@ -59,9 +59,16 @@ describe('the MCP server configuration', () => {
       failedAuthentication: { max: 7, windowMs: 120_000 },
       maxUploadBytes: 1_048_576,
       maxRememberedProofs: 5000,
-      trustProxy: true,
+      trustedProxies: ['172.16.103.2', '10.1.0.0/16'],
     });
     expect(config).toMatchObject({ host: '0.0.0.0', port: 4100, agentApiUrl: 'http://api:4000', requestTimeoutMs: 10_000 });
+  });
+
+  it('trusts no proxy unless told its addresses, and refuses to trust every caller or a name', () => {
+    expect(loadMcpConfig({ ...PUBLIC, ASCIIDOCOLLAB_MCP_TRUST_PROXY: 'false' }).server.trustedProxies).toEqual([]);
+    expect(() => loadMcpConfig({ ...PUBLIC, ASCIIDOCOLLAB_MCP_TRUST_PROXY: 'true' })).toThrow(/trustedProxies/);
+    expect(() => loadMcpConfig({ ...PUBLIC, ASCIIDOCOLLAB_MCP_TRUST_PROXY: 'caddy' })).toThrow(/trustedProxies/);
+    expect(() => loadMcpConfig({ ...PUBLIC, ASCIIDOCOLLAB_MCP_TRUST_PROXY: '10.0.0.0/33' })).toThrow(/trustedProxies/);
   });
 
   it('refuses a stream age over two hours, and limits of zero', () => {

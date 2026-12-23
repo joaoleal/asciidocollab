@@ -32,6 +32,10 @@ none counts as one), proofs remembered against replay, and the request body (der
 instance upload limit by `bodyLimitFor`) are all limits in `src/config.ts`. Subscriptions share one agent event stream
 per project; a stream that ends while no exchanged token is held waits for the next request's credentials.
 
+**Client address.** Failures are counted, and the API told, under the first `X-Forwarded-For` entry only when the
+peer connects from an address in `trustedProxies` (Caddy's fixed one in `docker/`); from anyone else, under the
+peer's own address. There is no "trust every caller" setting: a neighbour on the network could then pick its address.
+
 **Untrusted text.** Tool results carry the agent interface's answers as they came: JSON bodies already wrap people's
 text as `{ untrusted: true, text }`, and a file read is wrapped the same way here. A changes notice comes first.
 

@@ -125,7 +125,11 @@ api's `ASCIIDOCOLLAB_API_TRUST_PROXY` names that one address. A container that c
 such as web's server rendering or the MCP server, is known by its own address whatever headers it
 sends. The one exception is narrow: the MCP server has a fixed address too, `.3`, named in
 `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES`, and a token exchange or agent call from it is counted, for
-failed authentication and the token endpoint's limit alone, under the assistant address it forwards. If that range is already used on your host, pick a free `/24` and give its first three octets:
+failed authentication and the token endpoint's limit alone, under the assistant address it forwards. The
+MCP server, in turn, believes `X-Forwarded-For` from Caddy's address alone (`ASCIIDOCOLLAB_MCP_TRUST_PROXY`), so
+another container on `edge` that calls it directly is counted under its own address, whatever it forwards.
+
+If that range is already used on your host, pick a free `/24` and give its first three octets:
 
 ```sh
 # docker/.env

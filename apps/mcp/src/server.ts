@@ -4,6 +4,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { BlockList, isIP } from 'node:net';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -41,8 +42,11 @@ export interface McpServerSettings {
   readonly maxUploadBytes: number;
   /** Most proofs remembered against replay; past it new requests are refused until old proofs age out. */
   readonly maxRememberedProofs: number;
-  /** Whether to believe the first `X-Forwarded-For` entry, as behind the edge proxy. */
-  readonly trustProxy: boolean;
+  /**
+   * The edge proxy's addresses and CIDR ranges: the first `X-Forwarded-For` entry is believed from a peer
+   * connecting from one of them, and from nobody else. Empty: never believed.
+   */
+  readonly trustedProxies: readonly string[];
 }
 
 /** The running server. */
@@ -83,6 +87,39 @@ const BODY_ENVELOPE = 65_536;
 const MAX_TRACKED_ADDRESSES = 10_000;
 /** How often idle sessions are looked for, at most. */
 const MAX_SWEEP_INTERVAL_MS = 60_000;
+
+/**
+ * Builds the set of peer addresses whose `X-Forwarded-For` is believed.
+ *
+ * @param entries - Addresses and CIDR ranges, as configured.
+ * @returns The set.
+ * @throws {Error} When an entry is no address or range.
+ */
+function trustedPeers(entries: readonly string[]): BlockList {
+  const peers = new BlockList();
+  for (const entry of entries) {
+    const [address = '', prefix] = entry.split('/');
+    const family = isIP(address) === 6 ? 'ipv6' : 'ipv4';
+    if (prefix === undefined) peers.addAddress(address, family);
+    else peers.addSubnet(address, Number(prefix), family);
+  }
+  return peers;
+}
+
+/**
+ * Tells whether a peer connects from a trusted proxy, reading an IPv4 address mapped into IPv6 as IPv4.
+ *
+ * @param peers - The trusted addresses.
+ * @param address - The connecting address.
+ * @returns True when its `X-Forwarded-For` is believed.
+ */
+function isTrustedPeer(peers: BlockList, address: string | undefined): boolean {
+  if (address === undefined) return false;
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address)?.[1];
+  const plain = mapped ?? address;
+  const family = isIP(plain);
+  return family !== 0 && peers.check(plain, family === 6 ? 'ipv6' : 'ipv4');
+}
 
 /**
  * Derives the request body limit from the upload limit: a file sent as base64 grows by a third.
@@ -373,11 +410,14 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const challenge = (error?: string): string =>
     `DPoP ${error === undefined ? '' : `error="${error}", `}algs="${ALGORITHMS}", resource_metadata="${metadataUrl}"`;
 
+  const proxies = trustedPeers(settings.trustedProxies);
+
   const addressOf = (request: IncomingMessage): string => {
+    const peer = request.socket.remoteAddress;
     const forwarded = request.headers['x-forwarded-for'];
     const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
-    if (settings.trustProxy && first !== undefined && first !== '') return first;
-    return request.socket.remoteAddress ?? 'unknown';
+    if (first !== undefined && first !== '' && isTrustedPeer(proxies, peer)) return first;
+    return peer ?? 'unknown';
   };
 
   const closeSession = (session: Session): void => {
