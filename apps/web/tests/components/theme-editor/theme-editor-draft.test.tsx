@@ -85,6 +85,23 @@ describe('ThemeEditor: text that was never saved', () => {
     expect(localStorage.getItem(DRAFT_KEY)).toBe(DRAFT);
   });
 
+  it('is let go, never offered, when the theme already holds its text', () => {
+    localStorage.setItem(DRAFT_KEY, DRAFT);
+    openTheme({ content: DRAFT });
+    expect(screen.queryByText(OFFER)).not.toBeInTheDocument();
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  });
+
+  it('is saved against the version it was made against once restored, so a theme changed since is never replaced', async () => {
+    localStorage.setItem(DRAFT_KEY, DRAFT);
+    localStorage.setItem(`${DRAFT_KEY}:base`, 'sha256:before');
+    openTheme({ initialTextVersion: 'sha256:changed-since' });
+    press('Restore');
+    await waitForAutosave();
+    const [, init] = mockFetch.mock.calls.find(([, request]) => request?.method === 'PUT') ?? [];
+    expect(init?.headers['If-Text-Version']).toBe('sha256:before');
+  });
+
   it('offers nothing when there is none', () => {
     openTheme();
     expect(screen.queryByText(OFFER)).not.toBeInTheDocument();

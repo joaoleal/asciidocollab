@@ -427,6 +427,84 @@ function fakeServer(loaded: string): FakeServer {
   return server;
 }
 
+describe('a draft left as the page closed', () => {
+  const loaded = '= Loaded';
+  const typed = '= Loaded and typed before closing';
+  const agentEdited = '= Loaded, then rewritten by an agent';
+  const draftKey = OFFLINE_QUEUE_KEY_PREFIX + 'file-1';
+
+  /** Closes the page after typing: the flush lands on the server, but the page is gone before its answer. */
+  function closeAfterTyping(server: FakeServer) {
+    const answer = mockFetch.getMockImplementation();
+    mockFetch.mockImplementation((url: string, init: SaveRequest & { keepalive?: boolean }) => {
+      const reply = answer?.(url, init);
+      return init.keepalive ? new Promise(() => {}) : reply;
+    });
+    const { result, unmount } = renderHook(() => useAutoSave({ ...defaultOptions, initialTextVersion: versionOf(loaded), initialContent: loaded }));
+    act(() => result.current.save(typed));
+    act(() => fireWindowEvent('beforeunload'));
+    unmount();
+    expect(server.live).toBe(typed);
+  }
+
+  test('is dropped, and never offered, when the file holds its text by the time it is opened again', async () => {
+    const server = fakeServer(loaded);
+    closeAfterTyping(server);
+    const onDraftRecovered = jest.fn();
+
+    renderHook(() => useAutoSave({ ...defaultOptions, initialTextVersion: versionOf(typed), initialContent: typed, onDraftRecovered }));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
+    expect(onDraftRecovered).not.toHaveBeenCalled();
+    expect(localStorageStore[draftKey]).toBeUndefined();
+  });
+
+  test('restored over an agent’s edit made since, is refused as a changed file and never replaces the edit', async () => {
+    const server = fakeServer(loaded);
+    closeAfterTyping(server);
+    server.live = agentEdited;
+    const onDraftRecovered = jest.fn();
+    const { result } = renderHook(() =>
+      useAutoSave({ ...defaultOptions, initialTextVersion: versionOf(agentEdited), initialContent: agentEdited, onDraftRecovered }),
+    );
+    expect(onDraftRecovered).toHaveBeenCalledWith(typed);
+
+    act(() => result.current.restoreDraft());
+    await saveAndWait(result.current.save, typed);
+
+    expect(server.live).toBe(agentEdited);
+    expect(result.current.saveState).toBe('conflict');
+    expect(localStorageStore[draftKey]).toBe(typed);
+    const restoredSave = mockFetch.mock.calls.at(-1);
+    expect(restoredSave?.[1].headers['If-Text-Version']).toBe(versionOf(loaded));
+  });
+
+  test('restored over the text it was made against, is saved', async () => {
+    const server = fakeServer(loaded);
+    localStorageStore[draftKey] = typed;
+    const onDraftRecovered = jest.fn();
+    const { result } = renderHook(() => useAutoSave({ ...defaultOptions, initialTextVersion: versionOf(loaded), initialContent: loaded, onDraftRecovered }));
+    expect(onDraftRecovered).toHaveBeenCalledWith(typed);
+
+    act(() => result.current.restoreDraft());
+    await saveAndWait(result.current.save, typed);
+
+    expect(server.live).toBe(typed);
+    expect(result.current.saveState).toBe('saved');
+  });
+
+  test('discarded, is let go unless a newer draft replaced it since', () => {
+    localStorageStore[draftKey] = typed;
+    const { result } = renderHook(() => useAutoSave({ ...defaultOptions, initialTextVersion: versionOf(loaded), initialContent: loaded }));
+
+    act(() => result.current.discardDraft());
+
+    expect(localStorageStore[draftKey]).toBeUndefined();
+  });
+});
+
 describe('a save whose answer was lost', () => {
   const loaded = '= Loaded';
   const versioned = { ...defaultOptions, initialTextVersion: versionOf(loaded) };

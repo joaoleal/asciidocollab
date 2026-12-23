@@ -304,7 +304,7 @@ jest.mock('@/lib/codemirror/asciidoc-table-context', () => ({
 }));
 
 jest.mock('@/hooks/use-auto-save', () => ({
-  useAutoSave: jest.fn(() => ({ saveState: 'saved', save: jest.fn() })),
+  useAutoSave: jest.fn(() => ({ saveState: 'saved', save: jest.fn(), restoreDraft: jest.fn(), discardDraft: jest.fn() })),
 }));
 
 jest.mock('@/hooks/use-grammar-settings', () => ({
@@ -498,16 +498,15 @@ describe('AsciiDocEditor', () => {
 
   // Issue 5: discardDraft must use OFFLINE_QUEUE_KEY_PREFIX so it stays in sync
   // if the constant is ever renamed.
-  test('discardDraft removes the draft using OFFLINE_QUEUE_KEY_PREFIX, not a hardcoded string', () => {
-    // Source-level structural check: the file must NOT contain the hardcoded prefix
-    // literal. After the fix, only the imported constant is used.
+  test('discardDraft leaves the draft key to autosave, never hardcoding or building it', () => {
+    // Source-level structural check: the draft key, and the key of the version kept with it, are autosave's.
     const fs = require('node:fs');
     const source: string = fs.readFileSync(
       require.resolve('@/components/editor/asciidoc-editor'),
       'utf8',
     );
     expect(source).not.toContain("'asciidocollab:editor-draft:'");
-    expect(source).toContain('OFFLINE_QUEUE_KEY_PREFIX');
+    expect(source).not.toContain('OFFLINE_QUEUE_KEY_PREFIX');
   });
 
   describe('font size and theme preferences', () => {
@@ -562,14 +561,14 @@ describe('AsciiDocEditor', () => {
     });
 
     afterEach(() => {
-      mockUseAutoSave.mockImplementation(() => ({ saveState: 'saved', save: jest.fn() }));
+      mockUseAutoSave.mockImplementation(() => ({ saveState: 'saved', save: jest.fn(), restoreDraft: jest.fn(), discardDraft: jest.fn() }));
     });
 
     test('shows recovery banner when useAutoSave calls onDraftRecovered', () => {
       let capturedOnDraftRecovered: ((content: string) => void) | undefined;
       mockUseAutoSave.mockImplementation((options: { onDraftRecovered?: (c: string) => void }) => {
         capturedOnDraftRecovered = options.onDraftRecovered;
-        return { saveState: 'saved', save: jest.fn() };
+        return { saveState: 'saved', save: jest.fn(), restoreDraft: jest.fn(), discardDraft: jest.fn() };
       });
 
       render(<AsciiDocEditor content="test" canEdit={true} />);
@@ -583,7 +582,7 @@ describe('AsciiDocEditor', () => {
       let capturedOnDraftRecovered: ((content: string) => void) | undefined;
       mockUseAutoSave.mockImplementation((options: { onDraftRecovered?: (c: string) => void }) => {
         capturedOnDraftRecovered = options.onDraftRecovered;
-        return { saveState: 'saved', save: jest.fn() };
+        return { saveState: 'saved', save: jest.fn(), restoreDraft: jest.fn(), discardDraft: jest.fn() };
       });
 
       render(<AsciiDocEditor content="test" canEdit={true} />);
@@ -598,7 +597,7 @@ describe('AsciiDocEditor', () => {
       let capturedOnDraftRecovered: ((content: string) => void) | undefined;
       mockUseAutoSave.mockImplementation((options: { onDraftRecovered?: (c: string) => void }) => {
         capturedOnDraftRecovered = options.onDraftRecovered;
-        return { saveState: 'saved', save: jest.fn() };
+        return { saveState: 'saved', save: jest.fn(), restoreDraft: jest.fn(), discardDraft: jest.fn() };
       });
 
       render(<AsciiDocEditor content="test" canEdit={true} />);
@@ -611,18 +610,18 @@ describe('AsciiDocEditor', () => {
 
   describe('status bar retry', () => {
     afterEach(() => {
-      mockUseAutoSave.mockImplementation(() => ({ saveState: 'saved', save: jest.fn() }));
+      mockUseAutoSave.mockImplementation(() => ({ saveState: 'saved', save: jest.fn(), restoreDraft: jest.fn(), discardDraft: jest.fn() }));
     });
 
     test('shows Retry button in status bar when saveState is error and projectId+fileNodeId are set', () => {
-      mockUseAutoSave.mockReturnValue({ saveState: 'error', save: jest.fn() });
+      mockUseAutoSave.mockReturnValue({ saveState: 'error', save: jest.fn(), restoreDraft: jest.fn(), discardDraft: jest.fn() });
       render(<AsciiDocEditor content="test" canEdit={true} projectId="p1" fileNodeId="f1" />);
       expect(screen.getByRole('button', { name: /retry save/i })).toBeInTheDocument();
     });
 
     test('clicking Retry calls save with current editor content', () => {
       const mockSave = jest.fn();
-      mockUseAutoSave.mockReturnValue({ saveState: 'error', save: mockSave });
+      mockUseAutoSave.mockReturnValue({ saveState: 'error', save: mockSave, restoreDraft: jest.fn(), discardDraft: jest.fn() });
 
       render(<AsciiDocEditor content="= Hello" canEdit={true} projectId="p1" fileNodeId="f1" />);
       fireEvent.click(screen.getByRole('button', { name: /retry save/i }));

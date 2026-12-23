@@ -42,7 +42,6 @@ import { EditorStatusBar } from '@/components/editor/editor-status-bar';
 import type { ConnectionState } from '@/hooks/use-collab-document';
 import { useEditorPreferences } from '@/hooks/use-editor-preferences';
 import { useAutoSave } from '@/hooks/use-auto-save';
-import { OFFLINE_QUEUE_KEY_PREFIX } from '@/lib/editor-config';
 
 /**
  * Live collaboration binding for the theme file, when it has one.
@@ -181,11 +180,12 @@ export function ThemeEditor({
   // Text from an earlier visit that never reached the server: offered, never applied by itself.
   const [draft, setDraft] = useState<string | null>(null);
 
-  const { saveState, save } = useAutoSave({
+  const { saveState, save, restoreDraft: adoptDraftBase, discardDraft: letGoOfDraft } = useAutoSave({
     projectId: projectId ?? '',
     fileNodeId: fileNodeId ?? '',
     initialEtag: initialEtag ?? undefined,
     initialTextVersion,
+    initialContent: content,
     enabled: !onCollabPath && projectId !== undefined && fileNodeId !== undefined,
     onDraftRecovered: setDraft,
   });
@@ -354,15 +354,16 @@ export function ThemeEditor({
   const restoreDraft = (): void => {
     const instance = view.current;
     if (instance === null || draft === null) return;
+    // Saved against the version the draft was made against: an agent's edit made since is refused, not replaced.
+    adoptDraftBase();
     // An ordinary edit, so it is saved like one and the author can undo it.
     instance.dispatch({ changes: { from: 0, to: instance.state.doc.length, insert: draft } });
     setDraft(null);
   };
 
   const discardDraft = (): void => {
-    const draftKey = `${OFFLINE_QUEUE_KEY_PREFIX}${fileNodeId ?? ''}`;
-    // A save that failed since then has replaced the stored draft with newer text, which must stay.
-    if (localStorage.getItem(draftKey) === draft) localStorage.removeItem(draftKey);
+    // A save that failed since then has replaced the stored draft with newer text, which stays.
+    letGoOfDraft();
     setDraft(null);
   };
 

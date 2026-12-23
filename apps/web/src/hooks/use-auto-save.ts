@@ -31,6 +31,35 @@ function mayHaveLanded(error: unknown): boolean {
   return (error.status ?? 500) >= 500 && error.code !== 'SERVICE_UNAVAILABLE';
 }
 
+/** Added to a draft's key for the key of the version its text was made against. */
+const DRAFT_BASE_SUFFIX = ':base';
+
+/**
+ * Keeps text as the file's draft, with the version it was made against, so that restoring it later is a save
+ * made against that version: refused, never replacing anything, when the text moved on since.
+ *
+ * @param draftKey - The file's draft key.
+ * @param text - The text kept.
+ * @param base - The version the text was made against, when known.
+ */
+function keepDraft(draftKey: string, text: string, base: string | null): void {
+  localStorage.setItem(draftKey, text);
+  if (base === null) localStorage.removeItem(draftKey + DRAFT_BASE_SUFFIX);
+  else localStorage.setItem(draftKey + DRAFT_BASE_SUFFIX, base);
+}
+
+/** Lets go of the file's draft and the version it was made against. */
+function dropDraft(draftKey: string): void {
+  localStorage.removeItem(draftKey);
+  localStorage.removeItem(draftKey + DRAFT_BASE_SUFFIX);
+}
+
+/** A draft offered when the file was opened, and the version its text was made against, if known. */
+interface RecoveredDraft {
+  text: string;
+  base: string | null;
+}
+
 /** A save that may have been made, and the generation of the save that sent it. */
 interface SaveOfUnknownOutcome {
   content: string;
@@ -52,6 +81,11 @@ interface UseAutoSaveOptions {
    */
   initialTextVersion?: string | null;
   /**
+   * The text the editor loaded. A draft that holds it is let go when the file is opened, never offered: a save
+   * sent as the page closed may have landed with nobody left to hear it.
+   */
+  initialContent?: string;
+  /**
    * When false, the hook is fully inert: no PUT saves, no ETag polling, no
    * localStorage drafts, no `beforeunload`/unmount keepalive. Used on the collab
    * path where the collaboration server owns persistence; `save()` is a
@@ -66,6 +100,13 @@ interface UseAutoSaveOptions {
 interface UseAutoSaveResult {
   saveState: EditorSaveState;
   save: (content: string) => void;
+  /**
+   * Makes the next save, which carries the offered draft, against the version the draft was made against, so
+   * a text that moved on since (an agent's edit) is refused rather than replaced.
+   */
+  restoreDraft: () => void;
+  /** Lets go of the offered draft, unless a newer one replaced it since. */
+  discardDraft: () => void;
 }
 
 
@@ -78,6 +119,7 @@ export function useAutoSave({
   enabled = true,
   onExternalChange,
   onDraftRecovered,
+  initialContent,
 }: UseAutoSaveOptions): UseAutoSaveResult {
   const [saveState, setSaveState] = useState<EditorSaveState>('saved');
   const pendingContent = useRef<string | null>(null);
@@ -96,6 +138,11 @@ export function useAutoSave({
   const baseVersion = useRef<string | null>(initialTextVersion ?? null);
   // The saves sent and not yet answered.
   const savesUnderWay = useRef(new Set<Promise<unknown>>());
+  // The text the editor loaded, read when a draft is found.
+  const loadedText = useRef(initialContent);
+  loadedText.current = initialContent;
+  // The draft offered when the file was opened, until it is restored or discarded.
+  const recoveredDraft = useRef<RecoveredDraft | null>(null);
   // A save that may have been made though its answer was lost. Made, it moved the text from the version a newer
   // save names, so it is sent again before any newer one: the server confirms it if it was made.
   const outcomeUnknown = useRef<SaveOfUnknownOutcome | null>(null);
@@ -137,7 +184,7 @@ export function useAutoSave({
       // Discard stale results: a newer save already completed while this one was in-flight.
       if (myGeneration !== saveGeneration.current) return;
       if (etag) storedEtag.current = etag;
-      localStorage.removeItem(draftKey);
+      dropDraft(draftKey);
       // Text typed while this save was under way is still waiting for its own.
       const typedMeanwhile = pendingContent.current !== null && pendingContent.current !== content;
       if (!typedMeanwhile) pendingContent.current = null;
@@ -149,7 +196,7 @@ export function useAutoSave({
         outcomeUnknown.current = { content: sending, generation: myGeneration };
       }
       if (myGeneration !== saveGeneration.current) return;
-      localStorage.setItem(draftKey, content);
+      keepDraft(draftKey, content, baseVersion.current);
       if (isTextChanged(error)) {
         // The server says the text is not this one: a lost save of it was not made, or was overwritten since.
         if (outcomeUnknown.current?.content === sending) outcomeUnknown.current = null;
@@ -195,7 +242,7 @@ export function useAutoSave({
       saveGeneration.current += 1;
       pendingContent.current = content;
       setSaveState('unsaved');
-      localStorage.setItem(draftKey, content);
+      keepDraft(draftKey, content, baseVersion.current);
       return;
     }
     pendingContent.current = content;
@@ -215,7 +262,7 @@ export function useAutoSave({
       if (pendingContent.current !== null) {
         // The page is usually gone before this save is answered, and a browser may drop it or the server refuse
         // it: the text waits as a draft first, and is let go only if the page lives to hear it was saved.
-        localStorage.setItem(draftKey, pendingContent.current);
+        keepDraft(draftKey, pendingContent.current, baseVersion.current);
         void fetch(url, {
           method: 'PUT',
           headers: contentSaveHeaders(baseVersion.current),
@@ -223,7 +270,7 @@ export function useAutoSave({
           body: pendingContent.current,
           keepalive: true,
         }).then((response) => {
-          if (response.ok) localStorage.removeItem(draftKey);
+          if (response.ok) dropDraft(draftKey);
         }).catch(() => {
           // Dropped or unreachable: the draft written above stays.
         });
@@ -290,6 +337,12 @@ export function useAutoSave({
   useEffect(() => {
     if (!enabled) return;
     const draft = localStorage.getItem(draftKey);
+    if (draft === null) return;
+    if (draft === loadedText.current) {
+      dropDraft(draftKey);
+      return;
+    }
+    recoveredDraft.current = { text: draft, base: localStorage.getItem(draftKey + DRAFT_BASE_SUFFIX) };
     if (draft && onDraftRecovered) {
       onDraftRecovered(draft);
     }
@@ -319,7 +372,8 @@ export function useAutoSave({
         const content = pendingContent.current;
         // The server can refuse this one as well, and nobody is left to try again: the text then waits
         // as a draft, which the editor offers the next time the file is opened.
-        const keepAsDraft = () => localStorage.setItem(draftKey, content);
+        const base = baseVersion.current;
+        const keepAsDraft = () => keepDraft(draftKey, content, base);
         void fetch(url, {
           method: 'PUT',
           headers: contentSaveHeaders(baseVersion.current),
@@ -327,7 +381,7 @@ export function useAutoSave({
           body: content,
           keepalive: true,
         }).then((response) => {
-          if (response.ok) localStorage.removeItem(draftKey);
+          if (response.ok) dropDraft(draftKey);
           else keepAsDraft();
         }).catch(keepAsDraft);
         pendingContent.current = null;
@@ -335,5 +389,19 @@ export function useAutoSave({
     };
   }, []); // url is stable for this editor instance; flush must run exactly once, on unmount
 
-  return { saveState, save };
+  const restoreDraft = useCallback(() => {
+    const recovered = recoveredDraft.current;
+    recoveredDraft.current = null;
+    // A draft from before the version was kept with it is saved against the loaded text, as it always was.
+    if (recovered?.base) baseVersion.current = recovered.base;
+  }, []);
+
+  const discardDraft = useCallback(() => {
+    const recovered = recoveredDraft.current;
+    recoveredDraft.current = null;
+    // A save that failed since then has replaced the stored draft with newer text, which must stay.
+    if (recovered !== null && localStorage.getItem(draftKey) === recovered.text) dropDraft(draftKey);
+  }, [draftKey]);
+
+  return { saveState, save, restoreDraft, discardDraft };
 }

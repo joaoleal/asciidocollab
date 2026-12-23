@@ -37,7 +37,6 @@ import { categoryCounts, type PositionedGrammarDiagnostic } from '@/lib/codemirr
 import { applyGrammarSuggestion } from '@/lib/codemirror/harper/apply-suggestion';
 import type { EngineSuggestion } from '@/lib/codemirror/harper/harper-engine';
 import type { GrammarEngineStatus } from '@/lib/codemirror/harper/harper-worker-client';
-import { OFFLINE_QUEUE_KEY_PREFIX } from '@/lib/editor-config';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
 import type { XrefTarget } from '@/lib/codemirror/asciidoc-link-handler';
@@ -506,11 +505,12 @@ export function AsciiDocEditor({
   const handleExternalChange = useCallback(() => setExternalChangeBanner(true), []);
   const handleDraftRecovered = useCallback((draft: string) => setDraftContent(draft), []);
 
-  const { saveState, save } = useAutoSave({
+  const { saveState, save, restoreDraft: adoptDraftBase, discardDraft: letGoOfDraft } = useAutoSave({
     projectId: projectId ?? '',
     fileNodeId: fileNodeId ?? '',
     initialEtag: initialEtag ?? undefined,
     initialTextVersion,
+    initialContent: content,
     // Collab path: the collaboration server owns persistence — disable autosave/poll/draft.
     enabled: !onCollabPath,
     onExternalChange: handleExternalChange,
@@ -744,6 +744,8 @@ export function AsciiDocEditor({
 
   function restoreDraft() {
     if (!draftContent || !viewReference.current) return;
+    // Saved against the version the draft was made against: an agent's edit made since is refused, not replaced.
+    adoptDraftBase();
     viewReference.current.dispatch({
       changes: { from: 0, to: viewReference.current.state.doc.length, insert: draftContent },
     });
@@ -752,7 +754,7 @@ export function AsciiDocEditor({
   }
 
   function discardDraft() {
-    if (fileNodeId) localStorage.removeItem(OFFLINE_QUEUE_KEY_PREFIX + fileNodeId);
+    letGoOfDraft();
     setDraftContent(null);
   }
 

@@ -58,7 +58,10 @@ and e2e stacks; production serves web and API on one origin) a `PUT` is prefligh
 not avoid the preflight. Chromium 151 was seen delivering such a preflighted `keepalive` `PUT` while the page
 navigated away; an engine that drops it loses nothing, because the editor writes the text as a localStorage draft
 before sending and lets it go only on a successful answer, which a refused (`TEXT_CHANGED`) or dropped save never
-gives.
+gives. As the page is usually gone before that answer, a draft can outlive a save that landed, so a draft never
+replaces anything by itself: it is kept with the version its text was made against, a draft holding the text the
+file opens with is let go unoffered, and a restored draft is saved against its own version, not the one just
+loaded, so an agent's edit made since is refused as `TEXT_CHANGED` instead of replaced.
 Bytes that are not text are written to the file directly.
 
 ## `POST /internal/collab/read-versioned`

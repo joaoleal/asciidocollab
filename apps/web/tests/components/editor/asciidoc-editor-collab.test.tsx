@@ -183,13 +183,15 @@ function documentEdits(): unknown[] {
 }
 
 const mockSave = jest.fn();
+const mockRestoreDraft = jest.fn();
+const mockDiscardDraft = jest.fn();
 let capturedDraftRecovered: ((draft: string) => void) | undefined;
 let capturedExternalChange: (() => void) | undefined;
 jest.mock('@/hooks/use-auto-save', () => ({
   useAutoSave: jest.fn((options: { onDraftRecovered?: (d: string) => void; onExternalChange?: () => void }) => {
     capturedDraftRecovered = options.onDraftRecovered;
     capturedExternalChange = options.onExternalChange;
-    return { saveState: 'saved', save: mockSave };
+    return { saveState: 'saved', save: mockSave, restoreDraft: mockRestoreDraft, discardDraft: mockDiscardDraft };
   }),
 }));
 
@@ -318,31 +320,39 @@ describe('AsciiDocEditor — retry & draft handlers', () => {
     mockUseAutoSave.mockImplementation((options: { onDraftRecovered?: (d: string) => void; onExternalChange?: () => void }) => {
       capturedDraftRecovered = options.onDraftRecovered;
       capturedExternalChange = options.onExternalChange;
-      return { saveState: 'saved', save: mockSave };
+      return { saveState: 'saved', save: mockSave, restoreDraft: mockRestoreDraft, discardDraft: mockDiscardDraft };
     });
   });
 
   test('retry saves the current editor view content', () => {
-    mockUseAutoSave.mockReturnValue({ saveState: 'error', save: mockSave });
+    mockUseAutoSave.mockReturnValue({ saveState: 'error', save: mockSave, restoreDraft: mockRestoreDraft, discardDraft: mockDiscardDraft });
     render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" />);
     fireEvent.click(screen.getByRole('button', { name: /retry save/i }));
     expect(mockSave).toHaveBeenCalledWith('live content');
   });
 
-  test('restoring a recovered draft dispatches the insert and saves it', () => {
+  test('restoring a recovered draft saves it against the version it was made against', () => {
+    mockRestoreDraft.mockClear();
+    mockSave.mockClear();
     render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" />);
     act(() => capturedDraftRecovered?.('recovered text'));
     fireEvent.click(screen.getByRole('button', { name: /restore/i }));
     expect(mockSave).toHaveBeenCalledWith('recovered text');
+    expect(mockRestoreDraft).toHaveBeenCalledTimes(1);
+    expect(mockRestoreDraft.mock.invocationCallOrder[0]).toBeLessThan(mockSave.mock.invocationCallOrder.at(-1) ?? 0);
   });
 
-  test('discarding a draft clears local storage for the file', () => {
-    const removeSpy = jest.spyOn(Storage.prototype, 'removeItem');
+  test('discarding a draft has autosave let go of the stored draft', () => {
+    mockDiscardDraft.mockClear();
     render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" />);
     act(() => capturedDraftRecovered?.('recovered text'));
     fireEvent.click(screen.getByRole('button', { name: /discard/i }));
-    expect(removeSpy).toHaveBeenCalledWith(expect.stringContaining('f1'));
-    removeSpy.mockRestore();
+    expect(mockDiscardDraft).toHaveBeenCalledTimes(1);
+  });
+
+  test('gives autosave the text it opened with, so a draft holding it is never offered', () => {
+    render(<AsciiDocEditor content="= Opened" canEdit projectId="p1" fileNodeId="f1" />);
+    expect(mockUseAutoSave).toHaveBeenLastCalledWith(expect.objectContaining({ initialContent: '= Opened' }));
   });
 });
 
