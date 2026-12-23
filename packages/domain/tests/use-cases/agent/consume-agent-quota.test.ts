@@ -88,8 +88,9 @@ async function world(editsPerDay = 2) {
     auditLogs: new InMemoryAuditLogRepository(),
     clock,
   });
-  const useCase = new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock);
-  return { useCase, grant, grants, usage, notifications, closed, clock };
+  const warnings: string[] = [];
+  const useCase = new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock, { warn: (message) => warnings.push(message) });
+  return { useCase, grant, grants, usage, notifications, closed, clock, warnings };
 }
 
 /**
@@ -287,6 +288,43 @@ describe('ConsumeAgentQuotaUseCase', () => {
         ),
       ).rejects.toThrow('database away');
       expect(await usage.usedOn(GRANT, utcDay(NOW))).toBe(1);
+    });
+
+    describe('when ending the charge fails', () => {
+      it('answers what the write did when keeping its charge fails, and reports the failure', async () => {
+        const { useCase, grant, usage, warnings } = await world(2);
+        usage.settle = async () => {
+          throw new Error('database away');
+        };
+        expect(await useCase.charge({ grant }, async () => 'applied', applied)).toEqual({ success: true, value: 'applied' });
+        expect(warnings).toHaveLength(1);
+      });
+
+      it('answers what the write did when giving its charge back fails, and reports the failure', async () => {
+        const { useCase, grant, usage, warnings } = await world(2);
+        usage.release = async () => {
+          throw new Error('database away');
+        };
+        expect(await useCase.charge({ grant }, async () => 'conflict', applied)).toEqual({ success: true, value: 'conflict' });
+        expect(warnings).toHaveLength(1);
+      });
+
+      it('rethrows what the write threw, not the failure to keep its charge', async () => {
+        const { useCase, grant, usage, warnings } = await world(2);
+        usage.settle = async () => {
+          throw new Error('database away');
+        };
+        await expect(
+          useCase.charge(
+            { grant },
+            async () => {
+              throw new Error('the write failed');
+            },
+            applied,
+          ),
+        ).rejects.toThrow('the write failed');
+        expect(warnings).toHaveLength(1);
+      });
     });
   });
 

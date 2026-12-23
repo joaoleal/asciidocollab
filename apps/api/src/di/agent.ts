@@ -757,7 +757,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   };
   const markers = new PrismaAgentChangeMarkerRepository(prisma);
   const intents = new PrismaAgentEditIntentRepository(prisma);
-  const quota = new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock);
+  const quota = new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock, logger);
   const directEdits: AgentEditDependencies = {
     ...reads,
     clients,

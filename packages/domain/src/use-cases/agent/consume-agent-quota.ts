@@ -2,6 +2,7 @@ import type { AgentGrant } from '../../entities/agent/agent-grant';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import { utcDay } from '../../ports/agent/agent-usage.repository';
 import type { AgentUsageConsumption, AgentUsageRepository } from '../../ports/agent/agent-usage.repository';
+import type { Logger } from '../../ports/observability/logger';
 import type { Clock } from '../../ports/time/clock';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { Result } from '../../types/result';
@@ -38,11 +39,13 @@ export class ConsumeAgentQuotaUseCase {
    * @param usage - The atomic daily counter.
    * @param endAgentGrant - Pauses the grant when the allowance is spent.
    * @param clock - Decides the UTC day.
+   * @param logger - Reports a charge that could not be ended after its write ran.
    */
   constructor(
     private readonly usage: AgentUsageRepository,
     private readonly endAgentGrant: EndAgentGrant,
     private readonly clock: Clock,
+    private readonly logger?: Logger,
   ) {}
 
   /**
@@ -85,14 +88,16 @@ export class ConsumeAgentQuotaUseCase {
    * Charges a write to the day, runs it, and gives the charge back when it applied nothing. Charging first
    * is what keeps the limit for writes running at once; every agent write runs through here, so the day
    * counts applied writes only. The charge stays in flight while the write runs, so a write refused
-   * meanwhile does not pause the grant.
+   * meanwhile does not pause the grant. Ending the charge never changes what the write answered: once the
+   * write ran, a failure to keep or give back its charge is only reported. A charge that could not be ended
+   * stays in flight until the day ends: it keeps its count, and a refusal meanwhile does not pause the grant.
    *
    * @param command - The grant and the request origin.
    * @param write - The write, run only once it is charged.
    * @param applied - Tells from the write's outcome whether it may have changed anything; a write that
    *   throws keeps its charge for the same reason.
    * @returns The write's outcome, or a `quota` refusal without running it.
-   * @throws {Error} Whatever the write throws, or a storage failure.
+   * @throws {Error} Whatever the write throws, or a storage failure while charging.
    */
   async charge<T>(command: ConsumeAgentQuotaCommand, write: () => Promise<T>, applied: (outcome: T) => boolean): Promise<Result<T, AgentRefusedError>> {
     // The charge is given back to the day it was taken from, even when the write ends after midnight.
@@ -105,7 +110,21 @@ export class ConsumeAgentQuotaUseCase {
       changed = applied(outcome);
       return { success: true, value: outcome };
     } finally {
-      await (changed ? this.usage.settle(command.grant.id, day) : this.usage.release(command.grant.id, day));
+      await this.end(command.grant, day, changed);
+    }
+  }
+
+  /** Keeps or gives back a write's charge; a failure is reported, never thrown, so the write's answer stands. */
+  private async end(grant: AgentGrant, day: string, changed: boolean): Promise<void> {
+    try {
+      await (changed ? this.usage.settle(grant.id, day) : this.usage.release(grant.id, day));
+    } catch (error) {
+      this.logger?.warn('could not end the charge of an agent write; it stays in flight until the day ends', {
+        error,
+        grantId: grant.id.value,
+        day,
+        kept: changed,
+      });
     }
   }
 

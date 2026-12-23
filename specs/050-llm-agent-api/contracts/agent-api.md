@@ -40,7 +40,9 @@ that document must state.
   `edits` counts applied writes (edits, creations, uploads, staged files, deletes, moves, commits): each write is
   counted before it runs, so the limit holds for writes made at once, and the count is given back when it applied
   nothing (`412`, `409`, `400` for overlapping changes, a refusal on the second authorization, git busy, a live side
-  that did not answer). A batch whose outcome the live side could not report keeps its count. A write held for
+  that did not answer). A batch whose outcome the live side could not report keeps its count. A failure to record
+  the count once the write ran never changes the write's answer: it is logged, and that count stays in flight, kept,
+  until the day ends. A write held for
   approval is not counted when it is held; it counts once a person approves it and it applies, without being refused
   or pausing the grant at the limit. A write the instance setting holds for approval is never counted before it runs,
   so at the limit it is held rather than refused; an edit batch held only because it removes too much is counted
