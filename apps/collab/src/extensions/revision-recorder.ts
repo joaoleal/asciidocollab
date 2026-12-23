@@ -3,11 +3,8 @@ import type { Extension, afterLoadDocumentPayload } from '@hocuspocus/server';
 import type { Logger } from 'pino';
 import { AgentGrantId, ProjectId, UserId, YjsStateId } from '@asciidocollab/domain';
 import type { RecordRevisionUseCase, JournaledEdit, RevisionAuthor } from '@asciidocollab/domain';
-import { isPresenceRoom, parseContentRoom } from '@asciidocollab/shared';
+import { COLLAB_TEXT_NAME, isPresenceRoom, parseContentRoom } from '@asciidocollab/shared';
 import { LIVE_ATTRIBUTION_CONTEXT_KEY } from '../yjs-live-document-gateway.js';
-
-/** The Y.Text name the editor binding and persistence use for document content. */
-const CODEMIRROR_TEXT = 'codemirror';
 
 /** One operation of a Y.Text change. */
 interface DeltaOperation {
@@ -152,7 +149,7 @@ export class RevisionRecorderExtension implements Extension {
     const room = parseContentRoom(payload.documentName);
     if (room === null) return;
     const document = { projectId: ProjectId.create(room.projectId), yjsStateId: YjsStateId.create(room.yjsStateId) };
-    const text: Y.Text = payload.document.getText(CODEMIRROR_TEXT);
+    const text: Y.Text = payload.document.getText(COLLAB_TEXT_NAME);
     text.observe((event, transaction) => {
       const edits = editsFromDelta(event.delta, removedBy(event));
       if (edits.length === 0) return;

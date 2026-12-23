@@ -1,11 +1,9 @@
 import type { LocalTransactionOrigin } from '@hocuspocus/server';
 import type * as Y from 'yjs';
 import { carryOver, findLineEdits, withUnixLineEndings, type TextEdit } from '@asciidocollab/domain';
+import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 import { rememberFileBytes, syncedText } from './file-digest.js';
 import { rememberLineEnding } from './line-endings.js';
-
-/** The name of the shared text in a room's document. */
-const CODEMIRROR_TEXT = 'codemirror';
 
 /**
  * How a file that moved on came into its document: by carrying its change over onto what the document
@@ -43,7 +41,7 @@ export function keepBoth(live: string, other: string): TextEdit[] {
  * @returns How the file came in.
  */
 export function takeInFile(document: Y.Doc, inFile: Buffer, origin?: LocalTransactionOrigin): FileTakeIn {
-  const text = document.getText(CODEMIRROR_TEXT);
+  const text = document.getText(COLLAB_TEXT_NAME);
   const live = text.toString();
   const fileText = inFile.toString('utf8');
   const target = withUnixLineEndings(fileText);

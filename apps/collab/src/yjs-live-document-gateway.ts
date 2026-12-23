@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import type { Document, Hocuspocus } from '@hocuspocus/server';
 import { UserId } from '@asciidocollab/domain';
-import { packRelativePositionPair } from '@asciidocollab/shared';
+import { COLLAB_TEXT_NAME, packRelativePositionPair } from '@asciidocollab/shared';
 import type {
   ChangeAttribution,
   FollowingRange,
@@ -12,7 +12,7 @@ import type {
   LiveTextDocument,
   YjsStateStore,
 } from '@asciidocollab/domain';
-import { CODEMIRROR_TEXT, offsetOfPosition, resolveAnchorRange } from './anchor-positions.js';
+import { offsetOfPosition, resolveAnchorRange } from './anchor-positions.js';
 import type { FileTexts } from './apply-edits.js';
 
 /**
@@ -60,7 +60,7 @@ class YjsLiveText implements LiveTextDocument {
     private readonly document: Y.Doc,
     private readonly writable: boolean,
   ) {
-    this.ytext = document.getText(CODEMIRROR_TEXT);
+    this.ytext = document.getText(COLLAB_TEXT_NAME);
   }
 
   text(): string {

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { LocalTransactionOrigin } from '@hocuspocus/server';
 import type * as Y from 'yjs';
 import { withUnixLineEndings } from '@asciidocollab/domain';
+import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 import { FILE_PROPERTIES } from './line-endings.js';
 
 /** Key, in the document's file properties, of the digest of the bytes it last took from its file or wrote to it. */
@@ -13,9 +14,6 @@ const FILE_DIGEST = 'sha256';
  * file lacks.
  */
 const TEXT_DIGEST = 'textSha256';
-
-/** The name of the shared text in a room's document. */
-const CODEMIRROR_TEXT = 'codemirror';
 
 /**
  * The text each document in memory last had in common with its file. Kept beside the document, not in it:
@@ -73,7 +71,7 @@ export function rememberFileBytes(document: Y.Doc, bytes: Uint8Array, origin?: L
 export function syncedText(document: Y.Doc): string | null {
   const known = syncedTexts.get(document);
   if (known !== undefined) return known;
-  const live = document.getText(CODEMIRROR_TEXT).toString();
+  const live = document.getText(COLLAB_TEXT_NAME).toString();
   if (document.getMap(FILE_PROPERTIES).get(TEXT_DIGEST) !== digestOf(live)) return null;
   syncedTexts.set(document, live);
   return live;

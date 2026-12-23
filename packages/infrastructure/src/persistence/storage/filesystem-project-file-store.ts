@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, rm, open, stat, link, unlink } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, open, stat, link, unlink, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import path from 'node:path';

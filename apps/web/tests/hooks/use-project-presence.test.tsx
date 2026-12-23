@@ -2,7 +2,7 @@
 import { renderHook, act } from '@testing-library/react';
 import * as Y from 'yjs';
 import { Awareness } from 'y-protocols/awareness';
-import { awarenessIdTakenMessage } from '@asciidocollab/shared';
+import { awarenessIdTakenMessage, type AgentAwarenessUser } from '@asciidocollab/shared';
 import {
   useProjectPresence,
   type PresenceAwareness,
@@ -15,7 +15,7 @@ function fakeUser(userId: string, name: string, avatarKey: string | null = null)
 }
 
 interface FakeState {
-  user?: AwarenessUser;
+  user?: AwarenessUser | AgentAwarenessUser;
   openFileNodeId?: string | null;
   cursorLine?: number;
 }
@@ -339,7 +339,7 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
   });
 
   test('leaves agents out: they are nobody with a file open, and have their own marks', () => {
-    const agent = { user: { kind: 'agent', agentName: 'Writer', onBehalfOf: 'Ann', color: 'red' }, openFileNodeId: 'file-a' };
+    const agent: FakeState = { user: { kind: 'agent', agentName: 'Writer', onBehalfOf: 'Ann', color: 'red' }, openFileNodeId: 'file-a' };
     const states = new Map<number, FakeState>([[2, agent], [3, { user: fakeUser('u-bea', 'Bea'), openFileNodeId: 'file-a' }]]);
     const { result } = render({ states, localClientId: 1, openFileNodeId: null });
     expect(result.current.get('file-a')?.map(({ name }) => name)).toEqual(['Bea']);

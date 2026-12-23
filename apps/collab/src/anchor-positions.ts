@@ -1,12 +1,9 @@
 import * as Y from 'yjs';
-import { unpackRelativePositionPair } from '@asciidocollab/shared';
-
-/** The Y.Text name the editor binding and persistence use for document content. */
-export const CODEMIRROR_TEXT = 'codemirror';
+import { COLLAB_TEXT_NAME, unpackRelativePositionPair } from '@asciidocollab/shared';
 
 /** Whether a position claims to be in the document's text: by a character of it, or by its name when at its very end. */
 function inText({ type, tname, item }: Y.RelativePosition): boolean {
-  return type === null && (tname === CODEMIRROR_TEXT || (tname === null && item !== null));
+  return type === null && (tname === COLLAB_TEXT_NAME || (tname === null && item !== null));
 }
 
 /**
@@ -42,7 +39,7 @@ export function offsetOfPosition(position: Y.RelativePosition, ydoc: Y.Doc): num
   if (!inText(position)) return null;
   try {
     const found = Y.createAbsolutePositionFromRelativePosition(position, ydoc);
-    return found?.type === ydoc.getText(CODEMIRROR_TEXT) ? found.index : null;
+    return found?.type === ydoc.getText(COLLAB_TEXT_NAME) ? found.index : null;
   } catch {
     return null;
   }
