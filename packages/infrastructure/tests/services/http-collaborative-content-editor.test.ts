@@ -1,4 +1,4 @@
-import { ProjectId, YjsStateId } from '@asciidocollab/domain';
+import { ApplyOutcomeUnknownError, CollaborativeDocumentUnavailableError, ProjectId, YjsStateId } from '@asciidocollab/domain';
 import {
   HttpCollaborativeContentEditor,
   COLLAB_APPLY_EDITS_PATH,
@@ -263,14 +263,26 @@ describe('HttpCollaborativeContentEditor', () => {
       expect(JSON.parse(init.body)).toEqual({ projectId: projectId.value, yjsStateId: yjsStateId.value, content: saved, saved: true });
     });
 
-    it('returns an error result (never throws) when the collaboration server refuses or cannot be reached', async () => {
-      const refused = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: jest.fn().mockResolvedValue(new Response(null, { status: 503 })) });
-      const unreachable = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')) });
+    it.each([
+      ['a 503', () => Promise.resolve(new Response(null, { status: 503 }))],
+      ['a 400', () => Promise.resolve(Response.json({ error: 'Invalid body' }, { status: 400 }))],
+      ['a connection never made', () => Promise.reject(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }))],
+    ])('reports %s as unavailable, nothing written, and never throws', async (_case, answer) => {
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: jest.fn(answer) });
+      const result = await editor.saveContent(projectId, yjsStateId, saved);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(CollaborativeDocumentUnavailableError);
+    });
 
-      const refusal = await refused.saveContent(projectId, yjsStateId, saved);
-      const failure = await unreachable.saveContent(projectId, yjsStateId, saved);
-      expect(refusal.success).toBe(false);
-      expect(failure.success).toBe(false);
+    it.each([
+      ['a timeout', () => Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))],
+      ['a broken connection', () => Promise.reject(new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }))],
+      ['a 500 after it began', () => Promise.resolve(Response.json({ error: 'apply-full-content failed' }, { status: 500 }))],
+    ])('reports %s as an outcome unknown, since the save may have landed', async (_case, answer) => {
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: jest.fn(answer) });
+      const result = await editor.saveContent(projectId, yjsStateId, saved);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(ApplyOutcomeUnknownError);
     });
   });
 

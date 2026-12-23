@@ -192,6 +192,36 @@ test('on PUT failure, saveState becomes "error" and retries once after 5s', asyn
   expect(result.current.saveState).toBe('saved');
 });
 
+test('keeps the draft and sends the same text again when the server cannot confirm whether the save landed', async () => {
+  mockFetch.mockResolvedValue({
+    ok: false,
+    status: 503,
+    headers: { get: () => null },
+    json: async () => ({ error: { code: 'SAVE_OUTCOME_UNKNOWN', message: 'The save may have reached the collaboration server.' } }),
+  });
+  const { result } = renderHook(() => useAutoSave(defaultOptions));
+
+  act(() => result.current.save('= Draft'));
+  await act(async () => {
+    jest.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  expect(result.current.saveState).toBe('error');
+  expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBe('= Draft');
+
+  mockFetch.mockResolvedValue({ ok: true, status: 204, headers: { get: () => '"etag-v1"' } });
+  await act(async () => {
+    jest.advanceTimersByTime(5000);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  expect(mockFetch).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ method: 'PUT', body: '= Draft' }));
+  expect(result.current.saveState).toBe('saved');
+});
+
 // ── Test 5: beforeunload listener registered when unsaved/error ───────────────
 
 test('beforeunload listener is registered when saveState is "unsaved" or "error"', () => {

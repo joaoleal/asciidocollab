@@ -20,6 +20,7 @@ import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-foun
 import { requireMemberAndFileNode } from './content-helpers';
 import { ActiveCollaborationSessionError } from '../../errors/content/active-collaboration-session';
 import { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
+import { ApplyOutcomeUnknownError } from '../../errors/content/apply-outcome-unknown';
 import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
 import { Document } from '../../entities/document';
@@ -52,8 +53,10 @@ const WRITER_ROLES: ReadonlySet<string> = new Set(['owner', 'editor']);
  * which puts it into the document and writes the file itself: a room an agent opened after the check
  * would otherwise not know the bytes its file holds, and its saved live state would outrank the file once
  * its room opens. The collaboration server owns the one copy in memory, so the save reaches whichever room
- * is open by then. When it cannot take the save after {@link SAVE_HAND_OFF_ATTEMPTS} tries, the save is
- * refused and nothing is written, since a room may be live that never took it. Bytes that are not text,
+ * is open by then. When it refuses the save {@link SAVE_HAND_OFF_ATTEMPTS} times, the save is refused and
+ * nothing is written, since a room may be live that never took it. A try whose answer is lost may have
+ * landed: the same text is offered again, which confirms it, and when no try is confirmed the outcome is
+ * reported as unknown, never as nothing saved. Bytes that are not text,
  * and a deployment without a collaboration server, are written to the file directly.
  */
 export class SaveDocumentContentUseCase {
@@ -88,7 +91,8 @@ export class SaveDocumentContentUseCase {
    * @param content - Its whole new content.
    * @param context - Where the request came from, for the audit.
    * @returns The new content id; or a refusal for a non-member or viewer, a missing file or document, a
-   *   browser in the document's room, or a collaboration server that could not take the save.
+   *   browser in the document's room, a collaboration server that could not take the save, or an outcome
+   *   unknown when it may have taken it unconfirmed.
    * @throws {Error} Only when the content version cannot be stored after the file was written.
    */
   async execute(
@@ -128,7 +132,7 @@ export class SaveDocumentContentUseCase {
     }
     if (this.collaborativeContentSaver !== undefined && isEditableTextContent(saved)) {
       const handedOff = await this.handOff(this.collaborativeContentSaver, projectId, document, saved);
-      if (!handedOff) return { success: false, error: new CollaborativeDocumentUnavailableError() };
+      if (handedOff !== null) return { success: false, error: handedOff };
     }
 
     const updated = new Document(
@@ -178,24 +182,31 @@ export class SaveDocumentContentUseCase {
   }
 
   /**
-   * Offers the saved text to the collaboration server until it takes it, at most
-   * {@link SAVE_HAND_OFF_ATTEMPTS} times.
+   * Offers the saved text to the collaboration server until it confirms it, at most
+   * {@link SAVE_HAND_OFF_ATTEMPTS} times. A try whose answer was lost may have landed; offering the same
+   * text again is harmless and confirms it.
    *
-   * @returns True once it took the save; false when every try failed, which is logged.
+   * @returns Null once a try was confirmed; "unavailable" when every try was refused, so nothing was
+   *   written; "outcome unknown" when some try may have landed. Either failure is logged.
    */
-  private async handOff(saver: CollaborativeContentSaver, projectId: ProjectId, document: Document, saved: Buffer): Promise<boolean> {
-    let lastError: Error | undefined;
+  private async handOff(
+    saver: CollaborativeContentSaver,
+    projectId: ProjectId,
+    document: Document,
+    saved: Buffer,
+  ): Promise<CollaborativeDocumentUnavailableError | ApplyOutcomeUnknownError | null> {
+    let lost = false;
     for (let attempt = 1; attempt <= SAVE_HAND_OFF_ATTEMPTS; attempt += 1) {
       const taken = await saver.saveContent(projectId, document.yjsStateId, saved.toString('utf8'));
-      if (taken.success) return true;
-      lastError = taken.error;
+      if (taken.success) return null;
+      if (taken.error instanceof ApplyOutcomeUnknownError) lost = true;
     }
-    this.logger?.warn('The collaboration server could not take the save; nothing was written', {
-      error: lastError,
-      attempts: SAVE_HAND_OFF_ATTEMPTS,
-      projectId: projectId.value,
-      documentId: document.id.value,
-    });
-    return false;
+    const details = { attempts: SAVE_HAND_OFF_ATTEMPTS, projectId: projectId.value, documentId: document.id.value };
+    if (lost) {
+      this.logger?.warn('The collaboration server may have taken the save, but no answer confirmed it', details);
+      return new ApplyOutcomeUnknownError();
+    }
+    this.logger?.warn('The collaboration server could not take the save; nothing was written', details);
+    return new CollaborativeDocumentUnavailableError();
   }
 }

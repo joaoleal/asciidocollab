@@ -23,8 +23,13 @@ loads while git is at work, are left to git's landing (`apply-full-content`), wh
 **A person's save.** `PUT …/content` does not write the file of a text document itself: it sends the text through
 `apply-full-content` with `saved: true` (no `base`), and collab puts it into the document and writes the file with
 exactly those bytes, in order with the room's own write-backs, before it answers; while git is at work the file waits
-as any write does. The API offers the save 3 times; if collab still cannot take it, the save answers 503
-`SERVICE_UNAVAILABLE` with `Retry-After: 1` and nothing is written, since a room may be live that never took it.
+as any write does. The API offers the save 3 times. A try collab refused (no connection, a 4xx or a 503) wrote
+nothing; a try whose answer was lost (a timeout, a broken connection, another 5xx) may have landed, and offering the
+same text again confirms it. Once a try is confirmed the save counts: its content version moves and it is audited.
+When every try was refused, the save answers 503 `SERVICE_UNAVAILABLE` with `Retry-After: 1` and nothing is written,
+since a room may be live that never took it. When some try was lost and none confirmed, it answers 503
+`SAVE_OUTCOME_UNKNOWN` with `Retry-After: 1`, never claiming nothing was saved; the editor keeps its draft and sends
+the same text again.
 Bytes that are not text are written to the file directly.
 
 ## `POST /internal/collab/read-versioned`

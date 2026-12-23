@@ -6,6 +6,8 @@ import {
   FileNodeNotFoundError,
   ContentNotFoundError,
   MimeType,
+  ApplyOutcomeUnknownError,
+  CollaborativeDocumentUnavailableError,
 } from '@asciidocollab/domain';
 import { fileContentRoutes } from '../../src/routes/projects/file-content';
 import { decorateApp } from '../helpers/decorate-app';
@@ -385,7 +387,7 @@ describe('PUT /projects/:projectId/files/:fileNodeId/content', () => {
 
   test('answers 503 and writes nothing when the collaboration server cannot take the save', async () => {
     const app = buildTestServer();
-    app.stores.collaborativeContentEditor.saveContent = jest.fn().mockResolvedValue({ success: false, error: new Error('ECONNREFUSED') });
+    app.stores.collaborativeContentEditor.saveContent = jest.fn().mockResolvedValue({ success: false, error: new CollaborativeDocumentUnavailableError() });
     const response = await app.inject({
       method: 'PUT',
       url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content`,
@@ -397,6 +399,22 @@ describe('PUT /projects/:projectId/files/:fileNodeId/content', () => {
     expect(app.stores.fileStore.write).not.toHaveBeenCalled();
     expect(app.repos.document.save).not.toHaveBeenCalled();
     expect(emitMock(app)).not.toHaveBeenCalled();
+  });
+
+  test('answers that the save may have landed, never that nothing was saved, when no answer confirmed it', async () => {
+    const app = buildTestServer();
+    app.stores.collaborativeContentEditor.saveContent = jest.fn().mockResolvedValue({ success: false, error: new ApplyOutcomeUnknownError() });
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content`,
+      payload: '= Updated',
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(response.statusCode).toBe(503);
+    expect(response.headers['retry-after']).toBe('1');
+    const { error } = JSON.parse(response.body);
+    expect(error.code).toBe('SAVE_OUTCOME_UNKNOWN');
+    expect(error.message).not.toMatch(/nothing was saved/i);
   });
 
   test('returns 409 with { error: { code, message } } when a collaboration session is active', async () => {

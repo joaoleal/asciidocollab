@@ -10,6 +10,7 @@ import {
   FileNodeNotFoundError,
   ContentNotFoundError,
   ActiveCollaborationSessionError,
+  ApplyOutcomeUnknownError,
   CollaborativeDocumentUnavailableError,
 } from '@asciidocollab/domain';
 import type { CollabDocumentInfo } from '@asciidocollab/shared';
@@ -178,6 +179,14 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
               .status(503)
               .header('Retry-After', '1')
               .send({ error: { code: 'SERVICE_UNAVAILABLE', message: 'The collaboration server could not take the save; nothing was saved. Please try again.' } });
+          }
+          if (result.error instanceof ApplyOutcomeUnknownError) {
+            // The collaboration server may have taken the text with no answer confirming it; saving the same
+            // text again is harmless, so the editor keeps its draft and tries again.
+            return reply
+              .status(503)
+              .header('Retry-After', '1')
+              .send({ error: { code: 'SAVE_OUTCOME_UNKNOWN', message: 'The save may have reached the collaboration server, but it did not confirm it. It will be tried again.' } });
           }
           return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
         }

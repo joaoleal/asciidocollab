@@ -7,6 +7,7 @@ import { InMemoryProjectRepository } from '../../ports/project/in-memory-project
 import { InMemoryCollaborationSessionRepository } from '../../ports/project/in-memory-collaboration-session-repository';
 import { ActiveCollaborationSessionError } from '../../../src/errors/content/active-collaboration-session';
 import { CollaborativeDocumentUnavailableError } from '../../../src/errors/content/collaborative-document-unavailable';
+import { ApplyOutcomeUnknownError } from '../../../src/errors/content/apply-outcome-unknown';
 import { Project } from '../../../src/entities/project';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { FileNode } from '../../../src/entities/file-node';
@@ -434,7 +435,7 @@ describe('SaveDocumentContentUseCase — the collaborative document follows the 
 
   it('tries again when the collaboration server does not take the save, and saves once it does', async () => {
     const { useCase, live, contentVersion } = await world();
-    live.failNextSaves(2, new Error('collaboration server unreachable'));
+    live.failNextSaves(2);
 
     const result = await useCase.execute(actorId3, projectId3, fileNodeId3, Buffer.from('= Chapter\n\nSaved.\n'));
 
@@ -446,7 +447,7 @@ describe('SaveDocumentContentUseCase — the collaborative document follows the 
 
   it('refuses the save when the collaboration server cannot take it after three tries, and changes nothing', async () => {
     const { useCase, live, warnings, auditLog, inFile, contentVersion } = await world();
-    live.failNextSaves(3, new Error('collaboration server unreachable'));
+    live.failNextSaves(3);
 
     const result = await useCase.execute(actorId3, projectId3, fileNodeId3, Buffer.from('= Chapter\n\nSaved.\n'));
 
@@ -460,6 +461,32 @@ describe('SaveDocumentContentUseCase — the collaborative document follows the 
     const recorded = await auditLog.findAll();
     expect(recorded.filter((entry) => entry.action === 'file.saved')).toEqual([]);
     expect(warnings).toEqual([expect.stringContaining('collaboration server')]);
+  });
+
+  it('confirms a save whose answer was lost by offering it again, and records it once confirmed', async () => {
+    const { useCase, live, auditLog, contentVersion } = await world();
+    live.loseNextSaves(1);
+
+    const result = await useCase.execute(actorId3, projectId3, fileNodeId3, Buffer.from('= Chapter\n\nSaved.\n'));
+
+    expect(result.success).toBe(true);
+    expect(live.saveAttempts).toBe(2);
+    expect(live.savedFileFor(projectId3, yjsStateId3)).toBe('= Chapter\n\nSaved.\n');
+    expect(await contentVersion()).not.toBe(contentId3.value);
+    const recorded = await auditLog.findAll();
+    expect(recorded.filter((entry) => entry.action === 'file.saved')).toHaveLength(1);
+  });
+
+  it('never says nothing was saved when the collaboration server may have taken it but no answer came back', async () => {
+    const { useCase, live, warnings } = await world();
+    live.loseNextSaves(3);
+
+    const result = await useCase.execute(actorId3, projectId3, fileNodeId3, Buffer.from('= Chapter\n\nSaved.\n'));
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ApplyOutcomeUnknownError);
+    expect(live.savedFileFor(projectId3, yjsStateId3)).toBe('= Chapter\n\nSaved.\n');
+    expect(warnings).toEqual([expect.stringContaining('may have')]);
   });
 
   it('leaves the collaborative document alone when a browser is in the room and the save is refused', async () => {

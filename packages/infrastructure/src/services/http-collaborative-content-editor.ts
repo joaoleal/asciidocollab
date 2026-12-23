@@ -30,6 +30,7 @@ import type {
   FlushWritebacksOptions,
   LiveDocumentKey,
   ProjectId,
+  SaveHandOffError,
   Result,
   SessionDocumentChanges,
   SessionToReport,
@@ -283,15 +284,18 @@ export class HttpCollaborativeContentEditor
    * @param projectId - The project that owns the document.
    * @param yjsStateId - The document's room.
    * @param content - The saved text, with the line endings the file is to have.
-   * @returns Success once the collab server answered 2xx; an error otherwise, never a throw.
+   * @returns Success once the collab server answered; "unavailable" when it refused or could not be
+   *   reached, nothing written; "outcome unknown" when the answer was lost and the save may have landed.
+   *   Never a throw.
    */
-  async saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string): Promise<Result<void, Error>> {
-    const posted = await this.post(
+  async saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string): Promise<Result<void, SaveHandOffError>> {
+    const exchanged = await this.exchange(
       COLLAB_APPLY_FULL_CONTENT_PATH,
       { projectId: projectId.value, yjsStateId: yjsStateId.value, content, saved: true },
-      'apply-full-content',
+      this.config.timeoutMs ?? 5000,
     );
-    if (!posted.success) return posted;
+    if (exchanged.kind === 'refused') return { success: false, error: new CollaborativeDocumentUnavailableError() };
+    if (exchanged.kind === 'lost') return { success: false, error: new ApplyOutcomeUnknownError() };
     return { success: true, value: undefined };
   }
 

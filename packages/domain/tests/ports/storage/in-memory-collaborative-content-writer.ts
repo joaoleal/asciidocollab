@@ -4,6 +4,9 @@ import { CollaborativeContentSaver } from '../../../src/ports/storage/collaborat
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
 import { Result } from '../../../src/types/result';
+import { CollaborativeDocumentUnavailableError } from '../../../src/errors/content/collaborative-document-unavailable';
+import { ApplyOutcomeUnknownError } from '../../../src/errors/content/apply-outcome-unknown';
+import type { SaveHandOffError } from '../../../src/ports/storage/collaborative-content-saver';
 
 /**
  * In-memory {@link CollaborativeContentWriter}, {@link CollaborativeContentReader} and
@@ -21,7 +24,7 @@ export class InMemoryCollaborativeContentWriter
   private readonly savedFiles = new Map<string, string>();
   private nextFailure: Error | undefined;
   private nextReadFailure: Error | undefined;
-  private saveFailures: Error[] = [];
+  private saveFailures: Array<'refused' | 'lost'> = [];
   /** How many times `saveContent` was called, failed calls included. */
   saveAttempts = 0;
 
@@ -45,9 +48,14 @@ export class InMemoryCollaborativeContentWriter
     return this.savedFiles.get(key(projectId, yjsStateId));
   }
 
-  /** Force the next `count` `saveContent` calls to fail with `error`, each landing nothing. */
-  failNextSaves(count: number, error: Error): void {
-    this.saveFailures = Array.from({ length: count }, () => error);
+  /** Force the next `count` `saveContent` calls to be refused, each landing nothing. */
+  failNextSaves(count: number): void {
+    this.saveFailures = Array.from({ length: count }, () => 'refused');
+  }
+
+  /** Force the next `count` `saveContent` calls to land and then lose their answer, as after a timeout. */
+  loseNextSaves(count: number): void {
+    this.saveFailures = Array.from({ length: count }, () => 'lost');
   }
 
   /** Force the next `readContent` call to fail with `error`. One-shot. */
@@ -64,12 +72,13 @@ export class InMemoryCollaborativeContentWriter
     return { success: true, value: this.documents.get(key(projectId, yjsStateId)) ?? null };
   }
 
-  async saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string): Promise<Result<void, Error>> {
+  async saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string): Promise<Result<void, SaveHandOffError>> {
     this.saveAttempts += 1;
     const failure = this.saveFailures.shift();
-    if (failure !== undefined) return { success: false, error: failure };
+    if (failure === 'refused') return { success: false, error: new CollaborativeDocumentUnavailableError() };
     this.documents.set(key(projectId, yjsStateId), content);
     this.savedFiles.set(key(projectId, yjsStateId), content);
+    if (failure === 'lost') return { success: false, error: new ApplyOutcomeUnknownError() };
     return { success: true, value: undefined };
   }
 

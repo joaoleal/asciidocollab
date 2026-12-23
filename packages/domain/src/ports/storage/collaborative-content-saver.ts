@@ -1,6 +1,15 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { YjsStateId } from '../../value-objects/ids/yjs-state-id';
 import { Result } from '../../types/result';
+import { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
+import { ApplyOutcomeUnknownError } from '../../errors/content/apply-outcome-unknown';
+
+/**
+ * Why a save was not confirmed: refused before it ran, so nothing was written
+ * (`CollaborativeDocumentUnavailableError`), or sent with its answer lost on the way back, so it may have
+ * landed (`ApplyOutcomeUnknownError`).
+ */
+export type SaveHandOffError = CollaborativeDocumentUnavailableError | ApplyOutcomeUnknownError;
 
 /**
  * Port for a whole-file save that the collaboration server lands and writes itself.
@@ -18,8 +27,10 @@ export interface CollaborativeContentSaver {
    * @param yjsStateId - The Yjs state identifier of the document's collaborative room.
    * @param content - The whole saved text, with the line endings the file is to have.
    * @returns Success once the document holds the text and the file has it, or waits for git to be done
-   *   with the project's files; an error when the collaboration server could not be reached or refused,
-   *   in which case the save may or may not have landed.
+   *   with the project's files; "unavailable" when the collaboration server could not be reached or
+   *   refused, nothing written; "outcome unknown" when the answer was lost (a timeout, a broken
+   *   connection), the save perhaps landed. Saving the same text again is harmless, so a caller confirms a
+   *   lost save by offering it again.
    */
-  saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string): Promise<Result<void, Error>>;
+  saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string): Promise<Result<void, SaveHandOffError>>;
 }
