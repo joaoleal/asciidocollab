@@ -135,6 +135,14 @@ describe('CreateAgentFile', () => {
     expect(result.kind === 'applied' && result.value.path).toBe('notes.adoc');
   });
 
+  it.each([['an empty', ''], ['a blank', ' \n\n']])('keeps %s file for approval like any other, saying there is nothing in it', async (_name, content) => {
+    const world = await fileWorld();
+    const result = await valueOf(create(world, 'notes.adoc', content, requireApprovalWhileCharging(world)));
+    if (result.kind !== 'pending') throw new Error('expected a pending action');
+    const action = await world.pendingActions.findById(PROJECT, result.pendingActionId);
+    expect(action?.effects).toEqual([`Creates notes.adoc (${content.length} bytes)`, '(nothing but blank space)']);
+  });
+
   it('answers a path outside the grant’s paths as it answers a missing folder, creating nothing', async () => {
     const world = await fileWorld({ grant: { pathPatterns: ['chapters/**'] } });
     await world.folder('chapters', 700);
@@ -293,6 +301,17 @@ describe('MoveAgentFile', () => {
     const entry = await entryOf(world, AUDIT_AGENT_FILE_MOVED);
     expect(entry?.metadata).toMatchObject({ via: 'agent', path: 'draft.adoc', newPath: 'chapters/one.adoc' });
     expect(agentEvents(world)).toEqual([{ type: 'agent-file-changed', change: 'moved', fileNodeId: file.value, grantId: GRANT.value, approved: false }]);
+  });
+
+  it('moves and renames in one step, so a file of the old name in the new folder is no obstacle', async () => {
+    const world = await fileWorld({ policy: WITHOUT });
+    await world.folder('images', 700);
+    const file = await world.binaryFile(PROJECT, 'draft.png', Buffer.from('moved'), 800);
+    await world.binaryFile(PROJECT, 'images/draft.png', Buffer.from('another'), 810);
+    const result = await valueOf(move(world, file, 'images/one.png'));
+    expect(result).toMatchObject({ kind: 'applied', value: { path: 'images/one.png' } });
+    expect((await world.stored('images/one.png'))?.toString()).toBe('moved');
+    expect((await world.stored('images/draft.png'))?.toString()).toBe('another');
   });
 
   it('keeps the move for approval, moving nothing, when approval became required right before moving', async () => {

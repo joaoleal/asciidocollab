@@ -132,6 +132,10 @@ export class InMemoryReviewCommentRepository implements ReviewCommentRepository 
     for (const item of this.claimed(projectId, ids)) item.markOutdated(now);
   }
 
+  async reopenClaimed(projectId: ProjectId, ids: readonly ReviewCommentId[], now: Date): Promise<void> {
+    for (const item of this.claimed(projectId, ids)) item.stopAccepting(now);
+  }
+
   async closeSuggestions(
     projectId: ProjectId,
     versions: readonly SuggestionVersion[],

@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
+import { usePagedList } from "@/hooks/use-paged-list";
 import { agentPolicyApi } from "@/lib/api/agent-policy";
 import type { AdminAgentClient } from "@/lib/api/agent-policy";
 
@@ -330,6 +331,11 @@ function ClientRow({ client, onChanged, onRemoved }: ClientRowProperties) {
   );
 }
 
+/** Says why the registered clients could not be loaded. */
+function describeClientsFailure(error: unknown): string {
+  return failureMessage(error, "load the agents");
+}
+
 /**
  * The registered clients: searchable and paged, each with approve, suspend and remove.
  *
@@ -337,31 +343,14 @@ function ClientRow({ client, onChanged, onRemoved }: ClientRowProperties) {
  */
 function ClientList() {
   const [query, setQuery] = useState("");
-  const [clients, setClients] = useState<AdminAgentClient[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(
+  const fetchClients = useCallback(
     async (cursor: string | null) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const page = await agentPolicyApi.clients(query, cursor);
-        setClients((current) => (cursor === null ? page.items : [...current, ...page.items]));
-        setNextCursor(page.nextCursor);
-      } catch (error_) {
-        setError(failureMessage(error_, "load the agents"));
-      } finally {
-        setLoading(false);
-      }
+      const { items, nextCursor } = await agentPolicyApi.clients(query, cursor);
+      return { data: items, total: items.length, nextCursor };
     },
     [query],
   );
-
-  useEffect(() => {
-    void load(null);
-  }, [load]);
+  const { items: clients, hasMore, loading, error, showMore, reload, update } = usePagedList<AdminAgentClient>(fetchClients, describeClientsFailure);
 
   return (
     <div className="space-y-3">
@@ -376,8 +365,8 @@ function ClientList() {
           <ClientRow
             key={client.id}
             client={client}
-            onChanged={(changed) => setClients((current) => current.map((item) => (item.id === changed.id ? changed : item)))}
-            onRemoved={() => void load(null)}
+            onChanged={(changed) => update((current) => current.map((item) => (item.id === changed.id ? changed : item)))}
+            onRemoved={() => void reload()}
           />
         ))}
       </ul>
@@ -385,8 +374,8 @@ function ClientList() {
       {!loading && clients.length === 0 && error === null && (
         <p className="text-sm text-muted-foreground">{query === "" ? "No agent is registered." : "No agent matches."}</p>
       )}
-      {nextCursor !== null && (
-        <Button size="compact" variant="outline" busy={loading} onClick={() => void load(nextCursor)}>
+      {hasMore && (
+        <Button size="compact" variant="outline" busy={loading} onClick={showMore}>
           Show more agents
         </Button>
       )}

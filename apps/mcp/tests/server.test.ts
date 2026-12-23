@@ -825,6 +825,71 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(next.status).toBe(200);
   });
 
+  it('forgets a stream its client gave up while its token was exchanged, so the session still ends when idle', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxSessionsPerGrant: 1, sessionIdleMs: 200 });
+    meRoute(h);
+    const agent = h.agent(GRANT);
+    const opened = await post(h, h.authHeaders(agent));
+    const session = opened.headers.get('mcp-session-id') ?? '';
+    await opened.text();
+    const held = Promise.withResolvers<void>();
+    const letGo = Promise.withResolvers<void>();
+    h.api.route('GET', '/me', async (call) => {
+      held.resolve();
+      await letGo.promise;
+      return {
+        status: 200,
+        headers: { 'agent-limits': 'read=1048576; batch=100,262144; upload=1048576' },
+        json: { grant: { id: call.grantId, scopes: ['projects:read'] }, client: { name: 'Agent' } },
+      };
+    });
+    const renewed = { key: agent.key, token: 'renewed-token' };
+    h.api.issueMcpToken(renewed.token, GRANT, agent.key.thumbprint);
+    const leaving = new AbortController();
+    const abandoned = fetch(h.localUrl, {
+      headers: { accept: 'text/event-stream', ...h.authHeaders(renewed, 'GET'), 'mcp-session-id': session },
+      signal: leaving.signal,
+    });
+    await held.promise;
+    leaving.abort();
+    await expect(abandoned).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    letGo.resolve();
+
+    const deadline = Date.now() + 5000;
+    while (h.mcp.sessionCount() > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  it('keeps no session for an initialize whose client left while its token was exchanged', async () => {
+    const held = Promise.withResolvers<void>();
+    const letGo = Promise.withResolvers<void>();
+    h.api.route('GET', '/me', async (call) => {
+      held.resolve();
+      await letGo.promise;
+      return {
+        status: 200,
+        headers: { 'agent-limits': 'read=1048576; batch=100,262144; upload=1048576' },
+        json: { grant: { id: call.grantId, scopes: ['projects:read'] }, client: { name: 'Agent' } },
+      };
+    });
+    const leaving = new AbortController();
+    const abandoned = fetch(h.localUrl, {
+      method: 'POST',
+      headers: { ...MCP_POST, ...h.authHeaders(h.agent(GRANT)) },
+      body: JSON.stringify(INITIALIZE),
+      signal: leaving.signal,
+    });
+    await held.promise;
+    leaving.abort();
+    await expect(abandoned).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    letGo.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
   it('keeps no session for an initialize request the transport refuses', async () => {
     await h.stop();
     h = await startMcpHarness({ maxSessionsPerGrant: 1 });

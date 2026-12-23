@@ -70,6 +70,33 @@ describe('MoveFileUseCase', () => {
     }
   });
 
+  it('gives the file its new name in the same move', async () => {
+    const result = await useCase.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'renamed.adoc');
+    expect(result).toMatchObject({ success: true, value: { mainFileCleared: false } });
+    const updated = await fileNodeRepo.findById(fileNodeId);
+    expect([updated?.name, updated?.path.value]).toEqual(['renamed.adoc', '/sub/renamed.adoc']);
+    expect(await fileStore.read(projectId, FilePath.create('/sub/renamed.adoc'))).toEqual(fileContent);
+    expect(await fileStore.read(projectId, filePath)).toBeNull();
+  });
+
+  it('refuses a new name no file may have, moving nothing', async () => {
+    const result = await useCase.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'a/b.adoc');
+    expect(result.success).toBe(false);
+    expect((await fileNodeRepo.findById(fileNodeId))?.path.value).toBe('/test.adoc');
+    expect(await fileStore.read(projectId, filePath)).toEqual(fileContent);
+  });
+
+  it('clears the main file when its new name is no AsciiDoc document’s', async () => {
+    const project = await projectRepo.findById(projectId);
+    if (project === null) throw new Error('no project');
+    project.setMainFile(fileNodeId);
+    await projectRepo.save(project);
+    const withProject = new MoveFileUseCase(projectMemberRepo, fileNodeRepo, fileStore, auditLogRepo, undefined, undefined, undefined, undefined, projectRepo);
+    const result = await withProject.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'notes.txt');
+    expect(result).toMatchObject({ success: true, value: { mainFileCleared: true } });
+    expect((await projectRepo.findById(projectId))?.mainFileNodeId).toBeNull();
+  });
+
   it('records a file.moved audit log with from/to metadata', async () => {
     const result = await useCase.execute(actorId, projectId, fileNodeId, subFolderId);
     expect(result.success).toBe(true);

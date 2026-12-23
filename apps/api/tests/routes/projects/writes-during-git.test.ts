@@ -185,6 +185,7 @@ function suggestionDecisions(app: FastifyInstance) {
       claimForAccept: async () => [openSuggestion()],
       deleteAccepted: async () => {},
       markAcceptOutdated: async () => {},
+      reopenClaimed: async () => {},
     },
   };
   return {

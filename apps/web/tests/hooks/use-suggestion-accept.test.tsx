@@ -54,10 +54,20 @@ describe('accepting', () => {
     await act(() => result.current.accept([item, ...seen('s2', 's3')]));
     expect(fetchMock.mock.calls[0]?.[0]).toContain('/projects/p1/suggestions/accept');
     expect(bodyOf(0)).toEqual({ items: seen('s1', 's2', 's3') });
-    expect(result.current.notice).toEqual({ kind: 'accepted', applied: 1, outdated: 1, skipped: 1, error: null });
+    expect(result.current.notice).toEqual({ kind: 'accepted', applied: 1, outdated: 1, skipped: 1, unreached: 0, error: null });
     expect(result.current.currentTexts.get('s2')).toBe('odd');
     expect(result.current.canUndo).toBe(true);
     expect(onDecided).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts the ones whose document could not be reached apart, and keeps the notice for the person to read', async () => {
+    const skipped = [{ id: 's1', reason: 'unavailable' }, { id: 's2', reason: 'changed' }];
+    fetchMock.mockResolvedValue(answer({ accepted: [], acceptedFiles: [], outdated: [], skipped }));
+    const result = start();
+    await act(() => result.current.accept(seen('s1', 's2')));
+    expect(result.current.notice).toEqual({ kind: 'accepted', applied: 0, outdated: 0, skipped: 1, unreached: 1, error: null });
+    act(() => jest.advanceTimersByTime(UNDO_OFFER_MS));
+    expect(result.current.notice).not.toBeNull();
   });
 
   it('offers Undo for 20 seconds and forgets the texts then, but keeps what the person has to read', async () => {

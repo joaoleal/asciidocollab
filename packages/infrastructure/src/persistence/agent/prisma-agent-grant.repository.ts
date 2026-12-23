@@ -205,16 +205,18 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
   }
 
   /**
+   * Written by hand because Prisma would stamp `updatedAt` too, and a use is no change of the grant: a
+   * person who revokes the list they were shown must not be refused because an agent went on working.
+   *
    * @param id - The grant the agent used.
    * @param at - When the agent used it.
    * @returns Resolves once recorded; a revoked grant or an earlier time changes nothing.
    * @throws {Error} Only on a storage failure.
    */
   async recordUse(id: AgentGrantId, at: Date): Promise<void> {
-    await this.prisma.agentGrant.updateMany({
-      where: { id: id.value, state: { not: 'REVOKED' }, lastUsedAt: { lt: at } },
-      data: { lastUsedAt: at },
-    });
+    await this.prisma.$executeRaw`
+      UPDATE "agent_grants" SET "lastUsedAt" = ${at}
+      WHERE "id" = ${id.value}::uuid AND "state" <> 'REVOKED' AND "lastUsedAt" < ${at}`;
   }
 
   /**

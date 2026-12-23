@@ -166,6 +166,7 @@ export function suggestionDriver(
     },
     deleteAccepted: (project, ids) => reviews.deleteAccepted(projectOf(project), ids.map((id) => idOf(id))),
     markAcceptOutdated: (project, ids, now) => reviews.markAcceptOutdated(projectOf(project), ids.map((id) => idOf(id)), now),
+    reopenClaimed: (project, ids, now) => reviews.reopenClaimed(projectOf(project), ids.map((id) => idOf(id)), now),
     close: async (project, seen, author) => {
       const closed = await reviews.closeSuggestions(projectOf(project), versions(seen), author === null ? null : grantOf(author));
       return closed.map((item) => item.id.value);

@@ -210,6 +210,17 @@ export interface ReviewCommentRepository {
   markAcceptOutdated(projectId: ProjectId, ids: readonly ReviewCommentId[], now: Date): Promise<void>;
 
   /**
+   * Opens suggestions this caller claimed again, for an accept that is known to have changed nothing.
+   *
+   * @param projectId - The tenant scope.
+   * @param ids - Claimed suggestions whose document could not be reached.
+   * @param now - When that was found.
+   * @returns Resolves once stored; one no longer claimed stays as it is.
+   * @throws {Error} Only on a storage failure.
+   */
+  reopenClaimed(projectId: ProjectId, ids: readonly ReviewCommentId[], now: Date): Promise<void>;
+
+  /**
    * Deletes undecided suggestions, open or outdated, that a person rejects or their agent withdraws.
    * One being accepted right now, or in another version than listed, stays.
    *

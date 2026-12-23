@@ -12,6 +12,7 @@ import { Select } from "@/components/ui/select";
 import { Stepper, StepperValue } from "@/components/ui/stepper";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { DELETE_MOVE_WORDS, POLICY_MODE_EXPLANATION } from "@/components/agents/agent-policy-words";
+import { usePagedList } from "@/hooks/use-paged-list";
 import { agentPolicyApi } from "@/lib/api/agent-policy";
 import type { ProjectAgentFilters } from "@/lib/api/agent-policy";
 
@@ -425,6 +426,11 @@ function AgentRow({ projectId, agent, onDisconnected }: AgentRowProperties) {
   );
 }
 
+/** Says why the connected agents could not be loaded. */
+function describeAgentsFailure(error: unknown): string {
+  return failureMessage(error, "load the connected agents");
+}
+
 /**
  * The agents connected to the project: searchable, filterable by state and paged.
  *
@@ -434,33 +440,8 @@ function AgentRow({ projectId, agent, onDisconnected }: AgentRowProperties) {
  */
 function ConnectedAgents({ projectId }: { projectId: string }) {
   const [filters, setFilters] = useState<ProjectAgentFilters>({ query: "", state: "" });
-  const [agents, setAgents] = useState<ProjectAgentDto[]>([]);
-  const [total, setTotal] = useState(0);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(
-    async (cursor: string | null) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const page = await agentPolicyApi.projectAgents(projectId, filters, cursor);
-        setAgents((current) => (cursor === null ? page.data : [...current, ...page.data]));
-        setTotal(page.total);
-        setNextCursor(page.nextCursor);
-      } catch (error_) {
-        setError(failureMessage(error_, "load the connected agents"));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [projectId, filters],
-  );
-
-  useEffect(() => {
-    void load(null);
-  }, [load]);
+  const fetchAgents = useCallback((cursor: string | null) => agentPolicyApi.projectAgents(projectId, filters, cursor), [projectId, filters]);
+  const { items: agents, total, hasMore, loading, error, showMore, reload } = usePagedList<ProjectAgentDto>(fetchAgents, describeAgentsFailure);
 
   const filtered = filters.query !== "" || filters.state !== "";
 
@@ -491,15 +472,15 @@ function ConnectedAgents({ projectId }: { projectId: string }) {
       </p>
       <ul className="space-y-2" aria-label="Connected agents">
         {agents.map((agent) => (
-          <AgentRow key={agent.id} projectId={projectId} agent={agent} onDisconnected={() => void load(null)} />
+          <AgentRow key={agent.id} projectId={projectId} agent={agent} onDisconnected={() => void reload()} />
         ))}
       </ul>
       {loading && <p className="text-sm text-muted-foreground">Loading the connected agents…</p>}
       {!loading && agents.length === 0 && error === null && (
         <p className="text-sm text-muted-foreground">{filtered ? "No agent matches." : "No agent is connected to this project."}</p>
       )}
-      {nextCursor !== null && (
-        <Button size="compact" variant="outline" busy={loading} onClick={() => void load(nextCursor)}>
+      {hasMore && (
+        <Button size="compact" variant="outline" busy={loading} onClick={showMore}>
           Show more agents
         </Button>
       )}

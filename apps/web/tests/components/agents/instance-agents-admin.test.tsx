@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { InstanceAgentsAdmin } from '@/components/agents/instance-agents-admin';
 
 const DEFAULTS = {
@@ -174,6 +174,25 @@ describe('InstanceAgentsAdmin', () => {
     fireEvent.click(within(writer).getByRole('button', { name: /Remove/ }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
     expect(await screen.findByText(/Could not remove it; reload the list and check it again: The agent changed/)).toBeInTheDocument();
+  });
+
+  it('shows the agents of the search in the field when an earlier search answers last', async () => {
+    const early = Promise.withResolvers<Partial<Response>>();
+    const answers: Record<string, () => Promise<Partial<Response>>> = {
+      w: () => early.promise,
+      wr: async () => json({ items: [], nextCursor: null }),
+    };
+    const fetchMock = serve({
+      'GET /admin/agents/clients': async (url) => answers[url.searchParams.get('q') ?? '']?.() ?? json({ items: [WRITER], nextCursor: null }),
+    });
+    render(<InstanceAgentsAdmin />);
+    const search = await screen.findByLabelText('Search agents');
+    fireEvent.change(search, { target: { value: 'w' } });
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]: [string]) => input.includes('q=w'))).toBe(true));
+    fireEvent.change(search, { target: { value: 'wr' } });
+    expect(await screen.findByText('No agent matches.')).toBeInTheDocument();
+    await act(async () => early.resolve(json({ items: [WRITER], nextCursor: 'c1' })));
+    expect(screen.getByText('No agent matches.')).toBeInTheDocument();
   });
 
   it('shows a list error from the server, not a stuck loading line', async () => {

@@ -428,6 +428,13 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
       expect(await driver.revokeListedForUser('alice', [], at(2000))).toEqual([]);
     });
 
+    it('revokes a listed grant its agent used after it was listed: a use is no change', async () => {
+      const used = await issue('alice', ['first']);
+      const listed = await driver.listLive('alice');
+      await driver.recordUse(used, at(5 * 60_000));
+      expect(await driver.revokeListedForUser('alice', listed, at(6 * 60_000))).toEqual([used]);
+    });
+
     it('refuses and revokes nothing when a listed grant changed after it was listed', async () => {
       const first = await issue('alice', ['first']);
       const second = await issue('alice', ['second']);

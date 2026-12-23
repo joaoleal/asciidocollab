@@ -12,8 +12,11 @@ import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
 import { REVIEW_RESOURCE_TYPE } from './review-authorization';
 
-/** Why a listed suggestion was left alone: another version or state than the caller saw, or gone. */
-export type SkipReason = 'changed' | 'missing';
+/**
+ * Why a listed suggestion was left alone: another version or state than the caller saw, gone, or its
+ * document could not be reached, so that it is open as before and can be tried again.
+ */
+export type SkipReason = 'changed' | 'missing' | 'unavailable';
 
 /** A suggestion a decision left alone. */
 export interface SkippedSuggestion {
@@ -135,6 +138,7 @@ export function inLiveBatches<T>(items: readonly T[], textsOf: (item: T) => read
  * @param projectId - The project they were looked for in.
  * @param listed - What the caller listed.
  * @param acted - The ids acted on.
+ * @param unreached - The ids left open because their document could not be reached.
  * @returns The others, in the order listed.
  * @throws {Error} Only on a storage failure.
  */
@@ -143,10 +147,14 @@ export async function skippedSuggestions(
   projectId: ProjectId,
   listed: readonly Pick<SuggestionVersion, 'id'>[],
   acted: ReadonlySet<string>,
+  unreached: ReadonlySet<string> = new Set(),
 ): Promise<SkippedSuggestion[]> {
   const left = listed.filter(({ id }) => !acted.has(id.value));
   if (left.length === 0) return [];
   const present = await reviews.findSuggestions(projectId, left.map(({ id }) => id));
   const known = new Set(present.map((item) => item.id.value));
-  return left.map(({ id }) => ({ id, reason: known.has(id.value) ? 'changed' : 'missing' }));
+  return left.map(({ id }) => {
+    if (!known.has(id.value)) return { id, reason: 'missing' };
+    return { id, reason: unreached.has(id.value) ? 'unavailable' : 'changed' };
+  });
 }

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   AGENT_INSTANCE_DEFAULT_KEYS,
   AGENT_INSTANCE_MODES,
+  AGENT_LIMIT_MAX,
   PROJECT_AGENT_DELETE_MOVE_CHOICES,
   PROJECT_AGENT_POLICY_MODES,
   type AgentActivity,
@@ -49,7 +50,7 @@ export const updateProjectAgentPolicySchema = z
     allowPushRequests: z.boolean().optional(),
     deleteMove: z.enum(PROJECT_AGENT_DELETE_MOVE_CHOICES).optional(),
     deletionThresholdPercent: z.number().int().min(1).max(100).optional(),
-    deletionThresholdChars: z.number().int().min(0).optional(),
+    deletionThresholdChars: z.number().int().min(0).max(AGENT_LIMIT_MAX).optional(),
     allowedClientIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
   })
   .strict();
@@ -160,7 +161,7 @@ export const updateInstanceAgentSettingsSchema = z
     mode: z.enum(AGENT_INSTANCE_MODES).optional(),
     clientSelfRegistration: z.boolean().optional(),
     defaults: z
-      .partialRecord(z.enum(AGENT_INSTANCE_DEFAULT_KEYS), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER))
+      .partialRecord(z.enum(AGENT_INSTANCE_DEFAULT_KEYS), z.number().int().min(0).max(AGENT_LIMIT_MAX))
       .optional(),
   })
   .strict();

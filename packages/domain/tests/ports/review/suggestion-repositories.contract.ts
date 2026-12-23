@@ -59,6 +59,8 @@ export interface SuggestionContractDriver {
   deleteAccepted(project: ContractProject, ids: readonly string[]): Promise<void>;
   // Calls `markAcceptOutdated`.
   markAcceptOutdated(project: ContractProject, ids: readonly string[], now: Date): Promise<void>;
+  // Calls `reopenClaimed`.
+  reopenClaimed(project: ContractProject, ids: readonly string[], now: Date): Promise<void>;
   // Calls `closeSuggestions`, limited to an agent's grant or not; returns the closed ids.
   close(project: ContractProject, seen: readonly SeenSuggestion[], author: ContractAuthor | null): Promise<string[]>;
   // Calls `listSuggestionKeys`; returns ids in the order returned, each marked `open` or not.
@@ -244,6 +246,18 @@ export function describeSuggestionRepositoriesContract(makeDriver: () => Promise
       expect(await driver.read('first', applied.id)).toBeNull();
       expect(await driver.read('first', missed.id)).toMatchObject({ outcome: 'OUTDATED', updatedAt: at(2) });
       expect(await driver.read('first', open.id)).toMatchObject({ outcome: 'OPEN', updatedAt: T0 });
+    });
+
+    it('opens again only what was claimed, and it can then be claimed once more', async () => {
+      const claimed = await suggest();
+      const open = await suggest();
+      await driver.claim('first', [claimed], at(1));
+      await driver.reopenClaimed('second', [claimed.id], at(2));
+      expect(await driver.read('first', claimed.id)).toMatchObject({ outcome: 'ACCEPTING' });
+      await driver.reopenClaimed('first', [claimed.id, open.id], at(2));
+      expect(await driver.read('first', claimed.id)).toMatchObject({ outcome: 'OPEN', updatedAt: at(2) });
+      expect(await driver.read('first', open.id)).toMatchObject({ outcome: 'OPEN', updatedAt: T0 });
+      expect(await driver.claim('first', [{ id: claimed.id, updatedAt: at(2) }], at(3))).toEqual([claimed.id]);
     });
 
     it('closes open and outdated suggestions, never one being accepted or in another version', async () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentPolicySection, NO_UNDO_STATEMENT } from '@/components/agents/agent-policy-section';
 
 const POLICY = {
@@ -186,6 +186,26 @@ describe('AgentPolicySection', () => {
       const urls = fetchMock.mock.calls.map(([input]: [string]) => new URL(input, 'http://localhost'));
       expect(urls.some((url) => url.pathname === '/projects/p1/agents' && url.searchParams.get('q') === 'chk')).toBe(true);
     });
+  });
+
+  it('shows the agents of the search in the field when an earlier search answers last', async () => {
+    const early = Promise.withResolvers<Partial<Response>>();
+    const answers: Record<string, () => Promise<Partial<Response>>> = {
+      w: () => early.promise,
+      wr: async () => json({ data: [], total: 0, nextCursor: null }),
+    };
+    const fetchMock = serve({
+      'GET /projects/p1/agents': async (url) => answers[url.searchParams.get('q') ?? '']?.() ?? json({ data: [MINE], total: 1, nextCursor: null }),
+    });
+    render(<AgentPolicySection projectId="p1" canEdit />);
+    const search = await screen.findByLabelText('Search connected agents');
+    fireEvent.change(search, { target: { value: 'w' } });
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]: [string]) => input.includes('q=w'))).toBe(true));
+    fireEvent.change(search, { target: { value: 'wr' } });
+    expect(await screen.findByText('No agent matches.')).toBeInTheDocument();
+    await act(async () => early.resolve(json({ data: [MINE], total: 1, nextCursor: 'c1' })));
+    expect(screen.getByText('No agent matches.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more agents' })).not.toBeInTheDocument();
   });
 
   it('shows a list error from the server, not a stuck loading line', async () => {

@@ -35,6 +35,12 @@ export const AGENT_INSTANCE_DEFAULT_KEYS = [
   'deletionThresholdPercent',
   'deletionThresholdChars',
 ] as const;
+/** The largest value of any agent limit: the database keeps them in 32 bits. */
+export const AGENT_LIMIT_MAX = 2_147_483_647;
+
+/** The largest agent limit counted in days: ten years. */
+export const AGENT_LIMIT_MAX_DAYS = 3650;
+
 /** The name of one instance-wide agent limit. */
 export type AgentInstanceDefaultKey = (typeof AGENT_INSTANCE_DEFAULT_KEYS)[number];
 

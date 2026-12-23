@@ -388,13 +388,14 @@ function diffSection(text: string): DiffSection | null {
 }
 
 /**
- * Splits a unified diff into the parts of its files.
+ * Splits a unified diff into the parts of its files. A part starts after a line feed only: a changed line
+ * may hold any other line break, and what follows that is still the file's text.
  *
  * @param unified - The whole diff.
  * @returns Each file's part, or null for a part whose paths cannot be read.
  */
 function diffSections(unified: string): (DiffSection | null)[] {
-  const starts = [...unified.matchAll(/^diff --git /gm)].map(({ index }) => index);
+  const starts = [...unified.matchAll(/(?<=^|\n)diff --git /g)].map(({ index }) => index);
   return starts.map((start, index) => diffSection(unified.slice(start, starts[index + 1] ?? unified.length)));
 }
 

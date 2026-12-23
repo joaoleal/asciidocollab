@@ -137,7 +137,26 @@ describe('AcceptSuggestionsUseCase', () => {
     expect(await world.text(world.one)).toBe('The old text. Another line.');
   });
 
-  it.each(['unavailable', 'outcome_unknown', 'outcome_unknown_after_apply'] as const)(
+  it('leaves the suggestions open when the live side could not be reached, so that they can be accepted later', async () => {
+    const world = await setUp();
+    const suggestion = await world.suggest(world.one, 'old', 'new');
+    const other = await world.suggest(world.two, 'Some', 'My');
+    world.collaboration.failNext('unavailable');
+    const result = await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(suggestion, other) });
+    if (!result.success) throw result.error;
+    expect(result.value.accepted.map(({ id }) => id.value)).toEqual([other.id.value]);
+    expect(result.value.outdated).toEqual([]);
+    expect(result.value.skipped).toEqual([{ id: suggestion.id, reason: 'unavailable' }]);
+    const entries = await world.audit.findAll();
+    expect(entries.map(({ action }) => action)).toEqual([AUDIT_AGENT_SUGGESTION_ACCEPTED]);
+
+    const kept = await world.reviews.findSuggestions(PROJECT, [suggestion.id]);
+    const again = await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(...kept) });
+    if (!again.success) throw again.error;
+    expect(again.value.accepted.map(({ id }) => id.value)).toEqual([suggestion.id.value]);
+  });
+
+  it.each(['outcome_unknown', 'outcome_unknown_after_apply'] as const)(
     'never tries again when the live side ends with %s: the suggestion becomes outdated',
     async (failure) => {
       const world = await setUp();

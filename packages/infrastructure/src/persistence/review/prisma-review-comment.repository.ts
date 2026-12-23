@@ -262,6 +262,20 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
   }
 
   /**
+   * @param projectId - The tenant scope.
+   * @param ids - Claimed suggestions whose document could not be reached.
+   * @param now - When that was found.
+   * @returns Resolves once stored.
+   * @throws {Error} Only on a storage failure.
+   */
+  async reopenClaimed(projectId: ProjectId, ids: readonly ReviewCommentId[], now: Date): Promise<void> {
+    await this.prisma.reviewComment.updateMany({
+      where: { id: { in: ids.map((id) => id.value) }, projectId: projectId.value, outcome: 'ACCEPTING' },
+      data: { outcome: 'OPEN', updatedAt: now },
+    });
+  }
+
+  /**
    * One conditional delete per suggestion, so of a rejection racing an accept exactly one matches.
    *
    * @param projectId - The tenant scope.

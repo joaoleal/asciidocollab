@@ -421,7 +421,7 @@ export async function collectFolderFilePathChanges(
  * @returns True when the configuration was cleared, false otherwise.
  */
 export async function clearMainFileIfMatches(
-  projectRepo: ProjectRepository,
+  projectRepo: Pick<ProjectRepository, 'findById' | 'save'>,
   projectId: ProjectId,
   predicate: (mainFileNodeId: FileNodeId) => boolean,
 ): Promise<boolean> {

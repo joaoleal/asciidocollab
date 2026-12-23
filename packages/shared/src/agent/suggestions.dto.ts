@@ -277,8 +277,8 @@ export type UndoAcceptSuggestionsInput = z.infer<typeof undoAcceptSuggestionsSch
 export interface SkippedSuggestionDto {
   /** The suggestion. */
   id: string;
-  /** Whether it is another version or being accepted by now, or gone. */
-  reason: 'changed' | 'missing';
+  /** Whether it is another version or being accepted by now, gone, or still open because its document could not be reached. */
+  reason: 'changed' | 'missing' | 'unavailable';
 }
 
 /** Result of an accept: what landed (kept in the browser for Undo), what was outdated, what was skipped. */
@@ -289,7 +289,7 @@ export interface AcceptSuggestionsResultDto {
   acceptedFiles: { id: string; fileId: string; path: string }[];
   /** Suggestions not applied, with the text now there; null when that is not known. */
   outdated: { id: string; current: string | null }[];
-  /** Suggestions not attempted because they changed since the reviewer saw them or are gone. */
+  /** Suggestions left alone because they changed since the reviewer saw them, are gone, or their document could not be reached. */
   skipped: SkippedSuggestionDto[];
 }
 

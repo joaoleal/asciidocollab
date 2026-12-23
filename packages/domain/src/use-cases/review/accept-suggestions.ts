@@ -6,6 +6,7 @@ import {
 } from '../../audit-actions';
 import type { Document } from '../../entities/document';
 import type { ReviewComment } from '../../entities/review-comment';
+import { ApplyOutcomeUnknownError } from '../../errors/content/apply-outcome-unknown';
 import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
 import type { PermissionDeniedError } from '../../errors/common/permission-denied';
 import type { GitOperationInProgressError } from '../../errors/git/git-operation-in-progress';
@@ -33,7 +34,7 @@ export interface AcceptSuggestionsDependencies extends SuggestionAuditDependenci
   /** Memberships: editors and owners accept. */
   readonly members: ProjectMemberRepository;
   /** The suggestions, claimed before anything is applied. */
-  readonly reviews: Pick<ReviewCommentRepository, 'findSuggestions' | 'claimForAccept' | 'deleteAccepted' | 'markAcceptOutdated' | 'findById' | 'countOpenAnswers' | 'update'>;
+  readonly reviews: Pick<ReviewCommentRepository, 'findSuggestions' | 'claimForAccept' | 'deleteAccepted' | 'markAcceptOutdated' | 'reopenClaimed' | 'findById' | 'countOpenAnswers' | 'update'>;
   /** The live document of each suggestion. */
   readonly documents: Pick<DocumentRepository, 'findById'>;
   /** Applies the changes to the live text. */
@@ -88,7 +89,7 @@ export interface AcceptSuggestionsResult {
   readonly acceptedFiles: readonly AcceptedFileSuggestion[];
   /** Not applied: the text is another, or it is unknown whether the change landed. */
   readonly outdated: readonly OutdatedSuggestion[];
-  /** Left alone: changed since the person saw them, being accepted by somebody else, or gone. */
+  /** Left alone: changed since the person saw them, being accepted by somebody else, gone, or open as before because their document could not be reached. */
   readonly skipped: readonly SkippedSuggestion[];
 }
 
@@ -96,13 +97,16 @@ export interface AcceptSuggestionsResult {
 interface DocumentAccept {
   readonly accepted: { readonly suggestion: ReviewComment; readonly result: AcceptedSuggestion }[];
   readonly outdated: { readonly suggestion: ReviewComment; readonly result: OutdatedSuggestion }[];
+  /** Sent to a live side that is known to have done nothing. */
+  readonly unreached: ReviewComment[];
 }
 
 /**
  * Accepts suggestions for an editor or owner, who becomes responsible for the change: neither the
  * agent's grant nor the project's agent policy matters any more. Each listed suggestion is claimed in
  * the version the person saw, the live document applies those that still match, and they are deleted.
- * One that does not match, or whose outcome is unknown, becomes outdated and is never tried again. The
+ * One that does not match, or whose outcome is unknown, becomes outdated and is never tried again; one
+ * whose document could not be reached, so that nothing was applied, is open again. The
  * comment or task the applied ones answered is closed once no open suggestion answers it any more.
  */
 export class AcceptSuggestionsUseCase {
@@ -135,6 +139,7 @@ export class AcceptSuggestionsUseCase {
       }
       const accepted: AcceptedSuggestion[] = [];
       const outdated: OutdatedSuggestion[] = [];
+      const unreached = new Set<string>();
       const textsOf = ({ id }: SuggestionVersion): string[] => {
         const item = byId.get(id.value);
         return [item?.anchor?.quote?.exact ?? '', item?.suggestion?.text ?? ''];
@@ -143,13 +148,14 @@ export class AcceptSuggestionsUseCase {
         const done = await this.acceptInDocument(input, versions);
         accepted.push(...done.accepted.map(({ result }) => result));
         outdated.push(...done.outdated.map(({ result }) => result));
+        for (const { id } of done.unreached) unreached.add(id.value);
       }
       const files = await this.acceptFiles(input, items.filter(({ id }) => isFileSuggestion(byId.get(id.value) ?? { suggestion: null })));
       outdated.push(...files.outdated);
       const applied = [...accepted, ...files.accepted];
       await this.closeAnswered(input, applied.flatMap(({ id }) => byId.get(id.value)?.suggestion?.answersThreadId ?? []));
       const acted = new Set([...applied, ...outdated].map(({ id }) => id.value));
-      return { accepted, acceptedFiles: files.accepted, outdated, skipped: await skippedSuggestions(reviews, projectId, items, acted) };
+      return { accepted, acceptedFiles: files.accepted, outdated, skipped: await skippedSuggestions(reviews, projectId, items, acted, unreached) };
     });
   }
 
@@ -193,7 +199,7 @@ export class AcceptSuggestionsUseCase {
     const { actorId, projectId, context } = input;
     // Claimed only now, right before the one call it waits for, so a claim never outlives that call's deadline.
     const claimed = await reviews.claimForAccept(projectId, versions, clock.now());
-    if (claimed.length === 0) return { accepted: [], outdated: [] };
+    if (claimed.length === 0) return { accepted: [], outdated: [], unreached: [] };
     const documentId = claimed[0].documentId;
     const document = documentId === null ? null : await documents.findById(documentId);
     const done = await this.apply(input, document, claimed);
@@ -202,6 +208,7 @@ export class AcceptSuggestionsUseCase {
     const missed = done.outdated.map(({ suggestion }) => suggestion);
     if (applied.length > 0) await reviews.deleteAccepted(projectId, applied.map(({ id }) => id));
     if (missed.length > 0) await reviews.markAcceptOutdated(projectId, missed.map(({ id }) => id), clock.now());
+    if (done.unreached.length > 0) await reviews.reopenClaimed(projectId, done.unreached.map(({ id }) => id), clock.now());
     const decision = { actorId, projectId, context };
     await auditSuggestions(this.dependencies, { ...decision, action: AUDIT_AGENT_SUGGESTION_ACCEPTED }, applied);
     await auditSuggestions(this.dependencies, { ...decision, action: AUDIT_AGENT_SUGGESTION_OUTDATED }, missed);
@@ -248,7 +255,7 @@ export class AcceptSuggestionsUseCase {
     claimed: readonly ReviewComment[],
   ): Promise<DocumentAccept> {
     const { collaboration, clock, collabDeadlineMs, logger } = this.dependencies;
-    const done: DocumentAccept = { accepted: [], outdated: [] };
+    const done: DocumentAccept = { accepted: [], outdated: [], unreached: [] };
     const items: SuggestionApplication[] = [];
     const sent: ReviewComment[] = [];
     for (const suggestion of claimed) {
@@ -275,6 +282,10 @@ export class AcceptSuggestionsUseCase {
     });
     if (!answer.success) {
       logger?.warn('could not apply accepted suggestions', { error: answer.error.name, documentId: document.id.value });
+      if (!(answer.error instanceof ApplyOutcomeUnknownError)) {
+        done.unreached.push(...sent);
+        return done;
+      }
     }
     for (const [index, suggestion] of sent.entries()) {
       const outcome = answer.success ? answer.value.outcomes[index] : undefined;

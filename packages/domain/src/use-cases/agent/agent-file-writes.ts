@@ -110,7 +110,7 @@ export class CreateAgentFile {
         projectId,
         kind: 'DIRECT_WRITE',
         payload: createPayload({ form: 'create', path: relative, content }),
-        effects: [`Creates ${relative} (${Buffer.byteLength(content, 'utf8')} bytes)`, content],
+        effects: [`Creates ${relative} (${Buffer.byteLength(content, 'utf8')} bytes)`, content.trim() === '' ? '(nothing but blank space)' : content],
       });
     return writeGuarded(this.dependencies, request, projectId, question, allowed.value, hold, (again) => this.create(request, input, named.value, folder, again));
   }
@@ -268,27 +268,20 @@ export interface FileMove {
 }
 
 /**
- * Moves a file to another folder and renames it, through the people's operations so that references to it
- * are rewritten: the folder first, then the name, each only when it changes.
+ * Moves a file to another folder, renames it, or both at once, through the people's operations so that
+ * references to it are rewritten.
  *
  * @param dependencies - The people's file operations.
  * @param move - The file, where it goes and who acts.
- * @returns Why references could not be rewritten, or why the file did not move; once the folder changed
- *   and the rename fails, the file stays in the new folder under its old name.
+ * @returns Why references could not be rewritten, or why the file did not move; it is then where it was.
  * @throws {Error} Only on a storage failure.
  */
 export async function moveFile(dependencies: Pick<AgentFileDependencies, 'fileTree'>, move: FileMove): Promise<Result<string[], DomainError>> {
   const { grant, file, folder, named, context } = move;
-  const warnings: string[] = [];
-  if (file.parentId?.equals(folder.id) !== true) {
-    const moved = await dependencies.fileTree.move.execute(grant.userId, file.projectId, file.id, folder.id, context);
-    if (!moved.success) return moved;
-    warnings.push(...moved.value.referenceWarnings);
-  }
-  if (file.name !== named.name) {
-    const renamed = await dependencies.fileTree.rename.execute(grant.userId, file.id, named.name, file.projectId, context);
-    if (!renamed.success) return renamed;
-    warnings.push(...renamed.value.referenceWarnings);
-  }
-  return { success: true, value: warnings };
+  const { fileTree } = dependencies;
+  const moved =
+    file.parentId?.equals(folder.id) === true
+      ? await fileTree.rename.execute(grant.userId, file.id, named.name, file.projectId, context)
+      : await fileTree.move.execute(grant.userId, file.projectId, file.id, folder.id, context, named.name);
+  return moved.success ? { success: true, value: moved.value.referenceWarnings } : moved;
 }

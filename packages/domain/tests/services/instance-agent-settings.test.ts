@@ -65,9 +65,19 @@ describe('InstanceAgentSettings', () => {
     ['a fractional limit', { readMaxBytes: 1.5 }],
     ['a percentage over 100', { deletionThresholdPercent: 101 }],
     ['a negative character threshold', { deletionThresholdChars: -1 }],
+    ['a character threshold the database cannot keep', { deletionThresholdChars: 2_147_483_648 }],
+    ['more idle days than ten years', { idleRevokeDays: 3651 }],
+    ['a longer grant than ten years', { maxGrantLifetimeDays: 999_999_999 }],
   ])('refuses %s', async (_case, change) => {
     const { settings } = setUp();
     await expect(settings.setDefaults(change)).rejects.toThrow(ValidationError);
+  });
+
+  it('takes the largest limits', async () => {
+    const { settings } = setUp();
+    const largest = { deletionThresholdChars: 2_147_483_647, idleRevokeDays: 3650, maxGrantLifetimeDays: 3650 };
+    await settings.setDefaults(largest);
+    expect(await settings.defaults()).toMatchObject(largest);
   });
 
   it('ignores stored overrides that are unknown or malformed', async () => {

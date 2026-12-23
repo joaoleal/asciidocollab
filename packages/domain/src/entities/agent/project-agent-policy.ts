@@ -1,4 +1,4 @@
-import { isProjectAgentDeleteMoveChoice, isProjectAgentPolicyMode } from '@asciidocollab/primitives';
+import { AGENT_LIMIT_MAX, isProjectAgentDeleteMoveChoice, isProjectAgentPolicyMode } from '@asciidocollab/primitives';
 import type { ProjectAgentDeleteMoveChoice, ProjectAgentPolicyMode } from '@asciidocollab/primitives';
 import { ValidationError } from '../../errors/common/validation-error';
 import { AgentPolicyNeedsGitError } from '../../errors/agent/agent-policy-needs-git';
@@ -81,8 +81,8 @@ function assertThresholds(thresholds: AgentDeletionThresholds): void {
     throw new ValidationError('The deletion threshold percentage must be a whole number from 1 to 100');
   }
   const chars = thresholds.deletionThresholdChars;
-  if (!Number.isSafeInteger(chars) || chars < 0) {
-    throw new ValidationError('The deletion threshold must be a whole number of characters');
+  if (!Number.isInteger(chars) || chars < 0 || chars > AGENT_LIMIT_MAX) {
+    throw new ValidationError(`The deletion threshold must be a whole number of characters, at most ${AGENT_LIMIT_MAX}`);
   }
 }
 

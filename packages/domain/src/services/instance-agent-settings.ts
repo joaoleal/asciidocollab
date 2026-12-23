@@ -1,4 +1,4 @@
-import { AGENT_INSTANCE_DEFAULT_KEYS, isAgentInstanceMode } from '@asciidocollab/primitives';
+import { AGENT_INSTANCE_DEFAULT_KEYS, AGENT_LIMIT_MAX, AGENT_LIMIT_MAX_DAYS, isAgentInstanceMode } from '@asciidocollab/primitives';
 import type { AgentInstanceDefaultKey, AgentInstanceMode } from '@asciidocollab/primitives';
 import { ValidationError } from '../errors/common/validation-error';
 import type { SystemSettingRepository } from '../ports/admin/system-setting.repository';
@@ -46,14 +46,15 @@ type DefaultKey = AgentInstanceDefaultKey;
 /**
  * Tells whether a value is acceptable for one default.
  *
- * @param key - Which of the limits the value is for; the two thresholds have their own ranges.
+ * @param key - Which of the limits the value is for; the thresholds and the days have their own ranges.
  * @param value - The candidate.
  * @returns True for a whole number in the key's range.
  */
 function isValidDefault(key: DefaultKey, value: unknown): value is number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) return false;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value > AGENT_LIMIT_MAX) return false;
   if (key === 'deletionThresholdPercent') return value >= 1 && value <= 100;
   if (key === 'deletionThresholdChars') return value >= 0;
+  if (key === 'maxGrantLifetimeDays' || key === 'idleRevokeDays') return value >= 1 && value <= AGENT_LIMIT_MAX_DAYS;
   return value >= 1;
 }
 

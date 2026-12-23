@@ -139,6 +139,11 @@ export async function agentEventsRoutes(app: FastifyInstance): Promise<void> {
         agent.streams.unregister(entry.id);
         end();
       };
+      // An agent that left while its access was checked has closed the connection already, and no `close` follows.
+      if (raw.destroyed) {
+        leave();
+        return reply;
+      }
 
       // Events are filtered one after another, so they reach the agent in publication order.
       let queue = Promise.resolve();

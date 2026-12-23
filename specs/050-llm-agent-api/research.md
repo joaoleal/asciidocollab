@@ -210,9 +210,11 @@ reader can check them.
   2. The API calls collab `apply-suggestions` once per document with each suggestion's relative-position anchor and
      expected text. Collab resolves the anchors, checks the text (D7), and applies the matching ones in one
      transaction attributed to the accepting user.
-  3. Applied suggestions are deleted and mismatches become `OUTDATED` with the current text. A call that fails or
-     times out may have been applied (it can only land before its `deadline`, D5), so its suggestions also become `OUTDATED`, shown with the current text, so the
-     person sees whether it landed; a sweep moves suggestions left in `ACCEPTING` longer than the collab call timeout
+  3. Applied suggestions are deleted and mismatches become `OUTDATED` with the current text. A call that
+     loses its answer may have been applied (it can only land before its `deadline`, D5), so its suggestions also become
+     `OUTDATED`, shown with the current text, so the person sees whether it landed. A call known to have done nothing
+     (collab could not be reached, refused it, or dropped it at its deadline) opens its suggestions again, reported as
+     skipped with the reason `unavailable`; a sweep moves suggestions left in `ACCEPTING` longer than the collab call timeout
      (after a crash) to `OUTDATED` the same way. The audit records the user as the actor, with the proposal and the originating agent;
      the agent is notified. The accepted text is the user's edit: no agent change marker (D12).
   The answer carries, per applied change, its new range (relative positions) and the replaced text. The browser keeps

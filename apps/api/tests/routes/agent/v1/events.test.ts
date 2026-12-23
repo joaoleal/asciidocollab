@@ -12,6 +12,7 @@ import {
   refusedForRole,
 } from './agent-v1-server';
 import type { AgentV1Server } from './agent-v1-server';
+import { waitUntil } from '../../../helpers/wait-until';
 import { HELD_EVENTS_MAX } from '../../../../src/lib/recheck-gate';
 
 const URL = `/agent/v1/projects/${PROJECT_ID}/events`;
@@ -352,6 +353,29 @@ describe('GET /agent/v1/projects/:projectId/events', () => {
     });
     const response = await server.app.inject({ method: 'GET', url: URL, headers: AGENT_HEADERS });
     expect(events(response.body)).toEqual([{ name: 'access-revoked', data: { reason: 'grant_state' } }]);
+  });
+
+  it('gives its place back when the agent left while its access was checked', async () => {
+    const held = Promise.withResolvers<void>();
+    const letGo = Promise.withResolvers<void>();
+    void openSucceeds(server);
+    const open = server.stubs.openStream.getMockImplementation();
+    server.stubs.openStream.mockImplementation(async (input: OpenAgentStreamInput) => {
+      held.resolve();
+      await letGo.promise;
+      return open?.(input);
+    });
+    const unregister = jest.spyOn(server.app.agent.streams, 'unregister');
+    const address = await server.app.listen({ port: 0, host: '127.0.0.1' });
+    const leaving = new AbortController();
+    const abandoned = fetch(`${address}${URL}`, { headers: AGENT_HEADERS, signal: leaving.signal });
+    await held.promise;
+    leaving.abort();
+    await expect(abandoned).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    letGo.resolve();
+    await waitUntil(() => unregister.mock.calls.length > 0);
+    expect(unregister).toHaveBeenCalledTimes(1);
   });
 
   it('is counted in the events rate-limit family', () => {

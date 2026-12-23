@@ -460,6 +460,20 @@ export class ReviewComment {
   }
 
   /**
+   * Opens a claimed suggestion again: its accept is known to have changed nothing.
+   *
+   * @param now - When that was found; it becomes the item's version.
+   * @throws {ReviewOperationInvalidError} If this item is not a suggestion being accepted.
+   */
+  stopAccepting(now: Date): void {
+    if (this._suggestion === null || this.outcome !== 'ACCEPTING') {
+      throw new ReviewOperationInvalidError('only a suggestion being accepted can be opened again');
+    }
+    this._suggestion = { ...this._suggestion, outcome: 'OPEN' };
+    this._stampVersion(now);
+  }
+
+  /**
    * Records that the suggestion no longer fits its document. It stays until its agent replaces or
    * withdraws it, or a person rejects it.
    *

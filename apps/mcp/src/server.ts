@@ -732,6 +732,12 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     } else {
       session = admitted;
     }
+    // A client that left while its token was exchanged or its body read is answered by nobody: its `close` has
+    // been told already, so counting it on the session now would count it for good.
+    if (response.destroyed) {
+      if (admitted === undefined) closeSession(session);
+      return;
+    }
     const streaming = request.method === 'GET';
     if (!streaming && session.inFlight >= settings.maxConcurrentRequestsPerSession) {
       sendJson(response, 429, rpcError('Too many requests in progress on this session'), { 'retry-after': '1' });

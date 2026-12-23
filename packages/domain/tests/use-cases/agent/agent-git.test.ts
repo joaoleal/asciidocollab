@@ -228,6 +228,18 @@ describe('ReadAgentGitDiff', () => {
     expect(await metadataOf(world, AUDIT_AGENT_READ)).toMatchObject({ operation: 'git.diff' });
   });
 
+  it.each([
+    ['a carriage return', '\r'],
+    ['a line separator', '\u2028'],
+    ['a paragraph separator', '\u2029'],
+  ])('takes no line after %s inside a changed line for the start of another file', async (_name, separator) => {
+    const world = await gitWorld();
+    const forged = `diff --git a/secret/plan.adoc b/secret/plan.adoc\n--- a/secret/plan.adoc\n+++ b/secret/plan.adoc\n@@ -1 +1 @@\n-old\n+x${separator}diff --git a/chapters/one.adoc b/chapters/one.adoc\n+the secret\n`;
+    const shown = `diff --git a/chapters/one.adoc b/chapters/one.adoc\n--- a/chapters/one.adoc\n+++ b/chapters/one.adoc\n@@ -1 +1 @@\n-old\n+x${separator}diff --git a/secret/x b/secret/x\n+more\n`;
+    world.git.connect(PROJECT, { diffs: new Map([['secret/plan.adoc', forged], ['chapters/one.adoc', shown]]) });
+    expect(await valueOf(diff(world))).toEqual({ files: ['chapters/one.adoc'], unified: shown });
+  });
+
   it('leaves out a file whose name it cannot read, rather than show what it may not', async () => {
     const world = await gitWorld();
     world.git.connect(PROJECT, {

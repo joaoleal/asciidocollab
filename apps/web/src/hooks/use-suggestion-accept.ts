@@ -17,7 +17,7 @@ export type SeenSuggestion = Pick<SuggestionDto, 'id' | 'updatedAt'>;
 
 /** What the last decision did, for the notice. */
 export type DecisionNotice =
-  | { kind: 'accepted'; applied: number; outdated: number; skipped: number; error: string | null }
+  | { kind: 'accepted'; applied: number; outdated: number; skipped: number; unreached: number; error: string | null }
   | { kind: 'rejected'; rejected: number; skipped: number; error: string | null }
   | { kind: 'undone'; undone: number; left: number; error: string | null };
 
@@ -148,7 +148,7 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
       undoable.current = changes;
       setCanUndo(changes.length > 0);
       setNotice(next);
-      const complete = next.error === null && (next.kind === 'undone' ? next.left : next.skipped) === 0 && (next.kind !== 'accepted' || next.outdated === 0);
+      const complete = next.error === null && (next.kind === 'undone' ? next.left : next.skipped) === 0 && (next.kind !== 'accepted' || next.outdated + next.unreached === 0);
       timer.current = setTimeout(() => {
         endOffer();
         if (complete) setNotice(null);
@@ -167,8 +167,9 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
           setCurrentTexts((known) => new Map([...known, ...outdated.map(({ id, current }): [string, string | null] => [id, current])]));
         }
         const applied = sum(answers.map(({ accepted, acceptedFiles }) => accepted.length + acceptedFiles.length));
-        const skipped = sum(answers.map((answer) => answer.skipped.length));
-        announce({ kind: 'accepted', applied, outdated: outdated.length, skipped, error }, changesToUndo(answers));
+        const left = answers.flatMap((answer) => answer.skipped);
+        const unreached = left.filter(({ reason }) => reason === 'unavailable').length;
+        announce({ kind: 'accepted', applied, outdated: outdated.length, skipped: left.length - unreached, unreached, error }, changesToUndo(answers));
       }),
     [announce, decide, projectId],
   );

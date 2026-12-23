@@ -24,6 +24,7 @@ function describe(notice: DecisionNotice): string {
       const parts = [`${plural(notice.applied, 'suggestion')} applied`];
       if (notice.outdated > 0) parts.push(`${notice.outdated} outdated because the text changed`);
       if (notice.skipped > 0) parts.push(`${notice.skipped} skipped because they changed or are gone`);
+      if (notice.unreached > 0) parts.push(`${notice.unreached} still open because the document could not be reached; try again`);
       return `${parts.join(', ')}.`;
     }
     case 'rejected': {

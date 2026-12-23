@@ -153,6 +153,23 @@ describe('NotificationCentre', () => {
     await waitFor(() => expect(bodiesTo(fetchMock, 'GET', '/auth/me/notifications').length).toBe(2));
   });
 
+  it('drops an older page still on its way when the list is read again', async () => {
+    const older = Promise.withResolvers<Partial<Response>>();
+    const fetchMock = serve({
+      'GET /auth/me/notifications': async (url) =>
+        url.searchParams.has('cursor') ? older.promise : json({ notifications: [POLICY_NOTICE], unreadCount: 1, nextCursor: 'c1' }),
+    });
+    render(<NotificationCentre />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Notifications, 1 unread' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    fireEvent.focus(globalThis.window);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await act(async () => older.resolve(json({ notifications: [REVOKED_NOTICE], unreadCount: 9, nextCursor: null })));
+    expect(within(screen.getByRole('list', { name: 'Notifications' })).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Show older' })).toBeInTheDocument();
+  });
+
   it('follows the open project’s event stream and reads the centre again on agent work', async () => {
     pathname = `/dashboard/projects/${PROJECT_ID}/settings`;
     const fetchMock = serve();

@@ -167,7 +167,8 @@ zero-width anchor); `CREATE_FILE` and `ADD_BINARY` have no anchor and a target p
 ```text
 OPEN ─accept→ ACCEPTING ─applied→ deleted
   │               ├─mismatch→ OUTDATED ─replace→ deleted (new suggestion OPEN)
-  │               └─collab call failed or timed out / left after a crash→ OUTDATED
+  │               ├─collab known to have done nothing→ OPEN
+  │               └─outcome unknown / left after a crash→ OUTDATED
   ├─reject→ deleted
   ├─withdraw (agent)→ deleted
   └─30 days untouched / file deleted→ OUTDATED

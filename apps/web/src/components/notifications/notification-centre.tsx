@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Bell } from "lucide-react";
@@ -71,18 +71,23 @@ export function NotificationCentre() {
   const [error, setError] = useState<string | null>(null);
   const [marking, setMarking] = useState(false);
 
+  // Only the latest request's answer is shown: a list read again must not get an older list's next page.
+  const latestRequest = useRef(0);
+
   const load = useCallback(async (cursor: string | null) => {
+    const request = ++latestRequest.current;
     setLoading(true);
     setError(null);
     try {
       const page = await notificationsApi.list(cursor);
+      if (request !== latestRequest.current) return;
       setNotices((current) => (cursor === null ? page.notifications : [...current, ...page.notifications]));
       setUnread(page.unreadCount);
       setNextCursor(page.nextCursor);
     } catch (error_) {
-      setError(failureMessage(error_, "load your notifications"));
+      if (request === latestRequest.current) setError(failureMessage(error_, "load your notifications"));
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
   }, []);
 
