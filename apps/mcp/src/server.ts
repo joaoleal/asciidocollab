@@ -158,6 +158,8 @@ interface Session {
   inFlight: number;
   streams: number;
   closed: boolean;
+  /** Gives back the places this session holds among the opens not yet registered; does nothing after the first call. */
+  releaseOpening: () => void;
 }
 
 /**
@@ -417,7 +419,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const sessions = new Map<string, Session>();
   const failures = new FailedAuthentications(settings.failedAuthentication.max, settings.failedAuthentication.windowMs);
   const seen = new SeenProofs(settings.maxRememberedProofs);
+  /** Opens begun but not yet registered in `sessions`: in all, and per grant once the grant is known. */
   let opening = 0;
+  const openingByGrant = new Map<string, number>();
   /** Bodies being read now, per address; never more addresses than bodies read in all. */
   const reading = new Map<string, number>();
   let readingTotal = 0;
@@ -440,6 +444,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     session.closed = true;
     const id = session.transport.sessionId;
     if (id !== undefined) sessions.delete(id);
+    session.releaseOpening();
     session.resources?.close();
     session.api.close();
     void session.mcp.close().catch(() => undefined);
@@ -540,8 +545,21 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * @throws {Refusal} 503 at the session limits, or the refusal of the exchange.
    */
   const openSession = async (caller: Caller): Promise<Session> => {
+    // Each place is taken in the same step as the count it is checked against, and held until the session
+    // is registered or the open ends: an open waiting for its exchange or its transport still counts.
     if (sessions.size + opening >= settings.maxSessions) throw new Refusal(503);
     opening += 1;
+    let grantHeld: string | null = null;
+    let held = true;
+    const releaseOpening = (): void => {
+      if (!held) return;
+      held = false;
+      opening -= 1;
+      if (grantHeld === null) return;
+      const left = (openingByGrant.get(grantHeld) ?? 1) - 1;
+      if (left === 0) openingByGrant.delete(grantHeld);
+      else openingByGrant.set(grantHeld, left);
+    };
     try {
       const { api, grant } = await exchange(caller);
       try {
@@ -550,11 +568,13 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
         api.close();
         throw error;
       }
-      const ofGrant = [...sessions.values()].filter((open) => open.grantId === grant.grantId).length;
+      const ofGrant = [...sessions.values()].filter((open) => open.grantId === grant.grantId).length + (openingByGrant.get(grant.grantId) ?? 0);
       if (ofGrant >= settings.maxSessionsPerGrant) {
         api.close();
         throw new Refusal(503);
       }
+      openingByGrant.set(grant.grantId, (openingByGrant.get(grant.grantId) ?? 0) + 1);
+      grantHeld = grant.grantId;
       const mcp = new McpServer(
         { name: 'asciidocollab', version: '1.0.0' },
         { capabilities: { resources: { subscribe: true, listChanged: false } }, instructions: INSTRUCTIONS },
@@ -564,6 +584,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
           sessionIdGenerator: randomUUID,
           onsessioninitialized: (id) => {
             sessions.set(id, session);
+            releaseOpening();
           },
           onsessionclosed: () => {
             closeSession(session);
@@ -581,17 +602,24 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
         inFlight: 0,
         streams: 0,
         closed: false,
+        releaseOpening,
       };
-      const host = sessionHost(session);
-      registerTools(mcp, host);
-      session.resources = registerResources(mcp, host, {
-        maxSubscriptions: settings.maxSubscriptionsPerSession,
-        streamMaxAgeMs: settings.streamMaxAgeMs,
-      });
-      await mcp.connect(session.transport);
+      try {
+        const host = sessionHost(session);
+        registerTools(mcp, host);
+        session.resources = registerResources(mcp, host, {
+          maxSubscriptions: settings.maxSubscriptionsPerSession,
+          streamMaxAgeMs: settings.streamMaxAgeMs,
+        });
+        await mcp.connect(session.transport);
+      } catch (error) {
+        closeSession(session);
+        throw error;
+      }
       return session;
-    } finally {
-      opening -= 1;
+    } catch (error) {
+      releaseOpening();
+      throw error;
     }
   };
 
@@ -722,8 +750,12 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       if (streaming) session.streams -= 1;
       else session.inFlight -= 1;
     });
-    await session.transport.handleRequest(Object.assign(request, { auth }), response, parsed);
-    if (id === undefined && session.transport.sessionId === undefined) closeSession(session);
+    try {
+      await session.transport.handleRequest(Object.assign(request, { auth }), response, parsed);
+    } finally {
+      // An initialize the transport refused, or one that threw, leaves no session and gives its place back.
+      if (id === undefined && session.transport.sessionId === undefined) closeSession(session);
+    }
   };
 
   const server = createServer((request, response) => {

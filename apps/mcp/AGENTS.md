@@ -30,7 +30,7 @@ does not call `/oauth/introspect`: a token's liveness reaches it through the exc
 **Bounded.** Sessions in total and per grant, requests in progress per session, subscriptions per session, idle
 time, stream age (two hours at most), failed authentications per address (a request naming an unknown session or
 none counts as one), proofs remembered against replay, bodies read at once (in all and per address), and the request
-body (derived from the instance upload limit by `bodyLimitFor`) are all limits in `src/config.ts`. A body is read
+body (derived from the instance upload limit by `bodyLimitFor`) are all limits in `src/config.ts`. An open that has not registered its session yet holds its place in the session limits (in total from the start, for its grant from the moment the exchange names the grant) until it registers, fails or closes, so opens running at once cannot pass them. A body is read
 only once the credential is established: a request on a session is admitted first, and one on no session (an
 `initialize`, whose proof any key can sign) is read to 1 MiB at most, so a caller without a live token cannot make
 the server buffer large bodies. Subscriptions share one agent event stream

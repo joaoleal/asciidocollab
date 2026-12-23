@@ -2,7 +2,7 @@ import { request } from 'node:http';
 import { connect } from 'node:net';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { startMcpHarness } from './helpers/mcp-harness.js';
-import type { McpHarness } from './helpers/mcp-harness.js';
+import type { McpHarness, MeGate } from './helpers/mcp-harness.js';
 
 const GRANT = '550e8400-e29b-41d4-a716-446655440101';
 const OTHER_GRANT = '550e8400-e29b-41d4-a716-446655440102';
@@ -50,6 +50,24 @@ function slowMe(h: McpHarness): void {
       json: { grant: { id: call.grantId, scopes: ['projects:read'] }, client: { name: 'Agent' } },
     };
   });
+}
+
+/**
+ * A gate that lets every held `/me` read go at once, from one shared promise, when `count` are held.
+ *
+ * @param count - How many reads to wait for.
+ * @returns The gate.
+ */
+function meGateFor(count: number): MeGate {
+  const all = Promise.withResolvers<void>();
+  let held = 0;
+  return {
+    held: async () => {
+      held += 1;
+      if (held === count) all.resolve();
+      return all.promise;
+    },
+  };
 }
 
 /**
@@ -368,6 +386,23 @@ describe('the MCP server over Streamable HTTP', () => {
         return response.status;
       }),
     );
+
+    expect(statuses.filter((status) => status === 200)).toHaveLength(2);
+    expect(statuses.filter((status) => status === 503)).toHaveLength(18);
+    expect(h.mcp.sessionCount()).toBe(2);
+  });
+
+  it('opens no more sessions for one grant than it allows when their exchanges all answer at once', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxSessionsPerGrant: 2, maxBodyReads: { total: 40, perAddress: 40 } }, meGateFor(20));
+    meRoute(h);
+
+    const opened = Array.from({ length: 20 }, async () => {
+      const response = await post(h, h.authHeaders(h.agent(GRANT)));
+      await response.arrayBuffer();
+      return response.status;
+    });
+    const statuses = await Promise.all(opened);
 
     expect(statuses.filter((status) => status === 200)).toHaveLength(2);
     expect(statuses.filter((status) => status === 503)).toHaveLength(18);

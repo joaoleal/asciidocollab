@@ -5,6 +5,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AgentApiClient } from '../../src/agent-api-client.js';
+import type { AgentApiSession } from '../../src/agent-api-client.js';
 import { generateDpopKey, signDpopProof } from '../../src/dpop.js';
 import type { DpopKey } from '../../src/dpop.js';
 import { createMcpHttpServer } from '../../src/server.js';
@@ -88,22 +89,67 @@ export const TEST_SETTINGS: McpServerSettings = {
   maxBodyReads: { total: 8, perAddress: 2 },
 };
 
+/** Holds the MCP server's reading of `/me` until a test lets it go. */
+export interface MeGate {
+  /**
+   * Called each time the server has read `/me`; the read resumes when the returned promise settles.
+   *
+   * @returns When the read may go on.
+   */
+  readonly held: () => Promise<void>;
+}
+
+/**
+ * An agent-interface client whose sessions wait on a gate after reading `/me`, so a test can make many
+ * opens resume in the same turn of the event loop, as answers parsed together would.
+ */
+class GatedAgentApiClient extends AgentApiClient {
+  /**
+   * @param options - The client options.
+   * @param gate - What each `/me` read waits on.
+   */
+  constructor(
+    options: ConstructorParameters<typeof AgentApiClient>[0],
+    private readonly gate: MeGate,
+  ) {
+    super(options);
+  }
+
+  /**
+   * Opens a session whose `/me` reads wait on the gate.
+   *
+   * @returns The session.
+   */
+  override openSession(): AgentApiSession {
+    const session = super.openSession();
+    const call = session.call.bind(session);
+    session.call = async (request, subject) => {
+      const answer = await call(request, subject);
+      if (request.path === '/me') await this.gate.held();
+      return answer;
+    };
+    return session;
+  }
+}
+
 /**
  * Starts the stand-in API and the MCP server.
  *
  * @param overrides - Settings to change.
+ * @param meGate - Holds every `/me` read until the test lets it go; none by default.
  * @returns The harness.
  */
-export async function startMcpHarness(overrides: Partial<McpServerSettings> = {}): Promise<McpHarness> {
+export async function startMcpHarness(overrides: Partial<McpServerSettings> = {}, meGate?: MeGate): Promise<McpHarness> {
   const api = new FakeAgentApi(PUBLIC_URL);
   await api.start();
-  const client = new AgentApiClient({
+  const clientOptions: ConstructorParameters<typeof AgentApiClient>[0] = {
     apiUrl: api.apiUrl,
     publicUrl: PUBLIC_URL,
     key: generateDpopKey(),
     requestTimeoutMs: 5000,
     maxResponseBytes: 4 * 1_048_576,
-  });
+  };
+  const client = meGate === undefined ? new AgentApiClient(clientOptions) : new GatedAgentApiClient(clientOptions, meGate);
   const mcp = createMcpHttpServer({ ...TEST_SETTINGS, ...overrides }, { client });
   const port = await mcp.listen(0, '127.0.0.1');
   const localUrl = `http://127.0.0.1:${port}/mcp`;
