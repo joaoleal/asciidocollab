@@ -1,6 +1,6 @@
-import type { Connection, Extension, beforeHandleAwarenessPayload } from '@hocuspocus/server';
+import type { Connection, Extension, beforeHandleAwarenessPayload, onAwarenessUpdatePayload } from '@hocuspocus/server';
 import type { Logger } from 'pino';
-import { parseAwarenessState } from '@asciidocollab/shared';
+import { AWARENESS_ID_TAKEN, parseAwarenessState } from '@asciidocollab/shared';
 
 /**
  * The most client ids one connection may publish an identity under. A web client publishes one; each id
@@ -14,6 +14,9 @@ const MAX_CLIENT_IDS_PER_CONNECTION = 4;
  * unloaded and loaded again, and a laptop lid closed over lunch, while keeping the binding table small.
  */
 export const CLIENT_ID_BINDING_MS = 10 * 60_000;
+
+/** Why a state under a client id bound to someone else is refused; the sender is told to change ids. */
+const CLIENT_ID_OF_ANOTHER_USER = 'client id of another user';
 
 /** Options for {@link AwarenessGuardExtension}. */
 export interface AwarenessGuardOptions {
@@ -44,8 +47,12 @@ interface Binding {
  * - its connection has already published identities under {@link MAX_CLIENT_IDS_PER_CONNECTION} ids.
  *
  * Read-only connections publish awareness too, so they are checked the same way. Bindings are kept in
- * memory, so a server restart forgets them, and a client silent for longer than the binding lasts (a
- * sleeping laptop) may find its id taken and stay hidden until its page reloads.
+ * memory, so a server restart forgets them. A connection whose state is refused because its id is bound
+ * to another user is told so ({@link AWARENESS_ID_TAKEN}), and the client goes on under a fresh id.
+ *
+ * It also keeps Hocuspocus' record of which connection publishes under which id current: Hocuspocus
+ * records an id only when it first appears, so after a reconnect the id stays with the old connection,
+ * whose close then takes the live state away, and the new connection's close leaves it behind.
  */
 export class AwarenessGuardExtension implements Extension {
   private readonly logger: Logger;
@@ -83,14 +90,36 @@ export class AwarenessGuardExtension implements Extension {
     this.bindings.set(documentName, bindings);
     const published = this.published.get(connection) ?? new Set<number>();
     this.published.set(connection, published);
+    let taken = false;
     for (const [clientId, state] of states) {
       const reason = this.refusal({ documentName, state, signedInAs, clientId, bindings, published, now });
       if (reason) {
         states.delete(clientId);
+        taken ||= reason === CLIENT_ID_OF_ANOTHER_USER;
         this.logger.debug({ documentName, clientId, reason }, 'Dropped an awareness state');
       }
     }
     if (bindings.size === 0) this.bindings.delete(documentName);
+    if (taken) connection.sendStateless(AWARENESS_ID_TAKEN);
+  }
+
+  /**
+   * Records each client id the update added or changed as published by the connection that sent it, and
+   * by no other, so the state goes when that connection closes and not when an older one does.
+   *
+   * @param payload - Hocuspocus' payload: the document, the sending connection and the ids it changed.
+   * @returns Resolves once the record is updated.
+   */
+  async onAwarenessUpdate(payload: onAwarenessUpdatePayload): Promise<void> {
+    const { connection, document, added, updated } = payload;
+    if (!connection) return;
+    for (const clientId of [...added, ...updated]) {
+      // getClients hands out the live set Hocuspocus removes states by when a connection closes.
+      for (const other of document.getConnections()) {
+        if (other !== connection) document.getClients(other).delete(clientId);
+      }
+      document.getClients(connection).add(clientId);
+    }
   }
 
   /** Says why a state may not be relayed, or returns null when it may; binds or refreshes the client id then. */
@@ -105,7 +134,7 @@ export class AwarenessGuardExtension implements Extension {
   }): string | null {
     const { documentName, state, signedInAs, clientId, bindings, published, now } = received;
     const binding = bindings.get(clientId);
-    if (binding && binding.userId !== signedInAs) return 'client id of another user';
+    if (binding && binding.userId !== signedInAs) return CLIENT_ID_OF_ANOTHER_USER;
     const parsed = parseAwarenessState(documentName, state);
     if (!parsed) return 'malformed';
     if (!parsed.user) {

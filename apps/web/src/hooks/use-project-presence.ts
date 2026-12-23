@@ -7,12 +7,13 @@ import { presenceRoomName, type PresenceAwarenessState } from '@asciidocollab/sh
 import { COLLAB_URL } from '@/lib/editor-config';
 import { buildAwarenessUser, type AwarenessUserIdentity } from '@/lib/collab/awareness-user';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
+import { keepOwnAwarenessId, type AwarenessChanges, type AwarenessIdEvents, type MovableAwareness } from '@/lib/collab/own-awareness-id';
 
 /**
  * The subset of y-protocols Awareness the presence hook needs. Declared structurally so tests can
  * inject a fake and the real Awareness satisfies it.
  */
-export interface PresenceAwareness {
+export interface PresenceAwareness extends MovableAwareness {
   /** The local client's awareness id. */
   clientID: number;
   /**
@@ -35,23 +36,23 @@ export interface PresenceAwareness {
    */
   setLocalState(state: unknown): void;
   /**
-   * Subscribes to awareness changes.
+   * Subscribes to awareness events: `change` when a state differs, `update` for every one received.
    *
-   * @param event - The awareness event name (e.g. `change`).
-   * @param handler - Called when awareness state changes.
+   * @param event - The awareness event name.
+   * @param handler - Called with the event's arguments.
    */
-  on(event: string, handler: () => void): void;
+  on(event: 'change' | 'update', handler: (changes: AwarenessChanges, origin: unknown) => void): void;
   /**
    * Unsubscribes a handler.
    *
    * @param event - The awareness event name.
    * @param handler - The handler to remove.
    */
-  off(event: string, handler: () => void): void;
+  off(event: 'change' | 'update', handler: (changes: AwarenessChanges, origin: unknown) => void): void;
 }
 
 /** The subset of the provider the presence hook needs. */
-export interface PresenceProvider {
+export interface PresenceProvider extends AwarenessIdEvents {
   /** Awareness instance carrying presence; null if disabled. */
   awareness: PresenceAwareness | null;
   /** Closes the connection and releases resources. */
@@ -195,7 +196,9 @@ export function useProjectPresence(options: UseProjectPresenceOptions): Readonly
     };
     update();
     awareness.on('change', update);
+    const stopKeepingId = keepOwnAwarenessId(document, awareness, provider);
     return () => {
+      stopKeepingId();
       awareness.off('change', update);
       awareness.setLocalState(null);
       awarenessReference.current = null;

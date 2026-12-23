@@ -14,7 +14,7 @@ import { COLLAB_SYNC_TIMEOUT_MS } from '@/lib/editor-config';
 const hocuspocusConstructor = jest.fn();
 jest.mock('@hocuspocus/provider', () => ({
   HocuspocusProvider: class {
-    awareness = { setLocalState: jest.fn(), setLocalStateField: jest.fn() };
+    awareness = { clientID: 1, setLocalState: jest.fn(), setLocalStateField: jest.fn(), getLocalState: jest.fn(() => null), on: jest.fn(), off: jest.fn() };
     configuration = { websocketProvider: { send: jest.fn(), webSocket: null } };
     unsyncedChanges = 0;
     on = jest.fn();
@@ -28,7 +28,7 @@ jest.mock('@hocuspocus/provider', () => ({
 
 /** A minimal driveable fake of HocuspocusProvider for the hook's event contract. */
 class FakeProvider implements CollabProvider {
-  awareness = { setLocalState: jest.fn(), setLocalStateField: jest.fn() } as unknown as CollabProvider['awareness'];
+  awareness = { clientID: 1, setLocalState: jest.fn(), setLocalStateField: jest.fn(), getLocalState: jest.fn(() => null), on: jest.fn(), off: jest.fn() } as unknown as CollabProvider['awareness'];
   destroy = jest.fn();
   askAgain = jest.fn();
   unsyncedChanges = 0;

@@ -4,7 +4,7 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protoc
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import type { Extension, Server } from '@hocuspocus/server';
 import type { SystemSettingRepository } from '@asciidocollab/domain';
-import { COLLAB_TEXT_NAME, colorForUser, presenceRoomName } from '@asciidocollab/shared';
+import { AWARENESS_ID_TAKEN, COLLAB_TEXT_NAME, colorForUser, presenceRoomName } from '@asciidocollab/shared';
 import { createCollabServer } from '../../src/server.js';
 import { CLIENT_ID_BINDING_MS } from '../../src/extensions/awareness-guard.js';
 
@@ -278,6 +278,45 @@ describe('the awareness guard on a running collab server', () => {
     eve.awareness?.setLocalState(own);
 
     await holds(bob, adaId, own);
+  });
+
+  it('tells a connection whose state was refused because its client id belongs to another user', async () => {
+    const ada = await join(ADA);
+    ada.awareness?.setLocalState({ user: userOf(ADA, 'Ada') });
+    await until(() => (handled.get(ADA) ?? 0) >= 2);
+    const eve = await join(EVE, ROOM, ada.document.clientID);
+    const told: unknown[] = [];
+    eve.on('stateless', ({ payload }: { payload: string }) => { told.push(payload); });
+
+    eve.awareness?.setLocalState({ user: userOf(EVE, 'Eve') });
+
+    await until(() => told.length > 0);
+    expect(told).toEqual([AWARENESS_ID_TAKEN]);
+  });
+
+  it("takes a client's state away when the connection now publishing it closes, not an older one", async () => {
+    const bob = await join(BOB);
+    const old = await join(ADA);
+    const adaId = old.document.clientID;
+    old.awareness?.setLocalState({ user: userOf(ADA, 'Ada') });
+    await holds(bob, adaId, { user: userOf(ADA, 'Ada') });
+
+    // The same client over a new connection while the old one has not closed yet, as after a network
+    // change: its states, with a clock ahead of the old connection's, now come from the new one.
+    const now = await join(ADA, ROOM, adaId);
+    for (let tick = 0; tick < 10; tick += 1) now.awareness?.setLocalState({ user: userOf(ADA, 'Ada'), cursor: null });
+    const moved = { user: userOf(ADA, 'Ada'), cursor: { anchor: endOfText, head: endOfText } };
+    now.awareness?.setLocalState(moved);
+    await holds(bob, adaId, moved);
+
+    const closed = server.hocuspocus.documents.get(ROOM)?.getConnectionsCount() ?? 0;
+    old.destroy();
+    await until(() => (server.hocuspocus.documents.get(ROOM)?.getConnectionsCount() ?? 0) < closed);
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    expect(bob.awareness?.getStates().get(adaId)).toEqual(moved);
+
+    now.destroy();
+    await until(() => !bob.awareness?.getStates().has(adaId));
   });
 
   it('relays an emptied state, which takes a user off the screen while the connection stays open', async () => {

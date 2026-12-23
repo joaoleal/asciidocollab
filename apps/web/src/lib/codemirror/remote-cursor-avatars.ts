@@ -197,7 +197,7 @@ function buildRemoteCaretDecorations(view: EditorView): DecorationSet {
     const absolute = Y.createAbsolutePositionFromRelativePosition(relative, ydoc);
     return absolute && absolute.type === ytext ? absolute.index : null;
   };
-  const carets = collectRemoteCarets(facet.awareness.getStates(), facet.awareness.doc.clientID, resolveIndex);
+  const carets = collectRemoteCarets(facet.awareness.getStates(), facet.awareness.clientID, resolveIndex);
   const ranges = carets.map((caret) =>
     Decoration.widget({ widget: new RemoteCaretWidget(caret.user, caret.clientId), side: caret.side }).range(caret.index),
   );

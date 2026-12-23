@@ -3,6 +3,7 @@ import { HocuspocusProvider } from '@hocuspocus/provider';
 import type { Awareness } from 'y-protocols/awareness';
 import { COLLAB_REFUSED_DURING_GIT_OPERATION, type CollabDocumentInfo } from '@asciidocollab/shared';
 import { COLLAB_URL, COLLAB_SYNC_TIMEOUT_MS, COLLAB_YTEXT_KEY, collabRoomName } from '@/lib/editor-config';
+import { keepOwnAwarenessId } from '@/lib/collab/own-awareness-id';
 import { getCollabDocumentInfo } from '@/lib/api/collab';
 
 /**
@@ -165,6 +166,7 @@ export class DocumentSession {
   // The handshake is one unacknowledged change by itself, whether or not anybody typed.
   private inHandshake = true;
   private disposed = false;
+  private stopKeepingAwarenessId: () => void = () => {};
 
   /**
    * Opens the document and starts connecting.
@@ -187,6 +189,8 @@ export class DocumentSession {
       ['unsyncedChanges', () => this.handleUnsyncedChanges()],
     ];
     for (const [event, handler] of this.handlers) this.provider.on(event, handler);
+    const { awareness } = this.provider;
+    if (awareness) this.stopKeepingAwarenessId = keepOwnAwarenessId(this.doc, awareness, this.provider);
     this.startOfflineTimer();
   }
 
@@ -213,6 +217,7 @@ export class DocumentSession {
     this.stopOfflineTimer();
     this.stopAsking();
     for (const [event, handler] of this.handlers) this.provider.off(event, handler);
+    this.stopKeepingAwarenessId();
     this.provider.awareness?.setLocalState(null);
     this.provider.destroy();
     this.doc.destroy();

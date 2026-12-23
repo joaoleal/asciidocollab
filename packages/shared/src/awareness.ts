@@ -14,6 +14,12 @@ export const COLLAB_TEXT_NAME = 'codemirror';
 /** Far longer than any user id the API issues (UUIDs). */
 const USER_ID_MAX_LENGTH = 64;
 
+/**
+ * The stateless message the collab server sends a connection whose awareness client id is bound to
+ * another user: the client then publishes under a fresh id, or nobody would see it.
+ */
+export const AWARENESS_ID_TAKEN = 'asciidocollab:awareness-id-taken';
+
 /** The longest avatar key the API accepts. */
 const AVATAR_KEY_MAX_LENGTH = 50;
 

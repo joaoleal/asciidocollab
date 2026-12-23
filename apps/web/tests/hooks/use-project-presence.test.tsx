@@ -28,7 +28,8 @@ function fakeAwareness(localClientId: number, states: Map<number, FakeState>) {
       states.set(localClientId, { ...self, [field]: value } as FakeState);
     }),
     setLocalState: jest.fn(),
-    on: (_event: string, handler: () => void) => { handlers.push(handler); },
+    getLocalState: () => states.get(localClientId) ?? null,
+    on: (event: string, handler: () => void) => { if (event === 'change') handlers.push(handler); },
     off: (_event: string, handler: () => void) => {
       const index = handlers.indexOf(handler);
       if (index !== -1) handlers.splice(index, 1);
@@ -45,7 +46,7 @@ function render(options: {
   capture?: (document: Y.Doc) => void;
 }) {
   const awareness = fakeAwareness(options.localClientId, options.states);
-  const provider: PresenceProvider = { awareness, destroy: jest.fn() };
+  const provider: PresenceProvider = { awareness, destroy: jest.fn(), on: jest.fn(), off: jest.fn() };
   const createProvider = ({ document }: { document: Y.Doc }) => {
     options.capture?.(document);
     return provider;
@@ -141,7 +142,7 @@ describe('useProjectPresence', () => {
   });
 
   test('tolerates a provider with no awareness and still destroys on unmount', () => {
-    const provider: PresenceProvider = { awareness: null, destroy: jest.fn() };
+    const provider: PresenceProvider = { awareness: null, destroy: jest.fn(), on: jest.fn(), off: jest.fn() };
     const { result, unmount } = renderHook(() =>
       useProjectPresence({ projectId: 'p', enabled: true, user: { userId: 'u', name: 'Me' }, openFileNodeId: null, createProvider: () => provider }),
     );
@@ -221,7 +222,7 @@ describe('useProjectPresence', () => {
       const clientId = created.length + 1;
       const awareness = fakeAwareness(clientId, new Map<number, FakeState>([[clientId, {}]]));
       created.push(awareness);
-      return { awareness, destroy: jest.fn() };
+      return { awareness, destroy: jest.fn(), on: jest.fn(), off: jest.fn() };
     };
     const { rerender } = renderHook(
       (props: { user: { userId: string; name: string } }) =>
@@ -239,7 +240,7 @@ describe('useProjectPresence', () => {
   test('republishes openFileNodeId when the viewer opens a different file', () => {
     const states = new Map<number, FakeState>([[1, {}]]);
     const awareness = fakeAwareness(1, states);
-    const provider: PresenceProvider = { awareness, destroy: jest.fn() };
+    const provider: PresenceProvider = { awareness, destroy: jest.fn(), on: jest.fn(), off: jest.fn() };
     const baseProperties = { projectId: 'p', enabled: true, user: { userId: 'u-local', name: 'Me' }, createProvider: () => provider };
     const { rerender } = renderHook((props: { openFileNodeId: string | null }) => useProjectPresence({ ...baseProperties, openFileNodeId: props.openFileNodeId }), {
       initialProps: { openFileNodeId: 'file-a' as string | null },
@@ -257,7 +258,7 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
   test('publishes cursorLine to awareness after debounce when given a cursor line', async () => {
     const states = new Map<number, FakeState>([[1, {}]]);
     const awareness = fakeAwareness(1, states);
-    const provider: PresenceProvider = { awareness, destroy: jest.fn() };
+    const provider: PresenceProvider = { awareness, destroy: jest.fn(), on: jest.fn(), off: jest.fn() };
     const baseProperties = { projectId: 'p', enabled: true, user: { userId: 'u', name: 'Me' }, openFileNodeId: 'file-a', createProvider: () => provider };
 
     const { rerender } = renderHook(
