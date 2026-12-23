@@ -28,7 +28,7 @@ An agent application the instance allows.
 | clientId | string | public identifier, unique, `[A-Za-z0-9._-]{8,64}` |
 | name | string | 1–60 chars, rendered as plain text; no control character and no invisible formatting character (zero-width characters, direction marks and overrides) (FR-088b) |
 | ownerUserId | UUID? | the administrator or self-registering user |
-| redirectUris | string[] | exact-match list (SEC-011); `https` or loopback `http://127.0.0.1:*` / `[::1]` per RFC 8252 |
+| redirectUris | string[] | exact-match list (SEC-011); `https`, or loopback `http` to `127.0.0.1`, `[::1]` or `localhost` per RFC 8252 (a portless one matches any port) |
 | grantTypes | enum[] | `authorization_code`, `device_code`, `refresh_token`, `token_exchange` |
 | secretHash | string? | confidential clients only; PKCE is required anyway |
 | state | enum | `PENDING` → `APPROVED` ⇄ `SUSPENDED`; `REMOVED` is terminal |

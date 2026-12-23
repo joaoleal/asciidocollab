@@ -17,8 +17,12 @@ const CLIENT_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
 /** Longest display name, in characters. */
 export const AGENT_CLIENT_NAME_MAX_LENGTH = 60;
 
-/** Hosts a plain-`http` redirect may name: the loopback addresses of RFC 8252, never `localhost`. */
-const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '[::1]']);
+/**
+ * Hosts a plain-`http` redirect may name: the loopback addresses of RFC 8252 and `localhost`, which the
+ * MCP authorization specification allows and native assistants register. Compared with the parsed host
+ * as a whole, so `localhost.example.com` or `127.0.0.1.nip.io` never pass.
+ */
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '[::1]', 'localhost']);
 
 /** Highest TCP port a loopback redirect may carry. */
 const MAX_PORT = 65_535;
@@ -57,7 +61,7 @@ function parseUrl(value: string): URL | null {
 
 /**
  * Tells whether a registered redirect URI is acceptable: canonical, with no fragment, wildcard or user
- * information, and either `https` or plain `http` to a loopback address.
+ * information, and either `https` or plain `http` to a loopback host (`127.0.0.1`, `[::1]` or `localhost`).
  *
  * @param value - The redirect URI as registered.
  * @returns True when it may be registered.
@@ -75,7 +79,7 @@ function isRegistrableRedirectUri(value: string): boolean {
  * which RFC 8252 requires because a native agent picks its port when it starts. Everything but the
  * port must be character-for-character the registration.
  *
- * @param registered - A canonical portless loopback registration such as `http://127.0.0.1/cb`.
+ * @param registered - A canonical portless loopback registration such as `http://127.0.0.1/cb` or `http://localhost/cb`.
  * @param requested - The redirect URI the agent sent.
  * @returns True when `requested` is `registered` with a valid port inserted after the host.
  */
@@ -96,7 +100,7 @@ function matchesLoopbackWithPort(registered: string, requested: string): boolean
  *
  * @invariant `clientId` matches `[A-Za-z0-9._-]{8,64}`.
  * @invariant `name` is 1 to 60 characters of plain text with no control character and no invisible formatting character (zero-width characters, direction marks and overrides).
- * @invariant Every redirect URI is canonical, fragment-free and wildcard-free, and is `https` or loopback `http`.
+ * @invariant Every redirect URI is canonical, fragment-free, wildcard-free and free of user information, and is `https` or `http` to `127.0.0.1`, `[::1]` or `localhost`.
  * @invariant A client that may use the authorization code grant has at least one redirect URI.
  * @invariant `grantTypes` is non-empty.
  * @invariant `REMOVED` is terminal.
@@ -148,7 +152,7 @@ export class AgentClient {
     if (grantTypes.length === 0) throw new ValidationError('An agent client needs at least one grant type');
     for (const uri of data.redirectUris) {
       if (!isRegistrableRedirectUri(uri)) {
-        throw new ValidationError('A redirect URI must be canonical https, or http to 127.0.0.1 or [::1], with no fragment');
+        throw new ValidationError('A redirect URI must be canonical https, or http to 127.0.0.1, [::1] or localhost, with no fragment or user information');
       }
     }
     if (grantTypes.includes('authorization_code') && data.redirectUris.length === 0) {

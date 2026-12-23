@@ -89,7 +89,14 @@ describe('AgentClient', () => {
 
     it.each([
       ['plain http on a public host', 'http://agent.example.com/callback'],
-      ['localhost by name', 'http://localhost:8080/callback'],
+      ['plain http on a host that starts with localhost', 'http://localhost.evil.com/callback'],
+      ['plain http on a host that ends in localhost', 'http://evil-localhost/callback'],
+      ['plain http on a host that starts with a loopback address', 'http://127.0.0.1.nip.io/callback'],
+      ['plain http on a fully qualified localhost', 'http://localhost./callback'],
+      ['a loopback host in capitals, which is not canonical', 'http://LOCALHOST/callback'],
+      ['user information on localhost', 'http://user@localhost/callback'],
+      ['a password on localhost', 'http://user:secret@localhost:8080/callback'],
+      ['a fragment on localhost', 'http://localhost:8080/callback#done'],
       ['a fragment', 'https://agent.example.com/callback#done'],
       ['a wildcard', 'https://*.example.com/callback'],
       ['a custom scheme', 'agent://callback'],
@@ -103,6 +110,8 @@ describe('AgentClient', () => {
       'http://127.0.0.1/callback',
       'http://127.0.0.1:7777/callback',
       'http://[::1]/callback',
+      'http://localhost/callback',
+      'http://localhost:8080/callback',
     ])('accepts the loopback redirect URI %s', (uri) => {
       expect(build({ redirectUris: [uri] }).redirectUris).toEqual([uri]);
     });
@@ -158,6 +167,35 @@ describe('AgentClient', () => {
 
     it('refuses something that is not a URL', () => {
       expect(client.allowsRedirectUri('not a url')).toBe(false);
+    });
+
+    describe('a localhost registration', () => {
+      const local = AgentClient.create(fields({ redirectUris: ['http://localhost/callback', 'http://localhost:7000/fixed'] }));
+
+      it('without a port matches any port, as the loopback addresses do', () => {
+        expect(local.allowsRedirectUri('http://localhost/callback')).toBe(true);
+        expect(local.allowsRedirectUri('http://localhost:33418/callback')).toBe(true);
+        expect(local.allowsRedirectUri('http://localhost:65535/callback')).toBe(true);
+      });
+
+      it('with a port matches that port only', () => {
+        expect(local.allowsRedirectUri('http://localhost:7000/fixed')).toBe(true);
+        expect(local.allowsRedirectUri('http://localhost:7001/fixed')).toBe(false);
+      });
+
+      it.each([
+        ['another path', 'http://localhost:33418/other'],
+        ['a port out of range', 'http://localhost:65536/callback'],
+        ['port zero', 'http://localhost:0/callback'],
+        ['a port with a leading zero', 'http://localhost:080/callback'],
+        ['user information', 'http://localhost:33418@evil.example/callback'],
+        ['a look-alike host', 'http://localhost.evil.com:33418/callback'],
+        ['a loopback address for the name', 'http://127.0.0.1:33418/callback'],
+        ['https', 'https://localhost:33418/callback'],
+        ['a fragment', 'http://localhost:33418/callback#x'],
+      ])('refuses %s', (_case, uri) => {
+        expect(local.allowsRedirectUri(uri)).toBe(false);
+      });
     });
   });
 

@@ -397,6 +397,61 @@ describe('agent authorization server', () => {
     expect(approve.json()).toMatchObject({ client: { state: 'APPROVED' } });
   });
 
+  it('registers a native client at http://localhost and sends its code to any port there, refusing look-alike hosts', async () => {
+    await app.agent.settings.setClientSelfRegistration(true);
+    const lookAlike = await app.inject({
+      method: 'POST',
+      url: '/oauth/register',
+      payload: { client_name: 'Look-alike', redirect_uris: ['http://localhost.evil.example/callback'], token_endpoint_auth_method: 'none' },
+    });
+    expect(lookAlike.statusCode).toBe(400);
+    const register = await app.inject({
+      method: 'POST',
+      url: '/oauth/register',
+      payload: { client_name: 'Local assistant', redirect_uris: ['http://localhost/callback'], token_endpoint_auth_method: 'none' },
+    });
+    expect(register.statusCode).toBe(201);
+    const nativeClientId = String(register.json<Record<string, unknown>>()['client_id']);
+    const list = await app.inject({ method: 'GET', url: '/admin/agents/clients?state=PENDING', headers: { cookie: adminCookie } });
+    const pending = list.json<{ items: { id: string; clientId: string }[] }>().items.find((item) => item.clientId === nativeClientId);
+    const approve = await app.inject({ method: 'POST', url: `/admin/agents/clients/${pending?.id ?? ''}/approve`, headers: { cookie: adminCookie } });
+    expect(approve.statusCode).toBe(200);
+
+    const authorize = (redirectUri: string) =>
+      app.inject({
+        method: 'GET',
+        url: `/oauth/authorize?${new URLSearchParams({
+          response_type: 'code',
+          client_id: nativeClientId,
+          redirect_uri: redirectUri,
+          scope: 'projects:read',
+          state: 'native-state',
+          code_challenge: base64url(createHash('sha256').update('v'.repeat(43)).digest()),
+          code_challenge_method: 'S256',
+          resource: AGENT_RESOURCE,
+        })}`,
+        headers: { cookie: adminCookie },
+      });
+    for (const elsewhere of ['http://127.0.0.1:33418/callback', 'http://localhost.evil.example:33418/callback']) {
+      const refused = await authorize(elsewhere);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.headers.location).toBeUndefined();
+    }
+    const started = await authorize('http://localhost:33418/callback');
+    expect(started.statusCode).toBe(302);
+    const requestId = new URL(String(started.headers.location)).searchParams.get('requestId') ?? '';
+    const decision = await app.inject({
+      method: 'POST',
+      url: '/oauth/authorize/decision',
+      headers: { cookie: adminCookie },
+      payload: { requestId, approve: false },
+    });
+    expect(decision.statusCode).toBe(200);
+    const redirect = new URL(decision.json<{ redirectTo: string }>().redirectTo);
+    expect(`${redirect.origin}${redirect.pathname}`).toBe('http://localhost:33418/callback');
+    expect(redirect.searchParams.get('error')).toBe('access_denied');
+  });
+
   it('sends a person who is not signed in to sign in and back to the authorization request', async () => {
     const url = `/oauth/authorize?client_id=${clientId}&response_type=code`;
     const response = await app.inject({ method: 'GET', url });

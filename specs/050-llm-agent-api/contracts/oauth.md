@@ -36,6 +36,12 @@ The public base URL is the existing `ASCIIDOCOLLAB_API_FRONTEND_URL` setting. It
   request; sign-in would only send a signed-in person on to the dashboard and lose it. Signed in and confirmed →
   redirect to the web consent page `/agent-consent` (outside `/oauth`, which the edge routes to the API).
 - Unknown client, unapproved client, or `redirect_uri` mismatch → an error page, **never** a redirect.
+- `redirect_uri` matching is exact, character for character, with one exception (RFC 8252 §7.3): a registered loopback
+  URI without a port, `http://127.0.0.1/…`, `http://[::1]/…` or `http://localhost/…`, matches the same URI with any
+  port from 1 to 65535. A registered URI with a port matches that port only. A client may register `https` URIs and
+  plain `http` ones to those three hosts only, the host compared whole (so `localhost.example.com` and
+  `127.0.0.1.nip.io` are refused), canonical, with no fragment, wildcard or user information. `localhost` is accepted
+  because the MCP authorization specification allows it and assistants register it.
 - Otherwise renders the consent page (FR-003, FR-085).
 
 `POST /oauth/authorize/decision` — browser session + origin check (SEC-011). Body: `{ requestId, approve, scopes,
@@ -92,5 +98,6 @@ whose proof was good, success or not, carries the nonce for the next one.
 
 ## Dynamic registration (RFC 7591)
 
-`POST /oauth/register` exists only when `agents.clientSelfRegistration` is on; a new client starts `PENDING` and cannot
+`POST /oauth/register` exists only when `agents.clientSelfRegistration` is on; its `redirect_uris` follow the rule under
+*Authorization code + PKCE*; a new client starts `PENDING` and cannot
 be granted until an administrator approves it (FR-011). Rate limit: `register`.
