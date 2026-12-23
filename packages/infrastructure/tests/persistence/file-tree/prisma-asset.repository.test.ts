@@ -254,6 +254,29 @@ describe('PrismaAssetRepository', () => {
       expect(await bytesOf(project)).toBe('new');
       expect(await leftovers(project)).toEqual([]);
     });
+
+    it('keeps the new bytes and the new digest when dropping the old bytes fails after the commit', async () => {
+      const { project, fileNodeId } = await oldAsset();
+      const replacement = new Asset(fileNodeId, MimeType.create('image/png'), 3n, undefined, null, NEW_DIGEST);
+
+      const replaced = await repo.replaceIfSha256(replacement, OLD_DIGEST, async () => {
+        const staged = await store.stage(project.id, PATH, Buffer.from('new'));
+        return {
+          discard: () => staged.discard(),
+          async place() {
+            const placed = await staged.place();
+            return {
+              undo: () => placed.undo(),
+              keep: () => Promise.reject(new Error('the backup could not be removed')),
+            };
+          },
+        };
+      });
+
+      expect(replaced).toBe(true);
+      expect(await digestOf(fileNodeId)).toBe(NEW_DIGEST);
+      expect(await bytesOf(project)).toBe('new');
+    });
   });
 
   describeAssetRepositoryContract<Asset>(async () => {

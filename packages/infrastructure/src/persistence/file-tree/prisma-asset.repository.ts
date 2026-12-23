@@ -1,6 +1,9 @@
 import { PrismaClient } from '@prisma/client';
 import { Asset, FileNodeId, MimeType, AssetRepository } from '@asciidocollab/domain';
 import type { PlacedFile, StagedFile } from '@asciidocollab/domain';
+import pino from 'pino';
+
+const logger = pino({ name: 'prisma-asset-repository' });
 
 /**
  * Longest a conditional replacement may hold its asset's row, in ms: long enough to stage a file of the
@@ -79,7 +82,8 @@ export class PrismaAssetRepository implements AssetRepository {
    * hold has `placeMarginMs` left, so the database never ends it after they are in place; when the commit
    * fails all the same, the old bytes are renamed back. A reader may see the new bytes under the old digest
    * between the rename and the commit, never the other way round, so a writer working from that digest is
-   * refused rather than overwriting bytes it never read. Two windows remain: a process that dies between
+   * refused rather than overwriting bytes it never read. Once committed the replacement stands: a failure to
+   * drop the old bytes is logged and leaves their copy beside the file, never undoes it. Two windows remain: a process that dies between
    * the rename and the commit leaves the new bytes under the old digest, and a commit that fails after the
    * database already released the row lets another replacement in before the old bytes are back.
    *
@@ -94,8 +98,9 @@ export class PrismaAssetRepository implements AssetRepository {
     const { timeoutMs, placeMarginMs } = this.hold;
     let staging: Promise<StagedFile> | undefined;
     let placing: Promise<PlacedFile> | undefined;
+    let replaced: boolean;
     try {
-      const replaced = await this.prisma.$transaction(
+      replaced = await this.prisma.$transaction(
         async (transaction) => {
           const startedAt = Date.now();
           const matched = await transaction.asset.updateMany({ where: { id, sha256: expectedSha256 }, data: fields });
@@ -111,13 +116,15 @@ export class PrismaAssetRepository implements AssetRepository {
         },
         { timeout: timeoutMs },
       );
-      const placed = await placing;
-      await placed?.keep();
-      return replaced;
     } catch (error) {
       await putBack(staging, () => placing);
       throw error;
     }
+    const placed = await placing;
+    await placed?.keep().catch((error: unknown) => {
+      logger.warn({ err: error, assetId: id }, 'The replaced bytes were committed but their old copy could not be dropped; a backup is left beside the file');
+    });
+    return replaced;
   }
 
   /**
