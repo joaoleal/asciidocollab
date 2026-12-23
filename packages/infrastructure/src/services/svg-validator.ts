@@ -60,7 +60,7 @@ const ANIMATION_ELEMENTS: ReadonlySet<string> = new Set(['animate', 'animateTran
 /** Geometry, presentation, paint, text, filter and animation attributes, without a namespace. */
 const ALLOWED_ATTRIBUTES: ReadonlySet<string> = new Set([
   // core and structure
-  'id', 'class', 'style', 'lang', 'tabindex', 'version', 'baseProfile', 'viewBox', 'preserveAspectRatio',
+  'id', 'class', 'style', 'lang', 'role', 'tabindex', 'focusable', 'version', 'baseProfile', 'viewBox', 'preserveAspectRatio',
   'x', 'y', 'width', 'height', 'transform', 'transform-origin', 'requiredFeatures', 'requiredExtensions', 'systemLanguage',
   // shapes
   'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'd', 'pathLength',

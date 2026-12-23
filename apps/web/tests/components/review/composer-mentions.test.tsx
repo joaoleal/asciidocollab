@@ -98,6 +98,19 @@ describe('naming someone in a comment', () => {
     expect(written()[1]).toEqual({ body: 'nobody' });
   });
 
+  it('takes a longer name for another one: it is still being typed, and names nobody picked before', async () => {
+    render(<CommentComposer mode="reply" projectId="p1" rootId="r1" />);
+    const field = type('@ana');
+    await screen.findByRole('listbox');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(field).toHaveValue('@Ana ');
+    const asked = fetchMock.mock.calls.length;
+    type('@Anabel');
+    await waitFor(() => expect(String(fetchMock.mock.calls[asked]?.[0])).toContain('q=Anabel'));
+    fireEvent.click(screen.getByTestId('review-composer-submit'));
+    await waitFor(() => expect(written()).toEqual([{ body: '@Anabel' }]));
+  });
+
   it('tells two people of the same name apart, and names the one picked last or both', async () => {
     const members = ['one', 'two'].map((id) => ({ id, displayName: 'Ana Silva', avatarKey: null, email: `${id}@example.com` }));
     fetchMock.mockImplementation(async (url: string) => answer(url.includes('/mention-candidates') ? { members, agents: [] } : {}));

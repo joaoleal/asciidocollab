@@ -392,6 +392,10 @@ describe('GetReviewQueueUseCase', () => {
       makeFileSuggestion({ projectId: PROJECT, operation: 'REPLACE_BINARY', targetFileNodeId: OTHER_FILE, assetId: added.value, at: minute(4) }),
     ];
     for (const item of suggestions) await world.reviews.create(item);
+    const ofCover = await new GetReviewQueueUseCase(world.dependencies).execute({
+      actorId: VIEWER, projectId: PROJECT, grantId: null, fileNodeId: COVER, after: null, limit: 50,
+    });
+    expect(ofCover.success && ofCover.value.items.map((item) => idOf(item))).toEqual([suggestions[2].id.value]);
 
     const page = await new GetReviewQueueUseCase(world.dependencies).execute({
       actorId: VIEWER, projectId: PROJECT, grantId: null, fileNodeId: null, after: null, limit: 50,

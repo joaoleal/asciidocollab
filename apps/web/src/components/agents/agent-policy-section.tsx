@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Bot, Unplug } from "lucide-react";
-import type { ProjectAgentDto, ProjectAgentPolicyDto, UpdateProjectAgentPolicyInput } from "@asciidocollab/shared";
+import type { ConnectableAgentDto, ProjectAgentDto, ProjectAgentPolicyDto, UpdateProjectAgentPolicyInput } from "@asciidocollab/shared";
 import type { ProjectAgentDeleteMoveChoice, ProjectAgentPolicyMode } from "@asciidocollab/primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -154,7 +154,8 @@ interface PolicyFormProperties {
 function PolicyForm({ projectId, canEdit }: PolicyFormProperties) {
   const [policy, setPolicy] = useState<ProjectAgentPolicyDto | null>(null);
   const [draft, setDraft] = useState<PolicyDraft | null>(null);
-  const [candidates, setCandidates] = useState<Array<{ id: string; name: string }>>([]);
+  const [candidates, setCandidates] = useState<ConnectableAgentDto[] | null>(null);
+  const [candidatesError, setCandidatesError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -172,12 +173,11 @@ function PolicyForm({ projectId, canEdit }: PolicyFormProperties) {
         if (current) setLoadError(failureMessage(error, "load the agent policy"));
       }
       try {
-        const page = await agentPolicyApi.projectAgents(projectId, { query: "", state: "" }, null);
-        if (!current) return;
-        const byId = new Map(page.data.map((row) => [row.agentClientId, row.agentName]));
-        setCandidates([...byId].map(([id, name]) => ({ id, name })));
-      } catch {
-        // The allowed-agents list then offers only the agents already allowed.
+        const approved = await agentPolicyApi.connectableAgents(projectId);
+        if (current) setCandidates(approved);
+      } catch (error) {
+        // The list then offers only the agents already allowed.
+        if (current) setCandidatesError(failureMessage(error, "load the approved agents"));
       }
     })();
     return () => {
@@ -202,9 +202,10 @@ function PolicyForm({ projectId, canEdit }: PolicyFormProperties) {
     setDraft({ ...draft, ...patch });
   };
   const allowedIds = draft.allowedClientIds;
+  const approved = candidates ?? [];
   const listed = [
-    ...candidates,
-    ...(allowedIds ?? []).filter((id) => !candidates.some((candidate) => candidate.id === id)).map((id) => ({ id, name: `Agent ${id}` })),
+    ...approved,
+    ...(allowedIds ?? []).filter((id) => !approved.some((candidate) => candidate.id === id)).map((id) => ({ id, name: `Agent ${id}` })),
   ];
 
   let saveReason: string | null = null;
@@ -332,8 +333,13 @@ function PolicyForm({ projectId, canEdit }: PolicyFormProperties) {
         />
         {allowedIds !== null && (
           <div className="space-y-1">
-            {listed.length === 0 && (
-              <p className="text-sm text-muted-foreground">No agent is connected yet, so none can be chosen; no agent may connect.</p>
+            {candidatesError !== null && (
+              <p role="alert" className="text-sm text-destructive">
+                {candidatesError}
+              </p>
+            )}
+            {candidates !== null && listed.length === 0 && (
+              <p className="text-sm text-muted-foreground">No administrator has approved an agent yet, so none can be chosen; no agent may connect.</p>
             )}
             {listed.map((candidate) => (
               <Choice

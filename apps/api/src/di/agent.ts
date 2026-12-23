@@ -20,6 +20,7 @@ import {
   EndAgentGrant,
   ExchangeAuthorizationCodeUseCase,
   GetAgentPolicyUseCase,
+  ListConnectableAgentsUseCase,
   GetFileOutlineUseCase,
   GetGrantedProjectUseCase,
   GetInstanceAgentSettingsUseCase,
@@ -315,6 +316,8 @@ export interface AgentContainer {
   readonly policies: ProjectAgentPolicyRepository;
   /** Reads a project's agent policy for any member. */
   readonly getAgentPolicy: GetAgentPolicyUseCase;
+  /** Lists the agents an owner may let into a project. */
+  readonly listConnectableAgents: ListConnectableAgentsUseCase;
   /** Changes a project's agent policy for an owner. */
   readonly updateAgentPolicy: UpdateAgentPolicyUseCase;
   /** Lists the agents connected to a project. */
@@ -889,6 +892,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     changeOwnGrant: new ChangeOwnAgentGrantUseCase(own),
     policies,
     getAgentPolicy: new GetAgentPolicyUseCase(policyDependencies),
+    listConnectableAgents: new ListConnectableAgentsUseCase({ projects: input.projects, members: input.members, clients }),
     updateAgentPolicy: new UpdateAgentPolicyUseCase(policyDependencies),
     listProjectAgents: new ListProjectAgentsUseCase(projectAgents),
     disconnectProjectAgent: new DisconnectAgentFromProjectUseCase(projectAgents),

@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import {
+  AgentClientId,
   AgentPolicyNeedsGitError,
   PermissionDeniedError,
   ProjectAgentPolicy,
@@ -24,6 +25,7 @@ const URL = `/projects/${PROJECT_ID}/agent-policy`;
 const THRESHOLDS = { deletionThresholdPercent: 30, deletionThresholdChars: 4000 };
 const getAgentPolicy = jest.fn();
 const updateAgentPolicy = jest.fn();
+const listConnectableAgents = jest.fn();
 
 const GENEROUS = { rateLimitMax: 100, rateLimitWindow: 60_000 };
 
@@ -37,7 +39,7 @@ async function buildTestServer(policyUpdate = GENEROUS) {
   const app = Fastify();
   await app.register(rateLimit, { global: false });
   decorateApp(app, 'config', { agent: { browser: { policyUpdate } } });
-  decorateApp(app, 'agent', { getAgentPolicy: { execute: getAgentPolicy }, updateAgentPolicy: { execute: updateAgentPolicy } });
+  decorateApp(app, 'agent', { getAgentPolicy: { execute: getAgentPolicy }, updateAgentPolicy: { execute: updateAgentPolicy }, listConnectableAgents: { execute: listConnectableAgents } });
   await app.register(projectAgentPolicyRoutes);
   await app.ready();
   return app;
@@ -103,6 +105,30 @@ describe('GET /projects/:projectId/agent-policy', () => {
     expect(missing.statusCode).toBe(404);
     const malformed = await app.inject({ method: 'GET', url: '/projects/not-an-id/agent-policy' });
     expect(malformed.statusCode).toBe(400);
+    await app.close();
+  });
+});
+
+describe('GET /projects/:projectId/agent-policy/clients', () => {
+  it('names an owner the agents they may let connect', async () => {
+    listConnectableAgents.mockResolvedValue({ success: true, value: [{ id: AgentClientId.create(CLIENT_ID), name: 'Writer' }] });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `${URL}/clients` });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.json()).toEqual({ clients: [{ id: CLIENT_ID, name: 'Writer' }] });
+    expect(listConnectableAgents.mock.calls[0]?.map(({ value }: { value: string }) => value)).toEqual([ACTOR_ID, PROJECT_ID]);
+    await app.close();
+  });
+
+  it('answers 403 for anyone but an owner, 404 for a missing project and 400 for a malformed id', async () => {
+    const app = await buildTestServer();
+    listConnectableAgents.mockResolvedValue({ success: false, error: new PermissionDeniedError('Permission denied') });
+    const refused = await app.inject({ method: 'GET', url: `${URL}/clients` });
+    listConnectableAgents.mockResolvedValue({ success: false, error: new ProjectNotFoundError(PROJECT_ID) });
+    const missing = await app.inject({ method: 'GET', url: `${URL}/clients` });
+    const malformed = await app.inject({ method: 'GET', url: '/projects/not-an-id/agent-policy/clients' });
+    expect([refused.statusCode, missing.statusCode, malformed.statusCode]).toEqual([403, 404, 400]);
     await app.close();
   });
 });

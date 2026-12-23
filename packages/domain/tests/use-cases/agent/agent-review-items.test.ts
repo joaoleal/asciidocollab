@@ -180,6 +180,8 @@ describe('ListAgentReviewItemsUseCase', () => {
       projectId: PROJECT, operation: 'REPLACE_BINARY', targetFileNodeId: cover, assetId: uuid(730), baseAssetSha256: 'a'.repeat(64), authorId: USER, grantId: GRANT,
     });
 
+    const ofCover = await list(world, { fileNodeId: cover });
+    expect(ofCover.items.map(({ id }) => id.value)).toEqual([replaced.id.value]);
     const { items } = await list(world);
 
     expect(items.map(({ id, file, change }) => [id.value, file, change])).toEqual([

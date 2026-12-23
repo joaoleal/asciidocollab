@@ -4,6 +4,7 @@
  */
 import type {
   ActiveProjectAgentsDto,
+  ConnectableAgentDto,
   InstanceAgentSettingsDto,
   ProjectAgentDto,
   ProjectAgentPolicyDto,
@@ -66,6 +67,17 @@ export const agentPolicyApi = {
    */
   async policy(projectId: string): Promise<ProjectAgentPolicyDto> {
     return apiRequest(`/projects/${encodeURIComponent(projectId)}/agent-policy`);
+  },
+
+  /**
+   * Lists the agents an owner may let connect to a project; only an owner may.
+   *
+   * @param projectId - The project the owner chooses for.
+   * @returns Every agent an administrator approved, by name.
+   */
+  async connectableAgents(projectId: string): Promise<ConnectableAgentDto[]> {
+    const { clients } = await apiRequest<{ clients: ConnectableAgentDto[] }>(`/projects/${encodeURIComponent(projectId)}/agent-policy/clients`);
+    return clients;
   },
 
   /**

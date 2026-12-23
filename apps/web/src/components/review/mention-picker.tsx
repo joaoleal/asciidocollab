@@ -11,6 +11,9 @@ const SEARCH_DELAY_MS = 150;
 /** An `@` that starts a word, and what is typed after it, up to the caret. */
 const TYPED_NAME = /(?:^|\s)@([^\n@]{0,60})$/u;
 
+/** What continues a name: with one of these behind it, the text says a longer name. */
+const NAME_CONTINUES = /^[\p{L}\p{M}\p{N}_]/u;
+
 /** One entry of the list: the name that goes into the text, and whom it stands for. */
 interface Candidate {
   /** The key of its target. */
@@ -53,6 +56,23 @@ function toCandidates({ members, agents }: MentionCandidatesDto): Candidates {
   };
 }
 
+/** Whether a text starts with a name that ends there, so that "Anabel" does not start with "Ana". */
+function startsWithName(text: string, name: string): boolean {
+  return text.startsWith(name) && !NAME_CONTINUES.test(text.slice(name.length));
+}
+
+/** Splits a text at every place that names somebody, as `String.split` would. */
+function splitAtName(text: string, name: string): string[] {
+  const parts: string[] = [];
+  let partStart = 0;
+  for (let at = text.indexOf('@'); at !== -1; at = text.indexOf('@', at + 1)) {
+    if (at < partStart || !startsWithName(text.slice(at + 1), name)) continue;
+    parts.push(text.slice(partStart, at));
+    partStart = at + 1 + name.length;
+  }
+  return [...parts, text.slice(partStart)];
+}
+
 /**
  * Whom the text still names, of everybody picked while it was written. People of the same name read the
  * same in it: as many of them as it says the name are named, the last picked ones, since a wrong pick is
@@ -64,7 +84,7 @@ function namedIn(text: string, picked: readonly Candidate[]): MentionTargetInput
   // Longest first, so that "@Ana Silva" does not also count as "@Ana".
   const labels = [...new Set(picked.map(({ label }) => label))].toSorted((a, b) => b.length - a.length);
   for (const label of labels) {
-    const parts = rest.split(`@${label}`);
+    const parts = splitAtName(rest, label);
     if (parts.length === 1) continue;
     named.push(...picked.filter((candidate) => candidate.label === label).slice(1 - parts.length).map(({ target }) => target));
     rest = parts.join('');
@@ -151,7 +171,7 @@ export function useMentionPicker({ projectId, field, text, onText }: MentionPick
     const match = caret === element.selectionEnd ? TYPED_NAME.exec(element.value.slice(0, caret)) : null;
     const query = match?.[1];
     // A name already picked is finished: what follows it is the comment again.
-    if (query === undefined || picked.current.some(({ label }) => query.startsWith(label))) {
+    if (query === undefined || picked.current.some(({ label }) => startsWithName(query, label))) {
       if (typed !== null) close();
       return;
     }

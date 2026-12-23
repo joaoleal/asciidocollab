@@ -38,7 +38,7 @@ import {
   type HoldForApproval,
 } from './agent-file-support';
 import { createPayload, replacePayload } from './agent-file-payload';
-import { agentPath, notFound, projectFile, reportActivity, type AgentReadRequest } from './agent-read-support';
+import { agentPath, notFound, projectFile, readLiveText, reportActivity, type AgentReadRequest } from './agent-read-support';
 import { agentAuditOrigin } from './agent-review-support';
 
 /** The prefix of a binary file's version. */
@@ -430,6 +430,25 @@ export async function currentDigest(
   const sha256 = sha256Of(stored);
   await dependencies.assets.recordSha256(asset, sha256);
   return sha256;
+}
+
+/**
+ * Reads the digest of what a file holds now: the live text of a text file, unsaved edits included, or a
+ * binary file's stored bytes.
+ *
+ * @param dependencies - The documents, the live text, the asset records and the stored bytes.
+ * @param file - What to read, text or binary.
+ * @returns The digest, null when nothing is stored for the file, or unavailable when the live text cannot be read.
+ * @throws {Error} Only on a storage failure.
+ */
+export async function contentDigest(
+  dependencies: Pick<AgentFileDependencies, 'documents' | 'collaboration' | 'assets' | 'fileStore'>,
+  file: FileNode,
+): Promise<Result<string | null, DomainError>> {
+  const document = await dependencies.documents.findByFileNodeId(file.id);
+  if (document === null) return { success: true, value: await currentDigest(dependencies, file) };
+  const live = await readLiveText(dependencies, file.projectId, document);
+  return live.success ? { success: true, value: sha256Of(Buffer.from(live.value.text, 'utf8')) } : live;
 }
 
 /**

@@ -767,6 +767,22 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(h.mcp.sessionCount()).toBe(0);
   });
 
+  it('counts no failed sign-in for an agent turned away because the proof memory is full', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxRememberedProofs: 1, failedAuthentication: { max: 2, windowMs: 60_000 } });
+    meRoute(h);
+    const agent = h.agent(GRANT);
+    const opened = await post(h, h.authHeaders(agent));
+    await opened.text();
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const response = await post(h, h.authHeaders(agent));
+      statuses.push(response.status);
+    }
+
+    expect(statuses).toEqual([503, 503, 503, 503]);
+  });
+
   it('answers 502, not 401, when the authorization server cannot be reached for the exchange', async () => {
     await h.api.stop();
 
@@ -777,7 +793,7 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(h.mcp.sessionCount()).toBe(0);
   });
 
-  it('refuses live callers while its proof memory is full, and takes them again once the remembered proofs age out', async () => {
+  it('asks live callers to wait while its proof memory is full, and takes them again once the remembered proofs age out', async () => {
     await h.stop();
     h = await startMcpHarness({ maxRememberedProofs: 1 });
     meRoute(h);
@@ -797,8 +813,10 @@ describe('the MCP server over Streamable HTTP', () => {
     try {
       const agedOut = await post(h, { ...h.authHeaders(agent), ...onSession }, TOOLS_LIST);
 
-      expect([opened.status, onFullMemory.status, newSession.status, renewed.status, agedOut.status]).toEqual([200, 401, 401, 401, 200]);
-      expect(onFullMemory.headers.get('www-authenticate')).toContain('error="invalid_dpop_proof"');
+      expect([opened.status, onFullMemory.status, newSession.status, renewed.status, agedOut.status]).toEqual([200, 503, 503, 503, 200]);
+      expect(onFullMemory.headers.get('www-authenticate')).toBeNull();
+      expect(Number(onFullMemory.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect(Number(onFullMemory.headers.get('retry-after'))).toBeLessThanOrEqual(121);
       expect(h.mcp.sessionCount()).toBe(1);
     } finally {
       clock.mockRestore();

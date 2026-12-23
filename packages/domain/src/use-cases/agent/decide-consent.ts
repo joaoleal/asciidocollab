@@ -3,6 +3,7 @@ import type { AgentScope, AgentTokenAudience } from '@asciidocollab/primitives';
 import { AUDIT_AGENT_CONSENT_DENIED, AUDIT_AGENT_GRANT_CREATED } from '../../audit-actions';
 import type { AgentClient } from '../../entities/agent/agent-client';
 import { AgentGrant, grantPathPatterns } from '../../entities/agent/agent-grant';
+import { PathPattern } from '../../value-objects/agent/path-pattern';
 import type { AgentOAuthError } from '../../errors/agent/agent-oauth-error';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -472,10 +473,12 @@ export class DecideConsentUseCase {
     const scopes = requested.scopes.filter((scope) => decision.scopes.includes(scope));
     if (scopes.length === 0 || scopes.length !== new Set(decision.scopes).size) return widened;
     let projectIds: ProjectId[];
-    let pathPatterns: string[];
+    let chosen: PathPattern[];
+    let asked: PathPattern[];
     try {
       projectIds = [...new Set(decision.projectIds)].map((id) => ProjectId.create(id));
-      pathPatterns = grantPathPatterns(decision.pathPatterns).map((pattern) => pattern.value);
+      chosen = grantPathPatterns(decision.pathPatterns);
+      asked = requested.pathPatterns.map((pattern) => PathPattern.create(pattern));
     } catch (error) {
       if (error instanceof ValidationError) return widened;
       throw error;
@@ -484,10 +487,10 @@ export class DecideConsentUseCase {
     if (requested.projectIds.length > 0 && !projectIds.every((id) => requested.projectIds.some((asked) => asked.equals(id)))) {
       return widened;
     }
-    const outsideRequestedPaths = pathPatterns.length === 0 || !pathPatterns.every((path) => requested.pathPatterns.includes(path));
-    if (requested.pathPatterns.length > 0 && outsideRequestedPaths) return widened;
+    const within = chosen.length > 0 && chosen.every((pattern) => asked.some((wider) => wider.covers(pattern)));
+    if (asked.length > 0 && !within) return widened;
     const expiry = decision.expiresAt.getTime();
     if (Number.isNaN(expiry) || expiry <= now.getTime() || expiry > requested.latestExpiry.getTime()) return widened;
-    return { success: true, value: { scopes, projectIds, pathPatterns } };
+    return { success: true, value: { scopes, projectIds, pathPatterns: chosen.map((pattern) => pattern.value) } };
   }
 }

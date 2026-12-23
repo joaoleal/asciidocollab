@@ -10,7 +10,7 @@ import {
 } from '@asciidocollab/domain';
 import type { DomainError, ProjectAgentPolicyChange, ProjectAgentPolicyView } from '@asciidocollab/domain';
 import { updateProjectAgentPolicySchema } from '@asciidocollab/shared';
-import type { ProjectAgentPolicyDto, UpdateProjectAgentPolicyInput } from '@asciidocollab/shared';
+import type { ConnectableAgentDto, ProjectAgentPolicyDto, UpdateProjectAgentPolicyInput } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { UUID_V4 } from '../../lib/uuid-v4';
@@ -77,7 +77,7 @@ function toChange(input: UpdateProjectAgentPolicyInput): ProjectAgentPolicyChang
 
 /**
  * Registers a project's agent policy routes: every member reads it (the header shows it to all), and
- * an owner changes it from this browser session. Authorization is the use cases'.
+ * an owner changes it and lists the agents to choose from, from this browser session. Authorization is the use cases'.
  *
  * @param app - The verified-session scope the routes join.
  */
@@ -94,6 +94,20 @@ export async function projectAgentPolicyRoutes(app: FastifyInstance): Promise<vo
       );
       if (!result.success) return sendPolicyFailure(reply, result.error);
       return reply.header('cache-control', 'no-store').send(policyDto(result.value));
+    },
+  );
+
+  app.get<{ Params: { projectId: string } }>(
+    '/projects/:projectId/agent-policy/clients',
+    { schema: { params: projectParameters } },
+    async (request, reply) => {
+      const result = await request.server.agent.listConnectableAgents.execute(
+        UserId.create(getAuthenticatedUserId(request)),
+        ProjectId.create(request.params.projectId),
+      );
+      if (!result.success) return sendPolicyFailure(reply, result.error);
+      const clients: ConnectableAgentDto[] = result.value.map(({ id, name }) => ({ id: id.value, name }));
+      return reply.header('cache-control', 'no-store').send({ clients });
     },
   );
 

@@ -476,7 +476,7 @@ export class AgentGrant {
 
   /**
    * Applies a change the user makes without a new consent. Every field may only narrow: fewer scopes or
-   * projects, a subset of path patterns (or any patterns on an unrestricted grant), an earlier expiry,
+   * projects, path patterns within those it has (or any on an unrestricted grant), an earlier expiry,
    * editor requests turned off.
    *
    * @param change - The fields to narrow; omitted ones stay.
@@ -494,8 +494,8 @@ export class AgentGrant {
     const patterns = change.pathPatterns === undefined ? this.pathPatterns : grantPathPatterns(change.pathPatterns);
     if (this.pathPatterns.length > 0) {
       if (patterns.length === 0) throw new ValidationError('Narrowing cannot lift a path restriction');
-      if (patterns.some((pattern) => !this.pathPatterns.some((kept) => kept.equals(pattern)))) {
-        throw new ValidationError('Narrowing cannot add a path pattern to a restricted grant');
+      if (patterns.some((pattern) => !this.pathPatterns.some((kept) => kept.covers(pattern)))) {
+        throw new ValidationError('Narrowing cannot reach paths outside those the grant has');
       }
     }
     const expiresAt = change.expiresAt ?? this.expiresAt;

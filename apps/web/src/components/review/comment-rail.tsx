@@ -187,7 +187,7 @@ export function CommentRail({
   const detached: DetachedTrayEntry[] = [];
   for (const thread of visible) {
     if (anchorStates.get(thread.root.id) === 'detached') {
-      detached.push({ item: thread.root, state: 'detached' });
+      detached.push({ item: thread.root, state: 'detached', replies: thread.replies });
     } else {
       cards.push(thread);
     }
@@ -326,6 +326,7 @@ export function CommentRail({
                 <SuggestionCard
                   suggestion={thread.root.suggestion}
                   answers={threadAnsweredBy(thread.root.suggestion)}
+                  replies={thread.replies}
                   currentText={currentTexts.get(thread.root.id)}
                   hovered={effectiveHovered === thread.root.id}
                   active={effectiveActive === thread.root.id}

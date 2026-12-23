@@ -9,27 +9,37 @@ export const PATH_PATTERN_MAX_LENGTH = 512;
 export const PATH_PATTERN_MAX_SEGMENTS = 32;
 
 /**
+ * Tells whether a `?` of a pattern takes any character at all.
+ *
+ * @returns Always true.
+ */
+function anyCharacter(): boolean {
+  return true;
+}
+
+/**
  * Matches one path segment against one pattern segment, where `*` stands for any run of characters and
- * `?` for exactly one. Iterative with one backtrack point, so it runs in time linear in the lengths for
- * every input an agent can send.
+ * `?` for exactly one. Iterative with one backtrack point, so what it costs is bounded by the product of
+ * the two lengths, which both have a limit.
  *
  * @param pattern - One segment of the pattern, possibly holding `*` and `?`.
  * @param text - One segment of the candidate path.
+ * @param isOne - Tells whether a character of the text may stand under a `?`.
  * @returns True when the segment matches.
  */
-function segmentMatches(pattern: string, text: string): boolean {
+function segmentMatches(pattern: string, text: string, isOne: (character: string) => boolean = anyCharacter): boolean {
   let p = 0;
   let t = 0;
   let starAt = -1;
   let resumeAt = 0;
   while (t < text.length) {
-    if (p < pattern.length && (pattern[p] === '?' || pattern[p] === text[t])) {
-      p += 1;
-      t += 1;
-    } else if (p < pattern.length && pattern[p] === '*') {
+    if (p < pattern.length && pattern[p] === '*') {
       starAt = p;
       resumeAt = t;
       p += 1;
+    } else if (p < pattern.length && (pattern[p] === '?' ? isOne(text[t]) : pattern[p] === text[t])) {
+      p += 1;
+      t += 1;
     } else if (starAt === -1) {
       return false;
     } else {
@@ -40,6 +50,19 @@ function segmentMatches(pattern: string, text: string): boolean {
   }
   while (p < pattern.length && pattern[p] === '*') p += 1;
   return p === pattern.length;
+}
+
+/**
+ * Tells whether a pattern segment takes every name another pattern segment takes. The other one is read
+ * as a text whose `*` only a `*` may take, since it stands for any number of characters, and whose `**`
+ * no single segment may.
+ *
+ * @param pattern - The segment that must take at least as much.
+ * @param other - The segment that must take no more.
+ * @returns True when nothing the other takes is left out.
+ */
+function segmentCovers(pattern: string, other: string): boolean {
+  return other !== '**' && segmentMatches(pattern, other, (character) => character !== '*');
 }
 
 /**
@@ -148,6 +171,16 @@ export class PathPattern {
   matches(path: string): boolean {
     const pathSegments = projectSegments(path);
     return pathSegments !== null && segmentsMatch(this.segments, pathSegments);
+  }
+
+  /**
+   * Tells whether this pattern reaches every path another one reaches, as `docs/**` does `docs/api/*.adoc`.
+   *
+   * @param other - The pattern that must reach no further.
+   * @returns True when it surely does; false for the rare pair written so that it cannot be told.
+   */
+  covers(other: PathPattern): boolean {
+    return segmentsMatch(this.segments, other.segments, segmentCovers);
   }
 
   /**

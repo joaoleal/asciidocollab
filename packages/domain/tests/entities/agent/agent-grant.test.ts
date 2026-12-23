@@ -278,6 +278,9 @@ describe('AgentGrant', () => {
       expect(restricted.pathPatterns.map((pattern) => pattern.value)).toEqual(['docs/**', 'notes/*.adoc']);
       const fewer = restricted.narrow({ pathPatterns: ['docs/**'] }, later(2));
       expect(fewer.pathPatterns.map((pattern) => pattern.value)).toEqual(['docs/**']);
+      const deeper = fewer.narrow({ pathPatterns: ['docs/api/**'] }, later(3));
+      expect(deeper.pathPatterns.map((pattern) => pattern.value)).toEqual(['docs/api/**']);
+      expect(() => deeper.narrow({ pathPatterns: ['docs/**'] }, later(4))).toThrow(ValidationError);
     });
 
     it.each([
@@ -291,7 +294,7 @@ describe('AgentGrant', () => {
       expect(() => build().narrow(change, later(1))).toThrow(ValidationError);
     });
 
-    it('refuses to drop every path pattern of a restricted grant, or to add a new pattern to one', () => {
+    it('refuses to drop every path pattern of a restricted grant, or to reach outside those it has', () => {
       const restricted = build({ pathPatterns: ['docs/**'] });
       expect(() => restricted.narrow({ pathPatterns: [] }, later(1))).toThrow(ValidationError);
       expect(() => restricted.narrow({ pathPatterns: ['docs/**', 'notes/**'] }, later(1))).toThrow(ValidationError);

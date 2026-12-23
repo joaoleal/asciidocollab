@@ -288,8 +288,22 @@ describe('deciding consent', () => {
     expect(failure(await world.decideConsent.execute(approval(requestId, { projectIds: [PROJECT.value] })))).toBe(
       'invalid_request',
     );
+    for (const pathPatterns of [['notes/**'], ['docs/api/**', 'notes/**'], ['**']]) {
+      const wider = await world.decideConsent.execute(approval(requestId, { projectIds: [PROJECT.value], pathPatterns }));
+      expect(failure(wider)).toBe('invalid_request');
+    }
     const narrowed = await world.decideConsent.execute(
       approval(requestId, { projectIds: [PROJECT.value], pathPatterns: ['docs/**'] }),
+    );
+    expect(narrowed.success).toBe(true);
+  });
+
+  it('lets the user choose a folder inside the paths the request named', async () => {
+    const world = await oauthWorld();
+    const details = JSON.stringify([{ type: 'asciidocollab_project', projects: [PROJECT.value], paths: ['docs/**'] }]);
+    const requestId = await open(world, { authorizationDetails: details });
+    const narrowed = await world.decideConsent.execute(
+      approval(requestId, { projectIds: [PROJECT.value], pathPatterns: ['docs/api/**'] }),
     );
     expect(narrowed.success).toBe(true);
   });

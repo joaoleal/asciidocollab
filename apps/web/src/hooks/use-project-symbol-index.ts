@@ -19,8 +19,8 @@ import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 const EMPTY_RESOLVED_SCOPE: ReadonlyMap<string, string> = new Map();
 
 /**
- * How many times {@link UseProjectSymbolIndexResult.loadDocument} starts a build before it settles for
- * what it has. A build is only ever abandoned for a newer one, which fetches the same files, so a second
+ * How many times {@link UseProjectSymbolIndexResult.loadDocument} starts a build before it gives up.
+ * A build is only ever abandoned for a newer one, which fetches the same files, so a second
  * attempt nearly always completes; the bound keeps an export from waiting on an endless stream of edits.
  */
 const DOCUMENT_LOAD_ATTEMPTS = 5;
@@ -31,6 +31,8 @@ export interface DocumentLoad {
   readonly unreadable: readonly string[];
   /** False when the project's file list could not be read, so no include could be followed at all. */
   readonly fileListRead: boolean;
+  /** Set when newer builds overtook every attempt, so what is loaded may be older than what was asked for. */
+  readonly overtaken?: true;
 }
 
 /** Options for {@link useProjectSymbolIndex}. */
@@ -382,9 +384,11 @@ export function useProjectSymbolIndex({
     for (const [id, text] of contentCache.current) {
       if (text === null) contentCache.current.delete(id);
     }
-    for (let attempt = 0; attempt < DOCUMENT_LOAD_ATTEMPTS; attempt += 1) {
-      if (await build(true)) break;
+    let complete = false;
+    for (let attempt = 0; attempt < DOCUMENT_LOAD_ATTEMPTS && !complete; attempt += 1) {
+      complete = await build(true);
     }
+    if (!complete) return { unreadable: [], fileListRead: treeLoaded.current, overtaken: true };
     const nodes = indexReference.current?.tree.nodes ?? [];
     const unreadable = nodes
       .filter((id) => readContent(id) === null)

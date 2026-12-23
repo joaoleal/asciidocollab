@@ -28,6 +28,11 @@ describe('StrictSvgValidator', () => {
     expect(validator.validate(fixture('safe-drawing.svg'))).toEqual({ safe: true });
   });
 
+  it('takes the attributes icon tools write for screen readers as safe', () => {
+    const icon = '<svg xmlns="http://www.w3.org/2000/svg" role="img" focusable="false" aria-label="Save" viewBox="0 0 1 1"><path d="M0 0h1v1z"/></svg>';
+    expect(validator.validate(Buffer.from(icon))).toEqual({ safe: true });
+  });
+
   it('takes a drawing exactly as deep as allowed as safe', () => {
     expect(validator.validate(fixture('depth-at-limit.svg'))).toEqual({ safe: true });
   });

@@ -11,6 +11,12 @@ export interface DeleteRequest {
   readonly path: string;
 }
 
+/** A delete that waits for approval, with what the file held when the agent asked. */
+export interface HeldDeleteRequest extends DeleteRequest {
+  /** The digest of its content then, or null when nothing was stored for it; it must not have changed since. */
+  readonly contentSha256: string | null;
+}
+
 /** A file an agent asked to move or rename. */
 export interface MoveRequest extends DeleteRequest {
   /** Where it goes, as a project path without a leading slash. */
@@ -51,11 +57,11 @@ export type CreateRequest =
 /**
  * Packs a delete request.
  *
- * @param request - The file and its path.
+ * @param request - The file, its path and what it holds.
  * @returns The stored form; `fileNodeId` lets the review queue and the agent's own reads find the file.
  */
-export function deletePayload({ fileNodeId, path }: DeleteRequest): JsonObject {
-  return { fileNodeId: fileNodeId.value, path };
+export function deletePayload({ fileNodeId, path, contentSha256 }: HeldDeleteRequest): JsonObject {
+  return { fileNodeId: fileNodeId.value, path, contentSha256 };
 }
 
 /**
@@ -132,15 +138,28 @@ function idOf<T>(value: unknown, create: (raw: string) => T): T | null {
 }
 
 /**
+ * Reads back which file a request is about.
+ *
+ * @param payload - The stored form of any request about one file.
+ * @returns The file and its path, or null when the stored form names none.
+ */
+function readTarget(payload: JsonObject): DeleteRequest | null {
+  const fileNodeId = idOf(payload.fileNodeId, (raw) => FileNodeId.create(raw));
+  const { path } = payload;
+  return fileNodeId === null || typeof path !== 'string' ? null : { fileNodeId, path };
+}
+
+/**
  * Reads a delete request back.
  *
  * @param payload - What {@link deletePayload} built.
  * @returns The request, or null when the stored form is not one.
  */
-export function readDeleteRequest(payload: JsonObject): DeleteRequest | null {
-  const fileNodeId = idOf(payload.fileNodeId, (raw) => FileNodeId.create(raw));
-  const { path } = payload;
-  return fileNodeId === null || typeof path !== 'string' ? null : { fileNodeId, path };
+export function readDeleteRequest(payload: JsonObject): HeldDeleteRequest | null {
+  const target = readTarget(payload);
+  const { contentSha256 } = payload;
+  if (target === null || (contentSha256 !== null && typeof contentSha256 !== 'string')) return null;
+  return { ...target, contentSha256 };
 }
 
 /**
@@ -150,9 +169,9 @@ export function readDeleteRequest(payload: JsonObject): DeleteRequest | null {
  * @returns The request, or null when the stored form is not one.
  */
 export function readMoveRequest(payload: JsonObject): MoveRequest | null {
-  const deletion = readDeleteRequest(payload);
+  const target = readTarget(payload);
   const { newPath } = payload;
-  return deletion === null || typeof newPath !== 'string' ? null : { ...deletion, newPath };
+  return target === null || typeof newPath !== 'string' ? null : { ...target, newPath };
 }
 
 /**
@@ -162,7 +181,7 @@ export function readMoveRequest(payload: JsonObject): MoveRequest | null {
  * @returns The request, or null when the stored form is not one.
  */
 export function readReplaceRequest(payload: JsonObject): ReplaceRequest | null {
-  const target = readDeleteRequest(payload);
+  const target = readTarget(payload);
   const stagedAssetId = idOf(payload.stagedAssetId, (raw) => StagedAssetId.create(raw));
   const { baseSha256 } = payload;
   if (target === null || stagedAssetId === null || typeof baseSha256 !== 'string') return null;

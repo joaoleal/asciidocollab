@@ -162,6 +162,7 @@ export class InMemoryReviewCommentRepository implements ReviewCommentRepository 
       .filter((c) => c.isSuggestion() && c.outcome !== 'ACCEPTING')
       .filter((c) => filters.grantId === undefined || c.suggestion?.grantId?.value === filters.grantId.value)
       .filter((c) => filters.documentId === undefined || c.documentId?.value === filters.documentId.value)
+      .filter((c) => filters.targetFileNodeId === undefined || c.suggestion?.targetFileNodeId?.value === filters.targetFileNodeId.value)
       .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id.value < b.id.value ? -1 : 1))
       .map((c) => ({ id: c.id, createdAt: c.createdAt, open: c.outcome === 'OPEN' }));
   }

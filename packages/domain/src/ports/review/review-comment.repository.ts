@@ -2,6 +2,7 @@ import { ReviewComment } from '../../entities/review-comment';
 import { ReviewCommentId } from '../../value-objects/ids/review-comment-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { DocumentId } from '../../value-objects/ids/document-id';
+import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { UserId } from '../../value-objects/ids/user-id';
 import { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import { ReviewItemStatus } from '../../constants/review';
@@ -36,6 +37,8 @@ export interface SuggestionFilters {
   readonly grantId?: AgentGrantId;
   /** Restrict to suggestions in this document. */
   readonly documentId?: DocumentId;
+  /** Restrict to suggestions of new content for this binary file, which has no document. */
+  readonly targetFileNodeId?: FileNodeId;
 }
 
 /** What a list of suggestions is ordered and paged by, without the texts, which may be large. */

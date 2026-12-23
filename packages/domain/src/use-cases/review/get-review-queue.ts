@@ -196,10 +196,11 @@ export class GetReviewQueueUseCase {
   private async suggestionEntries({ projectId, grantId, fileNodeId }: GetReviewQueueInput): Promise<QueueEntry[]> {
     const { documents, reviews } = this.dependencies;
     const document = fileNodeId === null ? null : await documents.findByFileNodeId(fileNodeId);
-    if (fileNodeId !== null && document === null) return [];
     const keys = await reviews.listSuggestionKeys(projectId, {
       ...(grantId === null ? {} : { grantId }),
       ...(document === null ? {} : { documentId: document.id }),
+      // A binary file has no document; new content for it is suggested for the file itself.
+      ...(fileNodeId === null || document !== null ? {} : { targetFileNodeId: fileNodeId }),
     });
     return keys.map(({ id, createdAt }) => ({ key: queueKey(createdAt, id.value), actionId: null, suggestionId: id }));
   }

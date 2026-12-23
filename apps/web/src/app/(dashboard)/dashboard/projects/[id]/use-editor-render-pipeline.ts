@@ -68,6 +68,7 @@ interface DocumentLoadFailure {
  * @returns The message, or null when every file arrived.
  */
 function documentLoadMessage(load: DocumentLoad): string | null {
+  if (load.overtaken) return "The project's files kept changing while the document was loaded. Nothing was exported; try again.";
   if (!load.fileListRead) {
     return "The project's file list could not be loaded, so the files the document includes cannot be found. Nothing was exported; try again.";
   }

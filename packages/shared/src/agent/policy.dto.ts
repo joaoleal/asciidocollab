@@ -14,6 +14,14 @@ import {
   type ProjectAgentPolicyMode,
 } from '@asciidocollab/primitives';
 
+/** An agent an administrator approved, which a project's owner may let connect. */
+export interface ConnectableAgentDto {
+  /** Its registration, as `allowedClientIds` lists it. */
+  id: string;
+  /** The name it registered. */
+  name: string;
+}
+
 /** What agents may do in one project, as stored and as the header shows it. */
 export interface ProjectAgentPolicyDto {
   /** Whether agents are off, may only suggest, or may act within the switches. */

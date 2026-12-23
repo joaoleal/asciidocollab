@@ -20,7 +20,7 @@ import type { StagedAssetId } from '../../value-objects/ids/staged-asset-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { AUDIT_AGENT_FILE_CREATED, AUDIT_AGENT_FILE_DELETED, AUDIT_AGENT_FILE_MOVED } from '../../audit-actions';
 import { discardStagedAsset } from '../sweeps/sweep-staged-assets';
-import { checkUpload, replaceFile, uploadFile } from './agent-binary-writes';
+import { checkUpload, contentDigest, replaceFile, uploadFile } from './agent-binary-writes';
 import { isTextFilePath, namedPath, nodeAt, settleFileWrite, type AgentFileDependencies, type AgentNamedPath } from './agent-file-support';
 import { readCommitRequest, readCreateRequest, readDeleteRequest, readMoveRequest, readReplaceRequest } from './agent-file-payload';
 import { moveFile } from './agent-file-writes';
@@ -166,6 +166,9 @@ export class DeleteFileExecutor implements PendingActionExecutor {
     if (!file.success) return file.error;
     const allowed = await authorizeAgain(this.dependencies, approved, { capability: 'delete_move', scope: 'files:delete', paths: [request.path] });
     if (!allowed.success) return allowed.error;
+    const digest = await contentDigest(this.dependencies, file.value);
+    if (!digest.success) return failureOf(digest.error);
+    if (digest.value !== request.contentSha256) return 'The file changed after the agent asked. Nothing was deleted.';
     const { grant } = allowed.value;
     const { projectId } = approved.action;
     const deleted = await this.dependencies.fileTree.delete.execute(grant.userId, file.value.id, projectId, approved.context);

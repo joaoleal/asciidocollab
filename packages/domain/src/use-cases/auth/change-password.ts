@@ -122,7 +122,8 @@ export class ChangePasswordUseCase {
 
     const updatedUser = user.with({ passwordHash: newPasswordHash, passwordHistory: updatedHistory });
     // A changed password ends every agent's access too: the old one may be how an agent was let in. Ended before
-    // the change is stored, since a failure here can then be retried with the same password.
+    // the change is stored, since a failure here can then be retried with the same password. When another change wins the save below, the agents
+    // are disconnected for nothing; they connect again, which is safer than an agent outliving the password.
     const origin = { actorId: userId, ...(context === undefined ? {} : { context }) };
     await this.endAgentGrant.revokeAllForUser(userId, 'PASSWORD_CHANGED', origin);
     if (!(await this.userRepo.saveChanges(user, updatedUser))) {

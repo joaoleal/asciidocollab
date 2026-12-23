@@ -13,6 +13,7 @@ moved since never makes "load more" repeat or skip one. A cursor that is not bas
 | Route | Notes |
 |---|---|
 | `GET /projects/:projectId/agent-policy` | any member: `{ mode, switches…, gitConnected }` (header display, FR-027) |
+| `GET /projects/:projectId/agent-policy/clients` | owner: `{ clients: [{ id, name }] }`, every agent an administrator approved, by name, to choose `allowedClientIds` from |
 | `PUT /projects/:projectId/agent-policy` | owner; `409 git_repository_required` for review-free choices without git (FR-028a); audited; notifies every member |
 | `GET /projects/:projectId/agents?q=&state=&cursor=` | connected agents (owner: all; others: all, with actions only on their own, FR-079) |
 | `GET /projects/:projectId/agents?active=true` | any member: the agents active now (a request in the last 10 minutes, or a live stream on this API process) → `{ data: [{ grantId, agentName, userName, own, state, activity, files: [{ fileNodeId, path }], lastActivityAt, activeUntil, allowedActions }], complete }`; `activeUntil` is null while the agent holds a stream; `complete: false` when collab did not answer and only streaming agents are listed; re-read on the `agents-changed` project event (FR-078, FR-079). No limit: read-only, member-only, one collab read |

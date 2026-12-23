@@ -357,22 +357,27 @@ class SeenProofs {
   constructor(private readonly max: number) {}
 
   /**
-   * Records a proof, refusing one already seen.
+   * Records a proof, telling one already seen from one there is no room for.
    *
    * @param key - The proof's key thumbprint and `jti`.
    * @param issuedAt - Its `iat`, in ms.
    * @param now - The time.
-   * @returns False when it was seen before, or when too many proofs are remembered to take another.
+   * @returns `first` once recorded, `seen` when it was used before, or the time in ms after which there
+   *   is room again when too many proofs are remembered to take another.
    */
-  firstUse(key: string, issuedAt: number, now: number): boolean {
+  use(key: string, issuedAt: number, now: number): 'first' | 'seen' | number {
     const known = this.until.get(key);
-    if (known !== undefined && known > now) return false;
+    if (known !== undefined && known > now) return 'seen';
     if (this.until.size >= this.max) {
-      for (const [entry, expiry] of this.until) if (expiry <= now) this.until.delete(entry);
-      if (this.until.size >= this.max) return false;
+      let nextFree = Number.POSITIVE_INFINITY;
+      for (const [entry, expiry] of this.until) {
+        if (expiry <= now) this.until.delete(entry);
+        else nextFree = Math.min(nextFree, expiry);
+      }
+      if (this.until.size >= this.max) return nextFree - now;
     }
     this.until.set(key, Math.max(issuedAt, now) + 2 * PROOF_MAX_SKEW_MS);
-    return true;
+    return 'first';
   }
 }
 
@@ -480,10 +485,13 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * out. A proof that opens or renews a session was already refused by the exchange if it was replayed.
    *
    * @param caller - The caller whose token the session holds or the exchange accepted.
-   * @throws {Refusal} 401 when the proof was seen before, or too many are remembered to take another.
+   * @throws {Refusal} 401 when the proof was seen before; 503, which is no failed sign-in, when too many are
+   *   remembered to take another.
    */
   const remember = (caller: Caller): void => {
-    if (!seen.firstUse(caller.proofKey, caller.issuedAt, Date.now())) throw new Refusal(401, 'invalid_dpop_proof', true);
+    const use = seen.use(caller.proofKey, caller.issuedAt, Date.now());
+    if (use === 'seen') throw new Refusal(401, 'invalid_dpop_proof', true);
+    if (use !== 'first') throw new Refusal(503, undefined, false, Math.ceil(use / 1000));
   };
 
   /**

@@ -72,6 +72,7 @@ describe('PathPattern', () => {
     expect(PathPattern.create('a*b').matches('ab')).toBe(true);
     expect(PathPattern.create('a*b').matches('aXXb')).toBe(true);
     expect(PathPattern.create('a*b').matches('aXXc')).toBe(false);
+    expect(PathPattern.create('*.adoc').matches('*draft.adoc')).toBe(true);
     expect(PathPattern.create('Docs/**').matches('docs/a.adoc')).toBe(false);
   });
 
@@ -137,6 +138,47 @@ function byDefinition(pattern: readonly string[], path: readonly string[]): bool
 function equal(pattern: string, text: string): boolean {
   return pattern === text;
 }
+
+describe('covers', () => {
+  it.each([
+    ['docs/**', 'docs/api/**'],
+    ['docs/**', 'docs/*.adoc'],
+    ['docs/**', 'docs/**'],
+    ['**', 'a/b.adoc'],
+    ['**/*.adoc', 'docs/intro-*.adoc'],
+    ['docs/*', 'docs/a*b'],
+    ['docs/ch-?.adoc', 'docs/ch-1.adoc'],
+  ])('%s covers the narrower %s', (wider, narrower) => {
+    expect(PathPattern.create(wider).covers(PathPattern.create(narrower))).toBe(true);
+  });
+
+  it.each([
+    ['docs/api/**', 'docs/**'],
+    ['docs/*', 'docs/**'],
+    ['docs/?', 'docs/*'],
+    ['docs/a?', 'docs/a*'],
+    ['docs/**', 'notes/**'],
+    ['docs/**', '**'],
+  ])('%s does not cover %s', (pattern, other) => {
+    expect(PathPattern.create(pattern).covers(PathPattern.create(other))).toBe(false);
+  });
+
+  it('never says so of a pattern that reaches a path outside, over every short pattern and path', () => {
+    const patterns = sequences(['**', '*', '?', 'a', 'a*'], 3)
+      .filter((segments) => segments.length > 0)
+      .map((segments) => PathPattern.create(segments.join('/')));
+    const paths = sequences(['a', 'ab', 'b'], 4).filter((segments) => segments.length > 0).map((segments) => segments.join('/'));
+    const reach = new Map(patterns.map((pattern) => [pattern, paths.filter((path) => pattern.matches(path))]));
+    const wrong: string[] = [];
+    for (const wider of patterns) {
+      const reached = new Set(reach.get(wider));
+      for (const narrower of patterns) {
+        if (wider.covers(narrower) && reach.get(narrower)?.some((path) => !reached.has(path))) wrong.push(`${wider.value} ${narrower.value}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+});
 
 describe('segmentsMatch', () => {
   it('agrees with the definition of ** on every short pattern and path', () => {

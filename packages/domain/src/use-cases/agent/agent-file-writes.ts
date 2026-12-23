@@ -27,6 +27,7 @@ import {
   type FileWriteQuestion,
   type HoldForApproval,
 } from './agent-file-support';
+import { contentDigest } from './agent-binary-writes';
 import { createPayload, deletePayload, movePayload } from './agent-file-payload';
 import { agentPath, notFound, projectFile, type AgentReadRequest } from './agent-read-support';
 
@@ -177,13 +178,17 @@ export class DeleteAgentFile {
     if (!allowed.success) return allowed;
     if (file === null) return notFound();
     const path = agentPath(file);
-    const hold: HoldForApproval = (decision) =>
-      keepForApproval(this.dependencies, request, decision, {
+    const hold: HoldForApproval = async (decision) => {
+      // Whoever approves later must not delete what people wrote in the meantime.
+      const digest = await contentDigest(this.dependencies, file);
+      if (!digest.success) return digest;
+      return keepForApproval(this.dependencies, request, decision, {
         projectId,
         kind: 'DELETE',
-        payload: deletePayload({ fileNodeId: file.id, path }),
+        payload: deletePayload({ fileNodeId: file.id, path, contentSha256: digest.value }),
         effects: [`Deletes ${path}`],
       });
+    };
     return writeGuarded(this.dependencies, request, projectId, question, allowed.value, hold, async ({ grant }) => {
       const deleted = await this.dependencies.fileTree.delete.execute(grant.userId, file.id, projectId, request.context);
       if (!deleted.success) return deleted;

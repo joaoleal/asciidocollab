@@ -23,6 +23,7 @@ import {
   GitRepository,
   GitRepositoryId,
   InstanceAgentSettings,
+  ListConnectableAgentsUseCase,
   ListProjectAgentsUseCase,
   NotifyUsersUseCase,
   PendingAction,
@@ -165,7 +166,7 @@ async function policyWorld() {
     auditLogs,
     clock,
   };
-  return { clock, projects, members, policies, gitRepositories, settings, pendingActions, streams, work, openSession, open, events, notifications, users, auditLogs, grants, policy, agents };
+  return { clock, projects, members, policies, gitRepositories, settings, pendingActions, streams, work, openSession, open, events, notifications, users, auditLogs, grants, clients, policy, agents };
 }
 
 type PolicyWorld = Awaited<ReturnType<typeof policyWorld>>;
@@ -254,6 +255,38 @@ async function actions(world: PolicyWorld): Promise<string[]> {
   const entries = await world.auditLogs.findAll();
   return entries.map((entry) => entry.action);
 }
+
+describe('ListConnectableAgentsUseCase', () => {
+  it('names an owner every approved agent, connected or not, and none that waits or is suspended', async () => {
+    const world = await policyWorld();
+    const states = [['Checker', 'APPROVED'], ['Applicant', 'PENDING'], ['Banned', 'SUSPENDED']] as const;
+    for (const [name, state] of states) {
+      await world.clients.save(
+        AgentClient.create(
+          {
+            id: AgentClientId.create(randomUUID()), clientId: `${name.toLowerCase()}-agent`, name, ownerUserId: null, redirectUris: ['https://agent.example.com/cb'],
+            grantTypes: ['authorization_code'], secretHash: null, state, createdVia: 'ADMIN',
+          },
+          new Timestamps(NOW, NOW),
+        ),
+      );
+    }
+    const result = await new ListConnectableAgentsUseCase(world).execute(OWNER, PROJECT);
+    if (!result.success) throw result.error;
+    expect(result.value.map(({ name }) => name)).toEqual(['Checker', 'Writer']);
+    expect(result.value[1]?.id.equals(CLIENT)).toBe(true);
+  });
+
+  it('refuses everyone but an owner and answers a missing project as not found', async () => {
+    const list = new ListConnectableAgentsUseCase(await policyWorld());
+    for (const actor of [EDITOR, VIEWER, STRANGER]) {
+      const refused = await list.execute(actor, PROJECT);
+      expect(refused.success ? null : refused.error).toBeInstanceOf(PermissionDeniedError);
+    }
+    const missing = await list.execute(OWNER, MISSING_PROJECT);
+    expect(missing.success ? null : missing.error).toBeInstanceOf(ProjectNotFoundError);
+  });
+});
 
 describe('GetAgentPolicyUseCase', () => {
   it('shows every member the default, disabled policy until an owner chooses one', async () => {

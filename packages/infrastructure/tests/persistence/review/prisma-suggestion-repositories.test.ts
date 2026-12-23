@@ -179,6 +179,31 @@ describe('Prisma mention and agent request stores', () => {
   });
 });
 
+describe('suggestions of new content for a binary file', () => {
+  it('are listed by the file they replace, which has no document', async () => {
+    await seed();
+    const reviews = new PrismaReviewCommentRepository(prisma);
+    const { id: fileNodeId } = await prisma.fileNode.findFirstOrThrow({ where: { projectId: PROJECTS.first } });
+    const suggest = async (seq: number, targetFileNodeId: domain.FileNodeId | null) => {
+      const item = new domain.ReviewComment(
+        domain.ReviewCommentId.create(uuid(seq)), domain.ProjectId.create(PROJECTS.first), null, null, 'suggestion', '', USER, null, null, null, null, null, null, undefined,
+        {
+          operation: targetFileNodeId === null ? 'CREATE_FILE' : 'REPLACE_BINARY', text: targetFileNodeId === null ? 'New.' : null, assetId: null,
+          targetPath: targetFileNodeId === null ? 'new.adoc' : null, targetFileNodeId, baseAssetSha256: null, outcome: 'OPEN', rejectReason: null,
+          proposalId: null, grantId: domain.AgentGrantId.create(GRANTS.agent), answersThreadId: null, requestedById: null,
+        },
+      );
+      await reviews.create(item);
+    };
+    const target = domain.FileNodeId.create(fileNodeId);
+    await suggest(42, target);
+    await suggest(43, null);
+
+    const keys = await reviews.listSuggestionKeys(domain.ProjectId.create(PROJECTS.first), { targetFileNodeId: target });
+    expect(keys.map(({ id }) => id.value)).toEqual([uuid(42)]);
+  });
+});
+
 describe('agents in stored review items', () => {
   it('keeps which agent a task is assigned to and which one wrote a reply', async () => {
     const documents = await seed();

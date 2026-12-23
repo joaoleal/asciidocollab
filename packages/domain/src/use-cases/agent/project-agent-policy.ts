@@ -5,6 +5,7 @@ import { AgentPolicyNeedsGitError } from '../../errors/agent/agent-policy-needs-
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ProjectNotFoundError } from '../../errors/project/project-not-found';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
+import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { PendingActionRepository } from '../../ports/agent/pending-action.repository';
 import type { ProjectAgentPolicyRepository } from '../../ports/agent/project-agent-policy.repository';
 import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
@@ -18,6 +19,7 @@ import type { InstanceAgentSettings } from '../../services/instance-agent-settin
 import type { RequestContext } from '../../types/request-context';
 import type { Result } from '../../types/result';
 import type { StopAgentWork } from '../../services/stop-agent-work';
+import type { AgentClientId } from '../../value-objects/ids/agent-client-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
@@ -109,6 +111,49 @@ export class GetAgentPolicyUseCase {
       return { success: false, error: new PermissionDeniedError('Permission denied', POLICY_RESOURCE, projectId.value, 'not_a_member') };
     }
     return { success: true, value: await readPolicy(this.dependencies, projectId) };
+  }
+}
+
+/** An agent an owner may let into a project. */
+export interface ConnectableAgent {
+  /** Its registration, as the policy lists it. */
+  readonly id: AgentClientId;
+  /** The name it registered. */
+  readonly name: string;
+}
+
+/** The stores the list of agents to choose from uses. */
+export interface ListConnectableAgentsDependencies extends Pick<ProjectAgentPolicyDependencies, 'projects' | 'members'> {
+  /** The agents registered on the instance. */
+  readonly clients: Pick<AgentClientRepository, 'listAll'>;
+}
+
+/** Lists the agents an administrator approved, for an owner who chooses which of them may connect to a project. */
+export class ListConnectableAgentsUseCase {
+  /**
+   * @param dependencies - The stores the list uses.
+   */
+  constructor(private readonly dependencies: ListConnectableAgentsDependencies) {}
+
+  /**
+   * Lists them.
+   *
+   * @param actorId - The signed-in owner.
+   * @param projectId - The project they choose for.
+   * @returns The approved agents by name, not found for a missing project, or a refusal for anyone but
+   *   an owner.
+   * @throws {Error} Only on a storage failure.
+   */
+  async execute(actorId: UserId, projectId: ProjectId): Promise<Result<ConnectableAgent[], ProjectNotFoundError | PermissionDeniedError>> {
+    const { projects, members, clients } = this.dependencies;
+    if ((await projects.findById(projectId)) === null) return { success: false, error: new ProjectNotFoundError(projectId.value) };
+    const member = await members.findByCompositeKey(projectId, actorId);
+    if (member?.role.value !== 'owner') {
+      return { success: false, error: new PermissionDeniedError('Permission denied', POLICY_RESOURCE, projectId.value, 'not_owner') };
+    }
+    const all = await clients.listAll();
+    const approved = all.filter(({ state }) => state === 'APPROVED').map(({ id, name }) => ({ id, name }));
+    return { success: true, value: approved.toSorted((a, b) => a.name.localeCompare(b.name)) };
   }
 }
 

@@ -7,6 +7,7 @@ import {
   DeleteFileExecutor,
   DirectWriteExecutor,
   HeldEditExecutor,
+  MimeType,
   MoveAgentFile,
   MoveFileExecutor,
   PushExecutor,
@@ -153,6 +154,32 @@ describe('approving a delete', () => {
     const action = await world.action(actionId);
     expect(action.failureReason).toContain('moved');
     expect(await world.nodeAt('renamed.adoc')).toBeDefined();
+  });
+
+  it('fails, deleting nothing, when people wrote in the file since the agent asked', async () => {
+    const world = await executorWorld();
+    const file = await world.textFile(PROJECT, 'old.adoc', 'text', 800);
+    const actionId = await pending(new DeleteAgentFile(world.files).execute(REQUEST, { projectId: PROJECT, fileNodeId: file }));
+    const document = await world.files.documents.findByFileNodeId(file);
+    if (document === null) throw new Error('no document');
+    world.collaboration.seed({ projectId: PROJECT, yjsStateId: document.yjsStateId }, 'text, and a chapter written since');
+    expect(await world.approve(actionId)).toMatchObject({ success: true, value: { state: 'FAILED' } });
+    const action = await world.action(actionId);
+    expect(action.failureReason).toContain('changed after the agent asked');
+    expect(await world.nodeAt('old.adoc')).toBeDefined();
+  });
+
+  it('deletes a binary file that is as it was, and not one replaced since the agent asked', async () => {
+    const world = await executorWorld();
+    const same = await world.binaryFile(PROJECT, 'same.png', PNG, 800);
+    const replaced = await world.binaryFile(PROJECT, 'replaced.png', PNG, 810);
+    const ask = (fileNodeId: typeof same) => pending(new DeleteAgentFile(world.files).execute(REQUEST, { projectId: PROJECT, fileNodeId }));
+    const [first, second] = [await ask(same), await ask(replaced)];
+    await world.files.fileTree.uploads.replaceContent(USER, PROJECT, replaced, MimeType.create('image/png'), NEW_PNG, digest(PNG));
+    expect(await world.approve(first)).toMatchObject({ success: true, value: { state: 'APPLIED' } });
+    expect(await world.approve(second)).toMatchObject({ success: true, value: { state: 'FAILED' } });
+    expect(await world.nodeAt('same.png')).toBeUndefined();
+    expect(await world.nodeAt('replaced.png')).toBeDefined();
   });
 
   it('fails when the project stopped letting agents delete', async () => {

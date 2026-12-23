@@ -109,6 +109,27 @@ describe('refreshing the remote status of a branch that may not exist on the rem
     expect(behindAhead).toEqual({ success: true, value: { behind: 0, ahead: 2, published: false } });
   });
 
+  it('previews the first push of an unpublished branch as the commits and paths no remote branch has', async () => {
+    const { projectId, cwd } = await projectWithUnpublishedBranch('550e8400-e29b-41d4-a716-446655440704');
+    await writeFile(path.join(cwd, 'new file.adoc'), 'New.\n');
+    await commitAll(cwd, 'fourth');
+
+    const preview = await runnerFor(cwd).previewPush(projectId, { branch: 'feature' });
+
+    if (!preview.success) throw preview.error;
+    expect(preview.value.outgoing.map(({ message }) => message.trim())).toEqual(['fourth', 'third', 'second']);
+    expect(preview.value.changedPaths).toEqual(['document.adoc', 'new file.adoc']);
+  });
+
+  it('previews nothing for a branch without a commit', async () => {
+    const { projectId, cwd } = await projectWithUnpublishedBranch('550e8400-e29b-41d4-a716-446655440705');
+    await execFile('git', ['checkout', '-q', '--orphan', 'empty'], { cwd });
+
+    const preview = await runnerFor(cwd).previewPush(projectId, { branch: 'empty' });
+
+    expect(preview).toEqual({ success: true, value: { outgoing: [], changedPaths: [] } });
+  });
+
   it('fetches a published branch exactly as before and reports it as published', async () => {
     const { projectId, cwd, bareRemote } = await projectWithUnpublishedBranch('550e8400-e29b-41d4-a716-446655440703');
     await execFile('git', ['push', '-q', bareRemote, 'feature:refs/heads/feature'], { cwd });

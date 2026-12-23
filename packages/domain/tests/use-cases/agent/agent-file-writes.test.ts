@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   AgentRefusedError,
   CreateAgentFile,
@@ -231,7 +232,7 @@ describe('DeleteAgentFile', () => {
     if (result.kind !== 'pending') throw new Error('expected a pending action');
     const action = await world.pendingActions.findById(PROJECT, result.pendingActionId);
     expect(action?.kind).toBe('DELETE');
-    expect(action?.payload).toEqual({ fileNodeId: file.value, path: 'old.adoc' });
+    expect(action?.payload).toEqual({ fileNodeId: file.value, path: 'old.adoc', contentSha256: createHash('sha256').update('text').digest('hex') });
     expect(action?.effects[0]).toContain('old.adoc');
     expect(await world.nodeAt('old.adoc')).toBeDefined();
     expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);

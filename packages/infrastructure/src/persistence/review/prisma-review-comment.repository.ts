@@ -335,6 +335,7 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
       outcome: { in: ['OPEN', 'OUTDATED'] },
       ...(filters.grantId === undefined ? {} : { grantId: filters.grantId.value }),
       ...(filters.documentId === undefined ? {} : { documentId: filters.documentId.value }),
+      ...(filters.targetFileNodeId === undefined ? {} : { targetFileNodeId: filters.targetFileNodeId.value }),
     };
     const rows = await this.prisma.reviewComment.findMany({
       where,

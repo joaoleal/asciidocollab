@@ -385,6 +385,16 @@ describe('suggested changes on the rail', () => {
     expect(screen.getAllByTestId('suggestion-outdated')).toHaveLength(1);
   });
 
+  test('show what was replied to them, in the list and in the detached tray', () => {
+    const replies = [item({ id: 'reply', body: 'I will shorten it', author: null, agent: { grantId: 'g1', agentName: 'Writer', userName: 'Eddie' } })];
+    const withReplies = (id: string): ThreadDto => ({ ...suggested(id, 'Writer'), replies });
+    primeHook([withReplies('s1'), withReplies('s2')], { anchorStates: new Map([['s2', 'detached']]) });
+    renderWithDecisions();
+    const lists = screen.getAllByRole('list', { name: 'Replies' });
+    expect(lists).toHaveLength(2);
+    for (const list of lists) expect(list).toHaveTextContent('I will shorten it');
+  });
+
   test('are decided together under the current filter, and not on the tasks filter', () => {
     primeHook([suggested('s1', 'A'), suggested('s2', 'B')]);
     renderWithDecisions();

@@ -638,6 +638,39 @@ describe('useProjectSymbolIndex — loading the whole document for an export', (
     expect(Object.keys(result.current.getFiles()).toSorted()).toEqual(['a.adoc', 'b.adoc', 'main.adoc']);
   });
 
+  test('says so when newer builds overtook every attempt, instead of passing older files as loaded', async () => {
+    const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
+    await waitFor(() => expect(result.current.index).not.toBeNull());
+    const tree = await mockFetchTree('p1');
+    const reads: { resolve: (value: typeof tree) => void }[] = [];
+    mockFetchTree.mockClear();
+    mockFetchTree.mockImplementation(() => {
+      const read = makeDeferred<typeof tree>();
+      reads.push(read);
+      return read.promise;
+    });
+    const { refresh, loadDocument } = result.current;
+    const load = await act(async () => {
+      const overtaking = [refresh()];
+      let isLoading = true;
+      const loading = loadDocument().finally(() => {
+        isLoading = false;
+      });
+      // Before any build but the newest reads the file list, a newer one has started.
+      while (isLoading) {
+        const overtaken = reads.length;
+        overtaking.push(refresh());
+        for (const read of reads.slice(0, overtaken)) read.resolve(tree);
+        await waitFor(() => expect(!isLoading || reads.length > overtaken + 1).toBe(true));
+      }
+      const loaded = await loading;
+      for (const read of reads) read.resolve(tree);
+      await Promise.all(overtaking);
+      return loaded;
+    });
+    expect(load.overtaken).toBe(true);
+  });
+
   test('names the included files whose content could not be read', async () => {
     mockGetContent.mockImplementation((_projectId: string, fileId: string) =>
       fileId === 'b' ? Promise.reject(new Error('boom')) : Promise.resolve(CONTENT[fileId] ?? ''),

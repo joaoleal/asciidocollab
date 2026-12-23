@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentPolicySection, NO_UNDO_STATEMENT } from '@/components/agents/agent-policy-section';
+import { pickOption } from '../../helpers/select';
 
 const POLICY = {
   mode: 'ALLOWED',
@@ -53,6 +54,7 @@ function json(body: unknown, status = 200): Partial<Response> {
 function serve(overrides: Record<string, Route> = {}): jest.Mock {
   const defaults: Record<string, Route> = {
     'GET /projects/p1/agent-policy': async () => json(POLICY),
+    'GET /projects/p1/agent-policy/clients': async () => json({ clients: [{ id: 'c3', name: 'Newcomer' }, { id: 'c1', name: 'Writer' }] }),
     'PUT /projects/p1/agent-policy': async (_url, init) => json({ ...POLICY, ...JSON.parse(String(init?.body)), updatedAt: '2027-01-03T00:00:00.000Z' }),
     'GET /projects/p1/agents': async () => json({ data: [MINE, THEIRS], total: 2, nextCursor: null }),
     'DELETE /projects/p1/agents/g1': async () => json({ ok: true }),
@@ -128,6 +130,36 @@ describe('AgentPolicySection', () => {
     expect(JSON.parse(String(put?.body))).toEqual({ allowGitCommits: true });
   });
 
+  it('offers every approved agent to choose from, connected or not', async () => {
+    const fetchMock = serve();
+    render(<AgentPolicySection projectId="p1" canEdit />);
+    pickOption(await screen.findByRole('combobox', { name: 'Which agents may connect' }), 'Only the agents chosen here');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Newcomer' }));
+    expect(screen.queryByRole('checkbox', { name: 'Checker' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save the agent policy' }));
+    await screen.findByText('Saved. Members were told.');
+    const [put] = callsTo(fetchMock, 'PUT', '/projects/p1/agent-policy');
+    expect(JSON.parse(String(put?.body))).toEqual({ allowedClientIds: ['c3'] });
+  });
+
+  it.each<[string, Route]>([
+    ['the server answers with an error', async () => json({ error: { code: 'INTERNAL_ERROR', message: 'boom' } }, 500)],
+    [
+      'the network fails',
+      async () => {
+        throw new Error('offline');
+      },
+    ],
+  ])('says so when %s, and keeps offering the agents already allowed', async (_case, answer) => {
+    serve({
+      'GET /projects/p1/agent-policy': async () => json({ ...POLICY, allowedClientIds: ['c9'] }),
+      'GET /projects/p1/agent-policy/clients': answer,
+    });
+    render(<AgentPolicySection projectId="p1" canEdit />);
+    expect(await screen.findByText(/Could not load the approved agents/)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Agent c9' })).toBeChecked();
+  });
+
   it('shows a refused save, keeping the owner’s choices', async () => {
     serve({
       'PUT /projects/p1/agent-policy': async () =>
@@ -174,7 +206,7 @@ describe('AgentPolicySection', () => {
     expect(within(dialog).getByText(/Writer, connected by you, loses access to this project/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
     await waitFor(() => expect(callsTo(fetchMock, 'DELETE', '/projects/p1/agents/g1')).toHaveLength(1));
-    await waitFor(() => expect(callsTo(fetchMock, 'GET', '/projects/p1/agents').length).toBeGreaterThanOrEqual(3));
+    await waitFor(() => expect(callsTo(fetchMock, 'GET', '/projects/p1/agents').length).toBeGreaterThanOrEqual(2));
   });
 
   it('sends the search to the server', async () => {

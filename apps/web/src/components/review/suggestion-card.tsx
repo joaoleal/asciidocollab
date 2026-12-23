@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, FilePlus, FileText, X } from 'lucide-react';
-import type { SuggestionDto } from '@asciidocollab/shared';
+import type { ReviewItemDto, SuggestionDto } from '@asciidocollab/shared';
 import { AgentBadge } from '@/components/agents/agent-badge';
 import { Button, IconButton } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,6 +13,7 @@ import { cn } from '@/lib/utilities';
 import { AskedBy } from './asked-by';
 import { focusNeighbour } from './focus-neighbour';
 import { ReviewImages } from './review-images';
+import { AgentRequests, ItemHeader } from './thread-card';
 import { useSuggestionDecisions } from './suggestion-decisions';
 import { SuggestionDiffView, VisibleText } from './suggestion-diff-view';
 
@@ -30,6 +31,8 @@ export interface SuggestionCardProperties {
   currentText?: string | null;
   /** The comment or task it answers, where that is on the same list. */
   answers?: { id: string; body: string };
+  /** What was replied to it, oldest first. */
+  replies?: readonly ReviewItemDto[];
   /** Names the file and line, on a list that spans files. */
   showFile?: boolean;
   /** Whether it is the item pointed at, here or in the editor. */
@@ -144,7 +147,7 @@ function FileChange({ suggestion, projectId, change }: { suggestion: SuggestionD
  * @param props - The suggestion and what is known about its place.
  * @returns The change with its author, reason and place, and the decisions its reader may take.
  */
-export function SuggestionCard({ suggestion, currentText: textInDocument, answers, showFile = false, hovered = false, active = false, onHover, onSelect }: SuggestionCardProperties) {
+export function SuggestionCard({ suggestion, currentText: textInDocument, answers, replies = [], showFile = false, hovered = false, active = false, onHover, onSelect }: SuggestionCardProperties) {
   const { projectId, canDecide, busy, accept, reject, currentTexts } = useSuggestionDecisions();
   const { id, proposal, rationale, outcome, filePath, line, author } = suggestion;
   const change = useMemo(() => changeOf(suggestion), [suggestion]);
@@ -221,6 +224,19 @@ export function SuggestionCard({ suggestion, currentText: textInDocument, answer
       <p className="whitespace-pre-wrap break-words text-xs text-muted-foreground empty:hidden" data-testid="suggestion-rationale">
         <VisibleText text={(rationale ?? proposal?.rationale)?.text ?? ''} />
       </p>
+      {replies.length > 0 && (
+        <ul aria-label="Replies" className="flex flex-col gap-1.5 border-l border-border pl-2.5">
+          {replies.map((reply) => (
+            <li key={reply.id} className="flex flex-col gap-1">
+              <ItemHeader item={reply} />
+              <p className="whitespace-pre-wrap break-words text-xs text-foreground">
+                <VisibleText text={reply.body} />
+              </p>
+              <AgentRequests item={reply} />
+            </li>
+          ))}
+        </ul>
+      )}
       {canDecide && (
         <div className="flex flex-wrap items-center gap-1" onClick={(event) => event.stopPropagation()}>
           {canAccept || accepting ? (

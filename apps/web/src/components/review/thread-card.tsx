@@ -70,7 +70,7 @@ export function ReviewAvatar({
 }
 
 /** A single item's header row: a small avatar, author name, and a relative timestamp inline. */
-function ItemHeader({ item }: { item: ReviewItemDto }) {
+export function ItemHeader({ item }: { item: ReviewItemDto }) {
   const name = item.author?.displayName ?? DELETED_USER_LABEL;
   return (
     <div className="flex min-w-0 items-center gap-1.5">
@@ -90,7 +90,7 @@ function ItemHeader({ item }: { item: ReviewItemDto }) {
 }
 
 /** Says of each agent an item addresses whether it was asked. */
-function AgentRequests({ item }: { item: ReviewItemDto }) {
+export function AgentRequests({ item }: { item: ReviewItemDto }) {
   return item.agentRequests?.map((request) => <AgentRequestLine key={request.agent.grantId} request={request} />);
 }
 

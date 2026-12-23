@@ -167,7 +167,7 @@ export class ListAgentReviewItemsUseCase {
     const { grant } = allowed.value;
 
     const document = file === null ? null : await this.dependencies.documents.findByFileNodeId(file.id);
-    const entries = file !== null && document === null ? [] : await this.entries(input, document?.id ?? null);
+    const entries = await this.entries(input, document?.id ?? null);
     const { found, next } = await this.fillPage(input, grant, entries);
     const items = await this.describe(grant, projectId, found);
     await settleRead(this.dependencies, request, grant, { projectId, file, operation: 'review-items', details: { count: items.length } });
@@ -175,17 +175,19 @@ export class ListAgentReviewItemsUseCase {
   }
 
   /** Lists what could be on the page, in order, before the files are checked. */
-  private async entries({ projectId, kind, after }: AgentReviewItemsInput, documentId: DocumentId | null): Promise<Entry[]> {
+  private async entries({ projectId, fileNodeId, kind, after }: AgentReviewItemsInput, documentId: DocumentId | null): Promise<Entry[]> {
     const { reviews } = this.dependencies;
     const filters = documentId === null ? {} : { documentId };
     const entries: Entry[] = [];
-    if (kind !== 'suggestion') {
+    // A binary file has no document: nobody comments in it, but new content for it is suggested for the file itself.
+    const isBinary = fileNodeId !== null && documentId === null;
+    if (kind !== 'suggestion' && !isBinary) {
       for (const item of await reviews.listByProject(projectId, filters)) {
         if (item.isRoot() && (kind === null || item.kind === kind)) entries.push({ key: queueKey(item.createdAt, item.id.value), id: item.id, item });
       }
     }
     if (kind === null || kind === 'suggestion') {
-      for (const { id, createdAt } of await reviews.listSuggestionKeys(projectId, filters)) {
+      for (const { id, createdAt } of await reviews.listSuggestionKeys(projectId, isBinary ? { targetFileNodeId: fileNodeId } : filters)) {
         entries.push({ key: queueKey(createdAt, id.value), id, item: null });
       }
     }
