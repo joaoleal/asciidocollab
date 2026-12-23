@@ -10,11 +10,6 @@ export const AGENT_TOKEN_AUDIENCES = ['AGENT_API', 'MCP'] as const;
 /** A token's audience, as stored. */
 export type AgentTokenAudience = (typeof AGENT_TOKEN_AUDIENCES)[number];
 
-/** The lifecycle of a device-code authorization request. */
-export const AGENT_DEVICE_AUTHORIZATION_STATES = ['PENDING', 'APPROVED', 'DENIED', 'EXPIRED'] as const;
-/** A device authorization's state, as stored. */
-export type AgentDeviceAuthorizationState = (typeof AGENT_DEVICE_AUTHORIZATION_STATES)[number];
-
 /**
  * Narrows any value to a token kind.
  *
@@ -33,14 +28,4 @@ export function isAgentTokenKind(value: unknown): value is AgentTokenKind {
  */
 export function isAgentTokenAudience(value: unknown): value is AgentTokenAudience {
   return isOneOf(AGENT_TOKEN_AUDIENCES, value);
-}
-
-/**
- * Narrows any value to a device authorization state.
- *
- * @param value - The candidate state string.
- * @returns True when `value` is exactly one of the published states.
- */
-export function isAgentDeviceAuthorizationState(value: unknown): value is AgentDeviceAuthorizationState {
-  return isOneOf(AGENT_DEVICE_AUTHORIZATION_STATES, value);
 }

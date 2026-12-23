@@ -5,6 +5,8 @@ import {
   REVIEW_MENTIONS_MAX,
   agentProblemType,
   agentReplySchema,
+  agentTokenExchangeSchema,
+  approveAgentClientSchema,
   agentProposalSchema,
   proposedTextChangeSchema,
   decideSuggestionsSchema,
@@ -15,6 +17,7 @@ import {
   declineAllForAgentSchema,
   narrowAgentGrantSchema,
   rejectSuggestionsSchema,
+  removeAgentClientSchema,
   revokeAllAgentGrantsSchema,
   undoAcceptSuggestionsSchema,
   untrustedText,
@@ -50,9 +53,11 @@ describe('agent problem details', () => {
   it('lists the RFC 6749 error codes the authorization server answers with', () => {
     expect(OAUTH_ERROR_CODES).toEqual(expect.arrayContaining([
       'invalid_request', 'invalid_client', 'invalid_grant', 'unauthorized_client', 'unsupported_grant_type',
-      'invalid_scope', 'access_denied', 'temporarily_unavailable', 'authorization_pending', 'slow_down',
-      'expired_token', 'use_dpop_nonce', 'invalid_dpop_proof',
+      'invalid_scope', 'access_denied', 'temporarily_unavailable',
     ]));
+    for (const unused of ['authorization_pending', 'slow_down', 'expired_token', 'use_dpop_nonce', 'invalid_dpop_proof']) {
+      expect(OAUTH_ERROR_CODES).not.toContain(unused);
+    }
   });
 });
 
@@ -84,6 +89,31 @@ describe('grant narrowing', () => {
     expect(revokeAllAgentGrantsSchema.safeParse({ grants: [{ id: ITEM, updatedAt: '2026-12-20T10:00:00.000Z' }] }).success).toBe(true);
     expect(revokeAllAgentGrantsSchema.safeParse({ grants: [{ id: ITEM }] }).success).toBe(false);
     expect(revokeAllAgentGrantsSchema.safeParse({ grants: [] }).success).toBe(false);
+  });
+});
+
+describe('deciding on a program people want to connect', () => {
+  const updatedAt = '2026-12-20T10:00:00.000Z';
+
+  it('approves only the version the administrator was shown', () => {
+    expect(approveAgentClientSchema.safeParse({ updatedAt }).success).toBe(true);
+    expect(approveAgentClientSchema.safeParse({}).success).toBe(false);
+    expect(approveAgentClientSchema.safeParse({ updatedAt: 'today' }).success).toBe(false);
+  });
+
+  it('removes only with the version and the number of connections shown', () => {
+    expect(removeAgentClientSchema.safeParse({ updatedAt, grantCount: 0 }).success).toBe(true);
+    expect(removeAgentClientSchema.safeParse({ updatedAt }).success).toBe(false);
+    expect(removeAgentClientSchema.safeParse({ updatedAt, grantCount: -1 }).success).toBe(false);
+  });
+});
+
+describe('the MCP server’s token exchange', () => {
+  it('takes the token and nothing else', () => {
+    expect(agentTokenExchangeSchema.safeParse({ token: 'abc' }).success).toBe(true);
+    expect(agentTokenExchangeSchema.safeParse({ token: '' }).success).toBe(false);
+    expect(agentTokenExchangeSchema.safeParse({ token: 'x'.repeat(513) }).success).toBe(false);
+    expect(agentTokenExchangeSchema.safeParse({ token: 'abc', audience: 'MCP' }).success).toBe(false);
   });
 });
 

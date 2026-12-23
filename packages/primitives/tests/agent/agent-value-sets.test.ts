@@ -3,8 +3,8 @@ import {
   AGENT_CAPABILITIES,
   AGENT_CLIENT_CREATION_ROUTES,
   AGENT_CLIENT_GRANT_TYPES,
+  AGENT_CLIENT_IDENTITIES,
   AGENT_CLIENT_STATES,
-  AGENT_DEVICE_AUTHORIZATION_STATES,
   AGENT_GRANT_PAUSE_REASONS,
   AGENT_GRANT_PROJECT_REMOVED_REASONS,
   AGENT_GRANT_REVOKED_REASONS,
@@ -13,6 +13,7 @@ import {
   AGENT_INSTANCE_MODES,
   AGENT_REFUSAL_REASONS,
   AGENT_REQUEST_NOT_DELIVERED_REASONS,
+  AGENT_RETURN_KINDS,
   AGENT_SCOPES,
   AGENT_SCOPE_MINIMUM_ROLE,
   AGENT_TOKEN_AUDIENCES,
@@ -22,6 +23,7 @@ import {
   PENDING_ACTION_STATES,
   PROJECT_AGENT_DELETE_MOVE_CHOICES,
   PROJECT_AGENT_POLICY_MODES,
+  SHIPPED_AGENT_CLIENT_IDS,
   SUGGESTION_OPERATIONS,
   SUGGESTION_OUTCOMES,
   isAgentActivity,
@@ -29,7 +31,6 @@ import {
   isAgentClientCreationRoute,
   isAgentClientGrantType,
   isAgentClientState,
-  isAgentDeviceAuthorizationState,
   isAgentGrantPauseReason,
   isAgentGrantProjectRemovedReason,
   isAgentGrantRevokedReason,
@@ -118,7 +119,6 @@ describe('agent closed value sets', () => {
       'ACCOUNT_DELETED',
       'REFRESH_REUSE',
       'CODE_REUSE',
-      'KEY_MISMATCH',
       'TOKEN_REVOKED',
       'NO_PROJECTS',
       'IDLE',
@@ -131,16 +131,17 @@ describe('agent closed value sets', () => {
       'USER_NARROWED',
     ]);
     expect([...AGENT_CLIENT_STATES]).toEqual(['PENDING', 'APPROVED', 'SUSPENDED', 'REMOVED']);
-    expect([...AGENT_CLIENT_CREATION_ROUTES]).toEqual(['ADMIN', 'DYNAMIC_REGISTRATION']);
-    expect([...AGENT_CLIENT_GRANT_TYPES]).toEqual([
-      'authorization_code',
-      'device_code',
-      'refresh_token',
-      'token_exchange',
+    expect([...AGENT_CLIENT_CREATION_ROUTES]).toEqual([
+      'ADMIN',
+      'DYNAMIC_REGISTRATION',
+      'PRECONFIGURED',
+      'METADATA_DOCUMENT',
     ]);
+    expect([...AGENT_CLIENT_GRANT_TYPES]).toEqual(['authorization_code', 'refresh_token']);
     expect([...AGENT_TOKEN_KINDS]).toEqual(['ACCESS', 'REFRESH']);
     expect([...AGENT_TOKEN_AUDIENCES]).toEqual(['AGENT_API', 'MCP']);
-    expect([...AGENT_DEVICE_AUTHORIZATION_STATES]).toEqual(['PENDING', 'APPROVED', 'DENIED', 'EXPIRED']);
+    expect([...AGENT_CLIENT_IDENTITIES]).toEqual(['verified', 'claimed']);
+    expect([...AGENT_RETURN_KINDS]).toEqual(['web', 'this_computer']);
     expect([...PENDING_ACTION_KINDS]).toEqual([
       'DELETE',
       'MOVE',
@@ -158,6 +159,15 @@ describe('agent closed value sets', () => {
       'CANCELLED',
       'FAILED',
     ]);
+  });
+
+  it('publishes the shipped client ids people type into their programs', () => {
+    expect(SHIPPED_AGENT_CLIENT_IDS).toEqual({
+      cursor: 'asciidocollab-cursor',
+      geminiCli: 'asciidocollab-gemini-cli',
+      junie: 'asciidocollab-junie',
+      copilotCli: 'asciidocollab-copilot-cli',
+    });
   });
 
   it('publishes the suggestion, activity, notification and request vocabularies', () => {
@@ -216,7 +226,6 @@ describe('agent closed value sets', () => {
     ['client grant type', AGENT_CLIENT_GRANT_TYPES, isAgentClientGrantType],
     ['token kind', AGENT_TOKEN_KINDS, isAgentTokenKind],
     ['token audience', AGENT_TOKEN_AUDIENCES, isAgentTokenAudience],
-    ['device authorization state', AGENT_DEVICE_AUTHORIZATION_STATES, isAgentDeviceAuthorizationState],
     ['pending action kind', PENDING_ACTION_KINDS, isPendingActionKind],
     ['pending action state', PENDING_ACTION_STATES, isPendingActionState],
     ['suggestion operation', SUGGESTION_OPERATIONS, isSuggestionOperation],

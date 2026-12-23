@@ -1,6 +1,7 @@
 /** @file Barrel for the agent feature's browser-safe wire contracts. */
 export * from './problem.dto';
 export * from './common.dto';
+export * from './clients.dto';
 export * from './grants.dto';
 export * from './policy.dto';
 export * from './review-items.dto';

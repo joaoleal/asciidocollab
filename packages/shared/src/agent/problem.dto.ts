@@ -70,7 +70,7 @@ export interface ProblemDetailsDto {
   until?: string;
 }
 
-/** The RFC 6749 §5.2 error codes plus the device-grant and DPoP extensions the authorization server sends. */
+/** The RFC 6749 §5.2 error codes plus the extensions the authorization server sends. */
 export const OAUTH_ERROR_CODES = [
   'invalid_request',
   'invalid_client',
@@ -84,11 +84,6 @@ export const OAUTH_ERROR_CODES = [
   'access_denied',
   'server_error',
   'temporarily_unavailable',
-  'authorization_pending',
-  'slow_down',
-  'expired_token',
-  'use_dpop_nonce',
-  'invalid_dpop_proof',
   'invalid_client_metadata',
   'invalid_redirect_uri',
 ] as const;

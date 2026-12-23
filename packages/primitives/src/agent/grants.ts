@@ -10,7 +10,7 @@ export const AGENT_GRANT_PAUSE_REASONS = ['USER', 'QUOTA'] as const;
 /** A grant's pause reason, as stored. */
 export type AgentGrantPauseReason = (typeof AGENT_GRANT_PAUSE_REASONS)[number];
 
-/** Why a grant was revoked; the leaked-credential reasons are `REFRESH_REUSE`, `CODE_REUSE` and `KEY_MISMATCH`. */
+/** Why a grant was revoked; the leaked-credential reasons are `REFRESH_REUSE` and `CODE_REUSE`. */
 export const AGENT_GRANT_REVOKED_REASONS = [
   'USER',
   'REVOKE_ALL',
@@ -19,7 +19,6 @@ export const AGENT_GRANT_REVOKED_REASONS = [
   'ACCOUNT_DELETED',
   'REFRESH_REUSE',
   'CODE_REUSE',
-  'KEY_MISMATCH',
   'TOKEN_REVOKED',
   'NO_PROJECTS',
   'IDLE',
