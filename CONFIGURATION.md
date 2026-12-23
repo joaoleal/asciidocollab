@@ -21,6 +21,39 @@ secrets and the compose file derives the URLs from your domain.
 | `ASCIIDOCOLLAB_AUTH_EMAIL_FROM`             | From address for outbound email; the API refuses to start without it   |
 | `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` | Encrypts stored git tokens (`openssl rand -base64 32`). The API refuses to start without it, even if nobody uses git sync; the git worker needs the same value. See [Git repository sync](#git-repository-sync) |
 
+## Public address
+
+**With Docker** there is one setting: the domain you give to `generate-secrets.sh`, stored as `ADC_DOMAIN` in
+`docker/.env`. The compose file derives every address below from it, except the webhook one.
+
+```bash
+./docker/generate-secrets.sh --domain docs.example.com --acme-email ops@example.com
+docker compose -f docker/docker-compose.prod.yml up -d
+```
+
+The same two commands change the domain later. The web image needs no rebuild and existing secrets are kept. Three
+things outside the stack's reach still hold the old address, so update them yourself if you use them:
+
+- the redirect URI registered with each OAuth provider ([OAuth](#oauth-guided-connect));
+- `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` ([webhooks](#live-updates-by-provider-webhook));
+- `ASCIIDOCOLLAB_AUTH_EMAIL_FROM`, if the sender is on the old domain.
+
+**Without Docker** set them one by one:
+
+| Variable                                | Read by           | Value for `https://docs.example.com`                                                      |
+|-----------------------------------------|-------------------|-------------------------------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_API_FRONTEND_URL`        | api               | `https://docs.example.com`                                                                |
+| `ASCIIDOCOLLAB_API_CORS_ORIGINS`        | api               | `https://docs.example.com`                                                                |
+| `ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS`  | collab            | `https://docs.example.com`                                                                |
+| `NEXT_PUBLIC_API_URL`                   | web, at **build** | `same-origin`, or the API's own URL when it has one                                       |
+| `NEXT_PUBLIC_COLLAB_URL`                | web, at **build** | `same-origin`, or the collab server's own `wss://` URL when it has one                    |
+| `INTERNAL_API_URL`                      | web, at run time  | The address the web server itself reaches the API on, such as `http://api:4000`           |
+
+`same-origin` makes the browser call the address of the page it has open. It needs a reverse proxy that serves
+everything on that address: `/api*`, `/auth*`, `/admin*` and `/projects*` go to the API, `/collab*` goes to the collab
+server with the `/collab` prefix removed, and the rest goes to the web app. `docker/Caddyfile` is a working example.
+`INTERNAL_API_URL` is required with `same-origin`, because the web server has no open page to take an address from.
+
 ## Real-time collaboration
 
 The web client connects directly to the collaboration WebSocket server.

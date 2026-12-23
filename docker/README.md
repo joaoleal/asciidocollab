@@ -326,6 +326,7 @@ Subsequent upgrades then work normally. A fresh install needs none of this.
 The web image is not tied to a domain: the browser calls the API and the
 collaboration server on the address of the page it has open. To change the domain,
 run `./docker/generate-secrets.sh --domain <new domain>` and then `up -d` again.
+[Public address](../CONFIGURATION.md#public-address) lists what to update outside the stack.
 
 ### Rollback
 
