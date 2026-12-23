@@ -430,7 +430,7 @@ identical to the direct interface for the same grant, and that change notices ar
 - [X] T171 [P] Add the performance tool `apps/api/tools/agent-perf.tool.ts` with a `tool:agent-perf` script measuring the read of a 1 MiB file (p95 < 300 ms), a 100-change anchored batch (p95 < 500 ms) and presence visibility (< 5 s).
 - [X] T172 [P] Record the accepted limitations in `docker/README.md`: revocation reaches streams on other API replicas within 30 s; the revision journal and claims live in collab memory and are lost on restart; the residual window of one internal call before a write; and the accepted prompt-injection residual (SEC-014).
 - [X] T173 Run every quickstart.md scenario on the dev stack and fix what fails.
-- [ ] T174 Run `/speckit-security-review-branch` over the branch and resolve its findings.
+- [X] T174 Run `/speckit-security-review-branch` over the branch and resolve its findings.
 - [ ] T175 Run the full gate with e2e (`pnpm gate`, through the `quality-gate` skill, Job 4 security scan included), then `/code-review` in a loop until zero findings.
 
 ---
