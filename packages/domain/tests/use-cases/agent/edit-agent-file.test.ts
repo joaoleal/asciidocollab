@@ -421,6 +421,38 @@ describe('EditAgentFile', () => {
       expect(await used(world)).toBe(0);
     });
 
+    it('does not refuse a batch at the limit that the instance holds for approval, nor pause the grant', async () => {
+      const world = await chapterWorld({ grant: { quotas: { editsPerDay: 1, openSuggestionsPerProject: 10, suggestionsPerProposal: 10 } } });
+      expect(await world.edit([OLD])).toMatchObject({ success: true, value: { kind: 'applied' } });
+      await world.settings.setMode('approval_required');
+
+      const result = await world.edit([LAST]);
+
+      if (!result.success || result.value.kind !== 'pending') throw new Error('expected a pending action');
+      expect(await world.pendingActions.findById(PROJECT, result.value.pendingActionId)).toMatchObject({ kind: 'DIRECT_WRITE' });
+      expect(await used(world)).toBe(1);
+      expect(await world.grants.findById(GRANT)).toMatchObject({ state: 'ACTIVE' });
+      expect(await world.text(world.file)).not.toContain('The final line.');
+    });
+
+    it('still holds an uncharged batch when approval is no longer required by the time it lands', async () => {
+      const world = await chapterWorld({ grant: { quotas: { editsPerDay: 1, openSuggestionsPerProject: 10, suggestionsPerProposal: 10 } } });
+      expect(await world.edit([OLD])).toMatchObject({ success: true, value: { kind: 'applied' } });
+      await world.settings.setMode('approval_required');
+      const begin = world.intents.begin.bind(world.intents);
+      world.intents.begin = async (...arguments_) => {
+        await world.settings.setMode('on');
+        return begin(...arguments_);
+      };
+
+      const result = await world.edit([LAST]);
+
+      if (!result.success || result.value.kind !== 'pending') throw new Error('expected a pending action');
+      expect(await world.pendingActions.findById(PROJECT, result.value.pendingActionId)).toMatchObject({ kind: 'DIRECT_WRITE' });
+      expect(await used(world)).toBe(1);
+      expect(await world.text(world.file)).not.toContain('The final line.');
+    });
+
     it('is used once by a batch that applied in part, and by one that may have applied', async () => {
       const world = await chapterWorld();
       await personRewrites(world, 'The last line.', 'A person wrote this.');

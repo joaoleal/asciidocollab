@@ -123,6 +123,8 @@ interface Attempt {
   /** Names the edit until it is settled. */
   readonly intent: AuditLogId;
   readonly allowed: AgentAuthorizationAllowed;
+  /** Whether the batch waits for a person's approval, whatever it removes. */
+  readonly forApproval: boolean;
   readonly agentName: string;
   readonly answer: Result<ApplyAnchoredEditsResult, CollaborativeWriteError>;
 }
@@ -153,7 +155,8 @@ function textBytes(edits: readonly AgentFileChange[]): number {
  * Changes a text file for an agent whose user, project and instance allow it. The changes are made to the
  * live document, each only where the text the agent read still is, so nobody's typing is lost. A batch that
  * removes a large part of the file, and every batch while the instance requires approval, waits for a
- * person instead.
+ * person instead. A batch the instance holds for approval is not charged against the day, so the day's
+ * limit never refuses it; it counts once approved and applied.
  */
 export class EditAgentFile {
   /**
@@ -179,17 +182,30 @@ export class EditAgentFile {
     const problem = await this.problemOf(input);
     if (problem !== null) return { success: false, error: problem };
 
+    const { grant, needsApproval } = allowed.value;
+    // A batch held for approval is not charged now: it counts once a person approves it and it applies.
+    if (needsApproval) return this.write(request, input, target, grant, true);
     const charged = await this.dependencies.consumeQuota.charge(
-      { grant: allowed.value.grant, ...(request.context === undefined ? {} : { context: request.context }) },
-      () => this.write(request, input, target, allowed.value.grant),
+      { grant, ...(request.context === undefined ? {} : { context: request.context }) },
+      () => this.write(request, input, target, grant, false),
       mayHaveApplied,
     );
     return charged.success ? charged.value : charged;
   }
 
-  /** Inside git's guard, hands the batch to the live side, then records and answers what it did. */
-  private async write(request: AgentReadRequest, input: AgentEditInput, target: TextFile, charged: AgentGrant): Promise<Result<AgentEditResult, AgentEditError>> {
-    const guarded = await this.dependencies.gitWriteGuard.during(input.projectId, () => this.attempt(request, input, target, charged));
+  /**
+   * Inside git's guard, hands the batch to the live side, then records and answers what it did. A batch
+   * that went uncharged because it is held for approval stays held, even when asking again no longer
+   * requires approval.
+   */
+  private async write(
+    request: AgentReadRequest,
+    input: AgentEditInput,
+    target: TextFile,
+    charged: AgentGrant,
+    forApproval: boolean,
+  ): Promise<Result<AgentEditResult, AgentEditError>> {
+    const guarded = await this.dependencies.gitWriteGuard.during(input.projectId, () => this.attempt(request, input, target, charged, forApproval));
     if (!guarded.success) return guarded;
     if (!guarded.value.success) return guarded.value;
     const attempt = guarded.value.value;
@@ -232,12 +248,13 @@ export class EditAgentFile {
     return edits.length === 0 ? new ValidationError('A batch holds at least one change') : null;
   }
 
-  /** Asks once more and hands the charged batch to the live side. */
+  /** Asks once more and hands the batch, charged or held for approval, to the live side. */
   private async attempt(
     request: AgentReadRequest,
     input: AgentEditInput,
     target: TextFile,
     charged: AgentGrant,
+    heldForApproval: boolean,
   ): Promise<Result<Attempt, AgentRefusedError>> {
     const { clients, collaboration, clock, collabDeadlineMs } = this.dependencies;
     const agentName = await agentNameOf(clients, charged);
@@ -251,18 +268,19 @@ export class EditAgentFile {
       return allowed;
     }
     const { grant, policy, needsApproval } = allowed.value;
+    const forApproval = heldForApproval || needsApproval;
     const answer = await collaboration.applyAnchoredEdits({
       document: { projectId: input.projectId, yjsStateId: target.document.yjsStateId },
       baseVersion: input.baseVersion,
       mode: input.mode,
       deletionThreshold: { percent: policy.deletionThresholdPercent, chars: policy.deletionThresholdChars },
-      hold: needsApproval,
+      hold: forApproval,
       approved: false,
       attribution: { userId: grant.userId, grantId: grant.id, agentName },
       edits: input.edits,
       deadline: new Date(clock.now().getTime() + collabDeadlineMs),
     });
-    return { success: true, value: { intent: kept.id, allowed: allowed.value, agentName, answer } };
+    return { success: true, value: { intent: kept.id, allowed: allowed.value, forApproval, agentName, answer } };
   }
 
   /** Drops what was kept of an edit that changed nothing. The answer stands when that fails; the sweep then says it may have been made. */
@@ -279,7 +297,7 @@ export class EditAgentFile {
     request: AgentReadRequest,
     input: AgentEditInput,
     { file, document }: TextFile,
-    { intent, allowed: { grant, needsApproval }, agentName, answer }: Attempt,
+    { intent, allowed: { grant }, forApproval, agentName, answer }: Attempt,
   ): Promise<Result<AgentEditResult, AgentEditError>> {
     const landed = { grant, agentName, file, document, approval: null, context: request.context };
     // The record takes the place of what was kept, in one step; when that fails the sweep records the edit.
@@ -307,7 +325,7 @@ export class EditAgentFile {
           grant,
           agentName,
           projectId: input.projectId,
-          kind: needsApproval ? 'DIRECT_WRITE' : 'OVERSIZE_EDIT',
+          kind: forApproval ? 'DIRECT_WRITE' : 'OVERSIZE_EDIT',
           requestedById: null,
           payload: heldEditPayload(file.id, held),
           effects: editEffects({ path: agentPath(file), changes: held, removedChars: result.removedChars, documentChars: result.documentChars }),
