@@ -122,6 +122,35 @@ describe('tool results from agent-interface answers', () => {
     expect(texts(result).at(-1)).toBe('More results: call again with cursor "abc=".');
   });
 
+  it('names an error labelled JSON whose body is no JSON by its status only', () => {
+    const result = toolResultOf(answer(502, JSON_TYPE, Buffer.from('<html>upstream secret page</html>')));
+
+    expect(result.isError).toBe(true);
+    expect(texts(result)).toEqual([JSON.stringify({ status: 502, detail: 'The agent interface could not answer.' })]);
+  });
+
+  it('words the header notice for a single changed file, none of it in a claimed region', () => {
+    const [notice] = texts(toolResultOf(answer(204, { 'agent-changes': 'files=1' })));
+
+    expect(notice).toMatch(/^Others changed 1 file you have open since you last read them, 0 of them inside a region you claimed/);
+  });
+
+  it('finds the next page past link entries that are not URIs or not the next page', () => {
+    const link = 'garbage, </agent/v1/projects?cursor=prev>; rel="prev", </agent/v1/projects?cursor=next>; rel="next"';
+
+    const result = toolResultOf(answer(200, { ...JSON_TYPE, link }, { items: [] }));
+
+    expect(texts(result).at(-1)).toBe('More results: call again with cursor "next".');
+  });
+
+  it('gives a binary answer with no stored type and no resource address a generic type and address', () => {
+    const result = toolResultOf(answer(200, {}, Buffer.from([1, 2, 3])));
+
+    expect(result.content).toEqual([
+      { type: 'resource', resource: { uri: 'asciidocollab://unknown', mimeType: 'application/octet-stream', blob: Buffer.from([1, 2, 3]).toString('base64') } },
+    ]);
+  });
+
   it('names a status with no body, such as an unchanged file', () => {
     expect(texts(toolResultOf(answer(304, { etag: '"5"' })))).toEqual([JSON.stringify({ status: 304, version: '"5"' })]);
     expect(texts(toolResultOf(answer(204, {})))).toEqual([JSON.stringify({ status: 204 })]);

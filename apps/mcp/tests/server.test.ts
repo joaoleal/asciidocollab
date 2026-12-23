@@ -1,3 +1,5 @@
+import { request } from 'node:http';
+import { connect } from 'node:net';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { startMcpHarness } from './helpers/mcp-harness.js';
 import type { McpHarness } from './helpers/mcp-harness.js';
@@ -432,6 +434,149 @@ describe('the MCP server over Streamable HTTP', () => {
 
     expect(response.status).toBe(401);
     expect(response.headers.get('www-authenticate')).toContain('error="invalid_dpop_proof"');
+  });
+
+  it('opens no session when the agent interface answers /me with something that names no grant', async () => {
+    const answers = [
+      { status: 200, headers: { 'content-type': 'application/json' }, bytes: Buffer.from('not json') },
+      { status: 200, json: ['not', 'an', 'object'] },
+      { status: 200, json: { grant: { projects: [] } } },
+    ];
+    const statuses: number[] = [];
+    for (const answer of answers) {
+      h.api.route('GET', '/me', () => answer);
+      const response = await post(h, h.authHeaders(h.agent(GRANT)));
+      statuses.push(response.status);
+    }
+
+    expect(statuses).toEqual([502, 502, 502]);
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  it('answers 502, not 401, when the authorization server cannot be reached for the exchange', async () => {
+    await h.api.stop();
+
+    const response = await post(h, h.authHeaders(h.agent(GRANT)));
+
+    expect(response.status).toBe(502);
+    expect(response.headers.get('www-authenticate')).toBeNull();
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  it('refuses live callers while its proof memory is full, and takes them again once the remembered proofs age out', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxRememberedProofs: 1 });
+    meRoute(h);
+    const agent = h.agent(GRANT);
+    const opened = await post(h, h.authHeaders(agent));
+    await opened.text();
+    const onSession = { 'mcp-session-id': opened.headers.get('mcp-session-id') ?? '', 'mcp-protocol-version': LATEST_PROTOCOL_VERSION };
+
+    const onFullMemory = await post(h, { ...h.authHeaders(agent), ...onSession }, TOOLS_LIST);
+    const newSession = await post(h, h.authHeaders(h.agent(GRANT)));
+    const renewedAgent = { key: agent.key, token: 'renewed-token' };
+    h.api.issueMcpToken(renewedAgent.token, GRANT, agent.key.thumbprint);
+    const renewed = await post(h, { ...h.authHeaders(renewedAgent), ...onSession }, TOOLS_LIST);
+    const realNow = Date.now.bind(Date);
+    const later = realNow() + 2 * 60_000 + 1000;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => later);
+    try {
+      const agedOut = await post(h, { ...h.authHeaders(agent), ...onSession }, TOOLS_LIST);
+
+      expect([opened.status, onFullMemory.status, newSession.status, renewed.status, agedOut.status]).toEqual([200, 401, 401, 401, 200]);
+      expect(onFullMemory.headers.get('www-authenticate')).toContain('error="invalid_dpop_proof"');
+      expect(h.mcp.sessionCount()).toBe(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('refuses a body over its limit that declares no length, once it has read past the limit', async () => {
+    const agent = h.agent(GRANT);
+    const status = await new Promise<number>((resolve, reject) => {
+      const url = new URL(h.localUrl);
+      const sent = request(
+        { host: url.hostname, port: url.port, path: url.pathname, method: 'POST', headers: { ...MCP_POST, ...h.authHeaders(agent), 'transfer-encoding': 'chunked' } },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode ?? 0);
+        },
+      );
+      sent.on('error', reject);
+      sent.end(Buffer.alloc(h.mcp.bodyLimit + 1, 0x20));
+    });
+
+    expect(status).toBe(413);
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  it('does not count an upload its client abandons midway as a failed authentication, and keeps serving', async () => {
+    await h.stop();
+    h = await startMcpHarness({ failedAuthentication: { max: 1, windowMs: 60_000 } });
+    meRoute(h);
+    const agent = h.agent(GRANT);
+    const url = new URL(h.localUrl);
+    const credentials = h.authHeaders(agent);
+    await new Promise<void>((resolve, reject) => {
+      const socket = connect(Number(url.port), url.hostname, () => {
+        const head = [
+          `POST ${url.pathname} HTTP/1.1`,
+          `host: ${url.host}`,
+          'content-type: application/json',
+          'accept: application/json, text/event-stream',
+          `authorization: ${credentials['authorization'] ?? ''}`,
+          `dpop: ${credentials['dpop'] ?? ''}`,
+          'content-length: 1000',
+        ];
+        socket.write(`${head.join('\r\n')}\r\n\r\n{"jsonrpc":`, () => {
+          setTimeout(() => {
+            socket.destroy();
+            resolve();
+          }, 100);
+        });
+      });
+      socket.on('error', reject);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const next = await post(h, h.authHeaders(agent));
+
+    expect(next.status).toBe(200);
+  });
+
+  it('keeps no session for an initialize request the transport refuses', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxSessionsPerGrant: 1 });
+    meRoute(h);
+
+    const refused = await post(h, { ...h.authHeaders(h.agent(GRANT)), accept: 'application/json' });
+    const sessionsAfterRefusal = h.mcp.sessionCount();
+    const accepted = await post(h, h.authHeaders(h.agent(GRANT)));
+
+    expect(refused.status).toBe(406);
+    expect(sessionsAfterRefusal).toBe(0);
+    expect(accepted.status).toBe(200);
+  });
+
+  it('forgets the address counted first once it counts failures for as many addresses as it tracks', async () => {
+    await h.stop();
+    h = await startMcpHarness({ trustedProxies: ['127.0.0.1'], failedAuthentication: { max: 1, windowMs: 60_000 } });
+    const fail = async (address: string): Promise<number> => {
+      const response = await post(h, { authorization: 'DPoP wrong', dpop: 'wrong', 'x-forwarded-for': address });
+      await response.arrayBuffer();
+      return response.status;
+    };
+    const first = [await fail('203.0.113.1'), await fail('203.0.113.1')];
+    const others = Array.from({ length: 10_000 }, (_, index) => `10.0.${Math.floor(index / 256)}.${index % 256}`);
+    for (let start = 0; start < others.length; start += 250) {
+      await Promise.all(others.slice(start, start + 250).map(fail));
+    }
+
+    const forgotten = await fail('203.0.113.1');
+    const stillCounted = await fail(others.at(-1) ?? '');
+
+    expect(first).toEqual([401, 429]);
+    expect([forgotten, stillCounted]).toEqual([401, 429]);
   });
 
   it('answers its health check without credentials', async () => {

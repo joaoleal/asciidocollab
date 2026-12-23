@@ -26,10 +26,11 @@ function uri(fileId: string): string {
  * Waits until a condition holds.
  *
  * @param condition - What to wait for.
- * @returns Resolves once it holds; rejects after two seconds.
+ * @param timeoutMs - How long to wait before giving up.
+ * @returns Resolves once it holds; rejects after the timeout.
  */
-async function until(condition: () => boolean): Promise<void> {
-  const deadline = Date.now() + 2000;
+async function until(condition: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   while (!condition()) {
     if (Date.now() > deadline) throw new Error('timed out');
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -259,6 +260,44 @@ describe('the MCP resources of project files', () => {
 
     expect(h.mcp.sessionCount()).toBe(1);
     await client.close();
+  });
+
+  it('retries a stream the agent interface refuses to reopen a bounded number of times, then once per request of the session', async () => {
+    const { client } = await h.connect(h.agent(GRANT));
+    await client.subscribeResource({ uri: uri(TEXT_FILE) });
+    await until(() => streams.length === 1);
+    h.api.route('GET', '/projects/{p}/events', () => ({
+      status: 503,
+      json: { type: 'https://asciidocollab.dev/problems/unavailable', title: 'Service Unavailable', status: 503 },
+    }));
+    const eventCalls = (): number => h.api.calls.filter((call) => call.url.endsWith('/events')).length;
+
+    streams[0]?.end();
+    await until(() => eventCalls() === 4, 6000);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const afterRetries = eventCalls();
+    await client.listTools();
+    await until(() => eventCalls() === 5);
+    await client.listTools();
+    await until(() => eventCalls() === 6);
+
+    expect(afterRetries).toBe(4);
+  });
+
+  it('keeps the session when access to a project ends after the held token is due for renewal, leaving its next request to tell', async () => {
+    h.api.exchangedLifetimeSeconds = 1;
+    const { client } = await h.connect(h.agent(GRANT));
+    await client.subscribeResource({ uri: uri(TEXT_FILE) });
+    await until(() => streams.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    streams[0]?.write(`event: access-revoked\ndata: ${JSON.stringify({ reason: 'role' })}\n\n`);
+    streams[0]?.end();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(h.mcp.sessionCount()).toBe(1);
+    const tools = await client.listTools();
+    expect(tools.tools.length).toBeGreaterThan(0);
   });
 
   it('ends the session, and with it every stream it holds, once the MCP token it was opened with is revoked', async () => {
