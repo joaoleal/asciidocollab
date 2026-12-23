@@ -1,4 +1,5 @@
 import {
+  MAX_INCLUDED_CHARACTERS,
   assembleIncludes,
   type AssembleIncludesDependencies,
   type SandboxPathResolver,
@@ -135,6 +136,44 @@ describe('assembleIncludes shared primitive', () => {
     expect(result.content).toBe('Part body');
   });
 
+  it('takes no include target from an entry inside a region the render skips', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': ':partsdir: web\nifdef::backend-pdf[]\n:partsdir: print\nendif::[]\ninclude::{partsdir}/c.adoc[]',
+      'web/c.adoc': 'Web part',
+      'print/c.adoc': 'Print part',
+    }), { seedAttributes: new Map([['backend-html5', '']]) });
+    expect(result.content).toContain('Web part');
+    expect(result.content).not.toContain('Print part');
+  });
+
+  it('hide mode carries no entry out of a region the render skips', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::child.adoc[]',
+      'child.adoc': ':kept: yes\nifdef::backend-pdf[]\n:skipped: yes\nText {set:inline:yes}\nendif::[]\nHello',
+    }), { showIncludes: false, seedAttributes: new Map([['backend-html5', '']]) });
+    expect(result.content).toContain(':kept: yes');
+    expect(result.content).not.toContain('skipped');
+    expect(result.content).not.toContain('inline');
+  });
+
+  it('expands no include past its share of included characters', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::big.adoc[]\ninclude::big.adoc[]\ninclude::big.adoc[]',
+      'big.adoc': 'x'.repeat(100),
+    }), { maxIncludedCharacters: 250 });
+    expect(result.content.split('x'.repeat(100))).toHaveLength(3);
+    expect(result.unresolved).toEqual([{ from: 'main.adoc', target: 'big.adoc', reason: 'limit' }]);
+  });
+
+  it('bounds the included characters by default', () => {
+    expect(MAX_INCLUDED_CHARACTERS).toBeGreaterThan(0);
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'include::big.adoc[]\n'.repeat(3),
+      'big.adoc': 'x'.repeat(Math.ceil(MAX_INCLUDED_CHARACTERS / 2)),
+    }));
+    expect(result.unresolved).toEqual([{ from: 'main.adoc', target: 'big.adoc', reason: 'limit' }]);
+  });
+
   it('hide mode suppresses the body but preserves attribute state via a placeholder', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'include::child.adoc[]',
@@ -153,6 +192,16 @@ describe('assembleIncludes shared primitive', () => {
     expect(result.sourceMap).toBeDefined();
     expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
     expect(result.sourceMap!.lineToSource[0]).toEqual({ path: 'main.adoc', sourceLine: 1 });
+  });
+
+  it.each(['lines=3..4', 'tag=part'])('maps a part an include with %s takes to its lines in the file', (selector) => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': `include::child.adoc[${selector}]`,
+      'child.adoc': 'One\n// tag::part[]\nThree\nFour\n// end::part[]',
+    }), { withSourceMap: true });
+    const lines = result.content.split('\n');
+    expect(result.sourceMap!.lineToSource[lines.indexOf('Three')]).toEqual({ path: 'child.adoc', sourceLine: 3 });
+    expect(result.sourceMap!.lineToSource[lines.indexOf('Four')]).toEqual({ path: 'child.adoc', sourceLine: 4 });
   });
 });
 
@@ -944,5 +993,29 @@ describe('assembleIncludes hide mode under a two-line document title', () => {
   it('shows one after a two-line section title, which opens no header', () => {
     const result = assembleIncludes('main.adoc', deps({ 'main.adoc': 'Part\n----\ninclude::ch1.adoc[]', 'ch1.adoc': 'Text' }), hide);
     expect(result.content).toBe('Part\n----\n[placeholder ch1.adoc]');
+  });
+});
+
+/** A main file with one include per doctype, under `header`, and the two parts it includes. */
+function doctypeFiles(header: string): Record<string, string> {
+  return {
+    'main.adoc': `${header}ifdef::doctype-article[]\ninclude::a.adoc[]\nendif::[]\nifdef::backend-html5-doctype-book[]\ninclude::b.adoc[]\nendif::[]\n`,
+    'a.adoc': 'Article part',
+    'b.adoc': 'Book part',
+  };
+}
+
+describe('assembleIncludes decides doctype regions by the document\'s doctype', () => {
+  const html = new Map([['backend', 'html5'], ['basebackend', 'html'], ['doctype', 'article'], ['doctype-article', ''], ['backend-html5-doctype-article', '']]);
+
+  it('follows a header doctype rather than the seeded flags', () => {
+    const { content } = assembleIncludes('main.adoc', deps(doctypeFiles('= Book\n:doctype: book\n\n')), { seedAttributes: html });
+    expect(content).toContain('Book part');
+    expect(content).not.toContain('Article part');
+  });
+
+  it('treats a document no one gives a doctype as an article', () => {
+    const { content } = assembleIncludes('main.adoc', deps(doctypeFiles('')), { seedAttributes: new Map([['backend', 'pdf']]) });
+    expect(content).toContain('Article part');
   });
 });

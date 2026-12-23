@@ -23,7 +23,7 @@ import type {
   ShimOutput,
 } from '@asciidocollab/asciidoc-pdf';
 
-import { flattenMermaidLabelTspans } from './mermaid-svg';
+import { flattenMermaidLabelTspans, solidifyMermaidColors } from './mermaid-svg';
 
 const DIAGRAM_KIND: ShimKind = 'diagram';
 const SVG_FORMAT: ShimAssetFormat = 'svg';
@@ -106,8 +106,8 @@ export function createMermaidShim(renderer: MermaidRenderer = defaultMermaidRend
       try {
         const svg = await renderer(buildMermaidConfig(), input.source);
         // Flatten mermaid's nested per-word label tspans so prawn-svg lays the text out correctly in the
-        // exported PDF (this is the PDF render path; the on-screen preview uses mermaid's output as-is).
-        return succeed(flattenMermaidLabelTspans(svg));
+        // exported PDF, and write its colours in a form prawn-svg reads (this is the PDF render path; the on-screen preview uses mermaid's output as-is).
+        return succeed(solidifyMermaidColors(flattenMermaidLabelTspans(svg)));
       } catch (error) {
         return fail(error);
       }

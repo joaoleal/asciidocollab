@@ -570,15 +570,13 @@ function toVfsPath(relativePath: string): string {
 }
 
 /**
- * The `image::`/`image:` target that points at a `.gen` asset. The convert pins `base_dir` to the
- * project mount root (`/project`) and resolves every relative image target against it (that is how
- * `image::sub/pic.png[]` resolves the same from a root document in any subfolder), so the reference is
- * ALWAYS project-root-relative — `.gen/<filename>`, never prefixed with `../`. A document-relative
- * (`../.gen/…`) form would escape the project root for a root document that lives in a subfolder (e.g.
- * `New Folder/doc.adoc` → `/.gen/…`), so the asset — written under `/project/.gen` — would not embed.
+ * The `image::`/`image:` target that points at a `.gen` asset: its absolute path. The convert resolves a
+ * relative target under `:imagesdir:`, so in a document that sets one (`images`) a relative reference
+ * would look for the generated file in the author's own folder. An absolute path skips `imagesdir`, and
+ * it stays inside `base_dir` (`/project`), which is all the engine's safe mode asks of it.
  */
 function genReference(filename: string): string {
-  return `${GEN_DIR_NAME}/${filename}`;
+  return `${GEN_DIR_PATH}/${filename}`;
 }
 
 // ---------------------------------------------------------------------------

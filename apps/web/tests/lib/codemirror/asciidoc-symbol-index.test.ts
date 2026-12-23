@@ -1,3 +1,4 @@
+import { PDF_RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
 import {
   buildProjectSymbolIndex,
   makeIncludeResolver,
@@ -223,6 +224,90 @@ describe('makeIncludeResolver (Constitution IX sandbox)', () => {
 });
 
 describe('buildProjectSymbolIndex attribute scopes', () => {
+  test('an imagesdir set by a file included in the header applies to the images below it', () => {
+    const files: Record<string, string> = { main: '= T\ninclude::chapter1.adoc[]\n\nimage::x.png[]\n', chapter1: ':imagesdir: images\n' };
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf);
+
+    const [scope] = index.attributeScopesAt('main', [files.main.indexOf('image::')]);
+    expect(scope.get('imagesdir')).toBe('images');
+  });
+
+  test('reads and parses an included file once for every scope one index answers', () => {
+    const files: Record<string, string> = { main: '= T\ninclude::chapter1.adoc[]\n\nimage::x.png[]\n', chapter1: ':imagesdir: images\n' };
+    const reads: string[] = [];
+    const index = buildProjectSymbolIndex('main', (id) => {
+      reads.push(id);
+      return files[id] ?? null;
+    }, resolveInclude, 'main', pathOf);
+    const position = files.main.indexOf('image::');
+    reads.length = 0;
+
+    for (let call = 0; call < 3; call += 1) {
+      expect(index.attributeScopesAt('main', [position])[0].get('imagesdir')).toBe('images');
+    }
+
+    expect(reads.filter((id) => id === 'chapter1')).toHaveLength(1);
+  });
+
+  test('decides the include tree, the inherited attributes and offsets with the project\'s render options', () => {
+    const files: Record<string, string> = {
+      main: 'ifeval::["{doctype}" == "book"]\n:imagesdir: book-img\n:leveloffset: +1\ninclude::chapter1.adoc[]\nendif::[]\n',
+      chapter1: 'image::x.png[]\n',
+    };
+    const options = new Map([['doctype', 'book']]);
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf, () => options);
+
+    expect(index.tree.nodes).toEqual(['main', 'chapter1']);
+    expect(index.inheritedAttributes('chapter1').get('imagesdir')).toBe('book-img');
+    expect(index.inheritedOffset('chapter1')).toBe(1);
+    expect(index.gatingAttributes().get('doctype')).toBe('book');
+  });
+
+  test('starts a file\'s regions from what it inherits, with the render options its includers unset hidden', () => {
+    const files: Record<string, string> = { main: ':draft!:\n:flavor: dark\ninclude::chapter1.adoc[]\n', chapter1: '== One\n' };
+    const options = new Map([['draft', ''], ['doctype', 'book']]);
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf, () => options);
+
+    const start = index.regionStart('chapter1');
+    expect(start.has('draft')).toBe(false);
+    expect(start.get('flavor')).toBe('dark');
+    expect(start.has('doctype-book')).toBe(true);
+    expect(start.has('backend-html5')).toBe(true);
+  });
+
+  test('the PDF render takes its own conditional branches', () => {
+    const files: Record<string, string> = {
+      main: 'ifdef::backend-html5[]\n:imagesdir: web\nendif::[]\nifdef::backend-pdf[]\ninclude::chapter1.adoc[]\nendif::[]\n\nimage::x.png[]\n',
+      chapter1: ':imagesdir: print\n',
+    };
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf);
+    const position = files.main.indexOf('image::');
+
+    expect(index.attributeScopesAt('main', [position])[0].get('imagesdir')).toBe('web');
+    expect(index.attributeScopesAt('main', [position], undefined, PDF_RENDER_INTRINSIC_ATTRIBUTES)[0].get('imagesdir')).toBe('print');
+  });
+
+  test('a file included only under a render option inherits what its includer sets', () => {
+    const files: Record<string, string> = {
+      main: ':imagesdir: images\n\nifeval::["{doctype}" == "book"]\ninclude::chapter1.adoc[]\nendif::[]\n',
+      chapter1: 'image::x.png[]\n',
+    };
+    const options = new Map([['doctype', 'book']]);
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf, () => options);
+
+    expect(index.attributeScopesAt('chapter1', [0])[0].get('imagesdir')).toBe('images');
+  });
+
+  test('a file only the PDF render includes inherits what its includer sets', () => {
+    const files: Record<string, string> = {
+      main: ':imagesdir: images\n\nifdef::backend-pdf[]\ninclude::chapter1.adoc[]\nendif::[]\n',
+      chapter1: 'image::x.png[]\n',
+    };
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf);
+
+    expect(index.attributeScopesAt('chapter1', [0], undefined, PDF_RENDER_INTRINSIC_ATTRIBUTES)[0].get('imagesdir')).toBe('images');
+  });
+
   test('an imagesdir the main file unsets above the include unsets the project render option too', () => {
     // Asciidoctor.js 4.0.8 with the render option `imagesdir=proj@` renders the chapter's
     // `image::x.png[]` as `src="x.png"` when main.adoc unsets imagesdir above the include.

@@ -292,6 +292,7 @@ export function ThemeEditor({
     view.current = instance;
     setMountedView(instance);
     setThemeText(instance.state.doc.toString());
+    setCursor({ line: 1, col: 1, totalLines: instance.state.doc.lines });
 
     return () => {
       instance.destroy();

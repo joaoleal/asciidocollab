@@ -1,6 +1,6 @@
 import { ViewPlugin, Decoration, EditorView, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { RangeSetBuilder, type Extension } from '@codemirror/state';
-import { ConditionalRegionStack } from '@/lib/asciidoc/conditional-regions';
+import { regionLines } from '@/lib/asciidoc/region-scope';
 import { refreshCrossDocumentAttributesEffect } from '@/lib/codemirror/cross-document-attributes';
 
 /**
@@ -35,14 +35,15 @@ export interface DimmedRange {
 
 /**
  * Compute the character ranges of every line that sits inside a conditional branch which resolves
- * INACTIVE for `scope`. A region is active only when every enclosing conditional evaluates true;
+ * INACTIVE, deciding each region in document order from `scope`: an attribute the file sets above a
+ * region decides it, one it sets below does not. A region is active only when every enclosing conditional evaluates true;
  * nesting compounds (an inner region inside an inactive outer region stays inactive regardless of its
  * own test). The directive lines themselves (`ifdef`/`endif`/…) are NOT dimmed — only the guarded
  * body content. Unbalanced `endif::[]` is tolerated (an empty stack pop is a no-op). Empty body lines
  * yield no zero-length range. Mirrors the outline's inactive-region scan so the two agree.
  *
  * @param documentText - The open file's full text.
- * @param scope - The resolved attribute values (lowercase name → value) for the open file.
+ * @param scope - The attributes in effect at the top of the open file (lowercase name → value).
  * @returns The dimmed line ranges in document order.
  */
 export function computeDimmedRanges(
@@ -50,15 +51,13 @@ export function computeDimmedRanges(
   scope: ReadonlyMap<string, string> = EMPTY_SCOPE,
 ): DimmedRange[] {
   const ranges: DimmedRange[] = [];
-  // The shared region stack — same authority the outline uses, so the two agree. A single-line
-  // `ifdef::name[text]` content form is NOT a region opener, so it never dims the lines below it.
-  const stack = new ConditionalRegionStack();
+  // The shared document-order walk — the one the outline excludes headings by, so the two agree.
+  const { inactive, directive } = regionLines(documentText, scope);
   let cursor = 0;
-  for (const line of documentText.split('\n')) {
-    // A directive line (region opener/closer) moves the stack and is itself never dimmed; a body line
-    // inside an inactive branch (any enclosing region inactive) has its content dimmed.
-    const kind = stack.applyLine(line, scope);
-    if (kind === null && !stack.isActive() && line.length > 0) {
+  for (const [index, line] of documentText.split('\n').entries()) {
+    // A directive line moves the regions and is itself never dimmed; a body line inside a skipped
+    // region has its content dimmed.
+    if (!directive[index + 1] && inactive[index + 1] && line.length > 0) {
       ranges.push({ from: cursor, to: cursor + line.length });
     }
     cursor += line.length + 1;
@@ -78,11 +77,11 @@ function buildDecorations(view: EditorView, getScope: () => ReadonlyMap<string, 
 
 /**
  * CM6 extension that dims the content of inactive conditional branches in the open file.
- * `getScope` supplies the file's resolved cross-document attribute scope (lowercase name → value) from
- * the project symbol index; it is read lazily so {@link refreshCrossDocumentAttributesEffect}
+ * `getScope` supplies the attributes in effect at the top of the file (lowercase name → value): what it
+ * inherits, over the renderer's attributes and the project's render options; it is read lazily so {@link refreshCrossDocumentAttributesEffect}
  * re-evaluates the dimming once the controlling attributes change, without a document edit.
  *
- * @param getScope - Returns the open file's resolved cross-document attribute scope (default ∅).
+ * @param getScope - Returns the attributes in effect at the top of the open file (default ∅).
  * @returns The conditional-dimming view plugin.
  */
 export function asciidocConditionalDimming(

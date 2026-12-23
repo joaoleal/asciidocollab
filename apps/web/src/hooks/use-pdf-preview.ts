@@ -307,8 +307,17 @@ export function usePdfPreview({
     prerenderAbortReference.current = controller;
 
     const delta = changedPathsReference.current;
-    void prerendererReference.current!
-      .prerender(documentTextOf(pending), { signal: controller.signal })
+    const prerenderer = prerendererReference.current!;
+    // Started at once, as a newer render supersedes it; a failure while gathering the text is caught
+    // below like a failure of the pre-pass itself.
+    const prerendering = (() => {
+      try {
+        return prerenderer.prerender(documentTextOf(pending).text, { signal: controller.signal });
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    })();
+    void prerendering
       // The pre-pass is main-thread work that can fail on its own terms — the mermaid engine failing
       // to load, a block the detector chokes on. Its failure must not take the render with it: the
       // render is posted anyway, simply with nothing pre-seeded, and the worker's own mermaid handling

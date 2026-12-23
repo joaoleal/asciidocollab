@@ -136,7 +136,7 @@ async function runStage(context: StageContext, vfs: PipelineVfs): Promise<string
 
 /** The single `.gen/<hash>.<ext>` filename an `image::`/`image:` line points at. */
 function genFilenameOf(rewritten: string): string {
-  const match = rewritten.match(/image::?\.gen\/([^[\]]+)\[/);
+  const match = rewritten.match(/image::?\/project\/\.gen\/([^[\]]+)\[/);
   if (match === null) {
     throw new Error(`no generated image reference in:\n${rewritten}`);
   }

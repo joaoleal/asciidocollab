@@ -69,6 +69,7 @@ interface HarnessAlignment {
   readonly scratchCapturesExcluded: boolean;
   readonly pagesWithinDocument: boolean;
   readonly paddingInert: boolean;
+  readonly generatedImagesEmbedded: boolean;
   readonly pageCount: number;
   readonly maxMappedPage: number;
   readonly rows: readonly HarnessAlignmentRow[];
@@ -82,6 +83,12 @@ interface HarnessSummary {
   readonly determinism: HarnessDeterminism;
   readonly sourceMap: HarnessSourceMap;
   readonly alignment: HarnessAlignment;
+  readonly chapterPages: {
+    readonly heading: number;
+    readonly headingPages: readonly number[];
+    readonly body: number;
+    readonly before: number;
+  };
   readonly suggestedWarmBudgetMs: number;
 }
 
@@ -122,6 +129,13 @@ function stringArray(value: unknown, location: string): string[] {
   });
 }
 
+function numberArray(value: unknown, location: string): number[] {
+  if (!Array.isArray(value)) {
+    throw new TypeError(`Expected an array at ${location}, got ${typeof value}`);
+  }
+  return value.map((item, index) => numberAt(item, `${location}[${String(index)}]`));
+}
+
 function booleanRecord(value: unknown, location: string): Record<string, boolean> {
   const source = record(value, location);
   const out: Record<string, boolean> = {};
@@ -140,6 +154,7 @@ function parseSummary(value: unknown): HarnessSummary {
   const sizes = record(root['sizes'], 'sizes');
   const highlighting = record(root['highlighting'], 'highlighting');
   const determinism = record(root['determinism'], 'determinism');
+  const chapterPages = record(root['chapterPages'], 'chapterPages');
   const sourceMap = record(root['sourceMap'], 'sourceMap');
   return {
     ran: true,
@@ -195,6 +210,12 @@ function parseSummary(value: unknown): HarnessSummary {
       sample: sourceMapSample(sourceMap['sample'], 'sourceMap.sample'),
     },
     alignment: parseAlignment(root['alignment']),
+    chapterPages: {
+      heading: numberAt(chapterPages['heading'], 'chapterPages.heading'),
+      headingPages: numberArray(chapterPages['headingPages'], 'chapterPages.headingPages'),
+      body: numberAt(chapterPages['body'], 'chapterPages.body'),
+      before: numberAt(chapterPages['before'], 'chapterPages.before'),
+    },
     suggestedWarmBudgetMs: numberAt(root['suggestedWarmBudgetMs'], 'suggestedWarmBudgetMs'),
   };
 }
@@ -215,6 +236,7 @@ function parseAlignment(value: unknown): HarnessAlignment {
     ),
     pagesWithinDocument: booleanAt(source['pagesWithinDocument'], 'alignment.pagesWithinDocument'),
     paddingInert: booleanAt(source['paddingInert'], 'alignment.paddingInert'),
+    generatedImagesEmbedded: booleanAt(source['generatedImagesEmbedded'], 'alignment.generatedImagesEmbedded'),
     pageCount: numberAt(source['pageCount'], 'alignment.pageCount'),
     maxMappedPage: numberAt(source['maxMappedPage'], 'alignment.maxMappedPage'),
     rows: rows.map((item, index) => {
@@ -350,6 +372,10 @@ describe('Asciidoctor-PDF engine (real wasm)', () => {
     expect(summary.alignment.paddingInert).toBe(true);
   });
 
+  it('embeds the generated diagram and formula images in a document that sets imagesdir', () => {
+    expect(summary.alignment.generatedImagesEmbedded).toBe(true);
+  });
+
   it('stamps the exact source origin on the right side of an include boundary', () => {
     // The origin stamp reads `provenance[lineno - 1]`, so a shifted `lineno` does not merely land on
     // the wrong line — near an include boundary it names the wrong FILE, and click-to-source opens a
@@ -368,6 +394,14 @@ describe('Asciidoctor-PDF engine (real wasm)', () => {
     expect(summary.alignment.pageCount).toBeGreaterThan(0);
     expect(summary.alignment.maxMappedPage).toBeLessThanOrEqual(summary.alignment.pageCount);
     expect(summary.alignment.pagesWithinDocument).toBe(true);
+  });
+
+  it('maps a chapter heading to the page it is printed on, after its page break', () => {
+    expect(summary.chapterPages.before).toBeGreaterThan(0);
+    expect(summary.chapterPages.body).toBeGreaterThan(summary.chapterPages.before);
+    expect(summary.chapterPages.heading).toBe(summary.chapterPages.body);
+    // No second position for the heading may stay behind where the previous chapter ended.
+    expect(summary.chapterPages.headingPages).toEqual([summary.chapterPages.body]);
   });
 
   it('records each list line at its own layout position, not a shared approximation', () => {

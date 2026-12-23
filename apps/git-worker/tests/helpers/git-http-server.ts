@@ -192,6 +192,14 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
           CONTENT_LENGTH: String(body.length),
         },
       });
+      // The backend answers some requests without reading the body (a refused push, a GET, a
+      // missing repository) and may exit before or while it is written; the write then fails with
+      // EPIPE. Like a real CGI host, drop the unread rest and serve the answer the backend gave.
+      // Any other stdin failure is the server's own fault and surfaces as a 502.
+      let stdinFailure: Error | undefined;
+      child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EPIPE') stdinFailure = error;
+      });
       const outChunks: Buffer[] = [];
       child.stdout.on('data', (chunk: Buffer) => outChunks.push(chunk));
       child.on('close', () => {
@@ -212,6 +220,11 @@ export async function startGitHttpServer(options: GitHttpServerOptions): Promise
           } else {
             headers[key] = value;
           }
+        }
+        if (stdinFailure !== undefined) {
+          response.writeHead(502, { 'Content-Type': 'text/plain' });
+          response.end(`git http-backend's stdin failed: ${stdinFailure.message}`);
+          return;
         }
         response.writeHead(status, headers);
         response.end(responseBody);

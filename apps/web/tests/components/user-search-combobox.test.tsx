@@ -60,6 +60,15 @@ describe('UserSearchCombobox', () => {
     expect(screen.getByRole('textbox')).toHaveValue('Alice (alice@example.com)');
   });
 
+  test('is empty again once the selected user is added and the selection cleared', async () => {
+    const { rerender } = render(<UserSearchCombobox projectId="p1" value={null} onChange={jest.fn()} />);
+    type('al');
+    fireEvent.mouseDown(await screen.findByText('Alice'));
+    rerender(<UserSearchCombobox projectId="p1" value={alice} onChange={jest.fn()} />);
+    rerender(<UserSearchCombobox projectId="p1" value={null} onChange={jest.fn()} />);
+    expect(screen.getByRole('textbox')).toHaveValue('');
+  });
+
   test('typing while a value is selected clears the selection', () => {
     const onChange = jest.fn();
     render(<UserSearchCombobox projectId="p1" value={alice} onChange={onChange} />);

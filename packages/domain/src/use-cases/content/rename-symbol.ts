@@ -9,6 +9,8 @@ import { CollaborativeContentEditor, ContentReplacement } from '../../ports/stor
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { resolveFileContent, liveContentDeps, type ResolvedFileContent } from './live-content';
 import { projectInheritedAttributes } from './project-inherited-attributes';
+import { projectRenderOptions, type RenderAttributesOf } from './project-render-options';
+import { ProjectRenderConfigRepository } from '../../ports/project/project-render-config.repository';
 import { stripLeadingSlash } from '../file-tree/reference-rewrite';
 import { definitionSymbols, restoreLineEndings } from '@asciidocollab/asciidoc-core';
 import { dedupeReplacements } from './content-replacements';
@@ -135,6 +137,10 @@ export class RenameSymbolUseCase {
     // inherits from its ancestors (`idprefix`/`idseparator`/`sectids`), so the scan and its merge
     // guard see the same section ids the preview and editor do.
     private readonly projectRepo?: Pick<ProjectRepository, 'findById'>,
+    // Optional: the project's render options, which decide conditional regions as they do in the render
+    // (an `ifeval` on a project `doctype`) when the walk works out what each file inherits.
+    private readonly renderConfigRepo?: Pick<ProjectRenderConfigRepository, 'findByProjectId'>,
+    private readonly renderAttributes?: RenderAttributesOf,
   ) {}
 
   /**
@@ -209,6 +215,7 @@ export class RenameSymbolUseCase {
     const inherited = projectInheritedAttributes(
       scanned.map(({ node, content }) => ({ fileId: node.id.value, path: stripLeadingSlash(node.path.value), content })),
       await this.mainFileId(projectId),
+      await projectRenderOptions(this.renderConfigRepo, this.renderAttributes, projectId),
     );
 
     for (const { node, content, original, document } of scanned) {

@@ -10,6 +10,7 @@ import {
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
+import { renderAttributesOf } from '../../lib/render-attributes';
 import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
 
 /**
@@ -66,6 +67,9 @@ export async function projectRefactoringRoutes(app: FastifyInstance): Promise<vo
         // Read only for the configured main file id, so inherited id-generation attributes
         // (`idprefix`/`idseparator`) resolve section ids the same way the preview/editor do.
         request.server.repos.project,
+        // The project's render options decide conditional regions in that walk, as they do in the render.
+        request.server.repos.projectRenderConfig,
+        renderAttributesOf,
       );
 
       const result = await useCase.execute(actorId, projectId, request.query.name, request.query.kind);
@@ -146,6 +150,9 @@ export async function projectRefactoringRoutes(app: FastifyInstance): Promise<vo
           // Read only for the configured main file id, so inherited id-generation attributes
           // (`idprefix`/`idseparator`) resolve section ids the same way the preview/editor do.
           request.server.repos.project,
+          // The project's render options decide conditional regions in that walk, as they do in the render.
+          request.server.repos.projectRenderConfig,
+          renderAttributesOf,
         );
 
         const result = await useCase.execute(

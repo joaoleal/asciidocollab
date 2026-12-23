@@ -3,7 +3,8 @@ import hljs from 'highlight.js/lib/common';
 import { ON_DEMAND_GRAMMARS, type OnDemandGrammar } from './hljs-languages.generated';
 import { assembleIncludes } from './assemble-includes';
 import { trimTermIndentation } from '../lib/asciidoc-html/trim-term-indentation';
-import { readsAsUri, resolveAttributeScope, effectiveLevelOffset } from '@asciidocollab/asciidoc-core';
+import { readsAsUri, resolveAttributeScope, effectiveLevelOffset, renderGatingAttributes } from '@asciidocollab/asciidoc-core';
+import { renderOptionAttributes } from '../lib/asciidoc/render-option-attributes';
 import { RENDER_INTRINSIC_ATTRIBUTES } from '../lib/asciidoc/render-intrinsics';
 import { resolveSandboxedPath } from '../lib/asciidoc/sandbox-path';
 import { encodeProjectPath, projectPathOfImageSource } from '../lib/asciidoc/image-source';
@@ -51,6 +52,7 @@ function seedAttributesFromScope(
   rootFileId: string | null | undefined,
   openFileId: string | undefined,
   files: Record<string, string> | undefined,
+  projectAttributes: Readonly<Record<string, string>> = {},
 ): { attributes: Record<string, string>; baseOffset: number } {
   if (rootFileId === undefined || rootFileId === null || openFileId === undefined || files === undefined) {
     return { attributes: {}, baseOffset: 0 };
@@ -61,10 +63,12 @@ function seedAttributesFromScope(
     const resolved = resolveSandboxedPath(from, target);
     return resolved.ok && files[resolved.path] !== undefined ? resolved.path : null;
   };
-  // Seed the render intrinsics into the GATING scope so a conditional include resolves the same way
-  // the assembler gates it (e.g. `ifdef::backend-html5[]` active) — the inherited values themselves
-  // are unaffected by the seed (#4).
-  const scope = resolveAttributeScope({ rootFileId, fileId: openFileId, readContent, resolveInclude, seedAttributes: RENDER_INTRINSIC_ATTRIBUTES });
+  // Seed the render intrinsics and the project's render options into the GATING scope so a conditional
+  // region resolves the same way the assembler and the render decide it (`ifdef::backend-html5[]`
+  // active, an `ifeval` on a project `doctype`) — the inherited values themselves are unaffected by the
+  // seed (#4).
+  const gating = renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, renderOptionAttributes(projectAttributes));
+  const scope = resolveAttributeScope({ rootFileId, fileId: openFileId, readContent, resolveInclude, seedAttributes: gating });
   // The root file's own header attributes are parsed by Asciidoctor from the rendered source, so only
   // a genuinely inherited scope needs seeding. Seed nothing for the root (origin 'root') / standalone.
   if (scope.origin !== 'inherited') return { attributes: {}, baseOffset: 0 };
@@ -88,7 +92,7 @@ function seedAttributesFromScope(
     fileId: openFileId,
     readContent,
     resolveInclude,
-    seedAttributes: RENDER_INTRINSIC_ATTRIBUTES,
+    seedAttributes: gating,
   });
   if (baseOffset !== 0) seeded.leveloffset = `${baseOffset}${SOFT_DEFAULT_SUFFIX}`;
   // Seed the WHOLE resolved scope with no allow-list filtering, so the full inherited family flows
@@ -1038,7 +1042,7 @@ onmessage = async function (event: MessageEvent<RenderRequest>) {
     // rendered at when previewed on its own — seeded globally as `:leveloffset:` for the file's own
     // sections AND passed to the assembler so its absolute `:leveloffset:` set/restore lines compose
     // with it. 0 / empty for a root or standalone document (current behavior preserved).
-    const { attributes: scopeSeed, baseOffset } = seedAttributesFromScope(rootFileId, openFileId, files);
+    const { attributes: scopeSeed, baseOffset } = seedAttributesFromScope(rootFileId, openFileId, files, projectAttributes);
     const attributes: Record<string, string> = {
       // Project render-config defaults (soft-defaulted) sit at the BASE so the inherited document scope
       // and the in-document header both override them; the host controls below (imagesdir) still win.

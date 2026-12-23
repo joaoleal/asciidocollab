@@ -29,7 +29,7 @@ import { usePdfPreview } from '@/hooks/use-pdf-preview';
 import { useReferencedAssets } from '@/hooks/use-referenced-assets';
 import type { ProjectAssetCache } from '@/hooks/use-project-asset-cache';
 import type { SnapshotFile } from '@/lib/pdf/build-project-snapshot';
-import { collectReferencedAssetPaths } from '@/lib/pdf/collect-referenced-assets';
+import { collectReferencedAssetPaths, isFontPath } from '@/lib/pdf/collect-referenced-assets';
 import { PDF_RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
 import {
   THEME_PREVIEW_FIGURE,
@@ -143,7 +143,9 @@ function buildThemeSnapshot(
   for (const asset of fontAssets) {
     if (asset.kind !== 'binary') continue;
     binaryAssets[asset.path] = asset.bytes;
-    fontPaths.push(asset.path);
+    // A picture the theme names is mounted too, but listing it as a font makes the engine reject it
+    // as one and add its folder to the font path.
+    if (isFontPath(asset.path)) fontPaths.push(asset.path);
   }
 
   return {
@@ -235,14 +237,25 @@ export function unresolvedThemeResources(
 ): RenderDiagnostic[] {
   return referenced
     .filter((resource) => !availablePaths.has(resource))
-    .map((resource) => ({
-      severity: 'warning' as const,
-      code: 'font-unavailable' as const,
-      resource,
-      message:
-        `${resource} is named by this theme but is not in the project, so the sample is rendered ` +
-        'with a built-in font. Add the file to the project to see it applied.',
-    }));
+    .map((resource): RenderDiagnostic =>
+      isFontPath(resource)
+        ? {
+            severity: 'warning',
+            code: 'font-unavailable',
+            resource,
+            message:
+              `${resource} is named by this theme but is not in the project, so the sample is rendered ` +
+              'with a built-in font. Add the file to the project to see it applied.',
+          }
+        : {
+            severity: 'warning',
+            code: 'unsupported-image',
+            resource,
+            message:
+              `${resource} is named by this theme but is not in the project, so the sample is rendered ` +
+              'without it. Add the file to the project to see it applied.',
+          },
+    );
 }
 
 /**
@@ -332,8 +345,8 @@ export function unavailableCalloutGlyphs(themeText: string): RenderDiagnostic[] 
  * @param enabledExtensions - Converter extensions to load, already with any held-out one removed by
  *   the comparison control. Defaults to none, which is what a theme opened outside a project gets.
  * @param extensions - The catalogue and Ruby source backing those ids.
- * @param themePath - The theme's project-relative path, which its font references resolve against.
- *   Defaults to a root-mounted stand-in for a theme opened outside a project.
+ * @param themePathInTree - The theme's path in the project, with or without the leading slash the
+ *   file tree gives it. Its font references resolve against it. Defaults to a root-mounted stand-in for a theme opened outside a project.
  * @param assets - The project's asset cache, so fonts the theme names are fetched and embedded.
  *   Omitted outside a project, where the preview falls back to built-in faces.
  * @returns The preview state, including the last good render when the current text does not parse.
@@ -343,9 +356,12 @@ export function useThemePreview(
   isEnabled: boolean,
   enabledExtensions: readonly string[] = NO_EXTENSIONS,
   extensions?: PdfExtensionBundle,
-  themePath: string = THEME_PREVIEW_THEME_PATH,
+  themePathInTree: string = THEME_PREVIEW_THEME_PATH,
   assets?: ProjectAssetCache,
 ): UseThemePreviewResult {
+  // The file tree roots its paths at the project (`/themes/house.yml`). A render snapshot names files
+  // without that slash, and the engine silently uses its own theme when it cannot find the named one.
+  const themePath = themePathInTree.replace(/^\/+/, '');
   const problem = themeParseProblem(themeText);
 
   // The last text that parsed. A ref rather than state: updating it must not itself cause a render,

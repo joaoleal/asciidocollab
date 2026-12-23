@@ -32,6 +32,16 @@ jest.mock('@/components/html-export-button', () => ({
   ),
 }));
 
+// The theme is not reachable by include, so it comes from its own cache rather than the symbol index.
+let mockAuxiliaryFiles: Record<string, string> = {};
+jest.mock('@/hooks/use-auxiliary-text-cache', () => ({
+  useProjectAuxiliaryTextCache: () => ({ getAuxiliaryFiles: () => mockAuxiliaryFiles, auxiliaryVersion: 1 }),
+}));
+const mockFetchAsset = jest.fn(async (_projectId: string, _path: string): Promise<Uint8Array | null> => new Uint8Array([1]));
+jest.mock('@/lib/pdf/fetch-project-asset', () => ({
+  fetchProjectAsset: (projectId: string, path: string) => mockFetchAsset(projectId, path),
+}));
+
 let mockRenderConfig: Record<string, unknown> = {};
 jest.mock('@/hooks/use-project-render-config', () => ({
   useProjectRenderConfig: () => ({
@@ -208,6 +218,8 @@ const projectIndex = {
   pathOf: (id: string) => (id === 'main' ? 'main.adoc' : `${id}.adoc`),
   lineOf: (_fileId: string, offset: number) => offset + 1,
   inheritedOffset: () => 0,
+  gatingAttributes: () => new Map(),
+  regionStart: () => new Map(),
   inheritedAttributes: () => new Map<string, string>(),
 };
 jest.mock('@/hooks/use-project-symbol-index', () => ({
@@ -289,6 +301,7 @@ beforeEach(() => {
   mockScrollSync = true;
   mockOutlineScope = 'document';
   mockRenderConfig = {};
+  mockAuxiliaryFiles = {};
   mockSourceMap = undefined;
   mockRenderedSnapshot = undefined;
   capturedSnapshotCapture = null;
@@ -319,6 +332,15 @@ describe('ProjectEditorLayout — page-formatted preview', () => {
     expect(snapshot).not.toBeNull();
     expect(snapshot?.rootPath).toBe('main.adoc');
     expect(Object.keys(snapshot?.files ?? {})).toContain('main.adoc');
+  });
+
+  test('mounts the fonts the project theme names, with only a document open', async () => {
+    mockAuxiliaryFiles = { 'themes/house-theme.yml': 'font:\n  catalog:\n    House:\n      normal: House.ttf\n' };
+    render(<ProjectEditorLayout {...defaultProps} />);
+    switchToPdfPreview();
+    // The first capture asks for the font and holds the render until it arrives.
+    act(() => { capturedSnapshotCapture?.(); });
+    await waitFor(() => expect(capturedSnapshotCapture?.()?.fontPaths).toEqual(['themes/House.ttf']));
   });
 
   test('captures nothing while no render root has resolved', () => {

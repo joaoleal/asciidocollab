@@ -18,6 +18,7 @@ import {
   parseIncludeLevelOffset,
   applyLevelOffsetEntry,
   applyLineAttributes,
+  flatGatingScope,
   tracePersistedLevelOffset,
   LEVELOFFSET_ENTRY_RE,
   VERBATIM_FENCE_RE,
@@ -30,6 +31,12 @@ import {
   sectionTitleAt,
 } from '@asciidocollab/asciidoc-core';
 import { INCLUDE_LINE_RE, ConditionalRegionStack } from '../asciidoc/conditional-regions';
+
+/** The fence of a comment block, inside which the preprocessor reads no directive. */
+const COMMENT_FENCE_RE = /^\/{4,}$/;
+
+/** A line that may open a conditional region: whether the walk must track regions at all. */
+const CONDITIONAL_REGION_RE = /^[ \t]*if(?:n?def|eval)::/m;
 
 /** AsciiDoc section levels run 0 (`=`, doc title) … 5 (`======`). */
 export const MAX_HEADING_LEVEL = 5;
@@ -182,12 +189,16 @@ export interface IncludeResolutionContext {
  * @param documentText - The file's full text.
  * @param inheritedOffset - The offset inherited from include ancestors (default 0).
  * @param includeContext - Optional context for tracing include-induced leveloffset changes.
+ * @param regionSeed - Without an include context, the attributes that decide conditional regions (what
+ *   a caller already decides them with); a region they close sets nothing. Without either, every region
+ *   counts, as nothing says which the render keeps.
  * @returns One {@link HeadingLevelInfo} per heading line, in document order.
  */
 export function computeHeadingLevels(
   documentText: string,
   inheritedOffset = 0,
   includeContext?: IncludeResolutionContext,
+  regionSeed?: ReadonlyMap<string, string>,
 ): HeadingLevelInfo[] {
   const result: HeadingLevelInfo[] = [];
   const lines = documentText.split('\n');
@@ -225,10 +236,17 @@ export function computeHeadingLevels(
   // as the walk descends. The SAME map is threaded into tracePersistedLevelOffset so an attribute an
   // included file sets gates a later sibling include. `leveloffset` is retained here for gating (as in
   // the shared engine) but the offset is resolved separately, never read from this map.
-  const trackGating = includeContext !== undefined && documentText.includes('include::');
-  const attributes: Map<string, string> | null = trackGating ? new Map(includeContext!.seedAttributes) : null;
+  // A conditional region needs the same state, so a `:leveloffset:` or an attribute the render skips
+  // with its region moves nothing here either — when something says how the render decides regions.
+  const seed = includeContext === undefined ? regionSeed : includeContext.seedAttributes;
+  const decidesRegions = includeContext !== undefined || regionSeed !== undefined;
+  const trackGating = (includeContext !== undefined && documentText.includes('include::'))
+    || (decidesRegions && CONDITIONAL_REGION_RE.test(documentText));
+  const attributes: Map<string, string> | null = trackGating ? new Map(seed) : null;
   // Gates include expansion, evaluated against the real `attributes` so gating matches the preview.
   const tracingConditionals = trackGating ? new ConditionalRegionStack() : null;
+  // What its conditions read: `attributes`, with the doctype flags following the doctype in effect.
+  const conditionScope = attributes ? flatGatingScope(attributes) : null;
 
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
@@ -243,6 +261,9 @@ export function computeHeadingLevels(
     // `--`/`====` structural delimiters inside it are just sample text. Mirrors the shared engine, whose
     // `verbatimRanges` excludes these ranges wholesale.
     if (openVerbatim !== null) {
+      // The preprocessor reads a conditional directive here too, before any block: it opens or closes a
+      // region, though nothing in the block sets an attribute. It skips a comment block whole.
+      if (attributes && !COMMENT_FENCE_RE.test(openVerbatim)) tracingConditionals?.applyLine(line, conditionScope ?? attributes);
       const fence = line.trimEnd();
       // The fence of the block around it ends the verbatim one too, as Asciidoctor reads that block's lines first.
       if (fence === openVerbatim || fence === openStructural) openVerbatim = null;
@@ -261,14 +282,14 @@ export function computeHeadingLevels(
 
     // Preprocessor: track conditional regions against the real attribute state, then fold this line's
     // own attribute effects in document order so a later include/conditional sees them. Placed AFTER
-    // the verbatim guard and skipping `//` comment lines so directives inside a verbatim block
-    // (listing/literal/comment) are treated as literal text — matching the preview's `documentOrderEvents`
-    // walk, which excludes verbatim ranges. It DOES run inside a structural block (example/open/sidebar/
+    // the verbatim guard (which reads only the directives there) and skipping `//` comment lines, so an
+    // entry inside a verbatim block is literal text — as in the shared `documentOrderEvents` walk. It
+    // DOES run inside a structural block (example/open/sidebar/
     // quote/table), which the preview also processes. Order matters: an `ifdef::x[]` opener is evaluated
     // against attributes established ABOVE it, before this line's own definition (a line is never both).
     if (attributes && !trimmed.startsWith('//')) {
-      tracingConditionals?.applyLine(line, attributes);
-      applyLineAttributes(line, attributes);
+      tracingConditionals?.applyLine(line, conditionScope ?? attributes);
+      if (tracingConditionals?.isActive() !== false) applyLineAttributes(line, attributes);
     }
 
     if (trimmed === '') {
@@ -327,7 +348,7 @@ export function computeHeadingLevels(
     // detects a `:leveloffset:` line here; the value application flows through `applyLevelOffsetEntry`.
     // Runs inside a structural block too (a `:leveloffset:` set there persists after the block).
     if (parseLevelOffset(line) !== null) {
-      offset = applyLevelOffsetEntry(line, offset, inheritedOffset);
+      if (tracingConditionals?.isActive() !== false) offset = applyLevelOffsetEntry(line, offset, inheritedOffset);
       cursor += line.length + 1;
       continue;
     }

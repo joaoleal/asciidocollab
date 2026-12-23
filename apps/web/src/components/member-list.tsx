@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { UserMinus } from "lucide-react";
+import { Avatar } from "@/components/avatar";
 import { Button } from "@/components/ui/button";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { membersApi, ProjectMember, ProjectMemberRole } from "@/lib/api";
@@ -90,11 +91,7 @@ export function MemberList({
                 className="flex items-center justify-between p-3 rounded-lg border"
               >
                 <div className="flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center">
-                    <span className="text-sm font-medium">
-                      {member.displayName.charAt(0).toUpperCase()}
-                    </span>
-                  </div>
+                  <Avatar avatarKey={member.avatarKey ?? null} displayName={member.displayName} size={40} />
                   <div>
                     <p className="font-medium">
                       {member.displayName}

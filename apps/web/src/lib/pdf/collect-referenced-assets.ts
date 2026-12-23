@@ -19,6 +19,7 @@
  * render pipeline's own image-guard stage warns about those references separately.
  */
 
+import { readsAsUri } from '@asciidocollab/asciidoc-core';
 import { resolveThemePath, stripSoftDefault } from '@asciidocollab/shared';
 import { literalImagePath, resolveImageTarget } from '@/lib/asciidoc/include-path';
 import { resolveSandboxedPath } from '@/lib/asciidoc/sandbox-path';
@@ -30,6 +31,12 @@ import { resolveSandboxedPath } from '@/lib/asciidoc/sandbox-path';
  * macro and stays linear-time), and the attribute run excludes both brackets so it halts at the next `[`.
  */
 const IMAGE_MACRO_PATTERN = /image:(:)?((?:(?!image:)[^[\n\r])+)\[[^\][]*\]/g;
+
+/**
+ * Text files that are not AsciiDoc and that the engine reads on its own terms: a theme, whose `image:`
+ * values resolve from the theme's own folder, and a bibliography.
+ */
+const NON_DOCUMENT_FILE = /\.(?:ya?ml|bib)$/i;
 
 /** A word character preceding `image:` means it is part of a larger token, not a macro. */
 const WORD_CHARACTER = /\w/;
@@ -54,6 +61,9 @@ const FONT_FILE_EXTENSIONS: readonly string[] = ['.ttf', '.otf', '.woff', '.woff
  * warnings about fonts that are in fact applied correctly.
  */
 const RENDERER_FONT_DIR_PLACEHOLDERS: readonly string[] = ['GEM_FONTS_DIR'];
+
+/** The name of an attribute entry, at the start of the line that sets it. */
+const ATTRIBUTE_ENTRY = /^:[\w][\w-]*:/;
 
 /** Plain, React-free inputs to {@link collectReferencedAssetPaths}. */
 export interface CollectReferencedAssetsInput {
@@ -104,6 +114,18 @@ interface ImageMacro {
 }
 
 /**
+ * The position whose attributes an image macro resolves against. That is the macro itself, unless it is
+ * the value of an attribute entry (`:title-logo-image: image:logo.svg[]`): the engine reads that value
+ * once the whole header is done, so the `imagesdir` that counts is the one at the header's end.
+ */
+function scopePosition(content: string, position: number): number {
+  const lineStart = content.lastIndexOf('\n', position - 1) + 1;
+  if (!ATTRIBUTE_ENTRY.test(content.slice(lineStart, position))) return position;
+  const blankLine = /\r?\n[ \t]*(?:\r?\n|$)/.exec(content.slice(position));
+  return blankLine === null ? content.length : position + blankLine.index + blankLine[0].length;
+}
+
+/**
  * Every image macro in each file, with the attributes its target resolves against: those in effect
  * at the macro when `attributesAt` is given, otherwise the render seed.
  */
@@ -111,12 +133,13 @@ function imageMacros(input: CollectReferencedAssetsInput): ImageMacro[] {
   const macros: ImageMacro[] = [];
   const seed = seedValues(input);
   for (const [path, content] of Object.entries(input.files)) {
+    if (NON_DOCUMENT_FILE.test(path)) continue;
     const found: Array<{ position: number; target: string }> = [];
     IMAGE_MACRO_PATTERN.lastIndex = 0;
     for (let match = IMAGE_MACRO_PATTERN.exec(content); match !== null; match = IMAGE_MACRO_PATTERN.exec(content)) {
       if (match.index > 0 && WORD_CHARACTER.test(content.charAt(match.index - 1))) continue;
       const target = match[2].trim();
-      if (target.length > 0) found.push({ position: match.index, target });
+      if (target.length > 0) found.push({ position: scopePosition(content, match.index), target });
     }
     if (found.length === 0) continue;
     const scopes = input.attributesAt?.(path, content, found.map(({ position }) => position));
@@ -142,13 +165,36 @@ function discoverThemePath(input: CollectReferencedAssetsInput): string | null {
   return sandboxed.ok && input.files[sandboxed.path] !== undefined ? sandboxed.path : null;
 }
 
+/** Add the pictures the theme YAML names with `image:` values, resolved from the theme's own folder, into `paths`. */
+function collectThemeImagePaths(themePath: string, themeContent: string, paths: Set<string>): void {
+  IMAGE_MACRO_PATTERN.lastIndex = 0;
+  for (let match = IMAGE_MACRO_PATTERN.exec(themeContent); match !== null; match = IMAGE_MACRO_PATTERN.exec(themeContent)) {
+    const target = match[2].trim();
+    // A remote picture is never fetched, and a target that still names an attribute names no file yet.
+    if (readsAsUri(target) || target.includes('{')) continue;
+    const resolved = resolveSandboxedPath(themePath, target);
+    if (resolved.ok) paths.add(resolved.path);
+  }
+}
+
+/**
+ * Whether a referenced path names a font file rather than a picture. A theme names both, and only a font
+ * belongs in the engine's font list or in a warning about a missing typeface.
+ *
+ * @param path - A project-relative path from {@link collectReferencedAssetPaths}.
+ * @returns True for a `.ttf`, `.otf`, `.woff` or `.woff2` file, whatever the case of its extension.
+ */
+export function isFontPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return FONT_FILE_EXTENSIONS.some((extension) => lower.endsWith(extension));
+}
+
 /** Add the font files the theme YAML names, resolved relative to the theme file's directory, into `paths`. */
 function collectFontPaths(themePath: string, themeContent: string, paths: Set<string>): void {
   const tokens = themeContent.match(FONT_TOKEN_PATTERN);
   if (tokens === null) return;
   for (const token of tokens) {
-    const lower = token.toLowerCase();
-    if (!FONT_FILE_EXTENSIONS.some((extension) => lower.endsWith(extension))) continue;
+    if (!isFontPath(token)) continue;
     // The renderer resolves these itself, out of its own bundle; the project has no such file and
     // asking for one produces a warning about a font that is actually working.
     if (RENDERER_FONT_DIR_PLACEHOLDERS.some((placeholder) => token.startsWith(placeholder))) continue;
@@ -175,7 +221,10 @@ export function collectReferencedAssetPaths(input: CollectReferencedAssetsInput)
   const themePath = discoverThemePath(input);
   if (themePath !== null) {
     const themeContent = input.files[themePath];
-    if (themeContent !== undefined) collectFontPaths(themePath, themeContent, paths);
+    if (themeContent !== undefined) {
+      collectFontPaths(themePath, themeContent, paths);
+      collectThemeImagePaths(themePath, themeContent, paths);
+    }
   }
   return [...paths].toSorted();
 }

@@ -83,13 +83,16 @@ export function isKnownThemeKey(key: string): boolean {
 }
 
 /**
- * Top-level keys the renderer honours that no theme file sets, so the generator cannot see them.
+ * Keys the renderer honours that no theme file sets, so the generator cannot see them.
  *
  * `extends` is the load-bearing one: it is how a theme inherits from `base` or `default`, it appears
  * in the first line of most documented themes, and neither `base-theme.yml` nor `default-theme.yml`
  * uses it — because they ARE the things being extended.
+ *
+ * `font.catalog.merge` keeps the inherited fonts beside the theme's own. The shipped themes declare
+ * every font they use, so they never need it.
  */
-const EXTRA_KNOWN_KEYS: ReadonlySet<string> = new Set(['extends']);
+const EXTRA_KNOWN_KEYS: ReadonlySet<string> = new Set(['extends', 'font_catalog_merge']);
 
 /**
  * Namespaces whose second segment is a name the AUTHOR invents, not one the renderer defines.

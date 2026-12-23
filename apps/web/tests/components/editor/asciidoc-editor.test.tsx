@@ -268,6 +268,7 @@ jest.mock('@/hooks/use-section-outline', () => ({
 jest.mock('@/lib/codemirror/asciidoc-outline', () => ({
   outlineField: { field: true },
   outlineResolvedScopeFacet: { of: () => ({}) },
+  outlineRegionStartFacet: { of: () => ({}) },
 }));
 
 jest.mock('@replit/codemirror-minimap', () => ({

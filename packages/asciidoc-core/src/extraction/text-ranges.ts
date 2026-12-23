@@ -101,6 +101,25 @@ export function verbatimRanges(content: string): TextSpan[] {
 }
 
 /**
+ * The ranges of `content` where Asciidoctor's preprocessor reads no conditional directive: its comment
+ * blocks (`////`), which the reader skips whole. It still reads one inside a listing, literal or
+ * passthrough block, before any block is parsed, though an attribute entry there is text.
+ *
+ * @param content - The file's full text.
+ * @param verbatim - Its {@link verbatimRanges}, when the caller has them.
+ * @returns The comment-block ranges, in document order.
+ */
+export function directivelessRanges(content: string, verbatim: readonly TextSpan[] = verbatimRanges(content)): TextSpan[] {
+  return verbatim.filter((range) => {
+    const lineEnd = content.indexOf('\n', range.from);
+    return COMMENT_FENCE_RE.test(content.slice(range.from, lineEnd === -1 ? range.to : lineEnd));
+  });
+}
+
+/** The fence of a comment block: four or more slashes alone on the line. */
+const COMMENT_FENCE_RE = /^\/{4,}[ \t]*$/;
+
+/**
  * The inline macros whose content Asciidoctor may leave unsubstituted: the formulas and `pass:`, each
  * with an optional subs list (`pass:q[`). Group 1 = the macro name, group 2 = the subs.
  */

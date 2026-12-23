@@ -36,4 +36,30 @@ describe('fetchReachableContent', () => {
     expect(completed).toBe(true);
     expect(fetched).toContain('child.adoc');
   });
+
+  test('fetches what any render reaches, each deciding its regions with its own attributes', async () => {
+    const sources: Record<string, string> = {
+      'main.adoc': 'ifdef::backend-pdf[]\ninclude::print.adoc[]\nendif::[]\nifeval::["{doctype}" == "book"]\ninclude::book.adoc[]\nendif::[]\n',
+      'print.adoc': ':imagesdir: print\n',
+      'book.adoc': ':imagesdir: book\n',
+    };
+    const cache = new Map<string, string | null>([['main.adoc', sources['main.adoc']]]);
+    const fetched: string[] = [];
+
+    await fetchReachableContent({
+      rootFileId: 'main.adoc',
+      readContent: (id) => cache.get(id) ?? null,
+      resolveInclude: resolveInclude(sources),
+      fetchContent: async (id) => {
+        fetched.push(id);
+        return sources[id] ?? '';
+      },
+      cache,
+      overlayFileId: 'main.adoc',
+      isCancelled: () => false,
+      gatingSeeds: [new Map([['backend-html5', ''], ['doctype', 'book']]), new Map([['backend-pdf', '']])],
+    });
+
+    expect(fetched.toSorted()).toEqual(['book.adoc', 'print.adoc']);
+  });
 });

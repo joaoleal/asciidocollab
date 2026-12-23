@@ -927,6 +927,16 @@ describe('effectiveLevelOffset (attribute-form :leveloffset: + include offsets, 
     ).toBe(0);
   });
 
+  test('a :leveloffset: inside a region the render skips moves nothing', () => {
+    const files = { 'main.adoc': 'ifdef::backend-pdf[]\n:leveloffset: +1\nendif::[]\ninclude::child.adoc[]\n', 'child.adoc': '== C\n' };
+    expect(
+      effectiveLevelOffset({
+        rootFileId: 'main.adoc', fileId: 'child.adoc', readContent: read(files), resolveInclude: resolveInclude(files),
+        seedAttributes: new Map([['backend-html5', '']]),
+      }),
+    ).toBe(0);
+  });
+
   test('a child included with leveloffset=+1 inherits offset +1', () => {
     const files = { 'main.adoc': 'include::child.adoc[leveloffset=+1]\n', 'child.adoc': '= Child Title\n' };
     expect(
@@ -1557,4 +1567,21 @@ test.each([
   ['foo::x[a:: b]\n== Text\n', []],
 ])('a line that only looks like a list term opens no list, in %j', (content, expected) => {
   expect(sections(content)).toEqual(expected);
+});
+
+describe('effectiveLevelOffset decides doctype regions by the document\'s doctype', () => {
+  test('a header doctype turns the seeded article flag off', () => {
+    const files = {
+      'main.adoc': '= Book\n:doctype: book\n\nifdef::doctype-article[]\ninclude::shift.adoc[]\nendif::[]\ninclude::child.adoc[]\n',
+      'shift.adoc': ':leveloffset: +2\n',
+      'child.adoc': '== Heading\n',
+    };
+    expect(effectiveLevelOffset({
+      rootFileId: 'main.adoc',
+      fileId: 'child.adoc',
+      readContent: read(files),
+      resolveInclude: resolveInclude(files),
+      seedAttributes: new Map([['doctype', 'article'], ['doctype-article', '']]),
+    })).toBe(0);
+  });
 });

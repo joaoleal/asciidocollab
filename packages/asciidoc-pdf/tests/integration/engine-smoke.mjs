@@ -141,6 +141,8 @@ const ALIGN_INCLUDED_PATH = 'chapter/one.adoc';
 
 const ALIGN_DOC_SOURCE = [
   '= Coordinate Alignment Fixture',
+  // The generated diagram and formula images must embed whatever folder the author's own images are in.
+  ':imagesdir: images',
   '',
   'Opening paragraph, before anything the pipeline rewrites.',
   '',
@@ -600,6 +602,10 @@ async function main() {
       `Alignment convert failed: ${alignResult.error.phase}/${alignResult.error.code}: ${alignResult.error.message}`,
     );
   }
+  const generatedImagesEmbedded =
+    stage.generated.length > 0 &&
+    !alignResult.diagnostics.some((diagnostic) => JSON.stringify(diagnostic).includes('.gen/'));
+  log(`Alignment generated images: embedded=${generatedImagesEmbedded}`);
   const alignMap = Array.isArray(alignResult.sourceMap) ? alignResult.sourceMap : [];
 
   // The document's real page count, published by the hook's convert_document wrapper. Read through the
@@ -672,6 +678,22 @@ async function main() {
   const paddingInert = bytesEqual(alignResult.bytes, unpaddedResult.bytes);
   log(`Alignment padding inert (padded vs stripped render byte-identical): ${paddingInert}`);
 
+  // A chapter starts on a page of its own, and the page break belongs to the chapter's own layout: its
+  // heading has to be mapped to the page it is printed on, not to where the text before it ended.
+  const chapterLines = ['= Book', ':doctype: book', '', '== First', '', 'One.', '', '== Second', '', 'Two.'];
+  vm.writeFile(`/project/${ALIGN_ROOT}`, new TextEncoder().encode(chapterLines.join('\n')));
+  const chapterResult = await invokeConvert({ vm, request: alignRequest });
+  if (!chapterResult.ok) throw new Error(`Chapter convert failed: ${chapterResult.error.message}`);
+  const chapterPageOf = (text) =>
+    chapterResult.sourceMap?.find((entry) => entry.line === chapterLines.indexOf(text) + 1)?.page ?? 0;
+  // Every entry the heading's line has counts: the map is sorted by page before lookup, so a second entry
+  // left on the previous page wins over the right one.
+  const headingPages = (chapterResult.sourceMap ?? [])
+    .filter((entry) => entry.line === chapterLines.indexOf('== Second') + 1)
+    .map((entry) => entry.page);
+  const chapterPages = { heading: chapterPageOf('== Second'), headingPages, body: chapterPageOf('Two.'), before: chapterPageOf('One.') };
+  log(`Chapter heading pages: ${JSON.stringify(chapterPages)}`);
+
   // Suggested warm re-render budget: the measured warm time plus generous headroom, rounded up to a
   // clean ceiling so it is a stable, assertable number rather than a moving measurement.
   const suggestedWarmBudgetMs = Math.max(500, Math.ceil((warmReconvertMs * 2) / 500) * 500);
@@ -723,11 +745,13 @@ async function main() {
       scratchCapturesExcluded,
       pagesWithinDocument,
       paddingInert,
+      generatedImagesEmbedded,
       pageCount: alignPageCount,
       maxMappedPage,
       entryCount: alignMap.length,
       rows: alignmentRows,
     },
+    chapterPages,
     suggestedWarmBudgetMs,
   };
 

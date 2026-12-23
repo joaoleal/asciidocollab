@@ -367,3 +367,79 @@ test('assembleOutline lists a two-line title and reads the entries under it, its
   });
   expect(result.entries.map(({ title }) => title)).toEqual(['Three', 'The Tide']);
 });
+
+describe('assembleOutline levels headings by the regions it keeps them by', () => {
+  test('a :leveloffset: in a region its scope closes moves no heading', () => {
+    const files = { 'main.adoc': '= Doc\n\nifdef::print-only[]\n:leveloffset: +1\nendif::[]\n\n== After\n' };
+    const result = assembleOutline({
+      rootPath: null,
+      openFilePath: 'main.adoc',
+      openFileId: 'id-main',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main' }),
+      scopePreference: 'current',
+    });
+    expect(result.entries.find((entry) => entry.title === 'After')?.level).toBe(1);
+  });
+
+  test.each([
+    ['the HTML renderer opens', 'ifdef::backend-html5[]', undefined],
+    ['a project render option opens', 'ifeval::["{doctype}" == "book"]', new Map([['backend-html5', ''], ['doctype', 'book']])],
+  ])('a :leveloffset: in a region %s moves the headings below it, and its headings stay', (_case, opener, gatingAttributes) => {
+    const files = { 'main.adoc': `= Doc\n\n${opener}\n:leveloffset: +1\n\n== Inside\nendif::[]\n\n== After\n` };
+    const result = assembleOutline({
+      rootPath: null,
+      openFilePath: 'main.adoc',
+      openFileId: 'id-main',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main' }),
+      scopePreference: 'current',
+      gatingAttributes,
+    });
+    expect(result.entries.map((entry) => [entry.title, entry.level])).toEqual([['Doc', 0], ['Inside', 2], ['After', 2]]);
+  });
+
+  test('a book doctype the file inherits keeps the book region\'s headings and drops the article region\'s', () => {
+    const files = { 'main.adoc': '= Doc\n\nifdef::doctype-book[]\n== Part\nendif::[]\n\nifdef::doctype-article[]\n== Intro\nendif::[]\n' };
+    const result = assembleOutline({
+      rootPath: null,
+      openFilePath: 'main.adoc',
+      openFileId: 'id-main',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main' }),
+      scopePreference: 'current',
+      inheritedAttributes: new Map([['doctype', 'book']]),
+    });
+    expect(result.entries.map((entry) => entry.title)).toEqual(['Doc', 'Part']);
+  });
+
+  test.each([
+    ['shows a chapter a region the HTML renderer opens includes', 'ifdef::backend-html5[]', ['Doc', 'Chapter']],
+    ['leaves out a chapter a region the HTML renderer closes includes', 'ifndef::backend-html5[]', ['Doc']],
+  ])('the full outline %s', (_case, opener, titles) => {
+    const files = { 'main.adoc': `= Doc\n\n${opener}\ninclude::chapter.adoc[]\nendif::[]\n`, 'chapter.adoc': '== Chapter\n' };
+    const result = assembleOutline({
+      rootPath: 'main.adoc',
+      openFilePath: 'main.adoc',
+      openFileId: 'id-main',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main', 'chapter.adoc': 'id-chapter' }),
+      scopePreference: 'full',
+    });
+    expect(result.entries.map((entry) => entry.title)).toEqual(titles);
+  });
+
+  test('a region is decided where it opens, not by what the file sets below it', () => {
+    const files = { 'main.adoc': '= Doc\n\nifndef::draft[]\n:leveloffset: +1\nendif::[]\n\n== A\n\n:draft:\n' };
+    const result = assembleOutline({
+      rootPath: null,
+      openFilePath: 'main.adoc',
+      openFileId: 'id-main',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main' }),
+      scopePreference: 'current',
+      resolvedScope: new Map([['draft', '']]),
+    });
+    expect(result.entries.map((entry) => [entry.title, entry.level])).toEqual([['Doc', 0], ['A', 2]]);
+  });
+});

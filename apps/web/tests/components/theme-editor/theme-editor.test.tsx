@@ -107,6 +107,11 @@ describe('ThemeEditor', () => {
     expect(container.textContent).toContain('font-color');
   });
 
+  it('counts the lines of the theme as soon as it opens', () => {
+    renderEditor({ content: 'page:\n  layout: landscape\n  size: A4' });
+    expect(screen.getByText('3 lines')).toBeInTheDocument();
+  });
+
   it('feeds the preview the theme text', () => {
     renderEditor({ content: 'page:\n  layout: landscape' });
     // The trailing arguments are the extension selection, the code backing it, the theme's own path

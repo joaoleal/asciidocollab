@@ -11,7 +11,9 @@ import { substitutePathAttributes } from '../attribute-substitution';
 import { ConditionalRegionStack } from '../conditional-regions';
 import { rangeOf } from './text-ranges';
 import { documentOrderEvents, applyAttributeEvent, stripReservedAttributes } from './document-order';
+import { gatingScope } from '../render-intrinsics';
 import { parseIncludeLevelOffset } from './level-offset';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, selectIncludedPart } from './include-selectors';
 
 /** The include graph plus, per file, the attributes it inherits from its ancestors. */
 export interface IncludeGraphResult {
@@ -31,7 +33,31 @@ export interface IncludeGraphResult {
    * the document did not write, such as a project render option.
    */
   inheritedUnsets: Map<string, ReadonlySet<string>>;
+  /**
+   * Whether the render of the root keeps every include the graph follows. The render refuses includes
+   * past the include assembler's limits, counted from the root, so a walk that starts in an included
+   * file cannot tell which of its includes the render expands once they may be reached. Decided on an
+   * upper bound: each include counts every time it is reached, with the part of the file it takes and
+   * all the whole file includes, as gated where the graph first walks it.
+   */
+  withinIncludeLimits: boolean;
 }
+
+/** What the render spends on one file's includes, with what they include: an upper bound. */
+interface IncludeCost {
+  readonly expansions: number;
+  readonly characters: number;
+  /** The longest chain of includes below the file. */
+  readonly depth: number;
+  /**
+   * The files above it whose includes back to them the walk found cut off as cycles. The cost holds
+   * only on a path that passes through all of them; another path expands those includes in full.
+   */
+  readonly cutAt: ReadonlySet<string>;
+}
+
+const NO_CUTS: ReadonlySet<string> = new Set();
+const NO_COST: IncludeCost = { expansions: 0, characters: 0, depth: 0, cutAt: NO_CUTS };
 
 /**
  * Build the transitive include graph from a root file, recording the attributes each file
@@ -73,16 +99,36 @@ export function buildIncludeGraphWithInheritance(
   // The names unset in document order so far and not set again since.
   const unsets = new Set<string>();
   const inheritedUnsets = new Map<string, ReadonlySet<string>>();
-  const hasSeed = seedAttributes !== undefined && seedAttributes.size > 0;
-  // The scope used ONLY to evaluate conditional gating: the document-order attributes overlaid on the
-  // gating seed (in-document entries win). Kept separate from `attributes` so the render intrinsics
-  // never leak into the inherited values the walk returns. Built lazily — gating directives are rare.
-  const gatingScope = (): ReadonlyMap<string, string> =>
-    hasSeed ? new Map([...seedAttributes, ...attributes]) : attributes;
+  // The scope used ONLY to evaluate conditional gating: the document-order attributes over the gating
+  // seed, with what the documents unset hidden and the doctype flags following the doctype. Kept
+  // separate from `attributes` so the render intrinsics never leak into the inherited values returned.
+  const conditionScope = gatingScope(seedAttributes ?? new Map(), attributes, unsets);
 
-  const walk = (fileId: string): void => {
-    if (visited.has(fileId)) return;
+  // The cost of each file the walk has finished, for the includes that reach it again.
+  const costs = new Map<string, IncludeCost>();
+  // The files being walked: the chain of includes from the root to the current file.
+  const chain = new Set<string>();
+  // Whether a file was reached again on a path its cost does not hold for, so the bound is unknown.
+  let unbounded = false;
+  // The size of each part an include takes, by file and attribute list: null for a file it cannot read.
+  const partSizes = new Map<string, number | null>();
+  const partSize = (fileId: string, attributeList: string): number | null => {
+    const key = `${fileId}\n${attributeList}`;
+    if (partSizes.has(key)) return partSizes.get(key) ?? null;
+    const content = readContent(fileId);
+    const size = content === null ? null : selectIncludedPart(content, attributeList).text.length;
+    partSizes.set(key, size);
+    return size;
+  };
+
+  const walk = (fileId: string): IncludeCost => {
+    if (visited.has(fileId)) {
+      const known = costs.get(fileId) ?? NO_COST;
+      if ([...known.cutAt].some((ancestor) => !chain.has(ancestor))) unbounded = true;
+      return known;
+    }
     visited.add(fileId);
+    chain.add(fileId);
     nodes.push(fileId);
     // Snapshot what this file inherits from its ancestors, before its own definitions apply. The
     // running `attributes` map keeps `leveloffset` for conditional gating, but the RETURNED snapshot is
@@ -91,7 +137,14 @@ export function buildIncludeGraphWithInheritance(
     inheritedUnsets.set(fileId, new Set(unsets));
 
     const content = readContent(fileId);
-    if (content === null) return;
+    if (content === null) {
+      chain.delete(fileId);
+      return NO_COST;
+    }
+    let expansions = 0;
+    let characters = 0;
+    let depth = 0;
+    const cutAt = new Set<string>();
 
     // Per-file region stack (the shared gating authority) — an include is walked only when every
     // enclosing region is active, mirroring the assembler/effectiveLevelOffset so attribute
@@ -100,7 +153,7 @@ export function buildIncludeGraphWithInheritance(
     const regions = new ConditionalRegionStack();
     for (const event of documentOrderEvents(content)) {
       if (event.kind === 'region-open') {
-        regions.open(event.line, gatingScope());
+        regions.open(event.line, conditionScope);
         continue;
       }
       if (event.kind === 'region-close') {
@@ -108,6 +161,9 @@ export function buildIncludeGraphWithInheritance(
         continue;
       }
       if (event.kind === 'attribute' || event.kind === 'inline-set') {
+        // A region the render skips sets and unsets nothing: Asciidoctor never reads its lines, and
+        // nothing it would include is walked either.
+        if (!regions.isActive()) continue;
         // Apply set/unset/inline-set in document order, resolving nested `{ref}`s in the value
         // against the attributes defined so far, so an inherited value like `:full: {first} Doe` is
         // stored — and inherited — fully expanded (Asciidoctor resolves it at definition time). A
@@ -129,12 +185,35 @@ export function buildIncludeGraphWithInheritance(
         continue;
       }
       edges.push({ from: fileId, to: resolved, includeDirectiveRange: range, leveloffset: parseIncludeLevelOffset(match[2]) });
-      walk(resolved);
+      // A file still being walked is an ancestor: the render refuses that include as a cycle, and it
+      // costs nothing, on a path through that ancestor.
+      if (chain.has(resolved)) {
+        cutAt.add(resolved);
+        continue;
+      }
+      const below = walk(resolved);
+      // The render expands only a file it can read; a missing one costs nothing. It counts the part the
+      // include takes, while what that part includes is bounded by what the whole file includes.
+      const size = partSize(resolved, match[2]);
+      if (size === null) continue;
+      expansions += 1 + below.expansions;
+      characters += size + below.characters;
+      depth = Math.max(depth, 1 + below.depth);
+      for (const ancestor of below.cutAt) cutAt.add(ancestor);
     }
+    chain.delete(fileId);
+    cutAt.delete(fileId);
+    const cost = { expansions, characters, depth, cutAt };
+    costs.set(fileId, cost);
+    return cost;
   };
 
-  walk(rootFileId);
-  return { tree: { rootFileId, nodes, edges, unresolved }, inheritedAttributes, inheritedUnsets };
+  const cost = walk(rootFileId);
+  const withinIncludeLimits = !unbounded
+    && cost.expansions <= MAX_INCLUDE_EXPANSIONS
+    && cost.characters <= MAX_INCLUDED_CHARACTERS
+    && cost.depth <= MAX_INCLUDE_DEPTH;
+  return { tree: { rootFileId, nodes, edges, unresolved }, inheritedAttributes, inheritedUnsets, withinIncludeLimits };
 }
 
 /**

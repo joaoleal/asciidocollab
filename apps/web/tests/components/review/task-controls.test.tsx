@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { ReviewItemDto } from '@asciidocollab/shared';
 import { ReviewStatusControl, ReviewTaskControls, RevertTaskAction } from '@/components/review/task-controls';
 import { assignTask, convertReviewItem, setTaskStatus } from '@/lib/api/review';
@@ -102,6 +102,65 @@ describe('ReviewTaskControls', () => {
     await waitFor(() =>
       expect(mockAssign).toHaveBeenCalledWith('p1', 't1', { assigneeId: null, dueDate: '2026-09-15' }),
     );
+  });
+
+  test('a due date set before the list refreshes keeps the assignee picked just before it', async () => {
+    const picked = { id: 'u2', displayName: 'Bob', avatarKey: null };
+    mockAssign.mockResolvedValueOnce(task({ assignee: picked }));
+    const { rerender } = render(
+      <ReviewTaskControls projectId="p1" item={task()} members={[{ id: 'u2', displayName: 'Bob' }]} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Bob' }));
+    await waitFor(() => expect(screen.getByTestId('task-controls-assignee')).toHaveAttribute('aria-label', 'Assignee: Bob'));
+
+    fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '2026-09-15' } });
+    await waitFor(() =>
+      expect(mockAssign).toHaveBeenLastCalledWith('p1', 't1', { assigneeId: 'u2', dueDate: '2026-09-15' }),
+    );
+
+    // What the list says next wins, so a change by somebody else shows.
+    rerender(<ReviewTaskControls projectId="p1" item={task()} members={[{ id: 'u2', displayName: 'Bob' }]} />);
+    expect(screen.getByTestId('task-controls-assignee')).toHaveAttribute('aria-label', 'Assignee: Unassigned');
+  });
+
+  test('a list fetched for the assignee does not undo the due date set while it loaded', async () => {
+    const picked = { id: 'u2', displayName: 'Bob', avatarKey: null };
+    const members = [{ id: 'u2', displayName: 'Bob' }, { id: 'u3', displayName: 'Cat' }];
+    const listed = task({ updatedAt: '2026-01-01T00:00:00.000Z' });
+    const assigned = task({ assignee: picked, updatedAt: '2026-01-01T00:00:01.000Z' });
+    const dated = task({ assignee: picked, dueDate: '2026-09-15', updatedAt: '2026-01-01T00:00:02.000Z' });
+    const answers: Array<(answer: ReviewItemDto) => void> = [];
+    mockAssign.mockResolvedValueOnce(assigned);
+    mockAssign.mockReturnValueOnce(new Promise((resolve) => { answers.push(resolve); }));
+    const { rerender } = render(<ReviewTaskControls projectId="p1" item={listed} members={members} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bob' }));
+    await waitFor(() => expect(screen.getByTestId('task-controls-assignee')).toHaveAttribute('aria-label', 'Assignee: Bob'));
+    fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '2026-09-15' } });
+    rerender(<ReviewTaskControls projectId="p1" item={{ ...assigned }} members={members} />);
+    await act(async () => answers[0](dated));
+    // The same older list again, as a new object: the answer is still the newer of the two.
+    rerender(<ReviewTaskControls projectId="p1" item={{ ...assigned }} members={members} />);
+    expect(screen.getByTestId('task-controls-due-date')).toHaveValue('2026-09-15');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cat' }));
+    await waitFor(() =>
+      expect(mockAssign).toHaveBeenLastCalledWith('p1', 't1', { assigneeId: 'u3', dueDate: '2026-09-15' }),
+    );
+  });
+
+  test('a cleared due date stays cleared when the answer leaves it out', async () => {
+    const members = [{ id: 'u2', displayName: 'Bob' }];
+    const listed = task({ dueDate: '2026-09-15', updatedAt: '2026-01-01T00:00:00.000Z' });
+    // The fixture sets no due date, as the API's answer carries none once it is cleared.
+    const answer = task({ updatedAt: '2026-01-01T00:00:01.000Z' });
+    mockAssign.mockResolvedValueOnce(answer);
+    render(<ReviewTaskControls projectId="p1" item={listed} members={members} />);
+
+    fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '' } });
+    await waitFor(() => expect(screen.getByTestId('task-controls-due-date')).toHaveValue(''));
+    fireEvent.click(screen.getByRole('button', { name: 'Bob' }));
+    await waitFor(() => expect(mockAssign).toHaveBeenLastCalledWith('p1', 't1', { assigneeId: 'u2', dueDate: null }));
   });
 
   test('editing the due date calls assignTask with the new value', async () => {

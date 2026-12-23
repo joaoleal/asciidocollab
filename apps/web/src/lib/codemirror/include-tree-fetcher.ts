@@ -35,6 +35,12 @@ export interface FetchReachableContentOptions {
   overlayFileId: string | null;
   /** Returns true once this build has been superseded; the walk then aborts early. */
   isCancelled: () => boolean;
+  /**
+   * What decides conditional regions in each render the files are read for (the HTML preview's, the
+   * PDF's), with the project's render options over the renderer's own attributes: a file any of them
+   * reaches is fetched. The HTML preview's intrinsics alone by default.
+   */
+  gatingSeeds?: readonly ReadonlyMap<string, string>[];
 }
 
 /**
@@ -57,13 +63,14 @@ export async function fetchReachableContent({
   cache,
   overlayFileId,
   isCancelled,
+  gatingSeeds = [RENDER_INTRINSIC_ATTRIBUTES],
 }: FetchReachableContentOptions): Promise<boolean> {
   for (let pass = 0; pass < MAX_PASSES; pass += 1) {
-    // Seed the render intrinsics so conditional includes are gated exactly as the symbol index,
-    // effective-offset walk, and preview assembler gate them (e.g. an `ifdef::backend-html5[]` include
-    // is reachable) — otherwise an intrinsic-gated file is never fetched yet wanted by every consumer.
-    const tree = buildIncludeGraph(rootFileId, readContent, resolveInclude, RENDER_INTRINSIC_ATTRIBUTES);
-    const missing = tree.nodes.filter((id) => id !== overlayFileId && !cache.has(id));
+    // Gate each render's walk as the symbol index, effective-offset walk, and preview assembler gate it
+    // (an `ifdef::backend-html5[]` include is reachable) — otherwise a file a render reaches is never
+    // fetched yet wanted by every consumer of that render.
+    const reached = new Set(gatingSeeds.flatMap((seed) => buildIncludeGraph(rootFileId, readContent, resolveInclude, seed).nodes));
+    const missing = [...reached].filter((id) => id !== overlayFileId && !cache.has(id));
     if (missing.length === 0) break;
     for (let start = 0; start < missing.length; start += MAX_CONCURRENT_FETCHES) {
       const batch = missing.slice(start, start + MAX_CONCURRENT_FETCHES);

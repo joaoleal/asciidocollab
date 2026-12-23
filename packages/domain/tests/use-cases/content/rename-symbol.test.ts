@@ -26,6 +26,9 @@ import { MimeType } from '../../../src/value-objects/files/mime-type';
 import type { CollaborativeContentEditor, ContentReplacement } from '../../../src/ports/storage/collaborative-content-editor';
 import type { CollaborativeContentReader } from '../../../src/ports/storage/collaborative-content-reader';
 import type { Result } from '../../../src/types/result';
+import { InMemoryProjectRenderConfigRepository } from '../../ports/project/in-memory-project-render-config.repository';
+import { ProjectRenderConfig } from '../../../src/entities/project-render-config';
+import { ProjectRenderConfigId } from '../../../src/value-objects/ids/project-render-config-id';
 
 // Rename a section id / block anchor / attribute and update every
 // `<<id>>` / `xref:` / `{attr}` reference to it across the project's documents.
@@ -127,6 +130,32 @@ describe('RenameSymbolUseCase', () => {
     );
 
     const result = await inheritanceAware.execute(editorId, projectId, { symbolKind: 'anchor', oldName: 'foo', newName: 'sec_my-section' });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error).toBeInstanceOf(ValidationError);
+  });
+
+  it('decides the conditions around what a parent sets with the project\'s render options', async () => {
+    await fileStore.write(
+      projectId,
+      FilePath.create('/book.adoc'),
+      Buffer.from('= Book\nifeval::["{doctype}" == "book"]\n:idprefix: sec_\n:idseparator: -\nendif::[]\n\n[[foo]]\n== Foo\n\ninclude::chapter.adoc[]\n'),
+    );
+    await fileStore.write(projectId, FilePath.create('/chapter.adoc'), Buffer.from('== My Section\n\nBody.\n'));
+    const projectRepo = new InMemoryProjectRepository();
+    await projectRepo.save(new Project(projectId, ProjectName.create('Book'), null, [], rootId, undefined, null, bookId));
+    const renderConfigRepo = new InMemoryProjectRenderConfigRepository();
+    await renderConfigRepo.save(new ProjectRenderConfig(
+      ProjectRenderConfigId.create('22222222-2222-4222-8222-222222222222'), projectId, { doctype: 'book' },
+    ));
+    const withOptions = new RenameSymbolUseCase(
+      memberRepo, fileNodeRepo, fileStore, auditRepo, undefined, undefined, undefined, undefined, projectRepo,
+      renderConfigRepo, (config) => new Map([['doctype', String(config.doctype)]]),
+    );
+
+    // The chapter's heading takes the book's prefix only when the book is rendered as a book, so the
+    // new name collides with it there.
+    const result = await withOptions.execute(editorId, projectId, { symbolKind: 'anchor', oldName: 'foo', newName: 'sec_my-section' });
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error).toBeInstanceOf(ValidationError);

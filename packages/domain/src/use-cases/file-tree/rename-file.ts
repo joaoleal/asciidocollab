@@ -26,6 +26,7 @@ import {
   rewriteReferencesForPathChanges,
   capturePathChanges,
   clearMainFileIfMatches,
+  type RenderAttributesOf,
 } from './reference-rewrite';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 
@@ -53,6 +54,8 @@ export class RenameFileUseCase {
     // Optional: the project-wide `imagesdir` render option, so an image reference is found where it
     // is rendered from.
     private readonly renderConfigRepo?: Pick<ProjectRenderConfigRepository, 'findByProjectId'>,
+    // Optional: the attributes a render configuration sets, so conditions on any option are decided as rendered.
+    private readonly renderAttributes?: RenderAttributesOf,
   ) {}
 
   /**
@@ -161,6 +164,7 @@ export class RenameFileUseCase {
             ...(this.logger && { logger: this.logger }),
             ...(this.projectRepo && { projectRepo: this.projectRepo }),
             ...(this.renderConfigRepo && { renderConfigRepo: this.renderConfigRepo }),
+            ...(this.renderAttributes && { renderAttributes: this.renderAttributes }),
           },
           projectId,
           pathChanges,

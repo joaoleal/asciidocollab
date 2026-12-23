@@ -103,7 +103,7 @@ jest.mock('@/lib/codemirror/asciidoc-language', () => ({ asciidoc: () => ({}) })
 jest.mock('@/hooks/use-section-outline', () => ({
   useSectionOutline: () => ({ entries: [], effectiveScope: 'current', unresolved: [] }),
 }));
-jest.mock('@/lib/codemirror/asciidoc-outline', () => ({ outlineField: { field: true }, outlineResolvedScopeFacet: { of: () => ({}) } }));
+jest.mock('@/lib/codemirror/asciidoc-outline', () => ({ outlineField: { field: true }, outlineResolvedScopeFacet: { of: () => ({}) }, outlineRegionStartFacet: { of: () => ({}) } }));
 jest.mock('@replit/codemirror-minimap', () => ({ showMinimap: { of: () => ({}) } }));
 // One stable object for the whole file: the component keeps preference values in dependency arrays,
 // so a factory that built a fresh result (and fresh `spellIgnore: []`) on every render would loop.

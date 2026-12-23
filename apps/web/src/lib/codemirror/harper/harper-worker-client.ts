@@ -233,6 +233,30 @@ export function createHarperWorkerClient(engine: HarperEngine): HarperWorkerClie
   // name and — crucially — the same object identity the engine registered for apply/ignore.
   const segmentCache = new Map<string, EngineLint[]>();
 
+  // Counts the changes to those settings, so a result computed under the old ones is not cached after them.
+  let settingsVersion = 0;
+
+  /** Forgets every cached result, including those still being computed. */
+  function dropCachedLints(): void {
+    settingsVersion++;
+    segmentCache.clear();
+  }
+
+  /**
+   * Runs a change to what the engine reports. Results are dropped again once it is done, because a check
+   * that ran part-way through saw neither the old settings nor the new ones.
+   *
+   * @param change - Applies the change to the engine.
+   */
+  async function changeSettings(change: () => Promise<void>): Promise<void> {
+    dropCachedLints();
+    try {
+      await change();
+    } finally {
+      dropCachedLints();
+    }
+  }
+
   /**
    * Store a segment's lints, evicting the oldest entry when the cache exceeds its bound.
    *
@@ -336,6 +360,7 @@ export function createHarperWorkerClient(engine: HarperEngine): HarperWorkerClie
         // transient trap would then stop grammar checking permanently, on an engine that is fine and
         // that the proxy would have rebuilt on the next call, and no later pass could recover it.
         let lints: EngineLint[];
+        const version = settingsVersion;
         try {
           lints = await engine.lint(segment.text);
         } catch (error) {
@@ -353,7 +378,7 @@ export function createHarperWorkerClient(engine: HarperEngine): HarperWorkerClie
           return null;
         }
         if (seq !== lintSeq) return null; // superseded mid-flight — discard
-        cacheSegment(segment.text, lints);
+        if (version === settingsVersion) cacheSegment(segment.text, lints);
         results.push({ id: segment.id, lints });
       }
       if (seq !== lintSeq) return null;
@@ -363,41 +388,42 @@ export function createHarperWorkerClient(engine: HarperEngine): HarperWorkerClie
       return engine.applySuggestion(segmentText, lint, suggestionIndex);
     },
     ignore(segmentText, lint) {
-      segmentCache.clear(); // an ignored lint stops being reported — cached results are now stale
-      return engine.ignore(segmentText, lint);
+      // an ignored lint stops being reported — cached results are now stale
+      return changeSettings(() => engine.ignore(segmentText, lint));
     },
     organizedLints(segmentText) {
       return engine.organizedLints(segmentText);
     },
     importWords(words) {
-      segmentCache.clear(); // an added term stops being flagged — cached results are now stale
-      return engine.importWords(words);
+      // an added term stops being flagged — cached results are now stale
+      return changeSettings(() => engine.importWords(words));
     },
-    async resetWords(words) {
-      segmentCache.clear(); // the accepted-terms set changed — cached results are now stale
-      await engine.clearWords(); // drop the previous set so a removed term is reconciled away…
-      await engine.importWords(words); // …then re-import the current set as the whole dictionary
+    resetWords(words) {
+      return changeSettings(async () => {
+        await engine.clearWords(); // drop the previous set so a removed term is reconciled away…
+        await engine.importWords(words); // …then re-import the current set as the whole dictionary
+      });
     },
     exportWords() {
       return engine.exportWords();
     },
     importIgnoredLints(json) {
-      segmentCache.clear(); // ignored lints suppress results — invalidate the cache
-      return engine.importIgnoredLints(json);
+      // ignored lints suppress results — invalidate the cache
+      return changeSettings(() => engine.importIgnoredLints(json));
     },
     exportIgnoredLints() {
       return engine.exportIgnoredLints();
     },
     setDialect(dialect) {
-      segmentCache.clear(); // a dialect change alters which spellings are flagged
-      return engine.setDialect(dialect);
+      // a dialect change alters which spellings are flagged
+      return changeSettings(() => engine.setDialect(dialect));
     },
     getLintConfig() {
       return engine.getLintConfig();
     },
     setLintConfig(config) {
-      segmentCache.clear(); // rule config changes what is reported
-      return engine.setLintConfig(config);
+      // rule config changes what is reported
+      return changeSettings(() => engine.setLintConfig(config));
     },
     getLintDescriptions() {
       // Not cached here: the caller reads it once when the engine turns ready and holds the map.

@@ -23,7 +23,7 @@ export { ANCHOR_RE, anchorId } from './grammar';
 // same question for the editor's prose extraction as for reference/attribute extraction, and the
 // grammar cannot answer it: a delimited block's body is modelled as flat raw lines, so a listing
 // NESTED in an example/sidebar/quote block produces no node of its own.
-export { verbatimRanges, literalInlineRanges } from './text-ranges';
+export { verbatimRanges, literalInlineRanges, directivelessRanges } from './text-ranges';
 export {
   parseIncludeLevelOffset,
   hasIncludeLevelOffsetOption,
@@ -41,7 +41,12 @@ export {
   resolveAttributeScope,
   resolveAttributeScopesAt,
   resolveRenderedAttributeScopesAt,
+  resolveRenderedPositionsAt,
+  type RenderedPosition,
+  IncludedPartsCache,
+  MAX_INCLUDED_EVENTS,
   type DocumentStartAttributes,
+  type IncludedFileReader,
   type ResolvedAttributeReference,
 } from './attribute-scope';
 export {
@@ -49,4 +54,4 @@ export {
   buildIncludeGraphWithInheritance,
   type IncludeGraphResult,
 } from './include-graph';
-export { parseIncludeTags, parseIncludeLines } from './include-selectors';
+export { parseIncludeTags, parseIncludeLines, MAX_INCLUDE_EXPANSIONS } from './include-selectors';

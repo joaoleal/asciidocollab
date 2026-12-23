@@ -134,7 +134,7 @@ describe('diagrams-math alt text', () => {
     await createDiagramsMathStage().run(ctx);
 
     const { hash, rewritten } = singleAsset(vfs);
-    expect(rewritten).toContain(`image::.gen/${hash}.svg["Login sequence"]`);
+    expect(rewritten).toContain(`image::/project/.gen/${hash}.svg["Login sequence"]`);
     // The visible caption line is preserved, so its rendered figure title is unchanged.
     expect(rewritten).toContain('.Login sequence');
   });
@@ -147,7 +147,7 @@ describe('diagrams-math alt text', () => {
     await createDiagramsMathStage().run(ctx);
 
     const { hash, rewritten } = singleAsset(vfs);
-    expect(rewritten).toContain(`image::.gen/${hash}.svg["Flowchart"]`);
+    expect(rewritten).toContain(`image::/project/.gen/${hash}.svg["Flowchart"]`);
   });
 
   it('defaults an untitled diagram alt to the engine name', async () => {
@@ -158,7 +158,7 @@ describe('diagrams-math alt text', () => {
     await createDiagramsMathStage().run(ctx);
 
     const { hash, rewritten } = singleAsset(vfs);
-    expect(rewritten).toContain(`image::.gen/${hash}.svg["graphviz diagram"]`);
+    expect(rewritten).toContain(`image::/project/.gen/${hash}.svg["graphviz diagram"]`);
   });
 
   it('defaults an untitled math block alt to its trimmed source expression', async () => {
@@ -169,7 +169,7 @@ describe('diagrams-math alt text', () => {
     await createDiagramsMathStage().run(ctx);
 
     const { hash, rewritten } = singleAsset(vfs);
-    expect(rewritten).toContain(`image::.gen/${hash}.svg["sqrt(4) = 2",align=center]`);
+    expect(rewritten).toContain(`image::/project/.gen/${hash}.svg["sqrt(4) = 2",align=center]`);
   });
 
   it('defaults an empty math expression alt to a generic label', async () => {
@@ -180,7 +180,7 @@ describe('diagrams-math alt text', () => {
     await createDiagramsMathStage().run(ctx);
 
     const { hash, rewritten } = singleAsset(vfs);
-    expect(rewritten).toContain(`image::.gen/${hash}.svg["math expression",align=center]`);
+    expect(rewritten).toContain(`image::/project/.gen/${hash}.svg["math expression",align=center]`);
   });
 
   it('derives alt for inline math from its expression', async () => {
@@ -191,7 +191,7 @@ describe('diagrams-math alt text', () => {
     await createDiagramsMathStage().run(ctx);
 
     const { hash, rewritten } = singleAsset(vfs);
-    expect(rewritten).toBe(`The value image:.gen/${hash}.svg["x^2"] is shown.`);
+    expect(rewritten).toBe(`The value image:/project/.gen/${hash}.svg["x^2"] is shown.`);
   });
 
   it('escapes quotes and commas in the caption for the macro attribute', async () => {
@@ -202,7 +202,7 @@ describe('diagrams-math alt text', () => {
     await createDiagramsMathStage().run(ctx);
 
     const { hash, rewritten } = singleAsset(vfs);
-    expect(rewritten).toContain(String.raw`image::.gen/${hash}.svg["Fig, \"A\""]`);
+    expect(rewritten).toContain(String.raw`image::/project/.gen/${hash}.svg["Fig, \"A\""]`);
   });
 
   it('stores the same alt text on the cached GeneratedAsset', async () => {
@@ -237,7 +237,7 @@ describe('diagrams-math alt text', () => {
       a.vfs.readFile(`${GEN_PREFIX}${untitledAsset.hash}.${untitledAsset.ext}`),
     );
     // Only the alt attribute differs between the two emitted macros; the path is identical.
-    expect(a.vfs.readText(ROOT_VFS_PATH) ?? '').toContain(`image::.gen/${untitledAsset.hash}.svg["mermaid diagram"]`);
-    expect(b.vfs.readText(ROOT_VFS_PATH) ?? '').toContain(`image::.gen/${titledAsset.hash}.svg["A caption"]`);
+    expect(a.vfs.readText(ROOT_VFS_PATH) ?? '').toContain(`image::/project/.gen/${untitledAsset.hash}.svg["mermaid diagram"]`);
+    expect(b.vfs.readText(ROOT_VFS_PATH) ?? '').toContain(`image::/project/.gen/${titledAsset.hash}.svg["A caption"]`);
   });
 });

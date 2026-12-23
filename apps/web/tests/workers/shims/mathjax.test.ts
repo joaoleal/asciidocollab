@@ -59,6 +59,11 @@ function expectOkSvg(output: ShimOutput): string {
   return new TextDecoder().decode(output.asset.bytes);
 }
 
+/** How many glyphs an SVG draws: each is a `<use>` of a path in its own `<defs>`. */
+function glyphs(svg: string): number {
+  return svg.match(/<use\b/g)?.length ?? 0;
+}
+
 function expectMalformed(output: ShimOutput): void {
   expect(output.ok).toBe(false);
   if (output.ok) {
@@ -425,4 +430,35 @@ describe('createMathJaxShim — default converter matches the committed PDF-pari
       expect(geometryFingerprint(ours)).toEqual(geometryFingerprint(reference));
     },
   );
+});
+
+describe('createMathJaxShim — inline formulas with a relation or an operator', () => {
+  it.each([
+    ['latexmath', String.raw`\rho \le 0.7`, 5],
+    ['latexmath', 'a + b = c', 5],
+    ['asciimath', 'x < 10', 4],
+  ])('draws the whole %s formula "%s", not only what is before the first place it could wrap', async (notation, source, expected) => {
+    const output = await createMathJaxShim().render(
+      inputFor(source, { [MATH_NOTATION_PARAM]: notation, [MATH_DISPLAY_PARAM]: 'false' }),
+    );
+
+    expect(glyphs(expectOkSvg(output))).toBe(expected);
+  });
+});
+
+describe('createMathJaxShim — formulas with characters that mean something in XML', () => {
+  // `x < 0` and the `&` that separates columns also reach the attributes MathJax records the source in,
+  // where a bare `<` makes the picture unreadable to the PDF renderer.
+  it.each([
+    ['a comparison', String.raw`x < 0`],
+    ['the opposite comparison', String.raw`x > 0`],
+    ['columns', String.raw`|x| = \begin{cases} x & \text{if } x \ge 0 \\ -x & \text{if } x < 0 \end{cases}`],
+    ['a double quote', String.raw`\text{"yes"}`],
+  ])('writes well-formed markup for %s', async (_label, source) => {
+    const svg = expectOkSvg(await createMathJaxShim().render(inputFor(source, { [MATH_NOTATION_PARAM]: 'latexmath' })));
+    for (const [tag] of svg.matchAll(/<[^>]*>/g)) {
+      expect(tag).toMatch(/^<\/?[\w:-]+(?:\s+[\w:-]+="[^"<]*")*\s*\/?>$/);
+    }
+    expect(svg).not.toMatch(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);)/i);
+  });
 });

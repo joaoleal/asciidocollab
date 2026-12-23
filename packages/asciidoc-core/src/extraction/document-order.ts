@@ -11,7 +11,7 @@ import type { DocumentOrderEvent } from '../types';
 import { substitutePathAttributes } from '../attribute-substitution';
 import { conditionalLineKind } from '../conditional-regions';
 import { ATTR_ENTRY_LINE_RE, INLINE_SET_RE, INCLUDE_RE, VALUE_CONTINUATION_RE, SOFT_SET_SUFFIX } from './grammar';
-import { verbatimRanges, isInRanges, type TextSpan } from './text-ranges';
+import { verbatimRanges, directivelessRanges, isInRanges, type TextSpan } from './text-ranges';
 
 /**
  * The one attribute whose resolved VALUE is owned exclusively by `level-offset.ts` (it is
@@ -148,11 +148,13 @@ export function documentOrderEvents(content: string): WalkEvent[] {
   const events: WalkEvent[] = [];
 
   // Verbatim/comment regions (listing/literal/passthrough/comment blocks + `//` lines): an
-  // attribute-looking line, `{set:}`, `include::`, or conditional directive INSIDE one is literal
-  // sample text, not a real directive. extractSymbols/extractReferences already skip these ranges;
+  // attribute-looking line, `{set:}` or `include::` INSIDE one is literal sample text, not a real
+  // directive; a conditional directive is one, as the preprocessor reads it, except in a comment block. extractSymbols/extractReferences already skip these ranges;
   // the resolution model must agree so a code sample documenting AsciiDoc cannot pollute scope or
   // synthesize includes.
   const verbatim = verbatimRanges(content);
+  // The preprocessor reads a conditional directive inside a verbatim block too, though not in a comment.
+  const directiveless = directivelessRanges(content, verbatim);
 
   // Attribute ENTRIES, scanned per line so wrapping continuation and unset are expressible.
   // Character ranges consumed as `\`-continuation lines of a wrapped value: a directive-looking line
@@ -164,11 +166,11 @@ export function documentOrderEvents(content: string): WalkEvent[] {
   for (let index = 0; index < lines.length; index += 1) {
     const start = cursor;
     cursor += lines[index].length + 1;
-    if (isInRanges(start, verbatim)) continue; // inside a verbatim/comment block — literal text
+    const inVerbatim = isInRanges(start, verbatim);
     // Conditional region boundaries are document-order events too, so include-gating sees them
     // interleaved with the attribute state. A single-line `ifdef::name[text]` content form is NOT a
     // region opener (handled by conditionalLineKind), so it never gates the lines below it.
-    const condKind = conditionalLineKind(lines[index]);
+    const condKind = inVerbatim && isInRanges(start, directiveless) ? null : conditionalLineKind(lines[index]);
     if (condKind === 'endif') {
       events.push({ kind: 'region-close', pos: start });
       continue;
@@ -177,6 +179,7 @@ export function documentOrderEvents(content: string): WalkEvent[] {
       events.push({ kind: 'region-open', pos: start, line: lines[index] });
       continue;
     }
+    if (inVerbatim) continue; // inside a verbatim/comment block — literal text
     const match = ATTR_ENTRY_LINE_RE.exec(lines[index]);
     if (match === null) continue;
     const unsetName = match[3] ?? match[4];

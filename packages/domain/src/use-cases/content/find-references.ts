@@ -17,6 +17,8 @@ import { Result } from '../../types/result';
 import { stripLeadingSlash } from '../file-tree/reference-rewrite';
 import { resolveFileContent, liveContentDeps } from './live-content';
 import { projectInheritedAttributes } from './project-inherited-attributes';
+import { projectRenderOptions, type RenderAttributesOf } from './project-render-options';
+import { ProjectRenderConfigRepository } from '../../ports/project/project-render-config.repository';
 
 /** The kind of a usage: a reference macro, or the symbol's own definition site. */
 export type UsageKind = Reference['kind'] | 'definition';
@@ -78,6 +80,10 @@ export class FindReferencesUseCase {
     // inherits from its ancestors (`idprefix`/`idseparator`/`sectids`), so an xref to a
     // parent-prefixed section id resolves — matching the preview and the editor's symbol index.
     private readonly projectRepo?: Pick<ProjectRepository, 'findById'>,
+    // Optional: the project's render options, which decide conditional regions as they do in the render
+    // (an `ifeval` on a project `doctype`) when the walk works out what each file inherits.
+    private readonly renderConfigRepo?: Pick<ProjectRenderConfigRepository, 'findByProjectId'>,
+    private readonly renderAttributes?: RenderAttributesOf,
   ) {}
 
   /**
@@ -132,6 +138,7 @@ export class FindReferencesUseCase {
     const inherited = projectInheritedAttributes(
       scanned.map(({ node, path, content }) => ({ fileId: node.id.value, path, content })),
       await this.mainFileId(projectId),
+      await projectRenderOptions(this.renderConfigRepo, this.renderAttributes, projectId),
     );
 
     for (const { node, path, content } of scanned) {

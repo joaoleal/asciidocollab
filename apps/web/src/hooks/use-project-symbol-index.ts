@@ -9,6 +9,8 @@ import {
 } from '@/lib/codemirror/asciidoc-symbol-index';
 import { buildFilePathIndex } from '@/lib/codemirror/file-path-index';
 import { fetchReachableContent } from '@/lib/codemirror/include-tree-fetcher';
+import { renderGatingAttributes } from '@asciidocollab/asciidoc-core';
+import { RENDER_INTRINSIC_ATTRIBUTES, PDF_RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
 import { getDocumentContent } from '@/lib/api/file-content';
 import { fetchProjectFileTree } from '@/lib/api/file-tree';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
@@ -214,6 +216,10 @@ export function useProjectSymbolIndex({
       // still reads it; only a brand-new open file's headings wait for its editor to sync.
       overlayFileId: liveOverlay.current.id,
       isCancelled,
+      // Both renders read the files the index answers for (the PDF's image scopes too), each opening the
+      // regions it opens with the project's render options.
+      gatingSeeds: [RENDER_INTRINSIC_ATTRIBUTES, PDF_RENDER_INTRINSIC_ATTRIBUTES]
+        .map((intrinsics) => renderGatingAttributes(intrinsics, projectAttributesReference.current)),
     });
     if (!completed) return;
 
@@ -244,6 +250,18 @@ export function useProjectSymbolIndex({
   useEffect(() => {
     build();
   }, [build]);
+
+  // Rebuild when the render options change: they decide which includes the renders follow, so the
+  // include tree, what each file inherits and which files are fetched follow them. The first render's
+  // options are the ones the build above already used. Compared by what they hold, as a caller may hand
+  // the same options over in a new map on every render.
+  const optionsKey = JSON.stringify([...projectAttributes]);
+  const builtOptions = useRef(optionsKey);
+  useEffect(() => {
+    if (builtOptions.current === optionsKey) return;
+    builtOptions.current = optionsKey;
+    build();
+  }, [optionsKey, build]);
 
   // Rebuild (sync extraction, no fetch) shortly after the open file's live content settles.
   useEffect(() => {

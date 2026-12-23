@@ -110,6 +110,7 @@ describe('POST /api/projects/:id/members', () => {
     id: { value: TARGET_USER_ID },
     email: { value: 'invited@example.com' },
     displayName: 'Invited User',
+    avatarKey: 'lorelei:9',
   };
   const mockMember = { userId: { value: TARGET_USER_ID }, role: { value: 'editor' }, joinedAt: new Date('2024-01-01') };
 
@@ -130,6 +131,8 @@ describe('POST /api/projects/:id/members', () => {
     const body = JSON.parse(response.body);
     expect(body.data.email).toBe('invited@example.com');
     expect(body.data.role).toBe('editor');
+    // The members page adds the person to its list from this answer, avatar included.
+    expect(body.data.avatarKey).toBe('lorelei:9');
   });
 
   it('returns 403 FORBIDDEN on PermissionDeniedError', async () => {

@@ -6,7 +6,13 @@ import {
   resolveAttributeReferences,
   resolveAttributeScope,
   resolveAttributeScopesAt,
+  IncludedPartsCache,
+  renderGatingAttributes,
+  MAX_INCLUDED_EVENTS,
+  RENDER_INTRINSIC_ATTRIBUTES,
+  PDF_RENDER_INTRINSIC_ATTRIBUTES,
   resolveRenderedAttributeScopesAt,
+  resolveRenderedPositionsAt,
   buildIncludeGraphWithInheritance,
   extractSymbols,
   definitionSymbols,
@@ -14,6 +20,7 @@ import {
   verbatimRanges,
   setextTitleLevel,
 } from '../src/index';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS } from '../src/extraction/include-selectors';
 
 // Direct coverage for the public helpers the domain/editor callers use but the higher-level extraction
 // tests exercise only indirectly (the include assembler's offset/attribute tracking and the editor's
@@ -273,6 +280,21 @@ describe('resolveAttributeScopesAt', () => {
   });
 });
 
+/** The `imagesdir` in effect at the image of `main.adoc`, following its includes through `files`. */
+function scopeAfter(files: Record<string, string>): string | undefined {
+  const main = files['main.adoc'];
+  const [scope] = resolveRenderedAttributeScopesAt(main, [main.indexOf('image::x.png')], {
+    projectDefaults: new Map([['imagesdir', 'proj']]),
+    includes: {
+      fileId: 'main.adoc',
+      readContent: (id) => files[id] ?? null,
+      resolveInclude: (_from, target) => (target in files ? target : null),
+      seedAttributes: new Map([['backend-html5', '']]),
+    },
+  });
+  return scope.get('imagesdir');
+}
+
 describe('resolveRenderedAttributeScopesAt', () => {
   // Asciidoctor.js 4.0.8, render option `imagesdir=proj@`, main.adoc `:imagesdir: a`, include of
   // ch.adoc, which holds `image::x.png[]`, `:imagesdir: c`, `image::y.png[]`: the sources are
@@ -312,6 +334,182 @@ describe('resolveRenderedAttributeScopesAt', () => {
     expect(scope.get('imagesdir')).toBe(expected);
   });
 
+  describe('with the files the document includes', () => {
+    test('a value set by a file included above the position applies', () => {
+      expect(scopeAfter({
+        'main.adoc': '= T\ninclude::settings.adoc[]\n\nimage::x.png[]\n',
+        'settings.adoc': 'include::deeper.adoc[]\n',
+        'deeper.adoc': ':imagesdir: images\n',
+      })).toBe('images');
+    });
+
+    test('a file included below the position does not apply', () => {
+      expect(scopeAfter({
+        'main.adoc': 'image::x.png[]\n\ninclude::settings.adoc[]\n',
+        'settings.adoc': ':imagesdir: images\n',
+      })).toBe('proj');
+    });
+
+    test('the include target may use an attribute set above it', () => {
+      expect(scopeAfter({
+        'main.adoc': ':part: settings\ninclude::{part}.adoc[]\n\nimage::x.png[]\n',
+        'settings.adoc': ':imagesdir: images\n',
+      })).toBe('images');
+    });
+
+    test('an include in an inactive conditional region does not apply', () => {
+      expect(scopeAfter({
+        'main.adoc': 'ifdef::draft[]\ninclude::a.adoc[]\nendif::[]\nifdef::backend-html5[]\ninclude::b.adoc[]\nendif::[]\nimage::x.png[]\n',
+        'a.adoc': ':part: a\n:imagesdir: wrong\n',
+        'b.adoc': ':imagesdir: {part}images\n',
+      })).toBe('{part}images');
+    });
+
+    test('an inactive region of an included file contributes nothing', () => {
+      expect(scopeAfter({
+        'main.adoc': 'include::settings.adoc[]\n\nimage::x.png[]\n',
+        'settings.adoc': 'ifdef::print[]\n:imagesdir: print\nendif::[]\n',
+      })).toBe('proj');
+    });
+
+    test('a region the render leaves out applies inside itself, includes too, and not after its end', () => {
+      const main = 'ifdef::backend-pdf[]\ninclude::print.adoc[]\nimage::in.png[]\nendif::[]\nimage::after.png[]\n';
+      const files: Record<string, string> = { 'main.adoc': main, 'print.adoc': ':imagesdir: print\n' };
+      const scopes = resolveRenderedAttributeScopesAt(main, [main.indexOf('image::in'), main.indexOf('image::after')], {
+        projectDefaults: new Map([['imagesdir', 'proj']]),
+        includes: {
+          fileId: 'main.adoc',
+          readContent: (id) => files[id] ?? null,
+          resolveInclude: (_from, target) => (target in files ? target : null),
+          seedAttributes: new Map([['backend-html5', '']]),
+        },
+      });
+      expect(scopes.map((scope) => scope.get('imagesdir'))).toEqual(['print', 'proj']);
+    });
+
+    test('the file\'s own lines count whatever region holds them', () => {
+      expect(scopeAfter({ 'main.adoc': 'ifdef::backend-pdf[]\n:imagesdir: print\n\nimage::x.png[]\nendif::[]\n' })).toBe('print');
+    });
+
+    test('walks that share parsed files read each file once, and each walk applies it', () => {
+      const parsedParts = new IncludedPartsCache();
+      const files = new Map([['main.adoc', 'include::a.adoc[]\n\nimage::x.png[]\n'], ['a.adoc', ':imagesdir: images\n']]);
+      const reads: string[] = [];
+      const scopeWith = () => resolveRenderedAttributeScopesAt(files.get('main.adoc') ?? '', [20], {
+        includes: {
+          fileId: 'main.adoc',
+          readContent: (id) => { reads.push(id); return files.get(id) ?? null; },
+          resolveInclude: (_from, target) => target,
+          parsedParts,
+        },
+      })[0].get('imagesdir');
+      expect([scopeWith(), scopeWith()]).toEqual(['images', 'images']);
+      expect(reads).toEqual(['a.adoc']);
+    });
+
+    test('regions the render leaves out, nested across an include, leave nothing behind', () => {
+      expect(scopeAfter({
+        'main.adoc': 'ifdef::backend-pdf[]\ninclude::p.adoc[]\n:imagesdir: mid\nendif::[]\n\nimage::x.png[]\n',
+        'p.adoc': ':imagesdir: p\nifdef::print[]\n:imagesdir: q\n:extra: 1\nendif::[]\n',
+      })).toBe('proj');
+    });
+
+    test('a walk expands no include past its share of included lines', () => {
+      const big = ':a: 1\n'.repeat(1000);
+      const repeats = MAX_INCLUDED_EVENTS / 1000;
+      expect(scopeAfter({
+        'main.adoc': `${'include::big.adoc[]\n'.repeat(repeats)}include::last.adoc[]\n\nimage::x.png[]\n`,
+        'big.adoc': big,
+        'last.adoc': ':imagesdir: last\n',
+      })).toBe('proj');
+      expect(scopeAfter({
+        'main.adoc': `${'include::big.adoc[]\n'.repeat(repeats - 1)}include::last.adoc[]\n\nimage::x.png[]\n`,
+        'big.adoc': big,
+        'last.adoc': ':imagesdir: last\n',
+      })).toBe('last');
+    });
+
+    test('walks that share a work budget stop expanding includes once it is spent', () => {
+      // Exactly one walk's worth: reading a.adoc's one line, then replaying its one event.
+      const parsedParts = new IncludedPartsCache(2);
+      const files = new Map([['main.adoc', 'include::a.adoc[]\n\nimage::x.png[]\n'], ['a.adoc', ':imagesdir: images\n']]);
+      const scopeWith = () => resolveRenderedAttributeScopesAt(files.get('main.adoc') ?? '', [20], {
+        includes: {
+          fileId: 'main.adoc',
+          readContent: (id) => files.get(id) ?? null,
+          resolveInclude: (_from, target) => target,
+          parsedParts,
+        },
+      })[0].get('imagesdir');
+      expect([scopeWith(), scopeWith()]).toEqual(['images', undefined]);
+    });
+
+    test('reading a part counts against the shared work budget, however few attributes it sets', () => {
+      const files = new Map([['main.adoc', 'include::a.adoc[]\n\nimage::x.png[]\n'], ['a.adoc', `${'Text.\n'.repeat(50)}:imagesdir: images\n`]]);
+      const positionWith = (budget: number) => resolveRenderedPositionsAt(files.get('main.adoc') ?? '', [20], {
+        includes: {
+          fileId: 'main.adoc',
+          readContent: (id) => files.get(id) ?? null,
+          resolveInclude: (_from, target) => target,
+          parsedParts: new IncludedPartsCache(budget),
+        },
+      })[0];
+
+      expect(positionWith(10)).toMatchObject({ complete: false });
+      expect(positionWith(10).scope.get('imagesdir')).toBeUndefined();
+      expect(positionWith(52)).toMatchObject({ complete: true });
+      expect(positionWith(52).scope.get('imagesdir')).toBe('images');
+    });
+
+    test('a file the shared budget could not cover is not read again, for any part of it', () => {
+      const files = new Map([['main.adoc', 'include::a.adoc[]\ninclude::a.adoc[lines=1..5]\n\nimage::x.png[]\n'], ['a.adoc', `${'Text.\n'.repeat(50)}:imagesdir: images\n`]]);
+      const parsedParts = new IncludedPartsCache(10);
+      const reads: string[] = [];
+      const main = files.get('main.adoc') ?? '';
+      const walk = () => resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+        includes: {
+          fileId: 'main.adoc',
+          readContent: (id) => { reads.push(id); return files.get(id) ?? null; },
+          resolveInclude: (_from, target) => target,
+          parsedParts,
+        },
+      })[0];
+
+      expect([walk().complete, walk().complete, walk().complete]).toEqual([false, false, false]);
+      expect(reads).toEqual(['a.adoc']);
+    });
+
+    test('a file included again applies again', () => {
+      expect(scopeAfter({
+        'main.adoc': 'include::reset.adoc[]\ninclude::two.adoc[]\ninclude::reset.adoc[]\n\nimage::x.png[]\n',
+        'reset.adoc': ':imagesdir: images\n',
+        'two.adoc': ':imagesdir: two\n',
+      })).toBe('images');
+    });
+
+    test.each(['tag=intro', 'lines=1..3'])('an include with %s applies only the part it takes', (selector) => {
+      expect(scopeAfter({
+        'main.adoc': `include::shared.adoc[${selector}]\n\nimage::x.png[]\n`,
+        'shared.adoc': '// tag::intro[]\nText.\n// end::intro[]\n:imagesdir: other\n',
+      })).toBe('proj');
+    });
+
+    test('files that include each other many times over end the walk', () => {
+      const files: Record<string, string> = { 'main.adoc': 'include::f0.adoc[]\n\nimage::x.png[]\n' };
+      for (let level = 0; level < 30; level += 1) {
+        files[`f${level}.adoc`] = `:imagesdir: images\ninclude::f${level + 1}.adoc[]\ninclude::f${level + 1}.adoc[]\n`;
+      }
+      expect(scopeAfter(files)).toBe('images');
+    });
+
+    test('files that include each other, and an unknown file, end the walk', () => {
+      expect(scopeAfter({
+        'main.adoc': 'include::gone.adoc[]\ninclude::a.adoc[]\n\nimage::x.png[]\n',
+        'a.adoc': ':imagesdir: images\ninclude::main.adoc[]\ninclude::a.adoc[]\n',
+      })).toBe('images');
+    });
+  });
+
   test('names are matched without regard to case', () => {
     const [scope] = resolveRenderedAttributeScopesAt('image::x.png[]\n', [0], {
       projectDefaults: new Map([['ImagesDir', 'proj']]),
@@ -335,5 +533,329 @@ describe('setextTitleLevel', () => {
     ['----', '----'], ['Title', '-=-=-'], ['Title', '#####'], ['', '--'],
   ])('%j over %j is no title', (title, underline) => {
     expect(setextTitleLevel(title, underline)).toBeNull();
+  });
+});
+
+describe('renderGatingAttributes', () => {
+  test('a doctype option moves the flags derived from the doctype', () => {
+    const gating = renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, new Map([['doctype', 'book']]));
+    expect(gating.get('doctype')).toBe('book');
+    expect(gating.has('doctype-book')).toBe(true);
+    expect(gating.has('backend-html5-doctype-book')).toBe(true);
+    expect(gating.has('basebackend-html-doctype-book')).toBe(true);
+    expect(gating.has('doctype-article')).toBe(false);
+    expect(gating.has('backend-html5-doctype-article')).toBe(false);
+  });
+
+  test('without a doctype option the renderer\'s own flags stay', () => {
+    expect(renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, new Map([['print', '']]))).toEqual(
+      new Map([...RENDER_INTRINSIC_ATTRIBUTES, ['print', '']]),
+    );
+  });
+
+  test('a PDF render that no option gives a doctype is gated as the article it renders', () => {
+    const gating = renderGatingAttributes(PDF_RENDER_INTRINSIC_ATTRIBUTES, new Map([['print', '']]));
+    expect(gating.get('doctype')).toBe('article');
+    expect(gating.has('doctype-article')).toBe(true);
+    expect(gating.has('backend-pdf-doctype-article')).toBe(true);
+    expect(gating.has('basebackend-pdf-doctype-article')).toBe(true);
+    expect(gating.get('print')).toBe('');
+  });
+});
+
+describe('conditions read what the document itself declares over the render seed', () => {
+  const pdfSeed = renderGatingAttributes(PDF_RENDER_INTRINSIC_ATTRIBUTES, new Map([['sectnums', '']]));
+
+  /** The `imagesdir` at the image of `main.adoc`, gated as the PDF render with `sectnums` on. */
+  function imagesdirAtImage(files: Record<string, string>): string | undefined {
+    const main = files['main.adoc'];
+    const [scope] = resolveRenderedAttributeScopesAt(main, [main.indexOf('image::x.png')], {
+      projectDefaults: new Map([['imagesdir', 'proj'], ['sectnums', '']]),
+      includes: {
+        fileId: 'main.adoc',
+        readContent: (id) => files[id] ?? null,
+        resolveInclude: (_from, target) => (target in files ? target : null),
+        seedAttributes: pdfSeed,
+      },
+    });
+    return scope.get('imagesdir');
+  }
+
+  /** The files the include graph reaches from `main.adoc`, gated the same way. */
+  function reached(files: Record<string, string>): string[] {
+    return buildIncludeGraphWithInheritance(
+      'main.adoc', (id) => files[id] ?? null, (_from, target) => (target in files ? target : null), pdfSeed,
+    ).tree.nodes;
+  }
+
+  const doctypeBook = {
+    'main.adoc': '= Book\n:doctype: book\n\nifdef::doctype-article[]\ninclude::front.adoc[]\nendif::[]\n\nimage::x.png[]\n',
+    'front.adoc': ':imagesdir: art\n',
+  };
+  const sectnumsOff = {
+    'main.adoc': ':sectnums!:\n\nifdef::sectnums[]\ninclude::front.adoc[]\nendif::[]\n\nimage::x.png[]\n',
+    'front.adoc': ':imagesdir: art\n',
+  };
+
+  test.each([['a header doctype moves the flags derived from it', doctypeBook], ['an unset option is unset', sectnumsOff]])(
+    'in a document\'s scopes, %s',
+    (_case, files) => {
+      expect(imagesdirAtImage(files)).toBe('proj');
+    },
+  );
+
+  test.each([['a header doctype moves the flags derived from it', doctypeBook], ['an unset option is unset', sectnumsOff]])(
+    'in the include graph, %s',
+    (_case, files) => {
+      expect(reached(files)).toEqual(['main.adoc']);
+    },
+  );
+});
+
+describe('what a region the render skips sets or unsets, in the include graph', () => {
+  const htmlSeed = renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, new Map());
+
+  /** What `ch.adoc` inherits in the HTML render's include graph. */
+  function inherited(main: string): { attributes: ReadonlyMap<string, string> | undefined; unsets: ReadonlySet<string> | undefined } {
+    const files: Record<string, string> = { 'main.adoc': main, 'ch.adoc': 'image::a.png[]\n' };
+    const graph = buildIncludeGraphWithInheritance(
+      'main.adoc', (id) => files[id] ?? null, (_from, target) => (target in files ? target : null), htmlSeed,
+    );
+    return { attributes: graph.inheritedAttributes.get('ch.adoc'), unsets: graph.inheritedUnsets.get('ch.adoc') };
+  }
+
+  test('reaches no file included after the region', () => {
+    const { attributes } = inherited('ifdef::backend-pdf[]\n:imagesdir: pdfimg\n{set:extra:1}\nendif::[]\ninclude::ch.adoc[]\n');
+
+    expect(attributes?.has('imagesdir')).toBe(false);
+    expect(attributes?.has('extra')).toBe(false);
+  });
+
+  test('leaves what was set above the region in place', () => {
+    const { attributes, unsets } = inherited(':imagesdir: web\nifdef::backend-pdf[]\n:imagesdir!:\nendif::[]\ninclude::ch.adoc[]\n');
+
+    expect(attributes?.get('imagesdir')).toBe('web');
+    expect(unsets?.has('imagesdir')).toBe(false);
+  });
+});
+
+describe('resolveRenderedPositionsAt', () => {
+  test('tells which positions the render shows, with or without the files the document includes', () => {
+    const main = 'ifdef::backend-pdf[]\nimage::pdf.png[]\nendif::[]\nimage::both.png[]\n';
+    const positions = [main.indexOf('image::pdf'), main.indexOf('image::both')];
+    const seedAttributes = new Map([['backend-html5', '']]);
+    const withIncludes = resolveRenderedPositionsAt(main, positions, {
+      includes: { fileId: 'main.adoc', readContent: () => null, resolveInclude: () => null, seedAttributes },
+    });
+    expect(withIncludes.map(({ rendered }) => rendered)).toEqual([false, true]);
+    expect(resolveRenderedPositionsAt(main, positions, {}).map(({ rendered }) => rendered)).toEqual([false, true]);
+  });
+});
+
+describe('resolveRenderedPositionsAt behind a region the render skips that includes a lot', () => {
+  test('still follows the includes the render expands after it', () => {
+    // 101 × 100 expansions inside a PDF-only region: more than the render's own limit, none of them rendered.
+    const files = new Map([
+      ['fan.adoc', 'include::leaf.adoc[]\n'.repeat(100)],
+      ['leaf.adoc', 'Text.\n'],
+      ['settings.adoc', ':imagesdir: img\n'],
+    ]);
+    const main = `ifdef::backend-pdf[]\n${'include::fan.adoc[]\n'.repeat(101)}endif::[]\ninclude::settings.adoc[]\n\nimage::x.png[]\n`;
+    const [position] = resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+      includes: {
+        fileId: 'main.adoc',
+        readContent: (id) => files.get(id) ?? null,
+        resolveInclude: (_from, target) => target,
+        seedAttributes: new Map([['backend-html5', '']]),
+      },
+    });
+    expect(position.scope.get('imagesdir')).toBe('img');
+    expect(position.complete).toBe(true);
+  });
+
+  test('is incomplete inside that region, below the include it could not follow', () => {
+    const files = new Map([['fan.adoc', 'include::leaf.adoc[]\n'.repeat(100)], ['leaf.adoc', 'Text.\n']]);
+    const main = `ifdef::backend-pdf[]\n${'include::fan.adoc[]\n'.repeat(101)}\nimage::inside.png[]\nendif::[]\n`;
+    const [position] = resolveRenderedPositionsAt(main, [main.indexOf('image::inside')], {
+      includes: {
+        fileId: 'main.adoc',
+        readContent: (id) => files.get(id) ?? null,
+        resolveInclude: (_from, target) => target,
+        seedAttributes: new Map([['backend-html5', '']]),
+      },
+    });
+    expect(position.complete).toBe(false);
+  });
+});
+
+describe('resolveRenderedPositionsAt after an included file leaves a skipped region open', () => {
+  test('ends the region with the file, so nothing it set reaches the includer', () => {
+    const files = new Map([
+      ['chapter.adoc', 'ifdef::backend-pdf[]\n:imagesdir: pdf-img\n'],
+    ]);
+    const main = 'include::chapter.adoc[]\n\nimage::a.png[]\n';
+    const [position] = resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+      includes: {
+        fileId: 'main.adoc',
+        readContent: (id) => files.get(id) ?? null,
+        resolveInclude: (_from, target) => target,
+        seedAttributes: new Map([['backend-html5', '']]),
+      },
+    });
+    expect(position.scope.has('imagesdir')).toBe(false);
+    expect(position.complete).toBe(true);
+  });
+});
+
+describe('resolveRenderedPositionsAt when the work budget runs out', () => {
+  test('marks the positions after an include it could not afford as incomplete', () => {
+    const main = 'image::before.png[]\ninclude::a.adoc[]\nimage::after.png[]\n';
+    const files = new Map([['a.adoc', ':imagesdir: a\n']]);
+    const positions = resolveRenderedPositionsAt(main, [main.indexOf('image::before'), main.indexOf('image::after')], {
+      includes: {
+        fileId: 'main.adoc',
+        readContent: (id) => files.get(id) ?? null,
+        resolveInclude: (_from, target) => target,
+        parsedParts: new IncludedPartsCache(0),
+      },
+    });
+    expect(positions.map(({ complete }) => complete)).toEqual([true, false]);
+  });
+});
+
+describe('resolveRenderedPositionsAt in a file the render may reach past its include limits', () => {
+  const main = 'include::dirs.adoc[]\nimage::x.png[]\n';
+  const files = new Map([['dirs.adoc', ':imagesdir: pics\n']]);
+  const walk = (renderMayDropIncludes: boolean) => resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+    includes: {
+      fileId: 'ch.adoc',
+      readContent: (id) => files.get(id) ?? null,
+      resolveInclude: (_from, target) => target,
+      renderMayDropIncludes,
+    },
+  })[0];
+
+  test('marks a position below an include the render shows as incomplete', () => {
+    const position = walk(true);
+    expect(position.scope.get('imagesdir')).toBe('pics');
+    expect(position.complete).toBe(false);
+  });
+
+  test('keeps a position below an include of a missing file complete, as the render expands none', () => {
+    const text = 'include::missing.adoc[]\nimage::x.png[]\n';
+    const [position] = resolveRenderedPositionsAt(text, [text.indexOf('image::')], {
+      includes: { fileId: 'ch.adoc', readContent: () => null, resolveInclude: (_from, target) => target, renderMayDropIncludes: true },
+    });
+    expect(position.complete).toBe(true);
+  });
+
+  test('keeps it complete when the render keeps every include', () => {
+    expect(walk(false).complete).toBe(true);
+  });
+});
+
+/**
+ * The include graph from `main.adoc`, every target named by its file id.
+ *
+ * @param files - File id → content.
+ * @returns The graph, with whether the render stays within its include limits.
+ */
+function graphOf(files: Map<string, string>): ReturnType<typeof buildIncludeGraphWithInheritance> {
+  return buildIncludeGraphWithInheritance('main.adoc', (id) => files.get(id) ?? null, (_from, target) => (files.has(target) ? target : null));
+}
+
+describe('buildIncludeGraphWithInheritance tells whether the render stays within its include limits', () => {
+
+  test('a small project stays within them', () => {
+    expect(graphOf(new Map([['main.adoc', 'include::a.adoc[]\ninclude::a.adoc[]\n'], ['a.adoc', 'A\n']])).withinIncludeLimits).toBe(true);
+  });
+
+  test('a part included more often than the render expands does not', () => {
+    const main = 'include::p.adoc[]\n'.repeat(MAX_INCLUDE_EXPANSIONS + 1);
+    expect(graphOf(new Map([['main.adoc', main], ['p.adoc', 'P\n']])).withinIncludeLimits).toBe(false);
+  });
+
+  test('a part the graph walks once still counts every time it is included, with what it includes', () => {
+    // Each of the two hundred includes of `p.adoc` expands it and its fifty includes of `q.adoc`.
+    const files = new Map([
+      ['main.adoc', 'include::p.adoc[]\n'.repeat(200)],
+      ['p.adoc', 'include::q.adoc[]\n'.repeat(50)],
+      ['q.adoc', 'Q\n'],
+    ]);
+    expect(graphOf(files).withinIncludeLimits).toBe(false);
+  });
+
+  test('includes that take more characters between them than the render does not', () => {
+    const files = new Map([['main.adoc', 'include::big.adoc[]\n'.repeat(3)], ['big.adoc', 'x'.repeat(MAX_INCLUDED_CHARACTERS / 2)]]);
+    expect(graphOf(files).withinIncludeLimits).toBe(false);
+  });
+
+  test('a file a cycle cut short counts in full when another path reaches it', () => {
+    // The render reaches `x.adoc` twice, through main and through `b.adoc`, and includes `c.adoc` both
+    // times; inside `x.adoc`, `b.adoc` stops at the cycle back to it, which a path from main does not.
+    const files = new Map([
+      ['main.adoc', 'include::x.adoc[]\ninclude::b.adoc[]\n'],
+      ['x.adoc', 'include::b.adoc[]\ninclude::c.adoc[]\n'],
+      ['b.adoc', 'include::x.adoc[]\n'],
+      ['c.adoc', 'c'.repeat(MAX_INCLUDED_CHARACTERS / 2 + 10)],
+    ]);
+    expect(graphOf(files).withinIncludeLimits).toBe(false);
+  });
+
+  test('an include the render refuses as a cycle costs nothing', () => {
+    // Each file is longer than half the limit, so counting the cycle back to `main.adoc` would pass it.
+    const files = new Map([
+      ['main.adoc', `include::a.adoc[]\n${'m'.repeat(MAX_INCLUDED_CHARACTERS / 2)}`],
+      ['a.adoc', `include::main.adoc[]\n${'a'.repeat(MAX_INCLUDED_CHARACTERS / 2 + 10)}`],
+    ]);
+    expect(graphOf(files).withinIncludeLimits).toBe(true);
+  });
+
+  test('includes count the part they take, not the whole file', () => {
+    const big = `// tag::snippet[]\nputs 1\n// end::snippet[]\n${'x'.repeat(MAX_INCLUDED_CHARACTERS / 2)}\n`;
+    const files = new Map([['main.adoc', 'include::big.adoc[tag=snippet]\n'.repeat(3)], ['big.adoc', big]]);
+    expect(graphOf(files).withinIncludeLimits).toBe(true);
+  });
+
+  test('includes nested deeper than the render follows do not', () => {
+    const files = new Map(Array.from({ length: MAX_INCLUDE_DEPTH + 2 }, (_, index) => [
+      index === 0 ? 'main.adoc' : `f${String(index)}.adoc`,
+      `include::f${String(index + 1)}.adoc[]\n`,
+    ]));
+    expect(graphOf(files).withinIncludeLimits).toBe(false);
+  });
+});
+
+describe('resolveRenderedPositionsAt past the characters the render includes', () => {
+  test('applies nothing from an include the render refuses for its size, as the render does', () => {
+    const main = 'include::big.adoc[]\ninclude::big.adoc[]\ninclude::dirs.adoc[]\nimage::x.png[]\n';
+    const files = new Map([['big.adoc', 'x'.repeat(MAX_INCLUDED_CHARACTERS / 2)], ['dirs.adoc', ':imagesdir: img\n']]);
+    const [position] = resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+      includes: { fileId: 'main.adoc', readContent: (id) => files.get(id) ?? null, resolveInclude: (_from, target) => target },
+    });
+    expect(position.scope.has('imagesdir')).toBe(false);
+    expect(position.complete).toBe(true);
+  });
+});
+
+/**
+ * The files the include graph reaches from a main file that may include `a.adoc`.
+ *
+ * @param main - The main file's text.
+ * @returns The reached file ids, in walk order.
+ */
+function reachedFrom(main: string): string[] {
+  const files = new Map([['main.adoc', main], ['a.adoc', 'A\n']]);
+  return buildIncludeGraphWithInheritance('main.adoc', (id) => files.get(id) ?? null, (_from, target) => target).tree.nodes;
+}
+
+describe('the include graph reads directives where the preprocessor does', () => {
+
+  test('a region a listing block opens gates the include below it', () => {
+    expect(reachedFrom('----\nifdef::nope[]\n----\ninclude::a.adoc[]\nendif::[]\n')).toEqual(['main.adoc']);
+  });
+
+  test('a directive inside a comment block opens nothing', () => {
+    expect(reachedFrom('////\nifdef::nope[]\n////\ninclude::a.adoc[]\n')).toEqual(['main.adoc', 'a.adoc']);
   });
 });

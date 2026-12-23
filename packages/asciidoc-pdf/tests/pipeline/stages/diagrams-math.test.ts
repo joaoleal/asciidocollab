@@ -171,7 +171,7 @@ describe('createDiagramsMathStage', () => {
 
     const rewritten = vfs.readText(ROOT_VFS_PATH) ?? '';
     const hash = gen[0].slice(GEN_PREFIX.length, -'.svg'.length);
-    expect(rewritten).toContain(`image::.gen/${hash}.svg["mermaid diagram"]`);
+    expect(rewritten).toContain(`image::/project/.gen/${hash}.svg["mermaid diagram"]`);
     expect(rewritten).not.toContain('graph TD');
     expect(rewritten).toContain('Intro');
     expect(rewritten).toContain('Outro');
@@ -206,7 +206,7 @@ describe('createDiagramsMathStage', () => {
     const hash = gen[0].slice(GEN_PREFIX.length, -'.svg'.length);
     const rewritten = vfs.readText(ROOT_VFS_PATH) ?? '';
     const references =
-      rewritten.match(new RegExp(String.raw`image::\.gen/${hash}\.svg\["mermaid diagram"\]`, 'g')) ?? [];
+      rewritten.match(new RegExp(String.raw`image::/project/\.gen/${hash}\.svg\["mermaid diagram"\]`, 'g')) ?? [];
     expect(references).toHaveLength(2); // both occurrences point at the same asset
   });
 
@@ -222,7 +222,7 @@ describe('createDiagramsMathStage', () => {
     const gen = vfs.list(GEN_PREFIX);
     expect(gen[0]).toMatch(/\.png$/);
     const hash = gen[0].slice(GEN_PREFIX.length, -'.png'.length);
-    expect(vfs.readText(ROOT_VFS_PATH) ?? '').toContain(`image::.gen/${hash}.png["mermaid diagram"]`);
+    expect(vfs.readText(ROOT_VFS_PATH) ?? '').toContain(`image::/project/.gen/${hash}.png["mermaid diagram"]`);
   });
 
   it('emits malformed-diagram and leaves the block unchanged when the shim returns {ok:false}', async () => {
@@ -267,7 +267,7 @@ describe('createDiagramsMathStage', () => {
     const gen = vfs.list(GEN_PREFIX);
     expect(gen).toHaveLength(1);
     const hash = gen[0].slice(GEN_PREFIX.length, -'.svg'.length);
-    expect(vfs.readText(ROOT_VFS_PATH) ?? '').toContain(`image::.gen/${hash}.svg["sqrt(4) = 2",align=center]`);
+    expect(vfs.readText(ROOT_VFS_PATH) ?? '').toContain(`image::/project/.gen/${hash}.svg["sqrt(4) = 2",align=center]`);
   });
 
   it('distinguishes latexmath from asciimath with identical source (different assets)', async () => {
@@ -303,7 +303,7 @@ describe('createDiagramsMathStage', () => {
     const gen = vfs.list(GEN_PREFIX);
     const hash = gen[0].slice(GEN_PREFIX.length, -'.svg'.length);
     const rewritten = vfs.readText(ROOT_VFS_PATH) ?? '';
-    expect(rewritten).toBe(`The value image:.gen/${hash}.svg["x^2"] is shown.`);
+    expect(rewritten).toBe(`The value image:/project/.gen/${hash}.svg["x^2"] is shown.`);
   });
 
   it('leaves inline math inside a verbatim listing block untouched', async () => {
@@ -339,10 +339,9 @@ describe('createDiagramsMathStage', () => {
     expect(ctx.diagnostics.all()).toHaveLength(0);
   });
 
-  it('references .gen relative to the project root for a root document in a subfolder', async () => {
-    // The convert pins base_dir to the project mount root and resolves image targets against it, so a
-    // `../`-prefixed reference from a subfolder root would escape to `/.gen/...` and the asset written
-    // under /project/.gen would fail to embed ("image to embed not found or not readable").
+  it('references .gen by its absolute path, so neither imagesdir nor the root document\'s folder moves it', async () => {
+    // The engine resolves a relative target under `imagesdir`, where no generated file is, and the asset
+    // would fail to embed ("image to embed not found or not readable").
     const render = renderMock(async () => okSvg());
     const rootPath = 'New Folder/new-document-2.adoc';
     const { ctx, vfs } = makeContextWithRoot(rootPath, `Intro\n\n${MERMAID_BLOCK}`, [
@@ -356,8 +355,7 @@ describe('createDiagramsMathStage', () => {
     expect(gen[0]).toMatch(/^\/project\/\.gen\/[0-9a-f]{16}\.svg$/); // asset lives at the project root
     const hash = gen[0].slice(GEN_PREFIX.length, -'.svg'.length);
     const rewritten = vfs.readText(`/project/${rootPath}`) ?? '';
-    expect(rewritten).toContain(`image::.gen/${hash}.svg`); // project-root-relative, never ../-prefixed
-    expect(rewritten).not.toContain('../.gen/');
+    expect(rewritten).toContain(`image::/project/.gen/${hash}.svg`);
   });
 
   // -------------------------------------------------------------------------
@@ -379,7 +377,7 @@ describe('createDiagramsMathStage', () => {
     // Everything after the block keeps its exact 1-based line number.
     expect(after.indexOf('Outro')).toBe(before.indexOf('Outro'));
     // The macro takes the block's FIRST line; the filler restores the rest of the span.
-    expect(after[2]).toMatch(/^image::\.gen\//);
+    expect(after[2]).toMatch(/^image::\/project\/\.gen\//);
     expect(after.slice(3, 6)).toEqual(['//', '//', '//']);
   });
 

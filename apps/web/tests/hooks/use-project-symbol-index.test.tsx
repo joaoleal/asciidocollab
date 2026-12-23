@@ -100,6 +100,40 @@ describe('useProjectSymbolIndex', () => {
     expect(built.attributeScopesAt('a', [20], ':imagesdir: own\n\nimage::x.png[]\n')[0].get('imagesdir')).toBe('own');
   });
 
+  test('follows, fetches and indexes the includes a changed render option opens', async () => {
+    mockGetContent.mockImplementation((_projectId: string, fileId: string) =>
+      Promise.resolve(fileId === 'main' ? 'ifeval::["{doctype}" == "book"]\ninclude::c.adoc[]\nendif::[]\n' : (CONTENT[fileId] ?? '')),
+    );
+    const { result, rerender } = renderHook(
+      ({ projectAttributes }) => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main', projectAttributes }),
+      { initialProps: { projectAttributes: new Map<string, string>() } },
+    );
+    await waitFor(() => expect(result.current.index).not.toBeNull());
+    // Past the debounced rebuild that follows the first one, so only the option change can rebuild.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(result.current.index!.tree.nodes).toEqual(['main']);
+
+    rerender({ projectAttributes: new Map([['doctype', 'book']]) });
+
+    await waitFor(() => expect(result.current.index!.tree.nodes).toEqual(['main', 'c']));
+    expect(mockGetContent.mock.calls.map((call) => call[1])).toContain('c');
+  });
+
+  test('keeps the index when the same render options come back in a new map', async () => {
+    const { result, rerender } = renderHook(
+      ({ projectAttributes }) => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main', projectAttributes }),
+      { initialProps: { projectAttributes: new Map([['doctype', 'book']]) } },
+    );
+    await waitFor(() => expect(result.current.index).not.toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const built = result.current.index;
+
+    rerender({ projectAttributes: new Map([['doctype', 'book']]) });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(result.current.index).toBe(built);
+  });
+
   test('fetches every reachable file exactly once and never the unreachable one', async () => {
     const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
     await waitFor(() => expect(result.current.index).not.toBeNull());

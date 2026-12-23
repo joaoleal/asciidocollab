@@ -37,6 +37,9 @@ const MERMAID_NOTATION = 'mermaid';
 /** The format the mermaid shim is asked for first (it never rasterizes; PNG is a math/vega fallback). */
 const PREFERRED_FORMAT = 'svg' as const;
 
+/** How many drawn diagrams a pre-pass keeps for its next runs. */
+const DRAWN_DIAGRAMS_KEPT = 256;
+
 /** Mermaid diagrams are diagram assets in the generated-asset taxonomy. */
 const DIAGRAM_KIND: GeneratedAsset['kind'] = 'diagram';
 
@@ -128,6 +131,15 @@ export function createMermaidPrerenderer(deps: MermaidPrerendererDeps = {}): Mer
   // module can never drift from the worker stage's mermaid code path.
   const shim = createMermaidShim(deps.mermaidRenderer);
   let latestToken = 0;
+  // What each diagram drew last time, by its content hash: a render redraws only what changed, and an
+  // aborted run keeps what it drew. A failure is not kept: it may be the engine failing to load, which a
+  // later run can get past. Oldest first, so the oldest is dropped once the cap is reached.
+  const drawn = new Map<string, GeneratedAsset>();
+  const remember = (hash: string, outcome: GeneratedAsset): void => {
+    drawn.delete(hash);
+    drawn.set(hash, outcome);
+    if (drawn.size > DRAWN_DIAGRAMS_KEPT) drawn.delete(drawn.keys().next().value ?? hash);
+  };
 
   async function prerender(text: string, run?: MermaidPrerenderRun): Promise<MermaidPrerenderResult> {
     const token = (latestToken += 1);
@@ -142,6 +154,14 @@ export function createMermaidPrerenderer(deps: MermaidPrerendererDeps = {}): Mer
     const diagnostics: MermaidPrerenderDiagnostic[] = [];
 
     for (const block of blocks) {
+      // Parity: same source + same params (untouched, incl. `asciidoc-block-notation`) + same shim
+      // version the stage's renderOrReuse feeds computeSourceHash.
+      const sourceHash = computeSourceHash({ source: block.source, renderParams: block.params, shimVersion: shim.version });
+      const known = drawn.get(sourceHash);
+      if (known !== undefined) {
+        assets.push(known);
+        continue;
+      }
       await waitForIdle(scheduleIdle);
       if (isStale()) {
         return abortedResult();
@@ -173,20 +193,16 @@ export function createMermaidPrerenderer(deps: MermaidPrerendererDeps = {}): Mer
         continue;
       }
 
-      assets.push({
-        // Parity: same source + same params (untouched, incl. `asciidoc-block-notation`) + same shim
-        // version the stage's renderOrReuse feeds computeSourceHash.
-        sourceHash: computeSourceHash({
-          source: block.source,
-          renderParams: block.params,
-          shimVersion: shim.version,
-        }),
+      const asset: GeneratedAsset = {
+        sourceHash,
         kind: DIAGRAM_KIND,
         format: output.asset.format,
         bytes: output.asset.bytes,
         rasterFallback: output.asset.rasterFallback,
         altText: '',
-      });
+      };
+      remember(sourceHash, asset);
+      assets.push(asset);
     }
 
     if (isStale()) {

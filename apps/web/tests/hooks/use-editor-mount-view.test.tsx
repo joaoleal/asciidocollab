@@ -1261,6 +1261,8 @@ function fakeProjectIndex(resolves: boolean): import('@/lib/codemirror/asciidoc-
     inheritedAttributes: () => new Map(),
     effectiveAttributes: () => new Map(),
     inheritedOffset: () => 0,
+    gatingAttributes: () => new Map(),
+    regionStart: () => new Map(),
     // The heading-level walk (decorations + outline) resolves/reads include targets through the index;
     // this fake resolves none, so no include is traced (irrelevant to the xref/affordance assertions).
     resolveInclude: () => null,
@@ -1389,6 +1391,21 @@ describe('useEditorMount compartments are independent instances', () => {
     expect(isWrapping(view)).toBe(false);
     // Compartment is the type backing the live reconfiguration paths.
     expect(new Compartment()).toBeInstanceOf(Compartment);
+    rendered.unmount();
+  });
+});
+
+describe('useEditorMount decides regions from where the project index says the file starts', () => {
+  test.each([
+    ['opens', new Map([['draft', '']]), false],
+    ['closes', new Map<string, string>(), true],
+  ])('a region the start %s is dimmed accordingly', (_case, start, dimmed) => {
+    const index = { ...fakeProjectIndex(false), regionStart: () => start };
+    const rendered = mount(baseOptions({
+      content: 'ifdef::draft[]\nguarded\nendif::[]\n',
+      getProjectIndex: () => index,
+    }));
+    expect(rendered.getView().contentDOM.querySelector('.cm-ad-conditional-dimmed') !== null).toBe(dimmed);
     rendered.unmount();
   });
 });

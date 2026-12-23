@@ -150,6 +150,18 @@ const adaptor = liteAdaptor();
 RegisterHTMLHandler(adaptor);
 
 /**
+ * Escape the angle brackets inside attribute values. MathJax records each part's source in a `data-latex`
+ * attribute and serializes it as HTML, where a bare `<` is allowed. The PDF renderer reads the picture as
+ * XML, where it is not, so a formula such as `x < 0` would be reported as a missing image.
+ *
+ * @param svg - The SVG as MathJax serialized it.
+ * @returns The same SVG with `<` and `>` written as entities in every attribute value.
+ */
+function escapeAttributeMarkup(svg: string): string {
+  return svg.replaceAll(/="[^"]*"/g, (value) => value.replaceAll('<', '&lt;').replaceAll('>', '&gt;'));
+}
+
+/**
  * Build the DOM-free converter. Each conversion gets a FRESH input jax, output jax, and document so the
  * SVG output's per-document `local` font-cache counter always starts from the same value — that is what
  * makes identical source + params yield byte-identical SVG (deterministic export). `svg.fontCache:
@@ -160,7 +172,9 @@ export function createMathJaxSvgConverter(): MathSvgConverter {
     toSvg({ expression, notation, display }: MathConversion): Promise<string> {
       const inputJax =
         notation === 'asciimath' ? new AsciiMath({}) : new TeX({ packages: ALL_TEX_PACKAGES });
-      const outputJax = new SVG({ fontCache: 'local' });
+      // MathJax would otherwise cut an inline formula into one SVG for each place it may wrap (`≤`, `+`),
+      // and the PDF takes one picture for each formula.
+      const outputJax = new SVG({ fontCache: 'local', linebreaks: { inline: false } });
       const document = mathjax.document('', { InputJax: inputJax, OutputJax: outputJax });
 
       const node = document.convert(expression, {
@@ -174,7 +188,7 @@ export function createMathJaxSvgConverter(): MathSvgConverter {
       if (svg === undefined) {
         throw new Error('MathJax produced no SVG element for the expression.');
       }
-      return Promise.resolve(adaptor.outerHTML(svg));
+      return Promise.resolve(escapeAttributeMarkup(adaptor.outerHTML(svg)));
     },
   };
 }

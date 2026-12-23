@@ -1,4 +1,5 @@
 'use client';
+import { withRenderGating } from '@/lib/asciidoc/region-scope';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -8,7 +9,6 @@ import { setInheritedAttributesEffect } from '@/lib/codemirror/inherited-attribu
 import { contentChangedRefreshEffect } from '@/lib/codemirror/rename-suggestion/rename-suggestion-effects';
 import { refreshCrossDocumentAttributesEffect } from '@/lib/codemirror/cross-document-attributes';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
-import { RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
 import { createLinkHandler, type XrefTarget } from '@/lib/codemirror/asciidoc-link-handler';
 import { outlineField } from '@/lib/codemirror/asciidoc-outline';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
@@ -293,6 +293,9 @@ interface UseEditorMountOptions {
   onCommentFromSelection?: (from: number, to: number) => void;
 }
 
+/** How long the grammar engine may load before the plain spell checker covers for it meanwhile. */
+export const GRAMMAR_LOAD_PATIENCE_MS = 10_000;
+
 /** Manages the full CodeMirror 6 view lifecycle: mount, teardown, content/readOnly sync. */
 export function useEditorMount({
   content,
@@ -370,6 +373,19 @@ export function useEditorMount({
   // True once the engine has loaded and the grammar lint source is live; drives disabling nspell so the
   // two never double-flag a misspelling, and reverts to nspell if the engine never loads (degradation).
   const [grammarActive, setGrammarActive] = useState(false);
+  // Whether the engine failed to load. Until then a project that wants grammar checking waits for it:
+  // nspell's own dictionary knows one English, so running it meanwhile flags the project's correct
+  // spellings (`utilisation`) every time a file opens, and unflags them a moment later.
+  const [grammarFailed, setGrammarFailed] = useState(false);
+  // Whether the engine has been loading for longer than a load should take; nspell then runs meanwhile,
+  // so a load that never ends does not leave the file with no checking at all.
+  const [grammarSlow, setGrammarSlow] = useState(false);
+  // When the current grammar engine has been loading long enough for the fallback to take over.
+  const grammarPatienceEnds = useRef(0);
+  // The dialect the grammar engine was last given, so a new view does not set it again.
+  const grammarDialectApplied = useRef<string | null>(null);
+  const grammarWanted = grammarEnabled && grammarLanguageIsEnglish;
+  const nspellRuns = spellcheckEnabled && !grammarActive && (!grammarWanted || grammarFailed || grammarSlow);
   const includePathsReference = useRef<string[]>(includePaths);
   useEffect(() => { includePathsReference.current = includePaths; }, [includePaths]);
   const imagePathsReference = useRef<string[]>(imagePaths);
@@ -553,7 +569,7 @@ export function useEditorMount({
         foldStorageKey: foldStorageKey ?? null,
         getSpellIgnore: () => spellIgnore ?? [],
         spellcheckLanguage,
-        spellcheckEnabled,
+        spellcheckEnabled: nspellRuns,
         // Grammar starts empty at mount: the WASM engine loads asynchronously, and the lifecycle effect
         // below reconfigures this compartment once it is ready (until then the nspell fallback is active).
         grammarLinterDeps: null,
@@ -564,7 +580,13 @@ export function useEditorMount({
         getCurrentAttributes: currentAttributes,
         getInheritedAttributes: () => inheritedAttributesReference.current,
         getCrossDocumentAttributeNames: () => crossDocumentNamesReference.current,
-        getOutlineResolvedScope: () => resolvedScopeReference.current,
+        // The renderer's attributes and the project's render options under the file's scope, so the
+        // dimming and the outline decide `ifdef::backend-html5[]` and option regions as the preview does.
+        getOutlineResolvedScope: () => withRenderGating(resolvedScopeReference.current, projectIndexAccessor()?.gatingAttributes()),
+        getRegionStartScope: () => {
+          const index = projectIndexAccessor();
+          return index ? index.regionStart(index.activeFileId) : withRenderGating(inheritedAttributesReference.current);
+        },
         projectIndexAccessor,
         getInheritedOffset: () => inheritedOffsetReference.current,
         getIncludeContext: () => {
@@ -574,14 +596,12 @@ export function useEditorMount({
             fileId: index.activeFileId,
             getContent: (id) => index.getContent(id),
             resolveInclude: (fromId, target) => index.resolveInclude(fromId, target),
-            // Gating seed for conditional includes: the render intrinsics (e.g. `backend-html5`) plus
-            // the open file's inherited attributes, so an `ifdef`/`ifeval`-guarded include is gated in
-            // the editor exactly as the preview renders it — keeping their effective heading levels in
-            // lockstep (R2). Matches the seed the preview worker/assembler and effectiveLevelOffset use.
-            seedAttributes: new Map<string, string>([
-              ...RENDER_INTRINSIC_ATTRIBUTES,
-              ...inheritedAttributesReference.current,
-            ]),
+            // Gating seed for conditional includes: the render intrinsics (e.g. `backend-html5`) and the
+            // project's render options, less what the includers unset, plus the open file's inherited
+            // attributes, so an `ifdef`/`ifeval`-guarded include is gated in the editor exactly as the
+            // preview renders it — keeping their effective heading levels in lockstep. The same start
+            // the dimming and the outline decide regions from.
+            seedAttributes: index.regionStart(index.activeFileId),
           };
         },
         collabActive,
@@ -714,10 +734,10 @@ export function useEditorMount({
   // Re-evaluate the cross-document `{name}` known-vs-unknown highlighting when the resolved scope
   // changes (e.g. a parent/included file's content loaded into the index, or the main file was
   // reconfigured) — no document edit occurs, so nudge the plugin explicitly. The
-  // section outline also derives from the resolved scope (it resolves `{attr}` titles and excludes
-  // inactive conditional-branch headings), so route the shared refreshHeadingLevelsEffect through it
-  // and re-publish the recomputed outline — keeping computeHeadingLevels the single
-  // recompute trigger for the outline field.
+  // section outline also derives from the resolved scope (it resolves `{attr}` titles), so route the
+  // shared refreshHeadingLevelsEffect through it and re-publish the recomputed outline — keeping
+  // computeHeadingLevels the single recompute trigger for the outline field. The dimming and the
+  // outline decide regions from the inherited attributes, so a change to those nudges both as well.
   useEffect(() => {
     const view = viewReference.current;
     if (!view) return;
@@ -725,7 +745,7 @@ export function useEditorMount({
       effects: [refreshCrossDocumentAttributesEffect.of(), refreshHeadingLevelsEffect.of()],
     });
     try { onOutlineChangeReference.current(view.state.field(outlineField)); } catch { /* field not installed */ }
-  }, [resolvedScope]);
+  }, [resolvedScope, inheritedAttributes]);
 
   // A collaborator changed some project file: nudge the rename-suggestion plugin to re-query its
   // usage/collision counts for a visible offer. Skips the initial mount (nonce 0/undefined).
@@ -814,7 +834,8 @@ export function useEditorMount({
 
   // Sync the spell-check language / enabled preference live via its Compartment — a fresh lint source
   // bound to the new language+enabled, so changes apply without a remount. While grammar checking is
-  // active, nspell is suppressed (Harper owns prose checking) so the two never double-flag a word.
+  // active or loading, nspell is suppressed (Harper owns prose checking) so the two never double-flag
+  // a word.
   useEffect(() => {
     if (!viewReference.current) return;
     viewReference.current.dispatch({
@@ -822,12 +843,12 @@ export function useEditorMount({
         createSpellcheckLinter(
           () => spellIgnore ?? [],
           spellcheckLanguage,
-          spellcheckEnabled && !grammarActive,
+          nspellRuns,
           () => crossDocumentNamesReference.current,
         ),
       ),
     });
-  }, [spellcheckLanguage, spellcheckEnabled, spellIgnore, grammarActive]);
+  }, [spellcheckLanguage, nspellRuns, spellIgnore]);
 
   /**
    * Dismiss one issue for this user: tell the engine to stop reporting that lint, persist the blob it
@@ -857,37 +878,60 @@ export function useEditorMount({
   // client, warm it up off the typing path, and once the engine is ready reconfigure the grammar
   // compartment to the live lint source (which flips `grammarActive`, disabling nspell above). If the
   // WASM engine fails to load, `grammarActive` stays false so the editor remains fully usable with the
-  // nspell fallback (graceful degradation — Principle X). When inactive, the compartment is emptied.
+  // nspell fallback (graceful degradation — Principle X). When inactive, the compartment is emptied. A
+  // view rebuilt for a new `remountKey` starts with an empty compartment, so it runs again then.
   useEffect(() => {
     const view = viewReference.current;
     if (!view) return;
-    const shouldActivate = grammarEnabled && grammarLanguageIsEnglish;
-
-    if (shouldActivate) {
+    if (grammarWanted) {
       let client = harperClientReference.current;
       // A reused client carries the PREVIOUS dialect, and applying the new one is asynchronous. The
       // lint source must not be installed until it has landed: reconfiguring first means the pass it
       // triggers runs on the old dialect and flags British spellings in an American document (or the
       // reverse) until the next keystroke. A rejection here is not fatal — the client reports its own
       // failed status — so it is swallowed and warm-up proceeds to report it.
-      const dialectApplied = client
-        ? client.setDialect(grammarDialect).catch(() => undefined)
-        : Promise.resolve(undefined);
+      // Only a real change is sent: setting the dialect empties the client's cached results, and this
+      // effect also runs for every new view (a file switch) with the dialect unchanged.
+      // It counts as given as soon as it is sent, so a quick switch back is sent too; one the engine
+      // refuses is forgotten, unless another has been sent since, so it is offered again next time.
+      let dialectApplied: Promise<void> = Promise.resolve();
+      if (client && grammarDialectApplied.current !== grammarDialect) {
+        const requested = grammarDialect;
+        grammarDialectApplied.current = requested;
+        dialectApplied = client.setDialect(requested).catch(() => {
+          if (grammarDialectApplied.current === requested) grammarDialectApplied.current = null;
+        });
+      }
       if (!client) {
         client = createHarperWorkerClient(createHarperEngine(grammarDialect));
         harperClientReference.current = client;
+        grammarDialectApplied.current = grammarDialect;
+        // The patience runs from the engine's creation, so a view rebuilt while it loads does not
+        // restart the wait.
+        grammarPatienceEnds.current = Date.now() + GRAMMAR_LOAD_PATIENCE_MS;
       }
 
       let cancelled = false;
       const activeClient = client;
+      // A ready engine lints as soon as the lint source is reinstalled, so the fallback stays off; one
+      // still loading keeps the verdict its wait has already reached.
+      if (activeClient.isReady()) setGrammarSlow(false);
+      else setGrammarSlow(Date.now() >= grammarPatienceEnds.current);
       // Surface the engine's real lifecycle to the panel: `loading` while the WASM warms up, `ready`
       // once it can lint, `failed` if init rejects — so the panel never shows an eternal "loading" for
       // an engine that has actually failed. Report the current status immediately, then on every change.
-      const reportStatus = () => onGrammarStatusChangeReference.current?.(toGrammarEngineStatus(activeClient.getStatus()));
+      const reportStatus = () => {
+        const status = toGrammarEngineStatus(activeClient.getStatus());
+        setGrammarFailed(status === 'failed');
+        onGrammarStatusChangeReference.current?.(status);
+      };
       const unsubscribe = activeClient.onStatusChange(() => {
         if (!cancelled) reportStatus();
       });
       reportStatus();
+      const slow = setTimeout(() => {
+        if (!cancelled && !activeClient.isReady()) setGrammarSlow(true);
+      }, Math.max(0, grammarPatienceEnds.current - Date.now()));
       void dialectApplied
         .then(() => activeClient.warmUp())
         .then(() => {
@@ -901,6 +945,8 @@ export function useEditorMount({
           viewReference.current.dispatch({
             effects: grammarCompartment.current.reconfigure(createGrammarLinter(deps)),
           });
+          clearTimeout(slow);
+          setGrammarSlow(false);
           setGrammarActive(true);
           reportStatus(); // now `ready`
         })
@@ -910,6 +956,7 @@ export function useEditorMount({
         .catch(() => undefined);
       return () => {
         cancelled = true;
+        clearTimeout(slow);
         unsubscribe();
       };
     }
@@ -920,7 +967,7 @@ export function useEditorMount({
     setGrammarActive(false);
     onGrammarStatusChangeReference.current?.('disabled');
     return;
-  }, [grammarEnabled, grammarLanguageIsEnglish, grammarDialect, ignoreGrammarIssue]);
+  }, [grammarWanted, grammarDialect, ignoreGrammarIssue, remountKey]);
 
   // Reconcile the whole project dictionary into the worker once grammar is active and whenever the
   // terms change, so accepted terms stop being flagged AND removed/cleared terms are flagged again —

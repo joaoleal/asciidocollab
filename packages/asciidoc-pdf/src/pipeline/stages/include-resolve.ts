@@ -14,6 +14,7 @@
  * this factory, so this package never imports the web app.
  */
 
+import { apiAttributeSeed } from '@asciidocollab/asciidoc-core';
 import type { DiagnosticCode, DiagnosticSeverity, RenderDiagnostic } from '../../protocol';
 import type { SandboxPathResolver, UnresolvedInclude } from '../../ports/include-assembler';
 import type { PipelineStage, StageContext, StageResult } from '../orchestrator';
@@ -86,7 +87,7 @@ export function createIncludeResolveStage(deps: IncludeResolveDeps): PipelineSta
         rootPath: snapshot.rootPath,
         readFile: context.readFile,
         resolveSandboxedPath: deps.resolveSandboxedPath,
-        options: { seedAttributes: new Map(Object.entries(snapshot.attributes)), withSourceMap: wantsProvenance },
+        options: { seedAttributes: apiAttributeSeed(snapshot.attributes), withSourceMap: wantsProvenance },
       });
       context.vfs.writeText(projectVfsPath(snapshot.rootPath), assembled.content);
       // Publish (or clear, for exports) the provenance sidecar. Always writing it — as `[]` when absent —

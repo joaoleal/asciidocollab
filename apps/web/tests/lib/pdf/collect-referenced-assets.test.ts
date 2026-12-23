@@ -37,6 +37,28 @@ describe('collectReferencedAssetPaths', () => {
       expect(paths).toEqual(['a/x.png', 'c/y.png']);
     });
 
+    it('resolves a title-page image under the imagesdir the finished header sets', () => {
+      // Asciidoctor-PDF reads `:title-logo-image:` when it draws the title page, so an `imagesdir` set
+      // further down the header applies to it.
+      const paths = collectReferencedAssetPaths({
+        files: { 'main.adoc': '= T\n:title-logo-image: image:logo.svg[]\n:imagesdir: images\n\nText.\n' },
+        attributes: attributes(),
+        attributesAt: (_path, content, positions) =>
+          resolveRenderedAttributeScopesAt(content, positions, { projectDefaults: attributes(), inherited: attributes() }),
+      });
+      expect(paths).toEqual(['images/logo.svg']);
+    });
+
+    it('resolves a title-page image in a header that runs to the end of the file', () => {
+      const paths = collectReferencedAssetPaths({
+        files: { 'main.adoc': '= T\n:title-logo-image: image:logo.svg[]\n:imagesdir: images' },
+        attributes: attributes(),
+        attributesAt: (_path, content, positions) =>
+          resolveRenderedAttributeScopesAt(content, positions, { projectDefaults: attributes(), inherited: attributes() }),
+      });
+      expect(paths).toEqual(['images/logo.svg']);
+    });
+
     it.each([
       ['no per-position scope is given', undefined],
       ['the include tree is not known yet', () => undefined],
@@ -113,6 +135,18 @@ describe('collectReferencedAssetPaths', () => {
       });
       expect(paths).toEqual([]);
     });
+  });
+
+  it('takes a picture a theme names from the theme\'s own folder, and none from a bibliography', () => {
+    const paths = collectReferencedAssetPaths({
+      files: {
+        'main.adoc': 'image::cover.png[]\n',
+        'themes/house-theme.yml': 'title-page:\n  background-image: image:bg.png[]\n  logo-image: image:https://example.com/logo.png[]\nfooter:\n  image: image:{brand}.png[]\n',
+        'refs.bib': '@misc{a, note = {image:x.png[]}}\n',
+      },
+      attributes: new Map([['imagesdir', 'images'], ['pdf-theme', 'themes/house-theme.yml']]),
+    });
+    expect(paths).toEqual(['images/cover.png', 'themes/bg.png']);
   });
 
   describe('theme font enumeration', () => {

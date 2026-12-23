@@ -1,8 +1,8 @@
 import {
   rewriteReferencesForPathChanges,
   clearMainFileIfMatches,
-  type ReferenceRewriteDeps,
-} from '../../../src/use-cases/file-tree/reference-rewrite';
+  type ReferenceRewriteDeps, type RenderAttributesOf } from '../../../src/use-cases/file-tree/reference-rewrite';
+import { MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_EVENTS } from '@asciidocollab/asciidoc-core';
 import { RenameFileUseCase } from '../../../src/use-cases/file-tree/rename-file';
 import { MoveFileUseCase } from '../../../src/use-cases/file-tree/move-file';
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
@@ -520,6 +520,21 @@ describe('clearMainFileIfMatches', () => {
   });
 });
 
+/** A main file whose image sits in a region only the PDF render takes, under that region's imagesdir. */
+function pdfOnlyRegion(target: string): string {
+  return `= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\n\nimage::${target}[]\nendif::[]\n`;
+}
+
+/** A main file whose image only the HTML render shows, below an imagesdir only the PDF render sets. */
+function htmlOnlyImage(target: string): string {
+  return `= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\nendif::[]\n\nifdef::backend-html5[]\nimage::${target}[]\nendif::[]\n`;
+}
+
+/** A main file whose image sits after a region that sets an imagesdir only the PDF render takes. */
+function pdfImagesdirAbove(target: string): string {
+  return `= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\nendif::[]\n\nimage::${target}[]\n`;
+}
+
 describe('rewriteReferencesForPathChanges — image targets resolve from the project root and imagesdir', () => {
   const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
   const rootId = FileNodeId.create('880e8400-e29b-41d4-a716-446655440004');
@@ -554,8 +569,12 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     ));
   }
 
-  function rewrite(changes: Array<[string, string]>) {
-    return rewriteReferencesForPathChanges({ fileNodeRepo, fileStore, projectRepo, renderConfigRepo }, projectId, new Map(changes));
+  function rewrite(changes: Array<[string, string]>, renderAttributes?: RenderAttributesOf) {
+    return rewriteReferencesForPathChanges(
+      { fileNodeRepo, fileStore, projectRepo, renderConfigRepo, ...(renderAttributes && { renderAttributes }) },
+      projectId,
+      new Map(changes),
+    );
   }
 
   beforeEach(async () => {
@@ -581,6 +600,237 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
 
     expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
     expect(await read(chapterPath)).toBe('== Chapter\n\nimage::photo.png[]\n');
+  });
+
+  it.each([true, false])('rewrites an image against the imagesdir a file included above it sets (main file set: %s)', async (hasMainFile) => {
+    if (hasMainFile) await useMainFile();
+    await write(mainPath, '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::pic.png[]\n');
+    await write(chapterPath, ':imagesdir: images\n');
+
+    const result = await rewrite([['images/pic.png', 'images/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe('= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::photo.png[]\n');
+  });
+
+  it.each([
+    ['an include the HTML render leaves out', 'ifndef::backend-html5[]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n', new Map()],
+    ['an include a render option turns off', 'ifeval::["{doctype}" != "book"]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n', new Map([['doctype', 'book']])],
+  ])('rewrites an image without the imagesdir of %s', async (_case, include, options) => {
+    await setProjectImagesdir('images');
+    await write(mainPath, `= Main\n\n${include}\nimage::pic.png[]\n`);
+    await write(chapterPath, ':imagesdir: print\n');
+
+    const result = await rewrite([['images/pic.png', 'images/photo.png']], () => new Map([...options, ['imagesdir', 'images']]));
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe(`= Main\n\n${include}\nimage::photo.png[]\n`);
+  });
+
+  it('rewrites an image in a file the main file includes only under a render option', async () => {
+    await useMainFile();
+    const main = '= Main\n:imagesdir: img\n\nifeval::["{doctype}" == "book"]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n';
+    await write(mainPath, main);
+    await write(chapterPath, 'image::a.png[]\n');
+    await renderConfigRepo.save(new ProjectRenderConfig(
+      ProjectRenderConfigId.create('22222222-2222-4222-8222-222222222222'), projectId, { doctype: 'book' },
+    ));
+
+    const result = await rewrite([['img/a.png', 'img/b.png']], (config) => new Map([['doctype', String(config.doctype)]]));
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(chapterPath)).toBe('image::b.png[]\n');
+  });
+
+  it.each([
+    ['only the PDF render includes', 'ifndef::backend-html5[]', {}],
+    ['a doctype option opens', 'ifdef::doctype-book[]', { doctype: 'book' }],
+  ])('rewrites an image in a file the main file includes where %s', async (_case, opener, config) => {
+    await useMainFile();
+    await write(mainPath, `= Main\n:imagesdir: img\n\n${opener}\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n`);
+    await write(chapterPath, 'image::logo.png[]\n');
+    await renderConfigRepo.save(new ProjectRenderConfig(ProjectRenderConfigId.create('22222222-2222-4222-8222-222222222222'), projectId, config));
+
+    const result = await rewrite([['img/logo.png', 'img/brand.png']], (saved) =>
+      new Map(Object.entries(saved).map(([name, value]) => [name, String(value)])));
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(chapterPath)).toBe('image::brand.png[]\n');
+  });
+
+  it('rewrites an image inside a region only another render takes, under that region\'s imagesdir', async () => {
+    await setProjectImagesdir('images');
+    await write(mainPath, pdfOnlyRegion('a.png'));
+
+    const result = await rewrite([['print/a.png', 'print/b.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe(pdfOnlyRegion('b.png'));
+  });
+
+  it('leaves an image alone, with a warning, when the other render reads it from a file the rename leaves', async () => {
+    await setProjectImagesdir('images');
+    const text = '= Main\n\nifdef::backend-pdf[]\n:imagesdir: print\nendif::[]\n\nimage::logo.png[]\n';
+    await write(mainPath, text);
+    await fileNodeRepo.save(new FileNode(
+      FileNodeId.create('cc0e8400-e29b-41d4-a716-446655440008'), projectId, rootId, 'logo.png',
+      FileNodeType.create('file'), FilePath.create('/images/logo.png'),
+    ));
+
+    const result = await rewrite([['print/logo.png', 'print/logo2.png']]);
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "logo.png"')]);
+    expect(await read(mainPath)).toBe(text);
+  });
+
+  it('follows the rename in the one render that shows the image, whatever the other would read', async () => {
+    await write(mainPath, htmlOnlyImage('chart.png'));
+    for (const [id, name, path] of [
+      ['cc0e8400-e29b-41d4-a716-446655440008', 'chart.png', '/chart.png'],
+      ['dd0e8400-e29b-41d4-a716-446655440009', 'chart.png', '/print/chart.png'],
+    ]) {
+      await fileNodeRepo.save(new FileNode(FileNodeId.create(id), projectId, rootId, name, FileNodeType.create('file'), FilePath.create(path)));
+    }
+
+    const result = await rewrite([['chart.png', 'chart2.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe(htmlOnlyImage('chart2.png'));
+  });
+
+  it('follows the rename for the render that includes the file, whatever a render that never includes it would read', async () => {
+    await useMainFile();
+    await write(mainPath, '= Main\n:imagesdir: img\n\nifndef::backend-html5[]\ninclude::docs/parts/chapter.adoc[]\nendif::[]\n');
+    await write(chapterPath, 'image::logo.png[]\n');
+    await fileNodeRepo.save(new FileNode(
+      FileNodeId.create('cc0e8400-e29b-41d4-a716-446655440008'), projectId, rootId, 'logo.png',
+      FileNodeType.create('file'), FilePath.create('/logo.png'),
+    ));
+
+    const result = await rewrite([['img/logo.png', 'img/brand.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(chapterPath)).toBe('image::brand.png[]\n');
+  });
+
+  it('leaves an image alone, with a warning, below an include too large to follow', async () => {
+    await setProjectImagesdir('images');
+    const text = '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::pic.png[]\n';
+    await write(mainPath, text);
+    await write(chapterPath, `${':a: 1\n'.repeat(MAX_INCLUDED_EVENTS)}:imagesdir: other\n`);
+
+    const result = await rewrite([['images/pic.png', 'images/photo.png']]);
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "pic.png"')]);
+    expect(await read(mainPath)).toBe(text);
+  });
+
+  it('warns, below an include too large to follow, about an image the include may point at the renamed file', async () => {
+    const text = '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::pic.png[]\n';
+    await write(mainPath, text);
+    await write(chapterPath, `${':a: 1\n'.repeat(MAX_INCLUDED_EVENTS)}:imagesdir: pics\n`);
+
+    const result = await rewrite([['pics/pic.png', 'pics/photo.png']]);
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "pic.png": it includes too much')]);
+    expect(await read(mainPath)).toBe(text);
+  });
+
+  it('warns, below an include too large to follow, about an image whose target climbs out of a folder', async () => {
+    const text = '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::images/../a.png[]\n';
+    await write(mainPath, text);
+    await write(chapterPath, `${':a: 1\n'.repeat(MAX_INCLUDED_EVENTS)}:imagesdir: pics\n`);
+
+    const result = await rewrite([['a.png', 'b.png']]);
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "images/../a.png": it includes too much')]);
+    expect(await read(mainPath)).toBe(text);
+  });
+
+  it('stays quiet, below an include too large to follow, about an image no folder could point at the renamed file', async () => {
+    const text = '= Main\ninclude::docs/parts/chapter.adoc[]\n\nimage::other.png[]\n';
+    await write(mainPath, text);
+    await write(chapterPath, `${':a: 1\n'.repeat(MAX_INCLUDED_EVENTS)}:imagesdir: pics\n`);
+
+    const result = await rewrite([['pics/pic.png', 'pics/photo.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 0, warnings: [] });
+  });
+
+  it('warns about an image in a file the main file reaches only after the render has spent its includes', async () => {
+    await useMainFile();
+    const partPath = FilePath.create('/docs/parts/part.adoc');
+    const foldersPath = FilePath.create('/docs/parts/dirs.adoc');
+    await fileNodeRepo.save(new FileNode(
+      FileNodeId.create('ee0e8400-e29b-41d4-a716-446655440020'), projectId, rootId, 'part.adoc', FileNodeType.create('file'), partPath,
+    ));
+    await fileNodeRepo.save(new FileNode(
+      FileNodeId.create('ee0e8400-e29b-41d4-a716-446655440021'), projectId, rootId, 'dirs.adoc', FileNodeType.create('file'), foldersPath,
+    ));
+    // The render expands the part as often as it expands anything, and so refuses the chapter: the image
+    // never resolves against the folder the chapter's own include sets.
+    await write(mainPath, `= Main\n${'include::docs/parts/part.adoc[]\n'.repeat(MAX_INCLUDE_EXPANSIONS)}include::docs/parts/chapter.adoc[]\n`);
+    await write(partPath, 'Part.\n');
+    await write(foldersPath, ':imagesdir: pics\n');
+    const chapter = 'include::dirs.adoc[]\n\nimage::x.png[]\n';
+    await write(chapterPath, chapter);
+
+    const result = await rewrite([['pics/x.png', 'pics/y.png']]);
+
+    expect(result.rewrittenFiles).toBe(0);
+    expect(result.warnings).toEqual([expect.stringContaining('chapter.adoc still refers to "x.png": it includes too much')]);
+    expect(await read(chapterPath)).toBe(chapter);
+  });
+
+  it('rewrites an image in the main file itself, whose walk counts the render\'s include limits exactly', async () => {
+    await useMainFile();
+    const partPath = FilePath.create('/docs/parts/part.adoc');
+    await fileNodeRepo.save(new FileNode(
+      FileNodeId.create('ee0e8400-e29b-41d4-a716-446655440022'), projectId, rootId, 'part.adoc', FileNodeType.create('file'), partPath,
+    ));
+    await write(mainPath, `= Main\n${'include::docs/parts/part.adoc[]\n'.repeat(MAX_INCLUDE_EXPANSIONS + 1)}\nimage::x.png[]\n`);
+    await write(partPath, 'Part.\n');
+
+    const result = await rewrite([['x.png', 'y.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toContain('image::y.png[]');
+  });
+
+  it('reads and replays about a million lines and events of included files per rename, then warns', async () => {
+    await setProjectImagesdir('images');
+    // Each document's two renders replay the whole chapter; reading it once costs as many lines again.
+    await write(chapterPath, ':a: 1\n'.repeat(MAX_INCLUDED_EVENTS - 1));
+    const documents = 8;
+    for (let index = 0; index < documents; index += 1) {
+      const path = FilePath.create(`/doc-${index}.adoc`);
+      await fileNodeRepo.save(new FileNode(
+        FileNodeId.create(`dd0e8400-e29b-41d4-a716-4466554400${String(10 + index)}`), projectId, rootId, `doc-${index}.adoc`,
+        FileNodeType.create('file'), path,
+      ));
+      await write(path, 'include::docs/parts/chapter.adoc[]\n\nimage::pic.png[]\n');
+    }
+
+    const result = await rewrite([['images/pic.png', 'images/photo.png']]);
+
+    // One read and four documents' two walks fit in a million; the other four documents do not.
+    expect(result.rewrittenFiles).toBe(4);
+    expect(result.warnings).toHaveLength(documents - 4);
+    expect(result.warnings).toEqual(Array.from({ length: documents - 4 }, () => expect.stringContaining('it includes too much')));
+  });
+
+  it('rewrites an image both renders read from different folders when the rename moves both alike', async () => {
+    await setProjectImagesdir('images');
+    await write(mainPath, pdfImagesdirAbove('logo.png'));
+
+    const result = await rewrite([['print/logo.png', 'print/logo2.png'], ['images/logo.png', 'images/logo2.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toBe(pdfImagesdirAbove('logo2.png'));
   });
 
   it('leaves an image alone when the renamed file only sits beside the referencing file', async () => {

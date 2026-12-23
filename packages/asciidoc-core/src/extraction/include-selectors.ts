@@ -49,3 +49,161 @@ export function parseIncludeLines(attributes: string): Array<[number, number | n
   }
   return ranges;
 }
+
+/** A line of an included file and its 1-based number there. */
+interface NumberedLine {
+  readonly text: string;
+  readonly number: number;
+}
+
+/** How deep includes may nest. */
+export const MAX_INCLUDE_DEPTH = 64;
+
+/**
+ * A GLOBAL ceiling on the total number of include expansions across the whole assembly. The per-chain
+ * cycle guard only stops a file from including itself transitively; it does NOT stop the same file
+ * being re-included along many distinct paths (a diamond / doubling fan-out), which is exponential in
+ * depth and can OOM/pin the worker on attacker-authored content. This budget bounds total work — and
+ * therefore total assembled output — regardless of include-graph shape (client-DoS guard). It is
+ * generous enough for legitimate multi-file books (thousands of includes) while capping pathological
+ * fan-out; once spent, every further include is gated off with the `limit` reason.
+ */
+export const MAX_INCLUDE_EXPANSIONS = 10_000;
+
+/**
+ * A ceiling on the characters all the includes of one assembly take between them. The expansion limit
+ * bounds how many includes are expanded, not how large they are: a few thousand expansions of a large
+ * file would build a string of gigabytes, on the main thread for the PDF diagram pre-pass. Ample for any
+ * real book (16 Mi characters); once spent, every further include is gated off with the `limit` reason.
+ */
+export const MAX_INCLUDED_CHARACTERS = 16 * 1024 * 1024;
+
+// A tag marker comment line: `// tag::NAME[]` / `// end::NAME[]` (the AsciiDoc default `//` style,
+// plus the `#` and `;;` comment styles), capturing the kind (`tag`/`end`) and the region NAME. The
+// marker lines themselves are EXCLUDED from a tag-filtered slice.
+const TAG_MARKER_RE = /^[ \t]*(?:\/\/|#|;;)[ \t]*(tag|end)::([^[\]]*)\[\][ \t]*$/;
+
+/**
+ * Select the lines of `source` chosen by `selectors`, excluding the `// tag::`/`// end::` marker lines
+ * themselves. This reproduces Asciidoctor's tag-filtering algorithm, including the wildcard
+ * semantics that distinguish `*` from `**`:
+ *  - a bare `name` selects that region; `!name` deselects it.
+ *  - `*` selects any TAGGED region but NOT lines outside a region; `**` selects ALL lines (tagged AND
+ *    untagged). `**` is applied first regardless of where it appears, then `*` refines tagged lines.
+ *  - `!*` selects only untagged content (it implies `**;!*`); `!**` deselects everything.
+ *  - when only exclusions are given, every other line is selected by default.
+ * A non-matching selector simply yields no lines (graceful empty slice).
+ */
+function selectTaggedLines(lines: readonly NumberedLine[], selectors: readonly string[]): NumberedLine[] {
+  // Parse selectors into name→include directives (last write wins); `!name` ⇒ false.
+  const directives = new Map<string, boolean>();
+  for (const token of selectors) {
+    if (token === '' || token === '!') continue;
+    if (token.startsWith('!')) directives.set(token.slice(1), false);
+    else directives.set(token, true);
+  }
+
+  // Resolve the base selection (for lines outside any kept region) and the `wildcard` applied to a
+  // tag that is not explicitly named — mirroring Asciidoctor's `**`-then-`*` precedence.
+  let select: boolean;
+  let baseSelect: boolean;
+  let wildcard: boolean | undefined;
+  if (directives.has('**')) {
+    select = baseSelect = directives.get('**')!;
+    directives.delete('**');
+    if (directives.has('*')) {
+      wildcard = directives.get('*');
+      directives.delete('*');
+    } else if (!select && directives.values().next().value === false) {
+      wildcard = true;
+    }
+  } else if (directives.has('*')) {
+    wildcard = directives.get('*');
+    directives.delete('*');
+    select = baseSelect = !wildcard;
+  } else {
+    // No wildcard: select everything by default only when every directive is an exclusion.
+    select = baseSelect = ![...directives.values()].includes(true);
+  }
+
+  // Stack of [tagName, selectWhileOpen]; restoring on `end::` reproduces include-scoped nesting.
+  const stack: Array<[string, boolean]> = [];
+  let activeTag: string | null = null;
+  const kept: NumberedLine[] = [];
+  for (const line of lines) {
+    const marker = TAG_MARKER_RE.exec(line.text);
+    if (marker !== null) {
+      const name = marker[2].trim();
+      if (marker[1] === 'tag') {
+        if (directives.has(name)) {
+          select = directives.get(name)!;
+          stack.push([(activeTag = name), select]);
+        } else if (wildcard !== undefined) {
+          // A nested unlisted tag inside an already-deselected region stays deselected.
+          select = activeTag !== null && !select ? false : wildcard;
+          stack.push([(activeTag = name), select]);
+        }
+        // else: unlisted tag with no wildcard — not tracked; `select` is unchanged.
+      } else if (name === activeTag) {
+        stack.pop();
+        [activeTag, select] = stack.at(-1) ?? [null, baseSelect];
+      }
+      // Marker lines are never emitted.
+      continue;
+    }
+    if (select) kept.push(line);
+  }
+  return kept;
+}
+
+/**
+ * Select the 1-based line ranges of `source` chosen by `ranges`, preserving original line order. A
+ * `[start, null]` range is open-ended (to EOF). Out-of-range bounds simply contribute nothing, so an
+ * entirely out-of-range selection yields an empty slice (graceful).
+ */
+function selectLineRanges(lines: readonly NumberedLine[], ranges: ReadonlyArray<readonly [number, number | null]>): NumberedLine[] {
+  return lines.filter(({ number }) => ranges.some(([start, end]) => number >= start && (end === null || number <= end)));
+}
+
+/**
+ * The part of an included file its include directive takes: the `lines=` ranges first, then the
+ * `tags=` regions. Asciidoctor applies one filter per directive; applying both in a fixed order keeps
+ * the single-filter case exact.
+ *
+ * @param source - The included file's full text.
+ * @param attributes - The include directive's attribute list.
+ * @returns The selected lines, or the whole text when the directive has no filter.
+ */
+export function selectIncludedLines(source: string, attributes: string): string {
+  return selectIncludedPart(source, attributes).text;
+}
+
+/** The lines an include takes of a file, with where each of them stands in that file. */
+export interface IncludedPart {
+  /** The selected lines, joined. */
+  readonly text: string;
+  /**
+   * The 1-based line in the file of each line of {@link IncludedPart.text}; undefined when the part is
+   * the whole file, whose line `i` (0-based) is line `i + 1`.
+   */
+  readonly lineNumbers: readonly number[] | undefined;
+}
+
+/**
+ * {@link selectIncludedLines}, keeping each selected line's number in the file, so a location in the
+ * part can be traced back to the file.
+ *
+ * @param source - The included file's full text.
+ * @param attributes - The include directive's attribute list.
+ * @returns The selected text and the file line of each of its lines; the file as it is, with no line
+ *   numbers, when the include selects no lines or tags.
+ */
+export function selectIncludedPart(source: string, attributes: string): IncludedPart {
+  const ranges = parseIncludeLines(attributes);
+  const tags = parseIncludeTags(attributes);
+  if (ranges === null && tags === null) return { text: source, lineNumbers: undefined };
+  let lines: NumberedLine[] = source.split('\n').map((text, index) => ({ text, number: index + 1 }));
+  if (ranges !== null) lines = selectLineRanges(lines, ranges);
+  if (tags !== null) lines = selectTaggedLines(lines, tags);
+  return { text: lines.map((line) => line.text).join('\n'), lineNumbers: lines.map((line) => line.number) };
+}

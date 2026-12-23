@@ -9,7 +9,7 @@ import {
   type IncludeResolutionContext,
   type HeadingLevelInfo,
 } from './asciidoc-heading-levels';
-import { ConditionalRegionStack } from '@/lib/asciidoc/conditional-regions';
+import { regionLines, withRenderGating } from '@/lib/asciidoc/region-scope';
 import { substitutePathAttributes } from '@/lib/asciidoc/include-path';
 
 /** An entry in the section outline panel. */
@@ -52,9 +52,8 @@ const EMPTY_SCOPE: ReadonlyMap<string, string> = new Map();
 
 /**
  * Facet carrying an accessor for the open file's RESOLVED cross-document attribute scope (lowercase
- * name → value). The outline reads it to (a) resolve `{attr}` references in heading titles and (b)
- * evaluate conditional (`ifdef`/`ifndef`/`ifeval`) regions so a heading inside an inactive branch is
- * excluded — keeping the outline consistent with the rendered preview. It is supplied
+ * name → value). The outline reads it to resolve `{attr}` references in heading titles; regions are
+ * decided from {@link outlineRegionStartFacet}. It is supplied
  * lazily so a refresh effect re-evaluates the outline once the symbol index resolves new values,
  * without a document edit. Defaults to `() => ∅` (no cross-document scope known).
  */
@@ -64,6 +63,21 @@ export const outlineResolvedScopeFacet = Facet.define<
 >({
   combine: (values) => (values.length > 0 ? values[0] : () => EMPTY_SCOPE),
 });
+
+/**
+ * The attributes in effect at the top of the open file: what it inherits, over the renderer's
+ * attributes and the project's render options. The outline decides conditional regions and heading
+ * levels from it in document order, as the conditional dimming does, so an attribute the file sets
+ * below a region never decides it. Defaults to the HTML renderer's attributes alone.
+ */
+export const outlineRegionStartFacet = Facet.define<
+  () => ReadonlyMap<string, string>,
+  () => ReadonlyMap<string, string>
+>({
+  combine: (values) => (values.length > 0 ? values[0] : () => DEFAULT_REGION_START),
+});
+
+const DEFAULT_REGION_START = withRenderGating(new Map());
 
 /** Reads the current include-path inherited heading-level offset from the facet (0 if unset). */
 function inheritedOffset(state: EditorState): number {
@@ -81,29 +95,6 @@ function resolvedScope(state: EditorState): ReadonlyMap<string, string> {
 }
 
 /**
- * Scans the document for conditional preprocessor regions and returns, for each 1-based line, whether
- * it sits inside a branch that resolves INACTIVE for `scope`. A region is active only when every
- * enclosing conditional evaluates true; nested conditionals compound (an inner region inside an
- * inactive outer region stays inactive regardless of its own test). Mirrors the inline dimming so the
- * outline agrees with what the preview renders. Uses {@link parseConditional}/
- * {@link evaluateConditional} (no `eval`) — the single conditional authority.
- */
-function computeInactiveLines(documentText: string, scope: ReadonlyMap<string, string>): boolean[] {
-  const lines = documentText.split('\n');
-  // Per-line inactive flag, 1-based (index 0 unused) to match `computeHeadingLevels` line numbers.
-  const inactive: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
-  // The shared region stack: a directive line moves it (a single-line `ifdef::name[text]` content form
-  // is NOT a region opener, so it never gates the lines below it), then the line is inactive iff any
-  // enclosing region is inactive — nesting compounds automatically.
-  const stack = new ConditionalRegionStack();
-  for (const [index, line] of lines.entries()) {
-    stack.applyLine(line, scope);
-    inactive[index + 1] = !stack.isActive();
-  }
-  return inactive;
-}
-
-/**
  * Derives the section outline from {@link computeHeadingLevels} — the single editor authority for
  * effective heading levels — so it stays consistent with the heading highlight and section folding.
  * Headings whose effective level (raw + `:leveloffset:` + inherited offset) exceeds the max are not
@@ -117,7 +108,9 @@ function extractHeadings(state: EditorState): SectionOutlineEntry[] {
   const entries: SectionOutlineEntry[] = [];
   const documentText = state.doc.toString();
   const scope = resolvedScope(state);
-  const inactiveLines = computeInactiveLines(documentText, scope);
+  // Regions decide in document order from the top of the file, as the dimming decides them.
+  const regionStart = state.facet(outlineRegionStartFacet)();
+  const inactiveLines = regionLines(documentText, regionStart).inactive;
 
   // This runs inside a StateField, whose `create`/`update` throwing is FATAL — it would break the whole
   // editor mount (unlike the sibling heading-decoration ViewPlugin, which CM6 fault-isolates). Tracing
@@ -126,9 +119,11 @@ function extractHeadings(state: EditorState): SectionOutlineEntry[] {
   // without a context does no I/O and cannot fail this way, so the fallback is safe.
   let headingLevels: readonly HeadingLevelInfo[];
   try {
-    headingLevels = computeHeadingLevels(documentText, inheritedOffset(state), includeContext(state));
+    // Without an include context, the levels decide regions from the start the inactive lines above are
+    // decided from, so a heading the outline keeps is leveled by the same regions.
+    headingLevels = computeHeadingLevels(documentText, inheritedOffset(state), includeContext(state), regionStart);
   } catch {
-    headingLevels = computeHeadingLevels(documentText, inheritedOffset(state));
+    headingLevels = computeHeadingLevels(documentText, inheritedOffset(state), undefined, regionStart);
   }
 
   for (const info of headingLevels) {

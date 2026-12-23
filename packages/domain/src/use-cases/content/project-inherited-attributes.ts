@@ -1,4 +1,10 @@
-import { buildIncludeGraphWithInheritance, readsAsUri } from '@asciidocollab/asciidoc-core';
+import {
+  buildIncludeGraphWithInheritance,
+  readsAsUri,
+  renderGatingAttributes,
+  RENDER_INTRINSIC_ATTRIBUTES,
+  type IncludedFileReader,
+} from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../../value-objects/files/sandboxed-path';
 
 /** A project AsciiDoc document paired with the content the scan parses. */
@@ -24,21 +30,23 @@ export interface ScannedDocument {
  * already correct for that case). Files unreachable from the root also inherit nothing.
  *
  * The include walk resolves each `{attr}`-substituted target through {@link resolveSandboxedPath}
- * (Constitution IX: include targets are user-controlled and must be confined to the project). No
- * render-intrinsic seed is supplied, so an include gated ONLY by a backend conditional
- * (`ifdef::backend-…[]`) is not walked here — an accepted, narrow imperfection versus the preview
- * that never affects unconditional includes.
+ * (Constitution IX: include targets are user-controlled and must be confined to the project). The
+ * attributes the preview's renderer sets itself decide `ifdef::backend-…[]` regions, as they do in the
+ * editor's index.
  *
  * @param documents - Every AsciiDoc document in the project, with its resolved content.
  * @param mainFileId - The configured main file id, or null when none is set.
+ * @param renderOptions - The attributes the project's render options set, which decide conditional
+ *   regions as they do in the render (an `ifeval` on `{doctype}`); none by default.
  * @returns File id → inherited attributes (lowercase name → value); empty for the root and
  *   unreachable files.
  */
 export function projectInheritedAttributes(
   documents: readonly ScannedDocument[],
   mainFileId: string | null,
+  renderOptions: ReadonlyMap<string, string> = new Map(),
 ): Map<string, ReadonlyMap<string, string>> {
-  return projectInheritedScopes(documents, mainFileId).attributes;
+  return projectInheritedScopes(documents, mainFileId, renderOptions).attributes;
 }
 
 /** What each document starts from because of the documents that include it. */
@@ -47,6 +55,14 @@ export interface InheritedScopes {
   readonly attributes: Map<string, ReadonlyMap<string, string>>;
   /** File id → the names its includers unset above its include point, which also unset a render option. */
   readonly unsets: Map<string, ReadonlySet<string>>;
+  /**
+   * Reads the files a document includes, whether or not a main file is set. It tells the walk when the
+   * main file's render may refuse includes for its limits, so the walk does not take its scopes for the
+   * render's.
+   *
+   * @param fileId - The document whose includes to follow.
+   */
+  readonly includesOf: (fileId: string) => IncludedFileReader;
 }
 
 /**
@@ -55,13 +71,22 @@ export interface InheritedScopes {
  *
  * @param documents - Every AsciiDoc document in the project, with its resolved content.
  * @param mainFileId - The configured main file id, or null when none is set.
- * @returns Both maps; empty when there is no main file or it is not among `documents`.
+ * @param renderOptions - The attributes the project's render options set, which decide conditional
+ *   regions as they do in the render (an `ifeval` on `{doctype}`); none by default.
+ * @param intrinsics - What the renderer sets itself, which decides `ifdef::backend-…[]` regions; the
+ *   HTML preview's by default.
+ * @returns Both maps, empty when there is no main file or it is not among `documents`, and the reader
+ *   of included files.
  */
-export function projectInheritedScopes(documents: readonly ScannedDocument[], mainFileId: string | null): InheritedScopes {
-  const none: InheritedScopes = { attributes: new Map(), unsets: new Map() };
-  if (mainFileId === null) return none;
+export function projectInheritedScopes(
+  documents: readonly ScannedDocument[],
+  mainFileId: string | null,
+  renderOptions: ReadonlyMap<string, string> = new Map(),
+  intrinsics: ReadonlyMap<string, string> = RENDER_INTRINSIC_ATTRIBUTES,
+): InheritedScopes {
+  // What decides a conditional region before the documents set anything.
+  const gating = renderGatingAttributes(intrinsics, renderOptions);
   const byId = new Map(documents.map((document) => [document.fileId, document]));
-  if (!byId.has(mainFileId)) return none;
   const byPath = new Map(documents.map((document) => [document.path, document.fileId]));
 
   const readContent = (fileId: string): string | null => byId.get(fileId)?.content ?? null;
@@ -74,6 +99,22 @@ export function projectInheritedScopes(documents: readonly ScannedDocument[], ma
     return sandboxed.ok ? (byPath.get(sandboxed.path) ?? null) : null;
   };
 
-  const { inheritedAttributes, inheritedUnsets } = buildIncludeGraphWithInheritance(mainFileId, readContent, resolveInclude);
-  return { attributes: inheritedAttributes, unsets: inheritedUnsets };
+  // The walk of the file the render starts from counts its limits exactly; only another file's may not.
+  const readerOf = (renderMayDropIncludes: boolean) => (fileId: string): IncludedFileReader => ({
+    fileId,
+    readContent,
+    resolveInclude,
+    seedAttributes: gating,
+    renderMayDropIncludes: renderMayDropIncludes && fileId !== mainFileId,
+  });
+  // With no main file each document renders on its own, and its walk counts the render's limits as it does.
+  if (mainFileId === null || !byId.has(mainFileId)) return { attributes: new Map(), unsets: new Map(), includesOf: readerOf(false) };
+
+  const { inheritedAttributes, inheritedUnsets, withinIncludeLimits } = buildIncludeGraphWithInheritance(
+    mainFileId,
+    readContent,
+    resolveInclude,
+    gating,
+  );
+  return { attributes: inheritedAttributes, unsets: inheritedUnsets, includesOf: readerOf(!withinIncludeLimits) };
 }
