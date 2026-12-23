@@ -490,6 +490,11 @@ docker compose -f docker/docker-compose.prod.yml exec postgres psql -U asciidoco
 - **Upgrades apply database migrations automatically.** Take a backup first; see
   [Upgrading](#upgrading).
 
+- **Saving through the editor's REST path is last-writer-wins between people.** When a file is edited without a
+  collaboration session (the editor's legacy mode), a save replaces the whole text with no version check, so of two
+  people saving the same file the later one wins. This predates the agent interface and is out of its scope; viewers
+  are refused and every save is in the audit log. Agents never write this way.
+
 #### LLM agents and MCP
 
 These are accepted trade-offs of the agent interface, not defects waiting for a fix.
@@ -513,9 +518,15 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
   audit log bound and record what an agent does.
 - **Restarting `mcp` ends every MCP session.** Its DPoP key and the tokens it exchanged live only in its memory, so
   each assistant has to reconnect, and opens a new session with its own token, after a restart or an upgrade.
-- **Run one `mcp` replica.** `mcp` remembers the DPoP proof ids it has seen in its own memory, so each process
-  refuses only the replays it saw itself. With two replicas, a captured proof could be replayed once against the
+- **Run one `mcp` replica.** DPoP proofs sent to `/mcp` carry no server nonce, so replay protection there is the
+  set of proof ids `mcp` remembers in its own memory plus the proof's `iat`, which must lie within 60 seconds of
+  `mcp`'s clock either way. A proof id is remembered only once a live token came with it, so a caller with no
+  credentials cannot fill the set, and the set is capped (`ASCIIDOCOLLAB_MCP_MAX_REMEMBERED_PROOFS`). Each process
+  refuses only the replays it saw itself: with two replicas, a captured proof could be replayed once against the
   other within its 120-second window. This stack runs one; share the replay store before scaling `mcp` out.
+- **Narrowing a grant or changing a project's agent policy is checked at once.** Each open agent stream of the
+  project rechecks its access immediately on the api process that handled the change, and within 30 seconds on any
+  other, like a revocation.
 - **An open MCP event stream may keep delivering for up to 30 seconds after revocation.** `mcp` relays the api's
   event stream for the project, so it ends when the api closes that stream: at once on the api process that handled
   the change, and within 30 seconds on any other, the same limit as the api's own streams above. Every tool call and

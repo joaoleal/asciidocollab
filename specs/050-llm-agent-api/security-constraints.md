@@ -10,7 +10,7 @@ the specification itself live in `spec.md` and are not repeated here.
 |---|---|
 | SEC-007 | Every OAuth endpoint (authorization, token, device authorization, device-code entry, registration, revocation, introspection) has its own configurable `rateLimitMax`/`rateLimitWindow` pair in the `apps/api/src/config/schema-agent.ts` fragment (composed into `schema.ts` like the other fragments), bound to environment variables, with the limit and its `429` response in the route contract. The agent interface is limited per grant and per client, and live streams are capped per grant. |
 | SEC-008 | Withdrawn: agent writes carry no request keys and the server stores no replies (FR-055, research D8), so no record can be replayed across grants. |
-| SEC-011 | Exact redirect URI matching; authorization-response issuer identification (RFC 9207); PKCE (S256) for every client, confidential ones included; DPoP proof replay protection with server-issued nonces; the consent approval is a browser route under the existing origin check (`apps/api/src/plugins/origin-check.ts`). |
+| SEC-011 | Exact redirect URI matching; authorization-response issuer identification (RFC 9207); PKCE (S256) for every client, confidential ones included; DPoP proof replay protection with server-issued nonces (on the api; `/mcp` has none, see *Recorded after the final security review*); the consent approval is a browser route under the existing origin check (`apps/api/src/plugins/origin-check.ts`). |
 | SEC-012 | The edge CSP (`docker/Caddyfile`) stays unchanged for every page. It is a floor: an API response that sends a stricter CSP of its own (the SVG sandbox, `sandbox; default-src 'none'`) keeps it, and an API response that sends none gets the edge CSP. After "Allow", the consent page navigates to the client's redirect from script; only if that is impossible may `form-action` be relaxed, and then on the consent route alone. |
 | SEC-013 | The plan's Constitution Check records: the security constitution amendment adding delegated agent credentials beside sessions (drafted with the plan); the egress consent mechanism for Principle X (owner opt-in + member grant naming agent and projects); the "no revert, git is the history" integrity trade-off and its mitigation (changes without review need a git repository). |
 | SEC-014 | Recorded as accepted residual risk: marking content untrusted does not stop prompt injection; the structural controls (live permission cap, review, thresholds, quotas, no agent-triggered requests) are the defence. |
@@ -28,6 +28,24 @@ the specification itself live in `spec.md` and are not repeated here.
 - A text document is stored only as `text/plain`, `text/asciidoc`, `text/csv` or `text/markdown`, whoever writes it;
   any other type becomes `text/plain`. An agent upload to a text path declaring another type is refused.
 - MCP binary content is base64 within the same size limit; nothing larger is accepted through MCP.
+
+## Recorded after the final security review
+
+- **Proofs sent to `/mcp` carry no server nonce.** The api's own endpoints ask for one (research D3); the MCP server
+  does not, because MCP clients send DPoP proofs without a nonce round trip. Replay protection on `/mcp` is the MCP
+  server's in-memory set of proof `jti`s, held for the proof's lifetime, plus the ±60 s `iat` window: a captured proof
+  is refused once seen, and useless after two minutes. A proof is remembered only after a live credential was
+  presented with it, so callers without credentials cannot fill the set; its size is capped
+  (`ASCIIDOCOLLAB_MCP_MAX_REMEMBERED_PROOFS`). The set is per process, which is why the stack runs one `mcp`.
+- **Narrowing a grant or changing a project's agent policy rechecks open streams at once.** An `agents-changed`
+  event naming the narrowed grant, or an `agent-policy-changed` event, makes each open agent stream of that project
+  recheck its access immediately, on the api process that handled the change; other processes catch up on their
+  periodic recheck (`ASCIIDOCOLLAB_AGENT_STREAM_RECHECK_PERIOD_MS`, 30 s). Revoking a grant or a token closes the
+  streams it covers directly.
+- **Pre-existing and out of scope: the REST save is last-writer-wins between people.** In the editor's legacy mode
+  (no collaboration session), `PUT …/files/:fileNodeId/content` replaces the text without a version check, so of two
+  people saving the same file the later save wins. It predates this feature, refuses viewers, and records each save
+  in the audit log; agents never use it (their writes go through the collaboration server with a version check).
 
 ## Declined proposals (accepted risks)
 
