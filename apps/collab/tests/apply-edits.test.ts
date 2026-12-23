@@ -4,6 +4,7 @@ import { Re2RegexEngine } from '@asciidocollab/infrastructure';
 import type { MatchBudget, RegexEngine, YjsStateStore } from '@asciidocollab/domain';
 import { FilePath } from '@asciidocollab/domain';
 import { editInSession, persistedDocumentFixture } from './helpers/persisted-document';
+import { waitUntil } from './helpers/wait-until';
 import {
   applyReplacementsToYText,
   applyEditsToDocument,
@@ -230,7 +231,7 @@ describe('replaceDocumentContent', () => {
       expect(server.hocuspocus.documents.has(room)).toBe(true);
 
       await editor.transact((document) => document.getText('codemirror').insert(0, 'typed after the switch\n'));
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await waitUntil(() => stored.at(-1) === 'typed after the switch\nother branch\n');
 
       expect(stored.at(-1)).toBe('typed after the switch\nother branch\n');
     } finally {

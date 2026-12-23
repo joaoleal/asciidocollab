@@ -7,6 +7,7 @@ import { OperationsHeldHere } from '../src/operations-held-here.js';
 import type { GitOperationHandlerRegistry } from '../src/dispatch/git-operation-dispatcher.js';
 import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
 import { InMemoryAuditLogRepository } from './helpers/in-memory-audit-log-repository.js';
+import { waitUntil } from './helpers/wait-until.js';
 
 const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440100');
 const otherProjectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440102');
@@ -15,17 +16,6 @@ const user = UserId.create('550e8400-e29b-41d4-a716-446655440101');
 
 /** Silent logger — the loop logs diagnostics on error paths that are expected in several tests here. */
 const logger = pino({ level: 'silent' });
-
-/** Polls `predicate` until it is true or `timeoutMs` elapses, without busy-spinning the CPU. */
-async function waitUntil(predicate: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const start = Date.now();
-  while (!(await predicate())) {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error('waitUntil: condition was never met');
-    }
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 /** Builds a loop with fast, test-sized timings and the given handler registry, defaulting collaborators to no-ops/fakes. */
 function buildLoop(overrides: {

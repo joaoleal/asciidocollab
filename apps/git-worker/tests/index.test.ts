@@ -1,3 +1,5 @@
+import { waitUntil } from './helpers/wait-until.js';
+
 // Native ESM: jest.mock()/require() do not work, so the collaborator is mocked with
 // jest.unstable_mockModule and apps/git-worker is loaded with a dynamic import after the mock registers.
 describe('apps/git-worker graceful shutdown', () => {
@@ -59,7 +61,7 @@ describe('apps/git-worker graceful shutdown', () => {
 
   it('starts the app and shuts it down cleanly on SIGTERM/SIGINT', async () => {
     await import('../src/index.js');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitUntil(() => shutdownFns.length > 0);
 
     expect(mockApp.start).toHaveBeenCalledTimes(1);
     expect(shutdownFns.length).toBeGreaterThan(0);

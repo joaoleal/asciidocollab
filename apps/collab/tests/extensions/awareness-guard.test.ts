@@ -7,6 +7,7 @@ import type { SystemSettingRepository } from '@asciidocollab/domain';
 import { COLLAB_TEXT_NAME, awarenessIdTakenMessage, colorForUser, presenceRoomName } from '@asciidocollab/shared';
 import { createCollabServer } from '../../src/server.js';
 import { CLIENT_ID_BINDING_MS } from '../../src/extensions/awareness-guard.js';
+import { waitUntil } from '../helpers/wait-until.js';
 
 const ROOM = '550e8400-e29b-41d4-a716-446655440001/550e8400-e29b-41d4-a716-446655440002';
 const PRESENCE = presenceRoomName('550e8400-e29b-41d4-a716-446655440001');
@@ -25,14 +26,6 @@ const signIn: Extension = {
     if (documentName === PRESENCE) connectionConfig.readOnly = true;
   },
 };
-
-async function until(condition: () => boolean): Promise<void> {
-  const deadline = Date.now() + 5000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error('The awaited state was never reached');
-    await new Promise((resolve) => { setTimeout(resolve, 5); });
-  }
-}
 
 /** A state as a peer receives it: plain data, without the class of a `Y.RelativePosition`. */
 const onTheWire = (state: object): unknown => structuredClone(state);
@@ -75,7 +68,7 @@ describe('the awareness guard on a running collab server', () => {
     const before = handled.get(userId) ?? 0;
     const provider = new HocuspocusProvider({ url: `ws://127.0.0.1:${server.address.port}`, name: room, document, token: userId });
     providers.push(provider);
-    await until(() => provider.isSynced && (handled.get(userId) ?? 0) > before);
+    await waitUntil(() => provider.isSynced && (handled.get(userId) ?? 0) > before);
     return provider;
   }
 
@@ -92,7 +85,7 @@ describe('the awareness guard on a running collab server', () => {
   /** Waits until `peer` holds `state` for `clientId`. */
   async function holds(peer: HocuspocusProvider, clientId: number, state: object): Promise<void> {
     const expected = JSON.stringify(onTheWire(state));
-    await until(() => JSON.stringify(peer.awareness?.getStates().get(clientId)) === expected);
+    await waitUntil(() => JSON.stringify(peer.awareness?.getStates().get(clientId)) === expected);
   }
 
   it('relays the state a client publishes, a cursor inside the text included', async () => {
@@ -143,10 +136,10 @@ describe('the awareness guard on a running collab server', () => {
     const eve = await join(EVE, ROOM, ada.document.clientID);
     const before = handled.get(EVE) ?? 0;
     eve.awareness?.setLocalState({ user: userOf(EVE, 'Eve as Ada') });
-    await until(() => (handled.get(EVE) ?? 0) > before);
+    await waitUntil(() => (handled.get(EVE) ?? 0) > before);
     // An empty state under the id would take Ada off everyone's screen.
     eve.awareness?.setLocalState({});
-    await until(() => (handled.get(EVE) ?? 0) > before + 1);
+    await waitUntil(() => (handled.get(EVE) ?? 0) > before + 1);
 
     expect(seen).toEqual([]);
     expect(bob.awareness?.getStates().get(ada.document.clientID)).toEqual(adaState);
@@ -160,7 +153,7 @@ describe('the awareness guard on a running collab server', () => {
     ada.awareness?.setLocalState(adaState);
     await holds(bob, adaId, adaState);
     await ada.disconnect();
-    await until(() => !bob.awareness?.getStates().has(adaId));
+    await waitUntil(() => !bob.awareness?.getStates().has(adaId));
     const seen = received(bob, adaId);
 
     // While Ada is away, Eve publishes under her id with a clock ahead of hers: relayed, it would also
@@ -168,11 +161,11 @@ describe('the awareness guard on a running collab server', () => {
     const eve = await join(EVE, ROOM, adaId);
     const before = handled.get(EVE) ?? 0;
     for (let tick = 0; tick < 20; tick += 1) eve.awareness?.setLocalState({ user: userOf(EVE, `Eve ${tick}`) });
-    await until(() => (handled.get(EVE) ?? 0) >= before + 20);
+    await waitUntil(() => (handled.get(EVE) ?? 0) >= before + 20);
 
     const handledFromAda = handled.get(ADA) ?? 0;
     await ada.connect();
-    await until(() => ada.isSynced && (handled.get(ADA) ?? 0) > handledFromAda);
+    await waitUntil(() => ada.isSynced && (handled.get(ADA) ?? 0) > handledFromAda);
     expect(ada.awareness?.getLocalState()).toEqual(adaState);
 
     // Peers take her back at her next change (Yjs ignores a resent clock); it still names her.
@@ -233,9 +226,9 @@ describe('the awareness guard on a running collab server', () => {
     const ada = await join(ADA);
     const adaId = ada.document.clientID;
     ada.awareness?.setLocalState({ user: userOf(ADA, 'Ada') });
-    await until(() => (handled.get(ADA) ?? 0) >= 2);
+    await waitUntil(() => (handled.get(ADA) ?? 0) >= 2);
     ada.destroy();
-    await until(() => !server.hocuspocus.documents.has(ROOM));
+    await waitUntil(() => !server.hocuspocus.documents.has(ROOM));
 
     const bob = await join(BOB);
     const seen = received(bob, adaId);
@@ -243,7 +236,7 @@ describe('the awareness guard on a running collab server', () => {
     const own = { user: userOf(EVE, 'Eve as Ada') };
     const before = handled.get(EVE) ?? 0;
     eve.awareness?.setLocalState(own);
-    await until(() => (handled.get(EVE) ?? 0) > before);
+    await waitUntil(() => (handled.get(EVE) ?? 0) > before);
 
     expect(seen).toEqual([]);
     expect(bob.awareness?.getStates().has(adaId)).toBe(false);
@@ -262,12 +255,12 @@ describe('the awareness guard on a running collab server', () => {
       clock += 61_000;
       const before = handled.get(ADA) ?? 0;
       ada.awareness?.setLocalState({});
-      await until(() => (handled.get(ADA) ?? 0) > before);
+      await waitUntil(() => (handled.get(ADA) ?? 0) > before);
     }
     const eve = await join(EVE, ROOM, adaId);
     const before = handled.get(EVE) ?? 0;
     for (let tick = 0; tick < 20; tick += 1) eve.awareness?.setLocalState({ user: userOf(EVE, `Eve ${tick}`) });
-    await until(() => (handled.get(EVE) ?? 0) >= before + 20);
+    await waitUntil(() => (handled.get(EVE) ?? 0) >= before + 20);
 
     expect(seen.filter((state) => JSON.stringify(state).includes(EVE))).toEqual([]);
   });
@@ -279,7 +272,7 @@ describe('the awareness guard on a running collab server', () => {
     ada.awareness?.setLocalState({ user: userOf(ADA, 'Ada') });
     await holds(bob, adaId, { user: userOf(ADA, 'Ada') });
     ada.destroy();
-    await until(() => !bob.awareness?.getStates().has(adaId));
+    await waitUntil(() => !bob.awareness?.getStates().has(adaId));
 
     clock += CLIENT_ID_BINDING_MS + 60_001;
     const eve = await join(EVE, ROOM, adaId);
@@ -294,7 +287,7 @@ describe('the awareness guard on a running collab server', () => {
   it('tells a connection whose state was refused because its client id belongs to another user', async () => {
     const ada = await join(ADA);
     ada.awareness?.setLocalState({ user: userOf(ADA, 'Ada') });
-    await until(() => (handled.get(ADA) ?? 0) >= 2);
+    await waitUntil(() => (handled.get(ADA) ?? 0) >= 2);
     const eve = await join(EVE, ROOM, ada.document.clientID);
     const told: unknown[] = [];
     eve.on('stateless', ({ payload }: { payload: string }) => { told.push(payload); });
@@ -303,7 +296,7 @@ describe('the awareness guard on a running collab server', () => {
     for (let tick = 0; tick < 3; tick += 1) eve.awareness?.setLocalState({ user: userOf(EVE, `Eve ${tick}`) });
     const before = handled.get(EVE) ?? 0;
     eve.awareness?.setLocalState({ user: userOf(EVE, 'Eve') });
-    await until(() => (handled.get(EVE) ?? 0) > before && told.length > 0);
+    await waitUntil(() => (handled.get(EVE) ?? 0) > before && told.length > 0);
 
     expect(told).toEqual([awarenessIdTakenMessage(ada.document.clientID)]);
   });
@@ -371,12 +364,12 @@ describe('the awareness guard on a running collab server', () => {
 
     const closed = server.hocuspocus.documents.get(ROOM)?.getConnectionsCount() ?? 0;
     old.destroy();
-    await until(() => (server.hocuspocus.documents.get(ROOM)?.getConnectionsCount() ?? 0) < closed);
+    await waitUntil(() => (server.hocuspocus.documents.get(ROOM)?.getConnectionsCount() ?? 0) < closed);
     await new Promise((resolve) => { setTimeout(resolve, 100); });
     expect(bob.awareness?.getStates().get(adaId)).toEqual(moved);
 
     now.destroy();
-    await until(() => !bob.awareness?.getStates().has(adaId));
+    await waitUntil(() => !bob.awareness?.getStates().has(adaId));
   });
 
   it('relays an emptied state, which takes a user off the screen while the connection stays open', async () => {

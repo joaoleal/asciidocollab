@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom';
 import * as jestDomMatchers from '@testing-library/jest-dom/matchers';
 import { TextEncoder, TextDecoder } from 'node:util';
+import { installStallTolerantWait } from './helpers/stall-tolerant-wait';
+
+installStallTolerantWait();
 
 // jsdom does not expose the TextEncoder/TextDecoder globals that Node and browsers provide. Modules
 // that encode text to bytes at import time (e.g. the PDF package's VFS population) need them present

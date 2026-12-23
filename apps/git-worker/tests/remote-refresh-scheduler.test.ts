@@ -17,6 +17,7 @@ import { createProjectActivityTracker, type ProjectActivityTracker } from '../sr
 import { InMemoryGitRepositoryRepository } from './helpers/in-memory-git-repository-repository.js';
 import { InMemoryGitOperationRepository } from './helpers/in-memory-git-operation-repository.js';
 import { InMemoryRepositoryWebhookRepository } from './helpers/in-memory-repository-webhook-repository.js';
+import { waitUntil } from './helpers/wait-until.js';
 
 const USER = UserId.create('550e8400-e29b-41d4-a716-446655440101');
 
@@ -60,17 +61,6 @@ class CapturingLogger {
 
   error(context: object, message: string): void {
     this.lines.push({ level: 'error', context, message });
-  }
-}
-
-/** Polls `predicate` until it is true or `timeoutMs` elapses, without busy-spinning the CPU. */
-async function waitUntil(predicate: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
-  const start = Date.now();
-  while (!(await predicate())) {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error('waitUntil: condition was never met');
-    }
-    await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
 
@@ -605,7 +595,10 @@ describe('remote-refresh scheduler', () => {
       await new Promise((resolve) => setTimeout(resolve, intervalMs / 2));
       second.scheduler.start();
       try {
-        await new Promise((resolve) => setTimeout(resolve, intervalMs * 8));
+        await waitUntil(async () => {
+          const soFar = await gitOperationRepository.findRecentByKinds(repo.projectId, ['FETCH'], 100);
+          return soFar.length >= 5;
+        });
       } finally {
         await first.scheduler.stop();
         await second.scheduler.stop();

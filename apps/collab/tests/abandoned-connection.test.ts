@@ -2,6 +2,7 @@ import pino from 'pino';
 import type { Extension, Server } from '@hocuspocus/server';
 import type { SystemSettingRepository } from '@asciidocollab/domain';
 import { createCollabServer, type DocumentByYjsStateLookup } from '../src/server.js';
+import { waitUntil } from './helpers/wait-until.js';
 
 const ROOM = '550e8400-e29b-41d4-a716-446655440001/550e8400-e29b-41d4-a716-446655440002';
 const PRESENCE = 'presence/550e8400-e29b-41d4-a716-446655440001';
@@ -37,14 +38,6 @@ function loads(failures: number) {
     },
   };
   return { extension, reached: loading.reached, finish: loading.open };
-}
-
-async function until(condition: () => boolean): Promise<void> {
-  const deadline = Date.now() + 5000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error('The awaited state was never reached');
-    await new Promise((resolve) => { setTimeout(resolve, 5); });
-  }
 }
 
 describe('a connection that ends before it is set up', () => {
@@ -117,7 +110,7 @@ describe('a connection that ends before it is set up', () => {
     await leave(socket);
     authorizing.open();
 
-    await until(() => released.length === 1);
+    await waitUntil(() => released.length === 1);
     expect([...sessions]).toEqual([]);
   });
 
@@ -129,7 +122,7 @@ describe('a connection that ends before it is set up', () => {
     await leave(socket);
     opening.open();
 
-    await until(() => released.length === 1);
+    await waitUntil(() => released.length === 1);
     expect([...sessions]).toEqual([]);
   });
 
@@ -141,7 +134,7 @@ describe('a connection that ends before it is set up', () => {
     await leave(socket);
     authorizing.open();
 
-    await until(() => released.length === 1);
+    await waitUntil(() => released.length === 1);
   });
 
   it('keeps the session of a colleague who is in the same file', async () => {
@@ -152,13 +145,13 @@ describe('a connection that ends before it is set up', () => {
       await opening.pass();
     });
     await connect();
-    await until(() => connections() === 1);
+    await waitUntil(() => connections() === 1);
     const socket = await connect();
     await opening.reached;
     await leave(socket);
     opening.open();
 
-    await until(() => released.length === 1);
+    await waitUntil(() => released.length === 1);
     expect([...sessions]).toEqual([DOCUMENT.id.value]);
   });
 
@@ -166,24 +159,24 @@ describe('a connection that ends before it is set up', () => {
     const closing = gate();
     await start({}, undefined, closing.pass);
     const socket = await connect();
-    await until(() => connections() === 1);
+    await waitUntil(() => connections() === 1);
     await leave(socket);
     await closing.reached;
     await connect();
     await new Promise((resolve) => { setTimeout(resolve, 50); });
     closing.open();
 
-    await until(() => connections() === 1);
+    await waitUntil(() => connections() === 1);
     expect([...sessions]).toEqual([DOCUMENT.id.value]);
   });
 
   it('closes the session when the last client leaves, as before', async () => {
     await start({});
     const socket = await connect();
-    await until(() => connections() === 1);
+    await waitUntil(() => connections() === 1);
     expect([...sessions]).toEqual([DOCUMENT.id.value]);
     await leave(socket);
-    await until(() => sessions.size === 0);
+    await waitUntil(() => sessions.size === 0);
     expect(released).toEqual([]);
   });
 
@@ -198,7 +191,7 @@ describe('a connection that ends before it is set up', () => {
       expect([...sessions]).toEqual([row]);
       load.finish();
 
-      await until(() => released.length === 1 && sessions.size === 0);
+      await waitUntil(() => released.length === 1 && sessions.size === 0);
     });
 
     it('destroys the document, whose timer would keep it in memory', async () => {
@@ -211,7 +204,7 @@ describe('a connection that ends before it is set up', () => {
       });
       await connect();
 
-      await until(() => released.length === 1);
+      await waitUntil(() => released.length === 1);
       expect(destroyed).toHaveBeenCalledTimes(1);
     });
 
@@ -222,11 +215,11 @@ describe('a connection that ends before it is set up', () => {
       await connect();
       await load.reached;
       await connect();
-      await until(() => opened === 2);
+      await waitUntil(() => opened === 2);
       await new Promise((resolve) => { setTimeout(resolve, 20); });
       load.finish();
 
-      await until(() => released.length === 2 && sessions.size === 0);
+      await waitUntil(() => released.length === 2 && sessions.size === 0);
       expect(new Set(released).size).toBe(2);
     });
 
@@ -238,7 +231,7 @@ describe('a connection that ends before it is set up', () => {
       await leave(socket);
       load.finish();
 
-      await until(() => released.length === 1 && sessions.size === 0);
+      await waitUntil(() => released.length === 1 && sessions.size === 0);
     });
 
     it('frees what a presence connection reserved', async () => {
@@ -248,7 +241,7 @@ describe('a connection that ends before it is set up', () => {
       await load.reached;
       load.finish();
 
-      await until(() => released.length === 1);
+      await waitUntil(() => released.length === 1);
     });
 
     it('opens and closes normally the next time', async () => {
@@ -256,13 +249,13 @@ describe('a connection that ends before it is set up', () => {
       await start(load.extension);
       await connect();
       load.finish();
-      await until(() => released.length === 1 && sessions.size === 0);
+      await waitUntil(() => released.length === 1 && sessions.size === 0);
 
       const socket = await connect();
-      await until(() => connections() === 1);
+      await waitUntil(() => connections() === 1);
       expect([...sessions]).toEqual([row]);
       await leave(socket);
-      await until(() => sessions.size === 0);
+      await waitUntil(() => sessions.size === 0);
       expect(released).toHaveLength(1);
     });
 
@@ -279,14 +272,14 @@ describe('a connection that ends before it is set up', () => {
       const colleague = await connect();
       await opening.reached;
       load.finish();
-      await until(() => released.length === 1);
+      await waitUntil(() => released.length === 1);
       opening.open();
 
-      await until(() => connections() === 1);
+      await waitUntil(() => connections() === 1);
       await new Promise((resolve) => { setTimeout(resolve, 50); });
       expect([...sessions]).toEqual([row]);
       await leave(colleague);
-      await until(() => sessions.size === 0);
+      await waitUntil(() => sessions.size === 0);
       expect(released).toHaveLength(1);
     });
   });
