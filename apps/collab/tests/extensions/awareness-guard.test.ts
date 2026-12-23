@@ -238,6 +238,29 @@ describe('the awareness guard on a running collab server', () => {
     expect(bob.awareness?.getStates().has(adaId)).toBe(false);
   });
 
+  it('keeps the id of a client that goes on publishing, an emptied state included, past every sweep', async () => {
+    const bob = await join(BOB);
+    const ada = await join(ADA);
+    const adaId = ada.document.clientID;
+    ada.awareness?.setLocalState({ user: userOf(ADA, 'Ada') });
+    await holds(bob, adaId, { user: userOf(ADA, 'Ada') });
+    const seen = received(bob, adaId);
+
+    // Her editor closed, her session goes on renewing an empty state while the clock passes the binding.
+    for (let minute = 1; minute <= 12; minute += 1) {
+      clock += 61_000;
+      const before = handled.get(ADA) ?? 0;
+      ada.awareness?.setLocalState({});
+      await until(() => (handled.get(ADA) ?? 0) > before);
+    }
+    const eve = await join(EVE, ROOM, adaId);
+    const before = handled.get(EVE) ?? 0;
+    for (let tick = 0; tick < 20; tick += 1) eve.awareness?.setLocalState({ user: userOf(EVE, `Eve ${tick}`) });
+    await until(() => (handled.get(EVE) ?? 0) >= before + 20);
+
+    expect(seen.filter((state) => JSON.stringify(state).includes(EVE))).toEqual([]);
+  });
+
   it('lets a client id go once its user has been away for longer than the binding lasts', async () => {
     const bob = await join(BOB);
     const ada = await join(ADA);

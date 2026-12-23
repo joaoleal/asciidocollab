@@ -13,6 +13,9 @@ export const COLLAB_TEXT_NAME = 'codemirror';
 /** The longest display name the API accepts, in characters. */
 const NAME_MAX_CHARACTERS = 100;
 
+/** Far longer than any user id the API issues (UUIDs). */
+const USER_ID_MAX_LENGTH = 64;
+
 /** The longest avatar key the API accepts. */
 const AVATAR_KEY_MAX_LENGTH = 50;
 
@@ -36,9 +39,10 @@ const relativePositionSchema = z.strictObject({
 /** The identity every client publishes under the `user` field. */
 export const awarenessUserSchema = z.strictObject({
   /** The publishing user's id; the server relays the state only from a connection signed in as this user. */
-  userId: z.string().min(1),
+  userId: z.string().min(1).max(USER_ID_MAX_LENGTH),
   /** Display name, shown on the caret flag and in the presence lists. */
-  name: z.string().min(1).refine((name) => [...name].length <= NAME_MAX_CHARACTERS),
+  // Two UTF-16 units per character at most, checked first so the count runs only over a short string.
+  name: z.string().min(1).max(NAME_MAX_CHARACTERS * 2).refine((name) => [...name].length <= NAME_MAX_CHARACTERS),
   /** Caret colour: the one derived from `userId`, which y-codemirror writes straight into an inline style. */
   color: z.string(),
   /** Selection tint: the caret colour with an alpha channel, derived from `userId` too. */

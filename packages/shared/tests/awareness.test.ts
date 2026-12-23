@@ -42,6 +42,8 @@ describe('parseAwarenessState in a content room', () => {
     ['a name past 100 characters', { ...user, name: 'a'.repeat(101) }],
     ['an empty name', { ...user, name: '' }],
     ['an empty user id', { ...user, userId: '' }],
+    ['a user id past 64 characters', { ...user, userId: 'u'.repeat(65), ...colorForUser('u'.repeat(65)) }],
+    ['a name of 101 characters that fits in 200 UTF-16 units', { ...user, name: '😺'.repeat(100) + 'a' }],
     ['an avatar key past 50 characters', { ...user, avatarKey: 'x'.repeat(51) }],
     ['a missing avatar key', { userId: user.userId, name: user.name, color: user.color, colorLight: user.colorLight }],
     ['an unknown field', { ...user, admin: true }],

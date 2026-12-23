@@ -19,7 +19,7 @@ export const CLIENT_ID_BINDING_MS = 10 * 60_000;
 export interface AwarenessGuardOptions {
   /** Pino logger that records each refused state at debug level. */
   logger: Logger;
-  /** Clock in milliseconds; injectable so tests can age bindings. Defaults to `Date.now`. */
+  /** Monotonic clock in milliseconds; injectable so tests can age bindings. Defaults to `performance.now`. */
   now?: () => number;
 }
 
@@ -44,7 +44,8 @@ interface Binding {
  * - its connection has already published identities under {@link MAX_CLIENT_IDS_PER_CONNECTION} ids.
  *
  * Read-only connections publish awareness too, so they are checked the same way. Bindings are kept in
- * memory, so a server restart forgets them.
+ * memory, so a server restart forgets them, and a client silent for longer than the binding lasts (a
+ * sleeping laptop) may find its id taken and stay hidden until its page reloads.
  */
 export class AwarenessGuardExtension implements Extension {
   private readonly logger: Logger;
@@ -62,7 +63,7 @@ export class AwarenessGuardExtension implements Extension {
    */
   constructor(options: AwarenessGuardOptions) {
     this.logger = options.logger;
-    this.now = options.now ?? Date.now;
+    this.now = options.now ?? (() => performance.now());
   }
 
   /**

@@ -21,7 +21,7 @@ export interface AwarenessUserIdentity {
 /**
  * Builds the awareness `user` field for the local client, attaching the
  * deterministic presence colours so all clients agree on a user's colour without
- * server coordination (research D9).
+ * server coordination; the collab server relays only these colours.
  */
 export function buildAwarenessUser(identity: AwarenessUserIdentity): AwarenessUser {
   const { color, colorLight } = colorForUser(identity.userId);
