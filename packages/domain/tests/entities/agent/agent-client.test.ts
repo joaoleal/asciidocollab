@@ -49,8 +49,21 @@ describe('AgentClient', () => {
       ['over 60 characters', 'n'.repeat(61)],
       ['a control character', 'Writer\u0007agent'],
       ['a text-direction override', 'Writer\u202Eagent'],
+      ['a zero-width space', 'Writer\u200Bagent'],
+      ['a zero-width non-joiner', 'Writer\u200Cagent'],
+      ['a zero-width joiner', 'Writer\u200Dagent'],
+      ['a word joiner', 'Writer\u2060agent'],
+      ['a byte-order mark', 'Writer\uFEFFagent'],
+      ['a left-to-right mark', 'Writer\u200Eagent'],
+      ['a right-to-left mark', 'Writer\u200Fagent'],
+      ['an Arabic letter mark', 'Writer\u061Cagent'],
+      ['a soft hyphen', 'Wri\u00ADter agent'],
     ])('refuses a name that is %s', (_case, name) => {
       expect(() => build({ name })).toThrow(ValidationError);
+    });
+
+    it('accepts a name in any script, accents and emoji included', () => {
+      expect(build({ name: 'Écrivain — 書記 ✍️' }).name).toBe('Écrivain — 書記 ✍️');
     });
 
     it('accepts a 60-character name', () => {

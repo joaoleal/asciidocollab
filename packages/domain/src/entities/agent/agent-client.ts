@@ -9,7 +9,7 @@ import { AgentStateTransitionError } from '../../errors/agent/agent-state-transi
 import { AgentClientId } from '../../value-objects/ids/agent-client-id';
 import { UserId } from '../../value-objects/ids/user-id';
 import { Timestamps } from '../../value-objects/common/timestamps';
-import { hasUnsafeCharacters } from '../../value-objects/agent/plain-text';
+import { hasInvisibleCharacters } from '../../value-objects/agent/plain-text';
 
 /** Public client identifier: what an agent sends as `client_id`. */
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
@@ -95,7 +95,7 @@ function matchesLoopbackWithPort(registered: string, requested: string): boolean
  * instance. Only an instance administrator moves a client between states.
  *
  * @invariant `clientId` matches `[A-Za-z0-9._-]{8,64}`.
- * @invariant `name` is 1 to 60 characters of plain text with no control character or direction override.
+ * @invariant `name` is 1 to 60 characters of plain text with no control character and no invisible formatting character (zero-width characters, direction marks and overrides).
  * @invariant Every redirect URI is canonical, fragment-free and wildcard-free, and is `https` or loopback `http`.
  * @invariant A client that may use the authorization code grant has at least one redirect URI.
  * @invariant `grantTypes` is non-empty.
@@ -137,7 +137,7 @@ export class AgentClient {
       throw new ValidationError('An agent client id must be 8 to 64 letters, digits, dots, underscores or hyphens');
     }
     const name = data.name.trim();
-    if (name.length === 0 || name.length > AGENT_CLIENT_NAME_MAX_LENGTH || hasUnsafeCharacters(name)) {
+    if (name.length === 0 || name.length > AGENT_CLIENT_NAME_MAX_LENGTH || hasInvisibleCharacters(name)) {
       throw new ValidationError('An agent client name must be 1 to 60 characters of plain text');
     }
     const grantTypes: AgentClientGrantType[] = [];
