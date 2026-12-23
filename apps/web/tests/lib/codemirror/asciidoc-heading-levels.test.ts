@@ -37,13 +37,17 @@ const asciidocLang = new LanguageSupport(LRLanguage.define({ name: 'asciidoc', p
 const mounted: EditorView[] = [];
 
 /** Mounts a live EditorView with the AsciiDoc language + the heading-levels plugin. */
-function mount(documentContent: string, getInheritedOffset: () => number = () => 0): EditorView {
+function mount(
+  documentContent: string,
+  getInheritedOffset: () => number = () => 0,
+  getRegionStart?: () => ReadonlyMap<string, string>,
+): EditorView {
   const parent = document.createElement('div');
   document.body.append(parent);
   const view = new EditorView({
     state: EditorState.create({
       doc: documentContent,
-      extensions: [asciidocLang, asciidocHeadingLevels(getInheritedOffset)],
+      extensions: [asciidocLang, asciidocHeadingLevels(getInheritedOffset, undefined, getRegionStart)],
     }),
     parent,
   });
@@ -134,6 +138,12 @@ describe('asciidocHeadingLevels — ViewPlugin decorations', () => {
 describe('asciidocHeadingLevels — regions, with no project index', () => {
   test('decides regions as the HTML preview does, as the outline does', () => {
     const view = mount('ifdef::backend-pdf[]\n:leveloffset: +1\nendif::[]\nifdef::backend-html5[]\n:leveloffset: +1\nendif::[]\n\n== After');
+    expect(lineClasses(view).at(-1)).toBe('cm-line cm-ad-h2');
+  });
+
+  test('decides regions from the start the outline decides them from', () => {
+    const start = new Map([['backend', 'html5'], ['doctype', 'book']]);
+    const view = mount('ifeval::["{doctype}" == "book"]\n:leveloffset: +1\nendif::[]\n\n== After', () => 0, () => start);
     expect(lineClasses(view).at(-1)).toBe('cm-line cm-ad-h2');
   });
 });

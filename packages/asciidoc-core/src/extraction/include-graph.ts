@@ -13,7 +13,7 @@ import { rangeOf } from './text-ranges';
 import { documentOrderEvents, applyAttributeEvent, stripReservedAttributes } from './document-order';
 import { gatingScope } from '../render-intrinsics';
 import { parseIncludeLevelOffset } from './level-offset';
-import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, selectIncludedPart } from './include-selectors';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, includedPartLength } from './include-selectors';
 
 /** The include graph plus, per file, the attributes it inherits from its ancestors. */
 export interface IncludeGraphResult {
@@ -163,7 +163,7 @@ export function buildIncludeGraphWithInheritance(
       const included = readContent(resolved);
       if (included === null) continue;
       expansions += 1 + below.expansions;
-      characters += selectIncludedPart(included, match[2]).text.length + below.characters;
+      characters += includedPartLength(included, match[2]) + below.characters;
       depth = Math.max(depth, 1 + below.depth);
     }
     const cost = { expansions, characters, depth };

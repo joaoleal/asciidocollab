@@ -176,7 +176,8 @@ export function assembleOutline(input: AssembleOutlineInput): AssembledOutline {
   if (rootPath === null) return currentFileOutline();
 
   // Assemble the full document with a source map to track provenance.
-  const { content, unresolved, sourceMap } = assembleIncludes(rootPath, readFile, { withSourceMap: true });
+  // The includes the assembly expands are decided from the same start as the regions below.
+  const { content, unresolved, sourceMap } = assembleIncludes(rootPath, readFile, { withSourceMap: true, seedAttributes: rootStart });
   const lineToSource = sourceMap?.lineToSource ?? [];
 
   // Check if the open file is reachable (any source map entry points to it).

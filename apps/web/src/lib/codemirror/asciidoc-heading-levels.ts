@@ -67,11 +67,14 @@ function buildDecorations(
   view: EditorView,
   getInheritedOffset: () => number,
   getIncludeContext?: () => IncludeResolutionContext | null,
+  getRegionStart?: () => ReadonlyMap<string, string>,
 ): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const includeContext = getIncludeContext?.() ?? undefined;
-  // With no project index, regions are decided as the HTML preview decides them, as the outline does.
-  for (const info of computeHeadingLevels(view.state.doc.toString(), getInheritedOffset(), includeContext, RENDER_INTRINSIC_ATTRIBUTES)) {
+  // Without an include context, regions are decided from the start the outline decides them from; with
+  // nothing to say what that is, as the HTML preview decides them.
+  const regionStart = getRegionStart?.() ?? RENDER_INTRINSIC_ATTRIBUTES;
+  for (const info of computeHeadingLevels(view.state.doc.toString(), getInheritedOffset(), includeContext, regionStart)) {
     // A heading whose effective level exceeds the max is not a heading. The Lezer grammar
     // still tokenises it as a Heading (it cannot know the active :leveloffset:), so tag the line to
     // neutralise the grammar's heading colour and render it as body text — see asciidoc-theme.ts.
@@ -96,17 +99,21 @@ function buildDecorations(
  * refreshHeadingLevelsEffect} re-evaluates levels when the offset changes without a doc edit.
  *
  * @param getInheritedOffset - Returns the current include-path inherited offset (default 0).
+ * @param getIncludeContext - Returns the context that follows the file's includes, or null without one.
+ * @param getRegionStart - Returns the attributes in effect at the top of the file, which decide its
+ *   conditional regions when there is no include context; the HTML renderer's alone when absent.
  * @returns The heading-levels view plugin.
  */
 export function asciidocHeadingLevels(
   getInheritedOffset: () => number = () => 0,
   getIncludeContext?: () => IncludeResolutionContext | null,
+  getRegionStart?: () => ReadonlyMap<string, string>,
 ): Extension {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
       constructor(view: EditorView) {
-        this.decorations = buildDecorations(view, getInheritedOffset, getIncludeContext);
+        this.decorations = buildDecorations(view, getInheritedOffset, getIncludeContext, getRegionStart);
       }
 
       update(update: ViewUpdate) {
@@ -114,7 +121,7 @@ export function asciidocHeadingLevels(
           tr.effects.some((effect) => effect.is(refreshHeadingLevelsEffect)),
         );
         if (update.docChanged || update.viewportChanged || refreshed) {
-          this.decorations = buildDecorations(update.view, getInheritedOffset, getIncludeContext);
+          this.decorations = buildDecorations(update.view, getInheritedOffset, getIncludeContext, getRegionStart);
         }
       }
     },

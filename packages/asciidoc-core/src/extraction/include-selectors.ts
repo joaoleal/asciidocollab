@@ -202,3 +202,16 @@ export function selectIncludedPart(source: string, attributes: string): Included
   if (tags !== null) lines = selectTaggedLines(lines, tags);
   return { text: lines.map((line) => line.text).join('\n'), lineNumbers: lines.map((line) => line.number) };
 }
+
+/**
+ * How many characters the part of `source` an include takes has, as {@link selectIncludedPart} would
+ * select it. An include with no `lines=` or `tag(s)=` takes the whole file, so it costs no split.
+ *
+ * @param source - The included file's full text.
+ * @param attributes - The include directive's attribute list (the text between `[` and `]`).
+ * @returns The selected part's length in characters.
+ */
+export function includedPartLength(source: string, attributes: string): number {
+  if (parseIncludeLines(attributes) === null && parseIncludeTags(attributes) === null) return source.length;
+  return selectIncludedPart(source, attributes).text.length;
+}

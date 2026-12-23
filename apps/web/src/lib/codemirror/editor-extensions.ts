@@ -282,7 +282,7 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
       linter(asciidocDiagnosticsSource(projectIndexAccessor)),
       // Effective heading-level styling: raw level + in-file :leveloffset:.
       // Inherited (cross-file) offset is wired from the symbol index.
-      asciidocHeadingLevels(getInheritedOffset, getIncludeContext),
+      asciidocHeadingLevels(getInheritedOffset, getIncludeContext, getRegionStartScope),
       // Expose the same inherited offset to the outline StateField so it derives effective levels
       // (and the beyond-max / leveloffset rules) identically to the heading highlight.
       inheritedHeadingOffsetFacet.of(getInheritedOffset),

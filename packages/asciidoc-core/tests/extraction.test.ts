@@ -17,6 +17,7 @@ import {
   type Reference,
 } from '../src/index';
 import path from 'node:path';
+import { includedPartLength, selectIncludedPart } from '../src/extraction/include-selectors';
 
 /** An in-memory `readContent` fake: maps a file id to its content, or null when absent. */
 const read = (files: Record<string, string>) => (id: string) => files[id] ?? null;
@@ -1583,5 +1584,12 @@ describe('effectiveLevelOffset decides doctype regions by the document\'s doctyp
       resolveInclude: resolveInclude(files),
       seedAttributes: new Map([['doctype', 'article'], ['doctype-article', '']]),
     })).toBe(0);
+  });
+});
+
+describe('includedPartLength', () => {
+  const source = '// tag::a[]\none\n// end::a[]\ntwo\nthree\n';
+  test.each([[''], ['leveloffset=+1'], ['tag=a'], ['lines=2..3'], ['tags=a;!*']])('matches the part the include takes, with [%s]', (attributes) => {
+    expect(includedPartLength(source, attributes)).toBe(selectIncludedPart(source, attributes).text.length);
   });
 });

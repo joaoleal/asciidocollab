@@ -413,6 +413,22 @@ describe('assembleOutline levels headings by the regions it keeps them by', () =
     expect(result.entries.map((entry) => entry.title)).toEqual(['Doc', 'Part']);
   });
 
+  test.each([
+    ['shows a chapter a region the HTML renderer opens includes', 'ifdef::backend-html5[]', ['Doc', 'Chapter']],
+    ['leaves out a chapter a region the HTML renderer closes includes', 'ifndef::backend-html5[]', ['Doc']],
+  ])('the full outline %s', (_case, opener, titles) => {
+    const files = { 'main.adoc': `= Doc\n\n${opener}\ninclude::chapter.adoc[]\nendif::[]\n`, 'chapter.adoc': '== Chapter\n' };
+    const result = assembleOutline({
+      rootPath: 'main.adoc',
+      openFilePath: 'main.adoc',
+      openFileId: 'id-main',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main', 'chapter.adoc': 'id-chapter' }),
+      scopePreference: 'full',
+    });
+    expect(result.entries.map((entry) => entry.title)).toEqual(titles);
+  });
+
   test('a region is decided where it opens, not by what the file sets below it', () => {
     const files = { 'main.adoc': '= Doc\n\nifndef::draft[]\n:leveloffset: +1\nendif::[]\n\n== A\n\n:draft:\n' };
     const result = assembleOutline({
