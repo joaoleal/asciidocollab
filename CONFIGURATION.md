@@ -1015,7 +1015,7 @@ List the MCP server alone: whoever controls a listed address can name any addres
 
 | Variable                           | Purpose                                                                                                                                                                |
 |------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_API_TRUST_PROXY`    | Whose `X-Forwarded-For` and `X-Forwarded-Proto` to believe: `false` (default, nobody), the addresses and CIDR ranges of your proxies separated by commas, or `true` (every caller; only when nothing but your proxy can reach the API). `docker/` sets it to Caddy's fixed address |
+| `ASCIIDOCOLLAB_API_TRUST_PROXY`    | Whose `X-Forwarded-For` and `X-Forwarded-Proto` to believe: `false` (default, nobody), the addresses and CIDR ranges of your proxies separated by commas, or `true` (every caller; only when nothing but your proxy can reach the API). `docker/` sets it to the fixed addresses of Caddy and of web, whose server rendering forwards the visitor's address |
 | `ASCIIDOCOLLAB_API_HTTPS_REDIRECT` | Redirect HTTP to HTTPS at the application. Leave off when the proxy already does it — otherwise internal plaintext callers get redirected into a failing TLS handshake |
 | `ASCIIDOCOLLAB_API_CORS_ORIGINS`   | Allowed browser origins. Unnecessary when the app and API share one origin                                                                                             |
 

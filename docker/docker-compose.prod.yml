@@ -129,12 +129,16 @@ services:
       # listener (ERR_SSL_WRONG_VERSION_NUMBER).
       ASCIIDOCOLLAB_API_HTTPS_REDIRECT: "false"
 
-      # Whose X-Forwarded-For and X-Forwarded-Proto the api believes: Caddy's, at
-      # its fixed address on `edge` (see the network below), and nobody else's. So
-      # rate limits and the audit log key on the client Caddy worked out, while a
-      # neighbour that calls the api directly (web's server rendering, mcp) is
-      # known by its own address whatever headers it sends.
-      ASCIIDOCOLLAB_API_TRUST_PROXY: ${ADC_EDGE_PREFIX:-172.16.103}.2
+      # Whose X-Forwarded-For and X-Forwarded-Proto the api believes: Caddy's and
+      # web's, at their fixed addresses on `edge` (see the network below), and
+      # nobody else's. So rate limits and the audit log key on the client Caddy
+      # worked out, while a neighbour that calls the api directly (mcp) is known by
+      # its own address whatever headers it sends. Web's server rendering calls the
+      # api directly too, and passes on the one address Caddy wrote for the page
+      # request (apps/web/src/lib/api/forwarded-client.ts): without it, every
+      # visitor would share web's address and its per-address limits, so ten
+      # email-confirmation page loads an hour would lock everyone out.
+      ASCIIDOCOLLAB_API_TRUST_PROXY: ${ADC_EDGE_PREFIX:-172.16.103}.2,${ADC_EDGE_PREFIX:-172.16.103}.4
 
       # The MCP server's fixed address on `edge`. A token exchange or agent call from
       # it is counted, for failed authentication and the token endpoint's limit, under
@@ -466,7 +470,13 @@ services:
       # domain is accepted is set at run time by ADC_DOMAIN.
     image: asciidocollab/web:latest
     restart: unless-stopped
-    networks: [edge]
+    networks:
+      edge:
+        # Fixed and outside the range Docker hands out, like Caddy's: the api
+        # believes the visitor address server rendering forwards from this address
+        # alone. Caddy is the only way in, and it replaces X-Forwarded-For with the
+        # one address it worked out, so what web forwards is never the browser's.
+        ipv4_address: ${ADC_EDGE_PREFIX:-172.16.103}.4
     depends_on:
       api: {condition: service_healthy}
     environment:
@@ -639,8 +649,9 @@ networks:
   backend:
     internal: true
   # Proxy <-> application traffic, plus the outbound access the app needs for
-  # SMTP, ACME and breach-check lookups. A fixed /24 so Caddy keeps one address
-  # (.2) the api can trust; containers get addresses from the upper half only.
+  # SMTP, ACME and breach-check lookups. A fixed /24 so Caddy (.2), mcp (.3) and
+  # web (.4) keep the addresses the api and mcp trust; containers get addresses
+  # from the upper half only.
   # If it collides with a network of the host, set ADC_EDGE_PREFIX in
   # docker/.env to the first three octets of a free /24.
   edge:

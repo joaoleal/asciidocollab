@@ -7,7 +7,8 @@
 #
 # SCOPE, so a pass is not over-read: this proves that every image builds and that every service of
 # docker-compose.prod.yml starts and passes its health check with generated secrets, and that a caller
-# cannot choose the client address the api or mcp sees, while both see the one Caddy worked out. It sends no other user
+# cannot choose the client address the api or mcp sees, while both see the one Caddy worked out, web's server
+# rendering included. It sends no other user
 # requests; the e2e job covers behaviour, against the dev build rather than these images.
 #
 # The images are built with buildx rather than by compose, so CI can pass its layer cache.
@@ -135,6 +136,24 @@ for check in edge-address-check direct-address-check; do
   grep -q "\"remoteAddress\":\"$mcp_address\"" <<<"$line" \
     || die "The api did not see the caller's own address ($mcp_address) for the $check: $line"
 done
+
+# Web's server rendering calls the api directly, so it passes on the client address Caddy wrote for the page
+# request; otherwise every visitor would share web's address and its per-address limits. The api believes it
+# from web's fixed address, and what web passes on is Caddy's, never what the browser sent.
+step "Checking that the api sees, through web's server rendering, the client Caddy saw …"
+web_address="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q web)")"
+trusted="$(compose exec -T api printenv ASCIIDOCOLLAB_API_TRUST_PROXY 2>/dev/null | tr -d '\r' || true)"
+grep -qE "(^|,)$web_address(,|$)" <<<"$trusted" \
+  || die "The api does not trust web's address ($web_address) for forwarded headers: $trusted"
+compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 mcp node -e "
+  fetch('https://stack-check.internal/email-confirm?token=web-forwarded-check', { headers: { 'x-forwarded-for': '$spoofed' } })
+    .then(() => {}, () => {});
+" >/dev/null 2>&1 || true
+sleep 1
+line="$(compose logs --no-log-prefix api | grep "incoming request" | grep "web-forwarded-check" | head -1 || true)"
+[ -n "$line" ] || die "The email-confirmation page never called the api."
+grep -q "\"remoteAddress\":\"$mcp_address\"" <<<"$line" \
+  || die "The api did not see the visitor's address ($mcp_address) through web's server rendering: $line"
 
 # The MCP server counts failed authentications per client address, and believes X-Forwarded-For from Caddy's
 # fixed address alone: a neighbour calling it directly is counted under its own address whatever it forwards,

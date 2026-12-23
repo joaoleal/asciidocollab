@@ -12,6 +12,10 @@ jest.mock('next/navigation', () => ({
   redirect: jest.fn(),
 }));
 
+jest.mock('@/lib/api/forwarded-client', () => ({
+  forwardedClientHeaders: jest.fn().mockResolvedValue({ 'X-Forwarded-For': '203.0.113.7' }),
+}));
+
 const { redirect } = require('next/navigation');
 const { default: EmailConfirmPage } = require('@/app/(auth)/email-confirm/page');
 
@@ -38,6 +42,16 @@ describe('EmailConfirmPage', () => {
     const result = await EmailConfirmPage({ searchParams: Promise.resolve({ token: 'tok' }) });
     expect(redirect).toHaveBeenCalledWith('/dashboard/account?confirmed=email');
     expect(result).toBeUndefined();
+  });
+
+  test('confirms on behalf of the visitor, so the api counts attempts per visitor and not for the web server', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true });
+    globalThis.fetch = fetchMock;
+    await EmailConfirmPage({ searchParams: Promise.resolve({ token: 'tok' }) });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/auth/email/confirm?token=tok'),
+      expect.objectContaining({ headers: { 'X-Forwarded-For': '203.0.113.7' } }),
+    );
   });
 
   test('shows the server error message when the API responds with an error', async () => {

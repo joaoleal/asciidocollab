@@ -121,9 +121,15 @@ any client address.
 
 Caddy passes the address it settled on to the api, and the api believes it from Caddy alone: Caddy has
 a fixed address, `.2` of the `edge` network's `/24` (`172.16.103.0/24` unless you change it), and the
-api's `ASCIIDOCOLLAB_API_TRUST_PROXY` names that one address. A container that calls the api directly,
-such as web's server rendering or the MCP server, is known by its own address whatever headers it
-sends. The one exception is narrow: the MCP server has a fixed address too, `.3`, named in
+api's `ASCIIDOCOLLAB_API_TRUST_PROXY` names that address. It names web's fixed address, `.4`, as well:
+web's server rendering calls the api directly, and passes on the one address Caddy wrote into the page
+request, so the api's per-address limits count each visitor rather than web. Without that, every visitor
+shared web's address: ten loads of the email-confirmation page in an hour, from anyone, refused every
+other confirmation, and sixty loads of the registration page in a minute showed everyone registration as
+closed. Web forwards the address only when the header holds exactly one address, which is what Caddy
+writes; Caddy is the only way to web, and it replaces whatever the browser sent. Any other container that
+calls the api directly, such as the MCP server, is known by its own address whatever headers it sends.
+The one exception is narrow: the MCP server has a fixed address too, `.3`, named in
 `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES`, and a token exchange or agent call from it is counted, for
 failed authentication and the token endpoint's limit alone, under the assistant address it forwards. The
 MCP server, in turn, believes `X-Forwarded-For` from Caddy's address alone (`ASCIIDOCOLLAB_MCP_TRUST_PROXY`), so

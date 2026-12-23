@@ -152,9 +152,16 @@ export const adminApi = {
     });
   },
 
-  async getOpenRegistrationStatus(): Promise<{ /** Whether self-registration is currently enabled. */
+  /**
+   * Asks whether people may register themselves.
+   *
+   * @param headers - Extra request headers; a server render passes the visitor's address here.
+   * @returns Whether self-registration is open.
+   * @throws {ApiError} When the api refuses or cannot answer.
+   */
+  async getOpenRegistrationStatus(headers?: Record<string, string>): Promise<{ /** Whether self-registration is currently enabled. */
   openRegistration: boolean }> {
-    return apiRequest('/auth/open-registration-status');
+    return apiRequest('/auth/open-registration-status', headers === undefined ? {} : { headers });
   },
 
   async resendVerification(): Promise<void> {
