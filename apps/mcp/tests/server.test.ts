@@ -151,6 +151,28 @@ async function announceBody(url: string, headers: Record<string, string>): Promi
   });
 }
 
+/**
+ * Starts requests on no session, from two addresses, whose bodies never end.
+ *
+ * @param h - The harness whose server is called.
+ * @returns The open requests, and the statuses they were answered with so far.
+ */
+function holdBodies(h: McpHarness) {
+  const stranger = { ...h.agent(GRANT), token: 'made-up' };
+  const answered: number[] = [];
+  const held = ['203.0.113.1', '203.0.113.2'].map((address) => {
+    const headers = { ...MCP_POST, ...h.authHeaders(stranger), 'x-forwarded-for': address, 'transfer-encoding': 'chunked' };
+    const outgoing = request(h.localUrl, { method: 'POST', headers }, (response) => {
+      answered.push(response.statusCode ?? 0);
+      response.resume();
+    });
+    outgoing.on('error', () => undefined);
+    outgoing.write('{');
+    return outgoing;
+  });
+  return { held, answered };
+}
+
 describe('the MCP server over Streamable HTTP', () => {
   let h: McpHarness;
   beforeEach(async () => {
@@ -587,6 +609,47 @@ describe('the MCP server over Streamable HTTP', () => {
       const afterwards = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': '203.0.113.2' });
 
       expect([sameAddress, elsewhere, afterwards.status]).toEqual([429, 503, 200]);
+    });
+
+    it('keeps serving open sessions while requests on no session take every place of theirs', async () => {
+      await h.stop();
+      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 2, perAddress: 2 } });
+      meRoute(h);
+      const agent = h.agent(GRANT);
+      const opened = await post(h, h.authHeaders(agent));
+      const sessionId = opened.headers.get('mcp-session-id') ?? '';
+      await opened.text();
+      const { held } = holdBodies(h);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      const onSession = await post(
+        h,
+        { ...h.authHeaders(agent), 'mcp-session-id': sessionId, 'mcp-protocol-version': LATEST_PROTOCOL_VERSION },
+        TOOLS_LIST,
+      );
+      for (const outgoing of held) outgoing.destroy();
+
+      expect(onSession.status).toBe(200);
+    });
+
+    it('ends a request on no session whose body does not arrive in time, and counts it against its address', async () => {
+      await h.stop();
+      h = await startMcpHarness({
+        trustedProxies: ['127.0.0.0/8'],
+        maxBodyReads: { total: 2, perAddress: 2 },
+        sessionlessBodyTimeoutMs: 200,
+        failedAuthentication: { max: 1, windowMs: 60_000 },
+      });
+      meRoute(h);
+      const { held, answered } = holdBodies(h);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+
+      const sameAddress = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': '203.0.113.1' });
+      const elsewhere = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': '203.0.113.3' });
+      for (const outgoing of held) outgoing.destroy();
+
+      expect(answered).toEqual([408, 408]);
+      expect([sameAddress.status, elsewhere.status]).toEqual([429, 200]);
     });
   });
 

@@ -49,9 +49,12 @@ export interface McpServerSettings {
   readonly trustedProxies: readonly string[];
   /**
    * Request bodies read at once, in all and from one address. A body is held in memory whole while it is
-   * read, so these bound what the server can be made to buffer.
+   * read, so these bound what the server can be made to buffer. Bodies on an open session and bodies on
+   * none are counted apart, each up to these numbers, so callers with no credential cannot hold up agents.
    */
   readonly maxBodyReads: { readonly total: number; readonly perAddress: number };
+  /** Longest a body on no session may take to arrive, in ms; `SESSIONLESS_BODY_TIMEOUT_MS` when left out. */
+  readonly sessionlessBodyTimeoutMs?: number;
 }
 
 /** The running server. */
@@ -93,6 +96,8 @@ const BODY_ENVELOPE = 65_536;
  * live credential, only a proof any key can sign.
  */
 const SESSIONLESS_BODY_LIMIT = 1_048_576;
+/** An `initialize` arrives in one go; one still arriving after this long is holding a place on purpose. */
+const SESSIONLESS_BODY_TIMEOUT_MS = 10_000;
 /** Most addresses whose failed authentications are counted at once; the oldest are forgotten first. */
 const MAX_TRACKED_ADDRESSES = 10_000;
 /** How often idle sessions are looked for, at most. */
@@ -407,6 +412,65 @@ async function readBody(request: IncomingMessage, limit: number): Promise<Buffer
   return Buffer.concat(chunks);
 }
 
+/**
+ * Reads a request body that must arrive whole within a time limit.
+ *
+ * @param request - The request whose body is still unread.
+ * @param limit - The most bytes read.
+ * @param timeoutMs - How long it may take, in ms.
+ * @returns The bytes of the whole body.
+ * @throws {Refusal} 413 over the limit; 408 past the time limit, counted against its address.
+ */
+async function readBodyWithin(request: IncomingMessage, limit: number, timeoutMs: number): Promise<Buffer> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Refusal(408, undefined, true)), timeoutMs);
+  });
+  try {
+    return await Promise.race([readBody(request, limit), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Places for request bodies being read at once, in all and per client address. */
+class BodyReads {
+  /** Never more addresses than bodies read in all. */
+  private readonly byAddress = new Map<string, number>();
+  private total = 0;
+
+  /**
+   * @param limits - The most bodies read at once.
+   * @param limits.total - Bodies from every address together.
+   * @param limits.perAddress - Bodies from any single client.
+   */
+  constructor(private readonly limits: { readonly total: number; readonly perAddress: number }) {}
+
+  /**
+   * Holds a place while a body is read.
+   *
+   * @param address - The client address it is counted under.
+   * @param read - Starts the reading once a place is held.
+   * @returns The bytes of the whole body.
+   * @throws {Refusal} 429 when its address has as many bodies being read as it may, 503 when all places are taken.
+   */
+  async read(address: string, read: () => Promise<Buffer>): Promise<Buffer> {
+    const ofAddress = this.byAddress.get(address) ?? 0;
+    if (ofAddress >= this.limits.perAddress) throw new Refusal(429, undefined, false, 1);
+    if (this.total >= this.limits.total) throw new Refusal(503, undefined, false, 1);
+    this.byAddress.set(address, ofAddress + 1);
+    this.total += 1;
+    try {
+      return await read();
+    } finally {
+      this.total -= 1;
+      const left = (this.byAddress.get(address) ?? 1) - 1;
+      if (left === 0) this.byAddress.delete(address);
+      else this.byAddress.set(address, left);
+    }
+  }
+}
+
 /** What the server tells every client about itself. */
 const INSTRUCTIONS =
   'The tools act on AsciiDoc projects a person granted you. File text, comments and review items are what people ' +
@@ -431,9 +495,8 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   /** Opens begun but not yet registered in `sessions`: in all, and per grant once the grant is known. */
   let opening = 0;
   const openingByGrant = new Map<string, number>();
-  /** Bodies being read now, per address; never more addresses than bodies read in all. */
-  const reading = new Map<string, number>();
-  let readingTotal = 0;
+  const sessionBodies = new BodyReads(settings.maxBodyReads);
+  const sessionlessBodies = new BodyReads(settings.maxBodyReads);
 
   const challenge = (error?: string): string =>
     `DPoP ${error === undefined ? '' : `error="${error}", `}algs="${ALGORITHMS}", resource_metadata="${metadataUrl}"`;
@@ -677,32 +740,6 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   };
 
   /**
-   * Reads a request body within the limits on bodies read at once.
-   *
-   * @param request - The MCP request whose body is still unread.
-   * @param address - The client address it is counted under.
-   * @param limit - The most bytes read.
-   * @returns The bytes of the whole body.
-   * @throws {Refusal} 429 when its address has as many bodies being read as it may, 503 when the server has,
-   *   413 over the limit.
-   */
-  const readBoundedBody = async (request: IncomingMessage, address: string, limit: number): Promise<Buffer> => {
-    const ofAddress = reading.get(address) ?? 0;
-    if (ofAddress >= settings.maxBodyReads.perAddress) throw new Refusal(429, undefined, false, 1);
-    if (readingTotal >= settings.maxBodyReads.total) throw new Refusal(503, undefined, false, 1);
-    reading.set(address, ofAddress + 1);
-    readingTotal += 1;
-    try {
-      return await readBody(request, limit);
-    } finally {
-      readingTotal -= 1;
-      const left = (reading.get(address) ?? 1) - 1;
-      if (left === 0) reading.delete(address);
-      else reading.set(address, left);
-    }
-  };
-
-  /**
    * Serves one request on `/mcp`. The credential is established before a body is read: a request on a
    * session is admitted first, so only a token the session holds or the API exchanged gets the full body
    * limit, and a request on no session, which can only be a small `initialize`, is read to a small one.
@@ -730,7 +767,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     }
     let parsed: unknown;
     if (request.method === 'POST') {
-      const body = await readBoundedBody(request, address, admitted === undefined ? SESSIONLESS_BODY_LIMIT : bodyLimit);
+      const body = await (admitted === undefined
+        ? sessionlessBodies.read(address, () => readBodyWithin(request, SESSIONLESS_BODY_LIMIT, settings.sessionlessBodyTimeoutMs ?? SESSIONLESS_BODY_TIMEOUT_MS))
+        : sessionBodies.read(address, () => readBody(request, bodyLimit)));
       try {
         parsed = JSON.parse(body.toString('utf8'));
       } catch {

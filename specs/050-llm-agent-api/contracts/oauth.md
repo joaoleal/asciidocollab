@@ -63,7 +63,7 @@ Rate limit: `decision`.
 
 | Route | Notes |
 |---|---|
-| `POST /oauth/device_authorization` | `client_id`, `scope`, `resource`, optional `authorization_details`. `200 { device_code, user_code, verification_uri, verification_uri_complete, expires_in: 600, interval: 5 }`. Rate limit: `deviceAuthorization`. |
+| `POST /oauth/device_authorization` | `client_id`, `scope`, `resource`, optional `authorization_details`. `200 { device_code, user_code, verification_uri, verification_uri_complete, expires_in: 600, interval: 5 }`. Rate limit: `deviceAuthorization`. A wrong client secret counts as a failed authentication of its address, as at the token endpoint. |
 | `GET /device` | web page (`apps/web`), not an API route: where the user enters the code (FR-085). |
 | `POST /oauth/device/verify` | browser session + origin check. `{ userCode }` → `200 { requestId }` leading to the consent form, or `400 invalid_code`; attempt-limited per session and per address with lockout (FR-004). Rate limit: `deviceVerify`. |
 
