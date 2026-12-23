@@ -25,8 +25,8 @@ secrets and the compose file derives the URLs from your domain.
 The API refuses to start without `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`, even if nobody uses git sync. The git
 worker needs the same value. See [Git repository sync](#git-repository-sync).
 
-In production the API and the MCP server both refuse to start without `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`, at least 32
-characters long, even while agents are switched off. Give both the same value. See [AI assistants](#ai-assistants).
+In production the API and the MCP server both refuse to start without `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`, even while
+agents are switched off. Give both the same value: at least 32 printable characters, without spaces. See [AI assistants](#ai-assistants).
 
 ## Public address
 
@@ -1034,8 +1034,8 @@ they also work on an instance without internet access. A new program can't be re
 | `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` | api      | empty   | The MCP server's addresses and CIDR ranges, comma-separated |
 
 The API answers its agent interface to nobody but the MCP server. Without the right secret a caller gets the 404 of an
-address that doesn't exist. Outside production the secret may be missing, and then no assistant can connect;
-`scripts/dev.sh` sets one.
+address that doesn't exist. The MCP server never starts without the secret. The API starts without it outside
+production, but then no assistant can connect; `scripts/dev.sh` sets one.
 
 The rate limits, lifetimes and defaults are listed in `.env.example`.
 
