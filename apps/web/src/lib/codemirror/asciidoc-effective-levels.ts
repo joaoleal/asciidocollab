@@ -258,6 +258,9 @@ export function computeHeadingLevels(
     // `--`/`====` structural delimiters inside it are just sample text. Mirrors the shared engine, whose
     // `verbatimRanges` excludes these ranges wholesale.
     if (openVerbatim !== null) {
+      // The preprocessor reads a conditional directive here too, before any block: it opens or closes a
+      // region, though nothing in the block sets an attribute.
+      if (attributes) tracingConditionals?.applyLine(line, conditionScope ?? attributes);
       const fence = line.trimEnd();
       // The fence of the block around it ends the verbatim one too, as Asciidoctor reads that block's lines first.
       if (fence === openVerbatim || fence === openStructural) openVerbatim = null;

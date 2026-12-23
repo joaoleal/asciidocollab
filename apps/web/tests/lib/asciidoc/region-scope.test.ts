@@ -33,11 +33,18 @@ describe('regionLines', () => {
     expect(regionLines(text, new Map()).inactive[5]).toBe(true);
   });
 
-  test('reads no directive or entry inside a verbatim block', () => {
-    const text = '----\n:flag:\nifdef::never[]\n----\nifdef::flag[]\nskipped\nendif::[]\nshown\n';
+  test('reads no entry inside a verbatim block', () => {
+    const text = '----\n:flag:\n----\nifdef::flag[]\nskipped\nendif::[]\nshown\n';
     const { inactive } = regionLines(text, new Map());
-    expect(inactive[6]).toBe(true);
-    expect(inactive[8]).toBe(false);
+    expect(inactive[5]).toBe(true);
+    expect(inactive[7]).toBe(false);
+  });
+
+  test('follows directives inside a verbatim block, as the preprocessor does', () => {
+    const text = '----\nifdef::backend-pdf[]\npdf only\nendif::[]\nboth\n----\n';
+    const { inactive, directive } = regionLines(text, withRenderGating(new Map()));
+    expect([inactive[3], inactive[5]]).toEqual([true, false]);
+    expect([directive[2], directive[4]]).toEqual([true, true]);
   });
 
   test('marks the directive lines apart from the lines they guard', () => {

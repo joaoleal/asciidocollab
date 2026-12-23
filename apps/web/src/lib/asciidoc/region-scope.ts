@@ -34,7 +34,8 @@ export interface RegionLines {
  * Which lines of a file the render skips with their conditional region, decided in document order as
  * Asciidoctor decides them: each region against the attributes in effect where it opens, so an
  * attribute the file sets below a region does not decide it, and one a skipped region sets applies
- * nowhere. Lines inside a verbatim block and `//` comments are text, never a directive or an entry.
+ * nowhere. Directives count on every line, as the preprocessor reads them before any block; an
+ * attribute entry inside a verbatim block or a `//` comment is text.
  *
  * @param text - The file's full text.
  * @param start - The attributes in effect at the top of the file: what it inherits, over
@@ -53,11 +54,10 @@ export function regionLines(text: string, start: ReadonlyMap<string, string>): R
   let span = 0;
   for (const [index, line] of lines.entries()) {
     while (span < verbatim.length && verbatim[span].to <= cursor) span += 1;
+    // The preprocessor reads directives on every line, a verbatim block's included; an entry there is text.
+    directive[index + 1] = stack.applyLine(line, conditionScope) !== null;
     const literal = (span < verbatim.length && verbatim[span].from <= cursor) || line.trimStart().startsWith('//');
-    if (!literal) {
-      directive[index + 1] = stack.applyLine(line, conditionScope) !== null;
-      if (!directive[index + 1] && stack.isActive()) applyLineAttributes(line, attributes);
-    }
+    if (!literal && !directive[index + 1] && stack.isActive()) applyLineAttributes(line, attributes);
     inactive[index + 1] = !stack.isActive();
     cursor += line.length + 1;
   }

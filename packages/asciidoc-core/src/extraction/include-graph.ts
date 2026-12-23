@@ -49,9 +49,15 @@ interface IncludeCost {
   readonly characters: number;
   /** The longest chain of includes below the file. */
   readonly depth: number;
+  /**
+   * The files above it whose includes back to them the walk found cut off as cycles. The cost holds
+   * only on a path that passes through all of them; another path expands those includes in full.
+   */
+  readonly cutAt: ReadonlySet<string>;
 }
 
-const NO_COST: IncludeCost = { expansions: 0, characters: 0, depth: 0 };
+const NO_CUTS: ReadonlySet<string> = new Set();
+const NO_COST: IncludeCost = { expansions: 0, characters: 0, depth: 0, cutAt: NO_CUTS };
 
 /**
  * Build the transitive include graph from a root file, recording the attributes each file
@@ -100,11 +106,21 @@ export function buildIncludeGraphWithInheritance(
 
   // The cost of each file the walk has finished, for the includes that reach it again.
   const costs = new Map<string, IncludeCost>();
+  // The files being walked: the chain of includes from the root to the current file.
+  const chain = new Set<string>();
+  // Whether a file was reached again on a path its cost does not hold for, so the bound is unknown.
+  let unbounded = false;
 
   const walk = (fileId: string): IncludeCost => {
     // A file still being walked is an ancestor: the render refuses that include as a cycle.
-    if (visited.has(fileId)) return costs.get(fileId) ?? NO_COST;
+    if (chain.has(fileId)) return { ...NO_COST, cutAt: new Set([fileId]) };
+    if (visited.has(fileId)) {
+      const known = costs.get(fileId) ?? NO_COST;
+      if ([...known.cutAt].some((ancestor) => !chain.has(ancestor))) unbounded = true;
+      return known;
+    }
     visited.add(fileId);
+    chain.add(fileId);
     nodes.push(fileId);
     // Snapshot what this file inherits from its ancestors, before its own definitions apply. The
     // running `attributes` map keeps `leveloffset` for conditional gating, but the RETURNED snapshot is
@@ -113,10 +129,14 @@ export function buildIncludeGraphWithInheritance(
     inheritedUnsets.set(fileId, new Set(unsets));
 
     const content = readContent(fileId);
-    if (content === null) return NO_COST;
+    if (content === null) {
+      chain.delete(fileId);
+      return NO_COST;
+    }
     let expansions = 0;
     let characters = 0;
     let depth = 0;
+    const cutAt = new Set<string>();
 
     // Per-file region stack (the shared gating authority) — an include is walked only when every
     // enclosing region is active, mirroring the assembler/effectiveLevelOffset so attribute
@@ -165,14 +185,18 @@ export function buildIncludeGraphWithInheritance(
       expansions += 1 + below.expansions;
       characters += includedPartLength(included, match[2]) + below.characters;
       depth = Math.max(depth, 1 + below.depth);
+      for (const ancestor of below.cutAt) cutAt.add(ancestor);
     }
-    const cost = { expansions, characters, depth };
+    chain.delete(fileId);
+    cutAt.delete(fileId);
+    const cost = { expansions, characters, depth, cutAt };
     costs.set(fileId, cost);
     return cost;
   };
 
   const cost = walk(rootFileId);
-  const withinIncludeLimits = cost.expansions <= MAX_INCLUDE_EXPANSIONS
+  const withinIncludeLimits = !unbounded
+    && cost.expansions <= MAX_INCLUDE_EXPANSIONS
     && cost.characters <= MAX_INCLUDED_CHARACTERS
     && cost.depth <= MAX_INCLUDE_DEPTH;
   return { tree: { rootFileId, nodes, edges, unresolved }, inheritedAttributes, inheritedUnsets, withinIncludeLimits };

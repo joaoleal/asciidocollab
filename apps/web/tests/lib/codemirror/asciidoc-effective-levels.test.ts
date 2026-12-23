@@ -332,8 +332,8 @@ describe('computeHeadingLevels reads nothing from a region the HTML preview skip
 
 // Editor open-file walk must match the verbatim-aware preview (documentOrderEvents) walk.
 describe('computeHeadingLevels open-file walk matches the preview', () => {
-  // #2 — an attribute/conditional directive INSIDE a verbatim (listing) block is literal sample text;
-  // it must not enter the gating state. Ground truth (real Asciidoctor S6): After stays h2 (level 1).
+  // #2 — an attribute entry INSIDE a verbatim (listing) block is literal sample text; it must not enter
+  // the gating state. Ground truth (real Asciidoctor S6): After stays h2 (level 1).
   test('an attribute set inside a listing block does NOT gate a later include', () => {
     const files = {
       'main.adoc': '----\n:flavor: x\n----\n\nifdef::flavor[]\ninclude::shifter.adoc[]\nendif::[]\n\n== After\n',
@@ -344,15 +344,16 @@ describe('computeHeadingLevels open-file walk matches the preview', () => {
     expect(headings.find((h) => !h.beyondMax)?.effectiveLevel ?? headings[0]?.effectiveLevel).toBe(1);
   });
 
-  test('a conditional directive inside a listing block does not open a gating region', () => {
-    // An unbalanced `ifdef::x[]` written inside a code sample must NOT gate the real include below it.
+  test('a conditional directive inside a listing block opens a gating region, as the preprocessor reads it', () => {
+    // Asciidoctor's preprocessor reads directives before any block, a listing's lines included: real
+    // Asciidoctor 4.0.8 reports this `ifdef` as unterminated and renders nothing after it. So the
+    // include below it is gated off and `:leveloffset: +2` never applies.
     const files = {
       'main.adoc': '----\nifdef::env-github[]\n----\n\ninclude::shifter.adoc[]\n\n== After\n',
       'shifter.adoc': ':leveloffset: +2\n',
     };
     const headings = computeHeadingLevels(files['main.adoc'], 0, makeIncludeContext(files, 'main.adoc'));
-    // The in-listing ifdef is literal text; the real include is active → :leveloffset:+2 persists → 3.
-    expect(headings.find((h) => !h.beyondMax)?.effectiveLevel ?? headings[0]?.effectiveLevel).toBe(3);
+    expect(headings.find((h) => !h.beyondMax)?.effectiveLevel ?? headings[0]?.effectiveLevel).toBe(1);
   });
 
   // #3 — an attribute DEFINED in a `leveloffset=` option include persists and can gate a later include

@@ -782,6 +782,18 @@ describe('buildIncludeGraphWithInheritance tells whether the render stays within
     expect(graphOf(files).withinIncludeLimits).toBe(false);
   });
 
+  test('a file a cycle cut short counts in full when another path reaches it', () => {
+    // The render reaches `x.adoc` twice, through main and through `b.adoc`, and includes `c.adoc` both
+    // times; inside `x.adoc`, `b.adoc` stops at the cycle back to it, which a path from main does not.
+    const files = new Map([
+      ['main.adoc', 'include::x.adoc[]\ninclude::b.adoc[]\n'],
+      ['x.adoc', 'include::b.adoc[]\ninclude::c.adoc[]\n'],
+      ['b.adoc', 'include::x.adoc[]\n'],
+      ['c.adoc', 'c'.repeat(MAX_INCLUDED_CHARACTERS / 2 + 10)],
+    ]);
+    expect(graphOf(files).withinIncludeLimits).toBe(false);
+  });
+
   test('includes count the part they take, not the whole file', () => {
     const big = `// tag::snippet[]\nputs 1\n// end::snippet[]\n${'x'.repeat(MAX_INCLUDED_CHARACTERS / 2)}\n`;
     const files = new Map([['main.adoc', 'include::big.adoc[tag=snippet]\n'.repeat(3)], ['big.adoc', big]]);
