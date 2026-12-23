@@ -84,7 +84,7 @@ export function athOf(token: string): string {
  *
  * @param proof - The compact JWS.
  * @param expected - What it must say.
- * @param expected.htm - Method.
+ * @param expected.htm - Method, or the methods any of which it may name.
  * @param expected.htu - URL without query.
  * @param expected.ath - Token hash, or undefined for none.
  * @param expected.nonce - Nonce, or undefined when none is required.
@@ -92,7 +92,7 @@ export function athOf(token: string): string {
  */
 export async function verifiedProof(
   proof: string | undefined,
-  expected: { htm: string; htu: string; ath?: string; nonce?: string },
+  expected: { htm: string | readonly string[]; htu: string; ath?: string; nonce?: string },
 ): Promise<{ jkt: string; jti: string; nonce: unknown } | null> {
   if (proof === undefined) return null;
   try {
@@ -101,7 +101,8 @@ export async function verifiedProof(
     const jwk: JWK = header.jwk;
     const verified = await compactVerify(proof, await importJWK(jwk, header.alg));
     const claims: Record<string, unknown> = JSON.parse(new TextDecoder().decode(verified.payload));
-    if (claims['htm'] !== expected.htm || claims['htu'] !== expected.htu) return null;
+    const methods: readonly unknown[] = typeof expected.htm === 'string' ? [expected.htm] : expected.htm;
+    if (!methods.includes(claims['htm']) || claims['htu'] !== expected.htu) return null;
     if (claims['ath'] !== expected.ath) return null;
     if (typeof claims['iat'] !== 'number' || Math.abs(claims['iat'] * 1000 - Date.now()) > 60_000) return null;
     if (expected.nonce !== undefined && claims['nonce'] !== expected.nonce) return null;
@@ -280,8 +281,9 @@ export class FakeAgentApi {
     if (this.seenJti.has(caller.jti)) return answer(400, { error: 'invalid_dpop_proof' });
     this.seenJti.add(caller.jti);
     const record = this.mcpTokens.get(subject);
+    // Like the API: the proof of any request of the MCP transport, at the MCP address.
     const forwarded = await verifiedProof(form.get('subject_dpop') ?? undefined, {
-      htm: 'POST',
+      htm: ['GET', 'POST', 'DELETE'],
       htu: `${this.publicUrl}/mcp`,
       ath: athOf(subject),
     });

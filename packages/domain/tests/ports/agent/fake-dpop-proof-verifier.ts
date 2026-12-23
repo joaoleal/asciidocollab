@@ -54,7 +54,8 @@ export class FakeDpopProofVerifier implements DpopProofVerifier {
   async verify(proof: string, expected: DpopProofExpectations): Promise<Result<VerifiedDpopProof, InvalidDpopProofError>> {
     if (!proof.startsWith('fake.')) return { success: false, error: new InvalidDpopProofError('malformed') };
     const claims: FakeDpopProofClaims = JSON.parse(Buffer.from(proof.slice(5), 'base64url').toString('utf8'));
-    if (claims.htm !== expected.method) return { success: false, error: new InvalidDpopProofError('method') };
+    const methods = typeof expected.method === 'string' ? [expected.method] : expected.method;
+    if (!methods.includes(claims.htm)) return { success: false, error: new InvalidDpopProofError('method') };
     if (claims.htu !== expected.url) return { success: false, error: new InvalidDpopProofError('url') };
     if (Math.abs(claims.iat * 1000 - expected.now.getTime()) > 60_000) {
       return { success: false, error: new InvalidDpopProofError('issued_at') };

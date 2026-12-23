@@ -158,7 +158,7 @@ export class JoseDpopProofVerifier implements DpopProofVerifier {
     }
     const claims = readClaims(payload);
     if (claims === null) return refuse('malformed');
-    if (claims.htm !== expected.method) return refuse('method');
+    if (!methodsOf(expected).includes(claims.htm)) return refuse('method');
     const htu = normaliseHtu(claims.htu);
     if (htu === null || htu !== normaliseHtu(expected.url)) return refuse('url');
     if (Math.abs(claims.iat * 1000 - expected.now.getTime()) > MAX_SKEW_MS) return refuse('issued_at');
@@ -170,4 +170,9 @@ export class JoseDpopProofVerifier implements DpopProofVerifier {
       value: { jkt, jti: claims.jti, issuedAt: new Date(claims.iat * 1000), nonce: claims.nonce },
     };
   }
+}
+
+/** Lists the methods a proof may name: the request's own, or any of those a forwarding server serves. */
+function methodsOf(expected: DpopProofExpectations): readonly string[] {
+  return typeof expected.method === 'string' ? [expected.method] : expected.method;
 }

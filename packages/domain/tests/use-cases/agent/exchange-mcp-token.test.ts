@@ -238,6 +238,27 @@ describe('ExchangeMcpTokenUseCase', () => {
     }
   });
 
+  it('accepts the proof of whichever request of the MCP transport it came with: a stream it opens or a session it ends', async () => {
+    const world = await oauthWorld();
+    const { mcpToken } = await mcpAgent(world);
+    for (const [jti, htm] of [['get-1', 'GET'], ['delete-1', 'DELETE'], ['post-1', 'POST']]) {
+      expect((await exchange(world, mcpToken, { subjectDpop: mcpProof(mcpToken, { jti, htm }) })).success).toBe(true);
+    }
+  });
+
+  it('refuses the proof of a method the MCP transport does not use, and of a GET of another address', async () => {
+    const world = await oauthWorld();
+    const { mcpToken } = await mcpAgent(world);
+    const proofs = [
+      mcpProof(mcpToken, { jti: 'put-1', htm: 'PUT' }),
+      mcpProof(mcpToken, { jti: 'patch-1', htm: 'PATCH' }),
+      mcpProof(mcpToken, { jti: 'get-2', htm: 'GET', htu: `${ADDRESSES.issuer}/agent/v1/projects` }),
+    ];
+    for (const subjectDpop of proofs) {
+      expect(failure(await exchange(world, mcpToken, { subjectDpop }))).toBe('invalid_grant');
+    }
+  });
+
   it('revokes the grant when the forwarded proof is signed by a key other than the MCP token holder', async () => {
     const world = await oauthWorld();
     const { mcpToken, grant } = await mcpAgent(world);

@@ -144,6 +144,16 @@ describe('JoseDpopProofVerifier', () => {
     await expectRefused(await sign(key, claims({ htu: 'https://evil.example.com/agent/v1/projects' })), 'url');
   });
 
+  it('accepts a proof for any of several methods when the request may be any of them, and none other', async () => {
+    const key = await signer('ES256');
+    const either: DpopProofExpectations = { ...EXPECTED, method: ['GET', 'DELETE'] };
+    for (const htm of ['GET', 'DELETE']) {
+      const result = await new JoseDpopProofVerifier().verify(await sign(key, claims({ htm })), either);
+      expect(result.success).toBe(true);
+    }
+    await expectRefused(await sign(key, claims({ htm: 'POST' })), 'method', either);
+  });
+
   it('compares URLs after normalisation, ignoring the query, the default port and the host case', async () => {
     const key = await signer('ES256');
     const htu = 'HTTPS://Docs.Example.com:443/agent/v1/projects?page=2';

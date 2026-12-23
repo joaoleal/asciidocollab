@@ -47,6 +47,7 @@ export {
   DpopProofCheck,
   DPOP_PROOF_MAX_AGE_MS,
   type DpopProofInput,
+  type ForwardedDpopProofInput,
   type DpopProofCheckDependencies,
 } from './dpop-proof-check';
 export {

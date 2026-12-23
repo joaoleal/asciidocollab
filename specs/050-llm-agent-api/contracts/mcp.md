@@ -8,7 +8,9 @@
   `/.well-known/oauth-protected-resource/mcp`, whose metadata points to the API's authorization server. Tokens carry
   audience `MCP` and are DPoP-bound (FR-007).
 - On session start the server exchanges the MCP token for an `AGENT_API` token (RFC 8693) and calls `/agent/v1` with
-  its own DPoP key. It forwards the agent's DPoP proof from the MCP request as `subject_dpop`; the exchanged token has
+  its own DPoP key. It forwards the agent's DPoP proof from the MCP request as `subject_dpop`, whichever request of the transport
+  it is (a `POST` message, a `GET` listening stream or a `DELETE` ending the session: the API accepts a proof of any of
+  the three for the MCP URL, and of no other method or address); the exchanged token has
   the same rights, lives at most 5 minutes, has no refresh token, is held only in memory for the session, and dies with
   the MCP token ([oauth.md](./oauth.md)). It has no database access and imports no domain use case: everything goes through the agent API,
   so outcomes and audit records are identical (US7 scenario 2).

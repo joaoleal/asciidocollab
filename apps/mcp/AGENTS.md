@@ -14,9 +14,10 @@ place here; a route the agent interface gains gets its tool here (`src/tools.ts`
 server exchanges it (RFC 8693, `grant_type` token-exchange at `/oauth/token`) for an `AGENT_API` token bound to this
 server's own key, forwarding the agent's proof of that request as `subject_dpop`. The exchanged token is held in
 memory for the session only, reused until 60 seconds of its life are left (half its life, for one living a minute or
-less) or the agent interface refuses it, and dies with the MCP token. The exchange needs the agent's proof of a POST to
-`/mcp`, so a renewed MCP token is first accepted on a POST; a GET stream presenting a token the session has not
-exchanged is refused. The MCP token is never sent to the agent interface (no token passthrough).
+less) or the agent interface refuses it, and dies with the MCP token. The exchange takes the agent's proof of any request of
+the MCP transport on `/mcp` (GET, POST or DELETE: the API checks the proof's own `htm` against that set and its `htu`
+against the MCP URL), so a renewed MCP token is accepted on whichever request first shows it, a listening GET stream
+included. The MCP token is never sent to the agent interface (no token passthrough).
 `src/agent-api-client.ts` owns all of this; nothing else talks to the API.
 
 **Every request authenticates.** A session id is never a credential: each MCP request carries its own token and

@@ -26,6 +26,13 @@ export const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exch
 /** The token type of an access token (RFC 8693 §3), the only subject and issued type the exchange knows. */
 export const ACCESS_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:access_token';
 
+/**
+ * The methods of the requests an MCP client sends to the MCP endpoint over Streamable HTTP: POST for
+ * messages, GET to open a stream of server messages, DELETE to end a session. The MCP server forwards the
+ * proof of whichever it serves, so the exchange accepts a proof of any of them, and of no other.
+ */
+export const MCP_TRANSPORT_METHODS: readonly string[] = ['GET', 'POST', 'DELETE'];
+
 /** A token request with `grant_type` set to the token-exchange URN. */
 export interface ExchangeMcpTokenCommand {
   /** The `subject_token`: an access token issued for the MCP server. */
@@ -72,7 +79,8 @@ export interface ExchangeMcpTokenDependencies {
  * Exchanges a token issued for the MCP server for an agent-interface token (RFC 8693), so the MCP server
  * can call the agent interface for the agent. The result can never reach further than the MCP token: it
  * acts under the same grant, so any caller may ask. The caller presents the MCP token with the DPoP
- * proof the agent sent to the MCP server, which must be valid for the MCP request, no older than 60
+ * proof the agent sent to the MCP server, which must be valid for an MCP request (a method of the MCP
+ * transport, at the MCP address), no older than 60
  * seconds, bound to that token, signed by the token's key and never seen before; a proof signed by
  * another key means the token was stolen, and the grant is revoked. The issued token is bound to the
  * caller's own key, lives at most the configured few minutes and never past the MCP token or the grant,
@@ -106,7 +114,7 @@ export class ExchangeMcpTokenUseCase {
     if (subject?.kind !== 'ACCESS' || subject.audience !== 'MCP' || subject.expiresAt.getTime() <= now.getTime()) return invalid;
     const proof = await this.deps.dpop.checkForwarded({
       proof: command.subjectDpop,
-      method: 'POST',
+      methods: MCP_TRANSPORT_METHODS,
       url: this.deps.addresses.mcpResource,
       accessToken: command.subjectToken,
     });

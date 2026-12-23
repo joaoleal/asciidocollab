@@ -503,7 +503,11 @@ reader can check them.
   DPoP proof is verified locally (signature, `htm`, `htu` = the MCP URL, `ath` against the presented token, age) and
   its `jti` remembered; a token whose SHA-256 matches the one the session last exchanged, presented with the same
   key, is admitted; any other token is exchanged at `/oauth/token` (RFC 8693, D16) and `GET /agent/v1/me` must name
-  the session's grant, or the session ends.
+  the session's grant, or the session ends. The exchange accepts the forwarded proof of any request the MCP
+  Streamable HTTP transport makes on the MCP URL (`GET`, `POST`, `DELETE`), checked against the proof's own `htm`,
+  with `htu` still the MCP URL; it used to require `htm=POST`, which refused a renewed token first shown on a `GET`
+  listening stream (and counted it as a failed authentication). The caller never names the method, so it cannot
+  widen the set.
 - **Rationale**: The exchange already does what introspection would. It validates the MCP token: active, MCP
   audience, presented with the same DPoP key, on a live grant; a key mismatch revokes the grant. The exchanged token
   expires no later than the MCP token or the grant, and is revoked with the MCP token it came from

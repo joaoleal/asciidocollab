@@ -101,7 +101,7 @@ describe('DpopProofCheck', () => {
       const { check } = await harness();
       const input = {
         proof: proof({ htm: 'POST', htu: MCP_URL, ath: accessTokenHash('mcp-token') }),
-        method: 'POST',
+        methods: ['POST'],
         url: MCP_URL,
         accessToken: 'mcp-token',
       };
@@ -113,18 +113,32 @@ describe('DpopProofCheck', () => {
       expect(replayed).toEqual({ success: false, error: new InvalidDpopProofError('replayed') });
     });
 
+    it('accepts a proof whose method is any of those the forwarding server serves, and refuses any other', async () => {
+      const { check } = await harness();
+      const forwarded = (jti: string, htm: string) =>
+        check.checkForwarded({
+          proof: proof({ jti, htm, htu: MCP_URL, ath: accessTokenHash('mcp-token') }),
+          methods: ['GET', 'POST', 'DELETE'],
+          url: MCP_URL,
+          accessToken: 'mcp-token',
+        });
+      expect((await forwarded('jti-get', 'GET')).success).toBe(true);
+      expect((await forwarded('jti-delete', 'DELETE')).success).toBe(true);
+      expect(await forwarded('jti-put', 'PUT')).toEqual({ success: false, error: new InvalidDpopProofError('method') });
+    });
+
     it('refuses one that is missing, for another address, or bound to another token', async () => {
       const { check } = await harness();
-      const missing = await check.checkForwarded({ proof: null, method: 'POST', url: MCP_URL, accessToken: 'mcp-token' });
+      const missing = await check.checkForwarded({ proof: null, methods: ['POST'], url: MCP_URL, accessToken: 'mcp-token' });
       const elsewhere = await check.checkForwarded({
         proof: proof({ htm: 'POST', ath: accessTokenHash('mcp-token') }),
-        method: 'POST',
+        methods: ['POST'],
         url: MCP_URL,
         accessToken: 'mcp-token',
       });
       const otherToken = await check.checkForwarded({
         proof: proof({ jti: 'jti-2', htm: 'POST', htu: MCP_URL, ath: accessTokenHash('another-token') }),
-        method: 'POST',
+        methods: ['POST'],
         url: MCP_URL,
         accessToken: 'mcp-token',
       });

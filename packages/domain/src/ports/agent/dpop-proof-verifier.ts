@@ -3,8 +3,11 @@ import type { InvalidDpopProofError } from '../../errors/agent/invalid-dpop-proo
 
 /** What a DPoP proof must say for the request it came with. */
 export interface DpopProofExpectations {
-  /** The request's HTTP method, compared with the proof's `htm`. */
-  readonly method: string;
+  /**
+   * The request's HTTP method, compared with the proof's `htm`; or, for a proof forwarded from another
+   * server, the methods of the requests that server serves, one of which the proof's `htm` must be.
+   */
+  readonly method: string | readonly string[];
   /**
    * The request's URL as the server's own public address names it (never request headers), without
    * query or fragment; compared with the proof's `htu` after both are normalised.

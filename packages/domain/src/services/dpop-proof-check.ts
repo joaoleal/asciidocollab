@@ -21,6 +21,12 @@ export interface DpopProofInput {
   readonly accessToken?: string;
 }
 
+/** A proof another server forwards: it came with one of that server's requests, whichever it was. */
+export interface ForwardedDpopProofInput extends Omit<DpopProofInput, 'method'> {
+  /** The methods of the requests the forwarding server serves at `url`; the proof's `htm` must be one. */
+  readonly methods: readonly string[];
+}
+
 /** The ports a proof check reads. */
 export interface DpopProofCheckDependencies {
   /** Signature, claims and thumbprint. */
@@ -76,16 +82,16 @@ export class DpopProofCheck {
    * a token exchange: valid for that request and never seen before, recorded as used when it passes. The
    * MCP server issues no nonces, so none is asked for; the proof is no older than 60 seconds all the same.
    *
-   * @param input - The proof and the MCP request it came with.
+   * @param input - The proof, the MCP address and the methods of the requests the MCP server serves there.
    * @returns The proof's thumbprint and claims, or why it is refused.
    * @throws {Error} Only on a storage failure.
    */
-  async checkForwarded(input: DpopProofInput): Promise<Result<VerifiedDpopProof, InvalidDpopProofError>> {
+  async checkForwarded(input: ForwardedDpopProofInput): Promise<Result<VerifiedDpopProof, InvalidDpopProofError>> {
     if (input.proof === null || input.proof.length === 0) {
       return { success: false, error: new InvalidDpopProofError('missing') };
     }
     const verified = await this.deps.verifier.verify(input.proof, {
-      method: input.method,
+      method: input.methods,
       url: input.url,
       now: this.deps.clock.now(),
       ...(input.accessToken === undefined ? {} : { accessToken: input.accessToken }),

@@ -145,6 +145,33 @@ describe('the MCP server over Streamable HTTP', () => {
     await client.close();
   });
 
+  it('takes a renewed token first shown on a listening stream or on ending the session', async () => {
+    const agent = h.agent(GRANT);
+    const opened = await post(h, h.authHeaders(agent));
+    const sessionId = opened.headers.get('mcp-session-id') ?? '';
+    await opened.text();
+    const onSession = { 'mcp-session-id': sessionId, 'mcp-protocol-version': LATEST_PROTOCOL_VERSION };
+    agent.token = 'renewed-on-get';
+    h.api.issueMcpToken(agent.token, GRANT, agent.key.thumbprint);
+    const listening = new AbortController();
+    const stream = await fetch(h.localUrl, {
+      method: 'GET',
+      headers: { ...h.authHeaders(agent, 'GET'), accept: 'text/event-stream', ...onSession },
+      signal: listening.signal,
+    });
+    expect(stream.status).toBe(200);
+    listening.abort();
+    agent.token = 'renewed-on-delete';
+    h.api.issueMcpToken(agent.token, GRANT, agent.key.thumbprint);
+    const ended = await fetch(h.localUrl, { method: 'DELETE', headers: { ...h.authHeaders(agent, 'DELETE'), ...onSession } });
+
+    expect(ended.status).toBe(200);
+    expect(h.api.exchanges.filter((exchange) => exchange.status === 200).map((exchange) => exchange.subject)).toEqual(
+      expect.arrayContaining(['renewed-on-get', 'renewed-on-delete']),
+    );
+    expect(h.mcp.sessionCount()).toBe(0);
+  });
+
   it('refuses a proof it has already seen', async () => {
     const agent = h.agent(GRANT);
     const headers = h.authHeaders(agent);
