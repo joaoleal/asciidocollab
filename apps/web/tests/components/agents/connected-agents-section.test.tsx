@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConnectedAgentsSection } from '@/components/agents/connected-agents-section';
 import { tooltipOf } from '../../helpers/tooltip';
 
@@ -74,6 +74,16 @@ function callsTo(fetchMock: jest.Mock, path: string): URL[] {
     .filter((url) => url.pathname === path);
 }
 
+/**
+ * A fetch answer the test settles when it chooses, to answer requests out of order.
+ *
+ * @returns The pending answer and the function that settles it.
+ */
+function later(): { answer: Promise<Partial<Response>>; settle: (response: Partial<Response>) => void } {
+  const { promise, resolve } = Promise.withResolvers<Partial<Response>>();
+  return { answer: promise, settle: resolve };
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
 });
@@ -123,6 +133,69 @@ describe('ConnectedAgentsSection', () => {
     expect(await screen.findByRole('listitem', { name: 'Checker' })).toBeInTheDocument();
     expect(screen.getByRole('listitem', { name: 'Writer' })).toBeInTheDocument();
     expect(callsTo(fetchMock, '/auth/me/agents')).toHaveLength(2);
+  });
+
+  it('shows the agents of the latest search when an earlier search answers last, and revokes only that list', async () => {
+    const searchingW = later();
+    const fetchMock = serve({
+      '/auth/me/agents': async (url) => (url.searchParams.get('q') === 'w' ? searchingW.answer : json({ data: [GRANT, PAUSED], total: 2, nextCursor: null })),
+    });
+    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    await screen.findByRole('listitem', { name: 'Checker' });
+    const search = screen.getByLabelText('Search agents');
+    fireEvent.change(search, { target: { value: 'w' } });
+    fireEvent.change(search, { target: { value: '' } });
+    await waitFor(() => expect(callsTo(fetchMock, '/auth/me/agents')).toHaveLength(3));
+    await screen.findByRole('listitem', { name: 'Checker' });
+    await act(async () => searchingW.settle(json({ data: [GRANT], total: 1, nextCursor: null })));
+    expect(screen.getByRole('listitem', { name: 'Checker' })).toBeInTheDocument();
+    expect(screen.getByText('2 of 2 shown')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke all' }));
+    expect(within(await screen.findByRole('dialog')).getByText(/Writer, Checker/)).toBeInTheDocument();
+  });
+
+  it('drops a further page of agents asked for under a search that has since changed', async () => {
+    const more = later();
+    serve({
+      '/auth/me/agents': async (url) => {
+        if (url.searchParams.get('cursor') === 'g1') return more.answer;
+        if (url.searchParams.get('q') === 'wri') return json({ data: [GRANT], total: 1, nextCursor: null });
+        return json({ data: [GRANT], total: 2, nextCursor: 'g1' });
+      },
+    });
+    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more agents' }));
+    fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'wri' } });
+    expect(await screen.findByText('1 of 1 shown')).toBeInTheDocument();
+    await act(async () => more.settle(json({ data: [PAUSED], total: 2, nextCursor: null })));
+    expect(screen.queryByRole('listitem', { name: 'Checker' })).not.toBeInTheDocument();
+    expect(screen.getByText('1 of 1 shown')).toBeInTheDocument();
+  });
+
+  it('shows the projects of a grant’s latest search, dropping a late answer and a stale further page', async () => {
+    const searchingB = later();
+    const more = later();
+    serve({
+      '/auth/me/agents/g1/projects': async (url) => {
+        if (url.searchParams.get('cursor') === 'p1') return more.answer;
+        if (url.searchParams.get('q') === 'b') return searchingB.answer;
+        if (url.searchParams.get('q') === 'bo') return json({ data: [{ id: 'p1', name: 'Book', removedAt: null }], total: 1, nextCursor: null });
+        return json({ data: [{ id: 'p1', name: 'Book', removedAt: null }], total: 2, nextCursor: 'p1' });
+      },
+    });
+    const writer = await writerCard();
+    fireEvent.click(within(writer).getByRole('button', { name: 'Show its projects' }));
+    fireEvent.click(await within(writer).findByRole('button', { name: 'Show more of its projects' }));
+    const search = within(writer).getByLabelText('Search its projects');
+    fireEvent.change(search, { target: { value: 'b' } });
+    fireEvent.change(search, { target: { value: 'bo' } });
+    expect(await within(writer).findByText('1 projects')).toBeInTheDocument();
+    await act(async () => more.settle(json({ data: [{ id: 'p2', name: 'Articles', removedAt: null }], total: 2, nextCursor: null })));
+    await act(async () => searchingB.settle(json({ data: [{ id: 'p3', name: 'Bible', removedAt: null }], total: 9, nextCursor: null })));
+    expect(within(writer).getByText('Book')).toBeInTheDocument();
+    expect(within(writer).queryByText('Articles')).not.toBeInTheDocument();
+    expect(within(writer).queryByText('Bible')).not.toBeInTheDocument();
+    expect(within(writer).getByText('1 projects')).toBeInTheDocument();
   });
 
   it('pauses, resumes and revokes after confirming', async () => {

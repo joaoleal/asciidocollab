@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Bot, ShieldOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { SCOPE_WORDS } from "@/components/agents/consent-form";
 import { DeclineAllDialog } from "@/components/agents/decline-all-dialog";
 import { NarrowAgentDialog } from "@/components/agents/narrow-agent-dialog";
 import { agentsApi } from "@/lib/api/agents";
+import { usePagedList } from "@/hooks/use-paged-list";
 import type { GrantProjectCoverage, OwnAgentGrant, OwnAgentGrantFilters, OwnGrantProject } from "@/lib/api/agents";
 
 /** The filters a fresh section starts with: none, so the whole list can be shown. */
@@ -88,38 +89,39 @@ function CopyField({ label, value }: { label: string; value: string }) {
 }
 
 /**
+ * Says a grant's project list failed to load.
+ *
+ * @param error - What the request threw.
+ * @returns The sentence shown above the list.
+ */
+function describeProjectsFailure(error: unknown): string {
+  return agentFailureMessage(error, "load its projects");
+}
+
+/**
+ * Says the list of connected agents failed to load.
+ *
+ * @param error - What the request threw.
+ * @returns The sentence shown above the list.
+ */
+function describeGrantsFailure(error: unknown): string {
+  return agentFailureMessage(error, "load your connected agents");
+}
+
+/**
  * One grant's projects: searchable, filterable by whether the grant still covers them, and paged.
  */
 function GrantProjects({ grantId }: { grantId: string }) {
   const [query, setQuery] = useState("");
   const [coverage, setCoverage] = useState<GrantProjectCoverage>("all");
-  const [projects, setProjects] = useState<OwnGrantProject[]>([]);
-  const [total, setTotal] = useState(0);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(
-    async (cursor: string | null) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const page = await agentsApi.grantProjects(grantId, query, coverage, cursor);
-        setProjects((current) => (cursor === null ? page.data : [...current, ...page.data]));
-        setTotal(page.total);
-        setNextCursor(page.nextCursor);
-      } catch (error_) {
-        setError(agentFailureMessage(error_, "load its projects"));
-      } finally {
-        setLoading(false);
-      }
-    },
+  const fetchProjects = useCallback(
+    (cursor: string | null) => agentsApi.grantProjects(grantId, query, coverage, cursor),
     [grantId, query, coverage],
   );
-
-  useEffect(() => {
-    void load(null);
-  }, [load]);
+  const { items: projects, total, hasMore, loading, error, showMore } = usePagedList<OwnGrantProject>(
+    fetchProjects,
+    describeProjectsFailure,
+  );
 
   return (
     <div className="space-y-2">
@@ -159,8 +161,8 @@ function GrantProjects({ grantId }: { grantId: string }) {
       {!loading && projects.length === 0 && error === null && (
         <p className="text-sm text-muted-foreground">No project matches.</p>
       )}
-      {nextCursor !== null && (
-        <Button size="compact" variant="outline" busy={loading} onClick={() => void load(nextCursor)}>
+      {hasMore && (
+        <Button size="compact" variant="outline" busy={loading} onClick={showMore}>
           Show more of its projects
         </Button>
       )}
@@ -349,36 +351,21 @@ interface ConnectedAgentsSectionProperties {
  */
 export function ConnectedAgentsSection({ origin }: ConnectedAgentsSectionProperties) {
   const [filters, setFilters] = useState<OwnAgentGrantFilters>(NO_FILTERS);
-  const [grants, setGrants] = useState<OwnAgentGrant[]>([]);
-  const [total, setTotal] = useState(0);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
   const [revokingAll, setRevokingAll] = useState(false);
   const [revokeAllError, setRevokeAllError] = useState<string | null>(null);
 
-  const load = useCallback(
-    async (cursor: string | null) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const page = await agentsApi.listGrants(filters, cursor);
-        setGrants((current) => (cursor === null ? page.data : [...current, ...page.data]));
-        setTotal(page.total);
-        setNextCursor(page.nextCursor);
-      } catch (error_) {
-        setError(agentFailureMessage(error_, "load your connected agents"));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [filters],
-  );
-
-  useEffect(() => {
-    void load(null);
-  }, [load]);
+  const fetchGrants = useCallback((cursor: string | null) => agentsApi.listGrants(filters, cursor), [filters]);
+  const {
+    items: grants,
+    total,
+    hasMore,
+    loading,
+    error,
+    showMore,
+    reload,
+    update,
+  } = usePagedList<OwnAgentGrant>(fetchGrants, describeGrantsFailure);
 
   const live = grants.filter((grant) => grant.state !== "REVOKED");
   const filtered = filters.query !== "" || filters.state !== "" || filters.policy !== "";
@@ -386,7 +373,7 @@ export function ConnectedAgentsSection({ origin }: ConnectedAgentsSectionPropert
   if (loading) revokeAllReason = "Wait until the list has loaded";
   else if (error !== null) revokeAllReason = "The list could not be loaded";
   else if (filtered) revokeAllReason = "Clear the search and filters to see every agent it revokes";
-  else if (nextCursor !== null) revokeAllReason = "Show every agent first";
+  else if (hasMore) revokeAllReason = "Show every agent first";
   else if (live.length === 0) revokeAllReason = "No agent is connected";
 
   async function revokeAll() {
@@ -395,7 +382,7 @@ export function ConnectedAgentsSection({ origin }: ConnectedAgentsSectionPropert
     try {
       await agentsApi.revokeAll(live.map((grant) => ({ id: grant.id, updatedAt: grant.updatedAt })));
       setConfirmAll(false);
-      await load(null);
+      await reload();
     } catch (error_) {
       setRevokeAllError(agentFailureMessage(error_, "revoke them; reload the list and check it again"));
     } finally {
@@ -404,7 +391,7 @@ export function ConnectedAgentsSection({ origin }: ConnectedAgentsSectionPropert
   }
 
   function replace(changed: OwnAgentGrant) {
-    setGrants((current) => current.map((grant) => (grant.id === changed.id ? changed : grant)));
+    update((current) => current.map((grant) => (grant.id === changed.id ? changed : grant)));
   }
 
   return (
@@ -460,8 +447,8 @@ export function ConnectedAgentsSection({ origin }: ConnectedAgentsSectionPropert
           <p className="text-sm text-muted-foreground">{filtered ? "No agent matches." : "No agent is connected."}</p>
         )}
         <div className="flex flex-wrap gap-2">
-          {nextCursor !== null && (
-            <Button size="compact" variant="outline" busy={loading} onClick={() => void load(nextCursor)}>
+          {hasMore && (
+            <Button size="compact" variant="outline" busy={loading} onClick={showMore}>
               Show more agents
             </Button>
           )}

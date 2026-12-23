@@ -11,6 +11,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { agentsApi } from "@/lib/api/agents";
 import type { ConsentableProject, ConsentRequestDetails } from "@/lib/api/agents";
 import { navigateTo } from "@/lib/navigate";
+import { usePagedList } from "@/hooks/use-paged-list";
 
 /** Each scope said in plain words, in the order the page lists them. */
 export const SCOPE_WORDS: Readonly<Record<string, string>> = {
@@ -51,6 +52,16 @@ interface ConsentFormProperties {
  */
 function failureMessage(error: unknown, what: string): string {
   return error instanceof Error && error.message !== "" ? `Could not load ${what}: ${error.message}` : `Could not load ${what}.`;
+}
+
+/**
+ * Says the project list failed to load.
+ *
+ * @param error - What the request threw.
+ * @returns The sentence shown above the list.
+ */
+function describeProjectsFailure(error: unknown): string {
+  return failureMessage(error, "your projects");
 }
 
 /**
@@ -110,11 +121,6 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
   const [scopes, setScopes] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [policy, setPolicy] = useState<PolicyFilter>("allowing");
-  const [projects, setProjects] = useState<ConsentableProject[]>([]);
-  const [total, setTotal] = useState(0);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [projectsLoading, setProjectsLoading] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [paths, setPaths] = useState("");
   const [expiry, setExpiry] = useState("");
@@ -141,27 +147,18 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
     };
   }, [requestId]);
 
-  const loadProjects = useCallback(
-    async (cursor: string | null) => {
-      setProjectsLoading(true);
-      setProjectsError(null);
-      try {
-        const page = await agentsApi.consentableProjects(requestId, query, policy, cursor);
-        setProjects((current) => (cursor === null ? page.data : [...current, ...page.data]));
-        setTotal(page.total);
-        setNextCursor(page.nextCursor);
-      } catch (error) {
-        setProjectsError(failureMessage(error, "your projects"));
-      } finally {
-        setProjectsLoading(false);
-      }
-    },
+  const fetchProjects = useCallback(
+    (cursor: string | null) => agentsApi.consentableProjects(requestId, query, policy, cursor),
     [requestId, query, policy],
   );
-
-  useEffect(() => {
-    void loadProjects(null);
-  }, [loadProjects]);
+  const {
+    items: projects,
+    total,
+    hasMore,
+    loading: projectsLoading,
+    error: projectsError,
+    showMore,
+  } = usePagedList<ConsentableProject>(fetchProjects, describeProjectsFailure);
 
   const choosable = useMemo(() => projects.filter((project) => project.unavailable === null), [projects]);
 
@@ -319,8 +316,8 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
           {!projectsLoading && projects.length === 0 && projectsError === null && (
             <p className="text-sm text-muted-foreground">No project matches.</p>
           )}
-          {nextCursor !== null && (
-            <Button size="compact" variant="outline" busy={projectsLoading} onClick={() => void loadProjects(nextCursor)}>
+          {hasMore && (
+            <Button size="compact" variant="outline" busy={projectsLoading} onClick={showMore}>
               Show more projects
             </Button>
           )}

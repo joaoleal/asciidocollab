@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { tooltipOf } from '../../helpers/tooltip';
 import { ConsentForm, expiryInstant, localDay } from '@/components/agents/consent-form';
 import { DeviceCodeEntry } from '@/components/agents/device-code-entry';
@@ -65,6 +65,16 @@ function serve(overrides: Record<string, Route> = {}): jest.Mock {
 }
 
 /**
+ * A fetch answer the test settles when it chooses, to answer requests out of order.
+ *
+ * @returns The pending answer and the function that settles it.
+ */
+function later(): { answer: Promise<Partial<Response>>; settle: (response: Partial<Response>) => void } {
+  const { promise, resolve } = Promise.withResolvers<Partial<Response>>();
+  return { answer: promise, settle: resolve };
+}
+
+/**
  * The body of the decision the form sent.
  *
  * @param fetchMock - The fetch mock.
@@ -73,6 +83,11 @@ function serve(overrides: Record<string, Route> = {}): jest.Mock {
 function decisionSent(fetchMock: jest.Mock): Record<string, unknown> {
   const decision = fetchMock.mock.calls.find(([url]) => String(url).includes('/oauth/authorize/decision'));
   return JSON.parse(String(decision?.[1]?.body));
+}
+
+/** A project row as the consent list answers it. */
+function project(id: string, name: string) {
+  return { id, name, role: 'editor', policyMode: 'ALLOWED', unavailable: null };
 }
 
 beforeEach(() => {
@@ -156,6 +171,62 @@ describe('ConsentForm', () => {
     expect(tooltipOf(allow)).toBe('Choose when the access ends');
     fireEvent.click(allow);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/oauth/authorize/decision'))).toBe(false);
+  });
+
+  it('shows the projects of the latest search when an earlier search answers last', async () => {
+    const answers: Record<string, ReturnType<typeof later>> = { b: later(), bo: later() };
+    serve({
+      '/auth/me/agent-consent/projects': async (url) => {
+        const query = new URL(url, 'http://localhost').searchParams.get('q') ?? '';
+        return query in answers ? answers[query].answer : json(PROJECTS);
+      },
+    });
+    render(<ConsentForm requestId="req-1" />);
+    await screen.findByLabelText('Book');
+    const search = screen.getByLabelText('Search projects');
+    fireEvent.change(search, { target: { value: 'b' } });
+    fireEvent.change(search, { target: { value: 'bo' } });
+    await act(async () => answers.bo.settle(json({ data: [project('p1', 'Book')], total: 1, nextCursor: null })));
+    await act(async () => answers.b.settle(json({ data: [project('p3', 'Bible')], total: 7, nextCursor: 'p3' })));
+    expect(screen.getByLabelText('Book')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Bible')).not.toBeInTheDocument();
+    expect(screen.getByText('0 of 1 selected')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show more projects' })).not.toBeInTheDocument();
+  });
+
+  it('drops a further page asked for under a search that has since changed', async () => {
+    const more = later();
+    serve({
+      '/auth/me/agent-consent/projects': async (url) => {
+        const parameters = new URL(url, 'http://localhost').searchParams;
+        if (parameters.get('cursor') === 'p1') return more.answer;
+        if (parameters.get('q') === 'x') return json({ data: [project('p9', 'Xylophone')], total: 1, nextCursor: null });
+        return json({ data: [project('p1', 'Book')], total: 2, nextCursor: 'p1' });
+      },
+    });
+    render(<ConsentForm requestId="req-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more projects' }));
+    fireEvent.change(screen.getByLabelText('Search projects'), { target: { value: 'x' } });
+    expect(await screen.findByLabelText('Xylophone')).toBeInTheDocument();
+    await act(async () => more.settle(json({ data: [project('p2', 'Atlas')], total: 2, nextCursor: null })));
+    expect(screen.queryByLabelText('Atlas')).not.toBeInTheDocument();
+    expect(screen.getByText('0 of 1 selected')).toBeInTheDocument();
+  });
+
+  it('shows no error from a search that was replaced before it failed', async () => {
+    const stale = later();
+    serve({
+      '/auth/me/agent-consent/projects': async (url) =>
+        new URL(url, 'http://localhost').searchParams.get('q') === 'b' ? stale.answer : json(PROJECTS),
+    });
+    render(<ConsentForm requestId="req-1" />);
+    await screen.findByLabelText('Book');
+    const search = screen.getByLabelText('Search projects');
+    fireEvent.change(search, { target: { value: 'b' } });
+    fireEvent.change(search, { target: { value: 'bo' } });
+    await screen.findByLabelText('Book');
+    await act(async () => stale.settle(json({}, 500)));
+    expect(screen.queryByText(/Could not load your projects/)).not.toBeInTheDocument();
   });
 
   it('searches and filters projects through the server', async () => {

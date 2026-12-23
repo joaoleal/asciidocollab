@@ -44,7 +44,12 @@ export interface PagedList<Item> {
 interface NextPage<Item> {
   /** Where it starts. */
   cursor: string;
-  /** Reads it, with the search and filters of the list it continues. */
+  /**
+   * Reads it, with the search and filters of the list it continues.
+   *
+   * @param cursor - Where the page starts, or null for the first page.
+   * @returns The page.
+   */
   fetchPage: (cursor: string | null) => Promise<ListPage<Item>>;
 }
 
@@ -68,6 +73,8 @@ export function usePagedList<Item>(
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const latestRequest = useRef(0);
+  // The reader of the list on screen; a further page of any other list is never asked for.
+  const currentFetch = useRef(fetchPage);
   const describeReference = useRef(describeError);
   useEffect(() => {
     describeReference.current = describeError;
@@ -92,13 +99,14 @@ export function usePagedList<Item>(
   }, []);
 
   useEffect(() => {
+    currentFetch.current = fetchPage;
     void load(fetchPage, null);
   }, [load, fetchPage]);
 
   const showMore = useCallback(() => {
-    if (next === null || next.fetchPage !== fetchPage) return;
+    if (next === null || next.fetchPage !== currentFetch.current) return;
     void load(next.fetchPage, next.cursor);
-  }, [load, next, fetchPage]);
+  }, [load, next]);
 
   const reload = useCallback(() => load(fetchPage, null), [load, fetchPage]);
 
