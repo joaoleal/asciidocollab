@@ -55,6 +55,11 @@ export class FakeCollabProvider implements CollabProvider {
     this.emit('authenticationFailed', { reason });
   }
 
+  /** The server sends a stateless message. */
+  tell(payload: string): void {
+    this.emit('stateless', { payload });
+  }
+
   drop(): void {
     this.emit('status', { status: 'disconnected' });
   }

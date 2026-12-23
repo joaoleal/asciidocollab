@@ -4,7 +4,7 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protoc
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import type { Extension, Server } from '@hocuspocus/server';
 import type { SystemSettingRepository } from '@asciidocollab/domain';
-import { AWARENESS_ID_TAKEN, COLLAB_TEXT_NAME, colorForUser, presenceRoomName } from '@asciidocollab/shared';
+import { COLLAB_TEXT_NAME, awarenessIdTakenMessage, colorForUser, presenceRoomName } from '@asciidocollab/shared';
 import { createCollabServer } from '../../src/server.js';
 import { CLIENT_ID_BINDING_MS } from '../../src/extensions/awareness-guard.js';
 
@@ -199,12 +199,23 @@ describe('the awareness guard on a running collab server', () => {
 
   /** Forwards, through `via`'s connection, a state under a client id of its own choosing. */
   function forge(via: HocuspocusProvider, clientId: number, state: Record<string, unknown>): void {
+    const awareness = forgedAwareness(clientId);
+    awareness.setLocalState(state);
+    send(via, awareness);
+  }
+
+  /** An awareness under a client id of the test's choosing, destroyed after the test. */
+  function forgedAwareness(clientId: number): Awareness {
     const document = new Y.Doc();
     document.clientID = clientId;
     const awareness = new Awareness(document);
     forged.push(awareness);
-    awareness.setLocalState(state);
-    if (via.awareness) applyAwarenessUpdate(via.awareness, encodeAwarenessUpdate(awareness, [clientId]), 'forged');
+    return awareness;
+  }
+
+  /** Forwards the current state of `awareness` through `via`'s connection. */
+  function send(via: HocuspocusProvider, awareness: Awareness): void {
+    if (via.awareness) applyAwarenessUpdate(via.awareness, encodeAwarenessUpdate(awareness, [awareness.clientID]), 'forged');
   }
 
   it('relays an empty state only under a client id its sender has published an identity under', async () => {
@@ -288,10 +299,59 @@ describe('the awareness guard on a running collab server', () => {
     const told: unknown[] = [];
     eve.on('stateless', ({ payload }: { payload: string }) => { told.push(payload); });
 
+    // A burst sent before the first refusal arrives: the client must move once, not once per update.
+    for (let tick = 0; tick < 3; tick += 1) eve.awareness?.setLocalState({ user: userOf(EVE, `Eve ${tick}`) });
+    const before = handled.get(EVE) ?? 0;
     eve.awareness?.setLocalState({ user: userOf(EVE, 'Eve') });
+    await until(() => (handled.get(EVE) ?? 0) > before && told.length > 0);
 
-    await until(() => told.length > 0);
-    expect(told).toEqual([AWARENESS_ID_TAKEN]);
+    expect(told).toEqual([awarenessIdTakenMessage(ada.document.clientID)]);
+  });
+
+  it('shows a client that moves to new ids, emptying each one it leaves, once and for good', async () => {
+    const bob = await join(BOB);
+    const ada = await join(ADA);
+    const awareness = ada.awareness;
+    if (!awareness) throw new Error('The provider has no awareness');
+    const shown = { user: userOf(ADA, 'Ada') };
+    awareness.setLocalState(shown);
+    await holds(bob, awareness.clientID, shown);
+
+    // What the client does when Yjs gives its document a new id: empty the old id, then publish under
+    // the new one, twice, as the first state of a new id carries a clock peers ignore.
+    for (let move = 1; move <= 6; move += 1) {
+      awareness.setLocalState({});
+      awareness.clientID = 3000 + move;
+      awareness.setLocalState({});
+      awareness.setLocalState(shown);
+      await holds(bob, awareness.clientID, shown);
+    }
+
+    const showing = [...(bob.awareness?.getStates().values() ?? [])].filter((state) => JSON.stringify(state).includes(ADA));
+    expect(showing).toHaveLength(1);
+  });
+
+  it('binds no more than 32 client ids for one connection, emptied ones included', async () => {
+    const bob = await join(BOB);
+    const eve = await join(EVE);
+    eve.awareness?.setLocalState({ user: userOf(EVE, 'Eve') });
+    await holds(bob, eve.document.clientID, { user: userOf(EVE, 'Eve') });
+
+    // Each id shown and emptied again, so the limit on ids shown at once never applies.
+    for (let index = 0; index < 40; index += 1) {
+      const awareness = forgedAwareness(4000 + index);
+      awareness.setLocalState({ user: userOf(EVE, `Eve ${index}`) });
+      send(eve, awareness);
+      awareness.setLocalState({});
+      send(eve, awareness);
+    }
+    const last = { user: userOf(EVE, 'Eve at last') };
+    eve.awareness?.setLocalState(last);
+    await holds(bob, eve.document.clientID, last);
+
+    // Eve's own id is the first of the 32; an id refused is never relayed, not even emptied.
+    const forgedIds = [...(bob.awareness?.getStates().keys() ?? [])].filter((clientId) => clientId >= 4000 && clientId < 4040);
+    expect(forgedIds.toSorted((a, b) => a - b)).toEqual(Array.from({ length: 31 }, (_, index) => 4000 + index));
   });
 
   it("takes a client's state away when the connection now publishing it closes, not an older one", async () => {

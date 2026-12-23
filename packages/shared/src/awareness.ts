@@ -14,11 +14,34 @@ export const COLLAB_TEXT_NAME = 'codemirror';
 /** Far longer than any user id the API issues (UUIDs). */
 const USER_ID_MAX_LENGTH = 64;
 
+/** How the stateless message that a client's awareness id is taken starts; the refused id follows. */
+const AWARENESS_ID_TAKEN = 'asciidocollab:awareness-id-taken:';
+
 /**
- * The stateless message the collab server sends a connection whose awareness client id is bound to
- * another user: the client then publishes under a fresh id, or nobody would see it.
+ * Builds the stateless message the collab server sends a connection whose awareness client id is bound to
+ * another user: the client then publishes under a fresh id, or nobody would see it. The message names the
+ * id, so a client that has already moved on ignores a late one.
+ *
+ * @param clientId - The client id whose states were refused.
+ * @returns The message to send.
  */
-export const AWARENESS_ID_TAKEN = 'asciidocollab:awareness-id-taken';
+export function awarenessIdTakenMessage(clientId: number): string {
+  return `${AWARENESS_ID_TAKEN}${clientId}`;
+}
+
+/**
+ * Reads the client id out of a stateless message from the collab server.
+ *
+ * @param message - Any stateless payload.
+ * @returns The id the message says is taken, or null when it says something else.
+ */
+export function takenAwarenessId(message: unknown): number | null {
+  if (typeof message !== 'string' || !message.startsWith(AWARENESS_ID_TAKEN)) return null;
+  const digits = message.slice(AWARENESS_ID_TAKEN.length);
+  if (!/^\d{1,16}$/.test(digits)) return null;
+  const clientId = Number(digits);
+  return Number.isSafeInteger(clientId) ? clientId : null;
+}
 
 /** The longest avatar key the API accepts. */
 const AVATAR_KEY_MAX_LENGTH = 50;

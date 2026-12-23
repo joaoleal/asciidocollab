@@ -1,6 +1,6 @@
 import type * as Y from 'yjs';
 import { Awareness, removeAwarenessStates } from 'y-protocols/awareness';
-import { AWARENESS_ID_TAKEN } from '@asciidocollab/shared';
+import { takenAwarenessId } from '@asciidocollab/shared';
 
 /** The ids an awareness update added, changed and removed. */
 export interface AwarenessChanges {
@@ -83,6 +83,10 @@ function freshClientId(): number {
  * - a peer's state arrives under its id, which would otherwise replace its own;
  * - Yjs changes the document's id, which the provider and the editor take as this client's id.
  *
+ * When the id it leaves is still its own on the server, as after Yjs changed it, it empties the state
+ * there first: the server never relays a removal while the connection stays open, so peers would go on
+ * drawing it, and the id would go on counting against the connection's limit.
+ *
  * It also republishes the state each time the document is in step with the server again: the server
  * keeps the last clock it saw from this client, so a state resent unchanged after a reconnect would be
  * ignored, and peers would not see this client until its next change.
@@ -95,23 +99,30 @@ function freshClientId(): number {
 export function keepOwnAwarenessId(document: Y.Doc, awareness: MovableAwareness, provider: AwarenessIdEvents): () => void {
   let own = awareness.getLocalState();
 
-  const moveTo = (clientId: number): void => {
+  /**
+   * Publishes the state under `clientId` instead. `leave` says the old id is still this client's on the
+   * server, so emptying it there reaches peers; under an id the server refuses, it would only be refused.
+   */
+  const moveTo = (clientId: number, leave: boolean): void => {
     const previous = awareness.clientID;
     if (clientId === previous) return;
     const state = own;
+    // Unless a peer's state has replaced it, what is under the old id is this client's own.
+    const ownStateThere = state !== null && awareness.getLocalState() === state;
+    if (leave && ownStateThere) awareness.setLocalState({});
     awareness.clientID = clientId;
     if (state !== null) {
       // A new id's first state carries clock 0, which every peer ignores; the second one counts.
       awareness.setLocalState({});
       awareness.setLocalState(state);
     }
-    // The state left under the old id is this client's own, and would be drawn as a peer's.
-    if (awareness instanceof Awareness) removeAwarenessStates(awareness, [previous], MOVED_AWAY);
+    // Left behind, this client's own state would be drawn as a peer's; a peer's state stays.
+    if (ownStateThere && awareness instanceof Awareness) removeAwarenessStates(awareness, [previous], MOVED_AWAY);
   };
 
-  const renew = (): void => {
+  const renew = (leave: boolean): void => {
     document.clientID = freshClientId();
-    moveTo(document.clientID);
+    moveTo(document.clientID, leave);
   };
 
   const onUpdate = ({ added, updated }: AwarenessChanges, origin: unknown): void => {
@@ -119,16 +130,18 @@ export function keepOwnAwarenessId(document: Y.Doc, awareness: MovableAwareness,
       own = awareness.getLocalState();
       return;
     }
-    if (origin !== MOVED_AWAY && [...added, ...updated].includes(awareness.clientID)) renew();
+    if (origin !== MOVED_AWAY && [...added, ...updated].includes(awareness.clientID)) renew(false);
   };
   const onStateless = (event?: unknown): void => {
-    if (typeof event === 'object' && event !== null && 'payload' in event && event.payload === AWARENESS_ID_TAKEN) renew();
+    if (typeof event !== 'object' || event === null || !('payload' in event)) return;
+    // A refusal of an id this client has already left is old news.
+    if (takenAwarenessId(event.payload) === awareness.clientID) renew(false);
   };
   const onSynced = (): void => {
     if (own !== null) awareness.setLocalState({ ...own });
   };
   const onTransactionCleanup = (): void => {
-    if (document.clientID !== awareness.clientID) moveTo(document.clientID);
+    if (document.clientID !== awareness.clientID) moveTo(document.clientID, true);
   };
 
   awareness.on('update', onUpdate);

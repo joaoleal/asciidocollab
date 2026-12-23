@@ -1,4 +1,4 @@
-import { COLLAB_TEXT_NAME, parseAwarenessState } from '../src/awareness';
+import { COLLAB_TEXT_NAME, awarenessIdTakenMessage, parseAwarenessState, takenAwarenessId } from '../src/awareness';
 import { colorForUser, PRESENCE_COLOR_PALETTE } from '../src/presence-color';
 import { presenceRoomName } from '../src/room-names';
 
@@ -99,5 +99,22 @@ describe('parseAwarenessState in a presence room', () => {
     ['an editor selection', { cursor }],
   ])('refuses %s', (_case, fields) => {
     expect(parseAwarenessState(PRESENCE_ROOM, { user, ...fields })).toBeNull();
+  });
+});
+
+describe('the message that an awareness id is taken', () => {
+  it.each([0, 1, 4_294_967_295, Number.MAX_SAFE_INTEGER])('names the id %d, read back as it was sent', (clientId) => {
+    expect(takenAwarenessId(awarenessIdTakenMessage(clientId))).toBe(clientId);
+  });
+
+  it.each([
+    ['another message', 'something else'],
+    ['no id', awarenessIdTakenMessage(1).replace(/\d+$/, '')],
+    ['a negative id', awarenessIdTakenMessage(1).replace(/\d+$/, '-1')],
+    ['a fraction', awarenessIdTakenMessage(1).replace(/\d+$/, '1.5')],
+    ['an id past the safe integers', awarenessIdTakenMessage(1).replace(/\d+$/, '9007199254740993')],
+    ['a value that is not text', 7],
+  ])('reads %s as no id', (_case, message) => {
+    expect(takenAwarenessId(message)).toBeNull();
   });
 });

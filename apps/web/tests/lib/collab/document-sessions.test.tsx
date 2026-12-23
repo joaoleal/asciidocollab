@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { CollabDocumentInfo } from '@asciidocollab/shared';
+import { awarenessIdTakenMessage, type CollabDocumentInfo } from '@asciidocollab/shared';
 import {
   abandonAllSessions,
   acquireSession,
@@ -243,5 +243,22 @@ describe('signing out', () => {
     await chooseLogOut();
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/login'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('the awareness of an open file', () => {
+  test('moves to a fresh id, the document with it, when the server says its id is taken, until the session is disposed', () => {
+    const { session, provider } = open();
+    const before = provider.awareness.clientID;
+
+    act(() => { provider.tell(awarenessIdTakenMessage(before)); });
+
+    expect(provider.awareness.clientID).not.toBe(before);
+    expect(session.doc.clientID).toBe(provider.awareness.clientID);
+
+    act(() => session.dispose());
+    const after = provider.awareness.clientID;
+    provider.tell(awarenessIdTakenMessage(after));
+    expect(provider.awareness.clientID).toBe(after);
   });
 });

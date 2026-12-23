@@ -1,6 +1,8 @@
 // Tests for apps/web/src/hooks/use-project-presence.ts
 import { renderHook, act } from '@testing-library/react';
 import * as Y from 'yjs';
+import { Awareness } from 'y-protocols/awareness';
+import { awarenessIdTakenMessage } from '@asciidocollab/shared';
 import {
   useProjectPresence,
   type PresenceAwareness,
@@ -296,5 +298,39 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
     // cursorLine may be absent — no crash
     const bea = result.current.get('file-a')?.[0];
     expect(bea).toBeDefined();
+  });
+
+  test("moves its awareness to a fresh id when the server says the id is taken, until it unmounts", () => {
+    const handlers = new Map<string, Set<(payload?: unknown) => void>>();
+    let awareness: Awareness | null = null;
+    const tell = (payload: string): void => { for (const handler of handlers.get('stateless') ?? []) handler({ payload }); };
+    const { unmount } = renderHook(() =>
+      useProjectPresence({
+        projectId: '550e8400-e29b-41d4-a716-446655440000',
+        enabled: true,
+        user: { userId: 'u-local', name: 'Me' },
+        openFileNodeId: null,
+        createProvider: ({ document }) => {
+          awareness = new Awareness(document);
+          return {
+            awareness,
+            destroy: jest.fn(),
+            on: (event, handler) => { handlers.set(event, (handlers.get(event) ?? new Set()).add(handler)); },
+            off: (event, handler) => { handlers.get(event)?.delete(handler); },
+          };
+        },
+      }),
+    );
+    if (!awareness) throw new Error('No provider was created');
+    const created: Awareness = awareness;
+    const before = created.clientID;
+
+    act(() => { tell(awarenessIdTakenMessage(before)); });
+
+    expect(created.clientID).not.toBe(before);
+    expect(created.getLocalState()).toEqual(expect.objectContaining({ user: expect.objectContaining({ userId: 'u-local' }) }));
+
+    unmount();
+    expect(handlers.get('stateless')?.size ?? 0).toBe(0);
   });
 });
