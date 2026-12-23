@@ -128,14 +128,14 @@ describe('UndoableNote after a branch switch', () => {
     expect(screen.getByText('onboarding-tips')).toBeInTheDocument();
   });
 
-  it('gives the full sentence in its tooltip', async () => {
+  it('gives the full sentence in its tooltip', () => {
     render(
       <UndoableNote
         undoable={{ kind: 'branch-switch', label: 'Switched to onboarding-tips', branch: 'onboarding-tips', operationId: 'op-1' }}
       />,
     );
 
-    expect(await hoverTooltipOf(screen.getByRole('status'))).toContain('Switched to onboarding-tips');
+    expect(hoverTooltipOf(screen.getByRole('status'))).toContain('Switched to onboarding-tips');
   });
 
   it('says only "Pulled" after a pull', () => {

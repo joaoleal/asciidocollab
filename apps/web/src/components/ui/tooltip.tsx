@@ -4,7 +4,7 @@ import * as React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 
 /** How long the pointer rests on a control before its tooltip shows, in ms. Focus shows it at once. */
-const OPEN_DELAY_MS = 400;
+export const OPEN_DELAY_MS = 400;
 
 const HasProvider = React.createContext(false);
 

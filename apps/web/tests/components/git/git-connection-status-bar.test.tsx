@@ -455,17 +455,17 @@ describe('GitConnectionStatusBar sync label derived from the ahead/behind counts
     expect(screen.getByLabelText('1 commits ahead')).toBeInTheDocument();
   });
 
-  test('the tooltip spells out the state in full, including the last sync time', async () => {
+  test('the tooltip spells out the state in full, including the last sync time', () => {
     const recent = new Date(Date.now() - 5 * 60_000).toISOString();
     render(
       <GitConnectionStatusBar
         {...barProperties({ status: status({ lastSyncAt: recent }), behindAhead: { behind: 0, ahead: 1 } })}
       />,
     );
-    expect(await hoverTooltipOf(readout())).toBe('1 commit to push · last synced 5m ago');
+    expect(hoverTooltipOf(readout())).toBe('1 commit to push · last synced 5m ago');
   });
 
-  test('a branch the remote does not have yet reads "Not published", never "Up to date"', async () => {
+  test('a branch the remote does not have yet reads "Not published", never "Up to date"', () => {
     render(
       <GitConnectionStatusBar
         {...barProperties({ behindAhead: { behind: 0, ahead: 0, published: false } })}
@@ -473,10 +473,10 @@ describe('GitConnectionStatusBar sync label derived from the ahead/behind counts
     );
     expect(readout()).toHaveTextContent('Not published');
     expect(screen.queryByText('Up to date')).not.toBeInTheDocument();
-    expect(await hoverTooltipOf(readout())).toMatch(/^This branch is not on the remote yet · /);
+    expect(hoverTooltipOf(readout())).toMatch(/^This branch is not on the remote yet · /);
   });
 
-  test('an unpublished branch with commits shows them as the first push will upload them', async () => {
+  test('an unpublished branch with commits shows them as the first push will upload them', () => {
     render(
       <GitConnectionStatusBar
         {...barProperties({ canPush: true, onPushClick: jest.fn(), behindAhead: { behind: 0, ahead: 2, published: false } })}
@@ -485,7 +485,7 @@ describe('GitConnectionStatusBar sync label derived from the ahead/behind counts
     expect(readout()).toHaveTextContent('Not published');
     expect(readout()).not.toHaveTextContent('to push');
     expect(screen.getByLabelText('2 commits ahead')).toBeInTheDocument();
-    expect(await hoverTooltipOf(readout())).toMatch(/^This branch is not on the remote yet: 2 commits to publish · /);
+    expect(hoverTooltipOf(readout())).toMatch(/^This branch is not on the remote yet: 2 commits to publish · /);
     expect(screen.getByRole('button', { name: 'ahead by 2 — push available' })).toBeInTheDocument();
   });
 
