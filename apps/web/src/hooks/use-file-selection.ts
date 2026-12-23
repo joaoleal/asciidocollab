@@ -33,6 +33,8 @@ export interface FileContentState {
   content: string | null;
   /** ETag from the GET /content response; null before first load or on error. */
   etag: string | null;
+  /** The version of the text read (`Text-Version`), which a save of it is made against; null when there is none. */
+  textVersion?: string | null;
   /** True while a content fetch is in-flight. */
   isLoading: boolean;
   /** Error message if the last fetch failed; null otherwise. */
@@ -149,11 +151,12 @@ export function useFileSelection(projectId: string) {
         }
 
         const etag = response.headers.get('ETag');
+        const textVersion = response.headers.get('Text-Version');
         const text = await readContentText(response);
         // Reaching the legacy fetch means GET /collab returned 404 (no collaborative document): a
         // text file stored as a plain file, or an anomaly for an AsciiDoc document. Either way open
         // it read-only (collabUnavailable) instead of enabling the clobbering legacy autosave path.
-        setContentState({ content: text, etag, isLoading: false, error: null, isBinary: false, notFound: false, collab: null, collabUnavailable: true });
+        setContentState({ content: text, etag, textVersion, isLoading: false, error: null, isBinary: false, notFound: false, collab: null, collabUnavailable: true });
       } catch (error_) {
         if (error_ instanceof DOMException && error_.name === 'AbortError') return;
         setContentState({

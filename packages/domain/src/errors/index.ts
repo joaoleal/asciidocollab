@@ -37,6 +37,7 @@ export type { CollabConnectionDenialReason } from './content/collab-connection-d
 export { KeyBindingConflictError } from './editor/key-binding-conflict';
 export { ActiveCollaborationSessionError } from './content/active-collaboration-session';
 export { ApplyOutcomeUnknownError } from './content/apply-outcome-unknown';
+export { TextChangedError } from './content/text-changed';
 export { DeadlineExceededError } from './content/deadline-exceeded';
 export { BaseVersionRequiredError } from './content/base-version-required';
 export { StaleVersionError } from './content/stale-version';

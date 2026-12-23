@@ -14,7 +14,7 @@ import {
   type SearchQuery,
   type ReplaceSelection,
 } from '@asciidocollab/domain';
-import { carryOver, holdsChange } from '@asciidocollab/domain';
+import { carryOver, holdsChange, textVersion } from '@asciidocollab/domain';
 import { rememberFileBytes } from './file-digest.js';
 import { rememberLineEnding } from './line-endings.js';
 import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
@@ -55,6 +55,12 @@ export interface ApplyFullContentRequest {
    * Left out, the caller has written the file already, as a git landing does.
    */
   saved?: boolean;
+  /**
+   * With a save, the version of the text it was made against (`textVersion`): the save lands only while
+   * the document is still at that version, or holds `content` already. Left out, the save replaces
+   * whatever the document holds.
+   */
+  baseVersion?: string;
 }
 
 /** Writes of plain-text files that wait because git is at work in them. */
@@ -234,6 +240,9 @@ const HIGH_SURROGATE = /^[\uD800-\uDBFF]$/;
 /** The second half of a surrogate pair, as one UTF-16 code unit. */
 const LOW_SURROGATE = /^[\uDC00-\uDFFF]$/;
 
+/** What became of a whole-content change: it is in the document, or the save was refused, nothing changed. */
+export type FullContentOutcome = { readonly kind: 'applied' } | { readonly kind: 'changed'; readonly version: string };
+
 /** The change last landed in each room, per server, to recognise one that is delivered a second time. */
 const landedChanges = new WeakMap<object, Map<string, string>>();
 
@@ -252,17 +261,21 @@ const landedChanges = new WeakMap<object, Map<string, string>>();
  *
  * A person's save (`request.saved`) has not been written to the file: once the document holds it, the
  * file is written with exactly its bytes before this returns, so that the room knows what its file holds.
+ * A save made against a version of the text (`request.baseVersion`) that the document has moved on from,
+ * an agent's edit for instance, changes nothing and writes nothing: the person reads the text again.
  *
  * @param hocuspocus - The Hocuspocus instance owning the live documents.
  * @param request - The document identity, the target content, and what it was made from.
  * @param heldWritebacks - The file writes that wait for git; a landed document's is made at once, a
  *   save's waits for git as well.
+ * @returns Applied; or, for a save whose text moved on from its base version, that the text changed, with
+ *   the version it is at.
  */
 export async function replaceDocumentContent(
   hocuspocus: Pick<Hocuspocus, 'openDirectConnection' | 'documents'>,
   request: ApplyFullContentRequest,
   heldWritebacks?: HeldWritebacks,
-): Promise<void> {
+): Promise<FullContentOutcome> {
   const content = withUnixLineEndings(request.content);
   const base = request.base === undefined ? undefined : withUnixLineEndings(request.base);
   const roomName = `${request.projectId}/${request.yjsStateId}`;
@@ -273,6 +286,8 @@ export async function replaceDocumentContent(
   landedChanges.set(hocuspocus, landed);
   const change = createHash('sha256').update(JSON.stringify([base, content])).digest('hex');
 
+  // Set inside the transaction when a save finds the text moved on from its base version.
+  const refused: { version: string | null } = { version: null };
   const connection = await hocuspocus.openDirectConnection(roomName);
   try {
     // Read once the room is loaded: a load takes in a file saved while the room was closed, by itself.
@@ -280,6 +295,11 @@ export async function replaceDocumentContent(
     await connection.transact((document) => {
       const text = document.getText(COLLAB_TEXT_NAME);
       const live = text.toString();
+      // A save that is here already is confirmed, whatever it was made against.
+      if (request.baseVersion !== undefined && live !== content && textVersion(live) !== request.baseVersion) {
+        refused.version = textVersion(live);
+        return;
+      }
       rememberLineEnding(document, request.content);
       if (inFile !== null) rememberFileBytes(document, inFile);
       if (base === undefined || !mayHoldEdits) {
@@ -291,6 +311,7 @@ export async function replaceDocumentContent(
         }
       }
     });
+    if (refused.version !== null) return { kind: 'changed', version: refused.version };
     landed.set(roomName, change);
     if (request.saved === true) {
       if (heldWritebacks === undefined || connection.document === null) throw new Error('A save needs the document and its file');
@@ -301,6 +322,7 @@ export async function replaceDocumentContent(
   }
   // A landing is git's own write, made at once; a person's save waits for git like any other.
   if (request.saved !== true) await heldWritebacks?.writeHeld(request.projectId, roomName);
+  return { kind: 'applied' };
 }
 
 /** A request to apply a selection- and regex-aware replacement to one collaborative document. */

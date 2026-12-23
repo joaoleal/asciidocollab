@@ -135,6 +135,21 @@ describe('useFileSelection', () => {
     expect(result.current.contentState.isBinary).toBe(false);
   });
 
+  it('keeps the version of the text it read, which a save of it is made against', async () => {
+    globalThis.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'Content-Type': 'text/plain', 'Text-Version': 'sha256:loaded' }),
+      text: () => Promise.resolve('notes'),
+    });
+    const { result } = renderHook(() => useFileSelection('p1'));
+
+    await act(async () => {
+      await result.current.selectFile('n1', 'notes.txt', '/notes.txt', 'file');
+    });
+
+    expect(result.current.contentState.textVersion).toBe('sha256:loaded');
+  });
+
   // Guard B: binary assets are legitimately non-collaborative; they must NOT be flagged.
   it('binary asset with no collab document does NOT set collabUnavailable', async () => {
     mockGetCollabInfo.mockResolvedValue(null);

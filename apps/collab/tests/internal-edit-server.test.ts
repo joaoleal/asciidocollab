@@ -105,7 +105,7 @@ function handlerDoubles(): HandlerDoubles {
   return {
     applyEdits: jest.fn(async () => 3),
     applyStructuredReplacement: jest.fn(async () => 2),
-    applyFullContent: jest.fn(async () => {}),
+    applyFullContent: jest.fn(async () => ({ kind: 'applied' })),
     readContent: jest.fn(async () => 'live-text'),
     flushWritebacks: jest.fn(async () => 2),
     readVersioned: jest.fn(async () => ({ success: true, value: { content: 'live-text', version: 1_797_768_000_000 } })),
@@ -379,6 +379,13 @@ describe('parseApplyFullContentBody', () => {
     expect(parseApplyFullContentBody(JSON.stringify(body))).toEqual(body);
     expect(parseApplyFullContentBody(JSON.stringify({ ...body, saved: 'yes' }))).toBeNull();
     expect(parseApplyFullContentBody(JSON.stringify({ ...body, base: '' }))).toBeNull();
+  });
+
+  it('takes the version of the text a save was made against along, and only with a save', () => {
+    const body = { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, content: 'hello', saved: true, baseVersion: 'sha256:abc' };
+    expect(parseApplyFullContentBody(JSON.stringify(body))).toEqual(body);
+    expect(parseApplyFullContentBody(JSON.stringify({ ...body, baseVersion: 5 }))).toBeNull();
+    expect(parseApplyFullContentBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, content: 'hello', baseVersion: 'sha256:abc' }))).toBeNull();
   });
 
   // An empty target legitimately clears the document — must NOT be rejected as "missing".
@@ -738,6 +745,20 @@ describe('createApplyEditsRequestHandler', () => {
       yjsStateId: YJS_STATE_ID,
       content: 'new content',
     });
+  });
+
+  it('answers apply-full-content with the live version when the text moved on from the one the save was made against', async () => {
+    const doubles = handlerDoubles();
+    doubles.applyFullContent = jest.fn(async () => ({ kind: 'changed', version: 'sha256:live' }));
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', APPLY_FULL_CONTENT_PATH),
+      recordingResponse(),
+      fullContentBody,
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.headers).toEqual(JSON_HEADERS);
+    expect(response.body).toBe('{"changed":true,"version":"sha256:live"}');
   });
 
   it('answers apply-full-content with a JSON error object on an invalid body', async () => {

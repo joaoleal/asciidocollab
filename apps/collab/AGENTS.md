@@ -48,7 +48,9 @@ write-back that finds its file changed takes it in first, then writes both. Taki
 never drops a side: with the text both started from known, `carryOver`; with it lost, the lines of both, logged as an
 error. Writes that waited for git and loads while git is at work are git's: its landing (`replaceDocumentContent`)
 adopts the file it wrote. A REST save arrives as `apply-full-content` with `saved: true`: collab writes its file byte
-for byte (`writeSaved`) once the document holds it, and the API writes nothing when collab cannot take it. A digest
+for byte (`writeSaved`) once the document holds it, and the API writes nothing when collab cannot take it. A save
+with a `baseVersion` (the domain's `textVersion` of the text the editor loaded) lands only while the live text is at
+that version or already holds the save; otherwise it changes nothing and answers `{ changed: true, version }`. A digest
 change made by a store uses `SAVED_BY_CALLER`, so it schedules no second store that would keep the room loaded.
 
 **Line endings:** the shared `Y.Text` holds `\n` only, because CodeMirror counts a line break as one character; a `\r`

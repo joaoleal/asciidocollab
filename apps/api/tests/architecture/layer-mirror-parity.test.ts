@@ -6,6 +6,7 @@ import {
   gitRemoteUrlCarriesCredentials,
   DISPLAY_NAME_MAX_CHARACTERS as DOMAIN_DISPLAY_NAME_MAX_CHARACTERS,
   hasHiddenCharacters,
+  textVersion,
 } from '@asciidocollab/domain';
 import {
   REVIEW_BODY_MAX_LEN as SHARED_REVIEW_BODY_MAX_LEN,
@@ -14,6 +15,7 @@ import {
   remoteUrlCarriesCredentials,
   DISPLAY_NAME_MAX_CHARACTERS as SHARED_DISPLAY_NAME_MAX_CHARACTERS,
   displayNameHasHiddenCharacters,
+  EMPTY_TEXT_VERSION,
 } from '@asciidocollab/shared';
 
 /**
@@ -36,6 +38,10 @@ describe('cross-layer mirror parity', () => {
     for (const name of ['Ada', 'Ada 👩‍💻', 'می‌خواهم', '\u202EadA', 'A\u200Bda', '\uFEFFAda', 'Ada\u0007', 'Ada\u2028', 'Ada\u2066']) {
       expect(displayNameHasHiddenCharacters(name)).toBe(hasHiddenCharacters(name));
     }
+  });
+
+  test('the version a page gives an empty text is the one the domain computes for it', () => {
+    expect(EMPTY_TEXT_VERSION).toBe(textVersion(''));
   });
 
   test('the review body limit agrees between shared and domain', () => {

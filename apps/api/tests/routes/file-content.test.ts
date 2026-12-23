@@ -8,6 +8,8 @@ import {
   MimeType,
   ApplyOutcomeUnknownError,
   CollaborativeDocumentUnavailableError,
+  TextChangedError,
+  textVersion,
 } from '@asciidocollab/domain';
 import { fileContentRoutes } from '../../src/routes/projects/file-content';
 import { decorateApp } from '../helpers/decorate-app';
@@ -89,6 +91,55 @@ describe('GET /projects/:projectId/files/:fileNodeId/content', () => {
     const first = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content` });
     const second = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content` });
     expect(first.headers['etag']).toBe(second.headers['etag']);
+  });
+});
+
+describe('the version of a text document, which a save is made against', () => {
+  const url = `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content`;
+
+  test('is served with the text', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({ method: 'GET', url });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['text-version']).toBe(textVersion('= Hello'));
+  });
+
+  test('goes to the collaboration server with the save, and the saved text\'s version comes back', async () => {
+    const app = buildTestServer();
+    const response = await app.inject({
+      method: 'PUT',
+      url,
+      payload: '= Updated',
+      headers: { 'content-type': 'text/plain', 'if-text-version': textVersion('= Hello') },
+    });
+    expect(response.statusCode).toBe(204);
+    expect(response.headers['text-version']).toBe(textVersion('= Updated'));
+    expect(app.stores.collaborativeContentEditor.saveContent).toHaveBeenCalledWith(
+      expect.objectContaining({ value: PROJECT_ID }),
+      expect.objectContaining({ value: YJS_STATE_ID }),
+      '= Updated',
+      textVersion('= Hello'),
+    );
+  });
+
+  test('answers 409 with the version the text is at, and saves nothing, when the text changed since', async () => {
+    const app = buildTestServer();
+    app.stores.collaborativeContentEditor.saveContent = jest.fn().mockResolvedValue({ success: false, error: new TextChangedError(textVersion('= Agent')) });
+    const response = await app.inject({
+      method: 'PUT',
+      url,
+      payload: '= Updated',
+      headers: { 'content-type': 'text/plain', 'if-text-version': textVersion('= Hello') },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.headers['text-version']).toBe(textVersion('= Agent'));
+    expect(JSON.parse(response.body).error).toEqual({
+      code: 'TEXT_CHANGED',
+      message: expect.stringMatching(/changed since/),
+      currentVersion: textVersion('= Agent'),
+    });
+    expect(app.repos.document.save).not.toHaveBeenCalled();
+    expect(emitMock(app)).not.toHaveBeenCalled();
   });
 });
 
@@ -381,6 +432,8 @@ describe('PUT /projects/:projectId/files/:fileNodeId/content', () => {
       expect.objectContaining({ value: PROJECT_ID }),
       expect.objectContaining({ value: YJS_STATE_ID }),
       '= Updated',
+      // A save that names no version replaces whatever the document holds.
+      undefined,
     );
     expect(app.stores.fileStore.write).not.toHaveBeenCalled();
   });

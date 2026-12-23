@@ -24,6 +24,7 @@ import {
   type ApplyEditsRequest,
   type ApplyFullContentRequest,
   type FileTexts,
+  type FullContentOutcome,
   type HeldWritebacks,
   type ReadContentRequest,
   type StructuredApplyRequest,
@@ -237,7 +238,7 @@ export function parseApplyFullContentBody(raw: string): ApplyFullContentRequest 
     return null;
   }
   if (!isRecord(json)) return null;
-  const { projectId, yjsStateId, content, base, saved } = json;
+  const { projectId, yjsStateId, content, base, saved, baseVersion } = json;
   if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
   if (typeof yjsStateId !== 'string' || !UUID_REGEX.test(yjsStateId)) return null;
   if (typeof content !== 'string') return null;
@@ -245,7 +246,16 @@ export function parseApplyFullContentBody(raw: string): ApplyFullContentRequest 
   if (saved !== undefined && typeof saved !== 'boolean') return null;
   // A save replaces the whole text; it was not worked out on an earlier one.
   if (saved === true && base !== undefined) return null;
-  return { projectId, yjsStateId, content, ...(base === undefined ? {} : { base }), ...(saved === true ? { saved } : {}) };
+  // Only a save names the version of the text it was made against.
+  if (baseVersion !== undefined && (typeof baseVersion !== 'string' || saved !== true)) return null;
+  return {
+    projectId,
+    yjsStateId,
+    content,
+    ...(base === undefined ? {} : { base }),
+    ...(saved === true ? { saved } : {}),
+    ...(typeof baseVersion === 'string' ? { baseVersion } : {}),
+  };
 }
 
 /**
@@ -329,8 +339,9 @@ export interface ApplyEditsHandlerDeps {
    * Replaces the entire content of the live document identified by the request via a minimal diff.
    *
    * @param request - The validated apply-full-content request.
+   * @returns Applied, or for a save made against a version the document moved on from, the version it is at.
    */
-  applyFullContent: (request: ApplyFullContentRequest) => Promise<void>;
+  applyFullContent: (request: ApplyFullContentRequest) => Promise<FullContentOutcome>;
   /**
    * Reads the live text of the document identified by the request.
    *
@@ -490,8 +501,9 @@ export function createApplyEditsRequestHandler(
         return;
       }
       try {
-        await deps.applyFullContent(parsed);
-        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }));
+        const outcome = await deps.applyFullContent(parsed);
+        const answer = outcome.kind === 'changed' ? { changed: true, version: outcome.version } : { ok: true };
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
       } catch (error) {
         deps.logger.error({ err: error }, 'apply-full-content failed');
         response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'apply-full-content failed' }));

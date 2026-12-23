@@ -76,4 +76,11 @@ describe('EditorStatusBar', () => {
     fireEvent.click(retryButton);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
+
+  test('says a refused save was kept as a draft because the file changed, and offers no retry that would be refused again', () => {
+    render(<EditorStatusBar line={1} col={1} totalLines={10} saveState="conflict" onRetry={jest.fn()} />);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Not saved: the file changed since you opened it. Your text is kept as a draft; open the file again to restore it.');
+    expect(screen.queryByRole('button', { name: /retry/i })).toBeNull();
+  });
 });

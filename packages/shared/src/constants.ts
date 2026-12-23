@@ -35,3 +35,10 @@ export const GIT_CREDENTIAL_RENEWAL_OUTCOMES = ['usable', 'refused', 'unavailabl
  * renews it, so the user has to connect again; or nothing could be found out, so it is worth retrying.
  */
 export type GitCredentialRenewalOutcome = (typeof GIT_CREDENTIAL_RENEWAL_OUTCOMES)[number];
+
+/**
+ * The version of an empty text (`sha256:<hex>` of no bytes), which a newly created file holds. A page saves
+ * a new file's first text against it, so an edit made to the file since it was created is never replaced
+ * unseen. The domain computes every other text version itself.
+ */
+export const EMPTY_TEXT_VERSION = 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';

@@ -1,5 +1,5 @@
 // Tests for apps/web/src/lib/api/file-content.ts
-import { saveDocumentContent, getDocumentContent } from '@/lib/api/file-content';
+import { ContentNotSavedError, saveDocumentContent, getDocumentContent } from '@/lib/api/file-content';
 
 const mockFetch = jest.fn();
 globalThis.fetch = mockFetch;
@@ -61,6 +61,43 @@ describe('saveDocumentContent', () => {
     });
 
     await expect(saveDocumentContent('proj-1', 'file-1', 'content')).rejects.toThrow('Forbidden');
+  });
+});
+
+describe('saveDocumentContent against the version of the text the editor loaded', () => {
+  test('names that version, and leaves it out when there is none', async () => {
+    mockFetch.mockResolvedValue({ ok: true, status: 204, headers: { get: () => null } });
+
+    await saveDocumentContent('proj-1', 'file-1', 'content', 'sha256:loaded');
+    await saveDocumentContent('proj-1', 'file-1', 'content');
+
+    const [[, named], [, unnamed]] = mockFetch.mock.calls as [string, RequestInit][];
+    expect(named.headers).toEqual({ 'Content-Type': 'text/plain', 'If-Text-Version': 'sha256:loaded' });
+    expect(unnamed.headers).toEqual({ 'Content-Type': 'text/plain' });
+  });
+
+  test('returns the version of the saved text', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 204,
+      headers: { get: (name: string) => (name === 'Text-Version' ? 'sha256:saved' : null) },
+    });
+
+    expect(await saveDocumentContent('proj-1', 'file-1', 'content', 'sha256:loaded')).toEqual({ etag: null, version: 'sha256:saved' });
+  });
+
+  test('throws with the version the text is at when it changed since it was loaded', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      headers: { get: () => null },
+      json: () => Promise.resolve({ error: { code: 'TEXT_CHANGED', message: 'The file changed since it was opened.', currentVersion: 'sha256:agent' } }),
+    });
+
+    const refused = saveDocumentContent('proj-1', 'file-1', 'content', 'sha256:loaded');
+
+    await expect(refused).rejects.toBeInstanceOf(ContentNotSavedError);
+    await expect(refused).rejects.toMatchObject({ code: 'TEXT_CHANGED', currentVersion: 'sha256:agent' });
   });
 });
 

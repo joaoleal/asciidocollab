@@ -12,6 +12,9 @@ import {
   ActiveCollaborationSessionError,
   ApplyOutcomeUnknownError,
   CollaborativeDocumentUnavailableError,
+  TextChangedError,
+  isEditableTextContent,
+  textVersion,
 } from '@asciidocollab/domain';
 import type { CollabDocumentInfo } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
@@ -68,6 +71,8 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
       setFileBytesHeaders(reply.status(200), { mediaType: mimeType.value, filename: name, disposition: 'inline' });
       if (contentId) {
         reply.header('ETag', `"${contentId}"`);
+        // The version a save of this text is made against, so a save never replaces a newer one unseen.
+        if (isEditableTextContent(content)) reply.header('Text-Version', textVersion(content.toString('utf8')));
       }
       return content;
     },
@@ -161,9 +166,30 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
           requestLogger(request),
         );
 
-        const result = await useCase.execute(actorId, projectId, fileNodeId, content, requestContextFrom(request));
+        const baseVersion = request.headers['if-text-version'];
+        const result = await useCase.execute(
+          actorId,
+          projectId,
+          fileNodeId,
+          content,
+          requestContextFrom(request),
+          typeof baseVersion === 'string' ? baseVersion : undefined,
+        );
 
         if (!result.success) {
+          if (result.error instanceof TextChangedError) {
+            // Someone, an agent for instance, changed the text since the editor loaded it: nothing was saved.
+            return reply
+              .status(409)
+              .header('Text-Version', result.error.currentVersion)
+              .send({
+                error: {
+                  code: 'TEXT_CHANGED',
+                  message: 'The file changed since it was opened; nothing was saved. Open it again to see the changes.',
+                  currentVersion: result.error.currentVersion,
+                },
+              });
+          }
           if (result.error instanceof ActiveCollaborationSessionError) {
             return reply.status(409).send({ error: { code: 'CONFLICT', message: 'This file is currently being edited by active collaborators. Please try again later.' } });
           }
@@ -198,7 +224,7 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
           fileNodeId: fileNodeId.value,
         });
 
-        return reply.status(204).header('ETag', `"${result.value.contentId}"`).send();
+        return reply.status(204).header('ETag', `"${result.value.contentId}"`).header('Text-Version', result.value.version).send();
       });
     },
   );

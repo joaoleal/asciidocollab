@@ -8,6 +8,8 @@ import { InMemoryCollaborationSessionRepository } from '../../ports/project/in-m
 import { ActiveCollaborationSessionError } from '../../../src/errors/content/active-collaboration-session';
 import { CollaborativeDocumentUnavailableError } from '../../../src/errors/content/collaborative-document-unavailable';
 import { ApplyOutcomeUnknownError } from '../../../src/errors/content/apply-outcome-unknown';
+import { TextChangedError } from '../../../src/errors/content/text-changed';
+import { textVersion } from '../../../src/text/text-version';
 import { Project } from '../../../src/entities/project';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { FileNode } from '../../../src/entities/file-node';
@@ -509,6 +511,129 @@ describe('SaveDocumentContentUseCase — the collaborative document follows the 
     expect(live.contentFor(projectId3, yjsStateId3)).toBeUndefined();
     expect(live.saveAttempts).toBe(0);
     expect(await fileStore.read(projectId3, filePath3)).toEqual(Buffer.from([0x00, 0xFF, 0xFE, 0x00]));
+  });
+});
+
+describe('SaveDocumentContentUseCase — a save made against the text the editor loaded', () => {
+  const actorId5 = UserId.create('550e8400-e29b-41d4-a716-446655440031');
+  const projectId5 = ProjectId.create('770e8400-e29b-41d4-a716-446655440033');
+  const rootFolderId5 = FileNodeId.create('880e8400-e29b-41d4-a716-446655440034');
+  const fileNodeId5 = FileNodeId.create('aa0e8400-e29b-41d4-a716-446655440036');
+  const contentId5 = ContentId.create('cc0e8400-e29b-41d4-a716-446655440038');
+  const yjsStateId5 = YjsStateId.create('dd0e8400-e29b-41d4-a716-446655440039');
+  const filePath5 = FilePath.create('/chapter.adoc');
+  const LOADED = '= Chapter\n\nThe first draft.\n';
+  const AGENT_EDITED = '= Chapter\n\nThe first draft, which an agent improved.\n';
+  const SAVED = '= Chapter\n\nWhat the person typed.\n';
+
+  async function world(options: { collaborative: boolean }) {
+    const projectMemberRepo = new InMemoryProjectMemberRepository();
+    const fileNodeRepo = new InMemoryFileNodeRepository();
+    const documentRepo = new InMemoryDocumentRepository();
+    const fileStore = new InMemoryProjectFileStore();
+    const auditLog = new InMemoryAuditLogRepository();
+    const live = new InMemoryCollaborativeContentWriter();
+    await fileNodeRepo.save(new FileNode(rootFolderId5, projectId5, null, 'root', FileNodeType.create('folder'), FilePath.create('/')));
+    await fileNodeRepo.save(new FileNode(fileNodeId5, projectId5, rootFolderId5, 'chapter.adoc', FileNodeType.create('file'), filePath5));
+    await documentRepo.save(new Document(DocumentId.create('bb0e8400-e29b-41d4-a716-446655440037'), fileNodeId5, contentId5, yjsStateId5, MimeType.create('text/asciidoc')));
+    await fileStore.write(projectId5, filePath5, Buffer.from(LOADED));
+    await projectMemberRepo.addMember(new ProjectMember(projectId5, actorId5, Role.create('editor')));
+    const useCase = options.collaborative
+      ? new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, auditLog, new InMemoryCollaborationSessionRepository(), live)
+      : new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, auditLog);
+    const inFile = async () => {
+      const bytes = await fileStore.read(projectId5, filePath5);
+      return bytes?.toString();
+    };
+    const contentVersion = async () => {
+      const document = await documentRepo.findByFileNodeId(fileNodeId5);
+      return document?.contentId.value;
+    };
+    const savesRecorded = async () => {
+      const entries = await auditLog.findAll();
+      return entries.filter((entry) => entry.action === 'file.saved').length;
+    };
+    return { useCase, fileStore, live, inFile, contentVersion, savesRecorded };
+  }
+
+  it('is refused with the version the live text is at, and changes nothing, when an agent changed the text since', async () => {
+    const { useCase, live, inFile, contentVersion, savesRecorded } = await world({ collaborative: true });
+    // An agent's edit, made through the collaboration server, that the editor never saw.
+    live.typeAtEnd(projectId5, yjsStateId5, AGENT_EDITED, '');
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED), undefined, textVersion(LOADED));
+
+    expect(result).toEqual({ success: false, error: new TextChangedError(textVersion(AGENT_EDITED)) });
+    if (!result.success && result.error instanceof TextChangedError) expect(result.error.currentVersion).toBe(textVersion(AGENT_EDITED));
+    expect(live.contentFor(projectId5, yjsStateId5)).toBe(AGENT_EDITED);
+    expect(live.savedFileFor(projectId5, yjsStateId5)).toBeUndefined();
+    expect(live.saveAttempts).toBe(1);
+    expect(await inFile()).toBe(LOADED);
+    expect(await contentVersion()).toBe(contentId5.value);
+    expect(await savesRecorded()).toBe(0);
+  });
+
+  it('is saved, and answers the version of the saved text, when nobody changed the text since it was loaded', async () => {
+    const { useCase, live, savesRecorded } = await world({ collaborative: true });
+    live.typeAtEnd(projectId5, yjsStateId5, LOADED, '');
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED), undefined, textVersion(LOADED));
+
+    expect(result).toEqual({ success: true, value: { contentId: expect.any(String), version: textVersion(SAVED) } });
+    expect(live.savedFileFor(projectId5, yjsStateId5)).toBe(SAVED);
+    expect(await savesRecorded()).toBe(1);
+  });
+
+  it('reads the loaded version whatever line breaks the file has', async () => {
+    const { useCase, live } = await world({ collaborative: true });
+    live.typeAtEnd(projectId5, yjsStateId5, LOADED, '');
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED), undefined, textVersion(LOADED.replaceAll('\n', '\r\n')));
+
+    expect(result.success).toBe(true);
+  });
+
+  it('confirms a save whose answer was lost, though the text it was loaded from is gone by then', async () => {
+    const { useCase, live } = await world({ collaborative: true });
+    live.typeAtEnd(projectId5, yjsStateId5, LOADED, '');
+    live.loseNextSaves(1);
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED), undefined, textVersion(LOADED));
+
+    expect(result.success).toBe(true);
+    expect(live.saveAttempts).toBe(2);
+    expect(live.contentFor(projectId5, yjsStateId5)).toBe(SAVED);
+  });
+
+  it('is refused, the file kept, where the file is written directly and changed since it was loaded', async () => {
+    const { useCase, fileStore, inFile, contentVersion, savesRecorded } = await world({ collaborative: false });
+    await fileStore.write(projectId5, filePath5, Buffer.from(AGENT_EDITED));
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED), undefined, textVersion(LOADED));
+
+    expect(result).toEqual({ success: false, error: new TextChangedError(textVersion(AGENT_EDITED)) });
+    expect(await inFile()).toBe(AGENT_EDITED);
+    expect(await contentVersion()).toBe(contentId5.value);
+    expect(await savesRecorded()).toBe(0);
+  });
+
+  it('is written where the file is written directly and unchanged since it was loaded', async () => {
+    const { useCase, inFile } = await world({ collaborative: false });
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED), undefined, textVersion(LOADED));
+
+    expect(result.success).toBe(true);
+    expect(await inFile()).toBe(SAVED);
+  });
+
+  it('replaces the text as before when the save names no version', async () => {
+    const { useCase, live } = await world({ collaborative: true });
+    live.typeAtEnd(projectId5, yjsStateId5, AGENT_EDITED, '');
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED));
+
+    expect(result.success).toBe(true);
+    expect(live.contentFor(projectId5, yjsStateId5)).toBe(SAVED);
   });
 });
 

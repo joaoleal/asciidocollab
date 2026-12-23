@@ -12,7 +12,7 @@ jest.unstable_mockModule('pino', () => ({
   default: (options: unknown) => mockRealPino(options, { write: (chunk: string) => mockLines.push(chunk) }),
 }));
 
-const { FilePath, UserId, AgentGrantId } = await import('@asciidocollab/domain');
+const { FilePath, UserId, AgentGrantId, textVersion } = await import('@asciidocollab/domain');
 const { persistedDocumentFixture } = await import('./helpers/persisted-document');
 const { YjsLiveDocumentGateway } = await import('../src/yjs-live-document-gateway');
 const { readDocumentContent, replaceDocumentContent } = await import('../src/apply-edits');
@@ -268,6 +268,60 @@ describe('a save the API hands over to the collaboration server', () => {
       expect(await project.fileText('/intro.adoc')).toBe(FIRST);
       expect(await project.persistedText()).toBe(SAVED);
       expect(project.persistence.isHeld(project.roomName)).toBe(true);
+    } finally {
+      await project.cleanup();
+    }
+  });
+});
+
+describe('a save made against the text the person loaded', () => {
+  it('is refused with the live version, nothing changed or written, when an agent changed the text since', async () => {
+    const project = await documentAnAgentRead();
+    try {
+      await project.agentAppends('The agent added this.\n');
+      const agentText = `${FIRST}The agent added this.\n`;
+
+      const outcome = await replaceDocumentContent(
+        project.server.hocuspocus,
+        { projectId: project.projectId.value, yjsStateId: project.yjsStateId.value, content: SAVED, saved: true, baseVersion: textVersion(FIRST) },
+        project.persistence,
+      );
+
+      expect(outcome).toEqual({ kind: 'changed', version: textVersion(agentText) });
+      expect(await project.read()).toBe(agentText);
+      expect(await project.fileText('/intro.adoc')).toBe(agentText);
+    } finally {
+      await project.cleanup();
+    }
+  });
+
+  it('lands, and goes into the file, when the live text is still the one loaded, whatever its line breaks', async () => {
+    const project = await documentAnAgentRead();
+    try {
+      const outcome = await replaceDocumentContent(
+        project.server.hocuspocus,
+        { projectId: project.projectId.value, yjsStateId: project.yjsStateId.value, content: SAVED, saved: true, baseVersion: textVersion(FIRST.replaceAll('\n', '\r\n')) },
+        project.persistence,
+      );
+
+      expect(outcome).toEqual({ kind: 'applied' });
+      expect(await project.read()).toBe(SAVED);
+      expect(await project.fileText('/intro.adoc')).toBe(SAVED);
+    } finally {
+      await project.cleanup();
+    }
+  });
+
+  it('is confirmed when offered again after it landed, though the text it was loaded from is gone', async () => {
+    const project = await documentAnAgentRead();
+    try {
+      const save = { projectId: project.projectId.value, yjsStateId: project.yjsStateId.value, content: SAVED, saved: true, baseVersion: textVersion(FIRST) };
+      await replaceDocumentContent(project.server.hocuspocus, save, project.persistence);
+
+      const again = await replaceDocumentContent(project.server.hocuspocus, save, project.persistence);
+
+      expect(again).toEqual({ kind: 'applied' });
+      expect(await project.read()).toBe(SAVED);
     } finally {
       await project.cleanup();
     }

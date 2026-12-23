@@ -2,6 +2,7 @@ import {
   ApplyOutcomeUnknownError,
   CollaborativeDocumentUnavailableError,
   DeadlineExceededError,
+  TextChangedError,
 } from '@asciidocollab/domain';
 import type {
   ActiveAgent,
@@ -122,6 +123,19 @@ function neverSent(error: unknown): boolean {
   const cause: unknown = error.cause;
   const code: unknown = typeof cause === 'object' && cause !== null ? Reflect.get(cause, 'code') : undefined;
   return typeof code === 'string' && NOT_SENT_CODES.has(code);
+}
+
+/**
+ * Reads the version a save's answer names when the live text moved on from the version it was made against.
+ *
+ * @param body - The collaboration server's answer to a save.
+ * @returns The live text's version, or null when the save was taken.
+ */
+function changedTextVersion(body: unknown): string | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const changed: unknown = Reflect.get(body, 'changed');
+  const version: unknown = Reflect.get(body, 'version');
+  return changed === true && typeof version === 'string' ? version : null;
 }
 
 /**
@@ -284,18 +298,22 @@ export class HttpCollaborativeContentEditor
    * @param projectId - The project that owns the document.
    * @param yjsStateId - The document's room.
    * @param content - The saved text, with the line endings the file is to have.
+   * @param baseVersion - The version of the text the save was made against, if any.
    * @returns Success once the collab server answered; "unavailable" when it refused or could not be
-   *   reached, nothing written; "outcome unknown" when the answer was lost and the save may have landed.
-   *   Never a throw.
+   *   reached, nothing written; "text changed" with the live version when the live text moved on from
+   *   `baseVersion`, nothing written; "outcome unknown" when the answer was lost and the save may have
+   *   landed. Never a throw.
    */
-  async saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string): Promise<Result<void, SaveHandOffError>> {
+  async saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string, baseVersion?: string): Promise<Result<void, SaveHandOffError>> {
     const exchanged = await this.exchange(
       COLLAB_APPLY_FULL_CONTENT_PATH,
-      { projectId: projectId.value, yjsStateId: yjsStateId.value, content, saved: true },
+      { projectId: projectId.value, yjsStateId: yjsStateId.value, content, saved: true, ...(baseVersion === undefined ? {} : { baseVersion }) },
       this.config.timeoutMs ?? 5000,
     );
     if (exchanged.kind === 'refused') return { success: false, error: new CollaborativeDocumentUnavailableError() };
     if (exchanged.kind === 'lost') return { success: false, error: new ApplyOutcomeUnknownError() };
+    const changed = changedTextVersion(exchanged.body);
+    if (changed !== null) return { success: false, error: new TextChangedError(changed) };
     return { success: true, value: undefined };
   }
 

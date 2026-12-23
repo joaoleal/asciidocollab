@@ -3,13 +3,15 @@ import { YjsStateId } from '../../value-objects/ids/yjs-state-id';
 import { Result } from '../../types/result';
 import { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
 import { ApplyOutcomeUnknownError } from '../../errors/content/apply-outcome-unknown';
+import { TextChangedError } from '../../errors/content/text-changed';
 
 /**
  * Why a save was not confirmed: refused before it ran, so nothing was written
- * (`CollaborativeDocumentUnavailableError`), or sent with its answer lost on the way back, so it may have
- * landed (`ApplyOutcomeUnknownError`).
+ * (`CollaborativeDocumentUnavailableError`); refused because the live text moved on from the version the
+ * save was made against, nothing written (`TextChangedError`); or sent with its answer lost on the way
+ * back, so it may have landed (`ApplyOutcomeUnknownError`).
  */
-export type SaveHandOffError = CollaborativeDocumentUnavailableError | ApplyOutcomeUnknownError;
+export type SaveHandOffError = CollaborativeDocumentUnavailableError | TextChangedError | ApplyOutcomeUnknownError;
 
 /**
  * Port for a whole-file save that the collaboration server lands and writes itself.
@@ -26,11 +28,15 @@ export interface CollaborativeContentSaver {
    * @param projectId - The project that owns the document.
    * @param yjsStateId - The Yjs state identifier of the document's collaborative room.
    * @param content - The whole saved text, with the line endings the file is to have.
+   * @param baseVersion - The version of the text the save was made against (see `textVersion`). When
+   *   given, the save lands only while the live text is still at that version, or already holds
+   *   `content`; left out, the save replaces whatever the document holds.
    * @returns Success once the document holds the text and the file has it, or waits for git to be done
    *   with the project's files; "unavailable" when the collaboration server could not be reached or
-   *   refused, nothing written; "outcome unknown" when the answer was lost (a timeout, a broken
+   *   refused, nothing written; "text changed", with the live version, when the live text moved on from
+   *   `baseVersion`, nothing written; "outcome unknown" when the answer was lost (a timeout, a broken
    *   connection), the save perhaps landed. Saving the same text again is harmless, so a caller confirms a
    *   lost save by offering it again.
    */
-  saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string): Promise<Result<void, SaveHandOffError>>;
+  saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string, baseVersion?: string): Promise<Result<void, SaveHandOffError>>;
 }

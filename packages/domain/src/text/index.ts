@@ -18,3 +18,4 @@ export { changedPlaces, CHANGED_PLACES_MAX, linesChanged, linesClaimed, type Cha
 export { composeEdits } from './compose-edits';
 export { composeJournaledEdits, textBefore, type JournaledEdit } from './journaled-edit';
 export { changedRegions, TextPlaces, type SectionLines } from './text-anchor';
+export { textVersion } from './text-version';

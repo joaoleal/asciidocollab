@@ -69,6 +69,8 @@ interface ThemeEditorProperties {
   fileNodeId?: string;
   /** ETag from the initial content GET, so external-change polling works from first load. */
   initialEtag?: string | null;
+  /** The version of the text loaded (`Text-Version`), which every REST autosave is made against. */
+  initialTextVersion?: string | null;
   /**
    * Collaboration connection state, when the file is a collaborative document whose binding is not
    * currently present (connecting, reconnecting). Its presence means the file is on the collab path
@@ -136,6 +138,7 @@ export function ThemeEditor({
   projectId,
   fileNodeId,
   initialEtag,
+  initialTextVersion,
   collab,
   connectionState,
   refusalNotice,
@@ -182,6 +185,7 @@ export function ThemeEditor({
     projectId: projectId ?? '',
     fileNodeId: fileNodeId ?? '',
     initialEtag: initialEtag ?? undefined,
+    initialTextVersion,
     enabled: !onCollabPath && projectId !== undefined && fileNodeId !== undefined,
     onDraftRecovered: setDraft,
   });

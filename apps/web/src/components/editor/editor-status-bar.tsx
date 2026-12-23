@@ -8,6 +8,7 @@ const STATE_LABELS: Record<EditorSaveState, string> = {
   saving:  'Saving…',
   unsaved: 'Unsaved',
   held:    'Not saved yet: git is changing the files. Saved when it is done.',
+  conflict: 'Not saved: the file changed since you opened it. Your text is kept as a draft; open the file again to restore it.',
   error:   'Error',
 };
 
@@ -16,6 +17,7 @@ const STATE_CLASSES: Record<EditorSaveState, string> = {
   saving:  'text-muted-foreground',
   unsaved: 'text-[hsl(var(--warning))]',
   held:    'text-[hsl(var(--warning))]',
+  conflict: 'text-destructive',
   saved:   'text-[hsl(var(--success))]',
 };
 
@@ -65,7 +67,7 @@ export function EditorStatusBar({
       </div>
       <div className="ml-auto flex flex-wrap items-center gap-x-3">
         {grammarStatus}
-        <span role={saveState === 'held' ? 'status' : undefined} className={STATE_CLASSES[saveState]}>
+        <span role={saveState === 'held' || saveState === 'conflict' ? 'status' : undefined} className={STATE_CLASSES[saveState]}>
           {STATE_LABELS[saveState]}
         </span>
         {saveState === 'error' && (

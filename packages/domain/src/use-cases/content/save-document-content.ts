@@ -21,11 +21,23 @@ import { requireMemberAndFileNode } from './content-helpers';
 import { ActiveCollaborationSessionError } from '../../errors/content/active-collaboration-session';
 import { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
 import { ApplyOutcomeUnknownError } from '../../errors/content/apply-outcome-unknown';
+import { TextChangedError } from '../../errors/content/text-changed';
+import { textVersion } from '../../text/text-version';
 import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
 import { Document } from '../../entities/document';
 import { Timestamps } from '../../value-objects/common/timestamps';
 import { randomUUID } from 'crypto';
+
+/**
+ * Tells whether a stored file moved on from the version a save was made against, and is not already the
+ * saved text.
+ */
+function movedOnFrom(baseVersion: string | undefined, stored: Buffer | null, saved: Buffer): string | null {
+  if (baseVersion === undefined || stored === null || stored.equals(saved)) return null;
+  const current = textVersion(stored.toString('utf8'));
+  return current === baseVersion || current === textVersion(saved.toString('utf8')) ? null : current;
+}
 
 /** The content to save, with the stored file's line endings unless it brings its own. */
 function inLineEndingsOf(stored: Buffer | null, content: Buffer): Buffer {
@@ -58,6 +70,10 @@ const WRITER_ROLES: ReadonlySet<string> = new Set(['owner', 'editor']);
  * landed: the same text is offered again, which confirms it, and when no try is confirmed the outcome is
  * reported as unknown, never as nothing saved. Bytes that are not text,
  * and a deployment without a collaboration server, are written to the file directly.
+ *
+ * A save made against the version of the text the editor loaded ({@link textVersion}) lands only while
+ * the text is still at that version: an agent's edit made since, through the collaboration server, is
+ * never replaced unseen. The save is then refused with the version the text is at, nothing written.
  */
 export class SaveDocumentContentUseCase {
   /**
@@ -90,9 +106,12 @@ export class SaveDocumentContentUseCase {
    * @param fileNodeId - The text file saved.
    * @param content - Its whole new content.
    * @param context - Where the request came from, for the audit.
-   * @returns The new content id; or a refusal for a non-member or viewer, a missing file or document, a
-   *   browser in the document's room, a collaboration server that could not take the save, or an outcome
-   *   unknown when it may have taken it unconfirmed.
+   * @param baseVersion - The version of the text the save was made against; left out, the save replaces
+   *   whatever the document holds.
+   * @returns The new content id and the version of the saved text; or a refusal for a non-member or
+   *   viewer, a missing file or document, a browser in the document's room, a text that moved on from
+   *   `baseVersion` (with its version now), a collaboration server that could not take the save, or an
+   *   outcome unknown when it may have taken it unconfirmed.
    * @throws {Error} Only when the content version cannot be stored after the file was written.
    */
   async execute(
@@ -101,7 +120,8 @@ export class SaveDocumentContentUseCase {
     fileNodeId: FileNodeId,
     content: Buffer,
     context?: RequestContext,
-  ): Promise<Result<{ contentId: string }, DomainError>> {
+    baseVersion?: string,
+  ): Promise<Result<{ contentId: string; version: string }, DomainError>> {
     const access = await requireMemberAndFileNode(this.projectMemberRepo, this.fileNodeRepo, projectId, actorId, fileNodeId);
     if (!access.success) return access;
     const { fileNode } = access;
@@ -125,13 +145,15 @@ export class SaveDocumentContentUseCase {
       const stored = await this.fileStore.read(projectId, fileNode.path);
       saved = inLineEndingsOf(stored, content);
       if (this.collaborativeContentSaver === undefined || !isEditableTextContent(saved)) {
+        const current = movedOnFrom(baseVersion, stored, saved);
+        if (current !== null) return { success: false, error: new TextChangedError(current) };
         await this.fileStore.write(projectId, fileNode.path, saved);
       }
     } catch {
       return { success: false, error: new FileNodeNotFoundError(fileNodeId.value) };
     }
     if (this.collaborativeContentSaver !== undefined && isEditableTextContent(saved)) {
-      const handedOff = await this.handOff(this.collaborativeContentSaver, projectId, document, saved);
+      const handedOff = await this.handOff(this.collaborativeContentSaver, projectId, document, saved, baseVersion);
       if (handedOff !== null) return { success: false, error: handedOff };
     }
 
@@ -158,7 +180,7 @@ export class SaveDocumentContentUseCase {
       this.logger,
     );
 
-    return { success: true, value: { contentId: updated.contentId.value } };
+    return { success: true, value: { contentId: updated.contentId.value, version: textVersion(saved.toString('utf8')) } };
   }
 
   /**
@@ -184,21 +206,25 @@ export class SaveDocumentContentUseCase {
   /**
    * Offers the saved text to the collaboration server until it confirms it, at most
    * {@link SAVE_HAND_OFF_ATTEMPTS} times. A try whose answer was lost may have landed; offering the same
-   * text again is harmless and confirms it.
+   * text again is harmless and confirms it, since the collaboration server takes a text it holds already
+   * whatever version the save was made against. A text that moved on is not tried again.
    *
-   * @returns Null once a try was confirmed; "unavailable" when every try was refused, so nothing was
-   *   written; "outcome unknown" when some try may have landed. Either failure is logged.
+   * @returns Null once a try was confirmed; "text changed" when the live text moved on from `baseVersion`,
+   *   nothing written; "unavailable" when every try was refused, so nothing was written; "outcome unknown"
+   *   when some try may have landed. Either of the last two is logged.
    */
   private async handOff(
     saver: CollaborativeContentSaver,
     projectId: ProjectId,
     document: Document,
     saved: Buffer,
-  ): Promise<CollaborativeDocumentUnavailableError | ApplyOutcomeUnknownError | null> {
+    baseVersion: string | undefined,
+  ): Promise<CollaborativeDocumentUnavailableError | TextChangedError | ApplyOutcomeUnknownError | null> {
     let lost = false;
     for (let attempt = 1; attempt <= SAVE_HAND_OFF_ATTEMPTS; attempt += 1) {
-      const taken = await saver.saveContent(projectId, document.yjsStateId, saved.toString('utf8'));
+      const taken = await saver.saveContent(projectId, document.yjsStateId, saved.toString('utf8'), baseVersion);
       if (taken.success) return null;
+      if (taken.error instanceof TextChangedError) return taken.error;
       if (taken.error instanceof ApplyOutcomeUnknownError) lost = true;
     }
     const details = { attempts: SAVE_HAND_OFF_ATTEMPTS, projectId: projectId.value, documentId: document.id.value };

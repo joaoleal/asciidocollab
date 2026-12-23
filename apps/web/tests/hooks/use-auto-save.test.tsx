@@ -222,6 +222,105 @@ test('keeps the draft and sends the same text again when the server cannot confi
   expect(result.current.saveState).toBe('saved');
 });
 
+/** Lets the autosave debounce run out and the save it sends be answered. */
+async function settleSave() {
+  await act(async () => {
+    jest.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('a save made against the version of the text the editor loaded', () => {
+  const versioned = { ...defaultOptions, initialTextVersion: 'sha256:loaded' };
+  const textChanged = {
+    ok: false,
+    status: 409,
+    headers: { get: () => null },
+    json: async () => ({ error: { code: 'TEXT_CHANGED', message: 'The file changed since it was opened.', currentVersion: 'sha256:agent' } }),
+  };
+
+  test('names the loaded version, then the version each save answers', async () => {
+    mockFetch.mockResolvedValue({ ok: true, status: 204, headers: { get: (name: string) => (name === 'Text-Version' ? 'sha256:first-save' : null) } });
+    const { result } = renderHook(() => useAutoSave(versioned));
+
+    act(() => result.current.save('first'));
+    await settleSave();
+    act(() => result.current.save('second'));
+    await settleSave();
+
+    const sent = mockFetch.mock.calls.map(([, init]) => init.headers['If-Text-Version']);
+    expect(sent).toEqual(['sha256:loaded', 'sha256:first-save']);
+  });
+
+  test('keeps the draft, says the file changed and never sends it again by itself, when the text changed since', async () => {
+    mockFetch.mockResolvedValue(textChanged);
+    const onExternalChange = jest.fn();
+    const { result } = renderHook(() => useAutoSave({ ...versioned, onExternalChange }));
+
+    act(() => result.current.save('= What the person typed'));
+    await settleSave();
+
+    expect(result.current.saveState).toBe('conflict');
+    expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBe('= What the person typed');
+    expect(onExternalChange).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      jest.advanceTimersByTime(60_000);
+      await Promise.resolve();
+    });
+    expect(mockFetch.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+  });
+
+  test('keeps refusing what is typed next, with the newest text kept as the draft, until the file is read again', async () => {
+    mockFetch.mockResolvedValue(textChanged);
+    const { result } = renderHook(() => useAutoSave(versioned));
+
+    act(() => result.current.save('= Typed first'));
+    await settleSave();
+    act(() => result.current.save('= Typed next'));
+    await settleSave();
+
+    const sent = mockFetch.mock.calls.map(([, init]) => init.headers['If-Text-Version']);
+    expect(sent).toEqual(['sha256:loaded', 'sha256:loaded']);
+    expect(result.current.saveState).toBe('conflict');
+    expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBe('= Typed next');
+  });
+
+  test('sends a save again against the version its own earlier save answered, when that save landed first', async () => {
+    let answerFirst!: (value: unknown) => void;
+    mockFetch
+      .mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }))
+      .mockResolvedValueOnce(textChanged)
+      .mockResolvedValue({ ok: true, status: 204, headers: { get: (name: string) => (name === 'Text-Version' ? 'sha256:second' : null) } });
+    const { result } = renderHook(() => useAutoSave(versioned));
+
+    act(() => result.current.save('first'));
+    await settleSave();
+    act(() => result.current.save('second'));
+    await settleSave();
+    await act(async () => {
+      answerFirst({ ok: true, status: 204, headers: { get: (name: string) => (name === 'Text-Version' ? 'sha256:first' : null) } });
+      for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+    });
+
+    const sent = mockFetch.mock.calls.map(([, init]) => [init.body, init.headers['If-Text-Version']]);
+    expect(sent).toEqual([['first', 'sha256:loaded'], ['second', 'sha256:loaded'], ['second', 'sha256:first']]);
+    expect(result.current.saveState).toBe('saved');
+  });
+
+  test('names the version with the text sent as the editor closes', () => {
+    const { result, unmount } = renderHook(() => useAutoSave(versioned));
+
+    act(() => result.current.save('edit made just before leaving'));
+    act(() => { unmount(); });
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ keepalive: true, headers: { 'Content-Type': 'text/plain', 'If-Text-Version': 'sha256:loaded' } }),
+    );
+  });
+});
+
 // ── Test 5: beforeunload listener registered when unsaved/error ───────────────
 
 test('beforeunload listener is registered when saveState is "unsaved" or "error"', () => {

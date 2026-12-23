@@ -186,6 +186,8 @@ interface AsciiDocEditorProperties {
    *  so it works from first load without requiring a save first.
    */
   initialEtag?: string | null;
+  /** The version of the text loaded (`Text-Version`), which every REST autosave is made against. */
+  initialTextVersion?: string | null;
   /**
    * When false, the file is another kind of text (Markdown, `.gitignore`, JSON…): the AsciiDoc toolbar,
    * language and features are off and the file gets the language its name matches, or plain text.
@@ -364,6 +366,7 @@ export function AsciiDocEditor({
   fileNodeId,
   onGrammarStateChange,
   initialEtag,
+  initialTextVersion,
   isAsciiDoc = true,
   softWrap: softWrapProperty,
   minimapEnabled: minimapEnabledProperty,
@@ -507,6 +510,7 @@ export function AsciiDocEditor({
     projectId: projectId ?? '',
     fileNodeId: fileNodeId ?? '',
     initialEtag: initialEtag ?? undefined,
+    initialTextVersion,
     // Collab path: the collaboration server owns persistence — disable autosave/poll/draft.
     enabled: !onCollabPath,
     onExternalChange: handleExternalChange,

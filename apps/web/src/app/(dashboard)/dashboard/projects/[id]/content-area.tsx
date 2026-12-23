@@ -241,6 +241,7 @@ export function ContentArea({
         projectId={projectId}
         fileNodeId={selectedFile.nodeId}
         initialEtag={contentState.etag}
+        initialTextVersion={contentState.textVersion ?? null}
         collab={collab ? { doc: collab.doc, awareness: collab.awareness, yjsStateId: collab.yjsStateId } : null}
         connectionState={connectionState}
         refusalNotice={refusalNotice}
@@ -262,6 +263,7 @@ export function ContentArea({
       gitConnected={gitConnected}
       onGrammarStateChange={onGrammarStateChange}
       initialEtag={contentState.etag}
+      initialTextVersion={contentState.textVersion ?? null}
       isAsciiDoc={isAsciiDocFile(selectedFile.nodeName)}
       spellcheckLanguage={projectLanguage}
       onScrollLine={onScrollLine}

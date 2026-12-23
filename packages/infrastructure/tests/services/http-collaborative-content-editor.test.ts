@@ -1,4 +1,4 @@
-import { ApplyOutcomeUnknownError, CollaborativeDocumentUnavailableError, ProjectId, YjsStateId } from '@asciidocollab/domain';
+import { ApplyOutcomeUnknownError, CollaborativeDocumentUnavailableError, ProjectId, TextChangedError, YjsStateId } from '@asciidocollab/domain';
 import {
   HttpCollaborativeContentEditor,
   COLLAB_APPLY_EDITS_PATH,
@@ -261,6 +261,27 @@ describe('HttpCollaborativeContentEditor', () => {
       expect(url).toBe(`http://127.0.0.1:4003${COLLAB_APPLY_FULL_CONTENT_PATH}`);
       expect(init.headers['x-collab-internal-secret']).toBe('s3cret');
       expect(JSON.parse(init.body)).toEqual({ projectId: projectId.value, yjsStateId: yjsStateId.value, content: saved, saved: true });
+    });
+
+    it('sends the version the save was made against, when there is one', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock });
+
+      const result = await editor.saveContent(projectId, yjsStateId, saved, 'sha256:loaded');
+
+      expect(result.success).toBe(true);
+      const [, init] = fetchMock.mock.calls[0];
+      expect(JSON.parse(init.body)).toEqual({ projectId: projectId.value, yjsStateId: yjsStateId.value, content: saved, saved: true, baseVersion: 'sha256:loaded' });
+    });
+
+    it('reports a live text that moved on from that version, with the version it is at, nothing written', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ changed: true, version: 'sha256:agent' }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock });
+
+      const result = await editor.saveContent(projectId, yjsStateId, saved, 'sha256:loaded');
+
+      expect(result).toEqual({ success: false, error: new TextChangedError('sha256:agent') });
+      if (!result.success && result.error instanceof TextChangedError) expect(result.error.currentVersion).toBe('sha256:agent');
     });
 
     it.each([

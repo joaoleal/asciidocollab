@@ -41,10 +41,12 @@ export class ContentNotSavedError extends Error {
   /**
    * @param code - The server's error code.
    * @param message - The server's explanation.
+   * @param currentVersion - For a text that changed since it was loaded (`TEXT_CHANGED`), the version it is at now.
    */
   constructor(
     public readonly code: string,
     message: string,
+    public readonly currentVersion: string | null = null,
   ) {
     super(message);
     this.name = 'ContentNotSavedError';
@@ -52,31 +54,55 @@ export class ContentNotSavedError extends Error {
 }
 
 /**
+ * The headers of a text save. A save that names the version of the text it was made against is refused,
+ * nothing saved, when the text moved on since, an agent's edit for instance; one that names none replaces
+ * whatever the file holds.
+ *
+ * @param baseVersion - The version of the text the save was made against, if known.
+ * @returns The request headers.
+ */
+export function contentSaveHeaders(baseVersion?: string | null): Record<string, string> {
+  return { 'Content-Type': 'text/plain', ...(baseVersion ? { 'If-Text-Version': baseVersion } : {}) };
+}
+
+/**
  * Saves updated text content for a document file.
- *  Returns the ETag from the response so callers can seed external-change polling.
+ *
+ * @param projectId - The project the file is in.
+ * @param fileNodeId - The file saved.
+ * @param content - Its whole new text.
+ * @param baseVersion - The version of the text the save was made against, if known.
+ * @returns The ETag, which seeds external-change polling, and the version of the saved text, which the
+ *   next save is made against.
+ * @throws {ContentNotSavedError} When the server turns the save down; `TEXT_CHANGED` carries the version
+ *   the text is at now.
  */
 export async function saveDocumentContent(
   projectId: string,
   fileNodeId: string,
   content: string,
-): Promise<{ etag: string | null }> {
+  baseVersion?: string | null,
+): Promise<{ etag: string | null; version?: string }> {
   const response = await fetch(
     fileContentUrl(projectId, fileNodeId),
     {
       method: 'PUT',
       credentials: 'include',
-      headers: { 'Content-Type': 'text/plain' },
+      headers: contentSaveHeaders(baseVersion),
       body: content,
     },
   );
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
+    const currentVersion: unknown = body?.error?.currentVersion;
     throw new ContentNotSavedError(
       body?.error?.code ?? 'ERROR',
       body?.error?.message ?? `Failed to save content: ${response.status}`,
+      typeof currentVersion === 'string' ? currentVersion : null,
     );
   }
 
-  return { etag: response.headers.get('ETag') };
+  const version = response.headers.get('Text-Version');
+  return { etag: response.headers.get('ETag'), ...(version === null ? {} : { version }) };
 }

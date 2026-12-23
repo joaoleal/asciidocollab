@@ -4,14 +4,21 @@ import {
   EXTERNAL_CHANGE_POLL_INTERVAL_MS,
   OFFLINE_QUEUE_KEY_PREFIX,
 } from '@/lib/editor-config';
-import { saveDocumentContent, fileContentUrl } from '@/lib/api/file-content';
+import { ContentNotSavedError, contentSaveHeaders, saveDocumentContent, fileContentUrl } from '@/lib/api/file-content';
 import { isRefusedDuringGit } from '@/lib/git/refused-during-git';
 
 /**
  * Represents the current document save state in the editor. `held` is a save the server refused because git
- * is working in the project's files: it is tried again until git is done.
+ * is working in the project's files: it is tried again until git is done. `conflict` is a save refused
+ * because the text changed since the editor loaded it, an agent's edit for instance: the text is kept as a
+ * draft and never sent again by itself, so the newer text is never replaced unseen.
  */
-export type EditorSaveState = 'saved' | 'saving' | 'unsaved' | 'held' | 'error';
+export type EditorSaveState = 'saved' | 'saving' | 'unsaved' | 'held' | 'conflict' | 'error';
+
+/** Tells whether the server refused a save because the text changed since the editor loaded it. */
+function isTextChanged(error: unknown): boolean {
+  return error instanceof ContentNotSavedError && error.code === 'TEXT_CHANGED';
+}
 
 interface UseAutoSaveOptions {
   projectId: string;
@@ -21,6 +28,12 @@ interface UseAutoSaveOptions {
    *  polling works from first load, without requiring a save first.
    */
   initialEtag?: string;
+  /**
+   * The version of the text the editor loaded (the `Text-Version` of `GET /content`). Every save is made
+   * against it, then against the version the last save answered, so a text changed meanwhile is refused
+   * rather than replaced.
+   */
+  initialTextVersion?: string | null;
   /**
    * When false, the hook is fully inert: no PUT saves, no ETag polling, no
    * localStorage drafts, no `beforeunload`/unmount keepalive. Used on the collab
@@ -44,6 +57,7 @@ export function useAutoSave({
   projectId,
   fileNodeId,
   initialEtag,
+  initialTextVersion,
   enabled = true,
   onExternalChange,
   onDraftRecovered,
@@ -61,6 +75,10 @@ export function useAutoSave({
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const storedEtag = useRef<string | null>(initialEtag ?? null);
+  // The version of the text the next save is made against.
+  const baseVersion = useRef<string | null>(initialTextVersion ?? null);
+  // The saves sent and not yet answered.
+  const savesUnderWay = useRef(new Set<Promise<unknown>>());
 
   const draftKey = OFFLINE_QUEUE_KEY_PREFIX + fileNodeId;
   const url = fileContentUrl(projectId, fileNodeId);
@@ -70,8 +88,13 @@ export function useAutoSave({
     const myGeneration = saveGeneration.current;
     savesInFlight.current += 1;
     setSaveState('saving');
+    const sentBase = baseVersion.current;
+    const request = saveDocumentContent(projectId, fileNodeId, content, sentBase);
+    savesUnderWay.current.add(request);
     try {
-      const { etag } = await saveDocumentContent(projectId, fileNodeId, content);
+      const { etag, version } = await request;
+      // Whichever save landed last moved the text, so the next one is made against it, stale or not.
+      if (version !== undefined) baseVersion.current = version;
       // Discard stale results: a newer save already completed while this one was in-flight.
       if (myGeneration !== saveGeneration.current) return;
       if (etag) storedEtag.current = etag;
@@ -83,12 +106,27 @@ export function useAutoSave({
     } catch (error) {
       if (myGeneration !== saveGeneration.current) return;
       localStorage.setItem(draftKey, content);
+      if (isTextChanged(error)) {
+        // This editor's own earlier save, still under way when this one went, may be what moved the text:
+        // once those are answered, a base they moved on is tried again.
+        await Promise.allSettled([...savesUnderWay.current].filter((other) => other !== request));
+        if (myGeneration !== saveGeneration.current) return;
+        if (baseVersion.current !== sentBase) {
+          void performSave(content);
+          return;
+        }
+        // Someone else changed it: sending it again would be refused again, or replace a text the person has not seen.
+        setSaveState('conflict');
+        onExternalChange?.();
+        return;
+      }
       setSaveState(isRefusedDuringGit(error) ? 'held' : 'error');
       scheduleRetry(content);
     } finally {
+      savesUnderWay.current.delete(request);
       savesInFlight.current -= 1;
     }
-  }, [projectId, fileNodeId, draftKey]);
+  }, [projectId, fileNodeId, draftKey, onExternalChange]);
 
   function scheduleRetry(content: string) {
     if (retryTimer.current) clearTimeout(retryTimer.current);
@@ -132,7 +170,7 @@ export function useAutoSave({
         if (localStorage.getItem(draftKey) !== null) localStorage.setItem(draftKey, pendingContent.current);
         void fetch(url, {
           method: 'PUT',
-          headers: { 'Content-Type': 'text/plain' },
+          headers: contentSaveHeaders(baseVersion.current),
           credentials: 'include',
           body: pendingContent.current,
           keepalive: true,
@@ -232,7 +270,7 @@ export function useAutoSave({
         const keepAsDraft = () => localStorage.setItem(draftKey, content);
         void fetch(url, {
           method: 'PUT',
-          headers: { 'Content-Type': 'text/plain' },
+          headers: contentSaveHeaders(baseVersion.current),
           credentials: 'include',
           body: content,
           keepalive: true,

@@ -7,6 +7,9 @@ import { Result } from '../../../src/types/result';
 import { CollaborativeDocumentUnavailableError } from '../../../src/errors/content/collaborative-document-unavailable';
 import { ApplyOutcomeUnknownError } from '../../../src/errors/content/apply-outcome-unknown';
 import type { SaveHandOffError } from '../../../src/ports/storage/collaborative-content-saver';
+import { TextChangedError } from '../../../src/errors/content/text-changed';
+import { textVersion } from '../../../src/text/text-version';
+import { withUnixLineEndings } from '@asciidocollab/asciidoc-core';
 
 /**
  * In-memory {@link CollaborativeContentWriter}, {@link CollaborativeContentReader} and
@@ -15,7 +18,8 @@ import type { SaveHandOffError } from '../../../src/ports/storage/collaborative-
  * landing: `replaceContent` makes the live text `targetContent`, followed by whatever was typed at its
  * end beyond `baseContent` ({@link typeAtEnd}). How a change is woven into text typed elsewhere is the
  * real collaboration server's concern. `saveContent` makes the live text the saved one and records what
- * the collaboration server wrote into the file ({@link savedFileFor}).
+ * the collaboration server wrote into the file ({@link savedFileFor}); given the version the save was made
+ * against, it refuses while the live text is at another one and does not hold the save already.
  */
 export class InMemoryCollaborativeContentWriter
   implements CollaborativeContentWriter, CollaborativeContentReader, CollaborativeContentSaver
@@ -72,10 +76,16 @@ export class InMemoryCollaborativeContentWriter
     return { success: true, value: this.documents.get(key(projectId, yjsStateId)) ?? null };
   }
 
-  async saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string): Promise<Result<void, SaveHandOffError>> {
+  async saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string, baseVersion?: string): Promise<Result<void, SaveHandOffError>> {
     this.saveAttempts += 1;
     const failure = this.saveFailures.shift();
     if (failure === 'refused') return { success: false, error: new CollaborativeDocumentUnavailableError() };
+    // The live text is checked against the version the save was made against, unless it holds the save already.
+    const live = this.documents.get(key(projectId, yjsStateId));
+    if (baseVersion !== undefined && live !== undefined && withUnixLineEndings(live) !== withUnixLineEndings(content)) {
+      const liveVersion = textVersion(live);
+      if (liveVersion !== baseVersion) return { success: false, error: new TextChangedError(liveVersion) };
+    }
     this.documents.set(key(projectId, yjsStateId), content);
     this.savedFiles.set(key(projectId, yjsStateId), content);
     if (failure === 'lost') return { success: false, error: new ApplyOutcomeUnknownError() };
