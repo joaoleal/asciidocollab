@@ -4,7 +4,7 @@ import * as React from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utilities";
-import { OVERLAY_MOTION } from "./motion";
+import { OVERLAY_ENTER_MOTION } from "./motion";
 import { SCROLL_AREA_CLASS } from "./scroll-area";
 import { Tooltip } from "./tooltip";
 
@@ -213,7 +213,7 @@ export function Select<Value extends string>({
             collisionPadding={8}
             className={cn(
               "z-[60] max-h-[min(24rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] max-w-[min(40rem,calc(100vw-1rem))] overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md",
-              OVERLAY_MOTION,
+              OVERLAY_ENTER_MOTION,
               "origin-[var(--radix-select-content-transform-origin)]"
             )}
           >

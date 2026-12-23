@@ -68,6 +68,14 @@ test.describe('Menus and dialogs that animate', () => {
     await expect(page.getByPlaceholder('Find file…')).toBeFocused();
     await page.keyboard.type('intro');
     await expect(page.getByPlaceholder('Find file…')).toHaveValue('intro');
+
+    // The same with the search already open and the focus elsewhere, and the pointer moving off the entry.
+    await page.getByRole('button', { name: 'next match' }).focus();
+    await page.getByRole('button', { name: 'actions' }).first().click();
+    await menu.getByRole('menuitem', { name: 'Find File' }).click();
+    await page.mouse.move(600, 500);
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByPlaceholder('Find file…')).toBeFocused();
   });
 
   test('a double click on Delete deletes once and does not bring the question back', async ({ page }) => {

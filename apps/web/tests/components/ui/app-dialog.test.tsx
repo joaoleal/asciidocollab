@@ -46,6 +46,28 @@ describe('AppDialog', () => {
     expect(dialog.querySelector('[data-dialog-body]')).not.toHaveClass('overflow-y-auto');
   });
 
+  test('keeps its content while it fades out, though the caller has already dropped it', () => {
+    // jsdom runs no animations; Radix keeps the dialog mounted as long as the style names one for leaving.
+    const original = globalThis.getComputedStyle;
+    // It reads the name from one live style object, hence a getter.
+    const styles = jest.spyOn(globalThis, 'getComputedStyle').mockImplementation((element) =>
+      Object.defineProperty(original(element), 'animationName', {
+        configurable: true,
+        get: () => (element instanceof HTMLElement && element.dataset.state === 'closed' ? 'overlay-out' : 'overlay-in'),
+      }),
+    );
+    try {
+      const shell = { onOpenChange: jest.fn(), icon: GitBranch, title: 'Move file', footer: null };
+      const { rerender } = render(<AppDialog {...shell} open description="To chapters/one.adoc" error="It already exists.">Body</AppDialog>);
+      rerender(<AppDialog {...shell} open={false} description="To " error={null} />);
+      expect(screen.getByText('To chapters/one.adoc')).toBeInTheDocument();
+      expect(screen.getByText('It already exists.')).toBeInTheDocument();
+      expect(screen.getByText('Body')).toBeInTheDocument();
+    } finally {
+      styles.mockRestore();
+    }
+  });
+
   test('leaves no gap for a body that has nothing in it', () => {
     const { dialog } = renderDialog({}, null);
     expect(dialog.querySelector('[data-dialog-body]')).toBeNull();

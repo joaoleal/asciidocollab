@@ -207,6 +207,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     operationError,
     setOperationError,
     findOpen,
+    findFocusRequest,
     openFind,
     find,
     handleKeyDown,
@@ -571,6 +572,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
         <>
           {findOpen && (
             <FindPanel
+              focusRequest={findFocusRequest}
               query={find.query}
               onQueryChange={handleQueryChange}
               matchCount={find.matchCount}

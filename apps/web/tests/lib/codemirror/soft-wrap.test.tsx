@@ -23,6 +23,20 @@ describe('softWrapExtensions', () => {
     view.destroy();
   });
 
+  test('a line with a tab does not hang, so its tabs keep their width; the mark follows the text', () => {
+    const { line, view } = firstLine(true);
+    expect(line).not.toHaveClass('cm-tabbed-line');
+    view.dispatch({ changes: { from: 0, insert: '\t' } });
+    const tabbed = view.contentDOM.querySelector('.cm-line');
+    if (tabbed === null) throw new Error('no line rendered');
+    expect(tabbed).toHaveClass('cm-tabbed-line');
+    expect(getComputedStyle(tabbed).textIndent).toMatch(/^0(px)?$/);
+    expect(getComputedStyle(tabbed).paddingLeft).toBe('6px');
+    view.dispatch({ changes: { from: 0, to: 1 } });
+    expect(view.contentDOM.querySelector('.cm-tabbed-line')).toBeNull();
+    view.destroy();
+  });
+
   test('without soft wrap there is no wrapping and no hanging indent', () => {
     const { line, view } = firstLine(false);
     expect(view.contentDOM).not.toHaveClass('cm-lineWrapping');
