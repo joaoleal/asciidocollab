@@ -10,7 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
-import { ExchangeRefusedError } from './agent-api-client.js';
+import { ExchangeRefusedError, secondsIn } from './agent-api-client.js';
 import type { AgentApiClient, AgentApiRequest, AgentApiResponse, AgentApiSession, SubjectCredentials } from './agent-api-client.js';
 import { PROOF_MAX_SKEW_MS, verifyDpopProof } from './dpop.js';
 import { logger } from './logger.js';
@@ -241,10 +241,14 @@ function member(value: unknown, name: string): unknown {
  * @param response - The answer.
  * @param fallbackUploadLimit - The configured upload limit, used when the answer names none.
  * @returns The grant's id, upload limit and projects.
- * @throws {Refusal} When the answer is no grant.
+ * @throws {Refusal} 401 when the token is refused, 429 or 503 when it may be accepted later, 502 when the
+ *   answer is no grant.
  */
 function grantOf(response: AgentApiResponse, fallbackUploadLimit: number): GrantView {
   if (response.status === 401) throw new Refusal(401, 'invalid_token', true);
+  // A pause, agents switched off or a client not approved now: the token itself stays good.
+  if (response.status === 403 || response.status === 503) throw new Refusal(503, undefined, false, secondsIn(response.headers.get('retry-after')));
+  if (response.status === 429) throw new Refusal(429, undefined, false, secondsIn(response.headers.get('retry-after')));
   if (response.status !== 200) throw new Refusal(502);
   let body: unknown;
   try {

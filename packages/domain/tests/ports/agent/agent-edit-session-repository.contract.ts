@@ -41,6 +41,8 @@ export interface AgentEditSessionContractDriver {
   open(grant: SessionGrant, project: SessionProject, at: Date, openLimit?: number): Promise<string | null>;
   // Calls `findOpen`.
   find(grant: SessionGrant, id: string, now: Date): Promise<SessionSnapshot | null>;
+  // Calls `listOpen`, giving the ids in the order returned.
+  listOpen(project: SessionProject, now: Date): Promise<string[]>;
   // Calls `renewOpen`, giving the ids in the order returned.
   renew(grant: SessionGrant, now: Date): Promise<SessionSnapshot[]>;
   // Calls `changeActivity`.
@@ -114,6 +116,16 @@ export function describeAgentEditSessionRepositoryContract(makeDriver: () => Pro
       expect(renewed.map(({ id, expiresAt }) => [id, expiresAt])).toEqual([[older, at(19)], [newer, at(19)]]);
       expect(await driver.renew('first', at(19))).toEqual([]);
       expect(await driver.find('first', older, at(18))).toMatchObject({ expiresAt: at(19) });
+    });
+
+    it('lists the open sessions in a project, of every agent, newest first', async () => {
+      const older = await opened('first', 'first', T0);
+      const closed = await opened('first', 'first', at(1));
+      await opened('first', 'second', at(2));
+      const newer = await opened('second', 'first', at(3));
+      await driver.close('first', closed, at(4));
+      expect(await driver.listOpen('first', at(4))).toEqual([newer, older]);
+      expect(await driver.listOpen('first', at(10))).toEqual([newer]);
     });
 
     it('never shortens a session when an earlier request is renewed late', async () => {

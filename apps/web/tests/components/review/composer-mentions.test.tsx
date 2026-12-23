@@ -111,6 +111,39 @@ describe('naming someone in a comment', () => {
     await waitFor(() => expect(written()).toEqual([{ body: '@Anabel' }]));
   });
 
+  it('tells a hyphenated name from the shorter one picked before, and still names whose something is', async () => {
+    render(<CommentComposer mode="reply" projectId="p1" rootId="r1" />);
+    const field = type('@ana');
+    await screen.findByRole('listbox');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    type('@Ana-Maria, look');
+    fireEvent.click(screen.getByTestId('review-composer-submit'));
+    await waitFor(() => expect(written()).toEqual([{ body: '@Ana-Maria, look' }]));
+
+    type('@ana');
+    await screen.findByRole('listbox');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    type("@Ana's section");
+    fireEvent.click(screen.getByTestId('review-composer-submit'));
+    await waitFor(() => expect(written()).toHaveLength(2));
+    expect(written()[1]).toEqual({ body: "@Ana's section", mentions: [{ userId: 'u1' }] });
+  });
+
+  it('keeps offering names while one that starts like a picked one is typed out', async () => {
+    render(<CommentComposer mode="reply" projectId="p1" rootId="r1" />);
+    const field = type('@ana');
+    await screen.findByRole('listbox');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    type('@Ana and');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    for (const value of ['@Ana and @An', '@Ana and @Ana', '@Ana and @Ana ', '@Ana and @Ana S']) type(value);
+    fireEvent.click(await screen.findByRole('option', { name: 'Ana Silva' }));
+    expect(field).toHaveValue('@Ana and @Ana Silva ');
+    fireEvent.click(screen.getByTestId('review-composer-submit'));
+    await waitFor(() => expect(written()).toHaveLength(1));
+    expect(written()).toEqual([{ body: '@Ana and @Ana Silva', mentions: [{ userId: 'u2' }, { userId: 'u1' }] }]);
+  });
+
   it('tells two people of the same name apart, and names the one picked last or both', async () => {
     const members = ['one', 'two'].map((id) => ({ id, displayName: 'Ana Silva', avatarKey: null, email: `${id}@example.com` }));
     fetchMock.mockImplementation(async (url: string) => answer(url.includes('/mention-candidates') ? { members, agents: [] } : {}));

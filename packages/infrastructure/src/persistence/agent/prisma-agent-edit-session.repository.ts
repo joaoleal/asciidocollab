@@ -140,6 +140,20 @@ export class PrismaAgentEditSessionRepository implements AgentEditSessionReposit
   }
 
   /**
+   * @param projectId - Where the agents work.
+   * @param now - The current time.
+   * @returns The open sessions of every grant there, the newest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  async listOpen(projectId: ProjectId, now: Date): Promise<AgentEditSession[]> {
+    const rows = await this.prisma.agentEditSession.findMany({
+      where: { projectId: projectId.value, ...openAt(now) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => toDomain(row));
+  }
+
+  /**
    * @param grantId - The grant asking.
    * @param id - The session it names.
    * @param activity - What the agent does from now on.

@@ -1,4 +1,4 @@
-import { isAgentAuthorizationPath, isInternalPath } from '@/lib/redirect';
+import { isAgentAuthorizationPath, isAgentRequestPath, isInternalPath } from '@/lib/redirect';
 
 describe('isInternalPath', () => {
   test("'/' is internal", () => {
@@ -59,4 +59,20 @@ describe('isAgentAuthorizationPath', () => {
     expect(isAgentAuthorizationPath('//evil.example/oauth/authorize')).toBe(false);
     expect(isAgentAuthorizationPath('https://evil.example/oauth/authorize')).toBe(false);
   });
+});
+
+describe('isAgentRequestPath', () => {
+  test.each(['/oauth/authorize?client_id=a', '/agent-consent?requestId=r1', '/agent-consent', '/device?user_code=WDJB-MJHT', '/device'])(
+    'accepts %s',
+    (path) => {
+      expect(isAgentRequestPath(path)).toBe(true);
+    },
+  );
+
+  test.each(['/dashboard', '/devices', '/device/x', '/agent-consent/../dashboard', '//evil.example/device', 'https://evil.example/agent-consent', String.raw`/\evil.example/device`])(
+    'refuses %s',
+    (path) => {
+      expect(isAgentRequestPath(path)).toBe(false);
+    },
+  );
 });

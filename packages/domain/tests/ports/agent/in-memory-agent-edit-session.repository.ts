@@ -61,6 +61,12 @@ export class InMemoryAgentEditSessionRepository implements AgentEditSessionRepos
     return this.open(grantId, id, now);
   }
 
+  async listOpen(projectId: ProjectId, now: Date): Promise<AgentEditSession[]> {
+    return [...this.storage.values()]
+      .filter((session) => session.projectId.equals(projectId) && session.isOpenAt(now))
+      .toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || a.id.value.localeCompare(b.id.value));
+  }
+
   async renewOpen(grantId: AgentGrantId, now: Date): Promise<AgentEditSession[]> {
     const due = new Date(now.getTime() + AGENT_EDIT_SESSION_LIFETIME_MS);
     return this.openOf(grantId, now).map((session) =>

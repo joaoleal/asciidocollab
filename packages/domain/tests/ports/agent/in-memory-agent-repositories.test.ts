@@ -417,17 +417,17 @@ describeAgentEditIntentRepositoryContract(async () => {
 });
 
 describeAgentChangeMarkerRepositoryContract(async () => {
-  const repository = new InMemoryAgentChangeMarkerRepository();
-  const documents = { first: DocumentId.create(randomUUID()), second: DocumentId.create(randomUUID()) };
+  const documents = { first: DocumentId.create(randomUUID()), second: DocumentId.create(randomUUID()), elsewhere: DocumentId.create(randomUUID()) };
+  const repository = new InMemoryAgentChangeMarkerRepository((id) => (id.equals(documents.elsewhere) ? PROJECTS.second : PROJECTS.first));
   return {
-    save: (name, marks) =>
+    save: (name, marks, by = 'first') =>
       repository.saveAll(
         marks.map(({ agentName, anchor, appliedAt }) =>
           AgentChangeMarker.create({
             id: AgentChangeMarkerId.create(randomUUID()),
             documentId: documents[name],
             anchorRelPos: new Uint8Array(anchor),
-            grantId: GRANTS.first,
+            grantId: GRANTS[by],
             agentName,
             userId: USERS.alice,
             appliedAt,
@@ -437,6 +437,10 @@ describeAgentChangeMarkerRepositoryContract(async () => {
     list: async (name, limit) => {
       const found = await repository.listForDocument(documents[name], limit);
       return found.map((marker) => ({ agentName: marker.agentName, anchor: [...marker.anchorRelPos], appliedAt: marker.appliedAt }));
+    },
+    lastChanges: async (since) => {
+      const found = await repository.listLastChanges(PROJECTS.first, since);
+      return Object.fromEntries(found.map(({ grantId, appliedAt }) => [grantId.equals(GRANTS.first) ? 'first' : 'second', appliedAt]));
     },
     expireBefore: (cutoff) => repository.expireBefore(cutoff),
   };

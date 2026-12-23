@@ -1,9 +1,12 @@
 import type { AgentActivity, ProjectAgentPolicyMode } from '@asciidocollab/primitives';
 import type { AgentClient } from '../../entities/agent/agent-client';
+import type { AgentEditSession } from '../../entities/agent/agent-edit-session';
 import type { AgentGrant } from '../../entities/agent/agent-grant';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ProjectNotFoundError } from '../../errors/project/project-not-found';
+import type { AgentChangeMarkerRepository, LastDirectChange } from '../../ports/agent/agent-change-marker.repository';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
+import type { AgentEditSessionRepository } from '../../ports/agent/agent-edit-session.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { PendingActionRepository } from '../../ports/agent/pending-action.repository';
 import type { ProjectAgentPolicyRepository } from '../../ports/agent/project-agent-policy.repository';
@@ -49,7 +52,11 @@ export interface ListActiveProjectAgentsDependencies {
   readonly pendingActions: Pick<PendingActionRepository, 'listOpenKeys'>;
   /** Undecided suggestions: an agent that made one a moment ago is proposing. */
   readonly reviews: Pick<ReviewCommentRepository, 'listSuggestionKeys'>;
-  /** Tells how long ago a suggestion was made. */
+  /** Open edit sessions, in which agents say what they do. */
+  readonly sessions: Pick<AgentEditSessionRepository, 'listOpen'>;
+  /** Marks of direct changes: an agent that made one a moment ago is editing. */
+  readonly markers: Pick<AgentChangeMarkerRepository, 'listLastChanges'>;
+  /** Tells how long ago an agent changed or suggested something. */
   readonly clock: Clock;
   /** File paths, and the check that a file belongs to the project. */
   readonly fileNodes: Pick<FileNodeRepository, 'findById'>;
@@ -157,6 +164,16 @@ async function readCandidates(
   return { candidates: candidatesOf(agents, dependencies.streams.grantsStreaming(projectId)), complete: recorded.success };
 }
 
+/** What the agents of a project say they do in their open sessions, and what they changed lately. */
+interface RecentWork {
+  /** The open edit sessions, newest first. */
+  readonly sessions: readonly AgentEditSession[];
+  /** When each agent last changed text directly, within the activity window. */
+  readonly changes: readonly LastDirectChange[];
+  /** The start of the activity window. */
+  readonly since: Date;
+}
+
 /** An agent that may still act in the project. */
 interface LiveAgent {
   /** Its grant. */
@@ -220,6 +237,13 @@ export class ListActiveProjectAgentsUseCase {
     const owner = member.role.value === 'owner';
     const { candidates, complete } = await readCandidates(this.dependencies, input.projectId);
     const waiting = await pendingActions.listOpenKeys(input.projectId, { grantId: null, fileNodeId: null });
+    const now = this.dependencies.clock.now();
+    const since = new Date(now.getTime() - AGENT_ACTIVITY_WINDOW_MS);
+    const [sessions, changes] = await Promise.all([
+      this.dependencies.sessions.listOpen(input.projectId, now),
+      this.dependencies.markers.listLastChanges(input.projectId, since),
+    ]);
+    const work: RecentWork = { sessions, changes, since };
     const items: ActiveProjectAgentRow[] = [];
     for (const candidate of candidates) {
       const agent = await liveAgent(this.dependencies, candidate, input.projectId);
@@ -237,7 +261,7 @@ export class ListActiveProjectAgentsUseCase {
         state,
         activity: waiting.some((action) => action.grantId.equals(grant.id))
           ? 'WAITING_APPROVAL'
-          : await this.lastDid(input.projectId, grant.id),
+          : await this.lastDid(input.projectId, grant.id, work),
         files: await this.filesOf(candidate, input.projectId),
         lastActivityAt,
         activeUntil: activeUntilOf(candidate),
@@ -248,16 +272,22 @@ export class ListActiveProjectAgentsUseCase {
   }
 
   /**
-   * Tells whether an agent was proposing within the activity window, or only reading.
+   * Tells what an agent does: what it says in its newest open session where it does more than read, else
+   * the later of its last direct change and its last suggestion within the activity window, else reading.
    *
    * @param projectId - Where the agent works.
    * @param grantId - The agent.
+   * @param work - The project's open sessions and recent direct changes.
    * @returns What the agent is shown to be doing.
    */
-  private async lastDid(projectId: ProjectId, grantId: AgentGrantId): Promise<AgentActivity> {
-    const since = this.dependencies.clock.now().getTime() - AGENT_ACTIVITY_WINDOW_MS;
+  private async lastDid(projectId: ProjectId, grantId: AgentGrantId, work: RecentWork): Promise<AgentActivity> {
+    const said = work.sessions.find((session) => session.grantId.equals(grantId) && session.activity !== 'READING');
+    if (said !== undefined) return said.activity;
+    const editedAt = work.changes.find((change) => change.grantId.equals(grantId))?.appliedAt.getTime();
     const suggestions = await this.dependencies.reviews.listSuggestionKeys(projectId, { grantId });
-    return suggestions.some(({ createdAt }) => createdAt.getTime() >= since) ? 'PROPOSING' : 'READING';
+    const proposedAt = suggestions.map(({ createdAt }) => createdAt.getTime()).filter((time) => time >= work.since.getTime());
+    if (editedAt !== undefined && proposedAt.every((time) => time <= editedAt)) return 'EDITING';
+    return proposedAt.length > 0 ? 'PROPOSING' : 'READING';
   }
 
   /**

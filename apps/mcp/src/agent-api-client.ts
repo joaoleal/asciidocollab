@@ -73,12 +73,13 @@ export class ExchangeRefusedError extends Error {
 
   /**
    * Whether the refusal says nothing against the token: a rate limit, a paused grant or agents switched off
-   * for now, after which the same token works again.
+   * for now, after which the same token works again. A token endpoint answers `access_denied` to an
+   * exchange only for the last of these.
    *
    * @returns True when the same credentials may be accepted later.
    */
   get isTemporary(): boolean {
-    return this.status === 429 || this.code === 'temporarily_unavailable';
+    return this.status === 429 || this.code === 'temporarily_unavailable' || this.code === 'access_denied';
   }
 }
 
@@ -88,7 +89,7 @@ export class ExchangeRefusedError extends Error {
  * @param value - The header, or null.
  * @returns The seconds, or undefined when it names none.
  */
-function secondsIn(value: string | null): number | undefined {
+export function secondsIn(value: string | null): number | undefined {
   return value !== null && /^\d{1,9}$/.test(value) ? Number(value) : undefined;
 }
 

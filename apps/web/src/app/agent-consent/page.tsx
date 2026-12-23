@@ -1,7 +1,6 @@
-import { redirect } from "next/navigation";
 import { ConsentForm } from "@/components/agents/consent-form";
 import { Logo } from "@/components/logo";
-import { getSession } from "@/lib/auth";
+import { requireVerifiedSession } from "@/lib/auth";
 
 /** The consent request the page decides, from the query the authorization server redirected with. */
 interface AgentConsentPageProperties {
@@ -11,15 +10,11 @@ interface AgentConsentPageProperties {
 
 /**
  * Where a person decides what an agent may do, after the authorization server sends them here. A
- * signed-out visitor signs in first and comes back.
+ * signed-out visitor signs in first and comes back, and so does one who has yet to confirm their email address.
  */
 export default async function AgentConsentPage({ searchParams }: AgentConsentPageProperties) {
   const { requestId } = await searchParams;
-  const session = await getSession();
-  if (session === null) {
-    const back = requestId === undefined ? "/agent-consent" : `/agent-consent?requestId=${encodeURIComponent(requestId)}`;
-    redirect(`/login?redirect=${encodeURIComponent(back)}`);
-  }
+  await requireVerifiedSession(requestId === undefined ? "/agent-consent" : `/agent-consent?requestId=${encodeURIComponent(requestId)}`);
   return (
     <main className="min-h-screen bg-background px-4 py-10">
       <div className="mx-auto w-full max-w-2xl space-y-6">

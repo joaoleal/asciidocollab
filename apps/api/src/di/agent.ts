@@ -683,6 +683,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     logger,
   };
   const projectAgents = { projects: input.projects, members, grants, clients, users: input.users, work, events: input.events, endAgentGrant, notifyUsers, auditLogs, clock, logger };
+  const markers = new PrismaAgentChangeMarkerRepository(prisma);
   const activeAgents = {
     projects: input.projects,
     members,
@@ -694,6 +695,8 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     streams,
     pendingActions,
     reviews: input.reviews,
+    sessions,
+    markers,
     clock,
     fileNodes: input.fileNodes,
     logger,
@@ -757,7 +760,6 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     collabDeadlineMs: config.agent.collabCallDeadlineMs,
     logger,
   };
-  const markers = new PrismaAgentChangeMarkerRepository(prisma);
   const intents = new PrismaAgentEditIntentRepository(prisma);
   const quota = new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock, logger);
   const directEdits: AgentEditDependencies = {

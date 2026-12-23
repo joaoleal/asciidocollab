@@ -681,26 +681,27 @@ describeAgentEditIntentRepositoryContract(async () => {
 describeAgentChangeMarkerRepositoryContract(async () => {
   await reset();
   const repository = new PrismaAgentChangeMarkerRepository(prisma);
-  const root = createTestFileNode(PROJECTS.first, { name: 'root', type: FileNodeType.create('folder'), path: FilePath.create('/') });
-  await new PrismaFileNodeRepository(prisma).save(root);
-  const [first, second] = ['one.adoc', 'two.adoc'].map((name) => {
-    const file = createTestFileNode(PROJECTS.first, { name, parentId: root.id, path: FilePath.create(`/${name}`) });
-    return { file, document: createTestDocument(file.id) };
-  });
-  for (const { file, document } of [first, second]) {
+  const documentIn = async (projectId: ProjectId, name: string): Promise<DocumentId> => {
+    const file = createTestFileNode(projectId, { name, path: FilePath.create(`/${name}`) });
+    const document = createTestDocument(file.id);
     await new PrismaFileNodeRepository(prisma).save(file);
     await new PrismaDocumentRepository(prisma).save(document);
-  }
-  const documents = { first: first.document.id, second: second.document.id };
+    return document.id;
+  };
+  const documents = {
+    first: await documentIn(PROJECTS.first, 'one.adoc'),
+    second: await documentIn(PROJECTS.first, 'two.adoc'),
+    elsewhere: await documentIn(PROJECTS.second, 'three.adoc'),
+  };
   return {
-    save: (name, marks) =>
+    save: (name, marks, by = 'first') =>
       repository.saveAll(
         marks.map(({ agentName, anchor, appliedAt }) =>
           AgentChangeMarker.create({
             id: AgentChangeMarkerId.create(randomUUID()),
             documentId: documents[name],
             anchorRelPos: new Uint8Array(anchor),
-            grantId: GRANTS.first,
+            grantId: GRANTS[by],
             agentName,
             userId: USERS.alice,
             appliedAt,
@@ -710,6 +711,10 @@ describeAgentChangeMarkerRepositoryContract(async () => {
     list: async (name, limit) => {
       const found = await repository.listForDocument(documents[name], limit);
       return found.map((marker) => ({ agentName: marker.agentName, anchor: [...marker.anchorRelPos], appliedAt: marker.appliedAt }));
+    },
+    lastChanges: async (since) => {
+      const found = await repository.listLastChanges(PROJECTS.first, since);
+      return Object.fromEntries(found.map(({ grantId, appliedAt }) => [grantId.equals(GRANTS.first) ? 'first' : 'second', appliedAt]));
     },
     expireBefore: (cutoff) => repository.expireBefore(cutoff),
   };

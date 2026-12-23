@@ -656,14 +656,15 @@ describe('the MCP server over Streamable HTTP', () => {
   });
 
   it.each([
-    ['a paused grant', 503, null],
-    ['an address that asked too often', 429, '17'],
-  ] as const)('opens no session for %s, without telling the assistant to sign in again or counting a failure', async (_who, status, retryAfter) => {
+    ['a paused grant', 503, 503, null],
+    ['an address that asked too often', 429, 429, '17'],
+    ['an instance with agents switched off', 403, 503, null],
+  ] as const)('opens no session for %s, without telling the assistant to sign in again or counting a failure', async (_who, answered, status, retryAfter) => {
     await h.stop();
     h = await startMcpHarness({ failedAuthentication: { max: 1, windowMs: 60_000 } });
     meRoute(h);
     const agent = h.agent(GRANT);
-    h.api.refuseForNow(status);
+    h.api.refuseForNow(answered);
 
     const refused = await post(h, h.authHeaders(agent));
     h.api.refuseForNow(null);
@@ -675,7 +676,27 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(later.status).toBe(200);
   });
 
-  it.each([503, 429] as const)('keeps a session whose exchange is refused for now with %d', async (status) => {
+  it.each([
+    ['paused or switched off after the exchange', 403, 503, null],
+    ['unable to answer for now', 503, 503, '5'],
+    ['asked too often', 429, 429, '9'],
+  ] as const)('opens no session while the agent interface is %s, and counts no failure', async (_why, answered, status, retryAfter) => {
+    await h.stop();
+    h = await startMcpHarness({ failedAuthentication: { max: 1, windowMs: 60_000 } });
+    h.api.route('GET', '/me', () => ({ status: answered, headers: retryAfter === null ? {} : { 'retry-after': retryAfter }, json: {} }));
+    const agent = h.agent(GRANT);
+
+    const refused = await post(h, h.authHeaders(agent));
+    meRoute(h);
+    const later = await post(h, h.authHeaders(agent));
+
+    expect(refused.status).toBe(status);
+    expect(refused.headers.get('www-authenticate')).toBeNull();
+    expect(refused.headers.get('retry-after')).toBe(retryAfter);
+    expect(later.status).toBe(200);
+  });
+
+  it.each([503, 429, 403] as const)('keeps a session whose exchange is refused for now with %d', async (status) => {
     h.api.exchangedLifetimeSeconds = 1;
     const { client } = await h.connect(h.agent(GRANT));
     h.api.refuseForNow(status);

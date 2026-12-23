@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { AgentChangeMarker, AgentChangeMarkerId, AgentGrantId, DocumentId, UserId } from '@asciidocollab/domain';
-import type { AgentChangeMarkerRepository } from '@asciidocollab/domain';
+import type { AgentChangeMarkerRepository, LastDirectChange, ProjectId } from '@asciidocollab/domain';
 
 /** Stores change markers in `agent_change_markers`; a deleted document takes its marks with it. */
 export class PrismaAgentChangeMarkerRepository implements AgentChangeMarkerRepository {
@@ -57,6 +57,23 @@ export class PrismaAgentChangeMarkerRepository implements AgentChangeMarkerRepos
         appliedAt: row.appliedAt,
       }),
     );
+  }
+
+  /**
+   * Tells which agents changed text of a project directly since a time.
+   *
+   * @param projectId - The project the text is in.
+   * @param since - Earlier changes do not count.
+   * @returns Each grant that changed something, with the time of its last change.
+   * @throws {Error} Only on a storage failure.
+   */
+  async listLastChanges(projectId: ProjectId, since: Date): Promise<LastDirectChange[]> {
+    const rows = await this.prisma.agentChangeMarker.groupBy({
+      by: ['grantId'],
+      where: { appliedAt: { gte: since }, document: { fileNode: { projectId: projectId.value } } },
+      _max: { appliedAt: true },
+    });
+    return rows.flatMap(({ grantId, _max: { appliedAt } }) => (appliedAt === null ? [] : [{ grantId: AgentGrantId.create(grantId), appliedAt }]));
   }
 
   /**

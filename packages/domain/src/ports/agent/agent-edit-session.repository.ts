@@ -3,6 +3,7 @@ import type { AgentEditSession } from '../../entities/agent/agent-edit-session';
 import type { AgentEditSessionId } from '../../value-objects/ids/agent-edit-session-id';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
+import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { AgentWorkSelector } from '../events/stream-registry';
 
 /**
@@ -32,6 +33,16 @@ export interface AgentEditSessionRepository {
    * @throws {Error} Only on a storage failure.
    */
   findOpen(grantId: AgentGrantId, id: AgentEditSessionId, now: Date): Promise<AgentEditSession | null>;
+
+  /**
+   * Lists the open sessions in a project.
+   *
+   * @param projectId - Where the agents work.
+   * @param now - The current time.
+   * @returns The sessions of every grant, the newest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  listOpen(projectId: ProjectId, now: Date): Promise<AgentEditSession[]>;
 
   /**
    * Starts the lifetime of every open session of a grant again; one that is already due later stays so.

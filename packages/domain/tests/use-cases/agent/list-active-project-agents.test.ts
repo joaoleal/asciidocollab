@@ -1,10 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
   AGENT_ACTIVITY_WINDOW_MS,
+  AgentChangeMarker,
+  AgentChangeMarkerId,
   AgentClient,
   AgentClientId,
+  AgentEditSession,
+  AgentEditSessionId,
   AgentGrant,
   AgentGrantId,
+  DocumentId,
   Email,
   FileNode,
   FileNodeId,
@@ -28,7 +33,9 @@ import {
   UserId,
 } from '../../../src';
 import type { AgentStreamEntry, ListActiveProjectAgentsDependencies } from '../../../src';
+import { InMemoryAgentChangeMarkerRepository } from '../../ports/agent/in-memory-agent-change-marker.repository';
 import { InMemoryAgentClientRepository } from '../../ports/agent/in-memory-agent-client.repository';
+import { InMemoryAgentEditSessionRepository } from '../../ports/agent/in-memory-agent-edit-session.repository';
 import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryPendingActionRepository } from '../../ports/agent/in-memory-pending-action.repository';
 import { InMemoryProjectAgentPolicyRepository } from '../../ports/agent/in-memory-project-agent-policy.repository';
@@ -76,6 +83,8 @@ async function activeWorld() {
   const streams = new InMemoryStreamRegistry();
   const collaboration = new InMemoryCollaborativeDocumentService(clock);
   const reviews = new InMemoryReviewCommentRepository();
+  const sessions = new InMemoryAgentEditSessionRepository(grants);
+  const markers = new InMemoryAgentChangeMarkerRepository(() => PROJECT);
   await projects.save(new Project(PROJECT, ProjectName.create('Book'), null, [], ROOT));
   await projects.save(new Project(OTHER_PROJECT, ProjectName.create('Articles'), null, [], FileNodeId.create(randomUUID())));
   for (const [id, role, name] of [[OWNER, 'owner', 'Olga'], [EDITOR, 'editor', 'Eddie'], [VIEWER, 'viewer', 'Vera']] as const) {
@@ -115,10 +124,12 @@ async function activeWorld() {
     streams,
     pendingActions,
     reviews,
+    sessions,
+    markers,
     clock,
     fileNodes,
   };
-  return { clock, reviews, members, grants, clients, policies, pendingActions, streams, collaboration, dependencies };
+  return { clock, reviews, sessions, markers, members, grants, clients, policies, pendingActions, streams, collaboration, dependencies };
 }
 
 type ActiveWorld = Awaited<ReturnType<typeof activeWorld>>;
@@ -219,6 +230,42 @@ async function awaitApproval(world: ActiveWorld, grant: AgentGrant): Promise<voi
   );
 }
 
+/**
+ * Opens an edit session on a file, in which the agent says what it does.
+ *
+ * @param world - The world.
+ * @param grant - The session's grant.
+ * @param activity - What the agent says it does.
+ */
+async function openSession(world: ActiveWorld, grant: AgentGrant, activity: AgentEditSession['activity']): Promise<void> {
+  const session = AgentEditSession.open(
+    { id: AgentEditSessionId.create(randomUUID()), grantId: grant.id, projectId: PROJECT, fileNodeIds: [INSTALL], lastSeen: new Map(), activity },
+    world.clock.now(),
+  );
+  await world.sessions.create(session, 10);
+}
+
+/**
+ * Stores the mark of a direct change, made a number of minutes ago.
+ *
+ * @param world - The world.
+ * @param grant - The grant that changed the text.
+ * @param minutesAgo - How long ago.
+ */
+async function change(world: ActiveWorld, grant: AgentGrant, minutesAgo: number): Promise<void> {
+  await world.markers.saveAll([
+    AgentChangeMarker.create({
+      id: AgentChangeMarkerId.create(randomUUID()),
+      documentId: DocumentId.create(randomUUID()),
+      anchorRelPos: new Uint8Array([1]),
+      grantId: grant.id,
+      agentName: 'Writer',
+      userId: grant.userId,
+      appliedAt: new Date(NOW.getTime() - minutesAgo * 60_000),
+    }),
+  ]);
+}
+
 describe('ListActiveProjectAgentsUseCase', () => {
   it('shows every member each agent that read recently: for whom, its files and when it stops counting', async () => {
     const world = await activeWorld();
@@ -315,6 +362,45 @@ describe('ListActiveProjectAgentsUseCase', () => {
     expect(new Map(result.value.items.map((row) => [row.grantId.value, row.activity]))).toEqual(
       new Map([[editors.id.value, 'PROPOSING'], [owners.id.value, 'READING']]),
     );
+  });
+
+  it('says what an agent says in its open session, until the session ends', async () => {
+    const world = await activeWorld();
+    const editing = await connect(world, EDITOR);
+    const proposing = await connect(world, OWNER);
+    const reading = await connect(world, VIEWER);
+    for (const grant of [editing, proposing, reading]) listen(world, grant);
+    await openSession(world, editing, 'EDITING');
+    await openSession(world, proposing, 'PROPOSING');
+    await openSession(world, reading, 'READING');
+    const list = async () => {
+      const result = await new ListActiveProjectAgentsUseCase(world.dependencies).execute({ actorId: OWNER, projectId: PROJECT });
+      if (!result.success) throw result.error;
+      return Object.fromEntries(result.value.items.map((row) => [row.grantId.value, row.activity]));
+    };
+
+    expect(await list()).toEqual({ [editing.id.value]: 'EDITING', [proposing.id.value]: 'PROPOSING', [reading.id.value]: 'READING' });
+    world.clock.advance(AGENT_ACTIVITY_WINDOW_MS);
+    expect(Object.values(await list())).toEqual(['READING', 'READING', 'READING']);
+  });
+
+  it.each([
+    ['editing after a direct change without a session', [2], [], 'EDITING'],
+    ['editing when it changed text after it suggested something', [2], [5], 'EDITING'],
+    ['proposing when it suggested something after it changed text', [5], [2], 'PROPOSING'],
+    ['reading when its last change is too long ago', [11], [], 'READING'],
+  ] as const)('says an agent is %s', async (_what, changed, suggested, activity) => {
+    const world = await activeWorld();
+    const grant = await connect(world, EDITOR);
+    listen(world, grant);
+    for (const minutesAgo of changed) await change(world, grant, minutesAgo);
+    for (const minutesAgo of suggested) {
+      await world.reviews.create(makeSuggestion({ projectId: PROJECT, documentId: null, grantId: grant.id, at: new Date(NOW.getTime() - minutesAgo * 60_000) }));
+    }
+
+    const result = await new ListActiveProjectAgentsUseCase(world.dependencies).execute({ actorId: OWNER, projectId: PROJECT });
+
+    expect(result.success && result.value.items.map((row) => row.activity)).toEqual([activity]);
   });
 
   it('says an agent with an undecided action is waiting for approval', async () => {

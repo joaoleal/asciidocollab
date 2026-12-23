@@ -14,14 +14,14 @@ import { navigateTo } from "@/lib/navigate";
 
 /** Props of the email-confirmation prompt. */
 interface VerifyEmailRequiredContentProperties {
-  /** An agent authorization request to go back to once the address is confirmed, or null. */
+  /** The address of an agent's request to go back to once the address is confirmed, or null. */
   agentAuthorization: string | null;
 }
 
 /**
  * Asks a signed-in person to confirm their email address, with a resend button. When an agent's
- * authorization request brought them here, it says so and offers to continue to that request, which is
- * loaded in full because it is served by the API, not this app.
+ * request brought them here, it says so and offers to continue to that request, which is loaded in full
+ * because the API may serve it, not this app.
  */
 export function VerifyEmailRequiredContent({ agentAuthorization }: VerifyEmailRequiredContentProperties) {
   const [message, setMessage] = useState<string | null>(null);

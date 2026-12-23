@@ -1,7 +1,6 @@
-import { redirect } from "next/navigation";
 import { DeviceCodeEntry } from "@/components/agents/device-code-entry";
 import { Logo } from "@/components/logo";
-import { getSession } from "@/lib/auth";
+import { requireVerifiedSession } from "@/lib/auth";
 
 /** Query of the device page: a code to prefill, or the outcome of a decision. */
 interface DevicePageProperties {
@@ -14,11 +13,7 @@ interface DevicePageProperties {
  */
 export default async function DevicePage({ searchParams }: DevicePageProperties) {
   const { user_code: userCode, status } = await searchParams;
-  const session = await getSession();
-  if (session === null) {
-    const back = userCode === undefined ? "/device" : `/device?user_code=${encodeURIComponent(userCode)}`;
-    redirect(`/login?redirect=${encodeURIComponent(back)}`);
-  }
+  await requireVerifiedSession(userCode === undefined ? "/device" : `/device?user_code=${encodeURIComponent(userCode)}`);
   return (
     <main className="min-h-screen bg-background px-4 py-10">
       <div className="mx-auto w-full max-w-2xl space-y-6">

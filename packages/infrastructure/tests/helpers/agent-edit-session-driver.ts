@@ -95,6 +95,10 @@ export function agentEditSessionDriver(domain: Domain, repository: AgentEditSess
       return (await repository.create(session, openLimit)) ? id : null;
     },
     find: async (grant, id, now) => snapshotOrNull(await repository.findOpen(grantOf(grant), sessionId(id), now)),
+    listOpen: async (project, now) => {
+      const open = await repository.listOpen(projectOf(project), now);
+      return open.map(({ id }) => id.value);
+    },
     renew: async (grant, now) => {
       const renewed = await repository.renewOpen(grantOf(grant), now);
       return renewed.map((session) => snapshot(session));

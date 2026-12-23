@@ -4,8 +4,11 @@
  * strings, bytes and dates.
  */
 
-/** One of the two documents a driver prepares. */
-export type MarkedDocument = 'first' | 'second';
+/** One of the documents a driver prepares: two in one project, one in another. */
+export type MarkedDocument = 'first' | 'second' | 'elsewhere';
+
+/** One of the two agents a driver prepares. */
+export type MarkingAgent = 'first' | 'second';
 
 /** A mark as the contract sees it. */
 export interface MarkerSnapshot {
@@ -19,10 +22,12 @@ export interface MarkerSnapshot {
 
 /** Drives one adapter on behalf of the contract. */
 export interface AgentChangeMarkerContractDriver {
-  // Calls `saveAll` with new marks in one document.
-  save(document: MarkedDocument, markers: readonly MarkerSnapshot[]): Promise<void>;
+  // Calls `saveAll` with new marks in one document, of the first agent unless another is named.
+  save(document: MarkedDocument, markers: readonly MarkerSnapshot[], by?: MarkingAgent): Promise<void>;
   // Calls `listForDocument`.
   list(document: MarkedDocument, limit: number): Promise<MarkerSnapshot[]>;
+  // Calls `listLastChanges` for the project of the first two documents, giving the time of each agent found.
+  lastChanges(since: Date): Promise<Partial<Record<MarkingAgent, Date>>>;
   // Calls `expireBefore`.
   expireBefore(cutoff: Date): Promise<number>;
 }
@@ -55,6 +60,16 @@ export function describeAgentChangeMarkerRepositoryContract(makeDriver: () => Pr
     it('stores nothing for no marks', async () => {
       await driver.save('first', []);
       expect(await driver.list('first', 10)).toEqual([]);
+    });
+
+    it('tells when each agent last changed a project, counting from a time and no other project', async () => {
+      await driver.save('first', [mark('a', 5), mark('b', 2)]);
+      await driver.save('second', [mark('c', 3)]);
+      await driver.save('second', [mark('d', 1)], 'second');
+      await driver.save('elsewhere', [mark('e', 9)]);
+      expect(await driver.lastChanges(at(1))).toEqual({ first: at(5), second: at(1) });
+      expect(await driver.lastChanges(at(2))).toEqual({ first: at(5) });
+      expect(await driver.lastChanges(at(6))).toEqual({});
     });
 
     it('deletes the marks of changes made before a time and keeps the rest', async () => {

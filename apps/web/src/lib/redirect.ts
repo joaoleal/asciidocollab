@@ -18,6 +18,9 @@ export function isInternalPath(path: string): boolean {
   return resolved.origin === PLACEHOLDER_ORIGIN && !resolved.pathname.startsWith('//');
 }
 
+/** The pages of this app where a person decides about an agent. */
+const AGENT_PAGES: ReadonlySet<string> = new Set(['/agent-consent', '/device']);
+
 /** The API path an agent authorization returns to after sign-in. */
 const AGENT_AUTHORIZE_PATH = '/oauth/authorize';
 
@@ -33,4 +36,18 @@ export function isAgentAuthorizationPath(path: string): boolean {
   if (!isInternalPath(path)) return false;
   const [pathname] = path.split(/[?#]/, 1);
   return pathname === AGENT_AUTHORIZE_PATH;
+}
+
+/**
+ * Whether a path leads back to an agent's request: its authorization endpoint, or a page of this app where
+ * the request is decided. Only these are kept while a person confirms their email address first.
+ *
+ * @param path - The address to go back to.
+ * @returns True for exactly those paths, with or without a query.
+ */
+export function isAgentRequestPath(path: string): boolean {
+  if (isAgentAuthorizationPath(path)) return true;
+  if (!isInternalPath(path)) return false;
+  const [pathname] = path.split(/[?#]/, 1);
+  return AGENT_PAGES.has(pathname);
 }

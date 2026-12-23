@@ -11,8 +11,11 @@ const SEARCH_DELAY_MS = 150;
 /** An `@` that starts a word, and what is typed after it, up to the caret. */
 const TYPED_NAME = /(?:^|\s)@([^\n@]{0,60})$/u;
 
-/** What continues a name: with one of these behind it, the text says a longer name. */
-const NAME_CONTINUES = /^[\p{L}\p{M}\p{N}_]/u;
+/**
+ * What continues a name: with one of these behind it, the text says a longer name. A hyphen does so only
+ * before a letter or digit; an apostrophe never does, so that "@Ana's" still names Ana.
+ */
+const NAME_CONTINUES = /^(?:[\p{L}\p{M}\p{N}_]|[-\u2010\u2011][\p{L}\p{N}])/u;
 
 /** One entry of the list: the name that goes into the text, and whom it stands for. */
 interface Candidate {
@@ -170,12 +173,15 @@ export function useMentionPicker({ projectId, field, text, onText }: MentionPick
     const caret = element.selectionStart;
     const match = caret === element.selectionEnd ? TYPED_NAME.exec(element.value.slice(0, caret)) : null;
     const query = match?.[1];
-    // A name already picked is finished: what follows it is the comment again.
-    if (query === undefined || picked.current.some(({ label }) => startsWithName(query, label))) {
+    const start = caret - (query?.length ?? 0) - 1;
+    // A name already picked is finished: what follows it is the comment again. Typed out by hand it may
+    // still become a longer one, "Ana" on the way to "Ana Silva", as long as only a space follows it.
+    const isFinished = (label: string): boolean =>
+      query !== undefined && query !== label && startsWithName(query, label) && !(typed?.start === start && query.charAt(label.length) === ' ');
+    if (query === undefined || picked.current.some(({ label }) => isFinished(label))) {
       if (typed !== null) close();
       return;
     }
-    const start = caret - query.length - 1;
     if (typed?.start !== start || typed.query !== query) setTyped({ start, query });
   };
 
