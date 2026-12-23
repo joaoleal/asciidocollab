@@ -1,12 +1,12 @@
 import { redirect } from "next/navigation";
 import { getProfile } from "@/lib/auth";
 import { authApi } from "@/lib/api";
+import { ConnectedAgentsSection } from "@/components/agents/connected-agents-section";
 import { DisplayNameCard } from "./display-name-card";
 import { PasswordCard } from "./password-card";
 import { EmailCard } from "./email-card";
 import { AccountSections } from "./account-sections";
 import { resolveAccountSection } from "./account-section-registry";
-import { ConnectedAgentsPanel } from "./connected-agents-panel";
 
 interface AccountPageProperties {
   searchParams: Promise<Record<string, string | undefined>>;
@@ -44,7 +44,7 @@ export default async function AccountPage({ searchParams }: AccountPagePropertie
           profile: <DisplayNameCard displayName={displayName} avatarKey={avatarKey} />,
           password: <PasswordCard passwordPolicy={passwordPolicy} />,
           email: <EmailCard email={email} />,
-          agents: <ConnectedAgentsPanel />,
+          agents: <ConnectedAgentsSection />,
         }}
       />
     </div>

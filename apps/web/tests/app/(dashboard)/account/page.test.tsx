@@ -39,8 +39,8 @@ jest.mock('@/app/(dashboard)/dashboard/account/email-card', () => ({
   EmailCard: () => null,
 }));
 
-jest.mock('@/app/(dashboard)/dashboard/account/connected-agents-panel', () => ({
-  ConnectedAgentsPanel: () => <p>Connected agents panel</p>,
+jest.mock('@/components/agents/connected-agents-section', () => ({
+  ConnectedAgentsSection: () => <p>Connected agents panel</p>,
 }));
 
 const defaultPolicy = {

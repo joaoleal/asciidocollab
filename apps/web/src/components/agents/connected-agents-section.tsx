@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Bot, ShieldOff } from "lucide-react";
+import Link from "next/link";
+import { Bot, Plug, ShieldOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,38 +55,6 @@ const STATE_WORDS: Readonly<Record<OwnAgentGrant["state"], string>> = {
  */
 function when(iso: string): string {
   return new Date(iso).toLocaleString();
-}
-
-/**
- * A value the user pastes into an agent, with a button that copies it.
- *
- * @param props - The field's label and value.
- * @param props.label - What the value is.
- * @param props.value - The value copied.
- * @returns The labelled value and its copy button.
- */
-function CopyField({ label, value }: { label: string; value: string }) {
-  const [outcome, setOutcome] = useState<"idle" | "copied" | "failed">("idle");
-  const words = { idle: `Copy ${label.toLowerCase()}`, copied: "Copied", failed: "Copying failed, try again" };
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(value);
-      setOutcome("copied");
-    } catch {
-      setOutcome("failed");
-    }
-  }
-
-  return (
-    <div className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="font-medium">{label}</span>
-      <code className="rounded bg-muted px-2 py-1 font-mono text-xs">{value}</code>
-      <Button size="compact" variant="outline" onClick={() => void copy()}>
-        {words[outcome]}
-      </Button>
-    </div>
-  );
 }
 
 /**
@@ -337,19 +306,13 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
   );
 }
 
-/** Props of the Connected agents section. */
-interface ConnectedAgentsSectionProperties {
-  /** The address the app is served from, for the MCP server and device-code entry addresses. */
-  origin: string;
-}
-
 /**
- * The account's Connected agents section: where to point an agent (the MCP server address and the
- * device-code entry, each with a copy button), then every grant the user gave, searchable, filterable
- * by state and by project policy, and paged. Revoke all stays disabled until the complete, current list
- * of grants it revokes is on screen, and sends exactly that list so the server refuses if it changed.
+ * The account's Connected agents section: the way to connect an assistant, then every grant the user gave,
+ * searchable, filterable by state and by project policy, and paged. Revoke all stays disabled until the
+ * complete, current list of grants it revokes is on screen, and sends exactly that list so the server
+ * refuses if it changed.
  */
-export function ConnectedAgentsSection({ origin }: ConnectedAgentsSectionProperties) {
+export function ConnectedAgentsSection() {
   const [filters, setFilters] = useState<OwnAgentGrantFilters>(NO_FILTERS);
   const [confirmAll, setConfirmAll] = useState(false);
   const [revokingAll, setRevokingAll] = useState(false);
@@ -401,10 +364,9 @@ export function ConnectedAgentsSection({ origin }: ConnectedAgentsSectionPropert
         <CardDescription>Agents you allowed to work in your projects, and what each may do.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="space-y-2">
-          <CopyField label="MCP server address" value={`${origin}/mcp`} />
-          <CopyField label="Device code page" value={`${origin}/device`} />
-        </div>
+        <Button asChild icon={<Plug />}>
+          <Link href="/dashboard/account/agents/connect">Connect an assistant</Link>
+        </Button>
 
         <div className="flex flex-wrap items-center gap-2">
           <Input

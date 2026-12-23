@@ -17,18 +17,50 @@ const DEFAULTS = {
 const SETTINGS = { mode: 'off', clientSelfRegistration: false, defaults: DEFAULTS };
 const WRITER = {
   id: 'c1',
-  clientId: 'writer-agent',
+  clientId: 'https://writer.example.com/client.json',
   name: 'Writer',
   state: 'APPROVED',
-  redirectUris: [],
-  grantTypes: ['urn:ietf:params:oauth:grant-type:device_code'],
-  confidential: false,
-  createdVia: 'ADMIN',
+  createdVia: 'PRECONFIGURED',
+  identity: 'verified',
+  idPageHost: 'writer.example.com',
+  redirectUris: ['http://localhost/callback'],
+  reviewedAt: null,
+  changedSinceReview: false,
+  requestedBy: null,
   createdAt: '2027-01-01T00:00:00.000Z',
   updatedAt: '2027-01-02T00:00:00.000Z',
   grantCount: 3,
 };
-const PENDING = { ...WRITER, id: 'c2', clientId: 'checker', name: 'Checker', state: 'PENDING', grantCount: 0 };
+const CHECKER = {
+  ...WRITER,
+  id: 'c2',
+  clientId: 'ac_checker',
+  name: 'Checker',
+  state: 'PENDING',
+  createdVia: 'ADMIN',
+  identity: 'claimed',
+  idPageHost: null,
+  grantCount: 0,
+};
+const REQUESTED = {
+  ...WRITER,
+  id: 'c3',
+  clientId: 'https://tool.example.org/id.json',
+  name: 'tool.example.org',
+  state: 'PENDING',
+  createdVia: 'METADATA_DOCUMENT',
+  idPageHost: 'tool.example.org',
+  redirectUris: [],
+  requestedBy: { id: 'u1', displayName: 'Ada' },
+  grantCount: 0,
+};
+const REVIEWED = {
+  ...REQUESTED,
+  name: 'Tool',
+  redirectUris: ['https://tool.example.org/callback'],
+  reviewedAt: '2027-01-03T00:00:00.000Z',
+  updatedAt: '2027-01-03T00:00:00.000Z',
+};
 
 type Route = (url: URL, init?: RequestInit) => Promise<Partial<Response>>;
 
@@ -44,6 +76,17 @@ function json(body: unknown, status = 200): Partial<Response> {
 }
 
 /**
+ * One last page of the programs.
+ *
+ * @param data - The programs on it.
+ * @param total - How many match in all.
+ * @returns The page as the server answers it.
+ */
+function page(data: unknown[], total = data.length) {
+  return { data, total, nextCursor: null };
+}
+
+/**
  * Routes fetch calls by method and path.
  *
  * @param overrides - Replacement answers keyed `METHOD path`.
@@ -53,9 +96,14 @@ function serve(overrides: Record<string, Route> = {}): jest.Mock {
   const defaults: Record<string, Route> = {
     'GET /admin/agents/settings': async () => json(SETTINGS),
     'PATCH /admin/agents/settings': async (_url, init) => json({ ...SETTINGS, ...JSON.parse(String(init?.body)) }),
-    'GET /admin/agents/clients': async () => json({ items: [WRITER, PENDING], nextCursor: null }),
+    'GET /admin/agents/clients': async (url) => {
+      if (url.searchParams.get('state') === 'PENDING') return json(page([REQUESTED], 2));
+      return json(page([REQUESTED, CHECKER, WRITER]));
+    },
     'POST /admin/agents/clients/c1/suspend': async () => json({ client: { ...WRITER, state: 'SUSPENDED' } }),
-    'POST /admin/agents/clients/c2/approve': async () => json({ client: { ...PENDING, state: 'APPROVED' } }),
+    'POST /admin/agents/clients/c2/approve': async () => json({ client: { ...CHECKER, state: 'APPROVED' } }),
+    'POST /admin/agents/clients/c3/review': async () => json({ client: REVIEWED }),
+    'POST /admin/agents/clients/c3/approve': async () => json({ client: { ...REVIEWED, state: 'APPROVED' } }),
     'POST /admin/agents/clients/c1/remove': async () => json({ client: WRITER }),
   };
   const routes = { ...defaults, ...overrides };
@@ -127,8 +175,8 @@ describe('InstanceAgentsAdmin', () => {
     globalThis.fetch = jest.fn().mockRejectedValue(new Error('offline'));
     render(<InstanceAgentsAdmin />);
     expect(await screen.findByText('Could not load the agent settings: offline')).toBeInTheDocument();
-    expect(await screen.findByText('Could not load the agents: offline')).toBeInTheDocument();
-    expect(screen.queryByText('Loading the agents…')).not.toBeInTheDocument();
+    expect(await screen.findByText('Could not load the programs: offline')).toBeInTheDocument();
+    expect(screen.queryByText('Loading the programs…')).not.toBeInTheDocument();
   });
 
   it('shows a refused save', async () => {
@@ -139,16 +187,134 @@ describe('InstanceAgentsAdmin', () => {
     expect(await screen.findByText('Could not save the agent settings: Out of range')).toBeInTheDocument();
   });
 
-  it('lists the agents with approve or suspend by state', async () => {
+  it('lists what waits for approval first, with a count, then the rest', async () => {
     serve();
     render(<InstanceAgentsAdmin />);
+    const waiting = await screen.findByRole('list', { name: 'Waiting for approval' });
+    expect(within(waiting).getAllByRole('listitem').map((row) => row.getAttribute('aria-label')).filter((label) => label !== null)).toEqual([
+      'tool.example.org',
+      'Checker',
+    ]);
+    expect(within(screen.getByRole('list', { name: 'Approved and suspended' })).getByRole('listitem', { name: 'Writer' })).toBeInTheDocument();
+    expect(await screen.findByText('2 waiting for approval')).toBeInTheDocument();
+  });
+
+  it('shows who each program is, where it returns to and who asked for it', async () => {
+    serve();
+    render(<InstanceAgentsAdmin />);
+    const writer = within(await screen.findByRole('listitem', { name: 'Writer' }));
+    expect(writer.getByText('Preconfigured')).toBeInTheDocument();
+    expect(writer.getByText('Verified by its ID page on writer.example.com.')).toBeInTheDocument();
+    expect(writer.getByText('http://localhost/callback')).toBeInTheDocument();
+    expect(writer.getByText('3 connections')).toBeInTheDocument();
+    expect(within(screen.getByRole('listitem', { name: 'Checker' })).getByText(/^Name not verified/)).toBeInTheDocument();
+    const requested = within(screen.getByRole('listitem', { name: 'tool.example.org' }));
+    expect(requested.getByText(/ID page on tool.example.org has not been read yet/)).toBeInTheDocument();
+    expect(requested.getByText('Ada')).toBeInTheDocument();
+  });
+
+  it('approves a requested program only after a review, with the version the review showed', async () => {
+    const fetchMock = serve();
+    render(<InstanceAgentsAdmin />);
+    const requested = await screen.findByRole('listitem', { name: 'tool.example.org' });
+    fireEvent.click(within(requested).getByRole('button', { name: 'Approve' }));
+    expect(bodiesTo(fetchMock, 'POST', '/admin/agents/clients/c3/approve')).toEqual([]);
+    fireEvent.click(within(requested).getByRole('button', { name: 'Review' }));
+    const reviewed = await screen.findByRole('listitem', { name: 'Tool' });
+    expect(within(reviewed).getByText('https://tool.example.org/callback')).toBeInTheDocument();
+    fireEvent.click(within(reviewed).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(bodiesTo(fetchMock, 'POST', '/admin/agents/clients/c3/approve')).toEqual([{ updatedAt: REVIEWED.updatedAt }]));
+    expect(await within(screen.getByRole('list', { name: 'Approved and suspended' })).findByRole('listitem', { name: 'Tool' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a page that cannot be used', async () => json({ error: { code: 'client_page_refused', message: 'The page did not answer in time.' } }, 422), 'Could not review it: The page did not answer in time.'],
+    ['a network failure', async () => { throw new Error('offline'); }, 'Could not review it: offline'],
+  ])('shows why a review failed and keeps Approve off: %s', async (_case, answer, message) => {
+    const fetchMock = serve({ 'POST /admin/agents/clients/c3/review': answer });
+    render(<InstanceAgentsAdmin />);
+    const requested = await screen.findByRole('listitem', { name: 'tool.example.org' });
+    fireEvent.click(within(requested).getByRole('button', { name: 'Review' }));
+    expect(await within(requested).findByRole('alert')).toHaveTextContent(message);
+    fireEvent.click(within(requested).getByRole('button', { name: 'Approve' }));
+    expect(bodiesTo(fetchMock, 'POST', '/admin/agents/clients/c3/approve')).toEqual([]);
+  });
+
+  it('says so when a program changed since its review, and lets it be reviewed again', async () => {
+    const changed = { ...WRITER, changedSinceReview: true, reviewedAt: '2027-01-02T00:00:00.000Z' };
+    serve({
+      'GET /admin/agents/clients': async () => json(page([changed])),
+      'POST /admin/agents/clients/c1/review': async () => json({ client: { ...changed, changedSinceReview: false } }),
+    });
+    render(<InstanceAgentsAdmin />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
-    expect(within(writer).getByText('3 grants')).toBeInTheDocument();
+    expect(within(writer).getByText(/Changed since its last review/)).toBeInTheDocument();
+    fireEvent.click(within(writer).getByRole('button', { name: 'Review again' }));
+    await waitFor(() => expect(within(writer).queryByText(/Changed since its last review/)).not.toBeInTheDocument());
+  });
+
+  it('suspends an approved program and reinstates it', async () => {
+    serve({ 'POST /admin/agents/clients/c1/reinstate': async () => json({ client: WRITER }) });
+    render(<InstanceAgentsAdmin />);
+    const writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: 'Suspend' }));
     expect(await within(writer).findByText('Suspended')).toBeInTheDocument();
-    const checker = screen.getByRole('listitem', { name: 'Checker' });
+    fireEvent.click(within(writer).getByRole('button', { name: 'Reinstate' }));
+    expect(await within(writer).findByText('Approved')).toBeInTheDocument();
+  });
+
+  it('shows the server’s refusal to approve a program that changed since it was listed', async () => {
+    serve({ 'POST /admin/agents/clients/c2/approve': async () => json({ error: { code: 'CLIENT_CHANGED', message: 'The program changed' } }, 409) });
+    render(<InstanceAgentsAdmin />);
+    const checker = await screen.findByRole('listitem', { name: 'Checker' });
     fireEvent.click(within(checker).getByRole('button', { name: 'Approve' }));
-    expect(await within(checker).findByText('Approved')).toBeInTheDocument();
+    expect(await within(checker).findByRole('alert')).toHaveTextContent('Could not approve it; reload the list and check it again: The program changed');
+  });
+
+  it('leaves the count out when it cannot be read', async () => {
+    serve({
+      'GET /admin/agents/clients': async (url) => (url.searchParams.get('state') === 'PENDING' ? json({}, 500) : json(page([CHECKER]))),
+    });
+    render(<InstanceAgentsAdmin />);
+    expect(await screen.findByRole('listitem', { name: 'Checker' })).toBeInTheDocument();
+    expect(screen.queryByText(/\d+ waiting for approval/)).not.toBeInTheDocument();
+  });
+
+  it('adds a program by hand and shows its client ID and secret once', async () => {
+    const fetchMock = serve({
+      'POST /admin/agents/clients': async () => json({ client: { ...CHECKER, name: 'House writer', clientId: 'ac_new' }, clientSecret: 's3cret' }, 201),
+    });
+    render(<InstanceAgentsAdmin />);
+    fireEvent.click(await screen.findByRole('button', { name: /Add a program/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    expect(bodiesTo(fetchMock, 'POST', '/admin/agents/clients')).toEqual([]);
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: ' House writer ' } });
+    fireEvent.change(within(dialog).getByLabelText(/Return addresses/), { target: { value: 'https://a.example/cb\n\n http://localhost/cb ' } });
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /can keep a secret/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText('s3cret')).toBeInTheDocument();
+    expect(screen.getByText('ac_new')).toBeInTheDocument();
+    expect(bodiesTo(fetchMock, 'POST', '/admin/agents/clients')).toEqual([
+      { name: 'House writer', redirectUris: ['https://a.example/cb', 'http://localhost/cb'], confidential: true },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByText('s3cret')).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ['refused', async () => json({ error: { code: 'INVALID_CLIENT_METADATA', message: 'Not a usable address' } }, 400), 'Could not add it: Not a usable address'],
+    ['cut off by the network', async () => { throw new Error('offline'); }, 'Could not add it: offline'],
+  ])('keeps what was typed when adding is %s', async (_case, answer, message) => {
+    serve({ 'POST /admin/agents/clients': answer });
+    render(<InstanceAgentsAdmin />);
+    fireEvent.click(await screen.findByRole('button', { name: /Add a program/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'House writer' } });
+    fireEvent.change(within(dialog).getByLabelText(/Return addresses/), { target: { value: 'ftp://a.example' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('House writer');
   });
 
   it('removes an agent after confirming, sending the grant count and version shown', async () => {
@@ -157,7 +323,7 @@ describe('InstanceAgentsAdmin', () => {
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: /Remove/ }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/revokes its 3 grants, as listed/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/ends its 3 connections, as listed/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     await waitFor(() =>
       expect(bodiesTo(fetchMock, 'POST', '/admin/agents/clients/c1/remove')).toEqual([{ updatedAt: WRITER.updatedAt, grantCount: 3 }]),
@@ -167,38 +333,38 @@ describe('InstanceAgentsAdmin', () => {
   it('shows the server’s refusal when the agent changed since it was listed', async () => {
     serve({
       'POST /admin/agents/clients/c1/remove': async () =>
-        json({ error: { code: 'CLIENT_CHANGED', message: 'The agent changed since it was listed' } }, 409),
+        json({ error: { code: 'CLIENT_CHANGED', message: 'The program changed since it was listed' } }, 409),
     });
     render(<InstanceAgentsAdmin />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: /Remove/ }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
-    expect(await screen.findByText(/Could not remove it; reload the list and check it again: The agent changed/)).toBeInTheDocument();
+    expect(await screen.findByText(/Could not remove it; reload the list and check it again: The program changed/)).toBeInTheDocument();
   });
 
   it('shows the agents of the search in the field when an earlier search answers last', async () => {
     const early = Promise.withResolvers<Partial<Response>>();
     const answers: Record<string, () => Promise<Partial<Response>>> = {
       w: () => early.promise,
-      wr: async () => json({ items: [], nextCursor: null }),
+      wr: async () => json(page([])),
     };
     const fetchMock = serve({
-      'GET /admin/agents/clients': async (url) => answers[url.searchParams.get('q') ?? '']?.() ?? json({ items: [WRITER], nextCursor: null }),
+      'GET /admin/agents/clients': async (url) => answers[url.searchParams.get('q') ?? '']?.() ?? json(page([WRITER])),
     });
     render(<InstanceAgentsAdmin />);
-    const search = await screen.findByLabelText('Search agents');
+    const search = await screen.findByLabelText('Search programs');
     fireEvent.change(search, { target: { value: 'w' } });
     await waitFor(() => expect(fetchMock.mock.calls.some(([input]: [string]) => input.includes('q=w'))).toBe(true));
     fireEvent.change(search, { target: { value: 'wr' } });
-    expect(await screen.findByText('No agent matches.')).toBeInTheDocument();
+    expect(await screen.findByText('No program matches.')).toBeInTheDocument();
     await act(async () => early.resolve(json({ items: [WRITER], nextCursor: 'c1' })));
-    expect(screen.getByText('No agent matches.')).toBeInTheDocument();
+    expect(screen.getByText('No program matches.')).toBeInTheDocument();
   });
 
   it('shows a list error from the server, not a stuck loading line', async () => {
     serve({ 'GET /admin/agents/clients': async () => json({ error: { code: 'INTERNAL_ERROR', message: 'boom' } }, 500) });
     render(<InstanceAgentsAdmin />);
-    expect(await screen.findByText('Could not load the agents: boom')).toBeInTheDocument();
-    expect(screen.queryByText('Loading the agents…')).not.toBeInTheDocument();
+    expect(await screen.findByText('Could not load the programs: boom')).toBeInTheDocument();
+    expect(screen.queryByText('Loading the programs…')).not.toBeInTheDocument();
   });
 });

@@ -4,10 +4,14 @@
  */
 import type {
   ActiveProjectAgentsDto,
+  AgentClientDto,
+  AgentClientPageDto,
+  ApproveAgentClientInput,
   ConnectableAgentDto,
   InstanceAgentSettingsDto,
   ProjectAgentDto,
   ProjectAgentPolicyDto,
+  RemoveAgentClientInput,
   UpdateInstanceAgentSettingsInput,
   UpdateProjectAgentPolicyInput,
 } from '@asciidocollab/shared';
@@ -31,30 +35,22 @@ export interface ProjectAgentFilters {
   state: '' | 'ACTIVE' | 'PAUSED';
 }
 
-/** One registered agent client as the administration page lists it. */
-export interface AdminAgentClient {
-  /** Internal id, used in the routes. */
-  id: string;
-  /** The OAuth client id the agent presents. */
-  clientId: string;
-  /** The agent's name. */
+/** What an administrator gives to add a program by hand. */
+export interface NewAgentClient {
+  /** The name people see when they connect it. */
   name: string;
-  /** `PENDING`, `APPROVED` or `SUSPENDED`. */
-  state: string;
-  /** Where the authorization code flow may send the browser back. */
+  /** Where the program may receive access. */
   redirectUris: string[];
-  /** The OAuth flows it may use. */
-  grantTypes: string[];
-  /** Whether it holds a secret. */
+  /** Whether it runs where it can keep a secret. */
   confidential: boolean;
-  /** Whether an administrator or the client itself registered it. */
-  createdVia: string;
-  /** ISO creation time. */
-  createdAt: string;
-  /** ISO time of its last change; sent back with remove. */
-  updatedAt: string;
-  /** Its grants that are not revoked; sent back with remove. */
-  grantCount?: number;
+}
+
+/** A program added by hand, with the secret the server shows only this once. */
+export interface AddedAgentClient {
+  /** The program as listed, still waiting for approval. */
+  client: AgentClientDto;
+  /** Its secret, or null for a program that keeps none. */
+  clientSecret: string | null;
 }
 
 /** Calls behind the project's AI agents section, the policy chip and the instance AI agents page. */
@@ -148,13 +144,13 @@ export const agentPolicyApi = {
   },
 
   /**
-   * Lists one page of the registered agent clients.
+   * Lists one page of the programs, the ones waiting for approval first.
    *
-   * @param query - Part of a client's name.
+   * @param query - Part of a program's name.
    * @param cursor - The next-page cursor, or null.
    * @returns The page.
    */
-  async clients(query: string, cursor: string | null): Promise<{ items: AdminAgentClient[]; nextCursor: string | null }> {
+  async clients(query: string, cursor: string | null): Promise<AgentClientPageDto> {
     const parameters = new URLSearchParams();
     if (query !== '') parameters.set('q', query);
     if (cursor !== null) parameters.set('cursor', cursor);
@@ -162,26 +158,55 @@ export const agentPolicyApi = {
   },
 
   /**
-   * Approves, or suspends, a client.
+   * Counts the programs waiting for an administrator, whatever the list is searching for.
    *
-   * @param id - The client's internal id.
-   * @param action - What to do.
-   * @returns The client as changed.
+   * @returns How many wait.
    */
-  async changeClient(id: string, action: 'approve' | 'suspend'): Promise<{ client: AdminAgentClient }> {
+  async pendingClientCount(): Promise<number> {
+    const page = await apiRequest<AgentClientPageDto>('/admin/agents/clients?state=PENDING&limit=1');
+    return page.total;
+  },
+
+  /**
+   * Adds a program by hand; it waits for approval like any other.
+   *
+   * @param client - Its name, return addresses and whether it keeps a secret.
+   * @returns The program and its secret, if it has one.
+   */
+  async addClient(client: NewAgentClient): Promise<AddedAgentClient> {
+    return apiRequest('/admin/agents/clients', { method: 'POST', body: JSON.stringify(client) });
+  },
+
+  /**
+   * Has the server read a program's ID page and store what it says; suspends a program; or lets a suspended one back.
+   *
+   * @param id - The program's internal id.
+   * @param action - What to do.
+   * @returns The program as changed.
+   */
+  async changeClient(id: string, action: 'review' | 'suspend' | 'reinstate'): Promise<{ client: AgentClientDto }> {
     return apiRequest(`/admin/agents/clients/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
   },
 
   /**
-   * Removes a client and revokes its grants, refused when it changed since it was shown.
+   * Approves a program exactly as shown; refused when it changed since.
    *
-   * @param client - The client as shown, with its grant count.
-   * @returns The client as removed.
+   * @param client - The program as shown.
+   * @returns The program as approved.
    */
-  async removeClient(client: { id: string; updatedAt: string; grantCount: number }): Promise<{ client: AdminAgentClient }> {
-    return apiRequest(`/admin/agents/clients/${encodeURIComponent(client.id)}/remove`, {
-      method: 'POST',
-      body: JSON.stringify({ updatedAt: client.updatedAt, grantCount: client.grantCount }),
-    });
+  async approveClient(client: Pick<AgentClientDto, 'id' | 'updatedAt'>): Promise<{ client: AgentClientDto }> {
+    const shown: ApproveAgentClientInput = { updatedAt: client.updatedAt };
+    return apiRequest(`/admin/agents/clients/${encodeURIComponent(client.id)}/approve`, { method: 'POST', body: JSON.stringify(shown) });
+  },
+
+  /**
+   * Removes a program and ends its connections, refused when it changed since it was shown.
+   *
+   * @param client - The program as shown, with its number of connections.
+   * @returns The program as removed.
+   */
+  async removeClient(client: Pick<AgentClientDto, 'id' | 'updatedAt' | 'grantCount'>): Promise<{ client: AgentClientDto }> {
+    const shown: RemoveAgentClientInput = { updatedAt: client.updatedAt, grantCount: client.grantCount };
+    return apiRequest(`/admin/agents/clients/${encodeURIComponent(client.id)}/remove`, { method: 'POST', body: JSON.stringify(shown) });
   },
 };

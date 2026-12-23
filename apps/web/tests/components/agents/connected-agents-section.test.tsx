@@ -89,21 +89,15 @@ beforeEach(() => {
 });
 
 describe('ConnectedAgentsSection', () => {
-  it('shows where to point an agent, with copy buttons', async () => {
+  it('links to the instructions for connecting an assistant', () => {
     serve();
-    const writeText = jest.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
-    expect(screen.getByText('https://docs.example.com/mcp')).toBeInTheDocument();
-    expect(screen.getByText('https://docs.example.com/device')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy mcp server address' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://docs.example.com/mcp'));
-    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    render(<ConnectedAgentsSection />);
+    expect(screen.getByRole('link', { name: 'Connect an assistant' })).toHaveAttribute('href', '/dashboard/account/agents/connect');
   });
 
   it('lists each grant with its permissions in words, paths, usage and state', async () => {
     serve();
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
     expect(within(writer).getByText('Active')).toBeInTheDocument();
     expect(within(writer).getByText('Read files; Suggest changes and comment')).toBeInTheDocument();
@@ -115,7 +109,7 @@ describe('ConnectedAgentsSection', () => {
 
   it('sends the search and filters to the server', async () => {
     const fetchMock = serve();
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'wri' } });
     await waitFor(() => expect(callsTo(fetchMock, '/auth/me/agents').at(-1)?.searchParams.get('q')).toBe('wri'));
@@ -128,7 +122,7 @@ describe('ConnectedAgentsSection', () => {
           ? json({ data: [PAUSED], total: 2, nextCursor: null })
           : json({ data: [GRANT], total: 2, nextCursor: 'g1' }),
     });
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     fireEvent.click(await screen.findByRole('button', { name: 'Show more agents' }));
     expect(await screen.findByRole('listitem', { name: 'Checker' })).toBeInTheDocument();
     expect(screen.getByRole('listitem', { name: 'Writer' })).toBeInTheDocument();
@@ -140,7 +134,7 @@ describe('ConnectedAgentsSection', () => {
     const fetchMock = serve({
       '/auth/me/agents': async (url) => (url.searchParams.get('q') === 'w' ? searchingW.answer : json({ data: [GRANT, PAUSED], total: 2, nextCursor: null })),
     });
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     await screen.findByRole('listitem', { name: 'Checker' });
     const search = screen.getByLabelText('Search agents');
     fireEvent.change(search, { target: { value: 'w' } });
@@ -163,7 +157,7 @@ describe('ConnectedAgentsSection', () => {
         return json({ data: [GRANT], total: 2, nextCursor: 'g1' });
       },
     });
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     fireEvent.click(await screen.findByRole('button', { name: 'Show more agents' }));
     fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'wri' } });
     expect(await screen.findByText('1 of 1 shown')).toBeInTheDocument();
@@ -200,7 +194,7 @@ describe('ConnectedAgentsSection', () => {
 
   it('pauses, resumes and revokes after confirming', async () => {
     const fetchMock = serve();
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: 'Pause' }));
     expect(await within(writer).findByText('Paused')).toBeInTheDocument();
@@ -214,7 +208,7 @@ describe('ConnectedAgentsSection', () => {
 
   it('shows a refused change on the grant', async () => {
     serve({ '/auth/me/agents/g1/pause': async () => json({ error: 'Not found' }, 404) });
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: 'Pause' }));
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/Could not pause this agent/);
@@ -227,7 +221,7 @@ describe('ConnectedAgentsSection', () => {
           ? json({ data: [PAUSED], total: 2, nextCursor: null })
           : json({ data: [GRANT], total: 2, nextCursor: 'g1' }),
     });
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     await screen.findByRole('listitem', { name: 'Writer' });
     expect(screen.getByRole('button', { name: 'Revoke all' })).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Show more agents' }));
@@ -239,7 +233,7 @@ describe('ConnectedAgentsSection', () => {
 
   it('revokes all by sending exactly the grants shown', async () => {
     const fetchMock = serve();
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     await screen.findByRole('listitem', { name: 'Checker' });
     fireEvent.click(screen.getByRole('button', { name: 'Revoke all' }));
     const dialog = await screen.findByRole('dialog');
@@ -257,7 +251,7 @@ describe('ConnectedAgentsSection', () => {
 
   it('says so when the server refuses revoke all because the list changed', async () => {
     serve({ '/auth/me/agents/revoke-all': async () => json({ error: 'The list changed', code: 'AGENT_GRANTS_CHANGED' }, 409) });
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     await screen.findByRole('listitem', { name: 'Checker' });
     fireEvent.click(screen.getByRole('button', { name: 'Revoke all' }));
     const dialog = await screen.findByRole('dialog');
@@ -267,7 +261,7 @@ describe('ConnectedAgentsSection', () => {
 
   it('shows an error, not a stuck loading line, when the list answers an HTTP error', async () => {
     serve({ '/auth/me/agents': async () => json({ error: 'Server error' }, 500) });
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     expect(await screen.findByRole('alert')).toHaveTextContent(/Could not load your connected agents/);
     expect(screen.queryByText(/Loading your connected agents/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Revoke all' })).toHaveAttribute('aria-disabled', 'true');
@@ -279,14 +273,14 @@ describe('ConnectedAgentsSection', () => {
         throw new Error('offline');
       },
     });
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     expect(await screen.findByRole('alert')).toHaveTextContent(/offline/);
     expect(screen.queryByText(/Loading your connected agents/)).not.toBeInTheDocument();
   });
 
   it('lists a grant’s projects with search and coverage filter, and reports their failures', async () => {
     const fetchMock = serve();
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: 'Show its projects' }));
     expect(await within(writer).findByText('Book')).toBeInTheDocument();
@@ -299,7 +293,7 @@ describe('ConnectedAgentsSection', () => {
 
   it('shows a project list HTTP error and a network failure without a stuck loading line', async () => {
     serve({ '/auth/me/agents/g1/projects': async () => json({ error: 'Not found' }, 404) });
-    const { unmount } = render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    const { unmount } = render(<ConnectedAgentsSection />);
     let writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: 'Show its projects' }));
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/Could not load its projects/);
@@ -311,7 +305,7 @@ describe('ConnectedAgentsSection', () => {
         throw new Error('offline');
       },
     });
-    render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+    render(<ConnectedAgentsSection />);
     writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: 'Show its projects' }));
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/offline/);
@@ -326,7 +320,7 @@ function bodyTo(fetchMock: jest.Mock, path: string): unknown {
 
 /** Renders the section and finds the first agent's card. */
 async function writerCard(): Promise<HTMLElement> {
-  render(<ConnectedAgentsSection origin="https://docs.example.com" />);
+  render(<ConnectedAgentsSection />);
   return screen.findByRole('listitem', { name: 'Writer' });
 }
 

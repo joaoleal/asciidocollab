@@ -15,11 +15,10 @@ describe('VerifyEmailRequiredPage', () => {
     expect(element.props.agentAuthorization).toBe(request);
   });
 
-  test('keeps a page where an agent is decided about', async () => {
-    for (const redirect of ['/agent-consent?requestId=r1', '/device?user_code=WDJB-MJHT']) {
-      const element = await VerifyEmailRequiredPage({ searchParams: Promise.resolve({ redirect }) });
-      expect(element.props.agentAuthorization).toBe(redirect);
-    }
+  test('keeps the page where an agent is decided about', async () => {
+    const redirect = '/agent-consent?requestId=r1';
+    const element = await VerifyEmailRequiredPage({ searchParams: Promise.resolve({ redirect }) });
+    expect(element.props.agentAuthorization).toBe(redirect);
   });
 
   test('keeps nothing to continue to when none was given', async () => {

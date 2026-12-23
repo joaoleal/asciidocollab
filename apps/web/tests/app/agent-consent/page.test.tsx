@@ -1,7 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { redirect } from 'next/navigation';
 import AgentConsentPage from '@/app/agent-consent/page';
-import DevicePage from '@/app/device/page';
 
 jest.mock('next/navigation', () => ({
   redirect: jest.fn(() => {
@@ -11,9 +10,6 @@ jest.mock('next/navigation', () => ({
 jest.mock('next/headers', () => ({ cookies: async () => ({ getAll: () => [{ name: 'sessionId', value: 's1' }] }) }));
 jest.mock('@/components/agents/consent-form', () => ({
   ConsentForm: ({ requestId }: { requestId: string }) => <p>consent form for {requestId}</p>,
-}));
-jest.mock('@/components/agents/device-code-entry', () => ({
-  DeviceCodeEntry: ({ initialCode }: { initialCode: string }) => <p>device entry with {initialCode || 'no code'}</p>,
 }));
 jest.mock('@/components/logo', () => ({ Logo: () => <span>logo</span> }));
 
@@ -39,14 +35,14 @@ describe.each([
 ])('when %s', (_case, fail) => {
   it('asks the visitor to sign in', async () => {
     fail();
-    await expect(DevicePage({ searchParams: Promise.resolve({}) })).rejects.toThrow('redirected');
-    expect(redirect).toHaveBeenCalledWith(`/login?redirect=${encodeURIComponent('/device')}`);
+    await expect(AgentConsentPage({ searchParams: Promise.resolve({}) })).rejects.toThrow('redirected');
+    expect(redirect).toHaveBeenCalledWith(`/login?redirect=${encodeURIComponent('/agent-consent')}`);
   });
 });
 
 it('asks about the session of the browser', async () => {
   visitorIs(VERIFIED);
-  await DevicePage({ searchParams: Promise.resolve({}) });
+  await AgentConsentPage({ searchParams: Promise.resolve({}) });
   expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/auth/session-status'), { headers: { Cookie: 'sessionId=s1' }, cache: 'no-store' });
 });
 
@@ -73,25 +69,5 @@ describe('the agent consent page', () => {
     visitorIs(VERIFIED);
     render(await AgentConsentPage({ searchParams: Promise.resolve({}) }));
     expect(screen.getByRole('alert')).toHaveTextContent('needs a consent request');
-  });
-});
-
-describe('the device page', () => {
-  it('sends a signed-out visitor to sign in and back with the code', async () => {
-    visitorIs(SIGNED_OUT);
-    await expect(DevicePage({ searchParams: Promise.resolve({ user_code: 'WDJB-MJHT' }) })).rejects.toThrow('redirected');
-    expect(redirect).toHaveBeenCalledWith(`/login?redirect=${encodeURIComponent('/device?user_code=WDJB-MJHT')}`);
-  });
-
-  it('sends someone who has yet to confirm their email address to do so and back with the code', async () => {
-    visitorIs(UNVERIFIED);
-    await expect(DevicePage({ searchParams: Promise.resolve({ user_code: 'WDJB-MJHT' }) })).rejects.toThrow('redirected');
-    expect(redirect).toHaveBeenCalledWith(`/verify-email-required?redirect=${encodeURIComponent('/device?user_code=WDJB-MJHT')}`);
-  });
-
-  it('shows the code entry, prefilled from the link', async () => {
-    visitorIs(VERIFIED);
-    render(await DevicePage({ searchParams: Promise.resolve({ user_code: 'WDJB-MJHT' }) }));
-    expect(screen.getByText('device entry with WDJB-MJHT')).toBeInTheDocument();
   });
 });

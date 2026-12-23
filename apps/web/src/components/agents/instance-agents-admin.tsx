@@ -1,19 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Bot, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { InstanceAgentSettingsDto, UpdateInstanceAgentSettingsInput } from "@asciidocollab/shared";
 import { AGENT_INSTANCE_DEFAULT_KEYS, type AgentInstanceDefaultKey, type AgentInstanceMode } from "@asciidocollab/primitives";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { ConfirmationDialog } from "@/components/confirmation-dialog";
-import { usePagedList } from "@/hooks/use-paged-list";
+import { AgentClientsAdmin } from "@/components/agents/agent-clients-admin";
+import { agentFailureMessage } from "@/components/agents/agent-failure-message";
 import { agentPolicyApi } from "@/lib/api/agent-policy";
-import type { AdminAgentClient } from "@/lib/api/agent-policy";
 
 const MODE_OPTIONS: ReadonlyArray<{ value: AgentInstanceMode; label: string; description: string }> = [
   { value: "off", label: "Off", description: "Every agent is refused, whatever the projects allow. This is the default." },
@@ -39,19 +36,6 @@ const LIMIT_WORDS: Readonly<Record<AgentInstanceDefaultKey, string>> = {
   deletionThresholdPercent: "Default share of a file whose removal waits for approval (%)",
   deletionThresholdChars: "Default characters whose removal waits for approval",
 };
-
-const STATE_WORDS: Readonly<Record<string, string>> = { PENDING: "Waiting for approval", APPROVED: "Approved", SUSPENDED: "Suspended" };
-
-/**
- * Turns a failed request into a sentence for the page.
- *
- * @param error - What the request threw.
- * @param what - What was being done.
- * @returns A sentence naming what failed, with the reason when there is one.
- */
-function failureMessage(error: unknown, what: string): string {
-  return error instanceof Error && error.message !== "" ? `Could not ${what}: ${error.message}` : `Could not ${what}.`;
-}
 
 /** The settings form's values: the limits as typed, so a half-typed number is not lost. */
 interface SettingsDraft {
@@ -134,7 +118,7 @@ function InstanceSettings() {
         setDraft(draftOf(loaded));
       })
       .catch((error: unknown) => {
-        if (current) setLoadError(failureMessage(error, "load the agent settings"));
+        if (current) setLoadError(agentFailureMessage(error, "load the agent settings"));
       });
     return () => {
       current = false;
@@ -169,7 +153,7 @@ function InstanceSettings() {
       setDraft(draftOf(next));
       setSaved(true);
     } catch (error) {
-      setSaveError(failureMessage(error, "save the agent settings"));
+      setSaveError(agentFailureMessage(error, "save the agent settings"));
     } finally {
       setSaving(false);
     }
@@ -199,7 +183,8 @@ function InstanceSettings() {
         />
         <span>
           <span className="font-medium">Let agents register themselves</span>
-          <span className="block text-muted-foreground">A self-registered agent waits for an administrator&apos;s approval before anyone can connect it.</span>
+          <span className="block text-muted-foreground">Most programs do not need this: they identify themselves, or come with this server. While it is on, any program that reaches
+            this server can add itself to the list below. Its name is not verified, and nobody can connect it until you approve it.</span>
         </span>
       </label>
       <fieldset className="grid gap-3 sm:grid-cols-2">
@@ -229,165 +214,11 @@ function InstanceSettings() {
   );
 }
 
-/** Props of one client's row. */
-interface ClientRowProperties {
-  /** The client as listed. */
-  client: AdminAgentClient;
-  /**
-   * Called with the client as changed.
-   *
-   * @param changed - The client after the change.
-   */
-  onChanged: (changed: AdminAgentClient) => void;
-  /** Called once it is removed. */
-  onRemoved: () => void;
-}
-
-/**
- * One registered client with approve, suspend and remove. Remove names the grants it revokes as
- * listed, and the server refuses it when the client or its grant count changed since.
- *
- * @param props - The client and what to do after a change.
- * @returns A list item with its remove confirmation.
- */
-function ClientRow({ client, onChanged, onRemoved }: ClientRowProperties) {
-  const [busy, setBusy] = useState<"approve" | "suspend" | "remove" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const grantCount = client.grantCount ?? 0;
-
-  async function change(action: "approve" | "suspend") {
-    setBusy(action);
-    setError(null);
-    try {
-      const { client: changed } = await agentPolicyApi.changeClient(client.id, action);
-      onChanged({ ...changed, grantCount: client.grantCount });
-    } catch (error_) {
-      setError(failureMessage(error_, `${action} it`));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function remove() {
-    setBusy("remove");
-    setError(null);
-    try {
-      await agentPolicyApi.removeClient({ id: client.id, updatedAt: client.updatedAt, grantCount });
-      setConfirming(false);
-      onRemoved();
-    } catch (error_) {
-      setError(failureMessage(error_, "remove it; reload the list and check it again"));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  return (
-    <li className="space-y-2 rounded-md border p-3 text-sm" aria-label={client.name}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Bot aria-hidden="true" className="h-4 w-4" />
-        <span className="font-medium">{client.name}</span>
-        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{client.clientId}</code>
-        <Badge variant={client.state === "APPROVED" ? "default" : "secondary"}>{STATE_WORDS[client.state] ?? client.state}</Badge>
-        <span className="text-muted-foreground">
-          {grantCount} {grantCount === 1 ? "grant" : "grants"}
-        </span>
-      </div>
-      {error !== null && !confirming && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {client.state !== "APPROVED" && (
-          <Button size="compact" variant="outline" busy={busy === "approve"} onClick={() => void change("approve")}>
-            Approve
-          </Button>
-        )}
-        {client.state === "APPROVED" && (
-          <Button size="compact" variant="outline" busy={busy === "suspend"} onClick={() => void change("suspend")}>
-            Suspend
-          </Button>
-        )}
-        <Button size="compact" variant="destructive" opens="dialog" onClick={() => setConfirming(true)}>
-          Remove
-        </Button>
-      </div>
-      <ConfirmationDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        icon={Trash2}
-        title={`Remove ${client.name}?`}
-        description={`Removes ${client.name} (${client.clientId}) and revokes its ${grantCount} ${grantCount === 1 ? "grant" : "grants"}, as listed.`}
-        tone="destructive"
-        risk={`${grantCount === 1 ? "Its grant is" : `Its ${grantCount} grants are`} revoked at once; the agent must register again to return.`}
-        confirmLabel="Remove"
-        loading={busy === "remove"}
-        error={error}
-        onConfirm={remove}
-      />
-    </li>
-  );
-}
-
-/** Says why the registered clients could not be loaded. */
-function describeClientsFailure(error: unknown): string {
-  return failureMessage(error, "load the agents");
-}
-
-/**
- * The registered clients: searchable and paged, each with approve, suspend and remove.
- *
- * @returns The list with its search and paging.
- */
-function ClientList() {
-  const [query, setQuery] = useState("");
-  const fetchClients = useCallback(
-    async (cursor: string | null) => {
-      const { items, nextCursor } = await agentPolicyApi.clients(query, cursor);
-      return { data: items, total: items.length, nextCursor };
-    },
-    [query],
-  );
-  const { items: clients, hasMore, loading, error, showMore, reload, update } = usePagedList<AdminAgentClient>(fetchClients, describeClientsFailure);
-
-  return (
-    <div className="space-y-3">
-      <Input aria-label="Search agents" placeholder="Search agents" value={query} onChange={(event) => setQuery(event.target.value)} />
-      {error !== null && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      <ul className="space-y-2" aria-label="Registered agents">
-        {clients.map((client) => (
-          <ClientRow
-            key={client.id}
-            client={client}
-            onChanged={(changed) => update((current) => current.map((item) => (item.id === changed.id ? changed : item)))}
-            onRemoved={() => void reload()}
-          />
-        ))}
-      </ul>
-      {loading && <p className="text-sm text-muted-foreground">Loading the agents…</p>}
-      {!loading && clients.length === 0 && error === null && (
-        <p className="text-sm text-muted-foreground">{query === "" ? "No agent is registered." : "No agent matches."}</p>
-      )}
-      {hasMore && (
-        <Button size="compact" variant="outline" busy={loading} onClick={showMore}>
-          Show more agents
-        </Button>
-      )}
-    </div>
-  );
-}
-
 /**
  * The instance administration's AI agents section: the instance setting, client self-registration,
- * the default limits, and the registered agents with approve, suspend and remove.
+ * the default limits, and the programs people may connect.
  *
- * @returns The settings card and the agents card.
+ * @returns The settings card and the programs card.
  */
 export function InstanceAgentsAdmin() {
   return (
@@ -401,15 +232,7 @@ export function InstanceAgentsAdmin() {
           <InstanceSettings />
         </CardContent>
       </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>Registered agents</CardTitle>
-          <CardDescription>Agents people may connect once approved. Removing one revokes every grant it holds.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ClientList />
-        </CardContent>
-      </Card>
+      <AgentClientsAdmin />
     </div>
   );
 }

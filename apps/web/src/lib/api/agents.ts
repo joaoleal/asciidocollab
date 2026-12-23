@@ -1,35 +1,17 @@
 /**
- * Agent consent and device-code API client: what a consent request asks for, the projects the user may
- * choose, the decision, and the device-code check.
+ * Connected agents API client: the user's grants, the programs that may be connected, what a consent request
+ * asks for, the projects the user may choose, and the decision.
  */
 import type {
   AgentActivityPageDto,
+  AgentConsentDto,
   AgentWaitingItemsDto,
+  ConnectAgentDto,
   DeclineAllForAgentBody,
   DeclineAllForAgentResultDto,
   NarrowAgentGrantInput,
 } from '@asciidocollab/shared';
 import { apiRequest } from '@/lib/api/transport';
-
-/** What a consent request asks for, as the consent page shows it. */
-export interface ConsentRequestDetails {
-  /** `authorize` for a browser redirect flow, `device` for a device code. */
-  kind: 'authorize' | 'device';
-  /** The agent's registered name and its approval state. */
-  agent: { name: string; state: string };
-  /** The account the agent would act for. */
-  account: { displayName: string; email: string };
-  /** The scopes requested. */
-  scopes: string[];
-  /** The projects requested; empty when the user chooses. */
-  projects: string[];
-  /** The path patterns requested; empty for whole projects. */
-  paths: string[];
-  /** The latest expiry the user may choose, ISO 8601. */
-  latestExpiry: string;
-  /** Whether the tokens are for the agent interface or the MCP server. */
-  audience: string;
-}
 
 /** One project on the consent page's picker. */
 export interface ConsentableProject {
@@ -139,7 +121,7 @@ export interface OwnAgentGrantFilters {
 /** A grant as the server answers a change of it. */
 export type ChangedGrant = Omit<OwnAgentGrant, 'agentName' | 'projectCount' | 'editsToday'>;
 
-/** Calls behind the consent and device pages and the Connected agents section. */
+/** Calls behind the consent and connect pages and the Connected agents section. */
 export const agentsApi = {
   /**
    * Lists one page of the user's grants.
@@ -258,13 +240,22 @@ export const agentsApi = {
   },
 
   /**
+   * Reads what a person needs to connect a program.
+   *
+   * @returns Whether agents are on, the server's address and the approved programs.
+   */
+  async connectOptions(): Promise<ConnectAgentDto> {
+    return apiRequest('/auth/me/agents/connect');
+  },
+
+  /**
    * Reads what a consent request asks for.
    *
    * @param requestId - The id the page carries.
    * @returns The request's details.
    */
-  async consentRequest(requestId: string): Promise<ConsentRequestDetails> {
-    const response = await apiRequest<{ data: ConsentRequestDetails }>(
+  async consentRequest(requestId: string): Promise<AgentConsentDto> {
+    const response = await apiRequest<{ data: AgentConsentDto }>(
       `/auth/me/agent-consent?${new URLSearchParams({ requestId }).toString()}`,
     );
     return response.data;
@@ -298,15 +289,5 @@ export const agentsApi = {
    */
   async decide(decision: ConsentDecision): Promise<{ redirectTo: string }> {
     return apiRequest('/oauth/authorize/decision', { method: 'POST', body: JSON.stringify(decision) });
-  },
-
-  /**
-   * Checks a device code typed by the user.
-   *
-   * @param userCode - The code as typed.
-   * @returns The consent request the code opened.
-   */
-  async verifyDeviceCode(userCode: string): Promise<{ requestId: string }> {
-    return apiRequest('/oauth/device/verify', { method: 'POST', body: JSON.stringify({ userCode }) });
   },
 };

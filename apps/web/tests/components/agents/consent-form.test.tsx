@@ -1,20 +1,19 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { tooltipOf } from '../../helpers/tooltip';
 import { ConsentForm, expiryInstant, localDay } from '@/components/agents/consent-form';
-import { DeviceCodeEntry } from '@/components/agents/device-code-entry';
 import { navigateTo } from '@/lib/navigate';
 
 jest.mock('@/lib/navigate', () => ({ navigateTo: jest.fn() }));
 
 const DETAILS = {
-  kind: 'authorize',
-  agent: { name: 'Writer', state: 'APPROVED' },
+  agent: { name: 'Writer', state: 'APPROVED', identity: 'verified', idPageHost: 'writer.example.com' },
+  returnsTo: { kind: 'this_computer', address: 'localhost:4312' },
   account: { displayName: 'Ada', email: 'ada@example.com' },
   scopes: ['projects:read', 'files:read', 'review:write', 'files:write'],
   projects: [],
   paths: [],
   latestExpiry: '2027-03-01T00:00:00.000Z',
-  audience: 'AGENT_API',
+  audience: 'MCP',
 };
 
 const PROJECTS = {
@@ -40,7 +39,7 @@ function json(body: unknown, status = 200): Partial<Response> {
 }
 
 /**
- * Routes fetch calls by path: details, projects, decision and device verification.
+ * Routes fetch calls by path: details, projects and decision.
  *
  * @param overrides - Replacement answers by path prefix.
  * @returns The fetch mock.
@@ -50,7 +49,6 @@ function serve(overrides: Record<string, Route> = {}): jest.Mock {
     '/auth/me/agent-consent/projects': async () => json(PROJECTS),
     '/auth/me/agent-consent': async () => json({ data: DETAILS }),
     '/oauth/authorize/decision': async () => json({ redirectTo: 'https://agent.example.com/cb?code=abc' }),
-    '/oauth/device/verify': async () => json({ requestId: 'req-from-code' }),
   };
   const routes = { ...defaults, ...overrides };
   const fetchMock = jest.fn();
@@ -104,6 +102,38 @@ describe('ConsentForm', () => {
     expect(screen.getByLabelText('Read files')).toBeChecked();
     expect(screen.getByLabelText('Suggest changes and comment')).toBeChecked();
     expect(screen.getByLabelText('Edit files directly')).not.toBeChecked();
+  });
+
+  it('names the host that proves a verified program, and warns about access sent to this computer', async () => {
+    serve();
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByText('Writer wants to work in your projects')).toBeInTheDocument();
+    expect(screen.getByText('writer.example.com').parentElement).toHaveTextContent('Verified: this program is published by writer.example.com.');
+    expect(screen.getByText('localhost:4312').parentElement).toHaveTextContent(
+      'To a program on this computer (localhost:4312). Continue only if you started this connection yourself.',
+    );
+  });
+
+  it('says a claimed name is not verified, and which website receives access', async () => {
+    const claimed = {
+      ...DETAILS,
+      agent: { name: 'Cursor', state: 'APPROVED', identity: 'claimed', idPageHost: null },
+      returnsTo: { kind: 'web', address: 'www.cursor.com' },
+    };
+    serve({ '/auth/me/agent-consent': async () => json({ data: claimed }) });
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByText('A program calling itself Cursor wants to work in your projects')).toBeInTheDocument();
+    expect(screen.getByText(/^Name not verified/)).toBeInTheDocument();
+    expect(screen.queryByText(/Verified:/)).not.toBeInTheDocument();
+    expect(screen.getByText('www.cursor.com').parentElement).toHaveTextContent('To the website www.cursor.com.');
+  });
+
+  it('says an administrator must approve a program that is not approved, with nothing to allow', async () => {
+    const unknown = { ...DETAILS, agent: { name: 'tool.example.com', state: 'PENDING', identity: 'verified', idPageHost: 'tool.example.com' } };
+    serve({ '/auth/me/agent-consent': async () => json({ data: unknown }) });
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByText('An administrator must approve this program')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Allow' })).not.toBeInTheDocument();
   });
 
   it('lists projects with role and policy, and shows an unavailable one disabled with why', async () => {
@@ -333,46 +363,5 @@ describe('localDay', () => {
     expect(localDay('2027-03-01T03:00:00.000Z', hoursFromUtc(-5))).toBe('2027-02-28');
     expect(localDay('2027-03-01T03:00:00.000Z', hoursFromUtc(0))).toBe('2027-03-01');
     expect(localDay('2027-02-28T20:00:00.000Z', hoursFromUtc(9))).toBe('2027-03-01');
-  });
-});
-
-describe('DeviceCodeEntry', () => {
-  it('opens the consent form for the request a valid code names', async () => {
-    const fetchMock = serve();
-    render(<DeviceCodeEntry initialCode="WDJB-MJHT" status={null} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByText(/Writer wants to work in your projects/)).toBeInTheDocument();
-    const verify = fetchMock.mock.calls.find(([url]) => String(url).includes('/oauth/device/verify'));
-    expect(JSON.parse(String(verify?.[1]?.body))).toEqual({ userCode: 'WDJB-MJHT' });
-  });
-
-  it('says a wrong code is not valid', async () => {
-    serve({ '/oauth/device/verify': async () => json({ error: { code: 'invalid_code', message: 'no' } }, 400) });
-    render(<DeviceCodeEntry initialCode="NOPE-NOPE" status={null} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('not valid');
-  });
-
-  it('says when too many wrong codes locked the entry', async () => {
-    serve({ '/oauth/device/verify': async () => json({ error: { code: 'DEVICE_CODE_LOCKED', message: 'locked' } }, 429) });
-    render(<DeviceCodeEntry initialCode="NOPE-NOPE" status={null} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Too many wrong codes');
-  });
-
-  it('says the code could not be checked when the network fails', async () => {
-    serve({
-      '/oauth/device/verify': async () => {
-        throw new Error('offline');
-      },
-    });
-    render(<DeviceCodeEntry initialCode="WDJB-MJHT" status={null} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('could not be checked');
-  });
-
-  it('shows the outcome after a decision', () => {
-    render(<DeviceCodeEntry initialCode="" status="approved" />);
-    expect(screen.getByText('The agent is connected')).toBeInTheDocument();
   });
 });

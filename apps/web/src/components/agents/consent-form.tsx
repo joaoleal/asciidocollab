@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bot, ShieldAlert } from "lucide-react";
+import type { AgentConsentDto } from "@asciidocollab/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { agentsApi } from "@/lib/api/agents";
-import type { ConsentableProject, ConsentRequestDetails } from "@/lib/api/agents";
+import type { ConsentableProject } from "@/lib/api/agents";
 import { navigateTo } from "@/lib/navigate";
 import { usePagedList } from "@/hooks/use-paged-list";
 
@@ -109,14 +110,60 @@ export function expiryInstant(day: string, latest: string, zone: ZoneOffset = BR
   return capped === endOfDay ? new Date(endOfDay).toISOString() : latest;
 }
 
+/** Props of the part that says who asks. */
+interface AgentIdentityProperties {
+  /** The program, and where it wants access sent. */
+  details: Pick<AgentConsentDto, "agent" | "returnsTo">;
+}
+
 /**
- * The consent form an agent's request opens: who asks and for which account, each permission in plain
+ * Who asks and where access goes: the host that proves the maker, or that the name is only the program's own claim,
+ * and the website or the program on this computer that receives access.
+ */
+function AgentIdentity({ details: { agent, returnsTo } }: AgentIdentityProperties) {
+  return (
+    <dl className="space-y-3 rounded-md border p-3 text-sm">
+      <div>
+        <dt className="font-medium">Who it is</dt>
+        <dd>
+          {agent.identity === "verified" ? (
+            <>
+              Verified: this program is published by <strong>{agent.idPageHost}</strong>.
+            </>
+          ) : (
+            <>
+              Name not verified. The program calls itself {agent.name}, and this server cannot check that.
+            </>
+          )}
+        </dd>
+      </div>
+      <div>
+        <dt className="font-medium">Where access is sent</dt>
+        <dd>
+          {returnsTo.kind === "web" ? (
+            <>
+              To the website <strong>{returnsTo.address}</strong>. Continue only if you expect that site.
+            </>
+          ) : (
+            <>
+              To a program on this computer (<strong>{returnsTo.address}</strong>). Continue only if you started this connection
+              yourself.
+            </>
+          )}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+/**
+ * The consent form an agent's request opens: who asks, where access is sent and for which account, each permission in plain
  * words (reading and suggesting pre-selected), a searchable, paged project picker, path narrowing, an
  * expiry, whether other editors may send the agent requests, and a warning that content leaves for the
  * agent's provider. Allow and Deny navigate by script to where the server says.
  */
 export function ConsentForm({ requestId }: ConsentFormProperties) {
-  const [details, setDetails] = useState<ConsentRequestDetails | null>(null);
+  const [details, setDetails] = useState<AgentConsentDto | null>(null);
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const [scopes, setScopes] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
@@ -212,6 +259,21 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
   }
   if (details === null) return <p className="text-sm text-muted-foreground">Loading the request…</p>;
 
+  if (details.agent.state !== "APPROVED") {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>An administrator must approve this program</CardTitle>
+          <CardDescription>
+            Nothing was shared with {details.agent.name}. Once an administrator of this server has approved it, connect again from the
+            program.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
+
+  const nameClaimed = details.agent.identity === "claimed";
   let allowReason: string | null = null;
   if (scopes.size === 0) allowReason = "Choose at least one permission";
   else if (selected.size === 0) allowReason = "Choose at least one project";
@@ -222,14 +284,15 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Bot aria-hidden="true" className="h-5 w-5" />
-          {details.agent.name} wants to work in your projects
+          {nameClaimed ? `A program calling itself ${details.agent.name}` : details.agent.name} wants to work in your projects
         </CardTitle>
         <CardDescription>
-          It will act as {details.account.displayName} ({details.account.email}).{" "}
-          <Badge variant="secondary">{details.agent.state === "APPROVED" ? "Approved by your administrator" : details.agent.state}</Badge>
+          It will act as {details.account.displayName} ({details.account.email}). <Badge variant="secondary">Allowed on this server</Badge>
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
+        <AgentIdentity details={details} />
+
         <p className="flex items-start gap-2 rounded-md border p-3 text-sm border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] text-[hsl(var(--warning))]">
           <ShieldAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
           What the agent reads leaves this server for the agent&apos;s provider.
