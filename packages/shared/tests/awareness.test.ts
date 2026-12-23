@@ -1,16 +1,13 @@
 import { COLLAB_TEXT_NAME, parseAwarenessState } from '../src/awareness';
+import { colorForUser, PRESENCE_COLOR_PALETTE } from '../src/presence-color';
 import { presenceRoomName } from '../src/room-names';
 
 const DOCUMENT_ROOM = '550e8400-e29b-41d4-a716-446655440001/550e8400-e29b-41d4-a716-446655440002';
 const PRESENCE_ROOM = presenceRoomName('550e8400-e29b-41d4-a716-446655440001');
 
-const user = {
-  userId: '550e8400-e29b-41d4-a716-446655440003',
-  name: 'Ada',
-  color: '#30bced',
-  colorLight: '#30bced33',
-  avatarKey: 'cats:2',
-};
+const ADA = '550e8400-e29b-41d4-a716-446655440003';
+const user = { userId: ADA, name: 'Ada', ...colorForUser(ADA), avatarKey: 'cats:2' };
+const othersColour = PRESENCE_COLOR_PALETTE.find((entry) => entry.color !== user.color) ?? user;
 
 // Serialised exactly as y-codemirror's `Y.RelativePosition` goes over the wire.
 const position = (item: { client: number; clock: number } | null) => ({ type: null, tname: COLLAB_TEXT_NAME, item, assoc: 0 });
@@ -40,6 +37,8 @@ describe('parseAwarenessState in a content room', () => {
   it.each([
     ['CSS in a caret colour', { ...user, color: 'red; position: fixed; inset: 0' }],
     ['CSS in a selection tint', { ...user, colorLight: '#fff; background: url(x)' }],
+    ["another user's colour", { ...user, color: othersColour.color, colorLight: othersColour.colorLight }],
+    ['a tint that is not its own colour', { ...user, colorLight: `${othersColour.color}33` }],
     ['a name past 100 characters', { ...user, name: 'a'.repeat(101) }],
     ['an empty name', { ...user, name: '' }],
     ['an empty user id', { ...user, userId: '' }],

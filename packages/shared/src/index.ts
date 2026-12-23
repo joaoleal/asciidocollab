@@ -8,6 +8,7 @@ export * from './schemas';
 export * from './constants';
 export * from './room-names';
 export * from './awareness';
+export * from './presence-color';
 export * from './asciidoc-model';
 export * from './review';
 export * from './key-bindings';

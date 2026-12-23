@@ -91,7 +91,7 @@ export function acquireSession(options: DocumentSessionOptions): DocumentSession
   const room = collabRoomName(options.projectId, options.yjsStateId);
   const existing = entries.get(room);
   if (existing) {
-    // Closing the editor took the user's presence back, and no field can be set on an absent one.
+    // Closing the editor emptied the user's state; start again from that, without a caret left behind.
     if (existing.users === 0) existing.session.provider.awareness?.setLocalState({});
     existing.users += 1;
     update();

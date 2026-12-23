@@ -1,6 +1,7 @@
 // Tests for apps/web/src/lib/collab/awareness-user.ts
 import { buildAwarenessUser } from '@/lib/collab/awareness-user';
-import { PRESENCE_COLOR_PALETTE } from '@/lib/editor-config';
+import * as Y from 'yjs';
+import { COLLAB_YTEXT_KEY, PRESENCE_COLOR_PALETTE } from '@/lib/editor-config';
 import { parseAwarenessState, presenceRoomName } from '@asciidocollab/shared';
 
 const DOCUMENT_ROOM = '550e8400-e29b-41d4-a716-446655440001/550e8400-e29b-41d4-a716-446655440002';
@@ -39,6 +40,11 @@ describe('the awareness state this client publishes', () => {
       expect(parseAwarenessState(DOCUMENT_ROOM, { user })).not.toBeNull();
       expect(parseAwarenessState(DOCUMENT_ROOM, { user: { ...user, avatarKey: 'cats:2' }, cursor: null })).not.toBeNull();
     }
+    // A selection as y-codemirror publishes it, inside the text and at its end, as it goes over the wire.
+    const text = new Y.Doc().getText(COLLAB_YTEXT_KEY);
+    text.insert(0, 'hello world');
+    const cursor = { anchor: Y.createRelativePositionFromTypeIndex(text, 3), head: Y.createRelativePositionFromTypeIndex(text, 11) };
+    expect(parseAwarenessState(DOCUMENT_ROOM, structuredClone({ user: users[0], cursor }))).not.toBeNull();
   });
 
   test('is relayed in a presence room, with or without an open file and a cursor line', () => {

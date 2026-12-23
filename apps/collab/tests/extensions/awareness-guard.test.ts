@@ -4,8 +4,9 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protoc
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import type { Extension, Server } from '@hocuspocus/server';
 import type { SystemSettingRepository } from '@asciidocollab/domain';
-import { COLLAB_TEXT_NAME, presenceRoomName } from '@asciidocollab/shared';
+import { COLLAB_TEXT_NAME, colorForUser, presenceRoomName } from '@asciidocollab/shared';
 import { createCollabServer } from '../../src/server.js';
+import { CLIENT_ID_BINDING_MS } from '../../src/extensions/awareness-guard.js';
 
 const ROOM = '550e8400-e29b-41d4-a716-446655440001/550e8400-e29b-41d4-a716-446655440002';
 const PRESENCE = presenceRoomName('550e8400-e29b-41d4-a716-446655440001');
@@ -14,7 +15,7 @@ const ADA = '550e8400-e29b-41d4-a716-446655440003';
 const BOB = '550e8400-e29b-41d4-a716-446655440004';
 const EVE = '550e8400-e29b-41d4-a716-446655440005';
 
-const userOf = (userId: string, name: string) => ({ userId, name, color: '#30bced', colorLight: '#30bced33', avatarKey: null });
+const userOf = (userId: string, name: string) => ({ userId, name, ...colorForUser(userId), avatarKey: null });
 const endOfText = { type: null, tname: COLLAB_TEXT_NAME, item: null, assoc: 0 };
 
 /** Signs a connection in as the user its token names, read-only in a presence room, as the real auth hook does. */
@@ -43,16 +44,19 @@ describe('the awareness guard on a running collab server', () => {
   const forged: Awareness[] = [];
   /** The number of awareness updates the server has handled from each user. */
   let handled: Map<unknown, number>;
+  /** The guard's clock, moved by hand. */
+  let clock: number;
 
   beforeEach(async () => {
     handled = new Map();
+    clock = 0;
     const count: Extension = {
       async beforeHandleAwareness({ context }) {
         handled.set(context?.userId, (handled.get(context?.userId) ?? 0) + 1);
       },
     };
     const settings: SystemSettingRepository = { get: async () => '30', set: async () => {} };
-    server = await createCollabServer({ port: 0, logger: pino({ level: 'silent' }) }, [signIn, count], settings);
+    server = await createCollabServer({ port: 0, logger: pino({ level: 'silent' }), now: () => clock }, [signIn, count], settings);
     server.configuration.quiet = true;
     server.configuration.stopOnSignals = false;
     await server.listen();
@@ -110,6 +114,7 @@ describe('the awareness guard on a running collab server', () => {
   it.each([
     ['names another user', { user: userOf(BOB, 'Bob') }],
     ['carries CSS in a colour', { user: { ...userOf(EVE, 'Eve'), color: 'red; position: fixed; inset: 0' } }],
+    ["carries another user's colour", { user: { ...userOf(EVE, 'Eve'), color: colorForUser(ADA).color, colorLight: colorForUser(ADA).colorLight } }],
     ['carries a name past 100 characters', { user: userOf(EVE, 'e'.repeat(101)) }],
     ['carries a cursor y-codemirror cannot resolve', { user: userOf(EVE, 'Eve'), cursor: { anchor: { ...endOfText, tname: 'nope' }, head: endOfText } }],
     ['carries a cursor but no identity', { cursor: { anchor: endOfText, head: endOfText } }],
@@ -183,20 +188,73 @@ describe('the awareness guard on a running collab server', () => {
     eve.awareness?.setLocalState({ user: userOf(EVE, 'Eve') });
     await holds(bob, eve.document.clientID, { user: userOf(EVE, 'Eve') });
     // Extra client ids forwarded through Eve's one connection, as a modified client could send them.
-    for (let index = 0; index < 6; index += 1) {
-      const document = new Y.Doc();
-      document.clientID = 1000 + index;
-      const awareness = new Awareness(document);
-      forged.push(awareness);
-      awareness.setLocalState({ user: userOf(EVE, `Eve ${index}`) });
-      if (eve.awareness) applyAwarenessUpdate(eve.awareness, encodeAwarenessUpdate(awareness, [awareness.clientID]), 'forged');
-    }
+    for (let index = 0; index < 6; index += 1) forge(eve, 1000 + index, { user: userOf(EVE, `Eve ${index}`) });
     const again = { user: userOf(EVE, 'Eve again') };
     eve.awareness?.setLocalState(again);
 
     await holds(bob, eve.document.clientID, again);
     const eves = [...(bob.awareness?.getStates().values() ?? [])].filter((state) => JSON.stringify(state).includes(EVE));
     expect(eves).toHaveLength(4);
+  });
+
+  /** Forwards, through `via`'s connection, a state under a client id of its own choosing. */
+  function forge(via: HocuspocusProvider, clientId: number, state: Record<string, unknown>): void {
+    const document = new Y.Doc();
+    document.clientID = clientId;
+    const awareness = new Awareness(document);
+    forged.push(awareness);
+    awareness.setLocalState(state);
+    if (via.awareness) applyAwarenessUpdate(via.awareness, encodeAwarenessUpdate(awareness, [clientId]), 'forged');
+  }
+
+  it('relays an empty state only under a client id its sender has published an identity under', async () => {
+    const bob = await join(BOB);
+    const eve = await join(EVE);
+    for (let index = 0; index < 20; index += 1) forge(eve, 2000 + index, {});
+    const own = { user: userOf(EVE, 'Eve') };
+    eve.awareness?.setLocalState(own);
+
+    await holds(bob, eve.document.clientID, own);
+    expect([...(bob.awareness?.getStates().keys() ?? [])].filter((clientId) => clientId >= 2000 && clientId < 2020)).toEqual([]);
+  });
+
+  it("keeps a client's id bound to its user when the room is unloaded and loaded again", async () => {
+    const ada = await join(ADA);
+    const adaId = ada.document.clientID;
+    ada.awareness?.setLocalState({ user: userOf(ADA, 'Ada') });
+    await until(() => (handled.get(ADA) ?? 0) >= 2);
+    ada.destroy();
+    await until(() => !server.hocuspocus.documents.has(ROOM));
+
+    const bob = await join(BOB);
+    const seen = received(bob, adaId);
+    const eve = await join(EVE, ROOM, adaId);
+    const own = { user: userOf(EVE, 'Eve as Ada') };
+    const before = handled.get(EVE) ?? 0;
+    eve.awareness?.setLocalState(own);
+    await until(() => (handled.get(EVE) ?? 0) > before);
+
+    expect(seen).toEqual([]);
+    expect(bob.awareness?.getStates().has(adaId)).toBe(false);
+  });
+
+  it('lets a client id go once its user has been away for longer than the binding lasts', async () => {
+    const bob = await join(BOB);
+    const ada = await join(ADA);
+    const adaId = ada.document.clientID;
+    ada.awareness?.setLocalState({ user: userOf(ADA, 'Ada') });
+    await holds(bob, adaId, { user: userOf(ADA, 'Ada') });
+    ada.destroy();
+    await until(() => !bob.awareness?.getStates().has(adaId));
+
+    clock += CLIENT_ID_BINDING_MS + 60_001;
+    const eve = await join(EVE, ROOM, adaId);
+    // Yjs takes a state only from a clock ahead of the last one it holds for the id, Ada's.
+    for (let tick = 0; tick < 20; tick += 1) eve.awareness?.setLocalState({ user: userOf(EVE, `Eve ${tick}`) });
+    const own = { user: userOf(EVE, 'Eve') };
+    eve.awareness?.setLocalState(own);
+
+    await holds(bob, adaId, own);
   });
 
   it('relays an emptied state, which takes a user off the screen while the connection stays open', async () => {

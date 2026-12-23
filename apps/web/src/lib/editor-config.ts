@@ -154,31 +154,7 @@ export { COLLAB_TEXT_NAME as COLLAB_YTEXT_KEY } from '@asciidocollab/shared';
 
 
 /**
- * A presence colour assigned to a collaborator, derived deterministically from
- * their user id (see {@link file://./collab/color-for-user.ts}).
+ * The presence colours and the palette `colorForUser` picks from. They live in `@asciidocollab/shared`,
+ * since the collab server relays only the colour derived from a user's id.
  */
-export interface PresenceColor {
-  /** Primary cursor/caret colour. */
-  readonly color: string;
-  /** Lighter tint used for the selection-highlight background. */
-  readonly colorLight: string;
-}
-
-/**
- * Fixed palette of presence colours. `colorForUser(userId)` hashes the user id
- * to an index here so every client renders the same colour for a given user
- * without server coordination (research D9). Each entry pairs a saturated
- * cursor colour with a translucent tint for selection backgrounds.
- */
-export const PRESENCE_COLOR_PALETTE: readonly PresenceColor[] = [
-  { color: '#30bced', colorLight: '#30bced33' },
-  { color: '#6eeb83', colorLight: '#6eeb8333' },
-  { color: '#ffbc42', colorLight: '#ffbc4233' },
-  { color: '#ecd444', colorLight: '#ecd44433' },
-  { color: '#ee6352', colorLight: '#ee635233' },
-  { color: '#9ac2c9', colorLight: '#9ac2c933' },
-  { color: '#8acb88', colorLight: '#8acb8833' },
-  { color: '#bd7ebe', colorLight: '#bd7ebe33' },
-  { color: '#f06595', colorLight: '#f0659533' },
-  { color: '#5c7cfa', colorLight: '#5c7cfa33' },
-] as const;
+export { PRESENCE_COLOR_PALETTE, type PresenceColor } from '@asciidocollab/shared';

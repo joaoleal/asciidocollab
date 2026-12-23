@@ -4,6 +4,7 @@
  * web client builds its own state from the same types.
  */
 import { z } from 'zod';
+import { colorForUser } from './presence-color';
 import { isPresenceRoom } from './room-names';
 
 /** The root `Y.Text` of a content room that the editor binds to, and the only one a cursor may name. */
@@ -32,22 +33,21 @@ const relativePositionSchema = z.strictObject({
   assoc: z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
 });
 
-/** Hex colours only: y-codemirror writes these straight into an inline style. */
-const colorSchema = z.string().regex(/^#[\da-f]{6}$/i);
-const tintSchema = z.string().regex(/^#[\da-f]{8}$/i);
-
 /** The identity every client publishes under the `user` field. */
 export const awarenessUserSchema = z.strictObject({
   /** The publishing user's id; the server relays the state only from a connection signed in as this user. */
   userId: z.string().min(1),
   /** Display name, shown on the caret flag and in the presence lists. */
   name: z.string().min(1).refine((name) => [...name].length <= NAME_MAX_CHARACTERS),
-  /** Caret colour. */
-  color: colorSchema,
-  /** Selection tint: the caret colour with an alpha channel. */
-  colorLight: tintSchema,
+  /** Caret colour: the one derived from `userId`, which y-codemirror writes straight into an inline style. */
+  color: z.string(),
+  /** Selection tint: the caret colour with an alpha channel, derived from `userId` too. */
+  colorLight: z.string(),
   /** DiceBear avatar key ("style" or "style:variant"); null for the default style. */
   avatarKey: z.string().max(AVATAR_KEY_MAX_LENGTH).nullable(),
+}).refine((user) => {
+  const own = colorForUser(user.userId);
+  return user.color === own.color && user.colorLight === own.colorLight;
 });
 
 /** The identity every client publishes under the `user` field of its awareness state. */
