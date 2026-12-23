@@ -293,7 +293,10 @@ export class DecideConsentUseCase {
     const { deviceId, access } = pending.value;
     const done = (status: string): string => withQuery(this.deps.addresses.verificationUri, { status });
     if (!decision.approve) {
-      await this.deps.devices.deny(deviceId, now);
+      // Approved in another tab after the read above: the agent keeps that grant, so the page must not say denied.
+      if (!(await this.deps.devices.deny(deviceId, now))) {
+        return oauthFailure('invalid_request', 'The device request is no longer waiting for a decision.');
+      }
       return { success: true, value: { redirectTo: done('denied') } };
     }
     const grant = await this.createGrant(decision, access);

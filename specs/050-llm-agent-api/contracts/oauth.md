@@ -45,7 +45,9 @@ be empty). An approval always carries one; the page keeps Allow disabled until a
 (the page navigates by script, SEC-012) with `code`, `state` and `iss` (RFC 9207), or `error=access_denied`.
 A request is decided once: the first approval or denial to be recorded stands, and any other decision of the same
 `requestId`, from another tab or a resubmission, answers `400 { error: { code: 'invalid_request', message: 'The
-consent request was already decided.' } }` and creates nothing (like a device request decided elsewhere). A decision
+consent request was already decided.' } }` and creates nothing. A device request decided elsewhere first, even between
+the page's read and its own approval or denial, answers `400 invalid_request` 'The device request is no longer waiting
+for a decision.' the same way: a late denial never reports `status=denied` over an approval that stands. A decision
 refused for its choices (a widened scope, a disabled project) decides nothing, so the page may correct and resend it.
 Rate limit: `decision`.
 

@@ -146,6 +146,24 @@ describe('the device flow', () => {
     expect(live).toHaveLength(1);
   });
 
+  it('does not report a denial when another tab approved the request between the read and the denial', async () => {
+    const world = await oauthWorld();
+    const started = await start(world);
+    const approving = await verify(world, started.userCode);
+    const denying = await verify(world, started.userCode);
+    if (!approving.success || !denying.success) throw new Error('verify failed');
+    const devices = world.devices;
+    const deny = devices.deny.bind(devices);
+    devices.deny = async (id, at) => {
+      await world.decideConsent.execute(decision(approving.value.requestId, true));
+      return deny(id, at);
+    };
+    const denied = await world.decideConsent.execute(decision(denying.value.requestId, false));
+    expect(failure(denied)).toBe('invalid_request');
+    world.clock.advance(5000);
+    expect(succeeded(await poll(world, started.deviceCode))).toBe(true);
+  });
+
   it('refuses a device code polled by another client', async () => {
     const world = await oauthWorld();
     const started = await start(world);
