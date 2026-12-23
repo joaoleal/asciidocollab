@@ -102,6 +102,28 @@ function applied(outcome: string): boolean {
   return outcome === 'applied';
 }
 
+/**
+ * Starts a write that holds the day's last charge until it is let go.
+ *
+ * @param useCase - The quota the write is charged to.
+ * @param grant - The grant it is made under.
+ * @param outcome - What the write answers once let go.
+ * @returns The running write and the function that lets it finish.
+ */
+async function holdLastCharge(useCase: ConsumeAgentQuotaUseCase, grant: AgentGrant, outcome: string) {
+  const { promise: gate, resolve: letGo } = Promise.withResolvers<void>();
+  const running = useCase.charge(
+    { grant },
+    async () => {
+      await gate;
+      return outcome;
+    },
+    applied,
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  return { running, letGo };
+}
+
 describe('ConsumeAgentQuotaUseCase', () => {
   it('counts each applied write and reports what is left today', async () => {
     const { useCase, grant, usage } = await world();
@@ -192,6 +214,51 @@ describe('ConsumeAgentQuotaUseCase', () => {
       const results = await Promise.all(running);
       expect(results.filter((result) => result.success)).toHaveLength(3);
       expect(await usage.usedOn(GRANT, utcDay(NOW))).toBe(3);
+    });
+
+    describe('when the last write of the day is still running', () => {
+      it('refuses another write with the quota reason but leaves the grant active, since the running one may give its charge back', async () => {
+        const { useCase, grant, grants, usage, notifications, closed } = await world(1);
+        const { running, letGo } = await holdLastCharge(useCase, grant, 'conflict');
+        const refused = await useCase.charge({ grant }, async () => 'applied', applied);
+        expect(refused.success ? null : refused.error.refusal.reason).toBe('quota');
+        expect(await grants.findById(GRANT)).toMatchObject({ state: 'ACTIVE' });
+        expect(notifications.all()).toEqual([]);
+        expect(closed).toEqual([]);
+
+        letGo();
+        expect(await running).toEqual({ success: true, value: 'conflict' });
+        expect(await usage.usedOn(GRANT, utcDay(NOW))).toBe(0);
+        expect(await useCase.charge({ grant }, async () => 'applied', applied)).toEqual({ success: true, value: 'applied' });
+      });
+
+      it('pauses the grant at the next refused write once the running one applied', async () => {
+        const { useCase, grant, grants } = await world(1);
+        const { running, letGo } = await holdLastCharge(useCase, grant, 'applied');
+        await useCase.charge({ grant }, async () => 'applied', applied);
+        expect(await grants.findById(GRANT)).toMatchObject({ state: 'ACTIVE' });
+
+        letGo();
+        await running;
+        const refused = await useCase.charge({ grant }, async () => 'applied', applied);
+        expect(refused.success ? null : refused.error.refusal.reason).toBe('quota');
+        expect(await grants.findById(GRANT)).toMatchObject({ state: 'PAUSED', pauseReason: 'QUOTA' });
+      });
+
+      it('lets a write that threw keep its charge and no longer count as running', async () => {
+        const { useCase, grant, grants } = await world(1);
+        await expect(
+          useCase.charge(
+            { grant },
+            async () => {
+              throw new Error('database away');
+            },
+            applied,
+          ),
+        ).rejects.toThrow('database away');
+        await useCase.charge({ grant }, async () => 'applied', applied);
+        expect(await grants.findById(GRANT)).toMatchObject({ state: 'PAUSED', pauseReason: 'QUOTA' });
+      });
     });
 
     it('gives the charge back to the day it was taken from, when the write ends after midnight', async () => {

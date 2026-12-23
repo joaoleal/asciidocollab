@@ -346,6 +346,8 @@ describeAgentUsageRepositoryContract(async () => {
   const repository = new InMemoryAgentUsageRepository();
   return {
     consume: (grant, day, limit) => repository.consume(GRANTS[grant], day, limit),
+    reserve: (grant, day, limit) => repository.reserve(GRANTS[grant], day, limit),
+    settle: (grant, day) => repository.settle(GRANTS[grant], day),
     usedOn: (grant, day) => repository.usedOn(GRANTS[grant], day),
     release: (grant, day) => repository.release(GRANTS[grant], day),
   };

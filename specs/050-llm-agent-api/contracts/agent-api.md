@@ -35,6 +35,8 @@ that document must state.
   counts too; size limits checked before work
   (FR-071) → `413` / `422` with the limit; an edit batch over 100 changes or 256 KiB is refused before any work. A
   grant paused by its quota resumes when the UTC day ends. Quota reached → `403 refusal.reason=quota` and the grant is paused.
+  A write refused while another write of the grant is still running gets the same `403` but leaves the grant active,
+  since that write may give its count back; the grant is paused by a refusal that finds no write running.
   `edits` counts applied writes (edits, creations, uploads, staged files, deletes, moves, commits): each write is
   counted before it runs, so the limit holds for writes made at once, and the count is given back when it applied
   nothing (`412`, `409`, `400` for overlapping changes, a refusal on the second authorization, git busy, a live side

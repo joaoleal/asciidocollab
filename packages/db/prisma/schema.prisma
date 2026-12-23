@@ -1325,9 +1325,11 @@ model AgentChangeMarker {
 
 // A grant's applied writes on one UTC day.
 model AgentUsageDay {
-  grantId String   @db.Uuid
-  day     DateTime @db.Date
-  edits   Int      @default(0)
+  grantId  String   @db.Uuid
+  day      DateTime @db.Date
+  edits    Int      @default(0)
+  // Of `edits`, the writes still running: counted before they land, they may yet give their count back.
+  inFlight Int      @default(0)
 
   grant AgentGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
 

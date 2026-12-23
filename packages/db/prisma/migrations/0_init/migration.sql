@@ -835,6 +835,7 @@ CREATE TABLE "agent_usage_days" (
     "grantId" UUID NOT NULL,
     "day" DATE NOT NULL,
     "edits" INTEGER NOT NULL DEFAULT 0,
+    "inFlight" INTEGER NOT NULL DEFAULT 0,
 
     CONSTRAINT "agent_usage_days_pkey" PRIMARY KEY ("grantId","day")
 );

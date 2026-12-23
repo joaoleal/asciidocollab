@@ -482,6 +482,8 @@ describe('Prisma agent repositories', () => {
     const repository = new PrismaAgentUsageRepository(prisma);
     return {
       consume: (which, day, limit) => repository.consume(GRANTS[which], day, limit),
+      reserve: (which, day, limit) => repository.reserve(GRANTS[which], day, limit),
+      settle: (which, day) => repository.settle(GRANTS[which], day),
       usedOn: (which, day) => repository.usedOn(GRANTS[which], day),
       release: (which, day) => repository.release(GRANTS[which], day),
     };

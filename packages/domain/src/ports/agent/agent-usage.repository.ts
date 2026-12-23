@@ -6,6 +6,11 @@ export interface AgentUsageConsumption {
   readonly consumed: boolean;
   /** Writes counted for the grant on the day, after this attempt. */
   readonly used: number;
+  /**
+   * Writes of the grant on the day that are counted but still running, after this attempt, read together
+   * with `used`. While one runs, a count at the limit may yet drop: that write may give its count back.
+   */
+  readonly inFlight: number;
 }
 
 /**
@@ -21,30 +26,53 @@ export function utcDay(at: Date): string {
 
 /**
  * The daily counter of applied agent writes (edits, creations, uploads, deletes, moves, commits) per
- * grant. `consume` is an atomic check-and-increment by contract: however many API processes race on
- * one grant and day, the counter never passes the limit and every counted write was answered
- * `consumed: true`. A write is counted before it runs, so that the limit holds for writes running at
- * once, and `release` gives the count back when the write applied nothing.
+ * grant. `consume` and `reserve` are atomic check-and-increments by contract: however many API processes
+ * race on one grant and day, the counter never passes the limit and every counted write was answered
+ * `consumed: true`. A write is reserved before it runs, so that the limit holds for writes running at
+ * once, and stays in flight until it ends: `settle` when it applied, `release`, which also gives the count
+ * back, when it applied nothing. A reservation whose process died stays in flight until the day ends.
  */
 export interface AgentUsageRepository {
   /**
-   * Counts one write if the grant has allowance left on the day.
+   * Counts one write that already applied, if the grant has allowance left on the day; it is never in flight.
    *
    * @param grantId - The grant the write is made under.
    * @param day - The UTC day, as {@link utcDay} formats it.
    * @param limit - The grant's writes per day.
-   * @returns Whether the write was counted, and the day's count after the attempt.
+   * @returns Whether the write was counted, and the day's count and writes in flight after the attempt.
    * @throws {Error} Only on a storage failure.
    */
   consume(grantId: AgentGrantId, day: string, limit: number): Promise<AgentUsageConsumption>;
 
   /**
-   * Gives back one write counted on the day, for a write that applied nothing. Atomic like `consume`,
-   * and never takes the count below zero.
+   * Counts one write about to run, if the grant has allowance left on the day, and marks it in flight.
+   *
+   * @param grantId - The grant the write is made under.
+   * @param day - The UTC day, as {@link utcDay} formats it.
+   * @param limit - The grant's writes per day.
+   * @returns Whether the write was counted, and the day's count and writes in flight after the attempt.
+   * @throws {Error} Only on a storage failure.
+   */
+  reserve(grantId: AgentGrantId, day: string, limit: number): Promise<AgentUsageConsumption>;
+
+  /**
+   * Ends a reserved write that applied: it keeps its count and is no longer in flight. Atomic like
+   * `consume`, and never takes the writes in flight below zero.
+   *
+   * @param grantId - The grant the write was reserved for.
+   * @param day - The UTC day it was reserved on, as {@link utcDay} formats it.
+   * @returns Resolves once settled, or at once when nothing is in flight.
+   * @throws {Error} Only on a storage failure.
+   */
+  settle(grantId: AgentGrantId, day: string): Promise<void>;
+
+  /**
+   * Ends a reserved write that applied nothing: gives its count back and it is no longer in flight. Atomic
+   * like `consume`, and takes neither the count nor the writes in flight below zero.
    *
    * @param grantId - The grant the write was counted for.
    * @param day - The UTC day the write was counted on, as {@link utcDay} formats it.
-   * @returns Resolves once the count is lowered, or at once when it is already zero.
+   * @returns Resolves once the count is lowered, or at once when nothing is in flight.
    * @throws {Error} Only on a storage failure.
    */
   release(grantId: AgentGrantId, day: string): Promise<void>;

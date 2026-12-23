@@ -268,10 +268,10 @@ describe('EditAgentFile', () => {
 
     it('asks again right before the change lands, so a role lost meanwhile stops it', async () => {
       const world = await chapterWorld();
-      const consume = world.usage.consume.bind(world.usage);
-      world.usage.consume = async (...arguments_) => {
+      const reserve = world.usage.reserve.bind(world.usage);
+      world.usage.reserve = async (...arguments_) => {
         await world.members.addMember(new ProjectMember(PROJECT, USER, Role.create('viewer')));
-        return consume(...arguments_);
+        return reserve(...arguments_);
       };
       expect(await reasonOf(world.edit([OLD]))).toBe('role');
       expect(world.sent).toEqual([]);
@@ -405,10 +405,10 @@ describe('EditAgentFile', () => {
 
     it('is not used by a batch refused when asked again right before it lands', async () => {
       const world = await chapterWorld();
-      const consume = world.usage.consume.bind(world.usage);
-      world.usage.consume = async (...arguments_) => {
+      const reserve = world.usage.reserve.bind(world.usage);
+      world.usage.reserve = async (...arguments_) => {
         await world.members.addMember(new ProjectMember(PROJECT, USER, Role.create('viewer')));
-        return consume(...arguments_);
+        return reserve(...arguments_);
       };
       expect(await reasonOf(world.edit([OLD]))).toBe('role');
       expect(await used(world)).toBe(0);
