@@ -1,6 +1,7 @@
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
 import type { RenderDiagnostic, RenderError } from '@asciidocollab/asciidoc-pdf';
 import { PdfPreviewPanel } from '@/components/pdf-preview-panel';
+import { INDICATOR_DELAY_MS } from '@/hooks/use-delayed-flag';
 import { chosenOption, optionNames, pickOption } from '../helpers/select';
 
 // pdf.js paints into a real 2D canvas context, which only exists in a browser. The unit test mocks
@@ -1510,3 +1511,77 @@ describe('PdfPreviewPanel', () => {
     expect(screen.queryByText('font')).not.toBeInTheDocument();
   });
 });
+
+describe('PdfPreviewPanel refreshing pages already on screen', () => {
+  test('leaves the pages uncovered and says so in a small note only once the render runs long', async () => {
+    jest.useFakeTimers();
+    try {
+      const { rerender, container } = render(<PdfPreviewPanel pdf={makePdf()} isRendering={false} />);
+      rerender(<PdfPreviewPanel pdf={makePdf()} isRendering phase="converting" />);
+
+      // Nothing veils or blurs the pages while a refresh runs.
+      expect(container.querySelector('.backdrop-blur-sm')).toBeNull();
+      expect(screen.queryByTestId('pdf-preview-refreshing')).not.toBeInTheDocument();
+      expect(screen.getByRole('region', { name: /pdf preview/i })).toHaveAttribute('aria-busy', 'true');
+
+      act(() => jest.advanceTimersByTime(INDICATOR_DELAY_MS));
+      const note = screen.getByTestId('pdf-preview-refreshing');
+      expect(within(note).getByRole('status')).toHaveTextContent(/render/i);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('covers the pages of another document while the open one renders, instead of passing them off as current', () => {
+    jest.useFakeTimers();
+    try {
+      const pdf = makePdf();
+      const { rerender } = render(<PdfPreviewPanel pdf={pdf} isRendering showsOtherDocument phase="converting" />);
+      const veil = screen.getByTestId('pdf-preview-pending');
+      expect(veil).toHaveClass('backdrop-blur-sm');
+      // Beside the scrolling pages, not among them: scrolled down, it would be out of sight.
+      expect(veil.parentElement).toContainElement(screen.getByLabelText('Rendered PDF pages'));
+      expect(screen.getByLabelText('Rendered PDF pages').parentElement).not.toContainElement(veil);
+      expect(within(veil).getByRole('status')).toHaveTextContent(/render/i);
+      act(() => jest.advanceTimersByTime(INDICATOR_DELAY_MS));
+      expect(screen.queryByTestId('pdf-preview-refreshing')).not.toBeInTheDocument();
+
+      rerender(<PdfPreviewPanel pdf={makePdf()} isRendering={false} />);
+      expect(screen.queryByTestId('pdf-preview-pending')).not.toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('the note sits over the pages, never over the diagnostics below them', () => {
+    jest.useFakeTimers();
+    try {
+      const diagnostic: RenderDiagnostic = { severity: 'warning', code: 'remote-skipped', resource: 'https://cdn.example.com/logo.png', message: 'Remote image was skipped.' };
+      const { rerender } = render(<PdfPreviewPanel pdf={makePdf()} isRendering={false} diagnostics={[diagnostic]} />);
+      rerender(<PdfPreviewPanel pdf={makePdf()} isRendering diagnostics={[diagnostic]} />);
+      act(() => jest.advanceTimersByTime(INDICATOR_DELAY_MS));
+
+      // Positioned against the page area: its containing block holds the pages and not the diagnostics.
+      const area = screen.getByTestId('pdf-preview-refreshing').parentElement;
+      expect(area).toHaveClass('relative');
+      expect(area).toContainElement(screen.getByLabelText('Rendered PDF pages'));
+      expect(area).not.toContainElement(screen.getByText(/remote image was skipped/i));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a refresh shorter than the delay never shows the note', () => {
+    jest.useFakeTimers();
+    try {
+      const { rerender } = render(<PdfPreviewPanel pdf={makePdf()} isRendering />);
+      act(() => jest.advanceTimersByTime(INDICATOR_DELAY_MS - 50));
+      rerender(<PdfPreviewPanel pdf={makePdf()} isRendering={false} />);
+      act(() => jest.advanceTimersByTime(1000));
+      expect(screen.queryByTestId('pdf-preview-refreshing')).not.toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+

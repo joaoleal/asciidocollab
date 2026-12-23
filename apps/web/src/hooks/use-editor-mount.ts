@@ -1,5 +1,6 @@
 'use client';
 import { withRenderGating } from '@/lib/asciidoc/region-scope';
+import { softWrapExtensions } from '@/lib/codemirror/soft-wrap';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -786,7 +787,7 @@ export function useEditorMount({
   useEffect(() => {
     if (!viewReference.current) return;
     viewReference.current.dispatch({
-      effects: lineWrapCompartment.current.reconfigure(softWrap ? [EditorView.lineWrapping] : []),
+      effects: lineWrapCompartment.current.reconfigure(softWrapExtensions(softWrap)),
     });
   }, [softWrap]);
 

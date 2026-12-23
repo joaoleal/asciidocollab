@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { FILE_STATUS_STYLES } from '@/components/git/pending-changes-model';
 import { FileTreeNode } from '@/components/file-tree/file-tree-node';
+import { TreeFlashProvider } from '@/components/file-tree/tree-flash';
 
 // The open-by-others marker renders the shared DiceBear avatar; stub it so the tree tests don't
 // generate SVG in jsdom (they assert on the marker, not the avatar image).
@@ -790,4 +791,74 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
     );
     expect(screen.getByText('document.adoc')).toBeInTheDocument();
   });
+
+  describe('flash of a row the user just made or renamed', () => {
+    const properties = { depth: 0, projectId: 'proj-1', canEdit: false, selectedNodeId: null, onSelect: jest.fn(), onContextMenu: jest.fn() };
+
+    it('washes only that row, once, and clears when the wash ends', () => {
+      const settle = jest.fn();
+      render(
+        <TreeFlashProvider value={{ flashing: new Set(['file-1']), leaving: new Set(), flash: jest.fn(), settle }}>
+          <FileTreeNode node={fileNode} {...properties} />
+          <FileTreeNode node={{ ...fileNode, id: 'file-2', name: 'other.adoc', path: '/other.adoc' }} {...properties} />
+        </TreeFlashProvider>,
+      );
+      const row = screen.getByTestId('tree-node-document.adoc');
+      expect(row).toHaveClass('animate-row-flash');
+      expect(screen.getByTestId('tree-node-other.adoc')).not.toHaveClass('animate-row-flash');
+
+      // An animation inside the row, such as a spinner, is not the row's wash ending.
+      const inner = row.querySelector('span');
+      if (inner === null) throw new Error('row has no content');
+      fireEvent.animationEnd(inner);
+      expect(settle).not.toHaveBeenCalled();
+      fireEvent.animationEnd(row);
+      expect(settle).toHaveBeenCalledWith('file-1');
+    });
+  });
+
+  describe('a long name', () => {
+    const properties = { depth: 0, projectId: 'proj-1', canEdit: true, selectedNodeId: null, onSelect: jest.fn(), onContextMenu: jest.fn() };
+
+    it('truncates at the panel edge: the hover-only actions take no width until hovered, focused or open', () => {
+      render(<FileTreeNode node={{ ...fileNode, name: '01-introduction-to-the-whole-guide.adoc' }} {...properties} />);
+      const slot = screen.getByTestId('file-tree-actions').parentElement;
+      expect(slot).toHaveClass('w-0', 'overflow-hidden', 'opacity-0');
+      expect(slot).toHaveClass('group-hover:w-auto', 'group-focus-within:w-auto', 'has-[[data-state=open]]:w-auto');
+      // Where nothing can hover, such as on a tablet, it is always there to tap.
+      expect(slot).toHaveClass('[@media(hover:none)]:w-auto', '[@media(hover:none)]:overflow-visible', '[@media(hover:none)]:opacity-100');
+      // Still reachable from the keyboard; focusing it is what widens it.
+      expect(screen.getByTestId('file-tree-actions')).not.toHaveAttribute('tabindex', '-1');
+    });
+
+    it('the ZIP slot takes no width at rest, padding included, and shows while a download runs', () => {
+      jest.useFakeTimers();
+      render(<FileTreeNode node={rootFolderNode} {...properties} canEdit={false} isProjectRoot />);
+      const link = screen.getByRole('link', { name: /download as zip/i });
+      const slot = link.parentElement;
+      expect(slot).toHaveClass('w-0', 'overflow-hidden', 'opacity-0');
+      // Padding on the zero-width element itself would keep 8 px of it.
+      expect(slot?.className).not.toMatch(/\bp-\d/);
+
+      fireEvent.click(link);
+      expect(slot).toHaveClass('w-auto', 'overflow-visible', 'opacity-50');
+      expect(slot).not.toHaveClass('w-0', 'opacity-0');
+      act(() => jest.advanceTimersByTime(1000));
+      expect(slot).toHaveClass('w-0', 'opacity-0');
+      jest.useRealTimers();
+    });
+  });
+
+  it('fades a removed node\'s row and hides it from assistive tech while it goes', () => {
+    const properties = { depth: 0, projectId: 'proj-1', canEdit: false, selectedNodeId: null, onSelect: jest.fn(), onContextMenu: jest.fn() };
+    render(
+      <TreeFlashProvider value={{ flashing: new Set(), leaving: new Set(['file-1']), flash: jest.fn(), settle: jest.fn() }}>
+        <FileTreeNode node={fileNode} {...properties} />
+      </TreeFlashProvider>,
+    );
+    const row = screen.getByTestId('tree-node-document.adoc');
+    expect(row).toHaveClass('animate-row-leave', 'pointer-events-none');
+    expect(row).toHaveAttribute('aria-hidden', 'true');
+  });
 });
+

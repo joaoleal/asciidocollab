@@ -1,6 +1,7 @@
 'use client';
 
-import { AlertTriangle, Loader2, type LucideIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Check, Loader2, type LucideIcon } from 'lucide-react';
 import type { GitOperationKind, GitOperationState, GitOperationStatusDto } from '@asciidocollab/shared';
 
 /** Friendly label for each kind of whole-project git operation, used by the activity indicator. */
@@ -71,38 +72,113 @@ export function gitActivityStyle(operation: GitOperationStatusDto): GitActivityS
   };
 }
 
+/**
+ * How long the check mark for a finished operation stays, in ms, before it fades out. With the fade it
+ * must end within `FINISHED_HELD_MS`, after which `useGitActivity` forgets the operation.
+ */
+export const FINISHED_SHOWN_MS = 1500;
+/** How long that fade-out lasts, in ms; `--motion-exit` in CSS. */
+const FINISHED_EXIT_MS = 80;
+
+/**
+ * The sentence that says an operation succeeded.
+ *
+ * @param operation - An operation that ended in success.
+ * @returns For example "Pull finished".
+ */
+export function finishedLabel(operation: GitOperationStatusDto): string {
+  return `${OPERATION_KIND_LABELS[operation.kind]} finished`;
+}
+
+/**
+ * Shows a finished operation for {@link FINISHED_SHOWN_MS}, then fades it out and drops it.
+ *
+ * @param operation - The latest operation that ended in success, or null.
+ * @returns The operation to show and whether it is fading out, or null once it has gone.
+ */
+function useFinishedNotice(operation: GitOperationStatusDto | null): { operation: GitOperationStatusDto; leaving: boolean } | null {
+  const [notice, setNotice] = useState<{ operation: GitOperationStatusDto; leaving: boolean } | null>(null);
+  useEffect(() => {
+    // Forgotten before the timers below ran, as when this appeared late: they are cancelled, so drop it here.
+    if (operation === null) {
+      setNotice(null);
+      return;
+    }
+    setNotice({ operation, leaving: false });
+    const fade = setTimeout(() => setNotice({ operation, leaving: true }), FINISHED_SHOWN_MS);
+    const drop = setTimeout(() => setNotice(null), FINISHED_SHOWN_MS + FINISHED_EXIT_MS);
+    return () => {
+      clearTimeout(fade);
+      clearTimeout(drop);
+    };
+  }, [operation]);
+  return notice;
+}
+
 /** Props for {@link GitActivityIndicator}. */
 export interface GitActivityIndicatorProperties {
   /** The project's current active operation, or null when none is active. */
   activeOperation: GitOperationStatusDto | null;
+  /** The last operation that ended in success, shown briefly as a check mark. */
+  finishedOperation?: GitOperationStatusDto | null;
 }
 
 /**
  * Compact presence-style indicator showing that a whole-project git operation (started by any
- * member, or the system) is currently running for the project. Renders nothing when there is no
- * active operation. Mounted next to the git connection status bar in the editor header, reusing
- * that same presence surface rather than adding a new one.
+ * member, or the system) is currently running for the project, and for a moment afterwards that it
+ * finished. Mounted next to the git connection status bar in the editor header, reusing that same
+ * presence surface rather than adding a new one.
+ *
+ * The words go to one status region that is always in the page, so a screen reader hears "Pull
+ * finished" even though the visible check mark is gone a moment later.
+ *
+ * @param props - The active operation and the last one that succeeded.
+ * @returns The status region, plus the visible indicator while there is something to show.
  */
 export function GitActivityIndicator({
   activeOperation,
-}: GitActivityIndicatorProperties): React.JSX.Element | null {
-  if (!activeOperation) return null;
+  finishedOperation = null,
+}: GitActivityIndicatorProperties): React.JSX.Element {
+  const style = activeOperation ? gitActivityStyle(activeOperation) : null;
+  const finished = useFinishedNotice(finishedOperation);
+  const finishedText = finished && !finished.leaving ? finishedLabel(finished.operation) : null;
+  const announcement = style?.label ?? finishedText ?? '';
 
-  const style = gitActivityStyle(activeOperation);
-  if (!style) return null;
-
-  const Icon = style.icon;
+  let visible: React.JSX.Element | null = null;
+  if (style) {
+    const Icon = style.icon;
+    visible = (
+      // The label is hidden below the widest breakpoint (the header is crowded) and doubles as the
+      // icon's tooltip; the status region says it to screen readers.
+      <span
+        data-testid="git-activity-indicator"
+        aria-hidden="true"
+        className={`flex shrink-0 items-center gap-1 whitespace-nowrap text-sm ${style.className}`}
+        title={style.label}
+      >
+        <Icon className={`h-3.5 w-3.5 ${style.spinning ? 'animate-spin' : ''}`} />
+        <span className="hidden 2xl:inline">{style.label}</span>
+      </span>
+    );
+  } else if (finished) {
+    const label = finishedLabel(finished.operation);
+    visible = (
+      <span
+        data-testid="git-activity-indicator"
+        aria-hidden="true"
+        className={`flex shrink-0 items-center gap-1 whitespace-nowrap text-sm text-[hsl(var(--success))] ${finished.leaving ? 'animate-fade-out' : 'animate-fade-in'}`}
+        title={label}
+      >
+        <Check className="h-3.5 w-3.5" />
+        <span className="hidden 2xl:inline">{label}</span>
+      </span>
+    );
+  }
 
   return (
-    // The label is visually hidden below the widest breakpoint (the header is crowded) but stays in
-    // the status region for screen readers, and doubles as the icon's tooltip.
-    <span
-      className={`flex shrink-0 items-center gap-1 whitespace-nowrap text-sm ${style.className}`}
-      role="status"
-      title={style.label}
-    >
-      <Icon className={`h-3.5 w-3.5 ${style.spinning ? 'animate-spin' : ''}`} aria-hidden="true" />
-      <span className="sr-only 2xl:not-sr-only">{style.label}</span>
-    </span>
+    <>
+      <span role="status" className="sr-only">{announcement}</span>
+      {visible}
+    </>
   );
 }

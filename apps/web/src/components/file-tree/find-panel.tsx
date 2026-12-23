@@ -4,6 +4,8 @@ import { ChevronUp, ChevronDown, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/button';
 
 interface Properties {
+  /** Changes each time the user asks for the search; the field takes the focus on every change. */
+  focusRequest?: number;
   query: string;
   onQueryChange: (q: string) => void;
   matchCount: number;
@@ -14,16 +16,12 @@ interface Properties {
 }
 
 /** Renders the find-in-tree search input with navigation buttons and match counter. */
-export function FindPanel({ query, onQueryChange, matchCount, currentMatchIndex, onNext, onPrev, onDismiss }: Properties) {
+export function FindPanel({ focusRequest = 0, query, onQueryChange, matchCount, currentMatchIndex, onNext, onPrev, onDismiss }: Properties) {
   const inputReference = useRef<HTMLInputElement>(null);
   const hasQuery = query.length > 0;
   const hasMatches = matchCount > 0;
 
-  useEffect(() => {
-    // setTimeout defers past Radix UI's focus-restoration on dropdown close
-    const id = setTimeout(() => inputReference.current?.focus(), 0);
-    return () => clearTimeout(id);
-  }, []);
+  useEffect(() => inputReference.current?.focus(), [focusRequest]);
 
   return (
     <div className="flex items-center gap-1 px-2 py-1 border-b bg-muted/40">

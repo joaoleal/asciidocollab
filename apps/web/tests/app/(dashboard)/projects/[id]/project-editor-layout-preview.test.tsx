@@ -63,7 +63,8 @@ jest.mock('@/hooks/use-pdf-preview', () => ({
   },
 }));
 jest.mock('@/components/pdf-preview-panel', () => ({
-  PdfPreviewPanel: ({ onSelectLocation, onNavigateToSource, onNavigateToExactSource, onToggleScrollSync, onCollapse, assembledLine, sourceMap }: {
+  PdfPreviewPanel: ({ onSelectLocation, onNavigateToSource, onNavigateToExactSource, onToggleScrollSync, onCollapse, assembledLine, sourceMap, showsOtherDocument }: {
+    showsOtherDocument?: boolean;
     onSelectLocation: (location: { path: string; line?: number }) => void;
     onNavigateToSource: (line: number) => void;
     onNavigateToExactSource: (path: string, line: number) => void;
@@ -76,6 +77,7 @@ jest.mock('@/components/pdf-preview-panel', () => ({
       data-testid="pdf-preview-panel"
       data-assembled-line={assembledLine ?? ''}
       data-source-map-size={sourceMap?.length ?? ''}
+      data-other-document={String(showsOtherDocument ?? false)}
     >
       <button onClick={() => onSelectLocation({ path: 'main.adoc', line: 4 })}>pdf diagnostic here</button>
       <button onClick={() => onSelectLocation({ path: 'main.adoc' })}>pdf diagnostic lineless</button>
@@ -370,6 +372,19 @@ describe('ProjectEditorLayout — page-formatted preview', () => {
     // The engine's map is lifted to block starts and handed on; a raw pass-through would keep both
     // entries unchanged, so its presence is what the panel is asserted to have received.
     expect(panel.dataset.sourceMapSize).not.toBe('');
+  });
+
+  test('says whether the pages on screen belong to the document being previewed', () => {
+    mockRenderedSnapshot = snapshotOf({ 'main.adoc': MAIN, 'other.adoc': OTHER });
+    const { unmount } = render(<ProjectEditorLayout {...defaultProps} />);
+    switchToPdfPreview();
+    expect(screen.getByTestId('pdf-preview-panel')).toHaveAttribute('data-other-document', 'false');
+    unmount();
+
+    mockRenderedSnapshot = { ...snapshotOf({ 'main.adoc': MAIN, 'other.adoc': OTHER }), rootPath: 'other.adoc' };
+    render(<ProjectEditorLayout {...defaultProps} />);
+    switchToPdfPreview();
+    expect(screen.getByTestId('pdf-preview-panel')).toHaveAttribute('data-other-document', 'true');
   });
 
   test('hands the panel the raw engine map when there is nothing to build a bridge from', () => {

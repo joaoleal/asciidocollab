@@ -1,13 +1,15 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useGitActivity } from '@/hooks/use-git-activity';
+import { FINISHED_HELD_MS, useGitActivity } from '@/hooks/use-git-activity';
 import { ApiError } from '@/lib/api/transport';
 import type { GitOperationStatusDto } from '@asciidocollab/shared';
 
 const mockGetActiveGitOperation = jest.fn();
+const mockGetGitOperation = jest.fn();
 
 jest.mock('@/lib/api/git', () => ({
   ...jest.requireActual('@/lib/api/git'),
   getActiveGitOperation: (...parameters: unknown[]) => mockGetActiveGitOperation(...parameters),
+  getGitOperation: (...parameters: unknown[]) => mockGetGitOperation(...parameters),
 }));
 
 jest.useFakeTimers();
@@ -179,5 +181,74 @@ describe('useGitActivity while the tab is hidden', () => {
       await Promise.resolve();
     });
     expect(mockGetActiveGitOperation).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** Mounts with a running operation, then lets the next poll find none. */
+async function runThenStop() {
+  mockGetActiveGitOperation.mockResolvedValue({ operation: RUNNING_OPERATION });
+  const hook = renderHook(() => useGitActivity('proj1'));
+  await waitFor(() => expect(hook.result.current.activeOperation).toEqual(RUNNING_OPERATION));
+  mockGetActiveGitOperation.mockResolvedValue({ operation: null });
+  await act(async () => {
+    jest.advanceTimersByTime(4000);
+  });
+  await waitFor(() => expect(hook.result.current.activeOperation).toBeNull());
+  return hook;
+}
+
+describe('useGitActivity: the outcome of an operation that stopped running', () => {
+  test('reports a success', async () => {
+    const succeeded = { ...RUNNING_OPERATION, state: 'SUCCEEDED' as const, progress: 100 };
+    mockGetGitOperation.mockResolvedValue(succeeded);
+    const { result } = await runThenStop();
+    await waitFor(() => expect(result.current.finishedOperation).toEqual(succeeded));
+    expect(mockGetGitOperation).toHaveBeenCalledWith('proj1', 'op1');
+  });
+
+  test('forgets the success once it has been shown, so a remounted indicator does not repeat it', async () => {
+    const succeeded = { ...RUNNING_OPERATION, state: 'SUCCEEDED' as const, progress: 100 };
+    mockGetGitOperation.mockResolvedValue(succeeded);
+    const { result } = await runThenStop();
+    await waitFor(() => expect(result.current.finishedOperation).toEqual(succeeded));
+    act(() => {
+      jest.advanceTimersByTime(FINISHED_HELD_MS);
+    });
+    expect(result.current.finishedOperation).toBeNull();
+  });
+
+  test('reports nothing for a failure', async () => {
+    mockGetGitOperation.mockResolvedValue({ ...RUNNING_OPERATION, state: 'FAILED' });
+    const { result } = await runThenStop();
+    await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalled());
+    expect(result.current.finishedOperation).toBeNull();
+  });
+
+  test('reports nothing, and no error, when the outcome cannot be read (HTTP error)', async () => {
+    mockGetGitOperation.mockRejectedValue(new ApiError(500, 'internal', 'boom'));
+    const { result } = await runThenStop();
+    await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalled());
+    expect(result.current.finishedOperation).toBeNull();
+    expect(result.current.error).toBeNull();
+  });
+
+  test('reports nothing, and no error, when the outcome cannot be read (network failure)', async () => {
+    mockGetGitOperation.mockRejectedValue(new Error('network down'));
+    const { result } = await runThenStop();
+    await waitFor(() => expect(mockGetGitOperation).toHaveBeenCalled());
+    expect(result.current.finishedOperation).toBeNull();
+    expect(result.current.error).toBeNull();
+  });
+
+  test('never looks up a remote refresh', async () => {
+    mockGetActiveGitOperation.mockResolvedValue({ operation: { ...RUNNING_OPERATION, kind: 'FETCH' } });
+    const { result } = renderHook(() => useGitActivity('proj1'));
+    await waitFor(() => expect(result.current.activeOperation?.kind).toBe('FETCH'));
+    mockGetActiveGitOperation.mockResolvedValue({ operation: null });
+    await act(async () => {
+      jest.advanceTimersByTime(4000);
+    });
+    await waitFor(() => expect(result.current.activeOperation).toBeNull());
+    expect(mockGetGitOperation).not.toHaveBeenCalled();
   });
 });

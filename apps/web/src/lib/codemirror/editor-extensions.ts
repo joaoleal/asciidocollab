@@ -1,3 +1,4 @@
+import { softWrapExtensions } from '@/lib/codemirror/soft-wrap';
 import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
 import { EditorView, keymap, highlightActiveLine } from '@codemirror/view';
 import { history, defaultKeymap, historyKeymap } from '@codemirror/commands';
@@ -348,6 +349,6 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
     Prec.highest(asciidocTheme),
     // Soft-wrap lives in a compartment so toggling the preference reconfigures
     // the live editor without a remount.
-    compartments.lineWrap.of(softWrap ? [EditorView.lineWrapping] : []),
+    compartments.lineWrap.of(softWrapExtensions(softWrap)),
   ];
 }

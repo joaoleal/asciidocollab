@@ -465,6 +465,7 @@ export function ProjectEditorLayout({
     previewPhase,
     previewDiagnostics,
     previewError,
+    previewShowsOtherDocument,
     previewStats,
     liveContentLineCount,
     previewContentPending,
@@ -747,6 +748,7 @@ export function ProjectEditorLayout({
                   <PdfPreviewPanel
                     pdf={previewPdf ?? null}
                     isRendering={isPreviewRendering}
+                    showsOtherDocument={previewShowsOtherDocument}
                     phase={previewPhase}
                     diagnostics={previewDiagnostics}
                     error={previewError}

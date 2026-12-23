@@ -5,6 +5,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import type { LucideIcon } from "lucide-react";
 import { AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utilities";
+import { FADE_MOTION, OVERLAY_MOTION } from "./motion";
 import { SCROLL_AREA_CLASS } from "./scroll-area";
 
 /** The widths a dialog can have. `full` is for side-by-side editors and also takes the full height. */
@@ -76,26 +77,29 @@ const RISK_COLOURS = {
 /**
  * The shell of every dialog: icon and title, description, a body that scrolls inside the window, the
  * dialog's one error, and buttons that never leave the screen.
+ *
+ * While it fades out it keeps showing what it showed when it was last open. Callers often derive the
+ * content from the state that opens it, so by then the names in it are already gone.
  */
-export function AppDialog({
-  open,
-  onOpenChange,
-  icon: Icon,
-  title,
-  description,
-  children,
-  footer,
-  error,
-  size = "sm",
-  body = "scroll",
-  onSubmit,
-  dismissal = "buttons",
-  onOpenAutoFocus,
-  onCloseAutoFocus,
-  tone = "neutral",
-  risk,
-  "data-testid": testId,
-}: AppDialogProperties) {
+export function AppDialog(properties: AppDialogProperties) {
+  const { open, onOpenChange, onOpenAutoFocus, onCloseAutoFocus } = properties;
+  const lastOpen = React.useRef(properties);
+  if (open) lastOpen.current = properties;
+  const {
+    icon: Icon,
+    title,
+    description,
+    children,
+    footer,
+    error,
+    size = "sm",
+    body = "scroll",
+    onSubmit,
+    dismissal = "buttons",
+    tone = "neutral",
+    risk,
+    "data-testid": testId,
+  } = lastOpen.current;
   // Without a trigger element Radix leaves the focus on the page body when a dialog closes, so the
   // element that had it is remembered here and gets it back.
   const returnFocusTo = React.useRef<Element | null>(null);
@@ -129,12 +133,13 @@ export function AppDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
+        <Dialog.Overlay className={cn("fixed inset-0 z-50 bg-black/50", FADE_MOTION)} />
         <Dialog.Content
           data-testid={testId}
           data-tone={tone}
           className={cn(
             "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border bg-background shadow-lg focus:outline-none",
+            OVERLAY_MOTION,
             WIDTHS[size]
           )}
           onOpenAutoFocus={(event) => {

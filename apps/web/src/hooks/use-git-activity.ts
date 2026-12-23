@@ -10,13 +10,19 @@
  * git repository (404) resolves to `activeOperation: null`, not an error.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getActiveGitOperation } from '@/lib/api/git';
+import { getActiveGitOperation, getGitOperation } from '@/lib/api/git';
 import { ApiError } from '@/lib/api/transport';
 import { startVisibleInterval } from '@/lib/visible-interval';
 import type { GitOperationStatusDto } from '@asciidocollab/shared';
 
 /** How often the project's active operation is re-read while this hook is mounted. */
 const POLL_INTERVAL_MS = 4000;
+
+/**
+ * How long a success stays in `finishedOperation`, in ms: long enough for the indicator to show its
+ * check mark and fade it out, then it is forgotten, so an indicator mounted later does not repeat it.
+ */
+export const FINISHED_HELD_MS = 2000;
 
 /** ApiError status codes that mean "this project has no connected git repository" — not a failure. */
 const NOT_CONNECTED_STATUSES: ReadonlySet<number> = new Set([404]);
@@ -30,6 +36,12 @@ export interface UseGitActivity {
    * an error — it simply resolves to `activeOperation: null` — so this stays null in that case.
    */
   error: string | null;
+  /**
+   * The last operation seen running that then ended in success, so the indicator can say so for a
+   * moment. Null until one does, and again {@link FINISHED_HELD_MS} later; a failed or aborted
+   * operation never lands here.
+   */
+  finishedOperation: GitOperationStatusDto | null;
 }
 
 /**
@@ -44,10 +56,24 @@ export interface UseGitActivity {
 export function useGitActivity(projectId: string, enabled: boolean = true): UseGitActivity {
   const [activeOperation, setActiveOperation] = useState<GitOperationStatusDto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [finishedOperation, setFinishedOperation] = useState<GitOperationStatusDto | null>(null);
+  // The operation the last poll saw running, so its disappearance can be looked up.
+  const lastActive = useRef<GitOperationStatusDto | null>(null);
   // Monotonic id of the most recently STARTED load. Two overlapping polls can have their responses
   // reordered by the network; a slower older request that resolves after a newer one has already
   // started must not be allowed to overwrite the newer result.
   const requestSeq = useRef(0);
+
+  // How an operation that stopped being active ended. Only a success is shown; any failure to find
+  // out shows nothing, since the indicator would otherwise claim an outcome it does not know.
+  const announceIfSucceeded = useCallback(async (operationId: string, active: () => boolean) => {
+    try {
+      const outcome = await getGitOperation(projectId, operationId);
+      if (active() && outcome.state === 'SUCCEEDED') setFinishedOperation(outcome);
+    } catch {
+      // Nothing to announce: the outcome is unknown.
+    }
+  }, [projectId]);
 
   const load = useCallback(async (active: () => boolean) => {
     const seq = ++requestSeq.current;
@@ -57,25 +83,39 @@ export function useGitActivity(projectId: string, enabled: boolean = true): UseG
     try {
       const result = await getActiveGitOperation(projectId);
       if (!isCurrent()) return;
+      const ended = lastActive.current;
+      lastActive.current = result.operation;
       setActiveOperation(result.operation);
       setError(null);
+      // A remote refresh is never announced, running or done.
+      if (ended !== null && ended.kind !== 'FETCH' && ended.id !== result.operation?.id) {
+        void announceIfSucceeded(ended.id, active);
+      }
     } catch (error_) {
       if (!isCurrent()) return;
       if (error_ instanceof ApiError && NOT_CONNECTED_STATUSES.has(error_.status)) {
         // No connected git repository: not connected, not an error — no activity to show.
+        lastActive.current = null;
         setActiveOperation(null);
         setError(null);
       } else {
         setError('Failed to load git activity.');
       }
     }
-  }, [projectId]);
+  }, [projectId, announceIfSucceeded]);
+
+  useEffect(() => {
+    if (finishedOperation === null) return;
+    const forget = setTimeout(() => setFinishedOperation(null), FINISHED_HELD_MS);
+    return () => clearTimeout(forget);
+  }, [finishedOperation]);
 
   useEffect(() => {
     // Gate polling on the project being git-connected. A not-connected project resolves to a clean
     // null state and starts NO interval, so it never fires the endless every-4s 404 a non-git project
     // used to. When it becomes connected later, `enabled` flips true and this effect re-runs to poll.
     if (!enabled) {
+      lastActive.current = null;
       setActiveOperation(null);
       setError(null);
       return;
@@ -90,5 +130,5 @@ export function useGitActivity(projectId: string, enabled: boolean = true): UseG
     };
   }, [load, enabled]);
 
-  return { activeOperation, error };
+  return { activeOperation, error, finishedOperation };
 }

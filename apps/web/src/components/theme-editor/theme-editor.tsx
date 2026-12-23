@@ -18,6 +18,7 @@
  *
  * Both are inherited rather than implemented; the tests assert the inheritance holds.
  */
+import { softWrapExtensions } from '@/lib/codemirror/soft-wrap';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -323,7 +324,7 @@ export function ThemeEditor({
   // the minimap keeps the cursor, the scroll position and — on the collab path — the binding.
   useEffect(() => {
     view.current?.dispatch({
-      effects: compartments.lineWrap.reconfigure(preferredSoftWrap ? [EditorView.lineWrapping] : []),
+      effects: compartments.lineWrap.reconfigure(softWrapExtensions(preferredSoftWrap)),
     });
   }, [preferredSoftWrap, compartments]);
 

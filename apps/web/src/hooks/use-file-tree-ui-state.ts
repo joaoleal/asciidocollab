@@ -42,6 +42,7 @@ interface FileTreeUIState {
   operationError: string | null;
   setOperationError: (error: string | null) => void;
   findOpen: boolean;
+  findFocusRequest: number;
   openFind: () => void;
   find: ReturnType<typeof useFindInTree>;
   handleKeyDown: (event: React.KeyboardEvent) => void;
@@ -64,6 +65,8 @@ export function useFileTreeUIState(
   const [expandedState, setExpandedStateRaw] = useState<Map<string, boolean>>(new Map());
   const [operationError, setOperationError] = useState<string | null>(null);
   const [findOpen, setFindOpen] = useState(false);
+  // Goes up each time the user asks to find a file, so the search field takes the focus again when it is already open.
+  const [findFocusRequest, setFindFocusRequest] = useState(0);
 
   const toggleExpand = useCallback((nodeId: string) => {
     setExpandedStateRaw((previous) => {
@@ -97,7 +100,10 @@ export function useFileTreeUIState(
 
   const find = useFindInTree(tree, expandedState, setExpandedStateRaw);
 
-  const openFind = useCallback(() => setFindOpen(true), []);
+  const openFind = useCallback(() => {
+    setFindOpen(true);
+    setFindFocusRequest((previous) => previous + 1);
+  }, []);
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent) => {
     const customFindCombo = bindings.get('file-tree:find');
@@ -106,13 +112,13 @@ export function useFileTreeUIState(
       : (event.ctrlKey || event.metaKey) && event.key === 'f';
     if (isFind) {
       event.preventDefault();
-      setFindOpen(true);
+      openFind();
     }
     if (event.key === 'Escape' && findOpen) {
       find.dismiss();
       setFindOpen(false);
     }
-  }, [bindings, findOpen, find]);
+  }, [bindings, findOpen, find, openFind]);
 
   const handleDismissFind = useCallback(() => {
     find.dismiss();
@@ -147,6 +153,7 @@ export function useFileTreeUIState(
     operationError,
     setOperationError,
     findOpen,
+    findFocusRequest,
     openFind,
     find,
     handleKeyDown,

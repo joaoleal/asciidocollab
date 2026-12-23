@@ -39,7 +39,7 @@ export function GitToolbar({ git, canEdit }: GitToolbarProperties) {
         aria-label="Git"
         className="flex min-w-0 items-center gap-1.5"
       >
-        <GitActivityIndicator activeOperation={git.activeGitOperation} />
+        <GitActivityIndicator activeOperation={git.activeGitOperation} finishedOperation={git.finishedGitOperation} />
         {git.canSwitchBranches ? (
           <BranchSwitcher
             current={git.branches.current}

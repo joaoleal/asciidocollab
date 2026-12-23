@@ -1,4 +1,5 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
+import { INDICATOR_DELAY_MS } from '@/hooks/use-delayed-flag';
 import {
   CHECKING_FOR_CHANGES_HINT,
   GitConnectionStatusBar,
@@ -528,6 +529,7 @@ describe('GitConnectionStatusBar "Check for updates"', () => {
   });
 
   test('is disabled and announces itself as checking while a check is running', () => {
+    jest.useFakeTimers();
     const onCheckForUpdates = jest.fn();
     render(<GitConnectionStatusBar {...barProperties({ onCheckForUpdates, checkingForUpdates: true })} />);
 
@@ -535,8 +537,12 @@ describe('GitConnectionStatusBar "Check for updates"', () => {
     expect(entry).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(entry);
     expect(onCheckForUpdates).not.toHaveBeenCalled();
-    // The readout spins too, so the check is visible without opening the menu.
+    // The readout spins too, so the check is visible without opening the menu — once it has run
+    // long enough that the spinner would not just blink.
+    expect(readout().querySelector('svg')).not.toHaveClass('animate-spin');
+    act(() => jest.advanceTimersByTime(INDICATOR_DELAY_MS));
     expect(readout().querySelector('svg')).toHaveClass('animate-spin');
+    jest.useRealTimers();
   });
 
   test('tells when the remote was last checked', () => {

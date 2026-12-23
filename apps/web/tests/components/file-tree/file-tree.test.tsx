@@ -128,6 +128,25 @@ function mockFetch(tree: FileTreeNode) {
   } as Response);
 }
 
+describe('FileTree scrolling a node that arrives selected', () => {
+  test('scrolls the row into view once it is rendered, even though the tree shows changes a moment late', async () => {
+    mockFetch(rootNode);
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      if (this instanceof HTMLElement) scrolled.push(this.dataset.nodeId ?? '');
+    };
+    const { rerender } = render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId="file-new" refreshSignal={0} />);
+    await screen.findByText('doc.adoc');
+    expect(scrolled).not.toContain('file-new');
+
+    const arrived = { id: 'file-new', name: 'new.adoc', type: 'file' as const, path: '/new.adoc', parentId: 'root-1', children: [] };
+    mockFetch({ ...rootNode, children: [...rootNode.children, arrived] });
+    rerender(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId="file-new" refreshSignal={1} />);
+    await screen.findByText('new.adoc');
+    await waitFor(() => expect(scrolled).toContain('file-new'));
+  });
+});
+
 describe('FileTree', () => {
   beforeEach(() => {
     mockFetch(rootNode);

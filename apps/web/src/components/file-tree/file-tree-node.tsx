@@ -5,6 +5,7 @@ import { cn } from '@/lib/utilities';
 import { FolderChevron, NodeIcon } from './node-glyph';
 import { DragDropZone } from './drag-drop-zone';
 import { FileTreeActions } from './file-tree-actions';
+import { useTreeFlash } from './tree-flash';
 import { OpenByOthersMarker } from './open-by-others-marker';
 import { GitStatusBadge, gitStatusStyle, rollUpFolderStatus } from './git-status-badge';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
@@ -53,9 +54,21 @@ interface Properties {
   actionRequest?: NodeActionRequest | null;
 }
 
+/**
+ * A row's hover-only control. At rest it takes no width, so a long name truncates at the panel's
+ * edge instead of before an invisible button; on hover, on keyboard focus, or while its menu is open
+ * it takes its width and shows. It stays in the tab order throughout, which is what lets keyboard
+ * focus reveal it. Where nothing can hover (a touch screen) it always shows, or there would be no way to it.
+ */
+const ROW_ACTION_SLOT =
+  'shrink-0 w-0 overflow-hidden opacity-0 group-hover:w-auto group-hover:overflow-visible group-hover:opacity-100 group-focus-within:w-auto group-focus-within:overflow-visible group-focus-within:opacity-100 has-[[data-state=open]]:w-auto has-[[data-state=open]]:overflow-visible has-[[data-state=open]]:opacity-100 [@media(hover:none)]:w-auto [@media(hover:none)]:overflow-visible [@media(hover:none)]:opacity-100';
+
 /** Renders a single file or folder node in the file tree, with expand/collapse and drag-drop support. */
 export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, onSelect, onContextMenu, onUpdate, onError, isExpanded = false, onToggle, expandedState, isProjectRoot = false, onFolderDrop, presenceByFile, statusByFileNodeId, actionRequest }: Properties) {
   const [zipDownloading, setZipDownloading] = useState(false);
+  const { flashing, leaving, settle } = useTreeFlash();
+  const flashes = flashing.has(node.id);
+  const leaves = leaving.has(node.id);
   const [deleting, setDeleting] = useState(false);
   const ownStatus = statusByFileNodeId?.[node.id] ?? 'unchanged';
   const folderRollupStatus =
@@ -112,6 +125,7 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
       data-node-type={node.type}
       aria-current={isSelected ? 'true' : undefined}
       aria-busy={deleting || undefined}
+      aria-hidden={leaves || undefined}
       draggable={!deleting}
       className={cn(
         // Selected uses the panel-wide "active" language (primary tint + text + 2px left accent bar),
@@ -120,7 +134,14 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
         'group flex items-center gap-1 py-0.5 px-2 cursor-pointer rounded-sm select-none border-l-2',
         isSelected ? 'bg-primary/10 text-primary border-primary' : 'border-transparent hover:bg-accent',
         deleting && 'cursor-progress text-muted-foreground',
+        // One wash where a new or renamed node landed, then the row's own colour again.
+        flashes && 'animate-row-flash',
+        // A removed node fades before its row is taken out.
+        leaves && 'animate-row-leave pointer-events-none',
       )}
+      onAnimationEnd={flashes ? (event) => {
+        if (event.target === event.currentTarget) settle(node.id);
+      } : undefined}
       style={{ paddingLeft: `${depth * 12 + 8}px` }}
       onClick={handleClick}
       onContextMenu={handleContextMenu}
@@ -145,30 +166,31 @@ export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, 
         </span>
       )}
       {isProjectRoot && (
-        <a
-          href={`${API_BASE_URL}/projects/${projectId}/download`}
-          download
-          aria-disabled={zipDownloading || undefined}
-          aria-label="Download as ZIP"
-          className={cn(
-            'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 shrink-0 p-1 rounded hover:bg-muted',
-            zipDownloading && 'pointer-events-none opacity-50',
-          )}
-          onClick={(event) => {
-            if (zipDownloading) { event.preventDefault(); return; }
-            setZipDownloading(true);
-            setTimeout(() => setZipDownloading(false), 1000);
-          }}
-        >
-          <ArchiveIcon className="h-4 w-4" />
-          <span className="sr-only">Download as ZIP</span>
-        </a>
+        // The slot collapses; the link inside carries the padding, so at rest nothing is left of it.
+        // A download in progress keeps it shown, dimmed, whether or not the pointer is on the row.
+        <span className={cn(ROW_ACTION_SLOT, zipDownloading && 'w-auto overflow-visible opacity-50')}>
+          <a
+            href={`${API_BASE_URL}/projects/${projectId}/download`}
+            download
+            aria-disabled={zipDownloading || undefined}
+            aria-label="Download as ZIP"
+            className={cn('block p-1 rounded hover:bg-muted', zipDownloading && 'pointer-events-none')}
+            onClick={(event) => {
+              if (zipDownloading) { event.preventDefault(); return; }
+              setZipDownloading(true);
+              setTimeout(() => setZipDownloading(false), 1000);
+            }}
+          >
+            <ArchiveIcon className="h-4 w-4" />
+            <span className="sr-only">Download as ZIP</span>
+          </a>
+        </span>
       )}
       {canEdit && (
         // Stop clicks on the actions menu (trigger and items) from bubbling to the row's onClick,
         // which would select/open the node — e.g. "Copy path" must not change the open file.
         <span
-          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 shrink-0"
+          className={ROW_ACTION_SLOT}
           hidden={deleting}
           onClick={(event) => event.stopPropagation()}
         >

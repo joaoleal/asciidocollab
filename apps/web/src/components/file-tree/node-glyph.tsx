@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight, Folder } from 'lucide-react';
+import { ChevronRight, Folder } from 'lucide-react';
+import { cn } from '@/lib/utilities';
 import { FileIcon } from './file-icon';
 
 /** Props for {@link NodeIcon}. */
@@ -20,8 +21,15 @@ export function NodeIcon({ type, name }: NodeIconProperties) {
 /**
  * The project tree's expand/collapse chevron for a folder.
  *
- * @param props - `expanded` picks the open or the closed chevron.
+ * @param props - `expanded` turns the chevron to point down; it turns in 120 ms, not at all under Reduce Motion.
  */
 export function FolderChevron({ expanded }: { expanded: boolean }) {
-  return expanded ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />;
+  return (
+    <ChevronRight
+      className={cn(
+        'h-4 w-4 shrink-0 transition-transform duration-[var(--motion-enter)] ease-[var(--motion-ease)] motion-reduce:transition-none',
+        expanded && 'rotate-90',
+      )}
+    />
+  );
 }

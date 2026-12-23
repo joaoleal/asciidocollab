@@ -13,6 +13,7 @@
  * preferences. Those are threaded through rather than reimplemented, so a theme file co-edits on
  * exactly the terms every other project file does (FR-026a).
  */
+import { softWrapExtensions } from '@/lib/codemirror/soft-wrap';
 import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
 import { EditorView, keymap, highlightActiveLine } from '@codemirror/view';
 import { history, defaultKeymap, historyKeymap } from '@codemirror/commands';
@@ -132,6 +133,6 @@ export function buildThemeEditorExtensions(
     // Prec.highest for the same reason as the AsciiDoc editor: CodeMirror mounts higher-precedence
     // style modules last, so the brand theme must outrank the highlighters above it.
     Prec.highest(asciidocTheme),
-    compartments.lineWrap.of(softWrap ? [EditorView.lineWrapping] : []),
+    compartments.lineWrap.of(softWrapExtensions(softWrap)),
   ];
 }

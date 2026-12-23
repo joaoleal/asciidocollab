@@ -2,11 +2,12 @@
 
 import { IconButton } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import { MessagesSquare } from 'lucide-react';
 import type { CollabAuthRole, CreateAnchorInput, ThreadDto } from '@asciidocollab/shared';
 import { useReviewItems } from '@/hooks/use-review-items';
+import { useFlipOnRemoval } from '@/hooks/use-flip-on-removal';
 import { sortThreadsByDocumentOrder } from '@/lib/review/order';
 import {
   DropdownMenu,
@@ -85,6 +86,11 @@ export interface CommentRailProperties {
    * prev/next navigation refresh immediately rather than waiting for the round-trip SSE signal.
    */
   onMutated?: () => void;
+}
+
+/** The key a thread's card carries in the rail. */
+function threadKey(thread: ThreadDto): string {
+  return thread.root.id;
 }
 
 /** Applies the current filter to the fetched threads (server already handles resolved). */
@@ -166,6 +172,10 @@ export function CommentRail({
       cards.push(thread);
     }
   }
+
+  // A resolved or deleted thread leaves the list; the cards below it slide up rather than jump.
+  const cardList = useRef<HTMLDivElement>(null);
+  const shownCards = useFlipOnRemoval(cardList, cards, threadKey);
 
   return (
     <section
@@ -261,49 +271,50 @@ export function CommentRail({
           onChanged={handleRefetch}
         />
 
-        <div className="flex flex-col gap-2">
-          {cards.map((thread) => (
-            <ReviewThreadCard
-              key={thread.root.id}
-              projectId={projectId}
-              thread={thread}
-              readOnly={readOnly}
-              currentUserId={currentUserId}
-              onChanged={handleRefetch}
-              hoveredItemId={effectiveHovered}
-              activeThreadId={effectiveActive}
-              setHoveredItemId={effectiveSetHovered}
-              setActiveThreadId={effectiveSetActive}
-              anchorState={anchorStates.get(thread.root.id)}
-              statusControl={
-                <ReviewStatusControl
-                  projectId={projectId}
-                  item={thread.root}
-                  readOnly={readOnly}
-                  onChanged={handleRefetch}
-                />
-              }
-              taskControls={
-                <ReviewTaskControls
-                  projectId={projectId}
-                  item={thread.root}
-                  members={members}
-                  readOnly={readOnly}
-                  onChanged={handleRefetch}
-                />
-              }
-              itemMenuExtra={
-                <>
-                  <RevertTaskAction
+        <div ref={cardList} className="flex flex-col gap-2">
+          {shownCards.map((thread) => (
+            <div key={thread.root.id} data-flip-key={thread.root.id}>
+              <ReviewThreadCard
+                projectId={projectId}
+                thread={thread}
+                readOnly={readOnly}
+                currentUserId={currentUserId}
+                onChanged={handleRefetch}
+                hoveredItemId={effectiveHovered}
+                activeThreadId={effectiveActive}
+                setHoveredItemId={effectiveSetHovered}
+                setActiveThreadId={effectiveSetActive}
+                anchorState={anchorStates.get(thread.root.id)}
+                statusControl={
+                  <ReviewStatusControl
                     projectId={projectId}
                     item={thread.root}
                     readOnly={readOnly}
                     onChanged={handleRefetch}
                   />
-                  <DeleteItemAction projectId={projectId} itemId={thread.root.id} onDeleted={handleRefetch} />
-                </>
-              }
-            />
+                }
+                taskControls={
+                  <ReviewTaskControls
+                    projectId={projectId}
+                    item={thread.root}
+                    members={members}
+                    readOnly={readOnly}
+                    onChanged={handleRefetch}
+                  />
+                }
+                itemMenuExtra={
+                  <>
+                    <RevertTaskAction
+                      projectId={projectId}
+                      item={thread.root}
+                      readOnly={readOnly}
+                      onChanged={handleRefetch}
+                    />
+                    <DeleteItemAction projectId={projectId} itemId={thread.root.id} onDeleted={handleRefetch} />
+                  </>
+                }
+              />
+            </div>
           ))}
         </div>
       </div>

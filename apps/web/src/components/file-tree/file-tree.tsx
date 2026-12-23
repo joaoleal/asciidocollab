@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { FileTreeNode } from './file-tree-node';
 import { FileTreeActions } from './file-tree-actions';
+import { TreeFlashProvider, useTreeMotion } from './tree-flash';
 import { DragDropZone } from './drag-drop-zone';
 import { FindPanel } from './find-panel';
 import { MoveConfirmationDialog } from './move-confirmation-dialog';
@@ -178,6 +179,8 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
   const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
   const [moveDialog, setMoveDialog] = useState<MoveDialogState | null>(null);
   const containerReference = useRef<HTMLDivElement>(null);
+  // Rows others (or the user) add flash; removed rows fade out first, and the rows below slide up.
+  const { shownTree, motion: treeMotion } = useTreeMotion(tree, containerReference);
   const autoExpandedReference = useRef(false);
   const lastRevealedReference = useRef<string | null>(null);
   const pendingScrollReference = useRef<string | null>(null);
@@ -204,6 +207,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     operationError,
     setOperationError,
     findOpen,
+    findFocusRequest,
     openFind,
     find,
     handleKeyDown,
@@ -277,7 +281,8 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
   }, [selectedNodeId, tree, revealSelected]);
 
   // Scroll a freshly-revealed node into view once it is actually rendered. Runs after the
-  // expansion above commits (expandedState changes) and on the initial selection change; the
+  // expansion above commits (expandedState changes), on the initial selection change, and when the
+  // rendered tree catches up with `tree` (it lags a render, longer while a removal fades); the
   // pending ref ensures it fires exactly once per reveal and never on a manual collapse.
   useEffect(() => {
     const target = pendingScrollReference.current;
@@ -287,7 +292,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
       element.scrollIntoView({ block: 'nearest' });
       pendingScrollReference.current = null;
     }
-  }, [selectedNodeId, expandedState, tree]);
+  }, [selectedNodeId, expandedState, shownTree]);
 
   // First-open auto-selection: the FIRST time this user opens the project (the parent passes
   // `autoSelectNodeId` only when nothing was previously remembered), open the project's main file
@@ -493,6 +498,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
   }, [moveDialog, tree, projectId, fetchTree, setOperationError]);
 
   return (
+    <TreeFlashProvider value={treeMotion}>
     <div
       ref={containerReference}
       data-testid="file-tree"
@@ -566,6 +572,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
         <>
           {findOpen && (
             <FindPanel
+              focusRequest={findFocusRequest}
               query={find.query}
               onQueryChange={handleQueryChange}
               matchCount={find.matchCount}
@@ -582,10 +589,10 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
             </div>
           )}
           <DragDropZone targetFolderId={tree.id} projectId={projectId} onComplete={fetchTree} onNodeMove={handleRootDrop} className="min-h-[200px]" data-testid="file-tree-drop-zone">
-            {tree.children.length === 0 ? (
+            {(shownTree ?? tree).children.length === 0 ? (
               <p className="p-4 text-sm text-muted-foreground">No files yet. Create your first file.</p>
             ) : (
-              tree.children.map((node) => (
+              (shownTree ?? tree).children.map((node) => (
                 <FileTreeNode
                   key={node.id}
                   node={node}
@@ -611,5 +618,6 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
         </>
       )}
     </div>
+    </TreeFlashProvider>
   );
 }

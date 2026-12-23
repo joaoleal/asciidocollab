@@ -6,6 +6,7 @@ import { cva } from "class-variance-authority";
 import { ChevronDown, Loader2, MoreHorizontal } from "lucide-react";
 import { PRESSED_INDICATOR } from "./pressed-indicator";
 import { Tooltip } from "./tooltip";
+import { useDelayedFlag } from "@/hooks/use-delayed-flag";
 
 /**
  * Every button of the app. The look is closed on purpose: a caller picks a `size` by WHERE the button
@@ -214,7 +215,9 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProperties>(
     const { opens, busy } = properties;
     const name = properties["aria-label"] ?? textOf(children).trim();
     const mark = opens === "dialog" ? OPENS_DIALOG_MARK : "";
-    const shownIcon = busy ? SPINNER : icon;
+    // The spinner waits out short work and then stays a moment, so a quick action never blinks it.
+    const spinning = useDelayedFlag(busy === true);
+    const shownIcon = spinning ? SPINNER : icon;
     const collapses = collapsible && icon !== undefined;
     return (
       <ButtonFrame
@@ -249,7 +252,8 @@ Button.displayName = "Button";
 const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProperties>(
   ({ label, icon, tooltip, children, ...properties }, reference) => {
     const { opens, busy } = properties;
-    const shownIcon = busy ? SPINNER : (icon ?? <MoreHorizontal />);
+    const spinning = useDelayedFlag(busy === true);
+    const shownIcon = spinning ? SPINNER : (icon ?? <MoreHorizontal />);
     const needsChevron = opens === "menu" && icon !== undefined;
     return (
       <ButtonFrame

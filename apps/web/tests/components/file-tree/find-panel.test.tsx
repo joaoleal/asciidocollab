@@ -21,6 +21,16 @@ describe('FindPanel', () => {
     expect(screen.getByRole('textbox')).toBeInTheDocument();
   });
 
+  it('takes the focus when it opens, and again each time the search is asked for', () => {
+    const { rerender } = render(<FindPanel {...defaultProps} focusRequest={1} />);
+    expect(screen.getByRole('textbox')).toHaveFocus();
+    screen.getByRole('button', { name: /next match/i }).focus();
+    rerender(<FindPanel {...defaultProps} focusRequest={1} query="a" />);
+    expect(screen.getByRole('textbox')).not.toHaveFocus();
+    rerender(<FindPanel {...defaultProps} focusRequest={2} query="a" />);
+    expect(screen.getByRole('textbox')).toHaveFocus();
+  });
+
   it('typing in search input calls onQueryChange', () => {
     const onQueryChange = jest.fn();
     render(<FindPanel {...defaultProps} onQueryChange={onQueryChange} />);

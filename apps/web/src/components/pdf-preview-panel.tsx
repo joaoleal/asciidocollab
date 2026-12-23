@@ -26,6 +26,7 @@ import type { ScrollRequest } from "@/hooks/use-asciidoc-preview";
 import { assembledEntryAtPdfPosition } from "@/lib/pdf/pdf-click-to-source";
 import { isSelectionDragClick } from "@/lib/preview-selection";
 import { cn } from "@/lib/utilities";
+import { useDelayedFlag } from "@/hooks/use-delayed-flag";
 // The pdf.js text/annotation layers are DOM overlays styled by the library's own global classes; the
 // stylesheet co-locates only the rules the three-layer page stack needs (see the file's header). It is
 // imported by relative path (matching asciidoc-preview.tsx) so the jest css stub matches it.
@@ -325,6 +326,11 @@ export interface PdfPreviewPanelProperties {
   pdf: Blob | null;
   /** Whether a preview render is currently in flight. */
   isRendering: boolean;
+  /**
+   * True when {@link pdf} was rendered from a different document than the one now being rendered. Its
+   * pages are then veiled until the new ones arrive, so they are not taken for the open file's.
+   */
+  showsOtherDocument?: boolean;
   /** The most recent render phase, when known, driving the progress copy. */
   phase?: RenderPhase;
   /** Non-fatal warnings gathered while producing the preview. */
@@ -425,6 +431,7 @@ export interface PdfPreviewPanelProperties {
 export function PdfPreviewPanel({
   pdf,
   isRendering,
+  showsOtherDocument = false,
   phase,
   diagnostics,
   error,
@@ -984,6 +991,7 @@ export function PdfPreviewPanel({
 
   const hasDiagnostics = diagnostics !== undefined && diagnostics.length > 0;
   const statusLabel = phase ? PHASE_LABELS[phase] : PENDING_LABEL;
+  const showRefreshNote = useDelayedFlag(isRendering && pdf !== null && !showsOtherDocument);
   // The empty state and the failure notice are alternatives, never both: one says a preview is coming,
   // the other says this one is not. A refusal that left the invitation underneath it would read as the
   // panel still working on something.
@@ -1152,27 +1160,40 @@ export function PdfPreviewPanel({
           describes and never sits among the rendered pages. */}
       <RenderStatsOverlay title="Page preview" rows={pageRenderStatRows(stats)} />
 
-      <div ref={scrollReference} className="relative flex-1 overflow-auto">
-        {/* The stack grows to `max-content` (as wide as the widest page) but never narrower than the
-            viewport, so a zoomed page never overflows its own container and its left edge stays
-            scrollable; each page wrapper's `mx-auto` centres it while it still fits. */}
-        <div
-          ref={pagesReference}
-          aria-label="Rendered PDF pages"
-          onClick={handlePagesClick}
-          className={cn(
-            "flex min-h-full w-max min-w-full flex-col gap-4 p-4",
-            pdf === null && "hidden"
-          )}
-        />
-        {showEmptyState ? (
-          <div className="flex min-h-full items-start justify-center p-4">
-            <p className="mt-8 text-sm text-muted-foreground">{EMPTY_LABEL}</p>
-          </div>
-        ) : null}
+      {/* The page area: the cover and the refresh note below are placed against it, so neither scrolls
+          with the pages nor covers the diagnostics. */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={scrollReference} className="relative flex-1 overflow-auto">
+          {/* The stack grows to `max-content` (as wide as the widest page) but never narrower than the
+              viewport, so a zoomed page never overflows its own container and its left edge stays
+              scrollable; each page wrapper's `mx-auto` centres it while it still fits. */}
+          <div
+            ref={pagesReference}
+            aria-label="Rendered PDF pages"
+            onClick={handlePagesClick}
+            className={cn(
+              "flex min-h-full w-max min-w-full flex-col gap-4 p-4",
+              pdf === null && "hidden"
+            )}
+          />
+          {showEmptyState ? (
+            <div className="flex min-h-full items-start justify-center p-4">
+              <p className="mt-8 text-sm text-muted-foreground">{EMPTY_LABEL}</p>
+            </div>
+          ) : null}
+        </div>
 
-        {isRendering ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/60 backdrop-blur-sm">
+        {/* Before the first pages there is nothing to cover, so the status sits where they will be. Pages
+            of another document are covered: left clear, they would read as the open file's.
+            The cover sits beside the scrolling element, so it is in view however far down the pages are. */}
+        {isRendering && (pdf === null || showsOtherDocument) ? (
+          <div
+            data-testid="pdf-preview-pending"
+            className={cn(
+              "pointer-events-none absolute inset-0 z-10 flex items-center justify-center",
+              pdf !== null && "bg-background/60 backdrop-blur-sm"
+            )}
+          >
             <div className="flex items-center gap-2">
               <Loader2
                 className="h-4 w-4 animate-spin text-primary"
@@ -1182,6 +1203,21 @@ export function PdfPreviewPanel({
                 {statusLabel}
               </span>
             </div>
+          </div>
+        ) : null}
+
+        {/* A refresh of the same document keeps the pages on screen untouched until the new ones swap in, so nothing is
+            veiled or blurred while the author types; a small note says a render is under way, and only
+            once it has run long enough to be worth saying. */}
+        {showRefreshNote ? (
+          <div
+            data-testid="pdf-preview-refreshing"
+            className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-1.5 rounded-md border bg-background/90 px-2 py-1 shadow-sm animate-fade-in"
+          >
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
+            <span role="status" className="text-xs text-muted-foreground">
+              {statusLabel}
+            </span>
           </div>
         ) : null}
       </div>

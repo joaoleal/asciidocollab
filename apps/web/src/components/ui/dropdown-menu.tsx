@@ -3,6 +3,7 @@ import * as React from 'react';
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { Check, Dot } from 'lucide-react';
 import { cn } from '@/lib/utilities';
+import { OVERLAY_MOTION } from './motion';
 
 const DropdownMenu = DropdownMenuPrimitive.Root;
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
@@ -18,6 +19,8 @@ const DropdownMenuContent = React.forwardRef<
       sideOffset={sideOffset}
       className={cn(
         'z-50 min-w-[8rem] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto scroll-area rounded-md border bg-popover p-1 text-popover-foreground shadow-md',
+        OVERLAY_MOTION,
+        'origin-[var(--radix-dropdown-menu-content-transform-origin)]',
         className,
       )}
       {...props}
