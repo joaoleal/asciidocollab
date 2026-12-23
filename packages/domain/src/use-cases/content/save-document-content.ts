@@ -112,8 +112,9 @@ export class SaveDocumentContentUseCase {
    * @returns The new content id and the version of the saved text; or a refusal for a non-member or
    *   viewer, a missing file or document, a browser in the document's room, a text that moved on from
    *   `baseVersion` (with its version now), a collaboration server that could not take the save, or an
-   *   outcome unknown when it may have taken it unconfirmed.
-   * @throws {Error} Only when the content version cannot be stored after the file was written.
+   *   outcome unknown when it may have taken it unconfirmed or its new content version could not be stored
+   *   after the text was written.
+   * @throws {Error} Only on a storage failure before anything was written.
    */
   async execute(
     actorId: UserId,
@@ -162,7 +163,8 @@ export class SaveDocumentContentUseCase {
     } else {
       const handedOff = await this.handOff(this.collaborativeContentSaver, projectId, document, saved, baseVersion);
       if (handedOff !== null) return { success: false, error: handedOff };
-      await this.documentRepo.save(updated);
+      const recorded = await this.storeContentId(updated, projectId);
+      if (recorded !== null) return { success: false, error: recorded };
     }
     await recordAuditSuccess(
       this.auditLogRepo,
@@ -208,7 +210,8 @@ export class SaveDocumentContentUseCase {
    * process serves them, exactly one lands and the other is refused with the version the first wrote.
    *
    * @returns Null once written; "text changed", nothing written, when the file moved on from `baseVersion`;
-   *   "not found" when the file cannot be written or the document is gone.
+   *   "not found" when the file cannot be written or the document is gone; "outcome unknown" when the file was
+   *   written but its new content id could not be stored.
    */
   private async writeDirectly(
     projectId: ProjectId,
@@ -218,7 +221,7 @@ export class SaveDocumentContentUseCase {
     stored: Buffer | null,
     saved: Buffer,
     baseVersion: string | undefined,
-  ): Promise<TextChangedError | FileNodeNotFoundError | null> {
+  ): Promise<TextChangedError | FileNodeNotFoundError | ApplyOutcomeUnknownError | null> {
     const notFound = new FileNodeNotFoundError(document.fileNodeId.value);
     const current = movedOnFrom(baseVersion, stored, saved);
     if (current !== null) return new TextChangedError(current);
@@ -236,8 +239,28 @@ export class SaveDocumentContentUseCase {
     } catch {
       return notFound;
     }
-    await this.documentRepo.save(updated);
-    return null;
+    return this.storeContentId(updated, projectId);
+  }
+
+  /**
+   * Stores the document's new content id once its text is written. The text is in place by then, so a
+   * failure is not reported as a failed save: the outcome is unknown, and sending the same text again
+   * confirms it.
+   *
+   * @returns Null once stored; "outcome unknown", logged, when it could not be.
+   */
+  private async storeContentId(updated: Document, projectId: ProjectId): Promise<ApplyOutcomeUnknownError | null> {
+    try {
+      await this.documentRepo.save(updated);
+      return null;
+    } catch (error) {
+      this.logger?.warn('The text was saved but its new content version could not be stored', {
+        error,
+        projectId: projectId.value,
+        documentId: updated.id.value,
+      });
+      return new ApplyOutcomeUnknownError();
+    }
   }
 
   /**

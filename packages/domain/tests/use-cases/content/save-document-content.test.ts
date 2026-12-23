@@ -515,6 +515,18 @@ describe('SaveDocumentContentUseCase — the collaborative document follows the 
   });
 });
 
+/** Documents whose content id can no longer be stored, as when the database goes down mid-save. */
+class DocumentRepositoryThatStopsStoring extends InMemoryDocumentRepository {
+  /** When set, storing a document fails. */
+  failing = false;
+
+  /** Stores the document unless storing is failing. */
+  override async save(document: Document): Promise<void> {
+    if (this.failing) throw new Error('The database is down');
+    await super.save(document);
+  }
+}
+
 describe('SaveDocumentContentUseCase — a save made against the text the editor loaded', () => {
   const actorId5 = UserId.create('550e8400-e29b-41d4-a716-446655440031');
   const projectId5 = ProjectId.create('770e8400-e29b-41d4-a716-446655440033');
@@ -530,7 +542,7 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
   async function world(options: { collaborative: boolean }) {
     const projectMemberRepo = new InMemoryProjectMemberRepository();
     const fileNodeRepo = new InMemoryFileNodeRepository();
-    const documentRepo = new InMemoryDocumentRepository();
+    const documentRepo = new DocumentRepositoryThatStopsStoring();
     const fileStore = new InMemoryProjectFileStore();
     const auditLog = new InMemoryAuditLogRepository();
     const live = new InMemoryCollaborativeContentWriter();
@@ -556,7 +568,7 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
       const entries = await auditLog.findAll();
       return entries.filter((entry) => entry.action === 'file.saved').length;
     };
-    return { useCase, useCaseWith, fileStore, live, inFile, contentVersion, savesRecorded };
+    return { useCase, useCaseWith, documentRepo, fileStore, live, inFile, contentVersion, savesRecorded };
   }
 
   it('is refused with the version the live text is at, and changes nothing, when an agent changed the text since', async () => {
@@ -663,6 +675,27 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
       { success: false, error: new TextChangedError(textVersion(landed ?? '')) },
     ]);
     expect(await savesRecorded()).toBe(1);
+  });
+
+  it('says the outcome is unknown, never that it failed, when the collaboration server took the text and its content id cannot be stored', async () => {
+    const { useCase, documentRepo, live } = await world({ collaborative: true });
+    live.typeAtEnd(projectId5, yjsStateId5, LOADED, '');
+    documentRepo.failing = true;
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED), undefined, textVersion(LOADED));
+
+    expect(result).toEqual({ success: false, error: new ApplyOutcomeUnknownError() });
+    expect(live.contentFor(projectId5, yjsStateId5)).toBe(SAVED);
+  });
+
+  it('says the outcome is unknown, never that it failed, when the file was written directly and its content id cannot be stored', async () => {
+    const { useCase, documentRepo, inFile } = await world({ collaborative: false });
+    documentRepo.failing = true;
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED));
+
+    expect(result).toEqual({ success: false, error: new ApplyOutcomeUnknownError() });
+    expect(await inFile()).toBe(SAVED);
   });
 
   it('replaces the text as before when the save names no version', async () => {

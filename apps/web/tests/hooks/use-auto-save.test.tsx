@@ -380,7 +380,7 @@ function versionOf(text: string): string {
  */
 interface FakeServer {
   live: string;
-  loseAnswer: null | 'unknown' | 'network';
+  loseAnswer: null | 'unknown' | 'network' | 'internal';
 }
 
 /** The parts of a save request the fake server reads. */
@@ -406,6 +406,14 @@ function fakeServer(loaded: string): FakeServer {
     const lost = server.loseAnswer;
     server.loseAnswer = null;
     if (lost === 'network') throw new TypeError('Failed to fetch');
+    if (lost === 'internal') {
+      return {
+        ok: false,
+        status: 500,
+        headers: { get: () => null },
+        json: async () => ({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } }),
+      };
+    }
     if (lost === 'unknown') {
       return {
         ok: false,
@@ -427,6 +435,7 @@ describe('a save whose answer was lost', () => {
   test.each([
     ['the server could not tell whether it was made', 'unknown' as const],
     ['the connection broke', 'network' as const],
+    ['the server failed after taking it', 'internal' as const],
   ])('is sent again before what is typed next, which is then saved, when %s', async (_how, lose) => {
     const server = fakeServer(loaded);
     server.loseAnswer = lose;
@@ -453,6 +462,25 @@ describe('a save whose answer was lost', () => {
 
     const bodies = mockFetch.mock.calls.map(([, init]) => init.body);
     expect(bodies).toEqual(['= Loaded and typed', '= Loaded and typed', '= Loaded and typed again']);
+    expect(server.live).toBe('= Loaded and typed again');
+    expect(result.current.saveState).toBe('saved');
+  });
+
+  test('is not sent again before what is typed next when the server said nothing was saved', async () => {
+    const server = fakeServer(loaded);
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      headers: { get: () => null },
+      json: async () => ({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Nothing was saved.' } }),
+    });
+    const { result } = renderHook(() => useAutoSave(versioned));
+
+    await saveAndWait(result.current.save, '= Loaded and typed');
+    await saveAndWait(result.current.save, '= Loaded and typed again');
+
+    const bodies = mockFetch.mock.calls.map(([, init]) => init.body);
+    expect(bodies).toEqual(['= Loaded and typed', '= Loaded and typed again']);
     expect(server.live).toBe('= Loaded and typed again');
     expect(result.current.saveState).toBe('saved');
   });

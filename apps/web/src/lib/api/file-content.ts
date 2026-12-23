@@ -42,11 +42,13 @@ export class ContentNotSavedError extends Error {
    * @param code - The server's error code.
    * @param message - The server's explanation.
    * @param currentVersion - For a text that changed since it was loaded (`TEXT_CHANGED`), the version it is at now.
+   * @param status - The HTTP status of the answer; a server error may come after the save was made.
    */
   constructor(
     public readonly code: string,
     message: string,
     public readonly currentVersion: string | null = null,
+    public readonly status: number | null = null,
   ) {
     super(message);
     this.name = 'ContentNotSavedError';
@@ -100,6 +102,7 @@ export async function saveDocumentContent(
       body?.error?.code ?? 'ERROR',
       body?.error?.message ?? `Failed to save content: ${response.status}`,
       typeof currentVersion === 'string' ? currentVersion : null,
+      response.status,
     );
   }
 

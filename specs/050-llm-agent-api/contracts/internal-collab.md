@@ -29,7 +29,10 @@ same text again confirms it. Once a try is confirmed the save counts: its conten
 When every try was refused, the save answers 503 `SERVICE_UNAVAILABLE` with `Retry-After: 1` and nothing is written,
 since a room may be live that never took it. When some try was lost and none confirmed, it answers 503
 `SAVE_OUTCOME_UNKNOWN` with `Retry-After: 1`, never claiming nothing was saved; the editor keeps its draft and sends
-the same text again. Such a save, or one whose answer never came back, may have moved the text from the version the
+the same text again. A save whose text was taken (by collab, or written to the file directly) but whose new
+content id could not be stored answers the same `SAVE_OUTCOME_UNKNOWN`, never a `500`. The editor counts every
+server error but `SERVICE_UNAVAILABLE` (nothing written) as a save that may have landed, a gateway's included.
+Such a save, or one whose answer never came back, may have moved the text from the version the
 editor's next save would name, so the editor sends it again before any newer text, against the same version: the
 server confirms it if it was made, and the newer text then goes against the version it answers. Refused as
 `TEXT_CHANGED`, someone else changed the text, and the newer text waits as a draft.

@@ -21,12 +21,14 @@ function isTextChanged(error: unknown): boolean {
 }
 
 /**
- * Tells whether a failed save may still have been made: its answer was lost on the way (the request threw), the
- * server could not tell (`SAVE_OUTCOME_UNKNOWN`), or something other than the API answered (no error code).
+ * Tells whether a failed save may still have been made: its answer was lost on the way (the request threw) or
+ * was a server error, which can come after the text was taken (`SAVE_OUTCOME_UNKNOWN`, a failure storing what
+ * followed, a gateway). Only `SERVICE_UNAVAILABLE` says that nothing was written; a refusal (4xx) wrote nothing.
  */
 function mayHaveLanded(error: unknown): boolean {
   if (!(error instanceof ContentNotSavedError)) return true;
-  return error.code === 'SAVE_OUTCOME_UNKNOWN' || error.code === 'ERROR';
+  // An answer whose status is not known is taken as a server error.
+  return (error.status ?? 500) >= 500 && error.code !== 'SERVICE_UNAVAILABLE';
 }
 
 /** A save that may have been made, and the generation of the save that sent it. */

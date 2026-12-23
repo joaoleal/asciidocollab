@@ -97,7 +97,13 @@ describe('saveDocumentContent against the version of the text the editor loaded'
     const refused = saveDocumentContent('proj-1', 'file-1', 'content', 'sha256:loaded');
 
     await expect(refused).rejects.toBeInstanceOf(ContentNotSavedError);
-    await expect(refused).rejects.toMatchObject({ code: 'TEXT_CHANGED', currentVersion: 'sha256:agent' });
+    await expect(refused).rejects.toMatchObject({ code: 'TEXT_CHANGED', currentVersion: 'sha256:agent', status: 409 });
+  });
+
+  test('throws with the status the server answered, which tells a save that may have been made from one refused', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 502, headers: { get: () => null }, json: () => Promise.reject(new SyntaxError('not JSON')) });
+
+    await expect(saveDocumentContent('proj-1', 'file-1', 'content', 'sha256:loaded')).rejects.toMatchObject({ code: 'ERROR', status: 502 });
   });
 });
 

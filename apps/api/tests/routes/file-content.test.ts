@@ -470,6 +470,22 @@ describe('PUT /projects/:projectId/files/:fileNodeId/content', () => {
     expect(error.message).not.toMatch(/nothing was saved/i);
   });
 
+  test('answers that the save may have landed, never a server error, when the text was taken and its content version could not be stored', async () => {
+    const app = buildTestServer();
+    app.repos.document.save = jest.fn().mockRejectedValue(new Error('The database is down'));
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content`,
+      payload: '= Updated',
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(response.statusCode).toBe(503);
+    expect(response.headers['retry-after']).toBe('1');
+    const { error } = JSON.parse(response.body);
+    expect(error.code).toBe('SAVE_OUTCOME_UNKNOWN');
+    expect(error.message).not.toMatch(/collaboration server/i);
+  });
+
   test('returns 409 with { error: { code, message } } when a collaboration session is active', async () => {
     const app = buildTestServer({ activeSession: true });
     const response = await app.inject({
