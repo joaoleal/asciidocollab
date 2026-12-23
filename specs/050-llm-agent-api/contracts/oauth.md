@@ -30,8 +30,11 @@ The public base URL is the existing `ASCIIDOCOLLAB_API_FRONTEND_URL` setting. It
 [{ "type": "asciidocollab_project", "projects": ["<uuid>"], "paths": ["chapters/**"], "expires_in": 2592000 }]
 ```
 
-- Not signed in → redirect to sign-in, then back. Signed in → redirect to the web consent page `/agent-consent` (outside
-  `/oauth`, which the edge routes to the API).
+- Not signed in → redirect to sign-in (`/login?redirect=…`), then back. Signed in with an email address not yet
+  confirmed (the session, or else the stored user, decides, so a confirmation in another browser counts) → redirect to
+  `/verify-email-required?redirect=…`, which asks for the confirmation and offers to continue to the same authorization
+  request; sign-in would only send a signed-in person on to the dashboard and lose it. Signed in and confirmed →
+  redirect to the web consent page `/agent-consent` (outside `/oauth`, which the edge routes to the API).
 - Unknown client, unapproved client, or `redirect_uri` mismatch → an error page, **never** a redirect.
 - Otherwise renders the consent page (FR-003, FR-085).
 

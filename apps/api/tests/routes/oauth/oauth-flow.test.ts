@@ -117,13 +117,14 @@ describe('agent authorization server', () => {
   let nonce = '';
 
   /**
-   * Inserts a verified user and signs them in.
+   * Inserts a user, verified unless told otherwise, and signs them in.
    *
    * @param email - The address.
    * @param isAdmin - Whether the user administers the instance.
+   * @param emailVerified - Whether the user has confirmed the address.
    * @returns The session cookie.
    */
-  async function signedInUser(email: string, isAdmin: boolean): Promise<string> {
+  async function signedInUser(email: string, isAdmin: boolean, emailVerified = true): Promise<string> {
     await testContext.client.user.create({
       data: {
         id: randomUUID(),
@@ -132,7 +133,7 @@ describe('agent authorization server', () => {
         passwordHash: await app.services.passwordHasher.hash(PASSWORD),
         passwordHistory: [],
         isAdmin,
-        emailVerified: true,
+        emailVerified,
       },
     });
     const login = await app.inject({ method: 'POST', url: '/auth/login', payload: { email, password: PASSWORD } });
@@ -378,6 +379,25 @@ describe('agent authorization server', () => {
     const response = await app.inject({ method: 'GET', url });
     expect(response.statusCode).toBe(302);
     expect(response.headers.location).toBe(`${ISSUER}/login?redirect=${encodeURIComponent(url)}`);
+  });
+
+  it('sends a signed-in person who has not confirmed their email to confirm it, keeping the authorization request', async () => {
+    const cookie = await signedInUser('unconfirmed@example.test', false, false);
+    const url = `/oauth/authorize?client_id=${clientId}&response_type=code`;
+    const response = await app.inject({ method: 'GET', url, headers: { cookie } });
+    expect(response.statusCode).toBe(302);
+    expect(response.headers.location).toBe(`${ISSUER}/verify-email-required?redirect=${encodeURIComponent(url)}`);
+  });
+
+  it('goes on with the authorization request once the email is confirmed, even in another browser', async () => {
+    const cookie = await signedInUser('confirmed-elsewhere@example.test', false, false);
+    await testContext.client.user.update({ where: { email: 'confirmed-elsewhere@example.test' }, data: { emailVerified: true } });
+    const url = `/oauth/authorize?client_id=${clientId}&response_type=code`;
+    const response = await app.inject({ method: 'GET', url, headers: { cookie } });
+    // The request itself is checked now: it names no redirect URI, so it is refused on the error page.
+    expect(response.statusCode).toBe(400);
+    expect(response.headers.location).toBeUndefined();
+    expect(response.body).toContain('invalid_redirect_uri');
   });
 
   it('asks for a server nonce before it issues anything, then refuses a replayed proof', async () => {

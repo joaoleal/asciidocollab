@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { AgentOAuthError, UserId } from '@asciidocollab/domain';
 import type { AuthorizationQuery, DomainError } from '@asciidocollab/domain';
+import { hasVerifiedEmail } from '../../plugins/require-email-verified';
 import { routeRateLimit } from './oauth-http';
 import '../../types/session';
 
@@ -58,8 +59,9 @@ function failurePage(reply: FastifyReply, error: DomainError): FastifyReply {
 }
 
 /**
- * Registers `GET /oauth/authorize`: a person not signed in is sent to sign in and back; a signed-in
- * person's request is validated and, when valid, the browser goes to the consent page with the request
+ * Registers `GET /oauth/authorize`: a person not signed in is sent to sign in and back, and a signed-in
+ * person who has not confirmed their email to the page that asks them to, which keeps the request. A
+ * confirmed person's request is validated and, when valid, the browser goes to the consent page with the request
  * id. An invalid request is shown as an error page and never redirected to the client.
  *
  * @param app - The Fastify instance.
@@ -68,8 +70,13 @@ export async function oauthAuthorizeRoute(app: FastifyInstance): Promise<void> {
   app.get('/oauth/authorize', { config: { rateLimit: routeRateLimit(app.config.agent.oauth.authorize) } }, async (request, reply) => {
     const { agent } = request.server;
     const { userId } = request.session;
-    if (userId === undefined || request.session.emailVerified !== true) {
+    if (userId === undefined) {
       return reply.redirect(`${agent.addresses.issuer}/login?redirect=${encodeURIComponent(request.url)}`, 302);
+    }
+    // Signing in again cannot help a person who has not confirmed their email; the page that asks them to
+    // keeps the request, so they can come back to it once they have.
+    if (!(await hasVerifiedEmail(request))) {
+      return reply.redirect(`${agent.addresses.issuer}/verify-email-required?redirect=${encodeURIComponent(request.url)}`, 302);
     }
     const raw = request.query;
     const query: Record<string, string> = {};
