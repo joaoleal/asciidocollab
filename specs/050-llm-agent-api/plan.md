@@ -192,6 +192,9 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
   - Tokens, codes and client secrets are stored as sha256 only and never logged.
   - The pino `redact` arrays gain `authorization`, `dpop`, `refresh_token`, `access_token`, `code`, `code_verifier`,
     `device_code`, `user_code`, `subject_token`, `subject_dpop` and `client_secret`.
+  - Fastify logs a request's address with its query string and never its parsed query, so the API's `req`
+    serializer blanks those parameters, plus `requestId`, `userCode`, `token`, `email` and the passwords, in the
+    logged `url`. The MCP and collab servers log no request address.
   - DPoP nonces are HMAC'd with a new `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`.
 - **Input validation and typed errors**: PASS. Problem Details carry no internals.
 - **Rate limiting**: PASS (SEC-007). Every OAuth endpoint and agent route family has a configurable pair in

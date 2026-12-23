@@ -74,7 +74,7 @@ import type { GitCredentialRenewal } from './lib/git-credential-renewal';
 import { createShutdown } from './lib/graceful-shutdown';
 import { provisionDemoProject } from './bootstrap/demo-project';
 import { openDatabase } from './bootstrap/database';
-import { API_LOG_REDACT_PATHS } from './lib/log-redaction';
+import { API_LOG_REDACT_PATHS, API_LOG_SERIALIZERS } from './lib/log-redaction';
 
 /** Dependency container passed to `buildServer` to wire repositories and services. */
 export interface AppContainer {
@@ -240,6 +240,7 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
     logger: {
       level: 'info',
       redact: [...API_LOG_REDACT_PATHS],
+      serializers: API_LOG_SERIALIZERS,
     },
   });
 
