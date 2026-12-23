@@ -50,6 +50,11 @@ export interface ApplyFullContentRequest {
    * Left out, the document becomes `content` whatever it holds.
    */
   base?: string;
+  /**
+   * A person's save, whose file this server writes itself, byte for byte, once the document holds it.
+   * Left out, the caller has written the file already, as a git landing does.
+   */
+  saved?: boolean;
 }
 
 /** Writes of plain-text files that wait because git is at work in them. */
@@ -77,6 +82,16 @@ export interface HeldWritebacks {
    * @returns Its bytes, or null when the document or its file is gone.
    */
   currentFile(documentName: string): Promise<Buffer | null>;
+  /**
+   * Writes a save a document has just taken into its file, byte for byte, in order with the room's own
+   * write-backs, or has it wait while git is at work.
+   *
+   * @param documentName - The room.
+   * @param document - Its document, which holds the saved text.
+   * @param bytes - The save, as the file is to hold it.
+   * @returns Once the file holds the save, or waits for git with the text in the saved live state.
+   */
+  writeSaved(documentName: string, document: Y.Doc, bytes: Buffer): Promise<void>;
 }
 
 /** Knows the files behind the documents: their line endings, and whether a saved state still matches its file. */
@@ -235,9 +250,13 @@ const landedChanges = new WeakMap<object, Map<string, string>>();
  * document stays. The document takes over the line endings of what is landed, for its file; in the text
  * itself every line break is `\n`. Landing the same change again, as a retried operation does, changes nothing more.
  *
+ * A person's save (`request.saved`) has not been written to the file: once the document holds it, the
+ * file is written with exactly its bytes before this returns, so that the room knows what its file holds.
+ *
  * @param hocuspocus - The Hocuspocus instance owning the live documents.
  * @param request - The document identity, the target content, and what it was made from.
- * @param heldWritebacks - The file writes that wait for git; the landed document's is made at once.
+ * @param heldWritebacks - The file writes that wait for git; a landed document's is made at once, a
+ *   save's waits for git as well.
  */
 export async function replaceDocumentContent(
   hocuspocus: Pick<Hocuspocus, 'openDirectConnection' | 'documents'>,
@@ -273,10 +292,15 @@ export async function replaceDocumentContent(
       }
     });
     landed.set(roomName, change);
+    if (request.saved === true) {
+      if (heldWritebacks === undefined || connection.document === null) throw new Error('A save needs the document and its file');
+      await heldWritebacks.writeSaved(roomName, connection.document, Buffer.from(request.content, 'utf8'));
+    }
   } finally {
     await connection.disconnect();
   }
-  await heldWritebacks?.writeHeld(request.projectId, roomName);
+  // A landing is git's own write, made at once; a person's save waits for git like any other.
+  if (request.saved !== true) await heldWritebacks?.writeHeld(request.projectId, roomName);
 }
 
 /** A request to apply a selection- and regex-aware replacement to one collaborative document. */

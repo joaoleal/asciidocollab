@@ -237,12 +237,15 @@ export function parseApplyFullContentBody(raw: string): ApplyFullContentRequest 
     return null;
   }
   if (!isRecord(json)) return null;
-  const { projectId, yjsStateId, content, base } = json;
+  const { projectId, yjsStateId, content, base, saved } = json;
   if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
   if (typeof yjsStateId !== 'string' || !UUID_REGEX.test(yjsStateId)) return null;
   if (typeof content !== 'string') return null;
   if (base !== undefined && typeof base !== 'string') return null;
-  return { projectId, yjsStateId, content, ...(base === undefined ? {} : { base }) };
+  if (saved !== undefined && typeof saved !== 'boolean') return null;
+  // A save replaces the whole text; it was not worked out on an earlier one.
+  if (saved === true && base !== undefined) return null;
+  return { projectId, yjsStateId, content, ...(base === undefined ? {} : { base }), ...(saved === true ? { saved } : {}) };
 }
 
 /**

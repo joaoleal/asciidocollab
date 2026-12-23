@@ -8,7 +8,7 @@ import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { CollaborationSessionRepository } from '../../ports/project/collaboration-session.repository';
-import { CollaborativeContentWriter } from '../../ports/storage/collaborative-content-writer';
+import { CollaborativeContentSaver } from '../../ports/storage/collaborative-content-saver';
 import { Logger } from '../../ports/observability/logger';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { RequestContext } from '../../types/request-context';
@@ -19,6 +19,7 @@ import { isEditableTextContent } from '../../value-objects/files/project-file-ki
 import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-found';
 import { requireMemberAndFileNode } from './content-helpers';
 import { ActiveCollaborationSessionError } from '../../errors/content/active-collaboration-session';
+import { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
 import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
 import { Document } from '../../entities/document';
@@ -31,6 +32,12 @@ function inLineEndingsOf(stored: Buffer | null, content: Buffer): Buffer {
   return Buffer.from(restoreLineEndings(content.toString('utf8'), stored.toString('utf8')), 'utf8');
 }
 
+/**
+ * How many times a save is offered to the collaboration server before it is refused. Each try waits for
+ * the transport's own timeout, so a server that is down costs the person a few seconds, not a lost edit.
+ */
+const SAVE_HAND_OFF_ATTEMPTS = 3;
+
 /** The roles that may change a project's files. */
 const WRITER_ROLES: ReadonlySet<string> = new Set(['owner', 'editor']);
 
@@ -41,11 +48,13 @@ const WRITER_ROLES: ReadonlySet<string> = new Set(['owner', 'editor']);
  * The editor gives back a text with `\n` line breaks whatever the file has. The file keeps its own
  * line endings then; content that brings others than `\n` is stored as it is.
  *
- * A browser in the document's room refuses the save. Otherwise the file is written and then the text goes
- * into the collaborative document as well, as a git landing does: its saved live state would otherwise
- * outrank the file once its room opens, and a room an agent opened after the check would write its older
- * text back over the save. The collaboration server owns the one copy in memory, so the save reaches
- * whichever room is open by then.
+ * A browser in the document's room refuses the save. Otherwise a text goes to the collaboration server,
+ * which puts it into the document and writes the file itself: a room an agent opened after the check
+ * would otherwise not know the bytes its file holds, and its saved live state would outrank the file once
+ * its room opens. The collaboration server owns the one copy in memory, so the save reaches whichever room
+ * is open by then. When it cannot take the save after {@link SAVE_HAND_OFF_ATTEMPTS} tries, the save is
+ * refused and nothing is written, since a room may be live that never took it. Bytes that are not text,
+ * and a deployment without a collaboration server, are written to the file directly.
  */
 export class SaveDocumentContentUseCase {
   /**
@@ -55,8 +64,8 @@ export class SaveDocumentContentUseCase {
    * @param fileStore - The files themselves.
    * @param auditLogRepo - Where each save, and each refusal for want of a role, is recorded.
    * @param collaborationSessionRepo - Rooms with a browser in them, each of which refuses the save; left out, none is checked.
-   * @param collaborativeContentWriter - Puts the saved text into the collaborative document; left out where there is none.
-   * @param logger - Told when the collaborative document could not take the text; the file has it all the same.
+   * @param collaborativeContentSaver - Puts the saved text into the collaborative document and writes the file; left out where there is none.
+   * @param logger - Told when the collaboration server could not take the save.
    */
   constructor(
     private readonly projectMemberRepo: ProjectMemberRepository,
@@ -65,12 +74,12 @@ export class SaveDocumentContentUseCase {
     private readonly fileStore: ProjectFileStore,
     private readonly auditLogRepo: AuditLogRepository,
     private readonly collaborationSessionRepo?: CollaborationSessionRepository,
-    private readonly collaborativeContentWriter?: CollaborativeContentWriter,
+    private readonly collaborativeContentSaver?: CollaborativeContentSaver,
     private readonly logger?: Logger,
   ) {}
 
   /**
-   * Checks the person may change the file, writes the content to disk, bumps the document's content ID and
+   * Checks the person may change the file, has the content written, bumps the document's content ID and
    * records the save.
    *
    * @param actorId - Who saves; an editor or owner of the project.
@@ -78,8 +87,8 @@ export class SaveDocumentContentUseCase {
    * @param fileNodeId - The text file saved.
    * @param content - Its whole new content.
    * @param context - Where the request came from, for the audit.
-   * @returns The new content id; or a refusal for a non-member or viewer, a missing file or document, or a
-   *   browser in the document's room.
+   * @returns The new content id; or a refusal for a non-member or viewer, a missing file or document, a
+   *   browser in the document's room, or a collaboration server that could not take the save.
    * @throws {Error} Only when the content version cannot be stored after the file was written.
    */
   async execute(
@@ -111,11 +120,16 @@ export class SaveDocumentContentUseCase {
     try {
       const stored = await this.fileStore.read(projectId, fileNode.path);
       saved = inLineEndingsOf(stored, content);
-      await this.fileStore.write(projectId, fileNode.path, saved);
+      if (this.collaborativeContentSaver === undefined || !isEditableTextContent(saved)) {
+        await this.fileStore.write(projectId, fileNode.path, saved);
+      }
     } catch {
       return { success: false, error: new FileNodeNotFoundError(fileNodeId.value) };
     }
-    await this.intoCollaborativeDocument(projectId, document, saved);
+    if (this.collaborativeContentSaver !== undefined && isEditableTextContent(saved)) {
+      const handedOff = await this.handOff(this.collaborativeContentSaver, projectId, document, saved);
+      if (!handedOff) return { success: false, error: new CollaborativeDocumentUnavailableError() };
+    }
 
     const updated = new Document(
       document.id,
@@ -164,19 +178,24 @@ export class SaveDocumentContentUseCase {
   }
 
   /**
-   * Gives the collaborative document the saved text. When the collaboration server cannot take it, the
-   * save stands: the file holds it, and the collaboration server takes in a file that changed since its
-   * document last saw it, the next time the room loads.
+   * Offers the saved text to the collaboration server until it takes it, at most
+   * {@link SAVE_HAND_OFF_ATTEMPTS} times.
+   *
+   * @returns True once it took the save; false when every try failed, which is logged.
    */
-  private async intoCollaborativeDocument(projectId: ProjectId, document: Document, saved: Buffer): Promise<void> {
-    if (this.collaborativeContentWriter === undefined || !isEditableTextContent(saved)) return;
-    const written = await this.collaborativeContentWriter.replaceContent(projectId, document.yjsStateId, saved.toString('utf8'));
-    if (!written.success) {
-      this.logger?.warn('The saved text did not reach the collaborative document; it takes the file in when its room next loads', {
-        error: written.error,
-        projectId: projectId.value,
-        documentId: document.id.value,
-      });
+  private async handOff(saver: CollaborativeContentSaver, projectId: ProjectId, document: Document, saved: Buffer): Promise<boolean> {
+    let lastError: Error | undefined;
+    for (let attempt = 1; attempt <= SAVE_HAND_OFF_ATTEMPTS; attempt += 1) {
+      const taken = await saver.saveContent(projectId, document.yjsStateId, saved.toString('utf8'));
+      if (taken.success) return true;
+      lastError = taken.error;
     }
+    this.logger?.warn('The collaboration server could not take the save; nothing was written', {
+      error: lastError,
+      attempts: SAVE_HAND_OFF_ATTEMPTS,
+      projectId: projectId.value,
+      documentId: document.id.value,
+    });
+    return false;
   }
 }

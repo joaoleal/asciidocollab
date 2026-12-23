@@ -10,6 +10,7 @@ import {
   FileNodeNotFoundError,
   ContentNotFoundError,
   ActiveCollaborationSessionError,
+  CollaborativeDocumentUnavailableError,
 } from '@asciidocollab/domain';
 import type { CollabDocumentInfo } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
@@ -170,6 +171,13 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
           }
           if (result.error instanceof FileNodeNotFoundError) {
             return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'File not found' } });
+          }
+          if (result.error instanceof CollaborativeDocumentUnavailableError) {
+            // Nothing was written: a room may be live that never took the text, and the two must not drift apart.
+            return reply
+              .status(503)
+              .header('Retry-After', '1')
+              .send({ error: { code: 'SERVICE_UNAVAILABLE', message: 'The collaboration server could not take the save; nothing was saved. Please try again.' } });
           }
           return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
         }

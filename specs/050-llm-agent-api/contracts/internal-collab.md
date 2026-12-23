@@ -10,15 +10,22 @@ mTLS as the existing endpoints; called only by `apps/api` through the existing `
 Versions are time-based numbers that only increase (research D6).
 
 **A file saved while its room is closed.** A document's saved live state remembers the SHA-256 of the bytes it last
-took from its file or wrote to it. A read of a dormant document whose file holds other bytes (a save through
-`PUT /projects/:p/files/:f/content` that did not reach collab, or any other file-store write) does not answer the
-saved state: it loads the room, and the load takes the file's text in as a change nobody made, which drops the
-journal, so an agent holding an older version is told to re-read. `read-content` answers `null` for such a document,
-so the API serves the file. A write-back never goes over a file whose bytes changed since the document last saw them:
-the file is kept, the refusal logged at error level with the room name, and the next load takes the file in. Writes
-that waited for git, and loads while git is at work, are left to git's landing (`apply-full-content`), which adopts
-the file it wrote. `PUT …/content` itself writes the file and then sends the text through `apply-full-content`, as a
-git landing does, so whichever room is open by then holds the save.
+took from its file or wrote to it, and of the text those bytes hold. A read of a dormant document whose file holds
+other bytes (any file-store write that did not go through collab) does not answer the saved state: it loads the room,
+and the load takes the file's text in as a change nobody made, which drops the journal, so an agent holding an older
+version is told to re-read. `read-content` answers `null` for such a document, so the API serves the file. A
+write-back that finds its file changed takes the file in first and then writes both. Taking a file in never drops
+either side: when the text both started from is known (the room is in memory, or its text still has the remembered
+text digest), the file's change is carried over onto the document's edits (`carryOver`); when it is lost, the lines
+of both are kept and an error is logged with the room name, for a person to tidy up. Writes that waited for git, and
+loads while git is at work, are left to git's landing (`apply-full-content`), which adopts the file it wrote.
+
+**A person's save.** `PUT …/content` does not write the file of a text document itself: it sends the text through
+`apply-full-content` with `saved: true` (no `base`), and collab puts it into the document and writes the file with
+exactly those bytes, in order with the room's own write-backs, before it answers; while git is at work the file waits
+as any write does. The API offers the save 3 times; if collab still cannot take it, the save answers 503
+`SERVICE_UNAVAILABLE` with `Retry-After: 1` and nothing is written, since a room may be live that never took it.
+Bytes that are not text are written to the file directly.
 
 ## `POST /internal/collab/read-versioned`
 

@@ -15,7 +15,8 @@ jest.unstable_mockModule('pino', () => ({
 const { FilePath, UserId, AgentGrantId } = await import('@asciidocollab/domain');
 const { persistedDocumentFixture } = await import('./helpers/persisted-document');
 const { YjsLiveDocumentGateway } = await import('../src/yjs-live-document-gateway');
-const { readDocumentContent } = await import('../src/apply-edits');
+const { readDocumentContent, replaceDocumentContent } = await import('../src/apply-edits');
+const Y = await import('yjs');
 const { RevisionRecorderExtension } = await import('../src/extensions/revision-recorder');
 
 const INTRO = FilePath.create('/intro.adoc');
@@ -161,7 +162,7 @@ describe('a file saved while its collaborative document is dormant', () => {
 });
 
 describe('a file saved under a room that is loaded', () => {
-  it('is never overwritten by the room\'s write-back, which warns and keeps the file', async () => {
+  it('is merged with what the room typed by the room\'s write-back, so neither is lost', async () => {
     const project = await documentAnAgentRead();
     const editor = await project.server.hocuspocus.openDirectConnection(project.roomName);
     try {
@@ -169,14 +170,105 @@ describe('a file saved under a room that is loaded', () => {
       await editor.transact((document) => document.getText('codemirror').insert(0, 'Typed. '));
       await editor.disconnect();
 
-      expect(await project.fileText('/intro.adoc')).toBe(SAVED);
-      expect(warnings()).toEqual([
-        expect.objectContaining({ documentName: project.roomName, msg: expect.stringContaining('changed since') }),
-      ]);
-      // The next load takes the file: it is what everyone then works on.
-      expect(await project.read()).toBe(SAVED);
+      expect(await project.fileText('/intro.adoc')).toBe(`Typed. ${SAVED}`);
+      expect(warnings()).toEqual([]);
+      // The next load finds the file and its document in step: both hold the two changes.
+      expect(await project.read()).toBe(`Typed. ${SAVED}`);
     } finally {
       await editor.disconnect();
+      await project.cleanup();
+    }
+  });
+
+  it('is merged on every later write-back as well, never written over', async () => {
+    const project = await documentAnAgentRead();
+    const editor = await project.server.hocuspocus.openDirectConnection(project.roomName);
+    try {
+      await project.personSaves(SAVED);
+      await editor.transact((document) => document.getText('codemirror').insert(0, 'Typed. '));
+      await project.persistence.onStoreDocument({ documentName: project.roomName, document: editor.document! });
+      await editor.transact((document) => {
+        const text = document.getText('codemirror');
+        text.insert(text.length, 'Later.\n');
+      });
+      await editor.disconnect();
+
+      expect(await project.fileText('/intro.adoc')).toBe(`Typed. ${SAVED}Later.\n`);
+    } finally {
+      await editor.disconnect();
+      await project.cleanup();
+    }
+  });
+});
+
+describe('a saved live state that holds edits its file never got, under a file that moved on', () => {
+  it('keeps both texts when the room loads, and says so, since neither can be told to be the newer', async () => {
+    const project = await documentAnAgentRead();
+    try {
+      // The live state took an edit its file never got (a write that waited for git, then the server stopped).
+      const state = await project.yjsStateStore.load(project.projectId, project.yjsStateId);
+      const saved = new Y.Doc();
+      Y.applyUpdate(saved, state!);
+      const text = saved.getText('codemirror');
+      text.insert(text.length, 'Mine.\n');
+      await project.yjsStateStore.save(project.projectId, project.yjsStateId, Buffer.from(Y.encodeStateAsUpdate(saved)));
+      saved.destroy();
+      await project.personSaves(SAVED);
+
+      const merged = await project.read();
+
+      expect(merged).toBe('= Guide\n\nThe first draft.\nMine.\nWhat the person saved.\n');
+      expect(warnings()).toEqual([
+        expect.objectContaining({ level: 50, documentName: project.roomName, msg: expect.stringContaining('both') }),
+      ]);
+      expect(await project.fileText('/intro.adoc')).toBe(merged);
+    } finally {
+      await project.cleanup();
+    }
+  });
+});
+
+describe('a save the API hands over to the collaboration server', () => {
+  it('lands in the room an agent holds open and goes into the file byte for byte, before the call returns', async () => {
+    const project = await documentAnAgentRead();
+    const editor = await project.server.hocuspocus.openDirectConnection(project.roomName);
+    try {
+      const savedBytes = '= Guide\r\n\r\nWhat the person saved.\n';
+      await replaceDocumentContent(
+        project.server.hocuspocus,
+        { projectId: project.projectId.value, yjsStateId: project.yjsStateId.value, content: savedBytes, saved: true },
+        project.persistence,
+      );
+
+      expect(await project.fileText('/intro.adoc')).toBe(savedBytes);
+      expect(editor.document!.getText('codemirror').toString()).toBe(SAVED);
+
+      // The room knows the bytes its file holds, so what it types next is written, not refused.
+      await editor.transact((document) => document.getText('codemirror').insert(0, 'Typed. '));
+      await editor.disconnect();
+      expect(await project.fileText('/intro.adoc')).toBe(`Typed. ${savedBytes}`);
+      expect(warnings()).toEqual([]);
+    } finally {
+      await editor.disconnect();
+      await project.cleanup();
+    }
+  });
+
+  it('waits for git like any other write, with the text safe in the saved live state', async () => {
+    let gitAtWork = false;
+    const project = await documentAnAgentRead(() => gitAtWork);
+    try {
+      gitAtWork = true;
+      await replaceDocumentContent(
+        project.server.hocuspocus,
+        { projectId: project.projectId.value, yjsStateId: project.yjsStateId.value, content: SAVED, saved: true },
+        project.persistence,
+      );
+
+      expect(await project.fileText('/intro.adoc')).toBe(FIRST);
+      expect(await project.persistedText()).toBe(SAVED);
+      expect(project.persistence.isHeld(project.roomName)).toBe(true);
+    } finally {
       await project.cleanup();
     }
   });

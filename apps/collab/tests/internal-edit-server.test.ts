@@ -374,6 +374,13 @@ describe('parseApplyFullContentBody', () => {
     expect(parseApplyFullContentBody(JSON.stringify({ ...body, base: 5 }))).toBeNull();
   });
 
+  it('takes a save whose file the collaboration server writes itself, which brings no base', () => {
+    const body = { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, content: 'hello', saved: true };
+    expect(parseApplyFullContentBody(JSON.stringify(body))).toEqual(body);
+    expect(parseApplyFullContentBody(JSON.stringify({ ...body, saved: 'yes' }))).toBeNull();
+    expect(parseApplyFullContentBody(JSON.stringify({ ...body, base: '' }))).toBeNull();
+  });
+
   // An empty target legitimately clears the document — must NOT be rejected as "missing".
   it('accepts an empty content string', () => {
     expect(

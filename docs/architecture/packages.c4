@@ -254,9 +254,10 @@ model {
       collabContent = port 'Collaborative content' {
         summary 'Reads or changes a document somebody may have open.'
         description '''
-          CollaborativeContentReader, Editor, Writer, WritebackFlusher and
-          StructuredCollaborativeEditor: how a use case reads or changes a
-          document somebody may have open.
+          CollaborativeContentReader, Editor, Writer, Saver, WritebackFlusher
+          and StructuredCollaborativeEditor: how a use case reads or changes a
+          document somebody may have open. The Saver hands a person's save to
+          the collaboration server, which writes the file itself.
         '''
       }
       extensionSource = port 'PdfExtensionSourcePort' {

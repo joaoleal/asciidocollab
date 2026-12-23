@@ -1,10 +1,27 @@
 import { createHash } from 'node:crypto';
 import type { LocalTransactionOrigin } from '@hocuspocus/server';
 import type * as Y from 'yjs';
+import { withUnixLineEndings } from '@asciidocollab/domain';
 import { FILE_PROPERTIES } from './line-endings.js';
 
 /** Key, in the document's file properties, of the digest of the bytes it last took from its file or wrote to it. */
 const FILE_DIGEST = 'sha256';
+
+/**
+ * Key, in the document's file properties, of the digest of the text those bytes hold, as the document
+ * holds a text: with `\n` line breaks. A document whose text still has that digest has nothing in it its
+ * file lacks.
+ */
+const TEXT_DIGEST = 'textSha256';
+
+/** The name of the shared text in a room's document. */
+const CODEMIRROR_TEXT = 'codemirror';
+
+/**
+ * The text each document in memory last had in common with its file. Kept beside the document, not in it:
+ * in it, every write-back would send the whole text to everyone in the room once more.
+ */
+const syncedTexts = new WeakMap<Y.Doc, string>();
 
 /**
  * The origin of a change the caller saves itself: Hocuspocus then schedules no store for it, which would
@@ -18,7 +35,7 @@ export const SAVED_BY_CALLER: LocalTransactionOrigin = { source: 'local', skipSt
  * @param bytes - What a file holds.
  * @returns Their SHA-256, in hex.
  */
-function digestOf(bytes: Uint8Array): string {
+function digestOf(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
@@ -33,10 +50,33 @@ function digestOf(bytes: Uint8Array): string {
  */
 export function rememberFileBytes(document: Y.Doc, bytes: Uint8Array, origin?: LocalTransactionOrigin): boolean {
   const digest = digestOf(bytes);
+  const text = withUnixLineEndings(Buffer.from(bytes).toString('utf8'));
+  syncedTexts.set(document, text);
+  const textDigest = digestOf(text);
   const properties = document.getMap(FILE_PROPERTIES);
-  if (properties.get(FILE_DIGEST) === digest) return false;
-  document.transact(() => properties.set(FILE_DIGEST, digest), origin);
+  if (properties.get(FILE_DIGEST) === digest && properties.get(TEXT_DIGEST) === textDigest) return false;
+  document.transact(() => {
+    properties.set(FILE_DIGEST, digest);
+    properties.set(TEXT_DIGEST, textDigest);
+  }, origin);
   return true;
+}
+
+/**
+ * The text a document last had in common with its file: what both changes since then are changes of.
+ * Known while the document stays in memory, and for a document just loaded whose text nobody has changed
+ * since it last took its file or wrote it.
+ *
+ * @param document - The shared document.
+ * @returns That text, or null when the document holds edits whose starting point is lost.
+ */
+export function syncedText(document: Y.Doc): string | null {
+  const known = syncedTexts.get(document);
+  if (known !== undefined) return known;
+  const live = document.getText(CODEMIRROR_TEXT).toString();
+  if (document.getMap(FILE_PROPERTIES).get(TEXT_DIGEST) !== digestOf(live)) return null;
+  syncedTexts.set(document, live);
+  return live;
 }
 
 /**

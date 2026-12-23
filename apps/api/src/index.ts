@@ -44,6 +44,7 @@ import type {
   CollaborativeContentEditor,
   CollaborativeContentReader,
   CollaborativeContentWriter,
+  CollaborativeContentSaver,
   StructuredCollaborativeEditor,
   RegexEngine,
   PdfExtensionSourcePort,
@@ -142,8 +143,8 @@ export interface AppContainer {
     fileStore: ProjectFileStore;
     /** Filesystem-backed store for Yjs collaborative state. */
     yjsStateStore: YjsStateStore;
-    /** Applies content edits to / reads live content from collaborative documents (Yjs source of truth). */
-    collaborativeContentEditor: CollaborativeContentEditor & CollaborativeContentReader & CollaborativeContentWriter;
+    /** Applies content edits to, reads live content from and lands saves in collaborative documents (Yjs source of truth). */
+    collaborativeContentEditor: CollaborativeContentEditor & CollaborativeContentReader & CollaborativeContentWriter & CollaborativeContentSaver;
     /** Applies selection-/regex-aware structured replacements to collaborative documents. */
     structuredCollaborativeEditor: StructuredCollaborativeEditor;
     /** Linear-time (RE2) engine for compiling and matching untrusted user regexes. */
@@ -426,7 +427,7 @@ declare module 'fastify' {
     stores: {
       fileStore: ProjectFileStore;
       yjsStateStore: YjsStateStore;
-      collaborativeContentEditor: CollaborativeContentEditor & CollaborativeContentReader & CollaborativeContentWriter;
+      collaborativeContentEditor: CollaborativeContentEditor & CollaborativeContentReader & CollaborativeContentWriter & CollaborativeContentSaver;
       structuredCollaborativeEditor: StructuredCollaborativeEditor;
       regexEngine: RegexEngine;
     /** Reads administrator-provided PDF converter extensions; the only route to that folder. */

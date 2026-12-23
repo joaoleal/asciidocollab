@@ -45,7 +45,9 @@ the specification itself live in `spec.md` and are not repeated here.
 - **Pre-existing and out of scope: the REST save is last-writer-wins between people.** In the editor's legacy mode
   (no collaboration session), `PUT …/files/:fileNodeId/content` replaces the text without a version check, so of two
   people saving the same file the later save wins. It predates this feature, refuses viewers, and records each save
-  in the audit log; agents never use it (their writes go through the collaboration server with a version check).
+  in the audit log; agents never use it (their writes go through the collaboration server with a version check). A
+  text save is landed and written by the collaboration server, so a room an agent holds open never drifts from its
+  file; when collab cannot take it after 3 tries the save is refused with 503 and nothing is written.
 
 ## Declined proposals (accepted risks)
 

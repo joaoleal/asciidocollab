@@ -11,11 +11,11 @@ import {
   ProjectId,
   YjsStateId,
   restoreLineEndings,
-  withUnixLineEndings,
 } from '@asciidocollab/domain';
-import { replaceTextMinimalDiff, type FileTexts, type HeldWritebacks } from '../apply-edits.js';
-import { SAVED_BY_CALLER, fileMovedOn, rememberFileBytes } from '../file-digest.js';
-import { rememberLineEnding, rememberedLineEnding, seedFromFile } from '../line-endings.js';
+import type { FileTexts, HeldWritebacks } from '../apply-edits.js';
+import { SAVED_BY_CALLER, fileMovedOn, rememberFileBytes, syncedText } from '../file-digest.js';
+import { takeInFile, type FileTakeIn } from '../file-take-in.js';
+import { rememberedLineEnding, seedFromFile } from '../line-endings.js';
 import { parseRoomName } from '../server.js';
 import { isPresenceRoom, COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 
@@ -48,10 +48,12 @@ const logger = pino();
  * A document holds its text with `\n` line breaks, whatever the file has: that is how the editor counts.
  * The file's own line endings are put back each time it is written, line by line as they are in it.
  *
- * The file is the document's text while its room is closed: a save through the API writes the file alone.
- * So a document remembers the bytes it last took from its file or wrote to it. A room that loads a saved
+ * A save through the API is handed to this server, which lands it in the document and writes the file
+ * itself ({@link writeSaved}). All the same, a document remembers the bytes it last took from its file or
+ * wrote to it, so that a file changed some other way is never written over: a room that loads a saved
  * state its file has moved on from takes the file's text in, as a change nobody made, which tells agents
- * to read again; and a write never goes over a file that changed since the document last saw it.
+ * to read again; and a write-back that finds the file moved on takes it in first and writes both. Neither
+ * side is ever dropped (see `takeInFile`).
  */
 export class PersistenceExtension implements HeldWritebacks, FileTexts {
   private readonly held = new Set<string>();
@@ -97,6 +99,8 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     const state = await this.yjsStateStore.load(projectId, yjsStateId);
     if (state) {
       Y.applyUpdate(document, state);
+      // Notes what the loaded text has in common with its file while it is plain to see, before anyone types.
+      syncedText(document);
       const inFile = await this.fileTheDocumentHasToTakeIn(documentName, projectId, yjsStateId, document);
       if (inFile !== null) this.movedOn.set(document, inFile);
       return;
@@ -122,13 +126,19 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     const inFile = this.movedOn.get(document);
     if (inFile === undefined) return;
     this.movedOn.delete(document);
-    const fileText = inFile.toString('utf8');
-    document.transact(() => {
-      replaceTextMinimalDiff(document.getText(COLLAB_TEXT_NAME), withUnixLineEndings(fileText));
-      rememberLineEnding(document, fileText);
-      rememberFileBytes(document, inFile);
-    });
-    logger.info({ documentName }, 'The file was saved while its room was closed; the document takes its text');
+    this.logTakeIn(documentName, takeInFile(document, inFile), 'its room was closed');
+  }
+
+  /** Says how a file that moved on came in; keeping both is an error a person has to tidy up. */
+  private logTakeIn(documentName: string, how: FileTakeIn, when: string): void {
+    if (how === 'kept-both') {
+      logger.error(
+        { documentName },
+        `The file was saved while ${when}, and the document holds edits the file never got whose starting point is lost; the document keeps both texts`,
+      );
+    } else {
+      logger.info({ documentName }, `The file was saved while ${when}; the document takes its change in`);
+    }
   }
 
   /**
@@ -169,8 +179,10 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
   /**
    * Writes a document into its file, unless the file was saved some other way since the document last
    * took it or wrote it. Then the file is kept and the refusal logged: the document's text stays in its
-   * saved state, and the next load of its room takes the file in. A write that waited for git is git's
-   * own: git changed the file in the meantime, and its landing brings that into the document.
+   * saved state, and the next write-back or load of its room takes the file in. A live room takes such a
+   * file in before it gets here ({@link tookInMovedOnFile}), so this guards against one changed in between.
+   * A write that waited for git is git's own: git changed the file in the meantime, and its landing brings
+   * that into the document.
    *
    * @returns The bytes the file holds from the document, or null when the file was kept.
    */
@@ -267,11 +279,50 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
       const isWritten = await this.unlessGitIsAtWork(projectId, async () => {
         const waitedForGit = this.held.delete(documentName);
         remembersOtherBytes = this.rememberWriteFromSavedState(documentName, document);
+        if (!waitedForGit && (await this.tookInMovedOnFile(documentName, projectId, filePath, document))) remembersOtherBytes = true;
         const written = await this.writeUnlessFileMovedOn(documentName, projectId, filePath, document, waitedForGit);
         if (written !== null && rememberFileBytes(document, written, SAVED_BY_CALLER)) remembersOtherBytes = true;
       });
       if (!isWritten) this.hold(documentName);
       if (remembersOtherBytes) await this.saveState(projectId, yjsStateId, document);
+    });
+  }
+
+  /**
+   * Takes into a live document a file saved some other way since the document last took it or wrote it,
+   * so that the write-back that follows holds both. The change is the caller's to save.
+   *
+   * @returns True when the file had moved on and the document took it in.
+   */
+  private async tookInMovedOnFile(documentName: string, projectId: ProjectId, filePath: FilePath, document: Y.Doc): Promise<boolean> {
+    const inFile = await this.projectFileStore.read(projectId, filePath);
+    if (inFile === null || !fileMovedOn(document, inFile)) return false;
+    this.logTakeIn(documentName, takeInFile(document, inFile, SAVED_BY_CALLER), 'its room was loaded');
+    return true;
+  }
+
+  /**
+   * Writes a save the document has just taken into its file, byte for byte, in order with the room's own
+   * write-backs, and has the document remember those bytes. While git is at work the file waits, as any
+   * write does; the text is safe in the saved live state.
+   *
+   * @param documentName - The room.
+   * @param document - Its document, which holds the saved text.
+   * @param bytes - The save, as the file is to hold it.
+   * @throws {Error} When the document or its file is gone, or the file or state could not be written.
+   */
+  async writeSaved(documentName: string, document: Y.Doc, bytes: Buffer): Promise<void> {
+    const { projectId, yjsStateId } = parseRoomName(documentName);
+    const filePath = await this.resolveFilePath(yjsStateId);
+    if (!filePath) throw new Error('The saved document has no file');
+    await this.inOrder(documentName, async () => {
+      const isWritten = await this.unlessGitIsAtWork(projectId, async () => {
+        this.held.delete(documentName);
+        await this.projectFileStore.write(projectId, filePath, bytes);
+        rememberFileBytes(document, bytes, SAVED_BY_CALLER);
+      });
+      if (!isWritten) this.hold(documentName);
+      await this.saveState(projectId, yjsStateId, document);
     });
   }
 

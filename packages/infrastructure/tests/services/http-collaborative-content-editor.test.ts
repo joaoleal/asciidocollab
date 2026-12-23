@@ -247,6 +247,33 @@ describe('HttpCollaborativeContentEditor', () => {
     });
   });
 
+  describe('saveContent', () => {
+    const saved = '= Doc\r\n\r\nsaved body\r\n';
+
+    it('asks the collaboration server to land the save and write its file, sending the bytes as they are to be stored', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003/', secret: 's3cret', fetch: fetchMock });
+
+      const result = await editor.saveContent(projectId, yjsStateId, saved);
+
+      expect(result.success).toBe(true);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(`http://127.0.0.1:4003${COLLAB_APPLY_FULL_CONTENT_PATH}`);
+      expect(init.headers['x-collab-internal-secret']).toBe('s3cret');
+      expect(JSON.parse(init.body)).toEqual({ projectId: projectId.value, yjsStateId: yjsStateId.value, content: saved, saved: true });
+    });
+
+    it('returns an error result (never throws) when the collaboration server refuses or cannot be reached', async () => {
+      const refused = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: jest.fn().mockResolvedValue(new Response(null, { status: 503 })) });
+      const unreachable = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')) });
+
+      const refusal = await refused.saveContent(projectId, yjsStateId, saved);
+      const failure = await unreachable.saveContent(projectId, yjsStateId, saved);
+      expect(refusal.success).toBe(false);
+      expect(failure.success).toBe(false);
+    });
+  });
+
   describe('flushPendingWritebacks', () => {
     it('POSTs the project id to the flush-writebacks endpoint with the secret, returning ok on 200', async () => {
       const fetchMock = jest.fn().mockResolvedValue(Response.json({ flushed: 1 }, { status: 200 }));

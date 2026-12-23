@@ -18,6 +18,7 @@ import type {
   CollaborativeContentEditor,
   CollaborativeContentReader,
   CollaborativeContentWriter,
+  CollaborativeContentSaver,
   CollaborativeDocumentService,
   CollaborativeReadError,
   CollaborativeWritebackFlusher,
@@ -153,7 +154,8 @@ export interface HttpCollaborativeContentEditorConfig {
 
 /**
  * {@link CollaborativeContentEditor} + {@link CollaborativeContentReader} +
- * {@link CollaborativeContentWriter} + {@link CollaborativeWritebackFlusher} implementation that
+ * {@link CollaborativeContentWriter} + {@link CollaborativeContentSaver} +
+ * {@link CollaborativeWritebackFlusher} implementation that
  * delegates to the collaboration server over an internal HTTP call. The collab server owns the live
  * Yjs documents, so it is the only process that can apply an edit to — read the current text of, or
  * force the write-back of — the source of truth; this adapter is the client that asks it to.
@@ -164,6 +166,7 @@ export class HttpCollaborativeContentEditor
     CollaborativeContentEditor,
     CollaborativeContentReader,
     CollaborativeContentWriter,
+    CollaborativeContentSaver,
     CollaborativeWritebackFlusher,
     CollaborativeDocumentService
 {
@@ -270,6 +273,25 @@ export class HttpCollaborativeContentEditor
     );
     if (!posted.success) return posted;
 
+    return { success: true, value: undefined };
+  }
+
+  /**
+   * Posts a whole-file save to the collab server's apply-full-content endpoint, marked as one whose file
+   * the collab server writes itself, byte for byte.
+   *
+   * @param projectId - The project that owns the document.
+   * @param yjsStateId - The document's room.
+   * @param content - The saved text, with the line endings the file is to have.
+   * @returns Success once the collab server answered 2xx; an error otherwise, never a throw.
+   */
+  async saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string): Promise<Result<void, Error>> {
+    const posted = await this.post(
+      COLLAB_APPLY_FULL_CONTENT_PATH,
+      { projectId: projectId.value, yjsStateId: yjsStateId.value, content, saved: true },
+      'apply-full-content',
+    );
+    if (!posted.success) return posted;
     return { success: true, value: undefined };
   }
 
