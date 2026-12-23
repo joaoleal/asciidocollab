@@ -190,7 +190,7 @@ function isEexist(error: unknown): boolean {
 
 /**
  * Renames staged bytes over a file, keeping the file's previous bytes under a hard link so that an undo can
- * rename them back in one step. A failure leaves the file as it was and removes the temp file and the link.
+ * rename them back in one step. The link is named like a temp file, which git never tracks. A failure leaves the file as it was and removes the temp file and the link.
  *
  * @param absPath - The file.
  * @param temporaryPath - The staged bytes beside it.
@@ -198,7 +198,9 @@ function isEexist(error: unknown): boolean {
  * @throws {Error} On a storage failure.
  */
 async function placeStaged(absPath: string, temporaryPath: string): Promise<PlacedFile> {
-  const backupPath = `${absPath}.${randomUUID()}.old`;
+  // Ends in `.tmp`, like the staged bytes, so git's platform exclusions keep a backup that outlives a failed
+  // drop or a crash out of every status, stage and commit; a user's own `*.old` files stay theirs.
+  const backupPath = `${absPath}.${randomUUID()}.old.tmp`;
   let hadFile = true;
   try {
     try {

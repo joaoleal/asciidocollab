@@ -108,6 +108,17 @@ describe('FilesystemProjectFileStore', () => {
       expect(await projectEntries()).toEqual(['hello.txt']);
     });
 
+    it('keeps the old bytes, until they are dropped, under a name git never tracks, so a leftover is never committed', async () => {
+      await store.write(projectId, filePath, Buffer.from('old'));
+      const staged = await store.stage(projectId, filePath, Buffer.from('new'));
+      await staged.place();
+
+      const entries = await projectEntries();
+      const leftovers = entries.filter((name) => name !== 'hello.txt');
+      expect(leftovers).toHaveLength(1);
+      expect(leftovers[0]).toMatch(/^hello\.txt\..+\.tmp$/);
+    });
+
     it('puts the old bytes back on an undo, leaving nothing else behind', async () => {
       await store.write(projectId, filePath, Buffer.from('old'));
       const staged = await store.stage(projectId, filePath, Buffer.from('new'));
