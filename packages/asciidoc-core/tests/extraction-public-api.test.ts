@@ -782,6 +782,12 @@ describe('buildIncludeGraphWithInheritance tells whether the render stays within
     expect(graphOf(files).withinIncludeLimits).toBe(false);
   });
 
+  test('includes count the part they take, not the whole file', () => {
+    const big = `// tag::snippet[]\nputs 1\n// end::snippet[]\n${'x'.repeat(MAX_INCLUDED_CHARACTERS / 2)}\n`;
+    const files = new Map([['main.adoc', 'include::big.adoc[tag=snippet]\n'.repeat(3)], ['big.adoc', big]]);
+    expect(graphOf(files).withinIncludeLimits).toBe(true);
+  });
+
   test('includes nested deeper than the render follows do not', () => {
     const files = new Map(Array.from({ length: MAX_INCLUDE_DEPTH + 2 }, (_, index) => [
       index === 0 ? 'main.adoc' : `f${String(index)}.adoc`,

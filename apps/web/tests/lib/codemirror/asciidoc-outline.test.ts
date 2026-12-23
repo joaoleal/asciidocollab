@@ -3,7 +3,7 @@ import path from 'node:path';
 import { buildParser } from '@lezer/generator';
 import { EditorState } from '@codemirror/state';
 import { LRLanguage, LanguageSupport } from '@codemirror/language';
-import { outlineField, outlineResolvedScopeFacet } from '@/lib/codemirror/asciidoc-outline';
+import { outlineField, outlineRegionStartFacet, outlineResolvedScopeFacet } from '@/lib/codemirror/asciidoc-outline';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
 import { outlineIncludeContextFacet } from '@/lib/codemirror/asciidoc-heading-levels';
 import type { IncludeResolutionContext } from '@/lib/codemirror/asciidoc-effective-levels';
@@ -357,10 +357,11 @@ describe('asciidoc-outline StateField', () => {
       'endif::[]',
       '',
     ].join('\n');
+    // `draft` is in effect at the top of the file: the file inherits it.
     const scope = new Map<string, string>([['draft', '']]);
     const state = EditorState.create({
       doc: documentContent,
-      extensions: [outlineField, asciidocExtension, outlineResolvedScopeFacet.of(() => scope)],
+      extensions: [outlineField, asciidocExtension, outlineRegionStartFacet.of(() => scope)],
     });
     expect(state.field(outlineField).map((entry) => entry.title)).toEqual(['Draft Only']);
   });
@@ -376,7 +377,7 @@ describe('asciidoc-outline StateField', () => {
     const scope = new Map<string, string>([['draft', '']]);
     const state = EditorState.create({
       doc: documentContent,
-      extensions: [outlineField, asciidocExtension, outlineResolvedScopeFacet.of(() => scope)],
+      extensions: [outlineField, asciidocExtension, outlineRegionStartFacet.of(() => scope)],
     });
     expect(state.field(outlineField)).toEqual([]);
   });
@@ -385,7 +386,7 @@ describe('asciidoc-outline StateField', () => {
     let scope: ReadonlyMap<string, string> = new Map();
     const initial = EditorState.create({
       doc: ['== {productName}', '', 'ifdef::draft[]', '== Draft', 'endif::[]', ''].join('\n'),
-      extensions: [outlineField, asciidocExtension, outlineResolvedScopeFacet.of(() => scope)],
+      extensions: [outlineField, asciidocExtension, outlineResolvedScopeFacet.of(() => scope), outlineRegionStartFacet.of(() => scope)],
     });
     expect(initial.field(outlineField).map((entry) => entry.title)).toEqual(['{productName}']);
 
@@ -406,6 +407,15 @@ test('the outline leaves out a marker repeated after the title', () => {
 });
 
 describe('asciidoc-outline levels headings by the regions it keeps them by', () => {
+  test('a region is decided where it opens, not by what the file sets below it', () => {
+    const state = EditorState.create({
+      doc: '= Doc\n\nifndef::draft[]\n:leveloffset: +1\n\n== Inside\nendif::[]\n\n== A\n\n:draft:\n',
+      // The resolved scope holds what the file sets anywhere in it, `draft` included.
+      extensions: [outlineField, asciidocExtension, outlineResolvedScopeFacet.of(() => new Map([['draft', '']]))],
+    });
+    expect(state.field(outlineField).map((entry) => [entry.title, entry.level])).toEqual([['Doc', 0], ['Inside', 2], ['A', 2]]);
+  });
+
   test('a :leveloffset: in a region its scope closes moves no heading, with no include context', () => {
     const state = EditorState.create({
       doc: '= Doc\n\nifdef::print-only[]\n:leveloffset: +1\nendif::[]\n\n== After\n',

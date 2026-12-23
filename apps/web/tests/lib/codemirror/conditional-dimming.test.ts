@@ -141,3 +141,11 @@ describe('asciidocConditionalDimming ViewPlugin', () => {
     view.destroy();
   });
 });
+
+describe('computeDimmedRanges decides each region where it opens', () => {
+  test('opens a region with an attribute the file sets above it, and closes one it sets below', () => {
+    const text = 'ifdef::draft[]\nbefore\nendif::[]\n:draft:\nifdef::draft[]\nafter\nendif::[]\n';
+    const before = text.indexOf('before');
+    expect(computeDimmedRanges(text, new Map())).toEqual([{ from: before, to: before + 'before'.length }]);
+  });
+});

@@ -1,4 +1,5 @@
-import { flatGatingScope } from '@asciidocollab/asciidoc-core';
+import { applyLineAttributes, flatGatingScope, verbatimRanges } from '@asciidocollab/asciidoc-core';
+import { ConditionalRegionStack } from './conditional-regions';
 import { RENDER_INTRINSIC_ATTRIBUTES } from './render-intrinsics';
 
 /**
@@ -19,4 +20,46 @@ export function withRenderGating(
   gating: ReadonlyMap<string, string> = RENDER_INTRINSIC_ATTRIBUTES,
 ): ReadonlyMap<string, string> {
   return new Map(flatGatingScope(new Map([...gating, ...scope])));
+}
+
+/** Per line of a text, 1-based (index 0 unused): whether a conditional region the render skips holds it. */
+export interface RegionLines {
+  /** True for a line inside a region the render skips; a directive line follows the stack after it. */
+  readonly inactive: readonly boolean[];
+  /** True for an `ifdef`/`ifndef`/`ifeval`/`endif` line, which moves the regions and is no content. */
+  readonly directive: readonly boolean[];
+}
+
+/**
+ * Which lines of a file the render skips with their conditional region, decided in document order as
+ * Asciidoctor decides them: each region against the attributes in effect where it opens, so an
+ * attribute the file sets below a region does not decide it, and one a skipped region sets applies
+ * nowhere. Lines inside a verbatim block and `//` comments are text, never a directive or an entry.
+ *
+ * @param text - The file's full text.
+ * @param start - The attributes in effect at the top of the file: what it inherits, over
+ *   {@link withRenderGating}'s renderer attributes and render options.
+ * @returns The skipped and the directive lines.
+ */
+export function regionLines(text: string, start: ReadonlyMap<string, string>): RegionLines {
+  const lines = text.split('\n');
+  const inactive: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
+  const directive: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
+  const verbatim = verbatimRanges(text);
+  const attributes = new Map(start);
+  const conditionScope = flatGatingScope(attributes);
+  const stack = new ConditionalRegionStack();
+  let cursor = 0;
+  let span = 0;
+  for (const [index, line] of lines.entries()) {
+    while (span < verbatim.length && verbatim[span].to <= cursor) span += 1;
+    const literal = (span < verbatim.length && verbatim[span].from <= cursor) || line.trimStart().startsWith('//');
+    if (!literal) {
+      directive[index + 1] = stack.applyLine(line, conditionScope) !== null;
+      if (!directive[index + 1] && stack.isActive()) applyLineAttributes(line, attributes);
+    }
+    inactive[index + 1] = !stack.isActive();
+    cursor += line.length + 1;
+  }
+  return { inactive, directive };
 }

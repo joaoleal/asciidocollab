@@ -583,6 +583,7 @@ export function useEditorMount({
         // The renderer's attributes and the project's render options under the file's scope, so the
         // dimming and the outline decide `ifdef::backend-html5[]` and option regions as the preview does.
         getOutlineResolvedScope: () => withRenderGating(resolvedScopeReference.current, projectIndexAccessor()?.gatingAttributes()),
+        getRegionStartScope: () => withRenderGating(inheritedAttributesReference.current, projectIndexAccessor()?.gatingAttributes()),
         projectIndexAccessor,
         getInheritedOffset: () => inheritedOffsetReference.current,
         getIncludeContext: () => {
@@ -733,10 +734,10 @@ export function useEditorMount({
   // Re-evaluate the cross-document `{name}` known-vs-unknown highlighting when the resolved scope
   // changes (e.g. a parent/included file's content loaded into the index, or the main file was
   // reconfigured) — no document edit occurs, so nudge the plugin explicitly. The
-  // section outline also derives from the resolved scope (it resolves `{attr}` titles and excludes
-  // inactive conditional-branch headings), so route the shared refreshHeadingLevelsEffect through it
-  // and re-publish the recomputed outline — keeping computeHeadingLevels the single
-  // recompute trigger for the outline field.
+  // section outline also derives from the resolved scope (it resolves `{attr}` titles), so route the
+  // shared refreshHeadingLevelsEffect through it and re-publish the recomputed outline — keeping
+  // computeHeadingLevels the single recompute trigger for the outline field. The dimming and the
+  // outline decide regions from the inherited attributes, so a change to those nudges both as well.
   useEffect(() => {
     const view = viewReference.current;
     if (!view) return;
@@ -744,7 +745,7 @@ export function useEditorMount({
       effects: [refreshCrossDocumentAttributesEffect.of(), refreshHeadingLevelsEffect.of()],
     });
     try { onOutlineChangeReference.current(view.state.field(outlineField)); } catch { /* field not installed */ }
-  }, [resolvedScope]);
+  }, [resolvedScope, inheritedAttributes]);
 
   // A collaborator changed some project file: nudge the rename-suggestion plugin to re-query its
   // usage/collision counts for a visible offer. Skips the initial mount (nonce 0/undefined).

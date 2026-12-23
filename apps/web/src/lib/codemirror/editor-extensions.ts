@@ -35,13 +35,17 @@ import {
 } from '@/lib/codemirror/asciidoc-completions';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
 import type { AttributesAt } from '@/lib/asciidoc/include-path';
-import { outlineField, outlineResolvedScopeFacet } from '@/lib/codemirror/asciidoc-outline';
+import { outlineField, outlineRegionStartFacet, outlineResolvedScopeFacet } from '@/lib/codemirror/asciidoc-outline';
+import { withRenderGating } from '@/lib/asciidoc/region-scope';
 import { asciidocInlineStyleEmphasis } from '@/lib/codemirror/inline-style-registry';
 import { tableContextField } from '@/lib/codemirror/asciidoc-table-context';
 import { listContinuationKeymap } from '@/lib/codemirror/asciidoc-list-continuation';
 import { createSpellcheckLinter } from '@/lib/codemirror/editor-spellcheck-linter';
 import { createGrammarLinter } from '@/lib/codemirror/editor-grammar-linter';
 import type { HarperLintSourceDeps } from '@/lib/codemirror/harper/harper-linter-source';
+
+/** Where regions start from when no project index says more: the HTML renderer's attributes alone. */
+const DEFAULT_REGION_START = withRenderGating(new Map());
 
 /** The compartments the hook reconfigures live; created once per (re)mount and passed in here. */
 export interface EditorCompartments {
@@ -146,12 +150,17 @@ export interface BuildEditorExtensionsOptions {
   getCrossDocumentAttributeNames: () => ReadonlySet<string>;
   /**
    * Returns the open file's RESOLVED cross-document attribute scope (lowercase name → value). The
-   * section outline reads it to resolve `{attr}` references in heading titles and to evaluate
-   * conditional (`ifdef`/`ifndef`/`ifeval`) regions so inactive-branch headings are excluded, keeping
-   * the outline consistent with the rendered preview. Read lazily; the outline recomputes
-   * via the shared {@link refreshHeadingLevelsEffect} when the resolved scope changes.
+   * section outline reads it to resolve `{attr}` references in heading titles. Read lazily; the outline
+   * recomputes via the shared {@link refreshHeadingLevelsEffect} when the resolved scope changes.
    */
   getOutlineResolvedScope: () => ReadonlyMap<string, string>;
+  /**
+   * Returns the attributes in effect at the top of the open file: what it inherits, over the renderer's
+   * attributes and the project's render options. The conditional dimming and the outline decide regions
+   * from it in document order, so an attribute the file sets below a region never decides it. The HTML
+   * renderer's attributes alone when absent.
+   */
+  getRegionStartScope?: () => ReadonlyMap<string, string>;
   /** Returns the latest project symbol index (or null for current-file scope). */
   projectIndexAccessor: () => ProjectSymbolIndex | null;
   /** Returns the inherited include-path heading-level offset. */
@@ -196,6 +205,7 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
     getInheritedAttributes,
     getCrossDocumentAttributeNames,
     getOutlineResolvedScope,
+    getRegionStartScope = () => DEFAULT_REGION_START,
     projectIndexAccessor,
     getInheritedOffset,
     getIncludeContext,
@@ -284,13 +294,12 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
       // read lazily; a refresh effect re-evaluates the marks live as the symbol index resolves values.
       asciidocCrossDocumentAttributes(getCrossDocumentAttributeNames),
       // Dim the content of inactive conditional branches (`ifdef`/`ifndef`/`ifeval`) so the editor
-      // matches what the preview renders. The branch active/inactive decision evaluates
-      // each region against the SAME resolved cross-document scope the outline uses to exclude
-      // inactive-branch headings (`getOutlineResolvedScope` = inherited attributes + the file's own
-      // definitions), so the dimming and the outline never disagree — e.g. a branch gated on a
-      // locally-defined `:flag:` is both shown in the outline and left undimmed. It recomputes live on a
+      // matches what the preview renders. Each region is decided in document order from the SAME start
+      // the outline excludes inactive-branch headings by (`getRegionStartScope`), so the dimming and the
+      // outline never disagree — a branch gated on a `:flag:` the file sets above it is both shown in the
+      // outline and left undimmed, and one set only below it decides nothing. It recomputes live on a
       // document edit and on the shared cross-document refresh effect (dispatched when the scope changes).
-      asciidocConditionalDimming(getOutlineResolvedScope),
+      asciidocConditionalDimming(getRegionStartScope),
       // Give role spans `[.role]#…#` with a KNOWN inline style (built-in or registered) a distinct
       // emphasis on top of the grammar's generic role-span highlight. Registering a new
       // role needs no change here — the decoration recomputes from the registry on each update.
@@ -302,6 +311,7 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
       // and excludes inactive conditional-branch headings; read lazily so the shared
       // refreshHeadingLevelsEffect re-evaluates it when the scope changes without a document edit.
       outlineResolvedScopeFacet.of(getOutlineResolvedScope),
+      outlineRegionStartFacet.of(getRegionStartScope),
       // Give the outline the SAME include-resolution context the heading decorations use, so it traces
       // `include::` directives and folds an included file's persisting `:leveloffset:` into the levels of
       // the headings below the include — keeping the outline and the styled headings in lockstep on an

@@ -1,7 +1,6 @@
 import { assembleIncludes, type UnresolvedInclude } from '@/workers/assemble-includes';
-import { withRenderGating } from '@/lib/asciidoc/region-scope';
+import { regionLines, withRenderGating } from '@/lib/asciidoc/region-scope';
 import { computeHeadingLevels, headingTitle } from '@/lib/codemirror/asciidoc-effective-levels';
-import { ConditionalRegionStack } from '@/lib/asciidoc/conditional-regions';
 import { substitutePathAttributes } from '@/lib/asciidoc/include-path';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
 
@@ -43,6 +42,11 @@ export interface AssembleOutlineInput {
   /** Resolved attribute scope for `{attr}` substitution in titles. Defaults to empty. */
   resolvedScope?: ReadonlyMap<string, string>;
   /**
+   * What the open file inherits from the files that include it, which with the renderer's attributes
+   * decides its conditional regions in the current-file outline. Defaults to empty.
+   */
+  inheritedAttributes?: ReadonlyMap<string, string>;
+  /**
    * The renderer's attributes with the project's render options over them, which decide conditional
    * regions under the resolved scope; the HTML renderer's alone by default.
    */
@@ -78,34 +82,24 @@ function applyAttributeLine(line: string, attributes: Map<string, string>): void
   if (set) attributes.set(set[1].toLowerCase(), set[2] ?? '');
 }
 
-/** Determines, for each 1-based line of documentText, whether it is inside an inactive conditional. */
-function computeInactiveLines(documentText: string, scope: ReadonlyMap<string, string>): boolean[] {
-  const lines = documentText.split('\n');
-  const inactive: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
-  const stack = new ConditionalRegionStack();
-  for (const [index, line] of lines.entries()) {
-    stack.applyLine(line, scope);
-    inactive[index + 1] = !stack.isActive();
-  }
-  return inactive;
-}
-
 /** Extract headings from a plain text string (no CM6 state), returning provenance-tagged entries. */
 function extractHeadingsFromText(
   documentText: string,
   scope: ReadonlyMap<string, string>,
+  regionStart: ReadonlyMap<string, string>,
   inheritedOffset: number,
   getProvenance: (lineNumber: number) => { sourceFileId: string; sourcePath: string; sourceLine: number; isOpenFile: boolean },
 ): SectionOutlineEntry[] {
   const entries: SectionOutlineEntry[] = [];
   const lines = documentText.split('\n');
-  const inactiveLines = computeInactiveLines(documentText, scope);
+  // Regions and levels decide in document order from what is in effect at the top of the text.
+  const inactiveLines = regionLines(documentText, regionStart).inactive;
   // Index headings by 1-based line so each title can resolve against the attribute scope accumulated
   // up to that point as we walk the document in order.
   const headingByLine = new Map<number, ReturnType<typeof computeHeadingLevels>[number]>();
-  // Levels decide regions with the scope the inactive lines above are decided with, so a heading the
+  // Levels decide regions from the start the inactive lines above are decided from, so a heading the
   // outline keeps is leveled by the same regions.
-  for (const info of computeHeadingLevels(documentText, inheritedOffset, undefined, scope)) headingByLine.set(info.line, info);
+  for (const info of computeHeadingLevels(documentText, inheritedOffset, undefined, regionStart)) headingByLine.set(info.line, info);
   // Working attribute scope, seeded with the inherited scope and extended in document order.
   const attributes = new Map(scope);
   // Tracks the delimiter token of the currently-open verbatim/comment block, or null when outside one.
@@ -157,13 +151,16 @@ function extractHeadingsFromText(
 export function assembleOutline(input: AssembleOutlineInput): AssembledOutline {
   const { rootPath, openFilePath, openFileId, readFile, fileIdForPath, scopePreference } = input;
   const scope = withRenderGating(input.resolvedScope ?? EMPTY_SCOPE, input.gatingAttributes);
+  // The open file starts from what it inherits; the assembled document from the main file's top.
+  const fileStart = withRenderGating(input.inheritedAttributes ?? EMPTY_SCOPE, input.gatingAttributes);
+  const rootStart = withRenderGating(EMPTY_SCOPE, input.gatingAttributes);
 
   // Current-file scope: extract headings from the open file only.
   const currentFileOutline = (): AssembledOutline => {
     const content = readFile(openFilePath);
     const entries = content === null
       ? []
-      : extractHeadingsFromText(content, scope, 0, (line) => ({
+      : extractHeadingsFromText(content, scope, fileStart, 0, (line) => ({
           sourceFileId: openFileId,
           sourcePath: openFilePath,
           sourceLine: line,
@@ -188,7 +185,7 @@ export function assembleOutline(input: AssembleOutlineInput): AssembledOutline {
 
   // Full scope: extract headings over the assembled text with provenance from the source map.
   const rootFileId = fileIdForPath(rootPath);
-  const entries = extractHeadingsFromText(content, scope, 0, (assembledLine) => {
+  const entries = extractHeadingsFromText(content, scope, rootStart, 0, (assembledLine) => {
     const entry = lineToSource[assembledLine - 1];
     if (entry === undefined) {
       return { sourceFileId: openFileId, sourcePath: openFilePath, sourceLine: assembledLine, isOpenFile: true };

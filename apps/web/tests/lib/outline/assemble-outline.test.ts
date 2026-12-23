@@ -399,7 +399,7 @@ describe('assembleOutline levels headings by the regions it keeps them by', () =
     expect(result.entries.map((entry) => [entry.title, entry.level])).toEqual([['Doc', 0], ['Inside', 2], ['After', 2]]);
   });
 
-  test('a book doctype in the file\'s scope keeps the book region\'s headings and drops the article region\'s', () => {
+  test('a book doctype the file inherits keeps the book region\'s headings and drops the article region\'s', () => {
     const files = { 'main.adoc': '= Doc\n\nifdef::doctype-book[]\n== Part\nendif::[]\n\nifdef::doctype-article[]\n== Intro\nendif::[]\n' };
     const result = assembleOutline({
       rootPath: null,
@@ -408,8 +408,22 @@ describe('assembleOutline levels headings by the regions it keeps them by', () =
       readFile: makeReader(files),
       fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main' }),
       scopePreference: 'current',
-      resolvedScope: new Map([['doctype', 'book']]),
+      inheritedAttributes: new Map([['doctype', 'book']]),
     });
     expect(result.entries.map((entry) => entry.title)).toEqual(['Doc', 'Part']);
+  });
+
+  test('a region is decided where it opens, not by what the file sets below it', () => {
+    const files = { 'main.adoc': '= Doc\n\nifndef::draft[]\n:leveloffset: +1\nendif::[]\n\n== A\n\n:draft:\n' };
+    const result = assembleOutline({
+      rootPath: null,
+      openFilePath: 'main.adoc',
+      openFileId: 'id-main',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main' }),
+      scopePreference: 'current',
+      resolvedScope: new Map([['draft', '']]),
+    });
+    expect(result.entries.map((entry) => [entry.title, entry.level])).toEqual([['Doc', 0], ['A', 2]]);
   });
 });

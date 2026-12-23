@@ -13,7 +13,7 @@ import { rangeOf } from './text-ranges';
 import { documentOrderEvents, applyAttributeEvent, stripReservedAttributes } from './document-order';
 import { gatingScope } from '../render-intrinsics';
 import { parseIncludeLevelOffset } from './level-offset';
-import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS } from './include-selectors';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, selectIncludedPart } from './include-selectors';
 
 /** The include graph plus, per file, the attributes it inherits from its ancestors. */
 export interface IncludeGraphResult {
@@ -37,8 +37,8 @@ export interface IncludeGraphResult {
    * Whether the render of the root keeps every include the graph follows. The render refuses includes
    * past the include assembler's limits, counted from the root, so a walk that starts in an included
    * file cannot tell which of its includes the render expands once they may be reached. Decided on an
-   * upper bound: each include counts every time it is reached, with all it includes, and the whole file
-   * it takes, as gated where the graph first walks it.
+   * upper bound: each include counts every time it is reached, with the part of the file it takes and
+   * all the whole file includes, as gated where the graph first walks it.
    */
   withinIncludeLimits: boolean;
 }
@@ -158,11 +158,12 @@ export function buildIncludeGraphWithInheritance(
       }
       edges.push({ from: fileId, to: resolved, includeDirectiveRange: range, leveloffset: parseIncludeLevelOffset(match[2]) });
       const below = walk(resolved);
-      // The render expands only a file it can read; a missing one costs nothing.
+      // The render expands only a file it can read; a missing one costs nothing. It counts the part the
+      // include takes, while what that part includes is bounded by what the whole file includes.
       const included = readContent(resolved);
       if (included === null) continue;
       expansions += 1 + below.expansions;
-      characters += included.length + below.characters;
+      characters += selectIncludedPart(included, match[2]).text.length + below.characters;
       depth = Math.max(depth, 1 + below.depth);
     }
     const cost = { expansions, characters, depth };
