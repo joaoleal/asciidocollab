@@ -65,10 +65,10 @@ step "API unit tests with coverage …"
 
 # The collab suite runs under ESM, so it needs --experimental-vm-modules (its own `test` script sets
 # it); pass it here too since we invoke jest directly for coverage.
-# --runInBand: this suite includes a wall-clock storage-probe timing; see the shared step above for
+# --maxWorkers=1: this suite includes a wall-clock storage-probe timing; see the shared step above for
 # why performance tests must run isolated on a single worker.
 step "Collaboration server unit tests with coverage …"
-(cd apps/collab && NODE_OPTIONS=--experimental-vm-modules npx jest --coverage --coverageReporters=text lcov --runInBand)
+(cd apps/collab && NODE_OPTIONS=--experimental-vm-modules npx jest --coverage --coverageReporters=text lcov --maxWorkers=1)
 
 # git-worker also runs under ESM (same reason as collab, above).
 step "Git-worker unit tests with coverage …"
@@ -81,8 +81,9 @@ step "MCP server unit tests with coverage …"
 
 # --runInBand: this suite includes wall-clock performance budgets (print-preview font metrics, render
 # worker timings); see the shared step above for why performance tests must run isolated on a single
-# worker. This is the same command as the package's own `test:ci` (jest --coverage) with the added
-# isolation flag — invoked directly here because pnpm does not forward the flag cleanly through the script.
+# worker. One worker rather than --runInBand, because jest ignores the config's workerIdleMemoryLimit in
+# band and the heap of a single process running every suite passes 2 GB. This is the same command as the
+# package's own `test:ci` (jest --coverage) with the added isolation flag — invoked directly here because pnpm does not forward the flag cleanly through the script.
 step "Web unit tests with coverage …"
 (cd apps/web && npx jest --coverage --coverageReporters=text lcov --runInBand)
 

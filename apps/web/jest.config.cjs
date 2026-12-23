@@ -94,6 +94,11 @@ const collectCoverageFrom = [
 
 const config = {
   collectCoverageFrom,
+  // Jest keeps every finished suite's module context reachable, so a worker's heap only grows; run in
+  // band, the ~560 suites pass the default 2 GB heap limit near the end of a coverage run and the process
+  // dies out of memory. The worker is replaced once its heap passes this limit between suites. Jest
+  // ignores the limit under --runInBand; use --maxWorkers=1 for a serial run.
+  workerIdleMemoryLimit: '1GB',
   projects: [
     {
       displayName: 'node',
