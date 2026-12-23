@@ -5,3 +5,6 @@ export { PathPattern, PATH_PATTERN_MAX_LENGTH, PATH_PATTERN_MAX_SEGMENTS, pathAl
 export { AgentRefusal, AGENT_REFUSAL_DETAIL_MAX_LENGTH } from './agent-refusal';
 export type { AgentDenialReason } from './agent-refusal';
 export { hasInvisibleCharacters, hasUnsafeCharacters } from './plain-text';
+export { ClientIdPage } from './client-id-page';
+export { isRegistrableReturnAddress, returnAddressMatches, returnDestination, returnPlaces } from './return-address';
+export type { ReturnDestination } from './return-address';

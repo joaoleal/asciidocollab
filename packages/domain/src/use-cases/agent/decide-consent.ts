@@ -4,6 +4,8 @@ import { AUDIT_AGENT_CONSENT_DENIED, AUDIT_AGENT_GRANT_CREATED } from '../../aud
 import type { AgentClient } from '../../entities/agent/agent-client';
 import { AgentGrant, grantPathPatterns } from '../../entities/agent/agent-grant';
 import { PathPattern } from '../../value-objects/agent/path-pattern';
+import { returnDestination } from '../../value-objects/agent/return-address';
+import type { ReturnDestination } from '../../value-objects/agent/return-address';
 import type { AgentOAuthError } from '../../errors/agent/agent-oauth-error';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -107,6 +109,12 @@ export interface RequestedAccess {
   readonly audience: AgentTokenAudience;
 }
 
+/** What the consent page shows: the access asked for and where it would be sent. */
+export interface ConsentRequestDetails extends RequestedAccess {
+  /** The website, or this computer, that receives the access. */
+  readonly returnsTo: ReturnDestination;
+}
+
 type DecisionError = AgentOAuthError | AgentRefusedError;
 
 /**
@@ -200,11 +208,11 @@ export class DecideConsentUseCase {
    *
    * @param requestId - The id the page carries.
    * @param userId - The signed-in user the request was opened for.
-   * @returns The client and the requested scopes, projects, paths and latest expiry, or why the request
+   * @returns The client, what it asks for and where access would be sent, or why the request
    *   cannot be decided.
    * @throws {Error} Only on a storage failure.
    */
-  async describe(requestId: string, userId: UserId): Promise<Result<RequestedAccess, DecisionError>> {
+  async describe(requestId: string, userId: UserId): Promise<Result<ConsentRequestDetails, DecisionError>> {
     const off = await refuseWhileAgentsOff(this.deps.settings);
     if (off !== null) return { success: false, error: off };
     const now = this.deps.clock.now();
@@ -212,8 +220,8 @@ export class DecideConsentUseCase {
     if (pending === null) return oauthFailure('invalid_request', 'The consent request is unknown or has expired.');
     const validated = await this.deps.startAuthorization.validate(pending);
     if (!validated.success) return validated;
-    const { client, scopes, projectIds, pathPatterns, latestExpiry, audience } = validated.value;
-    return { success: true, value: { client, scopes, projectIds, pathPatterns, latestExpiry, audience } };
+    const { client, scopes, projectIds, pathPatterns, latestExpiry, audience, redirectUri } = validated.value;
+    return { success: true, value: { client, scopes, projectIds, pathPatterns, latestExpiry, audience, returnsTo: returnDestination(redirectUri) } };
   }
 
   /**

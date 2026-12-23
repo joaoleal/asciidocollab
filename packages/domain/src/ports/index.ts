@@ -253,7 +253,7 @@ export type {
 } from './pdf-extensions/pdf-extension-source.port';
 
 // agent/
-export type { AgentClientRepository } from './agent/agent-client.repository';
+export type { AgentClientRepository, ClientRequestLimits, ClientRequestOutcome } from './agent/agent-client.repository';
 export type { AgentGrantRepository } from './agent/agent-grant.repository';
 export type { ProjectAgentPolicyRepository } from './agent/project-agent-policy.repository';
 export type {
@@ -276,6 +276,7 @@ export type {
   AuthorizationCodeConsumption,
 } from './agent/agent-authorization-code.repository';
 export type { AgentConsentRequests, AuthorizationQuery } from './agent/agent-consent-requests';
+export type { ClientMetadata, ClientMetadataFetcher } from './agent/client-metadata-fetcher';
 export type { AgentConsentDecisions } from './agent/agent-consent-decisions';
 export { utcDay } from './agent/agent-usage.repository';
 

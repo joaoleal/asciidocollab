@@ -1,8 +1,8 @@
 import { DomainError } from '../domain-error';
 
 /**
- * Returned when an administrator removes an agent client whose state or number of live grants changed
- * since they were shown it: nothing is removed, and they are shown the client again.
+ * Returned when an administrator approves or removes an agent client that changed since they were shown it, or whose
+ * number of live grants did: nothing happens, and they are shown the client again.
  */
 export class AgentClientChangedError extends DomainError {
   readonly name = 'AgentClientChangedError';

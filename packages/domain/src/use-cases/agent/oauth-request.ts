@@ -208,6 +208,15 @@ export async function authenticateClient(
 }
 
 /**
+ * Refuses a program an administrator has not decided on yet.
+ *
+ * @returns An `unauthorized_client` error whose description tells the person what to wait for.
+ */
+export function waitingForApproval(): AgentOAuthError {
+  return new AgentOAuthError('unauthorized_client', 'An administrator must approve this program before you can connect it.');
+}
+
+/**
  * Checks that a client may use a grant type now: approved, and registered for it.
  *
  * @param client - The authenticated client.
@@ -215,6 +224,7 @@ export async function authenticateClient(
  * @returns Null when it may, or `unauthorized_client`.
  */
 export function refuseUnauthorizedClient(client: AgentClient, grantType: AgentClientGrantType): AgentOAuthError | null {
+  if (client.state === 'PENDING') return waitingForApproval();
   if (!client.isUsable()) return new AgentOAuthError('unauthorized_client', 'The client is not approved on this instance.');
   if (!client.grantTypes.includes(grantType)) {
     return new AgentOAuthError('unauthorized_client', 'The client is not registered for this grant type.');

@@ -29,6 +29,26 @@ export interface ClientRegistration {
   readonly createdAt: Date;
 }
 
+/** Everything an ID page adds to a stored client. */
+export interface PageSnapshot {
+  readonly state: string;
+  readonly createdVia: string;
+  readonly redirectUris: readonly string[];
+  readonly requestedBy: string | null;
+  readonly reviewedAt: Date | null;
+  readonly fetchedAt: Date | null;
+  readonly fetchTriedAt: Date | null;
+  readonly changedSinceReview: boolean;
+}
+
+/** One request the contract makes for a program with an ID page. */
+export interface ClientRequestInput {
+  /** The page's address. */
+  readonly address: string;
+  /** Who asks. */
+  readonly user: 'alice' | 'bob';
+}
+
 /** Drives one adapter instance on behalf of the contract. */
 export interface AgentClientContractDriver {
   /**
@@ -77,6 +97,42 @@ export interface AgentClientContractDriver {
    * @returns The public ids in the order returned.
    */
   listAll(): Promise<string[]>;
+  /**
+   * Calls `add` once per name with a preconfigured, approved client under the given address, all at the same time.
+   *
+   * @param address - The ID page's address.
+   * @param names - The display name of each.
+   * @returns What each call answered.
+   */
+  addPreconfigured(address: string, names: readonly string[]): Promise<boolean[]>;
+  /**
+   * Calls `addRequest` once per request, all at the same time, each with a pending client that was never reviewed.
+   *
+   * @param requests - The addresses and who asks for each.
+   * @param limits - How many requests may wait.
+   * @param limits.perUser - Of one person.
+   * @param limits.inInstance - Of everybody.
+   * @returns What each call answered.
+   */
+  request(requests: readonly ClientRequestInput[], limits: { perUser: number; inInstance: number }): Promise<string[]>;
+  /**
+   * Through `change`, reviews the client's page with one return address, approves it, claims a read and stores an
+   * automatic read with another name.
+   *
+   * @param address - The ID page's address.
+   * @param times - The two moments.
+   * @param times.reviewed - When it is reviewed and approved.
+   * @param times.readAgain - When it is read again, more than 24 hours later.
+   * @returns Resolves once stored.
+   */
+  readTwice(address: string, times: { reviewed: Date; readAgain: Date }): Promise<void>;
+  /**
+   * Calls `findByClientId` for a client with an ID page.
+   *
+   * @param address - The ID page's address.
+   * @returns The snapshot, or null.
+   */
+  findPage(address: string): Promise<PageSnapshot | null>;
 }
 
 const T0 = new Date('2026-12-01T10:00:00Z');
@@ -141,6 +197,81 @@ export function describeAgentClientRepositoryContract(makeDriver: () => Promise<
       await driver.register({ clientId: 'older-agent', name: 'Older', secretHash: null, createdAt: T0 });
       await driver.register({ clientId: 'newer-agent', name: 'Newer', secretHash: null, createdAt: new Date(T0.getTime() + 1000) });
       expect(await driver.listAll()).toEqual(['newer-agent', 'older-agent']);
+    });
+
+    const PAGE = 'https://agent.example.com/id.json';
+    const ROOM = { perUser: 5, inInstance: 100 };
+
+    it('adds a client once when servers start together, and never replaces it', async () => {
+      const added = await driver.addPreconfigured(PAGE, ['One', 'Two', 'Three', 'Four']);
+      expect(added.filter(Boolean)).toHaveLength(1);
+      const before = await driver.findByClientId(PAGE);
+      expect(await driver.addPreconfigured(PAGE, ['Five'])).toEqual([false]);
+      expect(await driver.findByClientId(PAGE)).toEqual(before);
+      expect(await driver.listAll()).toEqual([PAGE]);
+    });
+
+    it('stores a request once, whoever asks at the same time', async () => {
+      const answers = await driver.request(
+        [
+          { address: PAGE, user: 'alice' },
+          { address: PAGE, user: 'bob' },
+          { address: PAGE, user: 'alice' },
+        ],
+        ROOM,
+      );
+      expect(answers.toSorted((a, b) => a.localeCompare(b))).toEqual(['added', 'exists', 'exists']);
+      expect(await driver.findPage(PAGE)).toMatchObject({
+        state: 'PENDING',
+        createdVia: 'METADATA_DOCUMENT',
+        redirectUris: [],
+        reviewedAt: null,
+        fetchedAt: null,
+        fetchTriedAt: null,
+        changedSinceReview: false,
+      });
+    });
+
+    it('never passes the limit of one person with requests made at the same time', async () => {
+      const own = Array.from({ length: 8 }, (_, index): ClientRequestInput => ({ address: `${PAGE}/${index}`, user: 'alice' }));
+      const answers = await driver.request(own, { perUser: 3, inInstance: 100 });
+      expect(answers.filter((answer) => answer === 'added')).toHaveLength(3);
+      expect(answers.filter((answer) => answer === 'limit')).toHaveLength(5);
+      expect(await driver.request([{ address: `${PAGE}/bob`, user: 'bob' }], { perUser: 3, inInstance: 100 })).toEqual(['added']);
+    });
+
+    it('never passes the limit of the instance with requests made at the same time', async () => {
+      const mixed = Array.from({ length: 8 }, (_, index): ClientRequestInput => ({ address: `${PAGE}/${index}`, user: index % 2 === 0 ? 'alice' : 'bob' }));
+      const answers = await driver.request(mixed, { perUser: 100, inInstance: 3 });
+      expect(answers.filter((answer) => answer === 'added')).toHaveLength(3);
+      const known = mixed.find((_, index) => answers[index] === 'added');
+      if (known === undefined) throw new Error('nothing was added');
+      expect(await driver.request([known], { perUser: 100, inInstance: 3 })).toEqual(['exists']);
+    });
+
+    it('counts only requests that wait: not a client added by hand, nor a decided request', async () => {
+      await driver.register({ clientId: 'manual-agent', name: 'Manual', secretHash: null, createdAt: T0 });
+      const limits = { perUser: 1, inInstance: 1 };
+      expect(await driver.request([{ address: PAGE, user: 'alice' }], limits)).toEqual(['added']);
+      expect(await driver.request([{ address: `${PAGE}/2`, user: 'bob' }], limits)).toEqual(['limit']);
+      await driver.readTwice(PAGE, { reviewed: T0, readAgain: new Date(T0.getTime() + 90_000_000) });
+      expect(await driver.request([{ address: `${PAGE}/2`, user: 'bob' }], limits)).toEqual(['added']);
+    });
+
+    it('round-trips who asked, the reads of the page and the flag', async () => {
+      const readAgain = new Date(T0.getTime() + 90_000_000);
+      await driver.request([{ address: PAGE, user: 'alice' }], ROOM);
+      await driver.readTwice(PAGE, { reviewed: T0, readAgain });
+      expect(await driver.findPage(PAGE)).toEqual({
+        state: 'APPROVED',
+        createdVia: 'METADATA_DOCUMENT',
+        redirectUris: ['http://127.0.0.1/cb'],
+        requestedBy: 'alice',
+        reviewedAt: T0,
+        fetchedAt: readAgain,
+        fetchTriedAt: readAgain,
+        changedSinceReview: true,
+      });
     });
   });
 }

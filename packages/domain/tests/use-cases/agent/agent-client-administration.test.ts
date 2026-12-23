@@ -6,12 +6,19 @@ import {
   AgentRefusedError,
   AgentStateTransitionError,
   ApproveAgentClientUseCase,
+  AUDIT_AGENT_CLIENT_APPROVED,
   AUDIT_AGENT_CLIENT_REGISTERED,
+  AUDIT_AGENT_CLIENT_REINSTATED,
+  AUDIT_AGENT_CLIENT_SUSPENDED,
+  ClientIdPage,
+  Email,
   ListAgentClientsUseCase,
   RegisterAgentClientUseCase,
+  ReinstateAgentClientUseCase,
   RemoveAgentClientUseCase,
   secretMatches,
   SuspendAgentClientUseCase,
+  User,
 } from '../../../src';
 import type { RegisterAgentClientCommand } from '../../../src';
 import { AgentClientId } from '../../../src/value-objects/ids/agent-client-id';
@@ -40,9 +47,10 @@ function administration(world: OAuthWorld) {
   return {
     register: new RegisterAgentClientUseCase({ clients: world.clients, settings: world.settings, auditLogs: world.auditLogs, clock: world.clock }),
     approve: new ApproveAgentClientUseCase(deps),
+    reinstate: new ReinstateAgentClientUseCase(deps),
     suspend: new SuspendAgentClientUseCase(deps),
     remove: new RemoveAgentClientUseCase(deps),
-    list: new ListAgentClientsUseCase(world.clients, world.grants),
+    list: new ListAgentClientsUseCase(world.clients, world.grants, world.users),
   };
 }
 
@@ -133,16 +141,40 @@ describe('registering an agent client', () => {
 describe('approving, suspending and removing a client', () => {
   it('approves a pending client and reinstates a suspended one', async () => {
     const world = await oauthWorld();
-    const { approve, suspend } = administration(world);
-    const approved = await approve.execute({ actorId: ADMIN, agentClientId: PENDING_CLIENT });
+    const { approve, reinstate, suspend } = administration(world);
+    const action = { actorId: ADMIN, agentClientId: PENDING_CLIENT };
+    const early = await reinstate.execute(action);
+    expect(early.success ? null : early.error).toBeInstanceOf(AgentStateTransitionError);
+    const approved = await approve.execute({ ...action, updatedAt: NOW });
     expect(approved.success && approved.value.state).toBe('APPROVED');
-    await suspend.execute({ actorId: ADMIN, agentClientId: PENDING_CLIENT });
-    const reinstated = await approve.execute({ actorId: ADMIN, agentClientId: PENDING_CLIENT });
-    expect(reinstated.success && reinstated.value.state).toBe('APPROVED');
-    const again = await approve.execute({ actorId: ADMIN, agentClientId: PENDING_CLIENT });
+    const again = await approve.execute({ ...action, updatedAt: NOW });
     expect(again.success ? null : again.error).toBeInstanceOf(AgentStateTransitionError);
-    const missing = await approve.execute({ actorId: ADMIN, agentClientId: MISSING });
-    expect(missing.success ? null : missing.error).toBeInstanceOf(AgentClientNotFoundError);
+    await suspend.execute(action);
+    const unsuspended = await approve.execute({ ...action, updatedAt: NOW });
+    expect(unsuspended.success ? null : unsuspended.error).toBeInstanceOf(AgentStateTransitionError);
+    const reinstated = await reinstate.execute(action);
+    expect(reinstated.success && reinstated.value.state).toBe('APPROVED');
+    const entries = await world.auditLogs.findAll();
+    expect(entries.map((entry) => entry.action)).toEqual([AUDIT_AGENT_CLIENT_APPROVED, AUDIT_AGENT_CLIENT_SUSPENDED, AUDIT_AGENT_CLIENT_REINSTATED]);
+  });
+
+  it('finds no unknown client to approve or reinstate', async () => {
+    const { approve, reinstate } = administration(await oauthWorld());
+    const approved = await approve.execute({ actorId: ADMIN, agentClientId: MISSING, updatedAt: NOW });
+    expect(approved.success ? null : approved.error).toBeInstanceOf(AgentClientNotFoundError);
+    const reinstated = await reinstate.execute({ actorId: ADMIN, agentClientId: MISSING });
+    expect(reinstated.success ? null : reinstated.error).toBeInstanceOf(AgentClientNotFoundError);
+  });
+
+  it('refuses to approve a client that changed since it was shown, and leaves it waiting', async () => {
+    const world = await oauthWorld();
+    const stale = await administration(world).approve.execute({
+      actorId: ADMIN,
+      agentClientId: PENDING_CLIENT,
+      updatedAt: new Date(NOW.getTime() - 1),
+    });
+    expect(stale.success ? null : stale.error).toBeInstanceOf(AgentClientChangedError);
+    expect(await world.clients.findById(PENDING_CLIENT)).toMatchObject({ state: 'PENDING' });
   });
 
   it('closes the client’s open streams when it is suspended', async () => {
@@ -157,12 +189,12 @@ describe('approving, suspending and removing a client', () => {
     const world = await oauthWorld();
     const { grant } = await connectedAgent(world);
     await world.endAgentGrant.pause(grant.id, 'USER', { actorId: USER });
-    const { approve, suspend, remove } = administration(world);
+    const { reinstate, suspend, remove } = administration(world);
     const action = { actorId: ADMIN, agentClientId: PUBLIC_CLIENT };
     if (change === 'reinstated') await suspend.execute(action);
     world.events.published.length = 0;
     if (change === 'suspended') await suspend.execute(action);
-    if (change === 'reinstated') await approve.execute(action);
+    if (change === 'reinstated') await reinstate.execute(action);
     if (change === 'removed') {
       const client = await world.clients.findById(PUBLIC_CLIENT);
       await remove.execute({ ...action, updatedAt: client?.updatedAt ?? NOW, grantCount: 1 });
@@ -210,6 +242,8 @@ describe('listing clients', () => {
     expect(searched.items.map((item) => item.client.id)).toEqual([CONFIDENTIAL_CLIENT]);
     const first = await list.execute({ limit: 2 });
     expect(first.items).toHaveLength(2);
+    expect(first.total).toBe(3);
+    expect(first.items[0]?.client.id).toEqual(PENDING_CLIENT);
     expect(first.nextCursor).not.toBeNull();
     const second = await list.execute({ limit: 2, cursor: first.nextCursor ?? '' });
     expect(second.items).toHaveLength(1);
@@ -236,5 +270,31 @@ describe('listing clients', () => {
 
     expect(second.items.map((item) => item.client.id.value)).toEqual([everyone[2]]);
     expect(second.nextCursor).toBeNull();
+  });
+
+  it('puts clients waiting for approval first, however old they are', async () => {
+    const world = await oauthWorld();
+    world.clock.advance(1000);
+    const { list, register } = administration(world);
+    await world.settings.setClientSelfRegistration(true);
+    const registered = await register.execute(registration());
+    if (!registered.success) throw registered.error;
+    const page = await list.execute({});
+    expect(page.items.map((item) => item.client.state)).toEqual(['PENDING', 'PENDING', 'APPROVED', 'APPROVED']);
+    expect(page.items[0]?.client.id).toEqual(registered.value.client.id);
+  });
+
+  it('names the person who asked for a program, until their account is gone', async () => {
+    const world = await oauthWorld();
+    const { list } = administration(world);
+    await world.users.save(new User(USER, Email.create('ada@example.com'), 'Ada', 'password-hash', [], null, null));
+    await world.requestClient.execute({ page: ClientIdPage.create('https://agent.example.com/id.json'), userId: USER });
+    const asked = await list.execute({ q: 'agent.example.com' });
+    expect(asked.items[0]?.requestedBy).toEqual({ id: USER, displayName: 'Ada' });
+    await world.users.delete(USER);
+    const orphan = await list.execute({ q: 'agent.example.com' });
+    expect(orphan.items[0]?.requestedBy).toBeNull();
+    const added = await list.execute({ q: 'confidential' });
+    expect(added.items[0]?.requestedBy).toBeNull();
   });
 });

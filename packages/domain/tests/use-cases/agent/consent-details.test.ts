@@ -1,4 +1,4 @@
-import { ListConsentableProjectsUseCase, Project, ProjectAgentPolicy, ProjectName, FileNodeId, AgentOAuthError } from '../../../src';
+import { AgentClient, ListConsentableProjectsUseCase, Project, ProjectAgentPolicy, ProjectName, FileNodeId, AgentOAuthError } from '../../../src';
 import type { ListConsentableProjectsInput } from '../../../src';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
 import {
@@ -86,6 +86,30 @@ describe('describing a consent request', () => {
     expect(described.value.client.id.equals(PUBLIC_CLIENT)).toBe(true);
     expect(described.value.scopes).toEqual(['files:read', 'review:write']);
     expect(described.value.latestExpiry).toEqual(new Date(NOW.getTime() + 90 * DAY_MS));
+  });
+
+  it.each([
+    ['https://agent.example.com/callback', { kind: 'web', address: 'agent.example.com' }],
+    ['http://127.0.0.1:51234/callback', { kind: 'this_computer', address: '127.0.0.1:51234' }],
+  ])('says where access sent to %s goes', async (redirectUri, returnsTo) => {
+    const world = await oauthWorld();
+    await world.clients.change(PUBLIC_CLIENT, (stored) =>
+      AgentClient.create({
+        id: stored.id,
+        clientId: stored.clientId,
+        name: stored.name,
+        ownerUserId: null,
+        redirectUris: ['https://agent.example.com/callback', 'http://127.0.0.1/callback'],
+        grantTypes: stored.grantTypes,
+        secretHash: null,
+        state: stored.state,
+        createdVia: stored.createdVia,
+      }),
+    );
+    const described = await world.decideConsent.describe(await openAuthorize(world, { redirectUri }), USER);
+    if (!described.success) throw described.error;
+    expect(described.value.returnsTo).toEqual(returnsTo);
+    expect(described.value.client.identity).toBe('claimed');
   });
 
   it('finds nothing for another user or an unknown request', async () => {

@@ -3,13 +3,15 @@ import {
   isAgentClientGrantType,
   isAgentClientState,
 } from '@asciidocollab/primitives';
-import type { AgentClientCreationRoute, AgentClientGrantType, AgentClientState } from '@asciidocollab/primitives';
+import type { AgentClientCreationRoute, AgentClientGrantType, AgentClientIdentity, AgentClientState } from '@asciidocollab/primitives';
 import { ValidationError } from '../../errors/common/validation-error';
 import { AgentStateTransitionError } from '../../errors/agent/agent-state-transition';
 import { AgentClientId } from '../../value-objects/ids/agent-client-id';
 import { UserId } from '../../value-objects/ids/user-id';
 import { Timestamps } from '../../value-objects/common/timestamps';
+import { ClientIdPage } from '../../value-objects/agent/client-id-page';
 import { hasInvisibleCharacters } from '../../value-objects/agent/plain-text';
+import { isRegistrableReturnAddress, returnAddressMatches, returnPlaces } from '../../value-objects/agent/return-address';
 
 /** Public client identifier: what an agent sends as `client_id`. */
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
@@ -17,21 +19,17 @@ const CLIENT_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
 /** Longest display name, in characters. */
 export const AGENT_CLIENT_NAME_MAX_LENGTH = 60;
 
-/**
- * Hosts a plain-`http` redirect may name: the loopback addresses of RFC 8252 and `localhost`, which the
- * MCP authorization specification allows and native assistants register. Compared with the parsed host
- * as a whole, so `localhost.example.com` or `127.0.0.1.nip.io` never pass.
- */
-const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '[::1]', 'localhost']);
+/** Age at which the stored copy of an ID page is read again, in ms (24 hours). */
+export const CLIENT_PAGE_MAX_AGE_MS = 86_400_000;
 
-/** Highest TCP port a loopback redirect may carry. */
-const MAX_PORT = 65_535;
+/** Shortest time between two automatic reads of one ID page, in ms, so a page that fails is not asked at every sign-in. */
+export const CLIENT_PAGE_RETRY_MS = 600_000;
 
 /** The fields an agent client is created or loaded from; enumerated fields arrive unchecked. */
 export interface AgentClientData {
   /** Internal identifier, referenced by grants. */
   readonly id: AgentClientId;
-  /** Public identifier the agent sends as `client_id`. */
+  /** What the agent sends as `client_id`: a plain id, or the address of its ID page. */
   readonly clientId: string;
   /** Display name, shown as plain text on consent and in lists. */
   readonly name: string;
@@ -47,61 +45,40 @@ export interface AgentClientData {
   readonly state: string;
   /** How it was registered. */
   readonly createdVia: string;
+  /** The person whose attempt to connect asked for the program; null when nobody's did. */
+  readonly requestedByUserId?: UserId | null;
+  /** When an administrator last read the ID page; null when none has. */
+  readonly reviewedAt?: Date | null;
+  /** When the ID page was last read successfully; null when it never was. */
+  readonly fetchedAt?: Date | null;
+  /** When an automatic read of the ID page was last started; null when none was. */
+  readonly fetchTriedAt?: Date | null;
+  /** Whether the ID page says something an administrator has not reviewed; false by default. */
+  readonly changedSinceReview?: boolean;
 }
 
-/**
- * Parses a URL, answering null for anything a URL parser refuses.
- *
- * @param value - The candidate URL.
- * @returns The parsed URL, or null.
- */
-function parseUrl(value: string): URL | null {
-  return URL.canParse(value) ? new URL(value) : null;
+/** What an ID page says, as the entity stores it. */
+export interface AgentClientPageContent {
+  /** Name to show. */
+  readonly name: string;
+  /** Registrable return addresses, at least one. */
+  readonly redirectUris: readonly string[];
 }
 
-/**
- * Tells whether a registered redirect URI is acceptable: canonical, with no fragment, wildcard or user
- * information, and either `https` or plain `http` to a loopback host (`127.0.0.1`, `[::1]` or `localhost`).
- *
- * @param value - The redirect URI as registered.
- * @returns True when it may be registered.
- */
-function isRegistrableRedirectUri(value: string): boolean {
-  const url = parseUrl(value);
-  if (url === null || url.href !== value) return false;
-  if (value.includes('#') || value.includes('*') || url.username !== '' || url.password !== '') return false;
-  if (url.protocol === 'https:') return url.hostname !== '';
-  return url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname);
-}
-
-/**
- * Tells whether a requested redirect URI matches a portless loopback registration with a port added,
- * which RFC 8252 requires because a native agent picks its port when it starts. Everything but the
- * port must be character-for-character the registration.
- *
- * @param registered - A canonical portless loopback registration such as `http://127.0.0.1/cb` or `http://localhost/cb`.
- * @param requested - The redirect URI the agent sent.
- * @returns True when `requested` is `registered` with a valid port inserted after the host.
- */
-function matchesLoopbackWithPort(registered: string, requested: string): boolean {
-  const url = new URL(registered);
-  if (url.protocol !== 'http:' || !LOOPBACK_HOSTS.has(url.hostname) || url.port !== '') return false;
-  const prefix = `http://${url.hostname}`;
-  const rest = registered.slice(prefix.length);
-  if (!requested.startsWith(`${prefix}:`) || !requested.endsWith(rest)) return false;
-  const port = requested.slice(prefix.length + 1, requested.length - rest.length);
-  if (!/^[1-9]\d{0,4}$/.test(port)) return false;
-  return Number(port) <= MAX_PORT;
+/** Whether two lists hold the same entries in the same order. */
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((entry, index) => entry === b[index]);
 }
 
 /**
  * An agent application the instance allows. Instances are immutable; every transition returns a new
  * instance. Only an instance administrator moves a client between states.
  *
- * @invariant `clientId` matches `[A-Za-z0-9._-]{8,64}`.
+ * @invariant `clientId` matches `[A-Za-z0-9._-]{8,64}`, or is an ID-page address.
+ * @invariant Only a preconfigured or requested client has an ID page, a requested one always does, and none with a page has a secret.
  * @invariant `name` is 1 to 60 characters of plain text with no control character and no invisible formatting character (zero-width characters, direction marks and overrides).
  * @invariant Every redirect URI is canonical, fragment-free, wildcard-free and free of user information, and is `https` or `http` to `127.0.0.1`, `[::1]` or `localhost`.
- * @invariant A client that may use the authorization code grant has at least one redirect URI.
+ * @invariant A client that may use the authorization code grant has at least one redirect URI, unless its ID page was never read; such a client is never `APPROVED`.
  * @invariant `grantTypes` is non-empty.
  * @invariant `REMOVED` is terminal.
  */
@@ -125,6 +102,18 @@ export class AgentClient {
     public readonly state: AgentClientState,
     /** How it was registered. */
     public readonly createdVia: AgentClientCreationRoute,
+    /** The ID page that identifies the program; null for a client known by a plain id. */
+    public readonly idPage: ClientIdPage | null,
+    /** The person whose attempt to connect asked for the program, if any. */
+    public readonly requestedByUserId: UserId | null,
+    /** When an administrator last read the ID page. */
+    public readonly reviewedAt: Date | null,
+    /** When the ID page was last read successfully. */
+    public readonly fetchedAt: Date | null,
+    /** When an automatic read of the ID page was last started. */
+    public readonly fetchTriedAt: Date | null,
+    /** Whether the ID page says something an administrator has not reviewed. */
+    public readonly changedSinceReview: boolean,
     private readonly timestamps: Timestamps,
   ) {}
 
@@ -137,8 +126,11 @@ export class AgentClient {
    * @throws {ValidationError} If any field breaks an invariant listed on the class.
    */
   static create(data: AgentClientData, timestamps: Timestamps = new Timestamps()): AgentClient {
-    if (!CLIENT_ID_PATTERN.test(data.clientId)) {
-      throw new ValidationError('An agent client id must be 8 to 64 letters, digits, dots, underscores or hyphens');
+    const idPage = ClientIdPage.parse(data.clientId);
+    if (idPage === null && !CLIENT_ID_PATTERN.test(data.clientId)) {
+      throw new ValidationError(
+        'An agent client id must be 8 to 64 letters, digits, dots, underscores or hyphens, or the https address of an ID page',
+      );
     }
     const name = data.name.trim();
     if (name.length === 0 || name.length > AGENT_CLIENT_NAME_MAX_LENGTH || hasInvisibleCharacters(name)) {
@@ -151,11 +143,13 @@ export class AgentClient {
     }
     if (grantTypes.length === 0) throw new ValidationError('An agent client needs at least one grant type');
     for (const uri of data.redirectUris) {
-      if (!isRegistrableRedirectUri(uri)) {
+      if (!isRegistrableReturnAddress(uri)) {
         throw new ValidationError('A redirect URI must be canonical https, or http to 127.0.0.1, [::1] or localhost, with no fragment or user information');
       }
     }
-    if (grantTypes.includes('authorization_code') && data.redirectUris.length === 0) {
+    const unread = idPage !== null && data.redirectUris.length === 0;
+    if (unread && data.state === 'APPROVED') throw new ValidationError('A client whose ID page was never read cannot be approved');
+    if (!unread && grantTypes.includes('authorization_code') && data.redirectUris.length === 0) {
       throw new ValidationError('A client using the authorization code grant needs a redirect URI');
     }
     if (data.secretHash !== null && data.secretHash.length === 0) {
@@ -165,6 +159,10 @@ export class AgentClient {
     if (!isAgentClientCreationRoute(data.createdVia)) {
       throw new ValidationError(`Unknown agent client creation route: ${data.createdVia}`);
     }
+    if (idPage === null ? data.createdVia === 'METADATA_DOCUMENT' : ['ADMIN', 'DYNAMIC_REGISTRATION'].includes(data.createdVia)) {
+      throw new ValidationError('A requested client has an ID page, and an added or self-registered one has none');
+    }
+    if (idPage !== null && data.secretHash !== null) throw new ValidationError('A client with an ID page has no secret');
     return new AgentClient(
       data.id,
       data.clientId,
@@ -175,8 +173,19 @@ export class AgentClient {
       data.secretHash,
       data.state,
       data.createdVia,
+      idPage,
+      data.requestedByUserId ?? null,
+      data.reviewedAt ?? null,
+      data.fetchedAt ?? null,
+      data.fetchTriedAt ?? null,
+      data.changedSinceReview ?? false,
       timestamps,
     );
+  }
+
+  /** @returns `verified` when the program's own ID page vouches for it, else `claimed`. */
+  get identity(): AgentClientIdentity {
+    return this.idPage === null ? 'claimed' : 'verified';
   }
 
   /** @returns When the client was registered (a defensive copy). */
@@ -184,7 +193,7 @@ export class AgentClient {
     return this.timestamps.createdAt;
   }
 
-  /** @returns When the client last changed state (a defensive copy). */
+  /** @returns When the client last changed in a way an administrator sees (a defensive copy). */
   get updatedAt(): Date {
     return this.timestamps.updatedAt;
   }
@@ -208,14 +217,23 @@ export class AgentClient {
   }
 
   /**
+   * Tells whether an ID page exists that nobody has read, so there is no return address to approve.
+   *
+   * @returns True until an administrator's review succeeds.
+   */
+  isUnread(): boolean {
+    return this.idPage !== null && this.redirectUris.length === 0;
+  }
+
+  /**
    * Checks a redirect URI sent at authorization against the registered list: an exact string match,
-   * except that a loopback registration without a port accepts the same URI with any port.
+   * except that the port of a loopback address is ignored.
    *
    * @param requested - The `redirect_uri` the agent sent.
    * @returns True when the agent may be redirected there.
    */
   allowsRedirectUri(requested: string): boolean {
-    return this.redirectUris.some((registered) => registered === requested || matchesLoopbackWithPort(registered, requested));
+    return this.redirectUris.some((registered) => returnAddressMatches(registered, requested));
   }
 
   /**
@@ -223,9 +241,12 @@ export class AgentClient {
    *
    * @param at - When the administrator approved it.
    * @returns The client, `APPROVED`.
-   * @throws {AgentStateTransitionError} Unless the client is `PENDING`.
+   * @throws {AgentStateTransitionError} Unless the client is `PENDING` and its ID page, if it has one, was read.
    */
   approve(at: Date): AgentClient {
+    if (this.state === 'PENDING' && this.isUnread()) {
+      throw new AgentStateTransitionError("Review the program's ID page before you approve it");
+    }
     return this.transition(['PENDING'], 'APPROVED', at);
   }
 
@@ -262,21 +283,87 @@ export class AgentClient {
     return this.transition(['PENDING', 'APPROVED', 'SUSPENDED'], 'REMOVED', at);
   }
 
+  /**
+   * Stores what an administrator's review read from the ID page. An approved client whose name or return places
+   * changed waits for approval again, because nobody has seen the new values yet; until then its agents are refused.
+   *
+   * @param content - What the page says now.
+   * @param at - When it was read.
+   * @returns The client with the page's values.
+   * @throws {AgentStateTransitionError} If the client has no ID page or was removed.
+   */
+  review(content: AgentClientPageContent, at: Date): AgentClient {
+    if (this.idPage === null) throw new AgentStateTransitionError('This program has no ID page to review');
+    if (this.state === 'REMOVED') throw new AgentStateTransitionError('A removed agent client cannot be reviewed');
+    const state = this.state === 'APPROVED' && this.differsFrom(content) ? 'PENDING' : this.state;
+    const seen = { reviewedAt: at, fetchedAt: at, fetchTriedAt: at, changedSinceReview: false };
+    return this.with({ name: content.name, redirectUris: content.redirectUris, state, ...seen }, this.nextVersion(at));
+  }
+
+  /**
+   * Claims the automatic read of an ID page whose copy is old, so that of several sign-ins only one reads it.
+   *
+   * @param at - When the read would start.
+   * @returns The client with the attempt noted, or null when no read is due: it is not approved, has no page, its copy
+   *   is fresh, or another read started a short time ago.
+   */
+  claimPageRead(at: Date): AgentClient | null {
+    if (this.idPage === null || !this.isUsable()) return null;
+    if (this.fetchedAt !== null && at.getTime() - this.fetchedAt.getTime() <= CLIENT_PAGE_MAX_AGE_MS) return null;
+    if (this.fetchTriedAt !== null && at.getTime() - this.fetchTriedAt.getTime() < CLIENT_PAGE_RETRY_MS) return null;
+    return this.with({ fetchTriedAt: at }, this.updatedAt);
+  }
+
+  /**
+   * Takes in an automatic read of the ID page. New ports and paths on the same hosts are used at once; a new name or
+   * a new host or scheme is only flagged, and the stored copy stays in use until an administrator reviews it.
+   *
+   * @param content - What the page says now.
+   * @param at - When it was read.
+   * @returns The client, unchanged when it is no longer approved or was read since.
+   */
+  refresh(content: AgentClientPageContent, at: Date): AgentClient {
+    if (!this.isUsable() || (this.fetchedAt !== null && this.fetchedAt.getTime() >= at.getTime())) return this;
+    const changedSinceReview = this.differsFrom(content);
+    const redirectUris = changedSinceReview ? this.redirectUris : content.redirectUris;
+    const visible = changedSinceReview !== this.changedSinceReview || !sameList(redirectUris, this.redirectUris);
+    return this.with({ redirectUris, fetchedAt: at, changedSinceReview }, visible ? this.nextVersion(at) : this.updatedAt);
+  }
+
+  /** Whether a page names the program differently, or sends access to another host or by another scheme. */
+  private differsFrom(content: AgentClientPageContent): boolean {
+    return content.name !== this.name || !sameList(returnPlaces(content.redirectUris), returnPlaces(this.redirectUris));
+  }
+
+  /** A change time later than the last one, so two versions an administrator could be shown never look the same. */
+  private nextVersion(at: Date): Date {
+    return new Date(Math.max(at.getTime(), this.updatedAt.getTime() + 1));
+  }
+
   private transition(from: readonly AgentClientState[], to: AgentClientState, at: Date): AgentClient {
     if (!from.includes(this.state)) {
       throw new AgentStateTransitionError(`An agent client cannot move from ${this.state} to ${to}`);
     }
-    return new AgentClient(
-      this.id,
-      this.clientId,
-      this.name,
-      this.ownerUserId,
-      this.redirectUris,
-      this.grantTypes,
-      this.secretHash,
-      to,
-      this.createdVia,
-      new Timestamps(this.createdAt, at),
-    );
+    return this.with({ state: to }, at);
+  }
+
+  private with(change: Partial<AgentClientData>, updatedAt: Date): AgentClient {
+    const current: AgentClientData = {
+      id: this.id,
+      clientId: this.clientId,
+      name: this.name,
+      ownerUserId: this.ownerUserId,
+      redirectUris: this.redirectUris,
+      grantTypes: this.grantTypes,
+      secretHash: this.secretHash,
+      state: this.state,
+      createdVia: this.createdVia,
+      requestedByUserId: this.requestedByUserId,
+      reviewedAt: this.reviewedAt,
+      fetchedAt: this.fetchedAt,
+      fetchTriedAt: this.fetchTriedAt,
+      changedSinceReview: this.changedSinceReview,
+    };
+    return AgentClient.create({ ...current, ...change }, new Timestamps(this.createdAt, updatedAt));
   }
 }

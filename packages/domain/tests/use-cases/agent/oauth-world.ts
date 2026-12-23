@@ -20,6 +20,8 @@ import {
   ProjectId,
   ProjectMember,
   RefreshAgentTokenUseCase,
+  RefreshClientMetadataUseCase,
+  RequestAgentClientUseCase,
   RevokeAgentTokenUseCase,
   Role,
   StartAuthorizationUseCase,
@@ -35,12 +37,14 @@ import { InMemoryAgentConsentDecisions } from '../../ports/agent/in-memory-agent
 import { InMemoryAgentConsentRequests } from '../../ports/agent/in-memory-agent-consent-requests';
 import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryAgentTokenRepository } from '../../ports/agent/in-memory-agent-token.repository';
+import { InMemoryClientMetadataFetcher } from '../../ports/agent/in-memory-client-metadata-fetcher';
 import { InMemoryProjectAgentPolicyRepository } from '../../ports/agent/in-memory-project-agent-policy.repository';
 import { InMemoryProjectEventPublisher } from '../../ports/events/in-memory-project-event-publisher';
 import { InMemoryStreamRegistry } from '../../ports/events/in-memory-stream-registry';
 import { InMemoryNotificationRepository } from '../../ports/notification/in-memory-notification.repository';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryClock } from '../../ports/time/in-memory-clock';
+import { InMemoryUserRepository } from '../../ports/user/in-memory-user.repository';
 import { agentWorkWorld } from '../../services/agent-work-world';
 
 export const NOW = new Date('2026-12-20T12:00:00.000Z');
@@ -148,6 +152,8 @@ export function authorizeQuery(overrides: Partial<Record<keyof AuthorizationQuer
 export async function oauthWorld() {
   const clock = new InMemoryClock(NOW);
   const clients = new InMemoryAgentClientRepository();
+  const pages = new InMemoryClientMetadataFetcher();
+  const users = new InMemoryUserRepository();
   const grants = new InMemoryAgentGrantRepository();
   const tokens = new InMemoryAgentTokenRepository();
   const codes = new InMemoryAgentAuthorizationCodeRepository();
@@ -188,10 +194,24 @@ export async function oauthWorld() {
     clock,
   });
   const issueTokens = new IssueAgentTokensUseCase(tokens, auditLogs, clock, LIFETIMES, ADDRESSES);
-  const startAuthorization = new StartAuthorizationUseCase({ clients, settings, clock, addresses: ADDRESSES, consentRequests });
+  const requestClient = new RequestAgentClientUseCase({ clients, auditLogs, clock });
+  const refreshMetadata = new RefreshClientMetadataUseCase({ clients, pages, auditLogs, clock });
+  const startAuthorization = new StartAuthorizationUseCase({
+    clients,
+    settings,
+    clock,
+    addresses: ADDRESSES,
+    requestClient,
+    refreshMetadata,
+    consentRequests,
+  });
   return {
     clock,
     clients,
+    pages,
+    users,
+    requestClient,
+    refreshMetadata,
     grants,
     tokens,
     codes,

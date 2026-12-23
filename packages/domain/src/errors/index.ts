@@ -67,6 +67,7 @@ export { InvalidAgentTokenError } from './agent/invalid-agent-token';
 export { AgentClientChangedError } from './agent/agent-client-changed';
 export { AgentItemsChangedError } from './agent/agent-items-changed';
 export { AgentGrantsChangedError } from './agent/agent-grants-changed';
+export { ClientPageRefusedError, type ClientPageFailure } from './agent/client-page-refused';
 export { AgentClientNotFoundError } from './agent/agent-client-not-found';
 export { GitOperationInProgressError } from './git/git-operation-in-progress';
 export { GitCommandFailedError } from './git/git-command-failed';

@@ -1,4 +1,4 @@
-import { AUDIT_AGENT_CLIENT_APPROVED, AUDIT_AGENT_CLIENT_REMOVED, AUDIT_AGENT_CLIENT_SUSPENDED } from '../../audit-actions';
+import { AUDIT_AGENT_CLIENT_APPROVED, AUDIT_AGENT_CLIENT_REINSTATED, AUDIT_AGENT_CLIENT_REMOVED, AUDIT_AGENT_CLIENT_SUSPENDED } from '../../audit-actions';
 import type { AgentClient } from '../../entities/agent/agent-client';
 import { AgentClientChangedError } from '../../errors/agent/agent-client-changed';
 import { AgentClientNotFoundError } from '../../errors/agent/agent-client-not-found';
@@ -48,10 +48,14 @@ export interface AgentClientAction {
   readonly context?: RequestContext;
 }
 
-/** A removal, carrying what the administrator was shown, so a change since refuses it. */
-export interface RemoveAgentClientCommand extends AgentClientAction {
+/** An approval of exactly what the administrator was shown. */
+export interface ApproveAgentClientCommand extends AgentClientAction {
   /** The client's `updatedAt` as shown. */
   readonly updatedAt: Date;
+}
+
+/** A removal, carrying what the administrator was shown, so a change since refuses it. */
+export interface RemoveAgentClientCommand extends ApproveAgentClientCommand {
   /** How many live grants the client had, as shown. */
   readonly grantCount: number;
 }
@@ -104,7 +108,24 @@ async function changeClient(
   return { success: true, value: changed };
 }
 
-/** Approves a pending client, or reinstates a suspended one, so users can grant it access. */
+/**
+ * Wraps a transition so that it applies only to the version the administrator was shown.
+ *
+ * @param updatedAt - The version shown.
+ * @param change - The transition.
+ * @returns The transition, refusing any other version.
+ */
+function asShown(updatedAt: Date, change: (client: AgentClient, at: Date) => AgentClient) {
+  return (current: AgentClient, at: Date): AgentClient => {
+    if (current.updatedAt.getTime() !== updatedAt.getTime()) throw new AgentClientChangedError();
+    return change(current, at);
+  };
+}
+
+/**
+ * Approves a pending client as the administrator was shown it, so users can grant it access. A client that changed
+ * since, or whose ID page was never read, is refused.
+ */
 export class ApproveAgentClientUseCase {
   /**
    * @param deps - Clients, grants, project events, audit and clock.
@@ -114,17 +135,36 @@ export class ApproveAgentClientUseCase {
   /**
    * Approves the client.
    *
-   * @param action - Who approves which client.
-   * @returns The approved client, "not found", or a transition error for an approved client.
+   * @param command - Who approves which client, and the version they were shown.
+   * @returns The approved client, "not found", "changed since shown", or a transition error for a client that is not
+   *   waiting or whose ID page was never read.
+   * @throws {Error} Only on a storage failure.
+   */
+  async execute(command: ApproveAgentClientCommand): Promise<Result<AgentClient, ClientChangeError>> {
+    const approve = asShown(command.updatedAt, (client, at) => client.approve(at));
+    const result = await changeClient(this.deps, command, approve, AUDIT_AGENT_CLIENT_APPROVED);
+    // A program sent back for approval by a review has grants, which work again now.
+    if (result.success) announceAgentsChanged(this.deps.events, await this.deps.grants.listForClient(command.agentClientId));
+    return result;
+  }
+}
+
+/** Lets a suspended client be used again; its unrevoked grants apply once more. */
+export class ReinstateAgentClientUseCase {
+  /**
+   * @param deps - Clients, grants, project events, audit and clock.
+   */
+  constructor(private readonly deps: ManageAgentClientsDependencies) {}
+
+  /**
+   * Reinstates the client.
+   *
+   * @param action - Who reinstates which client.
+   * @returns The approved client, "not found", or a transition error for a client not suspended.
    * @throws {Error} Only on a storage failure.
    */
   async execute(action: AgentClientAction): Promise<Result<AgentClient, ClientChangeError>> {
-    const result = await changeClient(
-      this.deps,
-      action,
-      (client, at) => (client.state === 'SUSPENDED' ? client.reinstate(at) : client.approve(at)),
-      AUDIT_AGENT_CLIENT_APPROVED,
-    );
+    const result = await changeClient(this.deps, action, (client, at) => client.reinstate(at), AUDIT_AGENT_CLIENT_REINSTATED);
     if (result.success) announceAgentsChanged(this.deps.events, await this.deps.grants.listForClient(action.agentClientId));
     return result;
   }
@@ -181,11 +221,8 @@ export class RemoveAgentClientUseCase {
     if (client.updatedAt.getTime() !== command.updatedAt.getTime() || grants.length !== command.grantCount) {
       return { success: false, error: new AgentClientChangedError() };
     }
-    const asShown = (current: AgentClient, at: Date): AgentClient => {
-      if (current.updatedAt.getTime() !== command.updatedAt.getTime()) throw new AgentClientChangedError();
-      return current.remove(at);
-    };
-    const removed = await changeClient(this.deps, command, asShown, AUDIT_AGENT_CLIENT_REMOVED);
+    const remove = asShown(command.updatedAt, (current, at) => current.remove(at));
+    const removed = await changeClient(this.deps, command, remove, AUDIT_AGENT_CLIENT_REMOVED);
     if (!removed.success) return removed;
     await this.deps.work.stop({ kind: 'client', agentClientId: client.id }, 'client_not_allowed');
     const options = { actorId: command.actorId, ...(command.context === undefined ? {} : { context: command.context }) };

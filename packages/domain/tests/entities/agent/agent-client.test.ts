@@ -157,12 +157,18 @@ describe('AgentClient', () => {
 
     it('keeps the path and host of a portless loopback registration exact', () => {
       expect(client.allowsRedirectUri('http://127.0.0.1:51234/other')).toBe(false);
-      expect(client.allowsRedirectUri('http://[::1]:51234/cb')).toBe(false);
+      expect(client.allowsRedirectUri('http://localhost:51234/cb')).toBe(false);
     });
 
-    it('matches a loopback registration with a port exactly', () => {
+    it('ignores the port of a loopback registration that names one', () => {
       expect(client.allowsRedirectUri('http://[::1]:9000/cb')).toBe(true);
-      expect(client.allowsRedirectUri('http://[::1]:9001/cb')).toBe(false);
+      expect(client.allowsRedirectUri('http://[::1]:9001/cb')).toBe(true);
+      expect(client.allowsRedirectUri('http://[::1]/cb')).toBe(true);
+      expect(client.allowsRedirectUri('http://[::1]:9000/other')).toBe(false);
+    });
+
+    it('never ignores the port of a website', () => {
+      expect(client.allowsRedirectUri('https://agent.example.com:8443/callback?x=1')).toBe(false);
     });
 
     it('refuses something that is not a URL', () => {
@@ -178,9 +184,10 @@ describe('AgentClient', () => {
         expect(local.allowsRedirectUri('http://localhost:65535/callback')).toBe(true);
       });
 
-      it('with a port matches that port only', () => {
+      it('with a port matches any port too', () => {
         expect(local.allowsRedirectUri('http://localhost:7000/fixed')).toBe(true);
-        expect(local.allowsRedirectUri('http://localhost:7001/fixed')).toBe(false);
+        expect(local.allowsRedirectUri('http://localhost:7001/fixed')).toBe(true);
+        expect(local.allowsRedirectUri('http://localhost/fixed')).toBe(true);
       });
 
       it.each([
@@ -239,6 +246,133 @@ describe('AgentClient', () => {
       const pending = build();
       pending.approve(at);
       expect(pending.state).toBe('PENDING');
+    });
+  });
+
+  describe('a program with an ID page', () => {
+    const PAGE = 'https://agent.example.com/id.json';
+    const at = new Date('2026-12-01T10:00:00Z');
+    const later = (ms: number): Date => new Date(at.getTime() + ms);
+    const HOUR = 3_600_000;
+    const content = { name: 'Agent', redirectUris: ['http://127.0.0.1/cb', 'https://agent.example.com/cb'] };
+
+    const requested = (overrides: Partial<AgentClientData> = {}): AgentClient =>
+      build({ clientId: PAGE, name: 'agent.example.com', redirectUris: [], createdVia: 'METADATA_DOCUMENT', requestedByUserId: OWNER, ...overrides });
+    const approved = (): AgentClient => requested().review(content, at).approve(at);
+
+    it('is verified by its page, and a client with a plain id is not', () => {
+      expect(requested().identity).toBe('verified');
+      expect(requested().idPage?.host).toBe('agent.example.com');
+      expect(build().identity).toBe('claimed');
+      expect(build().idPage).toBeNull();
+    });
+
+    it.each<[string, Partial<AgentClientData>]>([
+      ['a requested client with a plain id', { createdVia: 'METADATA_DOCUMENT' }],
+      ['an added client with an ID page', { clientId: PAGE }],
+      ['a self-registered client with an ID page', { clientId: PAGE, createdVia: 'DYNAMIC_REGISTRATION' }],
+      ['a client with an ID page and a secret', { clientId: PAGE, createdVia: 'PRECONFIGURED', secretHash: 'a'.repeat(64) }],
+      ['an approved client whose page was never read', { clientId: PAGE, createdVia: 'METADATA_DOCUMENT', redirectUris: [], state: 'APPROVED' }],
+      ['a preconfigured client with a plain id and no return address', { createdVia: 'PRECONFIGURED', redirectUris: [] }],
+    ])('refuses %s', (_case, overrides) => {
+      expect(() => build(overrides)).toThrow(ValidationError);
+    });
+
+    it('may come with the installation, with an ID page or a plain id', () => {
+      expect(build({ createdVia: 'PRECONFIGURED', clientId: PAGE, state: 'APPROVED' }).isUsable()).toBe(true);
+      expect(build({ createdVia: 'PRECONFIGURED', state: 'APPROVED' }).isUsable()).toBe(true);
+    });
+
+    it('cannot be approved before its page was read, and allows no return address', () => {
+      expect(requested().isUnread()).toBe(true);
+      expect(() => requested().approve(at)).toThrow(AgentStateTransitionError);
+      expect(requested().allowsRedirectUri('http://127.0.0.1/cb')).toBe(false);
+    });
+
+    it('takes name and return addresses from a review, and can then be approved', () => {
+      const reviewed = requested().review(content, at);
+      expect(reviewed).toMatchObject({ ...content, state: 'PENDING', reviewedAt: at, fetchedAt: at, changedSinceReview: false });
+      expect(reviewed.requestedByUserId).toEqual(OWNER);
+      expect(reviewed.approve(at).isUsable()).toBe(true);
+    });
+
+    it('gives every review a later version, even within one millisecond', () => {
+      const first = requested().review(content, at);
+      expect(first.review(content, at).updatedAt.getTime()).toBeGreaterThan(first.updatedAt.getTime());
+    });
+
+    it('waits for approval again when a review of an approved program finds another name or place', () => {
+      expect(approved().review(content, later(1)).state).toBe('APPROVED');
+      expect(approved().review({ ...content, redirectUris: ['http://127.0.0.1:99/x', 'https://agent.example.com/y'] }, later(1)).state).toBe('APPROVED');
+      expect(approved().review({ ...content, name: 'Other' }, later(1)).state).toBe('PENDING');
+      expect(approved().review({ ...content, redirectUris: ['https://other.example.com/cb'] }, later(1)).state).toBe('PENDING');
+    });
+
+    it('stays suspended through a review', () => {
+      expect(approved().suspend(at).review({ ...content, name: 'Other' }, later(1))).toMatchObject({ state: 'SUSPENDED', name: 'Other' });
+    });
+
+    it('refuses the review of a removed client and of one with no page', () => {
+      expect(() => requested().remove(at).review(content, at)).toThrow(AgentStateTransitionError);
+      expect(() => build().review(content, at)).toThrow(AgentStateTransitionError);
+    });
+
+    it('is due for another read once its copy is older than 24 hours, and one claim holds for ten minutes', () => {
+      const client = approved();
+      expect(client.claimPageRead(later(24 * HOUR))).toBeNull();
+      const due = later(24 * HOUR + 1);
+      const claimed = client.claimPageRead(due);
+      expect(claimed?.fetchTriedAt).toEqual(due);
+      expect(claimed?.updatedAt).toEqual(client.updatedAt);
+      expect(claimed?.claimPageRead(new Date(due.getTime() + 599_999))).toBeNull();
+      expect(claimed?.claimPageRead(new Date(due.getTime() + 600_000))).not.toBeNull();
+    });
+
+    it('is never due while it is not approved or has no page', () => {
+      const due = later(48 * HOUR);
+      expect(requested().claimPageRead(due)).toBeNull();
+      expect(approved().suspend(at).claimPageRead(due)).toBeNull();
+      expect(build().approve(at).claimPageRead(due)).toBeNull();
+    });
+
+    it('is due at once when it came with the installation and was never read', () => {
+      const shipped = build({ clientId: PAGE, createdVia: 'PRECONFIGURED', state: 'APPROVED' });
+      expect(shipped.claimPageRead(at)).not.toBeNull();
+    });
+
+    it('uses new ports and paths of the same places after an automatic read', () => {
+      const client = approved();
+      const redirectUris = ['http://127.0.0.1:4000/new', 'https://agent.example.com/new'];
+      const refreshed = client.refresh({ ...content, redirectUris }, later(1));
+      expect(refreshed).toMatchObject({ redirectUris, changedSinceReview: false, fetchedAt: later(1), state: 'APPROVED' });
+      expect(refreshed.reviewedAt).toEqual(at);
+    });
+
+    it.each([
+      ['name', { ...content, name: 'Other' }],
+      ['added host', { ...content, redirectUris: [...content.redirectUris, 'https://evil.example/cb'] }],
+      ['scheme', { ...content, redirectUris: ['https://127.0.0.1/cb', 'https://agent.example.com/cb'] }],
+      ['website port', { ...content, redirectUris: ['http://127.0.0.1/cb', 'https://agent.example.com:8443/cb'] }],
+      ['missing host', { ...content, redirectUris: ['https://agent.example.com/cb'] }],
+    ])('flags another %s after an automatic read and keeps the reviewed copy', (_case, changed) => {
+      const refreshed = approved().refresh(changed, later(1));
+      expect(refreshed).toMatchObject({ ...content, changedSinceReview: true, state: 'APPROVED' });
+      expect(refreshed.updatedAt.getTime()).toBeGreaterThan(at.getTime());
+      const back = refreshed.refresh(content, later(2));
+      expect(back.changedSinceReview).toBe(false);
+    });
+
+    it('keeps its version when an automatic read finds nothing new', () => {
+      const refreshed = approved().refresh(content, later(1));
+      expect(refreshed.updatedAt).toEqual(at);
+      expect(refreshed.fetchedAt).toEqual(later(1));
+    });
+
+    it('ignores an automatic read that ends after a suspension or a later review', () => {
+      const suspended = approved().suspend(at);
+      expect(suspended.refresh({ ...content, name: 'Other' }, later(1))).toBe(suspended);
+      const reviewed = approved().review(content, later(5));
+      expect(reviewed.refresh({ ...content, name: 'Other' }, later(1))).toBe(reviewed);
     });
   });
 });

@@ -18,6 +18,7 @@ import {
   Timestamps,
   UserId,
 } from '../../../src';
+import type { AgentClientData } from '../../../src';
 import { InMemoryAgentChangeMarkerRepository } from './in-memory-agent-change-marker.repository';
 import { InMemoryAgentClientRepository } from './in-memory-agent-client.repository';
 import { InMemoryAgentGrantRepository } from './in-memory-agent-grant.repository';
@@ -29,7 +30,7 @@ import { InMemoryAgentEditIntentRepository } from './in-memory-agent-edit-intent
 import { InMemoryAuditLogRepository } from '../admin/in-memory-audit-log.repository';
 import { describeAgentChangeMarkerRepositoryContract } from './agent-change-marker-repository.contract';
 import { describeAgentClientRepositoryContract } from './agent-client-repository.contract';
-import type { ClientSnapshot } from './agent-client-repository.contract';
+import type { ClientSnapshot, PageSnapshot } from './agent-client-repository.contract';
 import { describeAgentGrantRepositoryContract } from './agent-grant-repository.contract';
 import type { GrantContractProject, GrantContractUser, GrantSnapshot } from './agent-grant-repository.contract';
 import { describeAgentUsageRepositoryContract } from './agent-usage-repository.contract';
@@ -89,6 +90,42 @@ function clientSnapshot(client: AgentClient | null): ClientSnapshot | null {
     createdVia: client.createdVia,
     createdAt: client.createdAt,
   };
+}
+
+/**
+ * Builds a client with an ID page, by default one that somebody asked for and nobody reviewed.
+ *
+ * @param address - The page's address.
+ * @param overrides - Fields to replace.
+ * @returns The client.
+ */
+function pageClient(address: string, overrides: Partial<AgentClientData>): AgentClient {
+  const createdAt = new Date('2026-11-01T00:00:00Z');
+  return AgentClient.create({
+    id: AgentClientId.create(randomUUID()),
+    clientId: address,
+    name: 'agent.example.com',
+    ownerUserId: null,
+    redirectUris: [],
+    grantTypes: ['authorization_code', 'refresh_token'],
+    secretHash: null,
+    state: 'PENDING',
+    createdVia: 'METADATA_DOCUMENT',
+    ...overrides,
+  }, new Timestamps(createdAt, createdAt));
+}
+
+/**
+ * Snapshots what an ID page adds to a client.
+ *
+ * @param stored - The stored client, or null.
+ * @returns Its fields in contract form.
+ */
+function pageSnapshot(stored: AgentClient | null): PageSnapshot | null {
+  if (stored === null) return null;
+  const { state, createdVia, redirectUris, requestedByUserId, reviewedAt, fetchedAt, fetchTriedAt, changedSinceReview } = stored;
+  const requestedBy = Object.entries(USERS).find(([, id]) => id.equals(requestedByUserId))?.[0] ?? null;
+  return { state, createdVia, redirectUris, requestedBy, reviewedAt, fetchedAt, fetchTriedAt, changedSinceReview };
 }
 
 /**
@@ -160,6 +197,19 @@ describeAgentClientRepositoryContract(async () => {
     findById: async (id) => clientSnapshot(await repository.findById(AgentClientId.create(id))),
     findByClientId: async (clientId) => clientSnapshot(await repository.findByClientId(clientId)),
     listAll: async () => clientIds(await repository.listAll()),
+    addPreconfigured: (address, names) =>
+      Promise.all(names.map((name) => repository.add(pageClient(address, { name, state: 'APPROVED', createdVia: 'PRECONFIGURED', redirectUris: ['http://127.0.0.1/cb'] })))),
+    request: (requests, limits) =>
+      Promise.all(requests.map(({ address, user }) => repository.addRequest(pageClient(address, { requestedByUserId: USERS[user] }), limits))),
+    async readTwice(address, times) {
+      const stored = await repository.findByClientId(address);
+      if (stored === null) throw new Error('missing client');
+      const redirectUris = ['http://127.0.0.1/cb'];
+      await repository.change(stored.id, (client) => client.review({ name: 'Agent', redirectUris }, times.reviewed).approve(times.reviewed));
+      await repository.change(stored.id, (client) => client.claimPageRead(times.readAgain) ?? client);
+      await repository.change(stored.id, (client) => client.refresh({ name: 'Renamed', redirectUris }, times.readAgain));
+    },
+    findPage: async (address) => pageSnapshot(await repository.findByClientId(address)),
   };
 });
 
