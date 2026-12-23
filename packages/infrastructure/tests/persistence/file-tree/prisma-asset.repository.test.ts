@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { Asset, AssetRepository, FilePath, MimeType, UserRepository, ProjectRepository, Project, FileNodeId } from '@asciidocollab/domain';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,6 +31,11 @@ describe('PrismaAssetRepository', () => {
   afterAll(async () => {
     await stopTestContainer(container);
   });
+
+  /** The test database's address, for a client with a pool of its own. */
+  function databaseUrl(): string {
+    return `postgresql://test:test@${container.container.getHost()}:${container.container.getMappedPort(5432)}/test`;
+  }
 
   beforeEach(async () => {
     await client.asset.deleteMany();
@@ -185,22 +191,31 @@ describe('PrismaAssetRepository', () => {
       const { project, fileNodeId } = await oldAsset();
       const replacement = new Asset(fileNodeId, MimeType.create('image/png'), 3n, undefined, null, NEW_DIGEST);
       let placedBytes: string | undefined;
+      // The replacement runs on a pool of its own, whose connection this test kills: when the kill reaches a
+      // COMMIT already sent, the Prisma pg adapter hands the dead connection back to its pool, where the next
+      // query would fail on it. Killed by name, so no other connection is touched.
+      const doomedName = `asset-replace-${randomUUID()}`;
+      const doomed = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl(), application_name: doomedName }) });
 
-      await expect(
-        repo.replaceIfSha256(replacement, OLD_DIGEST, async () => {
-          const staged = await store.stage(project.id, PATH, Buffer.from('new'));
-          return {
-            discard: () => staged.discard(),
-            async place() {
-              const placed = await staged.place();
-              placedBytes = await bytesOf(project);
-              // Ends the replacement's own connection, so its transaction can no longer commit.
-              await client.$queryRaw`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle in transaction' AND pid <> pg_backend_pid()`;
-              return placed;
-            },
-          };
-        }),
-      ).rejects.toThrow();
+      try {
+        await expect(
+          new PrismaAssetRepository(doomed).replaceIfSha256(replacement, OLD_DIGEST, async () => {
+            const staged = await store.stage(project.id, PATH, Buffer.from('new'));
+            return {
+              discard: () => staged.discard(),
+              async place() {
+                const placed = await staged.place();
+                placedBytes = await bytesOf(project);
+                // Ends the replacement's own connection, so its transaction can no longer commit.
+                await client.$queryRaw`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = ${doomedName} AND state = 'idle in transaction'`;
+                return placed;
+              },
+            };
+          }),
+        ).rejects.toThrow();
+      } finally {
+        await doomed.$disconnect();
+      }
 
       expect(placedBytes).toBe('new');
       expect(await digestOf(fileNodeId)).toBe(OLD_DIGEST);
