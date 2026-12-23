@@ -14,6 +14,9 @@ const INITIALIZE = {
   params: { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'raw', version: '1' } },
 };
 
+/** The body of an MCP `tools/list` request. */
+const TOOLS_LIST = { jsonrpc: '2.0', id: 2, method: 'tools/list' };
+
 /** The headers every Streamable HTTP POST carries. */
 const MCP_POST = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
 
@@ -148,6 +151,58 @@ describe('the MCP server over Streamable HTTP', () => {
 
     expect(first.status).toBe(200);
     expect(replayed.status).toBe(401);
+  });
+
+  it('remembers no proof from a caller who shows no live credential, so a flood cannot lock the agents out', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxRememberedProofs: 10, failedAuthentication: { max: 1000, windowMs: 60_000 } });
+    meRoute(h);
+    const stranger = { ...h.agent(GRANT), token: 'never-issued' };
+    const statuses = new Set<number>();
+    for (let round = 0; round < 10; round += 1) {
+      const opening = await post(h, h.authHeaders(stranger));
+      const unknown = await post(h, { ...h.authHeaders(stranger), 'mcp-session-id': '550e8400-e29b-41d4-a716-446655440999' }, TOOLS_LIST);
+      const sessionless = await post(h, h.authHeaders(stranger), TOOLS_LIST);
+      for (const response of [opening, unknown, sessionless]) statuses.add(response.status);
+    }
+
+    const { client } = await h.connect(h.agent(GRANT));
+    const tools = await client.listTools();
+
+    expect([...statuses].toSorted()).toEqual([400, 401, 404]);
+    expect(tools.tools.length).toBeGreaterThan(0);
+    await client.close();
+  });
+
+  it('counts a request on a session it does not know, and one that opens none, as a failed authentication', async () => {
+    await h.stop();
+    h = await startMcpHarness({ failedAuthentication: { max: 3, windowMs: 60_000 } });
+    meRoute(h);
+    const agent = h.agent(GRANT);
+    const statuses: number[] = [];
+    for (const sessionId of ['550e8400-e29b-41d4-a716-446655440998', '550e8400-e29b-41d4-a716-446655440999', undefined, undefined]) {
+      const response = await post(h, { ...h.authHeaders(agent), ...(sessionId === undefined ? {} : { 'mcp-session-id': sessionId }) }, TOOLS_LIST);
+      statuses.push(response.status);
+    }
+
+    expect(statuses).toEqual([404, 404, 400, 429]);
+  });
+
+  it('still refuses a proof replayed on an open session, whether its token was the opening one or a renewed one', async () => {
+    const agent = h.agent(GRANT);
+    const { client, transport } = await h.connect(agent);
+    const onSession = { 'mcp-session-id': transport.sessionId ?? '', 'mcp-protocol-version': LATEST_PROTOCOL_VERSION };
+    const headers = { ...h.authHeaders(agent), ...onSession };
+    const first = await post(h, headers, TOOLS_LIST);
+    const replayed = await post(h, headers, TOOLS_LIST);
+    agent.token = 'renewed-token';
+    h.api.issueMcpToken(agent.token, GRANT, agent.key.thumbprint);
+    const renewedHeaders = { ...h.authHeaders(agent), ...onSession };
+    const renewed = await post(h, renewedHeaders, TOOLS_LIST);
+    const renewedReplayed = await post(h, renewedHeaders, TOOLS_LIST);
+
+    expect([first.status, replayed.status, renewed.status, renewedReplayed.status]).toEqual([200, 401, 200, 401]);
+    await client.close();
   });
 
   it('limits failed authentications per address', async () => {

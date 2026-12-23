@@ -116,6 +116,12 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       default: 20_971_520,
       env: 'ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES',
     },
+    maxRememberedProofs: {
+      doc: 'Proofs of live credentials remembered against replay; past it requests are refused until old ones age out.',
+      format: positive,
+      default: 100_000,
+      env: 'ASCIIDOCOLLAB_MCP_MAX_REMEMBERED_PROOFS',
+    },
     trustProxy: {
       doc: 'Believe the first X-Forwarded-For entry, as behind the edge proxy.',
       format: Boolean,
@@ -153,6 +159,7 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       streamMaxAgeMs: config.get('streamMaxAgeMs'),
       failedAuthentication: { max: config.get('failedAuthMax'), windowMs: config.get('failedAuthWindowMs') },
       maxUploadBytes: config.get('maxUploadBytes'),
+      maxRememberedProofs: config.get('maxRememberedProofs'),
       trustProxy: config.get('trustProxy'),
     },
   };

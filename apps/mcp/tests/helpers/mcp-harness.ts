@@ -83,6 +83,7 @@ export const TEST_SETTINGS: McpServerSettings = {
   streamMaxAgeMs: 2 * 60 * 60_000,
   failedAuthentication: { max: 30, windowMs: 60_000 },
   maxUploadBytes: 1_048_576,
+  maxRememberedProofs: 100_000,
   trustProxy: false,
 };
 

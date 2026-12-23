@@ -1003,7 +1003,7 @@ the public URL, `http://localhost:3000/mcp`, and the development web app routes 
 | `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES`| The upload limit it shares with the API; its request body limit is the base64 size of it plus 64 KiB, at least 4 MiB         |
 
 Its limits (sessions, sessions per grant, requests in progress, subscriptions, idle time, stream age, failed
-authentications) are listed with their defaults in `.env.example`.
+authentications, proofs remembered against replay) are listed with their defaults in `.env.example`.
 
 It names the assistant's address, the one it counts failures under, in `X-Forwarded-For` on every call to the API.
 The API believes it only from the addresses in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` (comma-separated addresses

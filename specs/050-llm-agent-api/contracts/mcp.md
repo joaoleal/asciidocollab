@@ -13,9 +13,11 @@
   the MCP token ([oauth.md](./oauth.md)). It has no database access and imports no domain use case: everything goes through the agent API,
   so outcomes and audit records are identical (US7 scenario 2).
 - Each MCP request authenticates on its own, without `/oauth/introspect` ([research D24](../research.md)): the agent's
-  DPoP proof is checked locally (`htu` = the MCP URL, `ath`, age, `jti` not seen before); a token matching the hash
-  of the one the session last exchanged, under the same key, is admitted; any other token is exchanged and
-  `GET /agent/v1/me` must name the session's grant, or the session ends. A revoked or expired MCP token is noticed
+  DPoP proof is checked locally (`htu` = the MCP URL, `ath`, age); a token matching the hash of the one the session
+  last exchanged, under the same key, is admitted once its `jti` is found not seen before; any other token is exchanged and
+  `GET /agent/v1/me` must name the session's grant, or the session ends. A proof's `jti` is remembered only after the token is shown live, by the session or by an
+  exchange the API accepted (the API refuses a forwarded proof it saw before), so a caller without a live token
+  never fills the memory; a request naming an unknown session, or none, counts as a failed authentication. A revoked or expired MCP token is noticed
   when its exchanged token, revoked with it, is refused.
 - Every call to the API, the exchange included, carries `X-Forwarded-For` with the agent's address as this server
   worked it out (the first `X-Forwarded-For` entry behind the edge proxy, else the connecting address), never one the

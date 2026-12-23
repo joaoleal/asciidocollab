@@ -20,13 +20,15 @@ exchanged is refused. The MCP token is never sent to the agent interface (no tok
 `src/agent-api-client.ts` owns all of this; nothing else talks to the API.
 
 **Every request authenticates.** A session id is never a credential: each MCP request carries its own token and
-proof, the proof is checked here (`src/dpop.ts`, `node:crypto`, no JOSE library) and its `jti` remembered, and a
-token other than the one the session was opened with is exchanged and must belong to the same grant, or the
+proof, the proof is checked here (`src/dpop.ts`, `node:crypto`, no JOSE library), its `jti` remembered once the token is
+shown live (the session's own token, or an exchange the API accepted; never before, or a flood of self-signed proofs
+would fill the memory), and a token other than the one the session was opened with is exchanged and must belong to the same grant, or the
 session is dropped (`GET /me` names the grant). The process's own DPoP key is generated at start and never stored. It
 does not call `/oauth/introspect`: a token's liveness reaches it through the exchanged token, which dies with it.
 
 **Bounded.** Sessions in total and per grant, requests in progress per session, subscriptions per session, idle
-time, stream age (two hours at most), failed authentications per address, and the request body (derived from the
+time, stream age (two hours at most), failed authentications per address (a request naming an unknown session or
+none counts as one), proofs remembered against replay, and the request body (derived from the
 instance upload limit by `bodyLimitFor`) are all limits in `src/config.ts`. Subscriptions share one agent event stream
 per project; a stream that ends while no exchanged token is held waits for the next request's credentials.
 
