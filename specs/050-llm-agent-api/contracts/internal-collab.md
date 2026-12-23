@@ -52,7 +52,9 @@ directly (no collaboration server, or bytes that are not text), the same check r
 the write is conditional: the document row is matched on the content id read with the file and held while the new
 bytes are staged and renamed into place, then committed with a new content id, as a binary replacement is matched
 on its digest. Of two saves made against the same version, from one API process or several, exactly one lands; the
-other waits for the row, finds the content id changed and is refused with the version the first wrote.
+other waits for the row, finds the content id changed and is refused with the version the first wrote; when the
+first wrote this very text, the second is answered as saved with the content id stored (the ETag a later `HEAD`
+sees) and, having written nothing, is not recorded as a save.
 The `keepalive` saves an editor sends as it closes or the page unloads name the version too. Cross-origin (the dev
 and e2e stacks; production serves web and API on one origin) a `PUT` is preflighted with or without the header, as
 `PUT` is not a CORS-safelisted method, so the header costs no extra request; moving the version into the query would

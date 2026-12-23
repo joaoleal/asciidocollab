@@ -157,30 +157,36 @@ export class SaveDocumentContentUseCase {
       document.mimeType,
       new Timestamps(document.createdAt, new Date()),
     );
+    // The document as stored once the text is in place: this save's, or that of an identical save that came first.
+    let landed = updated;
     if (this.collaborativeContentSaver === undefined || !isEditableTextContent(saved)) {
       const written = await this.writeDirectly(projectId, fileNode.path, document, updated, stored, saved, baseVersion);
-      if (written !== null) return { success: false, error: written };
+      if (!(written instanceof Document)) return { success: false, error: written };
+      landed = written;
     } else {
       const handedOff = await this.handOff(this.collaborativeContentSaver, projectId, document, saved, baseVersion);
       if (handedOff !== null) return { success: false, error: handedOff };
       const recorded = await this.storeContentId(updated, projectId);
       if (recorded !== null) return { success: false, error: recorded };
     }
-    await recordAuditSuccess(
-      this.auditLogRepo,
-      {
-        actorId,
-        projectId,
-        action: AUDIT_FILE_SAVED,
-        resourceType: 'FileNode',
-        resourceId: fileNodeId.value,
-        metadata: { path: fileNode.path.value, sizeBytes: saved.length },
-        context,
-      },
-      this.logger,
-    );
+    // A save that found its text already saved by another wrote nothing: that one is the save recorded.
+    if (landed === updated) {
+      await recordAuditSuccess(
+        this.auditLogRepo,
+        {
+          actorId,
+          projectId,
+          action: AUDIT_FILE_SAVED,
+          resourceType: 'FileNode',
+          resourceId: fileNodeId.value,
+          metadata: { path: fileNode.path.value, sizeBytes: saved.length },
+          context,
+        },
+        this.logger,
+      );
+    }
 
-    return { success: true, value: { contentId: updated.contentId.value, version: textVersion(saved.toString('utf8')) } };
+    return { success: true, value: { contentId: landed.contentId.value, version: textVersion(saved.toString('utf8')) } };
   }
 
   /**
@@ -209,7 +215,8 @@ export class SaveDocumentContentUseCase {
    * in one step with storing the new one, so of two saves made against the same version, whichever API
    * process serves them, exactly one lands and the other is refused with the version the first wrote.
    *
-   * @returns Null once written; "text changed", nothing written, when the file moved on from `baseVersion`;
+   * @returns The document as stored once written, or as another save that wrote the same text stored it;
+   *   "text changed", nothing written, when the file moved on from `baseVersion`;
    *   "not found" when the file cannot be written or the document is gone; "outcome unknown" when the file was
    *   written but its new content id could not be stored.
    */
@@ -221,7 +228,7 @@ export class SaveDocumentContentUseCase {
     stored: Buffer | null,
     saved: Buffer,
     baseVersion: string | undefined,
-  ): Promise<TextChangedError | FileNodeNotFoundError | ApplyOutcomeUnknownError | null> {
+  ): Promise<Document | TextChangedError | FileNodeNotFoundError | ApplyOutcomeUnknownError> {
     const notFound = new FileNodeNotFoundError(document.fileNodeId.value);
     const current = movedOnFrom(baseVersion, stored, saved);
     if (current !== null) return new TextChangedError(current);
@@ -230,16 +237,18 @@ export class SaveDocumentContentUseCase {
         await this.fileStore.write(projectId, path, saved);
       } else {
         const replaced = await this.documentRepo.replaceIfContentId(updated, document.contentId, () => this.fileStore.stage(projectId, path, saved));
-        if (replaced) return null;
-        // Another save landed since the file was read: it is the version this one is refused against.
+        if (replaced) return updated;
+        // Another save landed since the file was read: it is the version this one is refused against, unless
+        // it saved this very text, whose stored document then answers for both.
         const now = await this.fileStore.read(projectId, path);
-        if (now === null || (await this.documentRepo.findById(document.id)) === null) return notFound;
-        return now.equals(saved) ? null : new TextChangedError(textVersion(now.toString('utf8')));
+        const winner = await this.documentRepo.findById(document.id);
+        if (now === null || winner === null) return notFound;
+        return now.equals(saved) ? winner : new TextChangedError(textVersion(now.toString('utf8')));
       }
     } catch {
       return notFound;
     }
-    return this.storeContentId(updated, projectId);
+    return (await this.storeContentId(updated, projectId)) ?? updated;
   }
 
   /**

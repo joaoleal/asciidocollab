@@ -698,6 +698,21 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
     expect(await inFile()).toBe(SAVED);
   });
 
+  it('answers both of two identical saves from the same version with the content id stored, recording the save once', async () => {
+    const { useCase, contentVersion, savesRecorded } = await world({ collaborative: false });
+
+    const results = await Promise.all(
+      [SAVED, SAVED].map((text) => useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(text), undefined, textVersion(LOADED))),
+    );
+
+    const stored = await contentVersion();
+    expect(results).toEqual([
+      { success: true, value: { contentId: stored, version: textVersion(SAVED) } },
+      { success: true, value: { contentId: stored, version: textVersion(SAVED) } },
+    ]);
+    expect(await savesRecorded()).toBe(1);
+  });
+
   it('replaces the text as before when the save names no version', async () => {
     const { useCase, live } = await world({ collaborative: true });
     live.typeAtEnd(projectId5, yjsStateId5, AGENT_EDITED, '');
