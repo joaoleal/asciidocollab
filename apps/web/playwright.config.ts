@@ -1,4 +1,6 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
+import { suiteWorkerCount } from './playwright-workers';
 
 const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? 'http://localhost:3000';
 
@@ -117,9 +119,13 @@ export default defineConfig({
   // 3 keeps the collab server within sync budget under gate load — 4 still let the post-navigation
   // re-sync lag past even the generous per-spec waits (observed as retried "preview render" / restore
   // flakes) — while staying reasonably fast. The cap is applied UNCONDITIONALLY (not only under CI): a
-  // bare local `npx playwright test` must not oversubscribe either. Override with PLAYWRIGHT_WORKERS
-  // when you know the run won't contend (e.g. a single spec).
-  workers: process.env.PLAYWRIGHT_WORKERS ? Number(process.env.PLAYWRIGHT_WORKERS) : 3,
+  // bare local `npx playwright test` must not oversubscribe either.
+  //
+  // Below the cap, the machine decides: the browsers share it with the whole stack, and on CI's
+  // 4-core runner three workers made typing 10-20× slower than on a desktop, so the two-browser
+  // specs ran out of time. See `playwright-workers.ts`. Override with PLAYWRIGHT_WORKERS when you
+  // know the run won't contend (e.g. a single spec).
+  workers: suiteWorkerCount({ cores: availableParallelism(), requested: process.env.PLAYWRIGHT_WORKERS }),
   // `line` for readable console output everywhere; in CI also emit the self-contained HTML report
   // (traces/screenshots are copied into playwright-report/) that the workflow uploads as an artifact
   // for debugging failures. `open: 'never'` so a failing CI run doesn't try to launch a browser.

@@ -131,6 +131,7 @@ model {
     e2e = job 'End to end' {
       style { icon bootstrap:window }
       summary 'Playwright, on the whole stack.'
+      description 'Runs as many workers as the runner has cores to spare beside the stack. Uploads the report, and the logs of the servers when it fails.'
     }
     pdfParity = job 'PDF parity' {
       style { icon bootstrap:file-earmark-pdf }

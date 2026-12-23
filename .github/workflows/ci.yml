@@ -297,7 +297,11 @@ jobs:
           ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:asciidocollab@localhost:5432/asciidocollab
 
       - name: Start API server
-        run: nohup pnpm --filter @asciidocollab/api start &
+        # Each server logs to its own file, uploaded when the job fails: a slow or stuck spec can then
+        # be read against what the API, collab server and git worker were doing at that moment.
+        run: |
+          mkdir -p "$RUNNER_TEMP/stack-logs"
+          nohup pnpm --filter @asciidocollab/api start > "$RUNNER_TEMP/stack-logs/api.log" 2>&1 &
         env:
           NODE_ENV: test
           ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:asciidocollab@localhost:5432/asciidocollab
@@ -356,7 +360,7 @@ jobs:
           ASCIIDOCOLLAB_COLLAB_API_INTERNAL_URL: http://127.0.0.1:4001
 
       - name: Start collaboration server
-        run: nohup pnpm --filter @asciidocollab/collab start &
+        run: nohup pnpm --filter @asciidocollab/collab start > "$RUNNER_TEMP/stack-logs/collab.log" 2>&1 &
         env:
           ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:asciidocollab@localhost:5432/asciidocollab
           ASCIIDOCOLLAB_COLLAB_PORT: 4002
@@ -383,8 +387,8 @@ jobs:
 
       - name: Start the local git remote and the git worker
         run: |
-          nohup node scripts/dev-git-remote.mjs &
-          nohup pnpm --filter @asciidocollab/git-worker start &
+          nohup node scripts/dev-git-remote.mjs > "$RUNNER_TEMP/stack-logs/git-remote.log" 2>&1 &
+          nohup pnpm --filter @asciidocollab/git-worker start > "$RUNNER_TEMP/stack-logs/git-worker.log" 2>&1 &
           until (exec 3<>/dev/tcp/127.0.0.1/4020) 2>/dev/null; do sleep 1; done
           until (exec 3<>/dev/tcp/127.0.0.1/4010) 2>/dev/null; do sleep 1; done
           echo "Git remote and git worker are ready."
@@ -404,7 +408,7 @@ jobs:
           NEXT_PUBLIC_COLLAB_URL: ws://localhost:4002
 
       - name: Start Next.js
-        run: nohup pnpm --filter @asciidocollab/web start &
+        run: nohup pnpm --filter @asciidocollab/web start > "$RUNNER_TEMP/stack-logs/web.log" 2>&1 &
         env:
           NEXT_PUBLIC_API_URL: http://localhost:4000
           NEXT_PUBLIC_COLLAB_URL: ws://localhost:4002
@@ -435,6 +439,15 @@ jobs:
           retention-days: 7
           # The E2E step can fail before Playwright emits a report (e.g. stack bring-up fails); with
           # `if: always()` the upload still runs, so don't warn when there is genuinely nothing.
+          if-no-files-found: ignore
+
+      - name: Upload the stack's server logs
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-stack-logs
+          path: ${{ runner.temp }}/stack-logs/
+          retention-days: 7
           if-no-files-found: ignore
 
   # ── PDF reference parity (fidelity oracle) ─────────────────────────────────

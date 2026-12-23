@@ -18,7 +18,7 @@ import {
 //    `detached`).
 
 const PASSAGE = 'COMMENTED PASSAGE alpha bravo charlie';
-const BIG_BLOCK = `${Array.from({ length: 15 }, (_, index) => `Inserted context line ${index} lorem ipsum`).join('\n')}\n`;
+const BIG_BLOCK_LINES = Array.from({ length: 15 }, (_, index) => `Inserted context line ${index} lorem ipsum`);
 
 test.describe('Review anchoring — survives edits above and passage deletion', () => {
   test.beforeAll(async () => {
@@ -64,7 +64,13 @@ test.describe('Review anchoring — survives edits above and passage deletion', 
       const contentB = pageB.locator('.cm-editor .cm-content');
       await contentB.click();
       await pageB.keyboard.press('Control+Home');
-      await pageB.keyboard.type(BIG_BLOCK);
+      // Line by line, each line and each Enter its own edit: A receives 30 remote updates and re-resolves
+      // the anchor after every one, as it would while a collaborator types. Typing every character
+      // instead (over 500 updates) only measured how fast the machine is, and ran out of time on CI.
+      for (const line of BIG_BLOCK_LINES) {
+        await pageB.keyboard.insertText(line);
+        await pageB.keyboard.press('Enter');
+      }
 
       // A receives the inserted block …
       await expect(page.locator('.cm-editor .cm-content')).toContainText('Inserted context line 14', { timeout: 5000 });
