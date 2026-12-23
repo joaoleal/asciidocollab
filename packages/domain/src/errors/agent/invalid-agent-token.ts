@@ -2,8 +2,8 @@ import { DomainError } from '../domain-error';
 
 /**
  * Returned when an agent request carries no access token, or one that is unknown, expired, revoked,
- * issued for the other interface, or presented with another key. The agent interface answers 401 with
- * `WWW-Authenticate: DPoP error="invalid_token"`, the same for every one of those causes.
+ * issued for the other interface, or whose grant ended. The answer is a 401 `invalid_token`, the same for every
+ * one of those causes.
  */
 export class InvalidAgentTokenError extends DomainError {
   readonly name = 'InvalidAgentTokenError';

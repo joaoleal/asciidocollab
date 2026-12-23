@@ -15,8 +15,7 @@ export type AgentRevokedCause =
   | 'PASSWORD_CHANGED'
   | 'PASSWORD_RESET'
   | 'CODE_REUSE'
-  | 'REFRESH_REUSE'
-  | 'KEY_MISMATCH';
+  | 'REFRESH_REUSE';
 
 /** Which of a grant's quotas was reached: a day's changes, open suggestions in one project, or suggestions in one proposal. */
 export type AgentQuotaKind = 'edits' | 'open_suggestions' | 'suggestions_per_proposal';
@@ -102,7 +101,6 @@ const REVOKED_CAUSES: Readonly<Record<AgentRevokedCause, string>> = {
   PASSWORD_RESET: 'your password was reset',
   CODE_REUSE: 'one of its sign-in codes was used twice, so it may have leaked',
   REFRESH_REUSE: 'one of its refresh tokens was used twice, so it may have leaked',
-  KEY_MISMATCH: 'one of its tokens was presented with the wrong key, so it may have leaked',
 };
 
 const PENDING_ACTIONS: Readonly<Record<PendingActionKind, string>> = {

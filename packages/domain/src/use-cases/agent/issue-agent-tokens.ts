@@ -13,7 +13,7 @@ import { recordAuditSuccess } from '../audit-recording';
 import { AUTHORIZATION_DETAILS_TYPE, resourceOf } from './oauth-request';
 import type { AgentServerAddresses } from './oauth-request';
 
-/** The RFC 9396 detail echoed in a token response and an introspection: what the token reaches. */
+/** The RFC 9396 detail echoed in a token response: what the token reaches. */
 export interface GrantedAuthorizationDetail {
   /** Always `asciidocollab_project`. */
   readonly type: typeof AUTHORIZATION_DETAILS_TYPE;
@@ -29,8 +29,8 @@ export interface GrantedAuthorizationDetail {
 export interface IssuedAgentTokens {
   /** The access token; shown to the agent once and stored only as a hash. */
   readonly accessToken: string;
-  /** The refresh token, or null for a token that is not renewable. */
-  readonly refreshToken: string | null;
+  /** The refresh token; shown to the agent once and stored only as a hash. */
+  readonly refreshToken: string;
   /** Seconds until the access token expires. */
   readonly expiresIn: number;
   /** The grant's scopes. */
@@ -39,7 +39,7 @@ export interface IssuedAgentTokens {
   readonly authorizationDetails: readonly GrantedAuthorizationDetail[];
 }
 
-/** One issue of an access token and, unless an exchange asks otherwise, a refresh token. */
+/** One issue of an access token and a refresh token. */
 export interface IssueAgentTokensCommand {
   /** The grant the tokens act under, already checked usable. */
   readonly grant: AgentGrant;
@@ -47,8 +47,6 @@ export interface IssueAgentTokensCommand {
   readonly client: AgentClient;
   /** The interface they are valid for. */
   readonly audience: AgentTokenAudience;
-  /** Thumbprint of the DPoP key they are bound to. */
-  readonly jkt: string;
   /** The refresh family to continue on a renewal; a new family otherwise. */
   readonly familyId?: string;
   /** Request origin, for the audit. */
@@ -74,8 +72,8 @@ export function grantAuthorizationDetails(grant: AgentGrant): GrantedAuthorizati
 
 /**
  * Issues an access token (10 minutes, never past the grant) and a refresh token (ending with the
- * grant), both bound to the DPoP key and the requested interface, stored only as hashes, and audited.
- * The code exchange, the device poll and the renewal all issue through here.
+ * grant), both valid only for the requested interface, stored only as hashes, and audited.
+ * The code exchange and the renewal all issue through here.
  */
 export class IssueAgentTokensUseCase {
   /**
@@ -99,18 +97,18 @@ export class IssueAgentTokensUseCase {
   /**
    * Issues the tokens.
    *
-   * @param command - The grant, client, audience, key and refresh family.
+   * @param command - The grant, client, audience and refresh family.
    * @returns The tokens to hand to the agent.
    * @throws {Error} Only on a storage failure.
    */
   async execute(command: IssueAgentTokensCommand): Promise<IssuedAgentTokens> {
-    const { grant, client, audience, jkt } = command;
+    const { grant, client, audience } = command;
     const now = this.clock.now();
     const familyId = command.familyId ?? randomUUID();
     const accessExpiry = Math.min(now.getTime() + this.lifetimes.accessTokenTtlMs, grant.expiresAt.getTime());
     const accessToken = newCredential();
     const refreshToken = newCredential();
-    const common = { grantId: grant.id, audience, jkt, familyId, usedAt: null, subjectTokenId: null };
+    const common = { grantId: grant.id, audience, familyId, usedAt: null, subjectTokenId: null };
     await this.tokens.save({
       ...common,
       id: randomUUID(),

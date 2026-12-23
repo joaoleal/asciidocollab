@@ -8,7 +8,7 @@ import type { AgentClientRepository } from '../../ports/agent/agent-client.repos
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { Clock } from '../../ports/time/clock';
 import type { AgentClientId } from '../../value-objects/ids/agent-client-id';
-import { constantTimeEquals, hashCredential, isPkceVerifier, pkceMatches } from '../../services/agent-credentials';
+import { constantTimeEquals, hashCredential, pkceMatches } from '../../services/agent-credentials';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { Result } from '../../types/result';
@@ -27,8 +27,6 @@ export interface ExchangeAuthorizationCodeCommand {
   readonly redirectUri: string;
   /** The PKCE `code_verifier`. */
   readonly codeVerifier: string;
-  /** Thumbprint of the key the request's verified DPoP proof was signed with. */
-  readonly jkt: string;
   /** Request origin, for the audit. */
   readonly context?: RequestContext;
 }
@@ -52,8 +50,8 @@ export interface ExchangeAuthorizationCodeDependencies {
 }
 
 /**
- * Exchanges an authorization code for tokens: the client authenticates, the client, redirect URI, PKCE
- * verifier and committed DPoP key must all match the stored code, and only then is the code consumed
+ * Exchanges an authorization code for tokens: the client authenticates, the client, redirect URI and PKCE
+ * verifier must all match the stored code, and only then is the code consumed
  * atomically. A request failing those checks leaves the code usable, so whoever lacks the verifier cannot
  * spend it. A code presented a second time by a request that passes every check revokes the grant it
  * produced (a stolen code was used), so neither use keeps access.
@@ -98,7 +96,6 @@ export class ExchangeAuthorizationCodeUseCase {
       grant,
       client: client.value,
       audience: code.resource,
-      jkt: command.jkt,
       ...(command.context === undefined ? {} : { context: command.context }),
     });
     return { success: true, value: tokens };
@@ -111,12 +108,11 @@ export class ExchangeAuthorizationCodeUseCase {
    * @param code - The stored code, read without using it.
    * @param clientId - The authenticated client.
    * @param command - The token request.
-   * @returns True when the client, redirect URI, PKCE verifier and committed DPoP key all match.
+   * @returns True when the client, redirect URI and PKCE verifier all match.
    */
   private matchesBindings(code: AgentAuthorizationCodeRecord, clientId: AgentClientId, command: ExchangeAuthorizationCodeCommand): boolean {
     if (!code.agentClientId.equals(clientId)) return false;
     if (!constantTimeEquals(command.redirectUri, code.redirectUri)) return false;
-    if (!isPkceVerifier(command.codeVerifier) || !pkceMatches(command.codeVerifier, code.codeChallenge)) return false;
-    return code.dpopJkt === null || constantTimeEquals(command.jkt, code.dpopJkt);
+    return pkceMatches(command.codeVerifier, code.codeChallenge);
   }
 }

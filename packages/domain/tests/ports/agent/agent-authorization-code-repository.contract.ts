@@ -42,8 +42,7 @@ function code<I extends ContractIds>(fixtures: AgentCredentialFixtures<I>, chang
     },
     redirectUri: 'https://agent.example.com/callback',
     codeChallenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
-    dpopJkt: 'thumbprint-a',
-    resource: 'AGENT_API',
+    resource: 'MCP',
     expiresAt: EXPIRY,
     usedAt: null,
     ...change,
@@ -93,7 +92,7 @@ export function describeAgentAuthorizationCodeRepositoryContract<I extends Contr
     });
 
     it('reports an expired code and an unknown one', async () => {
-      const stored = code(fixtures, { dpopJkt: null });
+      const stored = code(fixtures);
       await codes.save(stored);
       expect(await codes.consume(stored.codeHash, EXPIRY)).toEqual(expect.objectContaining({ outcome: 'expired' }));
       expect(await codes.consume('unknown', NOW)).toEqual({ outcome: 'unknown' });

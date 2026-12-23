@@ -6,7 +6,6 @@
  * assignable to each other. Only the ids' `value` is read here.
  */
 import type { AgentAuthorizationCodeRecord } from '../../../src/ports/agent/agent-authorization-code.repository';
-import type { AgentDeviceAuthorizationRecord, AgentDeviceRequest } from '../../../src/ports/agent/agent-device-authorization.repository';
 import type { AgentTokenRecord } from '../../../src/ports/agent/agent-token.repository';
 
 /** Any id value object. */
@@ -58,14 +57,4 @@ export type CodeShape<I extends ContractIds> = Omit<AgentAuthorizationCodeRecord
   readonly requested: Omit<AgentAuthorizationCodeRecord['requested'], 'projectIds'> & {
     readonly projectIds: readonly I['project'][];
   };
-};
-
-/** A device authorization record over the adapter's id classes. */
-export type DeviceShape<I extends ContractIds> = Omit<
-  AgentDeviceAuthorizationRecord,
-  'agentClientId' | 'approvedGrantId' | 'requested'
-> & {
-  readonly agentClientId: I['client'];
-  readonly approvedGrantId: I['grant'] | null;
-  readonly requested: Omit<AgentDeviceRequest, 'projectIds'> & { readonly projectIds: readonly I['project'][] };
 };

@@ -25,12 +25,10 @@ const MAX_DETAILS_LENGTH = 32_768;
 export interface AgentServerAddresses {
   /** The issuer (RFC 8414 / RFC 9207): the public base URL. */
   readonly issuer: string;
-  /** The resource indicator of the agent interface (`…/agent/v1`). */
+  /** The address of the internal agent interface (`…/agent/v1`), as audit entries name it. */
   readonly agentApiResource: string;
   /** The resource indicator of the MCP server (`…/mcp`). */
   readonly mcpResource: string;
-  /** Where a person enters a device user code (`…/device`). */
-  readonly verificationUri: string;
 }
 
 /** How long the credentials the authorization server issues live; from configuration. */
@@ -39,10 +37,6 @@ export interface AgentCredentialLifetimes {
   readonly accessTokenTtlMs: number;
   /** Authorization codes, in ms (60 seconds). */
   readonly authorizationCodeTtlMs: number;
-  /** Device authorizations, in ms (10 minutes). */
-  readonly deviceCodeTtlMs: number;
-  /** Seconds a device client must wait between polls. */
-  readonly devicePollIntervalSeconds: number;
 }
 
 /** Projects, paths and lifetime asked for in an RFC 9396 `authorization_details` parameter. */
@@ -55,7 +49,7 @@ export interface RequestedAuthorizationDetails {
   readonly expiresInSeconds: number | null;
 }
 
-/** How a client identified itself at the token, revocation, introspection or device endpoint. */
+/** How a client identified itself at the token or revocation endpoint. */
 export interface ClientCredentials {
   /** The `client_id` it sent. */
   readonly clientId: string;
@@ -112,19 +106,16 @@ export function parseScopes(scope: string | undefined): Result<AgentScope[], Age
 }
 
 /**
- * Maps an RFC 8707 `resource` parameter to the interface a token will be valid for.
+ * Refuses an RFC 8707 `resource` parameter that names anything but the MCP server, the only place an agent's
+ * credentials work.
  *
- * @param resource - The parameter, or undefined when absent.
+ * @param resource - The parameter, or undefined when absent, which means the MCP server.
  * @param addresses - The server's public addresses.
- * @returns The audience, or `invalid_target` when the resource is neither interface.
+ * @returns Null when it may go on, or `invalid_target`.
  */
-export function parseResource(
-  resource: string | undefined,
-  addresses: AgentServerAddresses,
-): Result<AgentTokenAudience, AgentOAuthError> {
-  if (resource === addresses.agentApiResource) return { success: true, value: 'AGENT_API' };
-  if (resource === addresses.mcpResource) return { success: true, value: 'MCP' };
-  return oauthFailure('invalid_target', 'The resource must be the agent interface or the MCP server of this instance.');
+export function refuseOtherResource(resource: string | undefined, addresses: AgentServerAddresses): AgentOAuthError | null {
+  if (resource === undefined || resource === addresses.mcpResource) return null;
+  return new AgentOAuthError('invalid_target', 'The resource must be the MCP server of this instance.');
 }
 
 /**

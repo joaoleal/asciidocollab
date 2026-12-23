@@ -2,7 +2,6 @@ import { ListConsentableProjectsUseCase, Project, ProjectAgentPolicy, ProjectNam
 import type { ListConsentableProjectsInput } from '../../../src';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
 import {
-  ADDRESSES,
   DAY_MS,
   DISABLED_PROJECT,
   NOW,
@@ -16,8 +15,6 @@ import {
   type OAuthWorld,
 } from './oauth-world';
 
-const PUBLIC = { clientId: 'public-agent', clientSecret: null };
-
 /**
  * Opens a code-flow consent request for the user.
  *
@@ -29,25 +26,6 @@ async function openAuthorize(world: OAuthWorld, overrides: Parameters<typeof aut
   const started = await world.startAuthorization.execute(authorizeQuery(overrides), USER);
   if (!started.success) throw new Error(started.error.message);
   return started.value.requestId;
-}
-
-/**
- * Starts a device authorization and enters its code as the user.
- *
- * @param world - The server.
- * @returns The request id the code check opened.
- */
-async function openDevice(world: OAuthWorld): Promise<string> {
-  const started = await world.startDevice.execute({ credentials: PUBLIC, scope: 'files:read', resource: ADDRESSES.agentApiResource });
-  if (!started.success) throw new Error(started.error.message);
-  const verified = await world.verifyUserCode.execute({
-    userCode: started.value.userCode,
-    userId: USER,
-    sessionId: 'session-1',
-    address: '192.0.2.1',
-  });
-  if (!verified.success) throw new Error(verified.error.message);
-  return verified.value.requestId;
 }
 
 /**
@@ -104,19 +82,10 @@ describe('describing a consent request', () => {
     const requestId = await openAuthorize(world);
     const described = await world.decideConsent.describe(requestId, USER);
     if (!described.success) throw described.error;
-    expect(described.value.kind).toBe('authorize');
+    expect(described.value.audience).toBe('MCP');
     expect(described.value.client.id.equals(PUBLIC_CLIENT)).toBe(true);
     expect(described.value.scopes).toEqual(['files:read', 'review:write']);
     expect(described.value.latestExpiry).toEqual(new Date(NOW.getTime() + 90 * DAY_MS));
-  });
-
-  it('shows what a device request asks for', async () => {
-    const world = await oauthWorld();
-    const described = await world.decideConsent.describe(await openDevice(world), USER);
-    if (!described.success) throw described.error;
-    expect(described.value.kind).toBe('device');
-    expect(described.value.scopes).toEqual(['files:read']);
-    expect(described.value.audience).toBe('AGENT_API');
   });
 
   it('finds nothing for another user or an unknown request', async () => {

@@ -8,16 +8,13 @@ import type { AgentOAuthError } from '../../errors/agent/agent-oauth-error';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AgentAuthorizationCodeRepository } from '../../ports/agent/agent-authorization-code.repository';
-import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentConsentDecisions } from '../../ports/agent/agent-consent-decisions';
 import type { AgentConsentRequests } from '../../ports/agent/agent-consent-requests';
-import type { AgentDeviceAuthorizationRepository } from '../../ports/agent/agent-device-authorization.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { ProjectAgentPolicyRepository } from '../../ports/agent/project-agent-policy.repository';
 import type { Logger } from '../../ports/observability/logger';
 import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { Clock } from '../../ports/time/clock';
-import type { EndAgentGrant } from '../../services/end-agent-grant';
 import { hashCredential, newCredential } from '../../services/agent-credentials';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { Result } from '../../types/result';
@@ -28,7 +25,7 @@ import { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { ValidationError } from '../../errors/common/validation-error';
 import { recordAuditSuccess } from '../audit-recording';
-import { oauthFailure, refuseUnauthorizedClient, refuseWhileAgentsOff } from './oauth-request';
+import { oauthFailure, refuseWhileAgentsOff } from './oauth-request';
 import type { AgentServerAddresses } from './oauth-request';
 import { CONSENT_REQUEST_TTL_MS } from './start-authorization';
 import type { StartAuthorizationUseCase } from './start-authorization';
@@ -60,7 +57,7 @@ export interface ConsentDecision {
 
 /** Where the consent page sends the browser next. */
 export interface ConsentOutcome {
-  /** For a code flow, the client's redirect with `code` (or `error`), `state` and `iss`; for a device, the device page. */
+  /** The client's redirect with `code` (or `error`), `state` and `iss`. */
   readonly redirectTo: string;
 }
 
@@ -72,10 +69,6 @@ export interface DecideConsentDependencies {
   readonly consentRequests: AgentConsentRequests;
   /** The consent requests already decided, so each is decided once. */
   readonly consentDecisions: AgentConsentDecisions;
-  /** Device authorizations, for the device flow. */
-  readonly devices: AgentDeviceAuthorizationRepository;
-  /** Registered clients. */
-  readonly clients: AgentClientRepository;
   /** Grants, created here. */
   readonly grants: AgentGrantRepository;
   /** Project agent policies; a project without one has agents disabled. */
@@ -86,13 +79,11 @@ export interface DecideConsentDependencies {
   readonly codes: AgentAuthorizationCodeRepository;
   /** Instance mode, quotas and maximum lifetime. */
   readonly settings: InstanceAgentSettings;
-  /** Ends a grant whose device authorization was decided elsewhere first. */
-  readonly endAgentGrant: EndAgentGrant;
   /** The audit log. */
   readonly auditLogs: AuditLogRepository;
   /** The time of the decision. */
   readonly clock: Clock;
-  /** Public addresses: the issuer and the device page. */
+  /** Public addresses, for the issuer. */
   readonly addresses: AgentServerAddresses;
   /** Authorization code lifetime. */
   readonly lifetimes: { readonly authorizationCodeTtlMs: number };
@@ -100,7 +91,7 @@ export interface DecideConsentDependencies {
   readonly logger?: Logger;
 }
 
-/** What was requested, in the shape both flows share. */
+/** What an agent asked for, as the consent page shows it and the decision may narrow it. */
 export interface RequestedAccess {
   /** The agent's registered client. */
   readonly client: AgentClient;
@@ -112,17 +103,11 @@ export interface RequestedAccess {
   readonly pathPatterns: readonly string[];
   /** The latest expiry the user may choose. */
   readonly latestExpiry: Date;
-  /** Whether the tokens are for the agent interface or the MCP server. */
+  /** What the tokens will be valid for. */
   readonly audience: AgentTokenAudience;
 }
 
 type DecisionError = AgentOAuthError | AgentRefusedError;
-
-/** What a consent page shows: the flow and the access the agent asked for. */
-export interface ConsentRequestDetails extends RequestedAccess {
-  /** Whether the agent is waiting on a browser redirect or on a device code. */
-  readonly kind: 'authorize' | 'device';
-}
 
 /**
  * Answers a decision of a consent request that was decided before, in this tab or another.
@@ -150,9 +135,8 @@ function withQuery(base: string, query: Record<string, string | null>): string {
  * Records the user's consent decision. A denial answers the client with `access_denied` and is audited
  * once it stands. An approval may
  * only narrow what was requested; it refuses projects the user does not belong to or whose agent policy is
- * disabled, creates the grant with at least one project, and then either issues a 60-second single-use
- * authorization code bound to the request's PKCE challenge and DPoP key, or approves the device
- * authorization once. Everything the request carried is validated again here.
+ * disabled, creates the grant with at least one project, and then issues a 60-second single-use
+ * authorization code bound to the request's PKCE challenge. Everything the request carried is validated again here.
  */
 export class DecideConsentUseCase {
   /**
@@ -173,45 +157,41 @@ export class DecideConsentUseCase {
     const now = this.deps.clock.now();
     const pending = await this.deps.consentRequests.find(decision.requestId, decision.userId, now);
     if (pending === null) return oauthFailure('invalid_request', 'The consent request is unknown or has expired.');
-    if (pending.kind === 'authorize') {
-      const validated = await this.deps.startAuthorization.validate(pending.query);
-      if (!validated.success) return validated;
-      const request = validated.value;
-      const answer = (query: Record<string, string | null>): string =>
-        withQuery(request.redirectUri, { ...query, state: request.state, iss: this.deps.addresses.issuer });
-      if (!decision.approve) {
-        if (!(await this.decideOnce(decision.requestId, now))) return alreadyDecided();
-        await this.recordDenial(decision, request, 'authorize');
-        return { success: true, value: { redirectTo: answer({ error: 'access_denied' }) } };
-      }
-      const prepared = await this.prepareGrant(decision, request);
-      if (!prepared.success) return prepared;
-      // Checked first, so a refused choice can be corrected on the same page; claimed before anything is stored.
+    const validated = await this.deps.startAuthorization.validate(pending);
+    if (!validated.success) return validated;
+    const request = validated.value;
+    const answer = (query: Record<string, string | null>): string =>
+      withQuery(request.redirectUri, { ...query, state: request.state, iss: this.deps.addresses.issuer });
+    if (!decision.approve) {
       if (!(await this.decideOnce(decision.requestId, now))) return alreadyDecided();
-      const grant = await this.storeGrant(decision, request, prepared.value);
-      const code = newCredential();
-      await this.deps.codes.save({
-        id: randomUUID(),
-        codeHash: hashCredential(code),
-        agentClientId: request.client.id,
-        userId: decision.userId,
-        grantId: grant.id,
-        requested: {
-          scopes: grant.scopes,
-          projectIds: grant.liveProjectIds(),
-          pathPatterns: grant.pathPatterns.map((pattern) => pattern.value),
-          expiresAt: grant.expiresAt,
-        },
-        redirectUri: request.redirectUri,
-        codeChallenge: request.codeChallenge,
-        dpopJkt: request.dpopJkt,
-        resource: request.audience,
-        expiresAt: new Date(now.getTime() + this.deps.lifetimes.authorizationCodeTtlMs),
-        usedAt: null,
-      });
-      return { success: true, value: { redirectTo: answer({ code }) } };
+      await this.recordDenial(decision, request);
+      return { success: true, value: { redirectTo: answer({ error: 'access_denied' }) } };
     }
-    return this.decideDevice(decision, pending.deviceAuthorizationId);
+    const prepared = await this.prepareGrant(decision, request);
+    if (!prepared.success) return prepared;
+    // Checked first, so a refused choice can be corrected on the same page; claimed before anything is stored.
+    if (!(await this.decideOnce(decision.requestId, now))) return alreadyDecided();
+    const grant = await this.storeGrant(decision, request, prepared.value);
+    const code = newCredential();
+    await this.deps.codes.save({
+      id: randomUUID(),
+      codeHash: hashCredential(code),
+      agentClientId: request.client.id,
+      userId: decision.userId,
+      grantId: grant.id,
+      requested: {
+        scopes: grant.scopes,
+        projectIds: grant.liveProjectIds(),
+        pathPatterns: grant.pathPatterns.map((pattern) => pattern.value),
+        expiresAt: grant.expiresAt,
+      },
+      redirectUri: request.redirectUri,
+      codeChallenge: request.codeChallenge,
+      resource: request.audience,
+      expiresAt: new Date(now.getTime() + this.deps.lifetimes.authorizationCodeTtlMs),
+      usedAt: null,
+    });
+    return { success: true, value: { redirectTo: answer({ code }) } };
   }
 
   /**
@@ -224,93 +204,16 @@ export class DecideConsentUseCase {
    *   cannot be decided.
    * @throws {Error} Only on a storage failure.
    */
-  async describe(requestId: string, userId: UserId): Promise<Result<ConsentRequestDetails, DecisionError>> {
+  async describe(requestId: string, userId: UserId): Promise<Result<RequestedAccess, DecisionError>> {
     const off = await refuseWhileAgentsOff(this.deps.settings);
     if (off !== null) return { success: false, error: off };
     const now = this.deps.clock.now();
     const pending = await this.deps.consentRequests.find(requestId, userId, now);
     if (pending === null) return oauthFailure('invalid_request', 'The consent request is unknown or has expired.');
-    if (pending.kind === 'authorize') {
-      const validated = await this.deps.startAuthorization.validate(pending.query);
-      if (!validated.success) return validated;
-      const { client, scopes, projectIds, pathPatterns, latestExpiry, audience } = validated.value;
-      return { success: true, value: { kind: 'authorize', client, scopes, projectIds, pathPatterns, latestExpiry, audience } };
-    }
-    const access = await this.pendingDeviceAccess(pending.deviceAuthorizationId, now);
-    if (!access.success) return access;
-    return { success: true, value: { kind: 'device', ...access.value.access } };
-  }
-
-  /**
-   * Reads a device authorization still waiting for a decision and what it asks for.
-   *
-   * @param deviceAuthorizationId - The device authorization the entered code opened.
-   * @param now - The time of the lookup.
-   * @returns The authorization's id and requested access, or why it cannot be decided.
-   */
-  private async pendingDeviceAccess(
-    deviceAuthorizationId: string,
-    now: Date,
-  ): Promise<Result<{ readonly deviceId: string; readonly access: RequestedAccess }, DecisionError>> {
-    const device = await this.deps.devices.findById(deviceAuthorizationId);
-    if (device === null || device.state !== 'PENDING' || device.expiresAt.getTime() <= now.getTime()) {
-      return oauthFailure('invalid_request', 'The device request is no longer waiting for a decision.');
-    }
-    const client = await this.deps.clients.findById(device.agentClientId);
-    if (client === null) return oauthFailure('invalid_client', 'The client is unknown.');
-    const unauthorized = refuseUnauthorizedClient(client, 'device_code');
-    if (unauthorized !== null) return { success: false, error: unauthorized };
-    const defaults = await this.deps.settings.defaults();
-    const maxLifetimeMs = defaults.maxGrantLifetimeDays * DAY_MS;
-    const requestedMs = device.requested.expiresInSeconds === null ? maxLifetimeMs : device.requested.expiresInSeconds * 1000;
-    return {
-      success: true,
-      value: {
-        deviceId: device.id,
-        access: {
-          client,
-          scopes: device.requested.scopes,
-          projectIds: device.requested.projectIds,
-          pathPatterns: device.requested.pathPatterns,
-          latestExpiry: new Date(now.getTime() + Math.min(requestedMs, maxLifetimeMs)),
-          audience: device.requested.resource,
-        },
-      },
-    };
-  }
-
-  /**
-   * Decides a device authorization: denies it, or creates the grant and approves it once.
-   *
-   * @param decision - The user's answer.
-   * @param deviceAuthorizationId - The device authorization being decided.
-   * @returns The device page to show next, or why the decision cannot be recorded.
-   */
-  private async decideDevice(
-    decision: ConsentDecision,
-    deviceAuthorizationId: string,
-  ): Promise<Result<ConsentOutcome, DecisionError>> {
-    const now = this.deps.clock.now();
-    const pending = await this.pendingDeviceAccess(deviceAuthorizationId, now);
-    if (!pending.success) return pending;
-    const { deviceId, access } = pending.value;
-    const done = (status: string): string => withQuery(this.deps.addresses.verificationUri, { status });
-    if (!decision.approve) {
-      // Approved in another tab after the read above: the agent keeps that grant, so the page must not say denied.
-      if (!(await this.deps.devices.deny(deviceId, now))) {
-        return oauthFailure('invalid_request', 'The device request is no longer waiting for a decision.');
-      }
-      await this.recordDenial(decision, access, 'device');
-      return { success: true, value: { redirectTo: done('denied') } };
-    }
-    const grant = await this.createGrant(decision, access);
-    if (!grant.success) return grant;
-    if (!(await this.deps.devices.approveOnce(deviceId, grant.value.id, now))) {
-      // Decided in another tab first: the grant made here must not stay usable.
-      await this.deps.endAgentGrant.revoke(grant.value.id, 'USER', { actorId: decision.userId });
-      return oauthFailure('invalid_request', 'The device request is no longer waiting for a decision.');
-    }
-    return { success: true, value: { redirectTo: done('approved') } };
+    const validated = await this.deps.startAuthorization.validate(pending);
+    if (!validated.success) return validated;
+    const { client, scopes, projectIds, pathPatterns, latestExpiry, audience } = validated.value;
+    return { success: true, value: { client, scopes, projectIds, pathPatterns, latestExpiry, audience } };
   }
 
   /**
@@ -322,19 +225,6 @@ export class DecideConsentUseCase {
    */
   private async decideOnce(requestId: string, now: Date): Promise<boolean> {
     return this.deps.consentDecisions.decideOnce(hashCredential(requestId), new Date(now.getTime() + CONSENT_REQUEST_TTL_MS));
-  }
-
-  /**
-   * Checks that the decision only narrows the request, then creates and audits the grant.
-   *
-   * @param decision - The user's answer.
-   * @param requested - What the client asked for.
-   * @returns The new grant, or why it cannot be created.
-   */
-  private async createGrant(decision: ConsentDecision, requested: RequestedAccess): Promise<Result<AgentGrant, DecisionError>> {
-    const prepared = await this.prepareGrant(decision, requested);
-    if (!prepared.success) return prepared;
-    return { success: true, value: await this.storeGrant(decision, requested, prepared.value) };
   }
 
   /**
@@ -428,10 +318,9 @@ export class DecideConsentUseCase {
    *
    * @param decision - The user's answer.
    * @param requested - What the client asked for.
-   * @param flow - Whether the agent waited on a browser redirect or on a device code.
    * @returns Resolves once the entry is written, or its failure logged.
    */
-  private async recordDenial(decision: ConsentDecision, requested: RequestedAccess, flow: 'authorize' | 'device'): Promise<void> {
+  private async recordDenial(decision: ConsentDecision, requested: RequestedAccess): Promise<void> {
     await recordAuditSuccess(
       this.deps.auditLogs,
       {
@@ -441,7 +330,6 @@ export class DecideConsentUseCase {
         resourceType: 'AgentClient',
         resourceId: requested.client.id.value,
         metadata: {
-          flow,
           agentClientId: requested.client.id.value,
           agentName: requested.client.name,
           scopes: [...requested.scopes],

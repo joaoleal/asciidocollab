@@ -78,7 +78,6 @@ const REVOKED_NOTICES: Partial<Record<AgentGrantRevokedReason, AgentRevokedCause
   PASSWORD_RESET: 'PASSWORD_RESET',
   CODE_REUSE: 'CODE_REUSE',
   REFRESH_REUSE: 'REFRESH_REUSE',
-  KEY_MISMATCH: 'KEY_MISMATCH',
 };
 
 /**

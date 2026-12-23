@@ -13,8 +13,6 @@ export interface AgentTokenRecord {
   readonly kind: AgentTokenKind;
   /** The interface the token is valid for; the other refuses it. */
   readonly audience: AgentTokenAudience;
-  /** Thumbprint of the DPoP key the token is bound to. */
-  readonly jkt: string;
   /** The refresh rotation family: every token issued from one authorization shares it. */
   readonly familyId: string;
   /** When the token stops working. */

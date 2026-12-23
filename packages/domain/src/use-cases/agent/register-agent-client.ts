@@ -20,9 +20,6 @@ import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
 import { oauthFailure } from './oauth-request';
 
-/** Grant types a client may register for itself; token exchange is only ever set up by an administrator. */
-const SELF_REGISTRABLE_GRANT_TYPES: ReadonlySet<string> = new Set(['authorization_code', 'device_code', 'refresh_token']);
-
 /** A client registration, from an administrator or from the client itself (RFC 7591). */
 export interface RegisterAgentClientCommand {
   /** The administrator registering it, or null for a dynamic registration. */
@@ -86,9 +83,6 @@ export class RegisterAgentClientUseCase {
     if (command.via === 'DYNAMIC_REGISTRATION') {
       const open = (await this.deps.settings.mode()) !== 'off' && (await this.deps.settings.clientSelfRegistration());
       if (!open) return { success: false, error: new AgentRefusedError(AgentRefusal.create('instance_setting')) };
-      if (!command.grantTypes.every((grantType) => SELF_REGISTRABLE_GRANT_TYPES.has(grantType))) {
-        return oauthFailure('invalid_client_metadata', 'A client cannot register itself for this grant type.');
-      }
     }
     const clientSecret = command.confidential ? newCredential() : null;
     const now = this.deps.clock.now();

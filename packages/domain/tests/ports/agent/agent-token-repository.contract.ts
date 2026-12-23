@@ -37,7 +37,6 @@ function token<I extends ContractIds>(grantId: I['grant'], change: Partial<Token
     grantId,
     kind: 'REFRESH',
     audience: 'AGENT_API',
-    jkt: 'thumbprint-a',
     familyId: randomUUID(),
     expiresAt: LATER,
     usedAt: null,

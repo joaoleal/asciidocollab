@@ -44,16 +44,7 @@ export {
 } from './end-agent-grant';
 export { StopAgentWork, type StopAgentWorkDependencies } from './stop-agent-work';
 export {
-  DpopProofCheck,
-  DPOP_PROOF_MAX_AGE_MS,
-  type DpopProofInput,
-  type ForwardedDpopProofInput,
-  type DpopProofCheckDependencies,
-} from './dpop-proof-check';
-export {
   AGENT_CREDENTIAL_BYTES,
-  USER_CODE_ALPHABET,
-  USER_CODE_LENGTH,
   newCredential,
   hashCredential,
   constantTimeEquals,
@@ -61,7 +52,5 @@ export {
   isPkceVerifier,
   isSha256Base64url,
   pkceMatches,
-  newUserCode,
-  normaliseUserCode,
 } from './agent-credentials';
 export { AGENT_ACTIVITY_REANNOUNCE_MS, AgentActivityNews } from './agent-activity-news';

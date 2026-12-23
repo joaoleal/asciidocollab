@@ -1,51 +1,26 @@
 import {
-  ACCESS_TOKEN_TYPE,
   AgentOAuthError,
   AgentRefusedError,
   AUDIT_AGENT_TOKEN_ISSUED,
   hashCredential,
+  InvalidAgentTokenError,
 } from '../../../src';
-import { accessTokenHash, fakeDpopProof } from '../../ports/agent/fake-dpop-proof-verifier';
-import { ADDRESSES, connectedAgent, EXCHANGED_TOKEN_TTL_MS, KEY, NOW, oauthWorld, OTHER_KEY } from './oauth-world';
+import { ADDRESSES, connectedAgent, EXCHANGED_TOKEN_TTL_MS, NOW, oauthWorld } from './oauth-world';
 import type { OAuthWorld } from './oauth-world';
-
-/** Thumbprint of the MCP server's own key, to which exchanged tokens are bound. */
-const MCP_SERVER_KEY = 'thumbprint-of-the-mcp-server-key';
-
-/** The agent-interface URL a request with an exchanged token signs. */
-const PROJECTS_URL = `${ADDRESSES.agentApiResource}/projects`;
 
 /**
  * Names the error of a failed result.
  *
  * @param result - The result.
  * @param result.success - Whether it succeeded.
- * @returns The OAuth code, the refusal reason prefixed with `refused:`, or `success`.
+ * @returns The OAuth code, the refusal reason prefixed with `refused:`, `invalid_token`, or `success`.
  */
 function failure(result: { success: boolean }): string {
   const error: unknown = 'error' in result ? result.error : undefined;
   if (error instanceof AgentOAuthError) return error.code;
   if (error instanceof AgentRefusedError) return `refused:${error.refusal.reason}`;
+  if (error instanceof InvalidAgentTokenError) return 'invalid_token';
   return 'success';
-}
-
-/**
- * Writes the proof an agent sends with an MCP request.
- *
- * @param mcpToken - The MCP token it carries.
- * @param overrides - Claims to change.
- * @returns The proof.
- */
-function mcpProof(mcpToken: string, overrides: Partial<Parameters<typeof fakeDpopProof>[0]> = {}): string {
-  return fakeDpopProof({
-    jkt: KEY,
-    jti: 'mcp-request-1',
-    htm: 'POST',
-    htu: ADDRESSES.mcpResource,
-    iat: Math.floor(NOW.getTime() / 1000),
-    ath: accessTokenHash(mcpToken),
-    ...overrides,
-  });
 }
 
 /**
@@ -55,7 +30,7 @@ function mcpProof(mcpToken: string, overrides: Partial<Parameters<typeof fakeDpo
  * @returns The MCP access token and the grant.
  */
 async function mcpAgent(world: OAuthWorld) {
-  const { tokens, grant } = await connectedAgent(world, { resource: ADDRESSES.mcpResource });
+  const { tokens, grant } = await connectedAgent(world);
   return { mcpToken: tokens.accessToken, grant };
 }
 
@@ -64,49 +39,25 @@ async function mcpAgent(world: OAuthWorld) {
  *
  * @param world - The server.
  * @param mcpToken - The subject token.
- * @param overrides - Parameters to change.
  * @returns The use case's result.
  */
-async function exchange(world: OAuthWorld, mcpToken: string, overrides: Partial<Parameters<OAuthWorld['exchangeMcp']['execute']>[0]> = {}) {
-  return world.exchangeMcp.execute({
-    subjectToken: mcpToken,
-    subjectTokenType: ACCESS_TOKEN_TYPE,
-    resource: ADDRESSES.agentApiResource,
-    subjectDpop: mcpProof(mcpToken),
-    jkt: MCP_SERVER_KEY,
-    ...overrides,
-  });
+async function exchange(world: OAuthWorld, mcpToken: string) {
+  return world.exchangeMcp.execute({ token: mcpToken });
 }
 
 /**
- * Authenticates an agent-interface request made with an exchanged token and the MCP server's key.
+ * Authenticates an agent-interface request made with an exchanged token.
  *
  * @param world - The server.
  * @param accessToken - The exchanged token.
- * @param jti - The proof's id.
  * @returns The authentication result.
  */
-async function callAgentApi(world: OAuthWorld, accessToken: string, jti = 'api-request-1') {
-  const nonce = await world.dpop.currentNonce();
-  return world.authenticate.execute({
-    accessToken,
-    proof: fakeDpopProof({
-      jkt: MCP_SERVER_KEY,
-      jti,
-      htm: 'GET',
-      htu: PROJECTS_URL,
-      iat: Math.floor(world.clock.now().getTime() / 1000),
-      ath: accessTokenHash(accessToken),
-      nonce,
-    }),
-    method: 'GET',
-    url: PROJECTS_URL,
-    audience: 'AGENT_API',
-  });
+async function callAgentApi(world: OAuthWorld, accessToken: string) {
+  return world.authenticate.execute({ accessToken, audience: 'AGENT_API' });
 }
 
 describe('ExchangeMcpTokenUseCase', () => {
-  it('issues an agent-interface token for the same grant, bound to the caller key, without a refresh token', async () => {
+  it('issues an agent-interface token for the same grant, and nothing that renews it', async () => {
     const world = await oauthWorld();
     const { mcpToken, grant } = await mcpAgent(world);
 
@@ -114,18 +65,17 @@ describe('ExchangeMcpTokenUseCase', () => {
 
     expect(result.success).toBe(true);
     if (!result.success) return;
-    expect(result.value.refreshToken).toBeNull();
     expect(result.value.expiresIn).toBe(EXCHANGED_TOKEN_TTL_MS / 1000);
-    expect(result.value.scopes).toEqual(grant.scopes);
+    expect(Object.keys(result.value).toSorted()).toEqual(['accessToken', 'expiresIn']);
     const stored = await world.tokens.findByHash(hashCredential(result.value.accessToken));
     const subject = await world.tokens.findByHash(hashCredential(mcpToken));
     expect(stored).toEqual(
-      expect.objectContaining({ kind: 'ACCESS', audience: 'AGENT_API', jkt: MCP_SERVER_KEY, subjectTokenId: subject?.id }),
+      expect.objectContaining({ kind: 'ACCESS', audience: 'AGENT_API', subjectTokenId: subject?.id }),
     );
     expect(stored?.grantId.equals(grant.id)).toBe(true);
   });
 
-  it('gives a token the agent interface accepts with the caller key, marked as coming through MCP', async () => {
+  it('gives a token the agent interface accepts, marked as coming through MCP', async () => {
     const world = await oauthWorld();
     const { mcpToken, grant } = await mcpAgent(world);
     const issued = await exchange(world, mcpToken);
@@ -144,9 +94,7 @@ describe('ExchangeMcpTokenUseCase', () => {
     const { mcpToken } = await mcpAgent(world);
     world.clock.advance(8 * 60_000);
 
-    const result = await exchange(world, mcpToken, {
-      subjectDpop: mcpProof(mcpToken, { iat: Math.floor(world.clock.now().getTime() / 1000) }),
-    });
+    const result = await exchange(world, mcpToken);
 
     expect(result.success).toBe(true);
     if (result.success) expect(result.value.expiresIn).toBe(120);
@@ -181,16 +129,14 @@ describe('ExchangeMcpTokenUseCase', () => {
 
   it('refuses a subject token that is not an access token for the MCP server', async () => {
     const world = await oauthWorld();
-    const { tokens: agentApiTokens } = await connectedAgent(world);
     const { mcpToken } = await mcpAgent(world);
     const issued = await exchange(world, mcpToken);
     if (!issued.success) throw new Error('exchange failed');
-    const second = await connectedAgent(world, { resource: ADDRESSES.mcpResource });
-    const mcpRefresh = second.tokens.refreshToken ?? '';
+    const second = await connectedAgent(world);
 
-    for (const subject of [agentApiTokens.accessToken, issued.value.accessToken, mcpRefresh, 'not-a-token']) {
-      const result = await exchange(world, subject, { subjectDpop: mcpProof(subject, { jti: `jti-${subject}` }) });
-      expect(failure(result)).toBe('invalid_grant');
+    for (const subject of [issued.value.accessToken, second.tokens.refreshToken, 'not-a-token']) {
+      const result = await exchange(world, subject);
+      expect(failure(result)).toBe('invalid_token');
     }
   });
 
@@ -199,76 +145,23 @@ describe('ExchangeMcpTokenUseCase', () => {
     const { mcpToken } = await mcpAgent(world);
     world.clock.advance(10 * 60_000);
 
-    const result = await exchange(world, mcpToken, {
-      subjectDpop: mcpProof(mcpToken, { iat: Math.floor(world.clock.now().getTime() / 1000) }),
-    });
+    const result = await exchange(world, mcpToken);
 
-    expect(failure(result)).toBe('invalid_grant');
+    expect(failure(result)).toBe('invalid_token');
   });
 
-  it('refuses a resource other than the agent interface, and a subject that is not named an access token', async () => {
-    const world = await oauthWorld();
-    const { mcpToken } = await mcpAgent(world);
+  it('refuses a token whose grant was revoked or expired, or whose client is no longer approved', async () => {
+    const revoked = await oauthWorld();
+    const first = await mcpAgent(revoked);
+    await revoked.grants.save(first.grant.revoke('USER', NOW));
+    expect(failure(await exchange(revoked, first.mcpToken))).toBe('invalid_token');
 
-    const otherResource = await exchange(world, mcpToken, { resource: ADDRESSES.mcpResource });
-    const otherType = await exchange(world, mcpToken, {
-      subjectTokenType: 'urn:ietf:params:oauth:token-type:refresh_token',
-      subjectDpop: mcpProof(mcpToken, { jti: 'mcp-request-2' }),
-    });
-
-    expect(failure(otherResource)).toBe('invalid_target');
-    expect(failure(otherType)).toBe('invalid_request');
-  });
-
-  it('refuses a forwarded proof that is missing, for another address, for another token, too old or replayed', async () => {
-    const world = await oauthWorld();
-    const { mcpToken } = await mcpAgent(world);
-    const accepted = await exchange(world, mcpToken);
-    expect(accepted.success).toBe(true);
-
-    const proofs: (string | null)[] = [
-      null,
-      mcpProof(mcpToken, { jti: 'p2', htu: `${ADDRESSES.issuer}/agent/v1/projects` }),
-      mcpProof(mcpToken, { jti: 'p3', ath: accessTokenHash('another-token') }),
-      mcpProof(mcpToken, { jti: 'p4', iat: Math.floor(NOW.getTime() / 1000) - 61 }),
-      mcpProof(mcpToken),
-    ];
-    for (const subjectDpop of proofs) {
-      expect(failure(await exchange(world, mcpToken, { subjectDpop }))).toBe('invalid_grant');
-    }
-  });
-
-  it('accepts the proof of whichever request of the MCP transport it came with: a stream it opens or a session it ends', async () => {
-    const world = await oauthWorld();
-    const { mcpToken } = await mcpAgent(world);
-    for (const [jti, htm] of [['get-1', 'GET'], ['delete-1', 'DELETE'], ['post-1', 'POST']]) {
-      const exchanged = await exchange(world, mcpToken, { subjectDpop: mcpProof(mcpToken, { jti, htm }) });
-      expect(exchanged.success).toBe(true);
-    }
-  });
-
-  it('refuses the proof of a method the MCP transport does not use, and of a GET of another address', async () => {
-    const world = await oauthWorld();
-    const { mcpToken } = await mcpAgent(world);
-    const proofs = [
-      mcpProof(mcpToken, { jti: 'put-1', htm: 'PUT' }),
-      mcpProof(mcpToken, { jti: 'patch-1', htm: 'PATCH' }),
-      mcpProof(mcpToken, { jti: 'get-2', htm: 'GET', htu: `${ADDRESSES.issuer}/agent/v1/projects` }),
-    ];
-    for (const subjectDpop of proofs) {
-      expect(failure(await exchange(world, mcpToken, { subjectDpop }))).toBe('invalid_grant');
-    }
-  });
-
-  it('revokes the grant when the forwarded proof is signed by a key other than the MCP token holder', async () => {
-    const world = await oauthWorld();
-    const { mcpToken, grant } = await mcpAgent(world);
-
-    const result = await exchange(world, mcpToken, { subjectDpop: mcpProof(mcpToken, { jkt: OTHER_KEY }) });
-
-    expect(failure(result)).toBe('invalid_grant');
-    const after = await world.grants.findById(grant.id);
-    expect(after?.state).toBe('REVOKED');
+    const suspended = await oauthWorld();
+    const second = await mcpAgent(suspended);
+    const client = await suspended.clients.findByClientId('public-agent');
+    if (client === null) throw new Error('missing client');
+    await suspended.clients.save(client.suspend(NOW));
+    expect(failure(await exchange(suspended, second.mcpToken))).toBe('invalid_token');
   });
 
   it('refuses while the grant is paused, and while agents are off on the instance', async () => {
@@ -278,7 +171,7 @@ describe('ExchangeMcpTokenUseCase', () => {
 
     const paused = await exchange(world, mcpToken);
     await world.settings.setMode('off');
-    const off = await exchange(world, mcpToken, { subjectDpop: mcpProof(mcpToken, { jti: 'mcp-request-2' }) });
+    const off = await exchange(world, mcpToken);
 
     expect(failure(paused)).toBe('temporarily_unavailable');
     expect(failure(off)).toBe('refused:instance_setting');

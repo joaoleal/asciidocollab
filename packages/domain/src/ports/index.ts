@@ -275,21 +275,7 @@ export type {
   AgentConsentedAccess,
   AuthorizationCodeConsumption,
 } from './agent/agent-authorization-code.repository';
-export type {
-  AgentDeviceAuthorizationRepository,
-  AgentDeviceAuthorizationRecord,
-  AgentDeviceRequest,
-  DevicePollPacing,
-} from './agent/agent-device-authorization.repository';
-export type {
-  DeviceCodeAttemptRepository,
-  DeviceCodeAttemptWindow,
-  DeviceCodeAttemptCount,
-} from './agent/device-code-attempt.repository';
-export type { DpopProofVerifier, DpopProofExpectations, VerifiedDpopProof } from './agent/dpop-proof-verifier';
-export type { DpopReplayCache } from './agent/dpop-replay-cache';
-export type { DpopNonceIssuer } from './agent/dpop-nonce-issuer';
-export type { AgentConsentRequests, AuthorizationQuery, PendingConsent } from './agent/agent-consent-requests';
+export type { AgentConsentRequests, AuthorizationQuery } from './agent/agent-consent-requests';
 export type { AgentConsentDecisions } from './agent/agent-consent-decisions';
 export { utcDay } from './agent/agent-usage.repository';
 

@@ -7,12 +7,11 @@ import type { AgentGrantRepository } from '../../ports/agent/agent-grant.reposit
 import type { AgentTokenRepository } from '../../ports/agent/agent-token.repository';
 import type { Logger } from '../../ports/observability/logger';
 import type { Clock } from '../../ports/time/clock';
-import { constantTimeEquals, hashCredential } from '../../services/agent-credentials';
+import { hashCredential } from '../../services/agent-credentials';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { Result } from '../../types/result';
 import type { RequestContext } from '../../types/request-context';
-import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import { recordAuditSuccess } from '../audit-recording';
 import type { IssueAgentTokensUseCase, IssuedAgentTokens } from './issue-agent-tokens';
 import { authenticateClient, oauthFailure, refuseUnauthorizedClient, refuseWhileAgentsOff, refuseWhilePaused } from './oauth-request';
@@ -24,8 +23,6 @@ export interface RefreshAgentTokenCommand {
   readonly credentials: ClientCredentials;
   /** The `refresh_token` parameter. */
   readonly refreshToken: string;
-  /** Thumbprint of the key the request's verified DPoP proof was signed with. */
-  readonly jkt: string;
   /** Request origin, for the audit. */
   readonly context?: RequestContext;
 }
@@ -38,7 +35,7 @@ export interface RefreshAgentTokenDependencies {
   readonly tokens: AgentTokenRepository;
   /** Grants. */
   readonly grants: AgentGrantRepository;
-  /** Revokes a grant whose refresh token was replayed or presented with another key. */
+  /** Revokes a grant whose refresh token was presented twice. */
   readonly endAgentGrant: EndAgentGrant;
   /** Issues the replacement tokens. */
   readonly issueTokens: IssueAgentTokensUseCase;
@@ -55,8 +52,8 @@ export interface RefreshAgentTokenDependencies {
 /**
  * Renews an agent's tokens: the refresh token is replaced by a new one in the same family, atomically,
  * so one of two concurrent renewals wins. A refresh token presented after it was replaced means it was
- * copied, so the grant is revoked (`REFRESH_REUSE`); one presented with a key other than the one it is
- * bound to revokes the grant too (`KEY_MISMATCH`). An expired grant is refused, and
+ * copied, so the grant is revoked (`REFRESH_REUSE`). A token is honoured only for the client it was issued to, and another
+ * client's attempt changes nothing. An expired grant is refused, and
  * a paused one for as long as it is paused; both keep their refresh token unspent.
  */
 export class RefreshAgentTokenUseCase {
@@ -86,10 +83,6 @@ export class RefreshAgentTokenUseCase {
     if (stored?.kind !== 'REFRESH') return invalid;
     const grant = await this.deps.grants.findById(stored.grantId);
     if (grant === null || !grant.agentClientId.equals(client.value.id)) return invalid;
-    if (!constantTimeEquals(command.jkt, stored.jkt)) {
-      await this.end(grant.id, 'KEY_MISMATCH', command.context);
-      return invalid;
-    }
     if (grant.isPausedAt(now)) return refuseWhilePaused();
     if (!grant.isUsableAt(now)) return invalid;
     const rotation = await this.deps.tokens.rotateRefresh(hash, now);
@@ -107,7 +100,10 @@ export class RefreshAgentTokenUseCase {
         },
         this.deps.logger,
       );
-      await this.end(grant.id, 'REFRESH_REUSE', command.context);
+      await this.deps.endAgentGrant.revoke(grant.id, 'REFRESH_REUSE', {
+        actorId: null,
+        ...(command.context === undefined ? {} : { context: command.context }),
+      });
       return invalid;
     }
     if (rotation.outcome !== 'rotated') return invalid;
@@ -115,22 +111,9 @@ export class RefreshAgentTokenUseCase {
       grant,
       client: client.value,
       audience: rotation.token.audience,
-      jkt: rotation.token.jkt,
       familyId: rotation.token.familyId,
       ...(command.context === undefined ? {} : { context: command.context }),
     });
     return { success: true, value: tokens };
-  }
-
-  /**
-   * Revokes the grant for a credential misuse, as the system.
-   *
-   * @param grantId - The grant the misused token belongs to.
-   * @param reason - The misuse.
-   * @param context - Request origin.
-   * @returns Resolves once the grant and its credentials are revoked.
-   */
-  private async end(grantId: AgentGrantId, reason: 'KEY_MISMATCH' | 'REFRESH_REUSE', context?: RequestContext): Promise<void> {
-    await this.deps.endAgentGrant.revoke(grantId, reason, { actorId: null, ...(context === undefined ? {} : { context }) });
   }
 }

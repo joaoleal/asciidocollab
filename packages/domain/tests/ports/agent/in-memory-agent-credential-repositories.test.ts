@@ -9,13 +9,9 @@ interface SourceIds {
   readonly user: UserId;
   readonly project: ProjectId;
 }
-import { describeAgentDeviceAuthorizationRepositoryContract } from './agent-device-authorization-repository.contract';
 import { describeAgentTokenRepositoryContract } from './agent-token-repository.contract';
-import { describeDeviceCodeAttemptRepositoryContract } from './device-code-attempt-repository.contract';
 import { InMemoryAgentAuthorizationCodeRepository } from './in-memory-agent-authorization-code.repository';
-import { InMemoryAgentDeviceAuthorizationRepository } from './in-memory-agent-device-authorization.repository';
 import { InMemoryAgentTokenRepository } from './in-memory-agent-token.repository';
-import { InMemoryDeviceCodeAttemptRepository } from './in-memory-device-code-attempt.repository';
 
 const FIXTURES: AgentCredentialFixtures<SourceIds> = {
   grants: {
@@ -32,8 +28,3 @@ describeAgentAuthorizationCodeRepositoryContract(async () => ({
   repository: new InMemoryAgentAuthorizationCodeRepository(),
   fixtures: FIXTURES,
 }));
-describeAgentDeviceAuthorizationRepositoryContract(async () => ({
-  repository: new InMemoryAgentDeviceAuthorizationRepository(),
-  fixtures: FIXTURES,
-}));
-describeDeviceCodeAttemptRepositoryContract(async () => new InMemoryDeviceCodeAttemptRepository());

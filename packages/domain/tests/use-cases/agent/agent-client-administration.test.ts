@@ -101,7 +101,7 @@ describe('registering an agent client', () => {
     ['a name with a control character', { name: 'Helper\u0007' }],
     ['a name longer than 60 characters', { name: 'x'.repeat(61) }],
     ['an unknown grant type', { grantTypes: ['password'] }],
-    ['the token exchange grant, which only an administrator sets up', { grantTypes: ['token_exchange'] }],
+    ['the token exchange grant, which no client has', { grantTypes: ['token_exchange'] }],
   ])('refuses %s', async (_label, overrides) => {
     const world = await oauthWorld();
     await world.settings.setClientSelfRegistration(true);

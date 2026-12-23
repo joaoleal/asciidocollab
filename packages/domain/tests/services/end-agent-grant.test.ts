@@ -74,7 +74,6 @@ function storedToken(id: string, grantId: AgentGrantId): AgentTokenRecord {
     grantId,
     kind: 'ACCESS',
     audience: 'AGENT_API',
-    jkt: 'thumbprint',
     familyId: id,
     expiresAt: NOW,
     usedAt: null,
@@ -160,7 +159,6 @@ describe('EndAgentGrant', () => {
   it.each([
     ['CODE_REUSE', 'Writer lost access: one of its sign-in codes was used twice, so it may have leaked.'],
     ['REFRESH_REUSE', 'Writer lost access: one of its refresh tokens was used twice, so it may have leaked.'],
-    ['KEY_MISMATCH', 'Writer lost access: one of its tokens was presented with the wrong key, so it may have leaked.'],
     ['NO_PROJECTS', 'Writer lost access: your rights changed.'],
     ['PASSWORD_CHANGED', 'Writer lost access: your password was changed.'],
     ['PASSWORD_RESET', 'Writer lost access: your password was reset.'],

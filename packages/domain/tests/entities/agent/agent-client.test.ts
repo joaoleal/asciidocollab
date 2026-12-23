@@ -82,8 +82,8 @@ describe('AgentClient', () => {
       expect(() => build({ redirectUris: [] })).toThrow(ValidationError);
     });
 
-    it('accepts a device-code client without a redirect URI', () => {
-      const client = build({ redirectUris: [], grantTypes: ['device_code', 'refresh_token'] });
+    it('accepts a client without a redirect URI that never sends a person to one', () => {
+      const client = build({ redirectUris: [], grantTypes: ['refresh_token'] });
       expect(client.redirectUris).toEqual([]);
     });
 

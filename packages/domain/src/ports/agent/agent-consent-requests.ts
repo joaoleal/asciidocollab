@@ -16,18 +16,11 @@ export interface AuthorizationQuery {
   readonly codeChallenge?: string;
   /** `code_challenge_method`; must be `S256` for every client. */
   readonly codeChallengeMethod?: string;
-  /** `resource` (RFC 8707): the agent interface or the MCP server. */
+  /** `resource` (RFC 8707): the MCP server, which absence also means. */
   readonly resource?: string;
   /** `authorization_details` (RFC 9396), as JSON text. */
   readonly authorizationDetails?: string;
-  /** `dpop_jkt` (RFC 9449 §10): the key the client will bind its tokens to. */
-  readonly dpopJkt?: string;
 }
-
-/** What a consent page decides on: a validated authorization request, or a device authorization. */
-export type PendingConsent =
-  | { readonly kind: 'authorize'; readonly query: AuthorizationQuery }
-  | { readonly kind: 'device'; readonly deviceAuthorizationId: string };
 
 /**
  * Holds what a consent page is deciding on, between the request that opened it and the decision, under
@@ -39,12 +32,12 @@ export interface AgentConsentRequests {
    * Opens a consent request.
    *
    * @param userId - The signed-in user the page is shown to.
-   * @param consent - What is being decided.
+   * @param query - The validated authorization request being decided.
    * @param expiresAt - When the request stops being found.
    * @returns The opaque `requestId` the consent page carries.
    * @throws {Error} Only on a storage failure.
    */
-  open(userId: UserId, consent: PendingConsent, expiresAt: Date): Promise<string>;
+  open(userId: UserId, query: AuthorizationQuery, expiresAt: Date): Promise<string>;
 
   /**
    * Finds an open consent request.
@@ -52,8 +45,8 @@ export interface AgentConsentRequests {
    * @param requestId - The id the page sent.
    * @param userId - The signed-in user deciding.
    * @param at - The time of the lookup.
-   * @returns What is being decided, or null when the id is unknown, expired, tampered with or another user's.
+   * @returns The authorization request being decided, or null when the id is unknown, expired, tampered with or another user's.
    * @throws {Error} Only on a storage failure.
    */
-  find(requestId: string, userId: UserId, at: Date): Promise<PendingConsent | null>;
+  find(requestId: string, userId: UserId, at: Date): Promise<AuthorizationQuery | null>;
 }

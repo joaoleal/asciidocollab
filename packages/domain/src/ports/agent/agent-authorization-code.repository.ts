@@ -34,8 +34,6 @@ export interface AgentAuthorizationCodeRecord {
   readonly redirectUri: string;
   /** The PKCE S256 challenge. */
   readonly codeChallenge: string;
-  /** The DPoP key the client committed to at authorization, if it did. */
-  readonly dpopJkt: string | null;
   /** The interface the tokens will be valid for. */
   readonly resource: AgentTokenAudience;
   /** When the code stops working (60 seconds after issue). */

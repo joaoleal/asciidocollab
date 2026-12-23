@@ -25,7 +25,6 @@ function tokenRecord(id: string, change: Partial<AgentTokenRecord> = {}): AgentT
     grantId: GRANT,
     kind: 'ACCESS',
     audience: 'AGENT_API',
-    jkt: 'thumbprint',
     familyId: 'family',
     expiresAt: new Date(NOW.getTime() + HOUR),
     usedAt: null,

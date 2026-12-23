@@ -8,10 +8,8 @@ import {
   DAY_MS,
   DISABLED_PROJECT,
   FOREIGN_PROJECT,
-  KEY,
   NOW,
   oauthWorld,
-  OTHER_KEY,
   OTHER_USER,
   PROJECT,
   PUBLIC_CLIENT,
@@ -99,7 +97,6 @@ const exchange = (world: OAuthWorld, code: string, overrides: Record<string, unk
     code,
     redirectUri: REDIRECT_URI,
     codeVerifier: VERIFIER,
-    jkt: KEY,
     ...overrides,
   });
 
@@ -135,7 +132,7 @@ describe('starting an authorization', () => {
     expect(started.value.request).toMatchObject({
       redirectUri: REDIRECT_URI,
       state: 'client-state',
-      audience: 'AGENT_API',
+      audience: 'MCP',
       scopes: ['files:read', 'review:write'],
       latestExpiry: new Date(NOW.getTime() + 90 * DAY_MS),
     });
@@ -153,9 +150,8 @@ describe('starting an authorization', () => {
     ['no PKCE', { codeChallenge: undefined, codeChallengeMethod: undefined }, 'invalid_request'],
     ['the plain PKCE method', { codeChallengeMethod: 'plain' }, 'invalid_request'],
     ['a malformed challenge', { codeChallenge: 'short' }, 'invalid_request'],
-    ['a malformed dpop_jkt', { dpopJkt: 'not a thumbprint' }, 'invalid_request'],
     ['a resource of another server', { resource: 'https://evil.example.com/agent/v1' }, 'invalid_target'],
-    ['no resource', { resource: undefined }, 'invalid_target'],
+    ['the agent interface, which is internal', { resource: ADDRESSES.agentApiResource }, 'invalid_target'],
     ['an unknown scope', { scope: 'files:read admin' }, 'invalid_scope'],
     ['no scope', { scope: '' }, 'invalid_scope'],
     ['malformed authorization details', { authorizationDetails: '{"type":"x"}' }, 'invalid_authorization_details'],
@@ -183,6 +179,12 @@ describe('starting an authorization', () => {
     expect(failure(refused)).toBe('invalid_authorization_details');
     const started = await world.startAuthorization.execute(authorizeQuery({ authorizationDetails: asking(['docs/**/**/**']) }), USER);
     expect(started.success && started.value.request).toMatchObject({ pathPatterns: ['docs/**'] });
+  });
+
+  it('reads a request without a resource as one for the MCP server', async () => {
+    const world = await oauthWorld();
+    const started = await world.startAuthorization.execute(authorizeQuery({ resource: undefined }), USER);
+    expect(started.success && started.value.request.audience).toBe('MCP');
   });
 
   it('accepts the MCP server as the resource and the requested projects, paths and lifetime', async () => {
@@ -255,7 +257,6 @@ describe('deciding consent', () => {
       resourceType: 'AgentClient',
       resourceId: PUBLIC_CLIENT.value,
       metadata: expect.objectContaining({
-        flow: 'authorize',
         agentClientId: PUBLIC_CLIENT.value,
         agentName: 'Agent public-agent',
         scopes: ['files:read', 'review:write'],
@@ -395,7 +396,7 @@ describe('deciding consent', () => {
 });
 
 describe('exchanging an authorization code', () => {
-  it('issues access and refresh tokens bound to the proof key and the requested interface, and audits', async () => {
+  it('issues access and refresh tokens valid only at the MCP server, and audits', async () => {
     const world = await oauthWorld();
     const exchanged = await exchange(world, await codeFor(world));
     expect(exchanged.success).toBe(true);
@@ -410,9 +411,9 @@ describe('exchanging an authorization code', () => {
       },
     ]);
     const access = await world.tokens.findByHash(hashCredential(exchanged.value.accessToken));
-    const refresh = await world.tokens.findByHash(hashCredential(exchanged.value.refreshToken ?? ''));
-    expect(access).toMatchObject({ kind: 'ACCESS', jkt: KEY, audience: 'AGENT_API', expiresAt: new Date(NOW.getTime() + 600_000) });
-    expect(refresh).toMatchObject({ kind: 'REFRESH', jkt: KEY, familyId: access?.familyId, expiresAt: new Date(NOW.getTime() + 30 * DAY_MS) });
+    const refresh = await world.tokens.findByHash(hashCredential(exchanged.value.refreshToken));
+    expect(access).toMatchObject({ kind: 'ACCESS', audience: 'MCP', expiresAt: new Date(NOW.getTime() + 600_000) });
+    expect(refresh).toMatchObject({ kind: 'REFRESH', audience: 'MCP', familyId: access?.familyId, expiresAt: new Date(NOW.getTime() + 30 * DAY_MS) });
     expect(await auditActions(world)).toContain(AUDIT_AGENT_TOKEN_ISSUED);
   });
 
@@ -440,26 +441,17 @@ describe('exchanging an authorization code', () => {
     expect(failure(result)).toBe('invalid_grant');
   });
 
-  it('refuses a key other than the one the request committed to with dpop_jkt', async () => {
-    const world = await oauthWorld();
-    const code = await codeFor(world, { dpopJkt: 'a'.repeat(43) });
-    expect(failure(await exchange(world, code, { jkt: OTHER_KEY }))).toBe('invalid_grant');
-  });
-
   describe('a refused exchange leaves the code to the client it was issued for', () => {
-    const COMMITTED_KEY = 'a'.repeat(43);
-
     it.each<[string, Record<string, unknown>]>([
       ['a wrong PKCE verifier', { codeVerifier: `${VERIFIER}x` }],
       ['a malformed PKCE verifier', { codeVerifier: 'short' }],
       ['another redirect URI', { redirectUri: `${REDIRECT_URI}/x` }],
-      ['a key other than the committed one', { jkt: OTHER_KEY }],
-      ['another client', { credentials: { clientId: 'confidential-agent', clientSecret: CLIENT_SECRET }, jkt: COMMITTED_KEY }],
+      ['another client', { credentials: { clientId: 'confidential-agent', clientSecret: CLIENT_SECRET } }],
     ])('after %s, the real exchange still succeeds and the grant stays active', async (_label, overrides) => {
       const world = await oauthWorld();
-      const code = await codeFor(world, { dpopJkt: COMMITTED_KEY });
-      expect(failure(await exchange(world, code, { jkt: COMMITTED_KEY, ...overrides }))).toBe('invalid_grant');
-      const real = await exchange(world, code, { jkt: COMMITTED_KEY });
+      const code = await codeFor(world);
+      expect(failure(await exchange(world, code, overrides))).toBe('invalid_grant');
+      const real = await exchange(world, code);
       expect(failure(real)).toBe('success');
       const [grant] = await world.grants.listForUser(USER);
       expect(grant?.state).toBe('ACTIVE');
@@ -551,6 +543,6 @@ describe('exchanging an authorization code', () => {
     const world = await oauthWorld();
     const { grant, tokens } = await connectedAgent(world);
     expect(grant.state).toBe('ACTIVE');
-    expect(tokens.refreshToken).not.toBeNull();
+    expect(tokens.refreshToken).not.toBe('');
   });
 });

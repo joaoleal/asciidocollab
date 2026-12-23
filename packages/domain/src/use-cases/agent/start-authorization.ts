@@ -13,8 +13,8 @@ import type { UserId } from '../../value-objects/ids/user-id';
 import {
   oauthFailure,
   parseAuthorizationDetails,
-  parseResource,
   parseScopes,
+  refuseOtherResource,
   refuseUnauthorizedClient,
   refuseWhileAgentsOff,
 } from './oauth-request';
@@ -41,9 +41,7 @@ export interface AgentAuthorizationRequest {
   readonly state: string | null;
   /** The PKCE S256 challenge. */
   readonly codeChallenge: string;
-  /** The DPoP key committed to, or null. */
-  readonly dpopJkt: string | null;
-  /** The interface the tokens will be valid for. */
+  /** What the tokens will be valid for: the MCP server. */
   readonly audience: AgentTokenAudience;
   /** The scopes asked for. */
   readonly scopes: readonly AgentScope[];
@@ -105,7 +103,7 @@ export class StartAuthorizationUseCase {
     const validated = await this.validate(query);
     if (!validated.success) return validated;
     const expiresAt = new Date(this.deps.clock.now().getTime() + CONSENT_REQUEST_TTL_MS);
-    const requestId = await this.deps.consentRequests.open(userId, { kind: 'authorize', query }, expiresAt);
+    const requestId = await this.deps.consentRequests.open(userId, query, expiresAt);
     return { success: true, value: { requestId, request: validated.value } };
   }
 
@@ -133,11 +131,8 @@ export class StartAuthorizationUseCase {
     if (query.state !== undefined && query.state.length > MAX_STATE_LENGTH) {
       return oauthFailure('invalid_request', 'The state is too long.');
     }
-    if (query.dpopJkt !== undefined && !isSha256Base64url(query.dpopJkt)) {
-      return oauthFailure('invalid_request', 'dpop_jkt must be a SHA-256 JWK thumbprint.');
-    }
-    const audience = parseResource(query.resource, this.deps.addresses);
-    if (!audience.success) return audience;
+    const otherResource = refuseOtherResource(query.resource, this.deps.addresses);
+    if (otherResource !== null) return { success: false, error: otherResource };
     const scopes = parseScopes(query.scope);
     if (!scopes.success) return scopes;
     const details = parseAuthorizationDetails(query.authorizationDetails);
@@ -156,8 +151,7 @@ export class StartAuthorizationUseCase {
         redirectUri: query.redirectUri,
         state: query.state ?? null,
         codeChallenge: query.codeChallenge,
-        dpopJkt: query.dpopJkt ?? null,
-        audience: audience.value,
+        audience: 'MCP',
         scopes: scopes.value,
         projectIds: details.value.projectIds,
         pathPatterns: details.value.pathPatterns,

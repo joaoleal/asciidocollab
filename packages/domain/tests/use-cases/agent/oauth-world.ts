@@ -9,16 +9,13 @@ import {
   AgentClientId,
   AuthenticateAgentRequestUseCase,
   DecideConsentUseCase,
-  DpopProofCheck,
   EndAgentGrant,
   ExchangeAuthorizationCodeUseCase,
   ExchangeMcpTokenUseCase,
   hashCredential,
   InstanceAgentSettings,
-  IntrospectAgentTokenUseCase,
   IssueAgentTokensUseCase,
   NotifyUsersUseCase,
-  PollDeviceTokenUseCase,
   ProjectAgentPolicy,
   ProjectId,
   ProjectMember,
@@ -26,10 +23,8 @@ import {
   RevokeAgentTokenUseCase,
   Role,
   StartAuthorizationUseCase,
-  StartDeviceAuthorizationUseCase,
   Timestamps,
   UserId,
-  VerifyUserCodeUseCase,
 } from '../../../src';
 import type { AgentInstanceDefaults, AgentServerAddresses, AuthorizationQuery } from '../../../src';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
@@ -38,13 +33,8 @@ import { InMemoryAgentAuthorizationCodeRepository } from '../../ports/agent/in-m
 import { InMemoryAgentClientRepository } from '../../ports/agent/in-memory-agent-client.repository';
 import { InMemoryAgentConsentDecisions } from '../../ports/agent/in-memory-agent-consent-decisions';
 import { InMemoryAgentConsentRequests } from '../../ports/agent/in-memory-agent-consent-requests';
-import { InMemoryAgentDeviceAuthorizationRepository } from '../../ports/agent/in-memory-agent-device-authorization.repository';
 import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryAgentTokenRepository } from '../../ports/agent/in-memory-agent-token.repository';
-import { InMemoryDeviceCodeAttemptRepository } from '../../ports/agent/in-memory-device-code-attempt.repository';
-import { InMemoryDpopNonceIssuer } from '../../ports/agent/in-memory-dpop-nonce-issuer';
-import { InMemoryDpopReplayCache } from '../../ports/agent/in-memory-dpop-replay-cache';
-import { FakeDpopProofVerifier, fakeDpopProof, accessTokenHash } from '../../ports/agent/fake-dpop-proof-verifier';
 import { InMemoryProjectAgentPolicyRepository } from '../../ports/agent/in-memory-project-agent-policy.repository';
 import { InMemoryProjectEventPublisher } from '../../ports/events/in-memory-project-event-publisher';
 import { InMemoryStreamRegistry } from '../../ports/events/in-memory-stream-registry';
@@ -65,8 +55,6 @@ export const CONFIDENTIAL_CLIENT = AgentClientId.create('550e8400-e29b-41d4-a716
 export const PENDING_CLIENT = AgentClientId.create('550e8400-e29b-41d4-a716-446655440023');
 export const REDIRECT_URI = 'https://agent.example.com/callback';
 export const CLIENT_SECRET = 'confidential-secret-value';
-export const KEY = 'thumbprint-of-the-agent-key';
-export const OTHER_KEY = 'thumbprint-of-another-key';
 export const DAY_MS = 86_400_000;
 export const EXCHANGED_TOKEN_TTL_MS = 300_000;
 
@@ -74,14 +62,11 @@ export const ADDRESSES: AgentServerAddresses = {
   issuer: 'https://docs.example.com',
   agentApiResource: 'https://docs.example.com/agent/v1',
   mcpResource: 'https://docs.example.com/mcp',
-  verificationUri: 'https://docs.example.com/device',
 };
 
 export const LIFETIMES = {
   accessTokenTtlMs: 600_000,
   authorizationCodeTtlMs: 60_000,
-  deviceCodeTtlMs: 600_000,
-  devicePollIntervalSeconds: 5,
 };
 
 const DEFAULTS: AgentInstanceDefaults = {
@@ -124,7 +109,7 @@ export function makeClient(
       name: `Agent ${clientId}`,
       ownerUserId: null,
       redirectUris: [REDIRECT_URI],
-      grantTypes: options.grantTypes ?? ['authorization_code', 'refresh_token', 'device_code'],
+      grantTypes: options.grantTypes ?? ['authorization_code', 'refresh_token'],
       secretHash: options.secret === undefined ? null : hashCredential(options.secret),
       state: options.state ?? 'APPROVED',
       createdVia: 'ADMIN',
@@ -148,7 +133,7 @@ export function authorizeQuery(overrides: Partial<Record<keyof AuthorizationQuer
     state: 'client-state',
     codeChallenge: CHALLENGE,
     codeChallengeMethod: 'S256',
-    resource: ADDRESSES.agentApiResource,
+    resource: ADDRESSES.mcpResource,
     ...overrides,
   };
   return Object.fromEntries(Object.entries(query).filter((entry): entry is [string, string] => entry[1] !== undefined));
@@ -166,8 +151,6 @@ export async function oauthWorld() {
   const grants = new InMemoryAgentGrantRepository();
   const tokens = new InMemoryAgentTokenRepository();
   const codes = new InMemoryAgentAuthorizationCodeRepository();
-  const devices = new InMemoryAgentDeviceAuthorizationRepository();
-  const attempts = new InMemoryDeviceCodeAttemptRepository();
   const consentRequests = new InMemoryAgentConsentRequests();
   const consentDecisions = new InMemoryAgentConsentDecisions();
   const policies = new InMemoryProjectAgentPolicyRepository();
@@ -206,20 +189,12 @@ export async function oauthWorld() {
   });
   const issueTokens = new IssueAgentTokensUseCase(tokens, auditLogs, clock, LIFETIMES, ADDRESSES);
   const startAuthorization = new StartAuthorizationUseCase({ clients, settings, clock, addresses: ADDRESSES, consentRequests });
-  const dpop = new DpopProofCheck({
-    verifier: new FakeDpopProofVerifier(),
-    nonces: new InMemoryDpopNonceIssuer(),
-    replays: new InMemoryDpopReplayCache(),
-    clock,
-  });
   return {
     clock,
     clients,
     grants,
     tokens,
     codes,
-    devices,
-    attempts,
     consentRequests,
     consentDecisions,
     policies,
@@ -234,40 +209,30 @@ export async function oauthWorld() {
     settings,
     endAgentGrant,
     issueTokens,
-    dpop,
     startAuthorization,
     decideConsent: new DecideConsentUseCase({
       startAuthorization,
       consentRequests,
       consentDecisions,
-      devices,
-      clients,
       grants,
       policies,
       members,
       codes,
       settings,
-      endAgentGrant,
       auditLogs,
       clock,
       addresses: ADDRESSES,
       lifetimes: LIFETIMES,
     }),
     exchangeCode: new ExchangeAuthorizationCodeUseCase({ clients, codes, grants, endAgentGrant, issueTokens, settings, clock }),
-    startDevice: new StartDeviceAuthorizationUseCase({ clients, devices, settings, clock, addresses: ADDRESSES, lifetimes: LIFETIMES }),
-    verifyUserCode: new VerifyUserCodeUseCase({ devices, clients, attempts, consentRequests, clock }),
-    pollDevice: new PollDeviceTokenUseCase({ clients, devices, grants, issueTokens, settings, clock }),
     refresh: new RefreshAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, issueTokens, settings, auditLogs, clock }),
     revoke: new RevokeAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, streams, auditLogs }),
-    introspect: new IntrospectAgentTokenUseCase({ clients, tokens, grants, settings, auditLogs, clock, addresses: ADDRESSES }),
-    authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, settings, dpop, endAgentGrant, clock }),
+    authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, settings, clock }),
     exchangeMcp: new ExchangeMcpTokenUseCase({
       tokens,
       grants,
       clients,
       settings,
-      dpop,
-      endAgentGrant,
       auditLogs,
       clock,
       addresses: ADDRESSES,
@@ -314,34 +279,9 @@ export async function connectedAgent(
     code,
     redirectUri: REDIRECT_URI,
     codeVerifier: VERIFIER,
-    jkt: KEY,
   });
   if (!exchanged.success) throw new Error(`exchange failed: ${exchanged.error.message}`);
   const [grant] = await world.grants.listForUser(USER);
   if (grant === undefined) throw new Error('no grant');
   return { tokens: exchanged.value, grant };
-}
-
-/**
- * Builds a DPoP proof the fake verifier accepts for an agent request.
- *
- * @param claims - The proof's key, id, method, URL, nonce and token.
- * @param claims.jkt - The key thumbprint.
- * @param claims.jti - The proof id.
- * @param claims.url - The request URL.
- * @param claims.accessToken - The token the proof is bound to.
- * @param claims.nonce - The server nonce, or none.
- * @param claims.iat - Issue time in seconds; now by default.
- * @returns The proof.
- */
-export function proofFor(claims: { jkt: string; jti: string; url: string; accessToken: string; nonce?: string; iat?: number }): string {
-  return fakeDpopProof({
-    jkt: claims.jkt,
-    jti: claims.jti,
-    htm: 'GET',
-    htu: claims.url,
-    iat: claims.iat ?? Math.floor(NOW.getTime() / 1000),
-    ath: accessTokenHash(claims.accessToken),
-    ...(claims.nonce === undefined ? {} : { nonce: claims.nonce }),
-  });
 }

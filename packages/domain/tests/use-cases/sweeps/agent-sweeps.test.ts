@@ -4,8 +4,7 @@ import {
   SweepAgentCredentialsUseCase,
   SweepAgentGrantsUseCase,
 } from '../../../src';
-import { InMemoryDpopReplayCache } from '../../ports/agent/in-memory-dpop-replay-cache';
-import { ADDRESSES, connectedAgent, DAY_MS, NOW, oauthWorld, USER } from '../agent/oauth-world';
+import { connectedAgent, DAY_MS, NOW, oauthWorld, USER } from '../agent/oauth-world';
 import type { OAuthWorld } from '../agent/oauth-world';
 
 /**
@@ -26,34 +25,20 @@ function grantSweep(world: OAuthWorld): SweepAgentGrantsUseCase {
 }
 
 describe('sweeping agent credentials', () => {
-  it('deletes expired codes, device authorizations, replay records, tokens and consent decisions, and nothing live', async () => {
+  it('deletes expired codes, tokens and consent decisions, and nothing live', async () => {
     const world = await oauthWorld();
-    const replays = new InMemoryDpopReplayCache();
     const { tokens } = await connectedAgent(world);
-    await world.startDevice.execute({
-      credentials: { clientId: 'public-agent', clientSecret: null },
-      scope: 'files:read',
-      resource: ADDRESSES.agentApiResource,
-    });
-    await replays.seenBefore('jti', 'jkt', new Date(NOW.getTime() + 60_000));
     const sweep = new SweepAgentCredentialsUseCase({
       codes: world.codes,
-      devices: world.devices,
-      attempts: world.attempts,
-      replays,
       tokens: world.tokens,
       consentDecisions: world.consentDecisions,
       clock: world.clock,
     });
-    expect(await sweep.execute()).toEqual({
-      authorizationCodes: 0, deviceAuthorizations: 0, deviceCodeAttempts: 0, dpopReplays: 0, tokens: 0, consentDecisions: 0,
-    });
+    expect(await sweep.execute()).toEqual({ authorizationCodes: 0, tokens: 0, consentDecisions: 0 });
     world.clock.advance(600_000);
-    expect(await sweep.execute()).toEqual({
-      authorizationCodes: 1, deviceAuthorizations: 1, deviceCodeAttempts: 0, dpopReplays: 1, tokens: 1, consentDecisions: 1,
-    });
+    expect(await sweep.execute()).toEqual({ authorizationCodes: 1, tokens: 1, consentDecisions: 1 });
     expect(await world.tokens.findByHash(hashCredential(tokens.accessToken))).toBeNull();
-    expect(await world.tokens.findByHash(hashCredential(tokens.refreshToken ?? ''))).not.toBeNull();
+    expect(await world.tokens.findByHash(hashCredential(tokens.refreshToken))).not.toBeNull();
   });
 });
 
@@ -64,7 +49,7 @@ describe('sweeping agent grants', () => {
     world.clock.set(grant.expiresAt);
     expect(await grantSweep(world).execute()).toEqual({ expired: 1, idle: 0, resumed: 0 });
     expect(await world.grants.findById(grant.id)).toMatchObject({ state: 'REVOKED', revokedReason: 'EXPIRED' });
-    expect(await world.tokens.findByHash(hashCredential(tokens.refreshToken ?? ''))).toBeNull();
+    expect(await world.tokens.findByHash(hashCredential(tokens.refreshToken))).toBeNull();
     expect(await grantSweep(world).execute()).toEqual({ expired: 0, idle: 0, resumed: 0 });
   });
 
