@@ -41,6 +41,7 @@ describe('parseAwarenessState in a content room', () => {
     ['a tint that is not its own colour', { ...user, colorLight: `${othersColour.color}33` }],
     ['a name past 100 characters', { ...user, name: 'a'.repeat(101) }],
     ['an empty name', { ...user, name: '' }],
+    ['a name that reorders text', { ...user, name: '\u202EadA' }],
     ['an empty user id', { ...user, userId: '' }],
     ['a user id past 64 characters', { ...user, userId: 'u'.repeat(65), ...colorForUser('u'.repeat(65)) }],
     ['a name of 101 characters that fits in 200 UTF-16 units', { ...user, name: '😺'.repeat(100) + 'a' }],

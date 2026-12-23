@@ -1,4 +1,5 @@
 import { UserId } from '../../value-objects/ids/user-id';
+import { displayNameProblem } from '../../value-objects/identity/display-name';
 import { UserRepository } from '../../ports/user/user.repository';
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
@@ -21,12 +22,8 @@ export class UpdateDisplayNameUseCase {
     userId: UserId,
     displayName: string,
   ): Promise<Result<UpdateDisplayNameResult, DomainError>> {
-    if (!displayName || displayName.trim().length === 0) {
-      return { success: false, error: new ValidationError('Display name cannot be empty') };
-    }
-    if (displayName.length > 100) {
-      return { success: false, error: new ValidationError('Display name must be at most 100 characters') };
-    }
+    const problem = displayNameProblem(displayName);
+    if (problem) return { success: false, error: new ValidationError(problem) };
 
     const user = await this.userRepo.findById(userId);
     if (!user) {

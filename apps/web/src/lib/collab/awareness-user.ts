@@ -1,4 +1,4 @@
-import type { AwarenessUser } from '@asciidocollab/shared';
+import { DISPLAY_NAME_MAX_CHARACTERS, withoutHiddenCharacters, type AwarenessUser } from '@asciidocollab/shared';
 import { colorForUser } from './color-for-user';
 
 /**
@@ -21,15 +21,25 @@ export interface AwarenessUserIdentity {
 /**
  * Builds the awareness `user` field for the local client, attaching the
  * deterministic presence colours so all clients agree on a user's colour without
- * server coordination; the collab server relays only these colours.
+ * server coordination; the collab server relays only these colours. A name stored before the
+ * display-name rules existed is brought within them, or the server would relay nothing for this user.
+ *
+ * @param identity - The signed-in user's id, name and avatar.
+ * @returns The `user` field to publish.
  */
 export function buildAwarenessUser(identity: AwarenessUserIdentity): AwarenessUser {
   const { color, colorLight } = colorForUser(identity.userId);
   return {
     userId: identity.userId,
-    name: identity.name,
+    name: publishableName(identity.name),
     color,
     colorLight,
     avatarKey: identity.avatarKey ?? null,
   };
+}
+
+/** A name the collab server relays: without hidden characters, cut to the longest allowed, never empty. */
+function publishableName(name: string): string {
+  const visible = [...withoutHiddenCharacters(name)].slice(0, DISPLAY_NAME_MAX_CHARACTERS).join('');
+  return visible.trim() === '' ? '?' : visible;
 }

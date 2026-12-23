@@ -37,11 +37,12 @@ function namespaceSvgIds(svg: string, token: string): string {
 
 /** Splits an avatar key into its catalogue style (the default for a missing or unknown one) and variant. */
 function parseAvatarKey(avatarKey: string | null): { styleKey: string; variantValue: string | null } {
-  const colonIndex = avatarKey ? avatarKey.indexOf(':') : -1;
-  const requested = colonIndex === -1 ? (avatarKey ?? DEFAULT_AVATAR_STYLE) : avatarKey!.slice(0, colonIndex);
+  const key = avatarKey ?? DEFAULT_AVATAR_STYLE;
+  const colonIndex = key.indexOf(':');
+  const requested = colonIndex === -1 ? key : key.slice(0, colonIndex);
   return {
     styleKey: Object.hasOwn(DICEBEAR_STYLES, requested) ? requested : DEFAULT_AVATAR_STYLE,
-    variantValue: colonIndex === -1 ? null : avatarKey!.slice(colonIndex + 1),
+    variantValue: colonIndex === -1 ? null : key.slice(colonIndex + 1),
   };
 }
 

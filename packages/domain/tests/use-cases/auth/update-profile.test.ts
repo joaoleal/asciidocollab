@@ -43,6 +43,14 @@ describe('UpdateProfileUseCase', () => {
     expect(saved?.appTheme).toBe('system');
   });
 
+  test('refuses a display name with a hidden character and keeps the old one', async () => {
+    const result = await useCase.execute({ userId, displayName: 'Ada\u200B' });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.name).toBe('ValidationError');
+    const saved = await userRepo.findById(userId);
+    expect(saved?.displayName).not.toBe('Ada\u200B');
+  });
+
   test('updates avatarKey only when only avatarKey is provided', async () => {
     const result = await useCase.execute({ userId, avatarKey: 'bottts-neutral' });
     expect(result.success).toBe(true);

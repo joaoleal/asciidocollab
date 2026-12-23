@@ -4,14 +4,12 @@
  * web client builds its own state from the same types.
  */
 import { z } from 'zod';
+import { DISPLAY_NAME_MAX_CHARACTERS, displayNameHasHiddenCharacters } from './display-name';
 import { colorForUser } from './presence-color';
 import { isPresenceRoom } from './room-names';
 
 /** The root `Y.Text` of a content room that the editor binds to, and the only one a cursor may name. */
 export const COLLAB_TEXT_NAME = 'codemirror';
-
-/** The longest display name the API accepts, in characters. */
-const NAME_MAX_CHARACTERS = 100;
 
 /** Far longer than any user id the API issues (UUIDs). */
 const USER_ID_MAX_LENGTH = 64;
@@ -42,7 +40,11 @@ export const awarenessUserSchema = z.strictObject({
   userId: z.string().min(1).max(USER_ID_MAX_LENGTH),
   /** Display name, shown on the caret flag and in the presence lists. */
   // Two UTF-16 units per character at most, checked first so the count runs only over a short string.
-  name: z.string().min(1).max(NAME_MAX_CHARACTERS * 2).refine((name) => [...name].length <= NAME_MAX_CHARACTERS),
+  name: z
+    .string()
+    .min(1)
+    .max(DISPLAY_NAME_MAX_CHARACTERS * 2)
+    .refine((name) => [...name].length <= DISPLAY_NAME_MAX_CHARACTERS && !displayNameHasHiddenCharacters(name)),
   /** Caret colour: the one derived from `userId`, which y-codemirror writes straight into an inline style. */
   color: z.string(),
   /** Selection tint: the caret colour with an alpha channel, derived from `userId` too. */

@@ -170,6 +170,15 @@ describe('AcceptUserInvitationUseCase', () => {
     if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
   });
 
+  test('returns ValidationError when the display name hides characters', async () => {
+    await invitationRepo.save(makeValidInvitation());
+
+    const result = await useCase.execute(RAW_TOKEN, 'A\u200Bda', validPassword);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+  });
+
   test('returns ValidationError when password is too weak', async () => {
     await invitationRepo.save(makeValidInvitation());
 

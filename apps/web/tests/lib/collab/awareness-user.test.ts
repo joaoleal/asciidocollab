@@ -47,6 +47,14 @@ describe('the awareness state this client publishes', () => {
     expect(parseAwarenessState(DOCUMENT_ROOM, structuredClone({ user: users[0], cursor }))).not.toBeNull();
   });
 
+  test('is relayed for a name stored before the display-name rules, brought within them', () => {
+    for (const name of ['\u202EadA', 'A\u200Bda', 'x'.repeat(150), '\u200B', '  ']) {
+      const user = buildAwarenessUser({ userId: userIds[0], name });
+      expect(parseAwarenessState(DOCUMENT_ROOM, { user })).not.toBeNull();
+    }
+    expect(buildAwarenessUser({ userId: userIds[0], name: '\u202EadA' }).name).toBe('adA');
+  });
+
   test('is relayed in a presence room, with or without an open file and a cursor line', () => {
     const user = buildAwarenessUser({ userId: userIds[0], name: 'Ada' });
     expect(parseAwarenessState(PRESENCE_ROOM, { user, openFileNodeId: null })).not.toBeNull();
