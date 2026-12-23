@@ -38,7 +38,7 @@ export class InMemoryAgentGrantRepository implements AgentGrantRepository {
 
   async resumeQuotaPausedBefore(before: Date, at: Date): Promise<AgentGrant[]> {
     return this.changeEach(
-      (grant) => grant.state === 'PAUSED' && grant.pauseReason === 'QUOTA' && grant.updatedAt.getTime() < before.getTime(),
+      (grant) => grant.state === 'PAUSED' && grant.pauseReason === 'QUOTA' && grant.pausedAt !== null && grant.pausedAt.getTime() < before.getTime(),
       (grant) => grant.resume(at),
     );
   }
@@ -57,6 +57,7 @@ export class InMemoryAgentGrantRepository implements AgentGrantRepository {
       lastUsedAt: at,
       state: stored.state,
       pauseReason: stored.pauseReason,
+      pausedAt: stored.pausedAt,
       revokedReason: stored.revokedReason,
       quotas: stored.quotas,
       projects: stored.projects,

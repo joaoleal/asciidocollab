@@ -79,6 +79,11 @@ export interface AgentGrantData {
   readonly state: string;
   /** Why the grant is paused, when it is. */
   readonly pauseReason: string | null;
+  /**
+   * When the grant was paused, while it is. Omitted, a paused grant counts as paused at its last change;
+   * a store always gives it, since later changes to a paused grant move that.
+   */
+  readonly pausedAt?: Date | null;
   /** Why the grant was revoked, when it was. */
   readonly revokedReason: string | null;
   /** Limits accepted at consent. */
@@ -121,6 +126,7 @@ interface GrantFields {
   readonly lastUsedAt: Date;
   readonly state: AgentGrantState;
   readonly pauseReason: AgentGrantPauseReason | null;
+  readonly pausedAt: Date | null;
   readonly revokedReason: AgentGrantRevokedReason | null;
   readonly quotas: AgentGrantQuotas;
   readonly projects: readonly AgentGrantProject[];
@@ -199,7 +205,7 @@ function assertQuota(name: string, value: number): void {
  * @invariant `expiresAt` is after the grant's creation.
  * @invariant A grant that is not `REVOKED` has at least one live project.
  * @invariant No project appears twice; a removed project row carries its removal reason.
- * @invariant `pauseReason` is set exactly when `PAUSED`; `revokedReason` exactly when `REVOKED`.
+ * @invariant `pauseReason` and `pausedAt` are set exactly when `PAUSED`; `revokedReason` exactly when `REVOKED`.
  * @invariant `REVOKED` is terminal.
  * @invariant Narrowing is the only change to scopes, projects, paths, expiry and editor requests; widening
  *   needs a new consent, that is, a new grant.
@@ -225,6 +231,11 @@ export class AgentGrant {
   public readonly state: AgentGrantState;
   /** Why the grant is paused, or null. */
   public readonly pauseReason: AgentGrantPauseReason | null;
+  /**
+   * When the grant was paused, or null. Kept apart from `updatedAt`, which other changes to a paused grant
+   * move, so the day a quota pause belongs to is never lost.
+   */
+  public readonly pausedAt: Date | null;
   /** Why the grant was revoked, or null. */
   public readonly revokedReason: AgentGrantRevokedReason | null;
   /** Limits accepted at consent. */
@@ -244,6 +255,7 @@ export class AgentGrant {
     this.lastUsedAt = new Date(fields.lastUsedAt);
     this.state = fields.state;
     this.pauseReason = fields.pauseReason;
+    this.pausedAt = fields.pausedAt === null ? null : new Date(fields.pausedAt);
     this.revokedReason = fields.revokedReason;
     this.quotas = fields.quotas;
     this.projects = fields.projects;
@@ -281,6 +293,7 @@ export class AgentGrant {
         lastUsedAt: data.lastUsedAt,
         state: data.state,
         pauseReason,
+        pausedAt: data.pausedAt === undefined ? (data.state === 'PAUSED' ? timestamps.updatedAt : null) : data.pausedAt,
         revokedReason,
         quotas: data.quotas,
         projects: data.projects.map((row) => toProjectRow(row)),
@@ -321,6 +334,9 @@ export class AgentGrant {
     }
     if ((fields.state === 'PAUSED') !== (fields.pauseReason !== null)) {
       throw new ValidationError('An agent grant has a pause reason exactly when it is paused');
+    }
+    if ((fields.state === 'PAUSED') !== (fields.pausedAt !== null)) {
+      throw new ValidationError('An agent grant has a pause time exactly when it is paused');
     }
     if ((fields.state === 'REVOKED') !== (fields.revokedReason !== null)) {
       throw new ValidationError('An agent grant has a revocation reason exactly when it is revoked');
@@ -403,7 +419,7 @@ export class AgentGrant {
    */
   pause(reason: AgentGrantPauseReason, at: Date): AgentGrant {
     this.assertState(['ACTIVE'], 'PAUSED');
-    return this.next({ state: 'PAUSED', pauseReason: reason }, at);
+    return this.next({ state: 'PAUSED', pauseReason: reason, pausedAt: at }, at);
   }
 
   /**
@@ -415,7 +431,7 @@ export class AgentGrant {
    */
   resume(at: Date): AgentGrant {
     this.assertState(['PAUSED'], 'ACTIVE');
-    return this.next({ state: 'ACTIVE', pauseReason: null }, at);
+    return this.next({ state: 'ACTIVE', pauseReason: null, pausedAt: null }, at);
   }
 
   /**
@@ -429,7 +445,7 @@ export class AgentGrant {
    */
   revoke(reason: AgentGrantRevokedReason, at: Date): AgentGrant {
     if (this.state === 'REVOKED') return this;
-    return this.next({ state: 'REVOKED', pauseReason: null, revokedReason: reason }, at);
+    return this.next({ state: 'REVOKED', pauseReason: null, pausedAt: null, revokedReason: reason }, at);
   }
 
   /**
@@ -448,7 +464,7 @@ export class AgentGrant {
       row.projectId.equals(projectId) ? { projectId: row.projectId, removedAt: at, removedReason: reason } : row,
     );
     if (projects.some((row) => row.removedAt === null)) return this.next({ projects }, at);
-    return this.next({ projects, state: 'REVOKED', pauseReason: null, revokedReason: 'NO_PROJECTS' }, at);
+    return this.next({ projects, state: 'REVOKED', pauseReason: null, pausedAt: null, revokedReason: 'NO_PROJECTS' }, at);
   }
 
   /**
@@ -531,6 +547,7 @@ export class AgentGrant {
       lastUsedAt: this.lastUsedAt,
       state: this.state,
       pauseReason: this.pauseReason,
+      pausedAt: this.pausedAt,
       revokedReason: this.revokedReason,
       quotas: this.quotas,
       projects: this.projects,

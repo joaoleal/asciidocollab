@@ -77,8 +77,9 @@ export interface AgentGrantRepository {
   recordUse(id: AgentGrantId, at: Date): Promise<void>;
 
   /**
-   * Resumes, atomically, every grant paused for its daily quota on an earlier UTC day. A grant the user
-   * paused, or paused for the quota today, stays paused.
+   * Resumes, atomically, every grant paused for its daily quota on an earlier UTC day, judged by the
+   * grant's `pausedAt`: a later change to the paused grant (a narrowing, a lost project) does not move the
+   * day it was paused on. A grant the user paused, or paused for the quota today, stays paused.
    *
    * @param before - The start of the current UTC day; grants paused before it are resumed.
    * @param at - When the sweep runs.

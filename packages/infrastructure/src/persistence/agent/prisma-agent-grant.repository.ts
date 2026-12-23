@@ -68,6 +68,7 @@ function toDomain(row: GrantRow): AgentGrant {
       lastUsedAt: row.lastUsedAt,
       state: orphaned ? 'REVOKED' : row.state,
       pauseReason: orphaned ? null : row.pauseReason,
+      pausedAt: orphaned ? null : row.pausedAt,
       revokedReason: orphaned ? 'NO_PROJECTS' : row.revokedReason,
       quotas: toQuotas(row.quotas),
       projects: row.projects.map((project) => ({
@@ -172,8 +173,8 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
    */
   async resumeQuotaPausedBefore(before: Date, at: Date): Promise<AgentGrant[]> {
     const resumed = await this.prisma.agentGrant.updateManyAndReturn({
-      where: { state: 'PAUSED', pauseReason: 'QUOTA', updatedAt: { lt: before } },
-      data: { state: 'ACTIVE', pauseReason: null, updatedAt: at },
+      where: { state: 'PAUSED', pauseReason: 'QUOTA', pausedAt: { lt: before } },
+      data: { state: 'ACTIVE', pauseReason: null, pausedAt: null, updatedAt: at },
       select: { id: true },
     });
     if (resumed.length === 0) return [];
@@ -263,7 +264,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
       for (const item of ordered) {
         const result = await tx.agentGrant.updateMany({
           where: { id: item.id.value, userId: userId.value, state: { not: 'REVOKED' }, updatedAt: item.updatedAt },
-          data: { state: 'REVOKED', pauseReason: null, revokedReason: reason, updatedAt: at },
+          data: { state: 'REVOKED', pauseReason: null, pausedAt: null, revokedReason: reason, updatedAt: at },
         });
         if (result.count !== 1) throw new ListedGrantsChanged();
       }
@@ -312,7 +313,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
           where: { id, state: { not: 'REVOKED' } },
           data:
             live === 0
-              ? { state: 'REVOKED', pauseReason: null, revokedReason: 'NO_PROJECTS', updatedAt: at }
+              ? { state: 'REVOKED', pauseReason: null, pausedAt: null, revokedReason: 'NO_PROJECTS', updatedAt: at }
               : { updatedAt: at },
         });
         return true;
@@ -363,7 +364,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
     for (const { id } of candidates) {
       const result = await this.prisma.agentGrant.updateMany({
         where: { id, state: { not: 'REVOKED' } },
-        data: { state: 'REVOKED', pauseReason: null, revokedReason: reason, updatedAt: at },
+        data: { state: 'REVOKED', pauseReason: null, pausedAt: null, revokedReason: reason, updatedAt: at },
       });
       if (result.count === 1) revoked.push(id);
     }
@@ -391,6 +392,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
       expiresAt: grant.expiresAt,
       state: grant.state,
       pauseReason: grant.pauseReason,
+      pausedAt: grant.pausedAt,
       revokedReason: grant.revokedReason,
       quotas: { ...grant.quotas },
       updatedAt: grant.updatedAt,

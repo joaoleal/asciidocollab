@@ -189,6 +189,24 @@ describe('AgentGrant', () => {
       expect(resumed.pauseReason).toBeNull();
     });
 
+    it('keeps the time it was paused through later changes, and forgets it once resumed or revoked', () => {
+      const paused = build().pause('QUOTA', later(1));
+      expect(paused.pausedAt).toEqual(later(1));
+      const narrowed = paused.narrow({ projectIds: [P1] }, later(2)).removeProject(P2, 'MEMBER_REMOVED', later(3));
+      expect(narrowed.withEditorRequests(true, later(4)).pausedAt).toEqual(later(1));
+      expect(narrowed.updatedAt).toEqual(later(2));
+      expect(paused.resume(later(5)).pausedAt).toBeNull();
+      expect(paused.revoke('USER', later(5)).pausedAt).toBeNull();
+      expect(build().pausedAt).toBeNull();
+    });
+
+    it('requires a pause time exactly when paused, taking its last change when a paused grant is loaded without one', () => {
+      expect(() => build({ state: 'PAUSED', pauseReason: 'QUOTA', pausedAt: null })).toThrow(ValidationError);
+      expect(() => build({ pausedAt: later(1) })).toThrow(ValidationError);
+      expect(build({ state: 'PAUSED', pauseReason: 'QUOTA', pausedAt: later(1) }).pausedAt).toEqual(later(1));
+      expect(build({ state: 'PAUSED', pauseReason: 'QUOTA' }).pausedAt).toEqual(GRANTED);
+    });
+
     it('refuses to pause a paused grant or resume an active one', () => {
       expect(() => build().resume(later(1))).toThrow(AgentStateTransitionError);
       expect(() => build().pause('USER', later(1)).pause('USER', later(2))).toThrow(AgentStateTransitionError);

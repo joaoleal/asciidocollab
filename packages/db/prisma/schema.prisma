@@ -972,6 +972,8 @@ model AgentGrant {
   lastUsedAt               DateTime                 @default(now())
   state                    AgentGrantState          @default(ACTIVE)
   pauseReason              AgentGrantPauseReason?
+  // When the grant was paused, while it is; the quota sweep reads this, since other changes move updatedAt.
+  pausedAt                 DateTime?
   revokedReason            AgentGrantRevokedReason?
   // { editsPerDay, openSuggestionsPerProject, suggestionsPerProposal }
   quotas                   Json

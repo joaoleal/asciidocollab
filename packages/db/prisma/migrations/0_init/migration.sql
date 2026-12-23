@@ -592,6 +592,7 @@ CREATE TABLE "agent_grants" (
     "lastUsedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "state" "AgentGrantState" NOT NULL DEFAULT 'ACTIVE',
     "pauseReason" "AgentGrantPauseReason",
+    "pausedAt" TIMESTAMP(3),
     "revokedReason" "AgentGrantRevokedReason",
     "quotas" JSONB NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,

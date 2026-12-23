@@ -341,6 +341,19 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
       expect(await driver.resumeQuotaPausedBefore(at(DAY), at(DAY + 180_000))).toEqual([]);
     });
 
+    it('resumes a grant paused for its quota on an earlier day though it was narrowed or lost a project after midnight', async () => {
+      const narrowed = await issue('alice', ['first', 'second']);
+      const shrunk = await issue('bob', ['first', 'second']);
+      await driver.pauseForQuota(narrowed, at(DAY - 60_000));
+      await driver.pauseForQuota(shrunk, at(DAY - 60_000));
+      await driver.change(narrowed, 'narrow', at(DAY + 60_000));
+      await driver.markProjectRemoved('bob', 'second', at(DAY + 60_000));
+      expect(await driver.find(narrowed)).toMatchObject({ state: 'PAUSED', pauseReason: 'QUOTA' });
+      expect(await driver.resumeQuotaPausedBefore(at(DAY), at(DAY + 120_000))).toEqual([narrowed, shrunk].toSorted());
+      expect(await driver.find(narrowed)).toMatchObject({ state: 'ACTIVE', pauseReason: null });
+      expect(await driver.find(shrunk)).toMatchObject({ state: 'ACTIVE', pauseReason: null });
+    });
+
     it('lists the grants of a client that are not revoked', async () => {
       const live = await issue('alice', ['first']);
       const paused = await issue('alice', ['second']);

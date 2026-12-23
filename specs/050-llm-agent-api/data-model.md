@@ -53,6 +53,7 @@ One user's delegation to one client.
 | lastUsedAt | DateTime | bumped at most once a minute |
 | state | enum | `ACTIVE` ⇄ `PAUSED`; `REVOKED` terminal |
 | pauseReason | enum? | `USER`, `QUOTA` |
+| pausedAt | DateTime? | when the grant was paused, set exactly while `PAUSED`; the sweep resumes a `QUOTA` pause from an earlier UTC day by this, never by `updatedAt`, which narrowing or losing a project moves |
 | revokedReason | enum? | `USER`, `REVOKE_ALL`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `ACCOUNT_DELETED`, `REFRESH_REUSE`, `CODE_REUSE`, `KEY_MISMATCH`, `TOKEN_REVOKED`, `NO_PROJECTS`, `IDLE`, `EXPIRED`, `CLIENT_REMOVED` |
 | quotas | Json | `{ editsPerDay, openSuggestionsPerProject, suggestionsPerProposal }`: only `editsPerDay` is a daily counter (`AgentUsageDay.edits`, every applied write: edits, creations, uploads, deletes, moves, commits); open suggestions are counted from the review rows; suggestions per proposal are checked on the request |
 
@@ -279,7 +280,7 @@ Region claims are not stored in Postgres: they live in collab memory (see Live s
 
 ### AgentUsageDay
 
-`(grantId, day, edits, inFlight)`, unique `(grantId, day)`; day in UTC. `inFlight` counts the writes of `edits` still running: each is counted before it lands and may give its count back. A refused write pauses the grant with `QUOTA` only when it finds `inFlight` at 0, so writes that applied fill the day; a reservation whose process died stays in flight until the day ends, and that day the grant is refused at the limit without being paused. A grant paused with `QUOTA` resumes when its day ends.
+`(grantId, day, edits, inFlight)`, unique `(grantId, day)`; day in UTC. `inFlight` counts the writes of `edits` still running: each is counted before it lands and may give its count back. A refused write pauses the grant with `QUOTA` only when it finds `inFlight` at 0, so writes that applied fill the day; a reservation whose process died stays in flight until the day ends, and that day the grant is refused at the limit without being paused. A grant paused with `QUOTA` resumes when its day ends, the day read from `AgentGrant.pausedAt`.
 
 ### Notification
 
