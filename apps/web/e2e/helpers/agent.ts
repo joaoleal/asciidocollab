@@ -210,6 +210,38 @@ export interface ConnectedAgent {
   readonly accessToken: string;
 }
 
+/** Choices on the consent page that differ from its defaults. */
+interface ConsentChoices {
+  /** Lets other editors of the project ask the agent for work. */
+  readonly allowEditors?: boolean;
+  /** Permissions to tick by their words on the page; only reading and suggesting come ticked. */
+  readonly alsoAllow?: string[];
+}
+
+/**
+ * Picks one project on the consent page the browser is on, and allows the agent into it.
+ *
+ * @param page - Shows the consent page, or is about to; it then leaves for where the server says.
+ * @param clientName - The name the page must show for the agent asking.
+ * @param projectName - The project to allow, by its unique name.
+ * @param options - Choices that differ from the page's defaults.
+ * @param options.allowEditors - Lets other editors of the project ask the agent for work.
+ * @param options.alsoAllow - Permissions to tick by their words on the page.
+ */
+export async function allowOnConsentPage(
+  page: Page,
+  clientName: string,
+  projectName: string,
+  { allowEditors = false, alsoAllow = [] }: ConsentChoices = {},
+): Promise<void> {
+  await expect(page.getByText(`${clientName} wants to work in your projects`)).toBeVisible({ timeout: 15_000 });
+  await page.getByLabel('Search projects').fill(projectName);
+  await page.getByLabel(projectName, { exact: true }).check();
+  for (const permission of alsoAllow) await page.getByLabel(permission, { exact: true }).check();
+  if (allowEditors) await page.getByLabel('Allow requests from other editors of these projects').check();
+  await page.getByRole('button', { name: 'Allow' }).click();
+}
+
 /**
  * Registers a client, starts the device flow and allows the agent into one project, as the signed-in user.
  *
@@ -229,7 +261,7 @@ export async function connectAgent(
   clientName: string,
   projectName: string,
   scope: string,
-  { allowEditors = false, alsoAllow = [] }: { allowEditors?: boolean; alsoAllow?: string[] } = {},
+  { allowEditors = false, alsoAllow = [] }: ConsentChoices = {},
 ): Promise<ConnectedAgent> {
   const registered = await required(
     'register the client',
@@ -253,12 +285,7 @@ export async function connectAgent(
   );
   await page.goto(`/device?user_code=${encodeURIComponent(stringAt(started, 'user_code'))}`);
   await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(page.getByText(`${clientName} wants to work in your projects`)).toBeVisible({ timeout: 15_000 });
-  await page.getByLabel('Search projects').fill(projectName);
-  await page.getByLabel(projectName, { exact: true }).check();
-  for (const permission of alsoAllow) await page.getByLabel(permission, { exact: true }).check();
-  if (allowEditors) await page.getByLabel('Allow requests from other editors of these projects').check();
-  await page.getByRole('button', { name: 'Allow' }).click();
+  await allowOnConsentPage(page, clientName, projectName, { allowEditors, alsoAllow });
   await expect(page).toHaveURL(/\/device\?status=approved/);
   const tokens = await pollForTokens(agentContext, agent, clientId, stringAt(started, 'device_code'));
   return { agent, accessToken: tokens.access_token };

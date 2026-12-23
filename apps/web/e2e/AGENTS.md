@@ -3,8 +3,8 @@
 How to run the suite (isolated stack, the machine-wide lock, local gotchas) is in the `quality-gate`
 skill (`.claude/skills/quality-gate/SKILL.md`).
 
-**No spec skips.** Every stack starts what the specs need, the git worker and a local git remote included
-(`helpers/git.ts` finds the remote). Something a run cannot be given (the wasm engine, poppler) is asked for with
+**No spec skips.** Every stack starts what the specs need, the git worker, a local git remote and the MCP server
+included (`helpers/git.ts` finds the remote, `helpers/mcp.ts` the MCP server). Something a run cannot be given (the wasm engine, poppler) is asked for with
 `requirePrerequisite` (`helpers/prerequisites.ts`), which fails the test. A tool that checks nothing (measuring,
 capturing, emptying a stack) is a `*.tool.ts`, run by its `tool:*` script.
 
@@ -38,4 +38,10 @@ therefore stays out of `PREFERENCE_SPECS`.
 
 **The instance agent setting is shared state too.** A spec that changes `/admin/agents/settings` (turning agents on,
 off, or back to what it found) belongs in `AGENT_SETTING_SPECS` (`playwright.config.ts`), whose project runs its
-members one at a time: one spec turning agents off refuses the agent another spec is driving.
+members one at a time: one spec turning agents off refuses the agent another spec is driving. Client
+self-registration is part of the same setting.
+
+**An agent signs for the public URL and sends to the server behind it.** No edge joins them in an e2e stack: proofs and
+advertised addresses name the web origin, while `/agent/v1`, `/oauth` and `/.well-known` are served by the API and `/mcp`
+by the MCP server. `connectAgent` and `agentRequest` (`helpers/agent.ts`) do this for the device code and the agent
+API; `agentFetch` and `edgeAddress` (`helpers/mcp.ts`) do it for the real MCP SDK client and the browser sign-in.
