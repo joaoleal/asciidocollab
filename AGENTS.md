@@ -18,6 +18,9 @@ These hold in every package.
 - **Agent guidance goes in `AGENTS.md`**, at the root or in the directory it concerns. This project never has a
   `CLAUDE.md`.
 - **Commit freely; ask before every `git push` or `git merge`.**
+- **A pull request shows each visible change.** A change to UI, preview, PDF or motion gets a screenshot (an MP4 for
+  motion), before and after; a change with no visible effect needs none. Attach with `gh pr create|edit --attach
+  <file>`; a `![alt](./file.png)` in the body file is rewritten to point at the upload.
 - **Fix lint at its root cause.** Inline `eslint-disable` comments are banned.
 - **Type with annotations, not assertions.** `assertionStyle: 'never'` bans `as X`: use a typed variable or restructure
   the types.
