@@ -149,6 +149,27 @@ describe('agent rate limits', () => {
     await app.close();
   });
 
+  it('spends nothing of a grant’s own allowance on requests its client’s bucket refuses', async () => {
+    const grantLimits = { ...each(3), read: { rateLimitMax: 3, rateLimitWindow: 10 * MINUTE } };
+    const { app, clock } = await build({ api: grantLimits, apiPerClient: each(2) });
+    for (let index = 0; index < 2; index += 1) {
+      expect(await statusOf(app, 'GET', '/agent/v1/files', asAgent(GRANT_A))).toBe(200);
+    }
+    for (let index = 0; index < 5; index += 1) {
+      const refused = await app.inject({ method: 'GET', url: '/agent/v1/files', headers: asAgent(GRANT_B) });
+      expect(refused.statusCode).toBe(429);
+      expect(refused.headers['ratelimit']).toMatch(/^"grant-read";r=3;/);
+    }
+    clock.now += MINUTE;
+    for (let index = 0; index < 2; index += 1) {
+      expect(await statusOf(app, 'GET', '/agent/v1/files', asAgent(GRANT_B))).toBe(200);
+    }
+    clock.now += MINUTE;
+    expect(await statusOf(app, 'GET', '/agent/v1/files', asAgent(GRANT_B))).toBe(200);
+    expect(await statusOf(app, 'GET', '/agent/v1/files', asAgent(GRANT_B))).toBe(429);
+    await app.close();
+  });
+
   it('leaves the browser buckets of the same address unchanged', async () => {
     const { app } = await build();
     for (let index = 0; index < 5; index += 1) {

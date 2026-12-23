@@ -31,7 +31,7 @@ that document must state.
   whether its change landed.
 - **Limits**: `RateLimit-Policy`, `RateLimit` on every response, plus `Agent-Quota: edits=<left today>;
   open-suggestions=<left in this project>` and `Agent-Limits: read=<bytes>; batch=<changes>,<bytes>; upload=<bytes>`
-  (FR-071); `429` + `Retry-After`; a request refused for a paused grant, an unapproved client or the instance setting
+  (FR-071); `429` + `Retry-After`; each request counts against its grant's and its client's bucket for the route's family, in both or in neither, so a request the client's bucket refuses spends nothing of the grant's; a request refused for a paused grant, an unapproved client or the instance setting
   counts too; size limits checked before work
   (FR-071) → `413` / `422` with the limit; an edit batch over 100 changes or 256 KiB is refused before any work. A
   grant paused by its quota resumes when the UTC day ends. Quota reached → `403 refusal.reason=quota` and the grant is paused.

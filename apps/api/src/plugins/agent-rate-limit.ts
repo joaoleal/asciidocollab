@@ -34,6 +34,14 @@ interface Window {
 /** Hits between two sweeps of ended windows, so idle keys do not accumulate. */
 const SWEEP_EVERY_HITS = 1000;
 
+/** A bucket key with the limit it is counted against. */
+interface KeyedLimit {
+  /** Bucket key, such as `grant:read:<grant id>`. */
+  readonly key: string;
+  /** Requests allowed per window and the window length. */
+  readonly limit: AgentRateLimit;
+}
+
 /**
  * Counts requests per key in fixed windows, in this process. Kept separate from `@fastify/rate-limit`,
  * whose buckets are keyed by address, so agent traffic never spends a browser's allowance.
@@ -57,6 +65,23 @@ export class FixedWindowLimiter {
     if (allowed) window.count += 1;
     this.windows.set(key, window);
     return this.state(window, limit, now, allowed);
+  }
+
+  /**
+   * Counts one request against two keys only when both allow it, so a request one bucket refuses spends
+   * nothing of the other. Nothing awaits between the reads and the counts, so no other request of this
+   * process can count in between.
+   *
+   * @param first - The first bucket's key and limit.
+   * @param second - The second bucket's key and limit.
+   * @param now - Current time in milliseconds.
+   * @returns Both buckets' states, in the order given: counted when both allowed, read without counting
+   *   otherwise.
+   */
+  hitBoth(first: KeyedLimit, second: KeyedLimit, now: number): readonly [BucketState, BucketState] {
+    const peeked: readonly [BucketState, BucketState] = [this.peek(first.key, first.limit, now), this.peek(second.key, second.limit, now)];
+    if (!peeked[0].allowed || !peeked[1].allowed) return peeked;
+    return [this.hit(first.key, first.limit, now), this.hit(second.key, second.limit, now)];
   }
 
   /**
@@ -326,7 +351,7 @@ function rateLimitHeaders(buckets: CountedBucket[]): { policy: string; current: 
 /**
  * Installs the agent interface's limits on the encapsulated `/agent/v1` scope: the failed-authentication
  * guard first, then per grant and per client a bucket for the route's family (counted before the body
- * is read), the `RateLimit-Policy` and `RateLimit` headers, and on every response `Agent-Limits` and,
+ * is read, in both or in neither, so a request one bucket refuses spends nothing of the other), the `RateLimit-Policy` and `RateLimit` headers, and on every response `Agent-Limits` and,
  * for an authenticated agent, `Agent-Quota`. A refusal is a 429 with `Retry-After`. Requests that end
  * in 401 count as failed authentication for their address, unless they were only asked for the server nonce.
  *
@@ -345,17 +370,13 @@ export function installAgentRateLimit(scope: FastifyInstance, options: AgentRate
     const at = now();
     const grantLimit = options.api[family];
     const clientLimit = options.apiPerClient[family];
-    const grant: CountedBucket = {
-      name: `grant-${family}`,
-      limit: grantLimit,
-      state: limiter.hit(`grant:${family}:${identity.grantId}`, grantLimit, at),
-    };
-    const clientKey = `client:${family}:${identity.clientId}`;
-    const client: CountedBucket = {
-      name: `client-${family}`,
-      limit: clientLimit,
-      state: grant.state.allowed ? limiter.hit(clientKey, clientLimit, at) : limiter.peek(clientKey, clientLimit, at),
-    };
+    const [grantState, clientState] = limiter.hitBoth(
+      { key: `grant:${family}:${identity.grantId}`, limit: grantLimit },
+      { key: `client:${family}:${identity.clientId}`, limit: clientLimit },
+      at,
+    );
+    const grant: CountedBucket = { name: `grant-${family}`, limit: grantLimit, state: grantState };
+    const client: CountedBucket = { name: `client-${family}`, limit: clientLimit, state: clientState };
     const headers = rateLimitHeaders([grant, client]);
     reply.header('ratelimit-policy', headers.policy).header('ratelimit', headers.current);
     const refused = [grant, client].find(({ state }) => !state.allowed);
