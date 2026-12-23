@@ -49,7 +49,7 @@ describe('GET /agent/v1/projects/:projectId/git/status', () => {
     server.stubs.gitStatus.mockResolvedValue({ success: true, value: { branch: 'main', syncStatus: 'AHEAD', changes } });
     const response = await read('/status');
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ branch: 'main', syncStatus: 'AHEAD', changes });
+    expect(response.json()).toEqual({ branch: 'main', syncStatus: 'AHEAD', files: changes });
     expect(server.stubs.gitStatus.mock.calls[0]?.[1].projectId.value).toBe(PROJECT_ID);
     expect(response.headers['ratelimit-policy']).toContain('"grant-read"');
   });

@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { StagedAssetStore } from '@asciidocollab/domain';
 
@@ -55,6 +55,35 @@ export class FilesystemStagedAssetStore implements StagedAssetStore {
    */
   async remove(key: string): Promise<void> {
     await rm(this.fileOf(key), { force: true });
+  }
+
+  /**
+   * Removes the files last written at or before a time; anything in the directory that is no staged file stays.
+   *
+   * @param at - The latest time of storing that is removed.
+   * @returns Resolves once they are removed.
+   * @throws {Error} On a storage failure other than a file that went meanwhile.
+   */
+  async removeStoredBefore(at: Date): Promise<void> {
+    for (const key of await this.keys()) {
+      try {
+        const { mtimeMs } = await stat(this.fileOf(key));
+        if (mtimeMs <= at.getTime()) await this.remove(key);
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+      }
+    }
+  }
+
+  /** The keys with a file, none before the first one is stored. */
+  private async keys(): Promise<string[]> {
+    try {
+      const names = await readdir(this.root);
+      return names.filter((name) => KEY.test(name));
+    } catch (error) {
+      if (isMissing(error)) return [];
+      throw error;
+    }
   }
 
   /** The file of a key, after checking that the key is one this store hands out. */

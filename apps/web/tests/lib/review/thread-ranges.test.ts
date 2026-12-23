@@ -175,6 +175,14 @@ describe('where a suggested change stands', () => {
     ]);
   });
 
+  test('takes in nothing typed right before or behind it', () => {
+    const { ydoc, ytext } = makeDocument('one\ntwo\nthree');
+    const thread = suggested(ytext, 4, 7);
+    ytext.insert(7, '\nnext line');
+    ytext.insert(4, '>');
+    expect(resolveThreadAnchors([thread], ytext, ydoc)[0]).toMatchObject({ range: { from: 5, to: 8 }, currentText: 'two' });
+  });
+
   test('keeps an insertion between its two characters', () => {
     const { ydoc, ytext } = makeDocument('ab');
     const thread = suggested(ytext, 1, 1, 'INSERT');

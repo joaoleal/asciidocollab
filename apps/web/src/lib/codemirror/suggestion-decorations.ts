@@ -253,8 +253,8 @@ const theme = EditorView.theme({
   '.cm-suggestion-button:focus-visible': { outline: `2px solid ${color('--ring')}`, outlineOffset: '1px' },
   '.cm-suggestion-button:disabled': { opacity: '0.5', cursor: 'not-allowed' },
   '.cm-suggestion-button[aria-pressed="true"]': { backgroundColor: color('--accent') },
-  '.cm-suggestion-block': {
-    margin: '4px 8px',
+  '.cm-suggestion-block': { padding: '4px 8px' },
+  '.cm-suggestion-frame': {
     border: `1px solid ${color('--border')}`,
     borderLeft: `3px solid ${color('--diff-added')}`,
     borderRadius: '4px',

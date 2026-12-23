@@ -56,7 +56,7 @@ that document must state.
   when the file changed too long ago to tell how: read it again. A file that was deleted or left the agent's paths is
   `gone: true, path: null`. The agent has seen a file once it reads all of it (also as a `304`) or asks for its changes;
   its own writes do not count. The notice is left out when the live side does not answer in time, and never fails the
-  response it goes with.
+  response it goes with. No answer has a member `changes` of its own.
 - **Paging**: a listing answers `{ items: [...] }`; `Link` (RFC 8288) `rel="next"` with an opaque cursor; `limit` ≤ 200.
 - **Audit**: every success and every refusal (research D5, FR-072).
 
@@ -136,7 +136,7 @@ connected.
 
 | Method & path | Scope | Notes |
 |---|---|---|
-| `GET /agent/v1/projects/{p}/git/status`, `/git/log`, `/git/diff` | `git:read` | the diff keeps only the files whose every path (before and after a rename or copy) lies inside the grant's paths, read as git names them: quoted names are unquoted and the tab git ends a name with a space with is dropped; a file whose path cannot be read is left out |
+| `GET /agent/v1/projects/{p}/git/status`, `/git/log`, `/git/diff` | `git:read` | the status answers `{ branch, syncStatus, files: [{ path, previousPath, changeType, state }] }`; the diff keeps only the files whose every path (before and after a rename or copy) lies inside the grant's paths, read as git names them: quoted names are unquoted and the tab git ends a name with a space with is dropped; a file whose path cannot be read is left out |
 | `POST /agent/v1/projects/{p}/git/commits` | `git:commit` | `{ message, files[] }`; existing commit use case; switch "git commits" must be on. A named file whose pending change is a rename commits the deletion of the path it came from too, so that path must be inside the grant as well, else `404` as for any path outside it; checked again when an approved commit runs |
 | `POST /agent/v1/projects/{p}/git/push-requests` | `git:commit` | always `202 { pendingActionId }`; approval needs re-authentication; never force (FR-060). The request records the checked-out branch and the outgoing commits it lists; the push sends exactly those or nothing: approving fails (nothing queued) when the branch or the outgoing commits differ, and the git worker checks both again while it holds the project, failing the queued push with `PUSH_CHANGED_SINCE_APPROVAL` |
 

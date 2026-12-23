@@ -153,7 +153,11 @@ export function captureSuggestionAnchor(
   lineHint: number,
 ): CreateSuggestionInput['anchor'] {
   return {
-    relPos: encodeRelativePositions(Y.createRelativePositionFromTypeIndex(ytext, from), Y.createRelativePositionFromTypeIndex(ytext, to)),
+    relPos: encodeRelativePositions(
+      Y.createRelativePositionFromTypeIndex(ytext, from),
+      // The end stays with the last selected character, so text typed right behind the passage is not part of it.
+      Y.createRelativePositionFromTypeIndex(ytext, to, to > from ? -1 : 0),
+    ),
     quote: extractQuote(documentText, from, to, QUOTE_CONTEXT_LEN),
     lineHint,
   };

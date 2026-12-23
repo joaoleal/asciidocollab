@@ -19,8 +19,8 @@ export interface AgentGitStatusDto {
   branch: string;
   /** How it stands against its remote. */
   syncStatus: string;
-  /** The changes inside the grant's paths. */
-  changes: AgentGitChangeDto[];
+  /** The changed files inside the grant's paths. */
+  files: AgentGitChangeDto[];
 }
 
 /** One commit of an agent's history read. */

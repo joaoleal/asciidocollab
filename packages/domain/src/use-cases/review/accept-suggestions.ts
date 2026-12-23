@@ -228,24 +228,40 @@ export class AcceptSuggestionsUseCase {
     const { actorId, projectId, context } = input;
     if (versions.length === 0) return { accepted: [], outdated: [] };
     const claimed = await reviews.claimForAccept(projectId, versions, clock.now());
-    const applied: ReviewComment[] = [];
-    const missed: ReviewComment[] = [];
+    const decision = { actorId, projectId, ...(context === undefined ? {} : { context }) };
     const accepted: AcceptedFileSuggestion[] = [];
+    const outdated: OutdatedSuggestion[] = [];
+    // Each one is settled before the next is written: what failed later must not leave a file nobody accepted.
     for (const suggestion of claimed) {
-      const written = await acceptFileSuggestion(this.dependencies, { actorId, projectId, ...(context === undefined ? {} : { context }) }, suggestion);
-      if (written === null) missed.push(suggestion);
-      else {
-        applied.push(suggestion);
+      const written = await this.writeFile(decision, suggestion);
+      if (written === null) {
+        await reviews.markAcceptOutdated(projectId, [suggestion.id], clock.now());
+        outdated.push({ id: suggestion.id, current: null });
+      } else {
+        await reviews.deleteAccepted(projectId, [suggestion.id]);
         accepted.push(written);
       }
+      const action = written === null ? AUDIT_AGENT_SUGGESTION_OUTDATED : AUDIT_AGENT_SUGGESTION_ACCEPTED;
+      await auditSuggestions(this.dependencies, { ...decision, action }, [suggestion]);
+      announceSuggestions(events, projectId, [suggestion]);
     }
-    if (applied.length > 0) await reviews.deleteAccepted(projectId, applied.map(({ id }) => id));
-    if (missed.length > 0) await reviews.markAcceptOutdated(projectId, missed.map(({ id }) => id), clock.now());
-    const decision = { actorId, projectId, context };
-    await auditSuggestions(this.dependencies, { ...decision, action: AUDIT_AGENT_SUGGESTION_ACCEPTED }, applied);
-    await auditSuggestions(this.dependencies, { ...decision, action: AUDIT_AGENT_SUGGESTION_OUTDATED }, missed);
-    if (claimed.length > 0) announceSuggestions(events, projectId, claimed);
-    return { accepted, outdated: missed.map(({ id }) => ({ id, current: null })) };
+    return { accepted, outdated };
+  }
+
+  /** Writes one suggested file; after a storage failure nobody knows whether it landed, so it does not fit any more. */
+  private async writeFile(
+    decision: { readonly actorId: UserId; readonly projectId: ProjectId; readonly context?: RequestContext },
+    suggestion: ReviewComment,
+  ): Promise<AcceptedFileSuggestion | null> {
+    try {
+      return await acceptFileSuggestion(this.dependencies, decision, suggestion);
+    } catch (error) {
+      this.dependencies.logger?.warn('could not write an accepted file', {
+        error: error instanceof Error ? error.name : 'unknown',
+        suggestionId: suggestion.id.value,
+      });
+      return null;
+    }
   }
 
   /** Has the live side apply the claimed suggestions and sorts them by what it answered. */

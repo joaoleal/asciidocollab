@@ -36,10 +36,17 @@ export class InMemoryStagedAssetRepository implements StagedAssetRepository {
 /** Staged bytes in a `Map` keyed by their key. */
 export class InMemoryStagedAssetStore implements StagedAssetStore {
   readonly files = new Map<string, Buffer>();
+  private readonly storedAt = new Map<string, number>();
+
+  /**
+   * @param now - Reads the time bytes are stored at.
+   */
+  constructor(private readonly now: () => Date = () => new Date()) {}
 
   /** @inheritdoc */
   async put(key: string, bytes: Uint8Array): Promise<void> {
     this.files.set(key, Buffer.from(bytes));
+    this.storedAt.set(key, this.now().getTime());
   }
 
   /** @inheritdoc */
@@ -51,5 +58,10 @@ export class InMemoryStagedAssetStore implements StagedAssetStore {
   /** @inheritdoc */
   async remove(key: string): Promise<void> {
     this.files.delete(key);
+  }
+
+  /** @inheritdoc */
+  async removeStoredBefore(at: Date): Promise<void> {
+    for (const [key, storedAt] of this.storedAt) if (storedAt <= at.getTime()) this.files.delete(key);
   }
 }

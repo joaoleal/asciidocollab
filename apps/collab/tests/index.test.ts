@@ -95,7 +95,7 @@ describe('apps/collab graceful shutdown', () => {
   it('takes silent agents and lapsed claims out of sight on the same timer, also when releasing journals fails', async () => {
     mockReleaseIdleJournals.mockRejectedValue(new Error('memory gone'));
     await import('../src/index.js');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitUntil(() => mockExpirePresence.mock.calls.length > 1);
     // Shut down before asserting: the running timers would keep a failed test's process alive.
     await shutdownFns[0]();
     const calls = mockExpirePresence.mock.calls.length;
@@ -107,8 +107,7 @@ describe('apps/collab graceful shutdown', () => {
 
   it('releases idle journals on a timer until shutdown', async () => {
     await import('../src/index.js');
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(mockReleaseIdleJournals).toHaveBeenCalled();
+    await waitUntil(() => mockReleaseIdleJournals.mock.calls.length > 0);
 
     await shutdownFns[0]();
     const calls = mockReleaseIdleJournals.mock.calls.length;

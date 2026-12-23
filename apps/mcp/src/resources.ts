@@ -70,9 +70,15 @@ const FILE_URI = new RegExp(`^asciidocollab://projects/(${UUID})/files/(${UUID})
 interface ProjectStream {
   readonly files: Set<string>;
   controller: AbortController | null;
+  /** The attempt to open the stream that is under way, which whoever needs the stream waits for. */
+  opening: Promise<void> | null;
+  /** Whether the stream was ever open; one that never was is given up when it cannot be opened. */
+  opened: boolean;
   /** Set when the stream ended and is waiting for a request's credentials to reopen. */
   dormant: boolean;
   failures: number;
+  /** The next attempt to open the stream without a request, or null when none is coming. */
+  retry: NodeJS.Timeout | null;
 }
 
 /**
@@ -178,27 +184,59 @@ export function registerResources(
   const subscriptionCount = (): number => [...projects.values()].reduce((count, project) => count + project.files.size, 0);
 
   /**
+   * Calls off the next attempt to reopen a stream.
+   *
+   * @param project - The stream.
+   * @returns Whether one was coming.
+   */
+  const cancelRetry = (project: ProjectStream): boolean => {
+    if (project.retry === null) return false;
+    clearTimeout(project.retry);
+    project.retry = null;
+    return true;
+  };
+
+  /**
    * Stops following a project: its stream ends and its files are forgotten.
    *
    * @param projectId - The project whose stream ends.
    */
   const drop = (projectId: string): void => {
-    projects.get(projectId)?.controller?.abort();
+    const project = projects.get(projectId);
+    if (project !== undefined) cancelRetry(project);
+    project?.controller?.abort();
     projects.delete(projectId);
   };
 
   /**
-   * Opens a project's event stream and forwards its file changes until it ends, then reopens it while
-   * files are still followed: with the token held, or, when none is, with the next request's credentials.
+   * Opens a project's event stream, or joins the attempt under way, so a project never has two.
    *
    * @param projectId - The project whose events are followed.
+   * @param project - Its stream.
    * @param auth - Credentials of the request being served, if any.
    * @returns Resolves once the stream is open; rejects when it cannot be opened.
    * @throws {McpError} When the agent interface refuses the stream.
    */
-  const open = async (projectId: string, auth: AuthInfo | undefined): Promise<void> => {
-    const project = projects.get(projectId);
-    if (project === undefined || closed) return;
+  const open = (projectId: string, project: ProjectStream, auth: AuthInfo | undefined): Promise<void> => {
+    cancelRetry(project);
+    project.opening ??= connect(projectId, project, auth).finally(() => {
+      project.opening = null;
+    });
+    return project.opening;
+  };
+
+  /**
+   * Connects a project's event stream and forwards its file changes until it ends, then reopens it while
+   * files are still followed: with the token held, or, when none is, with the next request's credentials.
+   *
+   * @param projectId - The project whose events are followed.
+   * @param project - Its stream.
+   * @param auth - Credentials of the request being served, if any.
+   * @returns Resolves once the stream is open; rejects when it cannot be opened.
+   * @throws {McpError} When the agent interface refuses the stream.
+   */
+  const connect = async (projectId: string, project: ProjectStream, auth: AuthInfo | undefined): Promise<void> => {
+    if (projects.get(projectId) !== project || closed) return;
     const controller = new AbortController();
     project.controller = controller;
     project.dormant = false;
@@ -209,6 +247,7 @@ export function registerResources(
       throw readRefusal(response.status, Buffer.alloc(0));
     }
     project.failures = 0;
+    project.opened = true;
     let revoked = false;
     void readEvents(response.body, (name, data) => {
       if (revoked) return;
@@ -230,10 +269,23 @@ export function registerResources(
       })
       .finally(() => {
         if (revoked || closed || controller.signal.aborted || projects.get(projectId) !== project || project.files.size === 0) return;
-        setTimeout(() => {
-          reopen(projectId, project);
-        }, RECONNECT_DELAY_MS).unref();
+        retryLater(projectId, project);
       });
+  };
+
+  /**
+   * Has an ended stream reopened after a pause, unless a request opens it first.
+   *
+   * @param projectId - The project whose stream ended.
+   * @param project - Its stream.
+   */
+  const retryLater = (projectId: string, project: ProjectStream): void => {
+    cancelRetry(project);
+    project.retry = setTimeout(() => {
+      project.retry = null;
+      reopen(projectId, project);
+    }, RECONNECT_DELAY_MS);
+    project.retry.unref();
   };
 
   /**
@@ -244,14 +296,10 @@ export function registerResources(
    */
   const reopen = (projectId: string, project: ProjectStream): void => {
     if (closed || projects.get(projectId) !== project || project.files.size === 0) return;
-    open(projectId, undefined).catch(() => {
+    open(projectId, project, undefined).catch(() => {
       project.failures += 1;
       project.dormant = true;
-      if (project.failures < MAX_RECONNECT_FAILURES) {
-        setTimeout(() => {
-          reopen(projectId, project);
-        }, RECONNECT_DELAY_MS).unref();
-      }
+      if (project.failures < MAX_RECONNECT_FAILURES) retryLater(projectId, project);
     });
   };
 
@@ -290,15 +338,15 @@ export function registerResources(
     if (subscriptionCount() >= options.maxSubscriptions) {
       throw new McpError(ErrorCode.InvalidRequest, `At most ${options.maxSubscriptions} subscriptions per session`);
     }
-    if (known !== undefined) {
-      known.files.add(fileId);
-      return {};
-    }
-    projects.set(projectId, { files: new Set([fileId]), controller: null, dormant: false, failures: 0 });
+    const project = known ?? { files: new Set<string>(), controller: null, opening: null, opened: false, dormant: false, failures: 0, retry: null };
+    project.files.add(fileId);
+    projects.set(projectId, project);
+    // A stream that was open gets reopened by itself; everyone who follows the project before that waits to hear.
+    if (project.opened) return {};
     try {
-      await open(projectId, extra.authInfo);
+      await open(projectId, project, extra.authInfo);
     } catch (error) {
-      drop(projectId);
+      if (projects.get(projectId) === project) drop(projectId);
       throw error instanceof McpError ? error : new McpError(ErrorCode.InternalError, 'The agent event stream could not be opened');
     }
     return {};
@@ -315,9 +363,11 @@ export function registerResources(
     resume(auth) {
       for (const [projectId, project] of projects) {
         if (!project.dormant) continue;
+        const retrying = cancelRetry(project);
         project.failures = 0;
-        open(projectId, auth).catch(() => {
+        open(projectId, project, auth).catch(() => {
           project.dormant = true;
+          if (retrying && projects.get(projectId) === project) retryLater(projectId, project);
         });
       }
     },

@@ -153,6 +153,30 @@ describe('AcceptSuggestionsUseCase, for suggestions about whole files', () => {
     expect(await world.text(file)).toBe('The new text.');
   });
 
+  it('settles the files written before and after one whose storage fails', async () => {
+    const world = await setUp();
+    const files = [];
+    for (const name of ['first', 'second', 'third']) {
+      files.push(await suggestFile(world, 'CREATE_FILE', { targetPath: `${name}.adoc`, text: `${name}\n` }));
+    }
+    const { createExclusive } = world.fileStore;
+    jest.spyOn(world.fileStore, 'createExclusive').mockImplementation(async (projectId, path, content) => {
+      if (path.value === '/second.adoc') throw new Error('disk full');
+      return createExclusive.call(world.fileStore, projectId, path, content);
+    });
+
+    const result = await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(...files) });
+
+    if (!result.success) throw result.error;
+    expect(result.value.acceptedFiles.map(({ path }) => path)).toEqual(['first.adoc', 'third.adoc']);
+    expect(result.value.outdated).toEqual([{ id: files[1].id, current: null }]);
+    const actions = await auditedActions(world);
+    expect(actions.filter((action) => action === AUDIT_AGENT_SUGGESTION_ACCEPTED)).toHaveLength(2);
+    expect(actions.filter((action) => action === AUDIT_AGENT_SUGGESTION_OUTDATED)).toHaveLength(1);
+    const [kept] = await world.reviews.findSuggestions(PROJECT, [files[1].id]);
+    expect(kept.outcome).toBe('OUTDATED');
+  });
+
   it('lets one of two people who accept the same file at once create it', async () => {
     const world = await setUp();
     const suggestion = await suggestFile(world, 'CREATE_FILE', { targetPath: 'appendix.adoc', text: 'Text.\n' });

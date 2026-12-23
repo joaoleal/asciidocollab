@@ -53,11 +53,11 @@ export async function agentGitRoutes(app: FastifyInstance): Promise<void> {
         response: {
           200: {
             type: 'object',
-            required: ['branch', 'syncStatus', 'changes'],
+            required: ['branch', 'syncStatus', 'files'],
             properties: {
               branch: { type: 'string' },
               syncStatus: { type: 'string' },
-              changes: {
+              files: {
                 type: 'array',
                 items: {
                   type: 'object',
@@ -81,7 +81,7 @@ export async function agentGitRoutes(app: FastifyInstance): Promise<void> {
       const result = await request.server.agent.gitStatus.execute(agentReadRequest(request), { projectId: ProjectId.create(request.params.projectId) });
       if (!result.success) return sendAgentError(reply, result.error);
       const { branch, syncStatus, changes } = result.value;
-      return { branch, syncStatus, changes: changes.map(({ path, previousPath, changeType, state }) => ({ path, previousPath, changeType, state })) };
+      return { branch, syncStatus, files: changes.map(({ path, previousPath, changeType, state }) => ({ path, previousPath, changeType, state })) };
     },
   );
 

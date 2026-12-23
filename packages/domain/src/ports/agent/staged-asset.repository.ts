@@ -75,4 +75,14 @@ export interface StagedAssetStore {
    * @throws {Error} On a storage failure or a malformed key.
    */
   remove(key: string): Promise<void>;
+
+  /**
+   * Removes everything stored at or before a time, whatever its key: a record deleted with its project or
+   * its agent's access leaves bytes nobody can name any more.
+   *
+   * @param at - The latest time of storing that is removed.
+   * @returns Resolves once they are removed.
+   * @throws {Error} On a storage failure.
+   */
+  removeStoredBefore(at: Date): Promise<void>;
 }

@@ -279,7 +279,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
               size="compact"
               variant="ghost"
               disabledReason={choosable.length === 0 ? "No project here can be chosen" : null}
-              onClick={() => setSelected(new Set(choosable.map((project) => project.id)))}
+              onClick={() => setSelected((current) => new Set([...current, ...choosable.map((project) => project.id)]))}
             >
               Select all shown
             </Button>

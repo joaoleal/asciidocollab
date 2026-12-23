@@ -28,7 +28,7 @@ describe('staged files', () => {
   it('removes a staged file and its bytes once its day is over, and not before', async () => {
     const clock = new InMemoryClock();
     const assets = new InMemoryStagedAssetRepository();
-    const store = new InMemoryStagedAssetStore();
+    const store = new InMemoryStagedAssetStore(() => clock.now());
     const staged = await stage(clock, assets, store);
     const sweep = new SweepStagedAssetsUseCase({ assets, store, clock });
 
@@ -42,10 +42,27 @@ describe('staged files', () => {
     expect(await store.read(staged.storageKey)).toBeNull();
   });
 
+  it('removes, once their day is over, bytes whose record went with a deleted project', async () => {
+    const clock = new InMemoryClock();
+    const assets = new InMemoryStagedAssetRepository();
+    const store = new InMemoryStagedAssetStore(() => clock.now());
+    const orphan = await stage(clock, assets, store);
+    assets.records.clear();
+    clock.advance(1000);
+    const fresh = await stage(clock, assets, store);
+    const sweep = new SweepStagedAssetsUseCase({ assets, store, clock });
+
+    clock.advance(STAGED_ASSET_LIFETIME_MS - 1000);
+    await sweep.execute();
+
+    expect(await store.read(orphan.storageKey)).toBeNull();
+    expect(await store.read(fresh.storageKey)).not.toBeNull();
+  });
+
   it('removes a staged file at once when what it was sent for closes', async () => {
     const clock = new InMemoryClock();
     const assets = new InMemoryStagedAssetRepository();
-    const store = new InMemoryStagedAssetStore();
+    const store = new InMemoryStagedAssetStore(() => clock.now());
     const staged = await stage(clock, assets, store);
     const other = await stage(clock, assets, store);
 

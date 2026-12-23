@@ -1,9 +1,10 @@
 import { DeadlineExceededError } from '../../errors/content/deadline-exceeded';
-import type { LiveDocumentGateway, LiveTextDocument } from '../../ports/live/live-document-gateway';
+import type { LiveDocumentGateway, LiveRange, LiveTextDocument } from '../../ports/live/live-document-gateway';
 import type { RevisionJournalStore } from '../../ports/live/revision-journal-store';
 import type {
   ApplySuggestionsRequest,
   ApplySuggestionsResult,
+  FollowingRange,
   SuggestionApplication,
   SuggestionApplicationOutcome,
 } from '../../ports/storage/collaborative-document-service';
@@ -21,21 +22,60 @@ export interface ApplySuggestionsDependencies {
   readonly clock: Clock;
 }
 
-/** Applies one change when its text is still there, and anchors what it put in so it can be undone. */
-function applyOne(live: LiveTextDocument, { id, anchor, expected, replacement }: SuggestionApplication): SuggestionApplicationOutcome {
-  const range = live.resolve(anchor);
-  if (range === null) return { id, status: 'changed', current: null };
-  const text = live.text();
-  if (!expectedTextHolds(text, range, expected)) return { id, status: 'changed', current: text.slice(range.from, range.to) };
-  live.replace(range, replacement);
-  const applied = live.anchorFor({ from: range.from, to: range.from + replacement.length });
-  return { id, status: 'applied', range: applied, replaced: expected };
+/** A change whose text is where it was, by its position in the request. */
+interface FittingChange {
+  readonly index: number;
+  readonly range: LiveRange;
+}
+
+/** Tells whether two changes reach into the same text; ones that only touch do not. */
+function overlaps(a: LiveRange, b: LiveRange): boolean {
+  return a.from < b.to && b.from < a.to;
+}
+
+/** Orders changes as they stand in the document; ones at the same spot stay in the order of the request. */
+function byPlace(a: FittingChange, b: FittingChange): number {
+  return a.range.from - b.range.from || a.range.to - b.range.to || a.index - b.index;
 }
 
 /**
- * Applies the changes that still match, one after the other in one transaction, so that a change whose
- * text another one of the same request just replaced is found changed and left out.
+ * Applies the changes whose text is still there, all found before the first one changes anything, so that
+ * a change never moves or widens the place of the next. Of two that reach into the same text only the
+ * first one listed is applied. What each one put in is anchored so it can be undone.
  */
+function applyFitting(live: LiveTextDocument, items: readonly SuggestionApplication[]): SuggestionApplicationOutcome[] {
+  const text = live.text();
+  const ranges = items.map(({ anchor }) => live.resolve(anchor));
+  const fitting: FittingChange[] = [];
+  const crossed = new Set<number>();
+  for (const [index, range] of ranges.entries()) {
+    if (range === null || !expectedTextHolds(text, range, items[index].expected)) continue;
+    if (fitting.some((earlier) => overlaps(earlier.range, range))) crossed.add(index);
+    else fitting.push({ index, range });
+  }
+
+  fitting.sort(byPlace);
+  // From the end, so the places before a change stay where they were found.
+  for (const { index, range } of fitting.toReversed()) live.replace(range, items[index].replacement);
+  const applied = new Map<number, FollowingRange>();
+  let moved = 0;
+  for (const { index, range } of fitting) {
+    const from = range.from + moved;
+    const { length } = items[index].replacement;
+    applied.set(index, live.anchorFor({ from, to: from + length }));
+    moved += length - (range.to - range.from);
+  }
+
+  return items.map(({ id, anchor, expected }, index) => {
+    const range = applied.get(index);
+    if (range !== undefined) return { id, status: 'applied', range, replaced: expected };
+    // What another change of the request left there, or else what stood there all along.
+    const place = crossed.has(index) ? live.resolve(anchor) : ranges[index];
+    return { id, status: 'changed', current: place === null ? null : (crossed.has(index) ? live.text() : text).slice(place.from, place.to) };
+  });
+}
+
+/** Applies the changes that still match in one transaction, unless the deadline passes first. */
 async function applyMatching(
   deps: ApplySuggestionsDependencies,
   request: ApplySuggestionsRequest,
@@ -47,10 +87,7 @@ async function applyMatching(
     if (late()) return { success: false, error: new DeadlineExceededError() };
     // Loading a dormant document takes time, so the deadline is looked at again before anything changes.
     const outcomes = await gateway.transact(document, attribution, (live) => {
-      if (late()) return null;
-      // A lookup that fails must fail before the first change: what a throw leaves behind stays in the document.
-      for (const { anchor } of items) live.resolve(anchor);
-      return items.map((item) => applyOne(live, item));
+      return late() ? null : applyFitting(live, items);
     });
     if (outcomes === null) return { success: false, error: new DeadlineExceededError() };
     const version = await journal.current(document, clock.now());
@@ -83,8 +120,7 @@ export class ApplySuggestionsUseCase {
 
 /**
  * Takes back changes a person accepted a moment ago: each accepted text that nobody touched since makes
- * way for what it replaced. The last change goes first, so that changes next to each other come apart
- * the way they were put together.
+ * way for what it replaced. Texts put back at the same spot stand in the order the changes are listed.
  */
 export class UndoAcceptedChangesUseCase {
   /**
@@ -101,8 +137,6 @@ export class UndoAcceptedChangesUseCase {
    * @throws {Error} When the document cannot be loaded, or on a storage failure.
    */
   async execute(request: ApplySuggestionsRequest): Promise<Result<ApplySuggestionsResult, DeadlineExceededError>> {
-    const undone = await applyMatching(this.deps, { ...request, items: request.items.toReversed() });
-    if (!undone.success) return undone;
-    return { success: true, value: { ...undone.value, outcomes: undone.value.outcomes.toReversed() } };
+    return applyMatching(this.deps, request);
   }
 }

@@ -310,8 +310,8 @@ describe('MoveAgentFile', () => {
     await world.binaryFile(PROJECT, 'images/draft.png', Buffer.from('another'), 810);
     const result = await valueOf(move(world, file, 'images/one.png'));
     expect(result).toMatchObject({ kind: 'applied', value: { path: 'images/one.png' } });
-    expect((await world.stored('images/one.png'))?.toString()).toBe('moved');
-    expect((await world.stored('images/draft.png'))?.toString()).toBe('another');
+    expect(await world.stored('images/one.png')).toEqual(Buffer.from('moved'));
+    expect(await world.stored('images/draft.png')).toEqual(Buffer.from('another'));
   });
 
   it('keeps the move for approval, moving nothing, when approval became required right before moving', async () => {

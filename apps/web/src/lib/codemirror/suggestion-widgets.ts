@@ -299,8 +299,12 @@ export class SuggestionBlockWidget extends WidgetType {
     decisions.className = 'cm-suggestion-controls';
     decisions.append(...createDecisionButtons(this.block, view, this.getDecider));
     header.append(decisions);
-    element.append(header);
-    if (!shown.collapsed) this.appendText(element);
+    // The editor measures the block without its margin, so the space around the frame is the block's padding.
+    const frame = document.createElement('div');
+    frame.className = 'cm-suggestion-frame';
+    frame.append(header);
+    element.append(frame);
+    if (!shown.collapsed) this.appendText(element, frame);
     return element;
   }
 
@@ -323,7 +327,7 @@ export class SuggestionBlockWidget extends WidgetType {
     return true;
   }
 
-  private appendText(element: HTMLElement): void {
+  private appendText(element: HTMLElement, frame: HTMLElement): void {
     const { change, view } = this.block;
     const diff = createBlockDiff(change);
     const scroller = document.createElement('div');
@@ -334,7 +338,7 @@ export class SuggestionBlockWidget extends WidgetType {
     const pending = new Map<Element, () => void>();
     const sides = view.sideBySide ? (['before', 'after'] as const) : (['after'] as const);
     for (const side of sides) scroller.append(createColumn(diff, side, pending));
-    element.append(scroller);
+    frame.append(scroller);
 
     // Words are compared for a block when it comes into view, so a very long change costs nothing up front.
     if (typeof IntersectionObserver === 'undefined') {

@@ -80,6 +80,40 @@ describe('ApplySuggestionsUseCase', () => {
     expect(result).toMatchObject({ success: true, value: { outcomes: [{ status: 'applied' }, { status: 'changed' }] } });
   });
 
+  it('applies a replacement and insertions right behind it, in the order they are listed', async () => {
+    const { world, item, request, apply, undo } = opened('one two');
+    const behind = async (id: string, text: string): Promise<SuggestionApplication> => ({
+      id,
+      anchor: await world.gateway.transact(DOCUMENT, null, (live) => live.anchorFor({ from: 3, to: 3 })),
+      expected: '',
+      replacement: text,
+    });
+    const items = [await item('a', 'one', 'uno'), await behind('b', ', dos'), await behind('c', ', tres'), await item('d', ' two', '')];
+    const accepted = await apply.execute(request(items));
+    if (!accepted.success) throw new Error('not applied');
+    expect(world.gateway.textOf(DOCUMENT)).toBe('uno, dos, tres');
+    const changes = accepted.value.outcomes.map((outcome, index) => {
+      if (outcome.status !== 'applied') throw new Error('not applied');
+      return { id: null, anchor: outcome.range, expected: items[index].replacement, replacement: outcome.replaced };
+    });
+    expect(await undo.execute(request(changes))).toMatchObject({ success: true });
+    expect(world.gateway.textOf(DOCUMENT)).toBe('one two');
+  });
+
+  it('puts passages deleted next to each other back in their order', async () => {
+    const { world, item, request, apply, undo } = opened('one two three');
+    const items = [await item('a', 'one ', ''), await item('b', 'two ', '')];
+    const accepted = await apply.execute(request(items));
+    if (!accepted.success) throw new Error('not applied');
+    expect(world.gateway.textOf(DOCUMENT)).toBe('three');
+    const changes = accepted.value.outcomes.map((outcome) => {
+      if (outcome.status !== 'applied') throw new Error('not applied');
+      return { id: null, anchor: outcome.range, expected: '', replacement: outcome.replaced };
+    });
+    await undo.execute(request(changes));
+    expect(world.gateway.textOf(DOCUMENT)).toBe('one two three');
+  });
+
   it('looks up every anchor before it changes any text, so a lookup that fails leaves the document whole', async () => {
     const gateway = new FailingLookupGateway();
     const { item, request, apply } = opened('one two', gateway);

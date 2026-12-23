@@ -82,7 +82,8 @@ describe('MoveFileUseCase', () => {
   it('refuses a new name no file may have, moving nothing', async () => {
     const result = await useCase.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'a/b.adoc');
     expect(result.success).toBe(false);
-    expect((await fileNodeRepo.findById(fileNodeId))?.path.value).toBe('/test.adoc');
+    const kept = await fileNodeRepo.findById(fileNodeId);
+    expect(kept?.path.value).toBe('/test.adoc');
     expect(await fileStore.read(projectId, filePath)).toEqual(fileContent);
   });
 
@@ -94,7 +95,8 @@ describe('MoveFileUseCase', () => {
     const withProject = new MoveFileUseCase(projectMemberRepo, fileNodeRepo, fileStore, auditLogRepo, undefined, undefined, undefined, undefined, projectRepo);
     const result = await withProject.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'notes.txt');
     expect(result).toMatchObject({ success: true, value: { mainFileCleared: true } });
-    expect((await projectRepo.findById(projectId))?.mainFileNodeId).toBeNull();
+    const cleared = await projectRepo.findById(projectId);
+    expect(cleared?.mainFileNodeId).toBeNull();
   });
 
   it('records a file.moved audit log with from/to metadata', async () => {

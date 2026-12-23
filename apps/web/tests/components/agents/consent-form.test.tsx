@@ -115,6 +115,19 @@ describe('ConsentForm', () => {
     expect(screen.getByText('0 of 2 selected')).toBeInTheDocument();
   });
 
+  it('adds the projects shown to the ones chosen in another search', async () => {
+    serve({
+      '/auth/me/agent-consent/projects': async (url) =>
+        json({ data: url.includes('guides') ? [project('p3', 'Guide')] : [project('p1', 'Book')], total: 2, nextCursor: null }),
+    });
+    render(<ConsentForm requestId="req-1" />);
+    fireEvent.click(await screen.findByLabelText('Book'));
+    fireEvent.change(screen.getByLabelText('Search projects'), { target: { value: 'guides' } });
+    await screen.findByLabelText('Guide');
+    fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }));
+    expect(screen.getByText('2 of 2 selected')).toBeInTheDocument();
+  });
+
   it('keeps Allow disabled until a project is chosen, then sends the narrowed decision and follows the redirect', async () => {
     const fetchMock = serve();
     render(<ConsentForm requestId="req-1" />);

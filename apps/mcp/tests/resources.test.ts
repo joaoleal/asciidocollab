@@ -284,6 +284,49 @@ describe('the MCP resources of project files', () => {
     expect(afterRetries).toBe(4);
   });
 
+  it('opens one stream when a request brings it back while a retry is waiting', async () => {
+    const { client } = await h.connect(h.agent(GRANT));
+    await client.subscribeResource({ uri: uri(TEXT_FILE) });
+    await until(() => streams.length === 1);
+    const eventCalls = (): number => h.api.calls.filter((call) => call.url.endsWith('/events')).length;
+    let refusing = true;
+    h.api.route('GET', '/projects/{p}/events', () =>
+      refusing
+        ? { status: 503, json: { status: 503 } }
+        : { status: 200, headers: { 'content-type': 'text/event-stream' }, stream: (response) => void streams.push(response) },
+    );
+    streams[0]?.end();
+    await until(() => eventCalls() === 2);
+    // The refusal is handled before the next request asks for the stream.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    refusing = false;
+
+    await client.listTools();
+    await until(() => streams.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+
+    expect(streams).toHaveLength(2);
+  });
+
+  it('tells everyone who subscribes while the stream is being opened that it could not be', async () => {
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    h.api.route('GET', '/projects/{p}/events', async () => {
+      asked.resolve();
+      await answer.promise;
+      return { status: 403, json: { status: 403 } };
+    });
+    const { client } = await h.connect(h.agent(GRANT));
+
+    const both = Promise.allSettled([client.subscribeResource({ uri: uri(TEXT_FILE) }), client.subscribeResource({ uri: uri(IMAGE) })]);
+    await asked.promise;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    answer.resolve();
+
+    const outcomes = await both;
+    expect(outcomes.map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+  });
+
   it('keeps the session when access to a project ends after the held token is due for renewal, leaving its next request to tell', async () => {
     h.api.exchangedLifetimeSeconds = 1;
     const { client } = await h.connect(h.agent(GRANT));

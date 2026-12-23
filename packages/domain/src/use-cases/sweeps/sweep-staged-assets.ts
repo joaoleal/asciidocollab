@@ -1,3 +1,4 @@
+import { STAGED_ASSET_LIFETIME_MS } from '../../entities/agent/staged-asset';
 import type { StagedAssetRepository, StagedAssetStore } from '../../ports/agent/staged-asset.repository';
 import type { Clock } from '../../ports/time/clock';
 import type { StagedAssetId } from '../../value-objects/ids/staged-asset-id';
@@ -7,7 +8,7 @@ export interface SweepStagedAssetsDependencies {
   /** The records. */
   readonly assets: Pick<StagedAssetRepository, 'expireBefore'>;
   /** The bytes. */
-  readonly store: Pick<StagedAssetStore, 'remove'>;
+  readonly store: Pick<StagedAssetStore, 'remove' | 'removeStoredBefore'>;
   /** The time of the sweep. */
   readonly clock: Clock;
 }
@@ -35,7 +36,10 @@ export async function discardStagedAsset(dependencies: DiscardStagedAssetDepende
   if (removed !== null) await dependencies.store.remove(removed.storageKey);
 }
 
-/** Removes the files agents staged whose day is over, with their bytes. */
+/**
+ * Removes the files agents staged whose day is over, with their bytes, and the bytes as old whose record
+ * went with a deleted project or account.
+ */
 export class SweepStagedAssetsUseCase {
   /**
    * @param deps - The records, the bytes and the clock.
@@ -50,8 +54,10 @@ export class SweepStagedAssetsUseCase {
    */
   async execute(): Promise<number> {
     const { assets, store, clock } = this.deps;
-    const expired = await assets.expireBefore(clock.now());
+    const now = clock.now();
+    const expired = await assets.expireBefore(now);
     for (const asset of expired) await store.remove(asset.storageKey);
+    await store.removeStoredBefore(new Date(now.getTime() - STAGED_ASSET_LIFETIME_MS));
     return expired.length;
   }
 }

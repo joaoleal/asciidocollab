@@ -242,7 +242,8 @@ A binary uploaded by an agent for a suggestion or pending action, not yet in the
 mimeType, sizeBytes, sha256, storageKey, expiresAt)`. Bytes go through the `StagedAssetStore` port, whose root is outside
 every project directory (so they never appear in the file tree or the git working tree); removed
 when its suggestion is accepted or its action closes, and otherwise after 24 h, so a binary suggestion left
-undecided for a day becomes outdated.
+undecided for a day becomes outdated. Bytes stored a day ago whose record went with a deleted project or account go in
+the same sweep.
 
 ### Asset (existing)
 
