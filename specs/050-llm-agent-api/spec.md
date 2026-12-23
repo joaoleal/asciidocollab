@@ -507,13 +507,15 @@ the task, and that every comment it reads carries its author and is marked untru
   grant past its expiry.
 - **FR-003**: The consent page MUST name the agent, show each requested permission in plain words, pre-select only the
   read and suggest permissions, and let the user narrow projects, paths and expiry before approving.
-- **FR-004**: Headless agents MUST be able to obtain a grant by showing a short code the user enters in the app; the
-  code MUST expire 10 minutes after it is issued, work once, and its entry MUST be attempt-limited per session and per
-  network address, with a temporary lockout.
+- **FR-004**: There MUST be one way to connect: the user signs in through their browser and approves, and the agent
+  calls the MCP server. It MUST work with an unmodified Claude Code and OpenCode, and with any program that follows the
+  MCP authorization specification.
 - **FR-005**: Agent access credentials MUST expire within 10 minutes; renewal credentials MUST change on every use, and
   reuse of a spent one MUST revoke the grant.
-- **FR-006**: Agent credentials MUST be bound to a key held by the agent, so a copied credential alone is useless.
-- **FR-007**: Agent credentials MUST be valid only for the agent interface they were issued for.
+- **FR-006**: What a copied credential is worth MUST be bounded: an access credential works only at the MCP server and
+  for at most 10 minutes, and use of a renewal credential by two parties MUST revoke the grant.
+- **FR-007**: Agent credentials MUST be valid only at the MCP server. The agent interface behind it MUST answer the MCP
+  server alone, with credentials an agent never sees.
 - **FR-008**: The agent interface MUST accept agent credentials only and MUST refuse browser session cookies; browser
   routes MUST refuse agent credentials.
 - **FR-009**: Credentials MUST be stored only in hashed form and MUST never appear in logs.
@@ -523,8 +525,16 @@ the task, and that every comment it reads carries its author and is marked untru
   disconnected from it, when the account is deleted or its password changed or reset, when the project is set to
   disabled, and when the instance setting is turned off or the client suspended. A stream held by another API server
   than the one that handled the change MUST close within 30 seconds.
-- **FR-011**: Agents (clients) MUST be approved by an instance administrator before users can grant them access;
-  self-registration of clients MUST be an instance setting, off by default.
+- **FR-011**: Agents (clients) MUST be allowed on the instance before users can grant them access. The commonly used
+  ones MUST come allowed; an instance administrator MUST be able to suspend or remove any of them, and restarts and
+  upgrades MUST NOT undo that. Any other needs an administrator's approval.
+- **FR-011a**: A program that publishes a page identifying it (a Client ID Metadata Document) MUST be identified by it, so
+  one approval covers everyone who uses the program. A signed-in user's attempt to connect an unknown one MUST appear
+  to administrators as a request, and the page MUST NOT be fetched before an administrator asks to review it.
+- **FR-011b**: An administrator MUST be able to add a program by hand. Self-registration of clients MUST be an instance
+  setting, off by default.
+- **FR-011c**: The consent page MUST tell a verified program from one whose name is only claimed, and MUST show where
+  access is being sent.
 - **FR-012**: Long-lived personal tokens MUST NOT be offered.
 
 **Effective permission**
@@ -777,23 +787,23 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-083**: The dashboard's project card MUST show the project's agent policy and whether agents are active now.
 - **FR-084**: The account page MUST be split into sections with the same section navigation as the project options
   (profile, password, email, connected agents), and MUST have a **Connected agents** section (FR-073) that also lets the
-  user: start a connection by showing the MCP server address and the device-code entry with copy buttons; see each grant's projects,
+  user: start a connection (**Connect an assistant**: pick an allowed program and copy its exact settings, with this
+  server's address filled in, or copy the address alone for any other); see each grant's projects,
   scopes, path patterns, expiry, last use, today's usage against each quota, current activity and recent actions; narrow
   a grant's projects, scopes, paths or expiry (widening goes through consent again); pause, resume, revoke, revoke all;
   allow or refuse requests from other editors (FR-094). The list of agents and each grant's list of projects MUST be
   searchable, filterable by state or project policy, and paged.
-- **FR-085**: The consent page and the device-code entry page MUST show the agent's name and approval state, the
+- **FR-085**: The consent page MUST show the agent's name and approval state, the
   account it will act for, each permission in plain words with the defaults pre-selected (FR-003), the projects with
   their agent policy (projects whose policy is disabled shown as unavailable, with why), path narrowing and expiry, and
   MUST warn that content read by the agent leaves AsciiDoCollab for the agent's provider. The project choice MUST be a
   searchable picker that shows, by default, only projects whose owners allow agents, with the user's role and the
   policy on each row, a selected count and select-all, and that pages rather than rendering every project.
 - **FR-086**: The instance administration MUST have an **AI agents** section: the instance setting (FR-028), the list of
-  agent clients (searchable and paged) with approve, suspend and remove, the self-registration switch (FR-011), and the default limits,
+  agent clients (searchable and paged) with approve, suspend and remove, review and add by hand, how each is identified, the self-registration switch (FR-011b), and the default limits,
   quotas, expiries and threshold.
 - **FR-087**: Users MUST be notified when: an agent of theirs is paused by a quota, disconnected by an owner, revoked
-  by a rights change, or revoked because one of its credentials leaked (a reused code or refresh token, or a token
-  presented with the wrong key); a proposal or pending action awaits them; a project's agent policy changes for a project they are a member of
+  by a rights change, or revoked because one of its credentials leaked (a reused code or refresh token); a proposal or pending action awaits them; a project's agent policy changes for a project they are a member of
   (FR-027); someone mentions them in a comment (FR-093a). Notifications MUST be delivered in the app only, through a notification centre in the header
   (the app has none today) that shows an unread count and links each notification to where it can be acted on; no
   email is sent.
@@ -813,7 +823,7 @@ the task, and that every comment it reads carries its author and is marked untru
 
 - **FR-089**: The bundled Guided Tour project MUST document this feature in a new chapter, included from the tour's
   main file after the Git chapter, covering: what an agent grant is and what it can never do; connecting an agent (the
-  browser consent and the device code, the MCP server address); the project agent policy, its disabled default and the
+  Connect an assistant page, the browser consent); the project agent policy, its disabled default and the
   AI agents section of the project options; suggestions, proposals and one-click accept, reject and bulk actions;
   direct edits and why they never overwrite anyone's work; asking an agent for work in a comment; pending actions and
   the project's choice for deletes and moves; how agents appear in the editor, file tree,
@@ -830,11 +840,11 @@ the task, and that every comment it reads carries its author and is marked untru
 **Interoperability standards** (the request explicitly asks for a standards-compliant interface)
 
 - **FR-074**: Delegation MUST follow OAuth 2.1 and the OAuth 2.0 Security Best Current Practice (RFC 9700):
-  authorization code with PKCE (S256) and the device authorization grant (RFC 8628); no implicit or password grant.
+  authorization code with PKCE (S256); no implicit, password or device grant.
 - **FR-075**: The service MUST publish authorization server metadata (RFC 8414) and protected resource metadata
   (RFC 9728); support resource indicators (RFC 8707), rich authorization requests for projects and paths (RFC 9396),
-  DPoP sender-constrained credentials (RFC 9449), revocation (RFC 7009) and introspection (RFC 7662); dynamic client
-  registration (RFC 7591) only when the instance enables it.
+  Bearer tokens in the `Authorization` header (RFC 6750), revocation (RFC 7009), Client ID Metadata Documents; dynamic
+  client registration (RFC 7591) only when the instance enables it.
 - **FR-076**: The agent interface MUST be described by an OpenAPI 3.1 document; errors MUST use Problem Details
   (RFC 9457); versions and conditional requests MUST use HTTP validators (RFC 9110: `ETag`, `If-Match`,
   `If-None-Match`, 304, 412, 428); limits MUST be announced with the
@@ -918,8 +928,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **Roles** are the existing viewer, editor and owner; "editor" in this spec means editor or owner unless stated.
 - **Revision history** for rebasing and change reports is kept in memory only, while a file is open or an agent is
   using it (FR-054).
-- **Client approval**: instance administrators pre-approve agent clients; self-registration is an instance setting,
-  off by default (FR-011).
+- **Client approval**: the commonly used programs ship allowed, and administrators approve any other; self-registration
+  is an instance setting, off by default (FR-011, FR-011b).
 - **Review module** (comments, tasks, anchoring, rail, detached tray, project review list) is reused, not duplicated.
 - **Mentions are new**: comments have no mention feature today; tasks already have an assignee. This feature adds a
   mention picker for people and agents to comments and replies, and lets a task's assignee be a connected agent

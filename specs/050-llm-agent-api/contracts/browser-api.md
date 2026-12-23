@@ -71,7 +71,7 @@ read-only, member-only.
 | `GET /auth/me/notifications?unread=&cursor=` | |
 | `POST /auth/me/notifications/read` | `{ ids } | { all: true }`; no limit: authenticated, cheap, single-row updates bounded by page size |
 
-## Consent and device pages
+## Consent page
 
 See [oauth.md](./oauth.md): `GET /oauth/authorize`, `POST /oauth/authorize/decision`, `GET /device`,
 `POST /oauth/device/verify`. The consent page reads what it shows from
@@ -88,5 +88,25 @@ for an unknown, expired or other user's request). Its project picker uses
 |---|---|
 | `GET` / `PATCH /admin/agents/settings` | `{ mode, clientSelfRegistration, defaults }` (FR-086) |
 | `GET /admin/agents/clients?q=&state=&cursor=` | |
-| `POST /admin/agents/clients` | register `{ name, redirectUris, grantTypes, confidential }` → client id (and secret once); `grantTypes` uses the names of data-model.md (`authorization_code`, `device_code`, `refresh_token`, `token_exchange`), not the OAuth URNs that `POST /oauth/register` and the token endpoint take |
-| `POST /admin/agents/clients/:id/approve` / `suspend` / `remove` | `remove`: `{ updatedAt, grantCount }` as shown; refused when the client or its live grant count changed |
+| `POST /admin/agents/clients` | add by hand `{ name, redirectUris, confidential }` → client id (and secret once), `PENDING` |
+| `POST /admin/agents/clients/:id/review` | reads the ID page of a client that has one and stores what it says: `200` the client as listed; `422 { error: { code: 'client_page_refused', message } }` when the page cannot be used, with a general reason; `409` for a client with no ID page or a removed one. Audited. Own rate limit |
+| `POST /admin/agents/clients/:id/approve` / `suspend` / `reinstate` / `remove` | `approve` and `remove` take `{ updatedAt }` as shown (`remove` also `grantCount`); refused with `409` when the client or its live grant count changed; `approve` of a client whose ID page was never read is refused with `409` |
+
+A listed client carries `{ id, clientId, name, state, createdVia, identity: 'verified' | 'claimed', idPageHost: string | null,
+redirectUris, reviewedAt: string | null, changedSinceReview: boolean, requestedBy, grantCount, createdAt, updatedAt }`.
+`identity` is `verified` for a client with an ID page and `claimed` for every other. `requestedBy` names the person whose
+attempt created a request, else `null`. An unreviewed request has its host as its name. Administrators see pending
+requests first, with a count on the section.
+
+## Connect an assistant
+
+| Route | Notes |
+|---|---|
+| `GET /auth/me/agents/connect` | `{ enabled, serverUrl, clients: [{ clientId, name, identity }] }`: whether agents are on for the instance, the MCP address, and every approved client by name. Any signed-in, confirmed user. |
+
+The page at `/dashboard/account/agents/connect` (linked from Connected agents) lists the approved programs with exact, copyable
+settings for the ones this version has instructions for, by `clientId`, and the bare address for any other. While agents
+are off it says so and that an administrator can turn them on. It never shows a secret.
+
+The consent page's data (`GET /auth/me/agent-consent`) gains
+`agent: { …, identity, idPageHost }` and `returnsTo: { kind: 'web' | 'this_computer', address }`.

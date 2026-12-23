@@ -4,26 +4,26 @@
 
 - Transport: MCP Streamable HTTP at `/mcp` (edge route to `apps/mcp`). Its SSE streams, and the agent event stream
   behind subscriptions, close after 2 hours at most (FR-067); the client reconnects.
-- Authorization: MCP authorization specification. Unauthenticated → `401` with `WWW-Authenticate` naming
-  `/.well-known/oauth-protected-resource/mcp`, whose metadata points to the API's authorization server. Tokens carry
-  audience `MCP` and are DPoP-bound (FR-007).
-- On session start the server exchanges the MCP token for an `AGENT_API` token (RFC 8693) and calls `/agent/v1` with
-  its own DPoP key. It forwards the agent's DPoP proof from the MCP request as `subject_dpop`, whichever request of the transport
-  it is (a `POST` message, a `GET` listening stream or a `DELETE` ending the session: the API accepts a proof of any of
-  the three for the MCP URL, and of no other method or address); the exchanged token has
-  the same rights, lives at most 5 minutes, has no refresh token, is held only in memory for the session, and dies with
-  the MCP token ([oauth.md](./oauth.md)). It has no database access and imports no domain use case: everything goes through the agent API,
-  so outcomes and audit records are identical (US7 scenario 2).
-- Each MCP request authenticates on its own, without `/oauth/introspect` ([research D24](../research.md)): the agent's
-  DPoP proof is checked locally (`htu` = the MCP URL, `ath`, age); a token matching the hash of the one the session
-  last exchanged, under the same key, is admitted once its `jti` is found not seen before; any other token is exchanged and
-  `GET /agent/v1/me` must name the session's grant, or the session ends. A proof's `jti` is remembered only after the token is shown live, by the session or by an
-  exchange the API accepted (the API refuses a forwarded proof it saw before), so a caller without a live token
-  never fills the memory; a request naming an unknown session, or none, counts as a failed authentication. A revoked or expired MCP token is noticed
-  when its exchanged token, revoked with it, is refused. A session that only listens learns it from the agent event
-  stream: the API closes a stream with `access-revoked` when the token it was opened with, or the MCP token that one was
-  exchanged from, is revoked; the server then calls `GET /me` with the token it holds, and a `401` ends the session
-  and every stream it holds.
+- Authorization: MCP authorization specification. Every request carries `Authorization: Bearer <token>`; a token in the
+  query string is never read. Missing → `401` with `WWW-Authenticate: Bearer resource_metadata="…/.well-known/
+  oauth-protected-resource/mcp"`; expired, revoked or wrong → the same with `error="invalid_token"`, which makes an
+  assistant renew and retry. Tokens carry audience `MCP` (FR-007).
+- The server exchanges the MCP token at `POST /internal/agent/exchange` for an `AGENT_API` token and calls `/agent/v1`
+  with it as a Bearer token; both carry the service secret ([oauth.md](./oauth.md)). The exchanged token has the same rights, lives at
+  most 5 minutes, has no refresh token, is held only in memory for the session, and dies with the MCP token. The server
+  has no database access and imports no domain use case: everything goes through the agent interface, so outcomes and
+  audit records are identical (US7 scenario 2).
+- Each MCP request authenticates on its own; a session id only routes ([research D24](../research.md)). A token whose
+  SHA-256 matches the one the session last exchanged (compared in constant time) is admitted while the exchanged token
+  is current; any other is exchanged, and `GET /agent/v1/me` must name the session's grant, or the request is refused with
+  `401` and the session it named is left alone. So an assistant that renewed its token goes on in the same session, and
+  another grant's token never reaches it. A request naming an unknown session answers `404`, after its token is shown
+  live, so an assistant starts a new session; with a bad token it answers `401` and counts as a failed authentication. A
+  session that only listens learns of a revocation from the agent event stream: the API closes a stream with
+  `access-revoked` when the token it was opened with, or the MCP token that one was exchanged from, is revoked; the
+  server then calls `GET /me` with the token it holds, and a `401` ends the session and every stream it holds. A listening
+  stream does not end because its access token reached its 10 minutes while the grant lives: the assistant's next
+  request brings the renewed one.
 - Every call to the API, the exchange included, carries `X-Forwarded-For` with the agent's address as this server
   worked it out (the first `X-Forwarded-For` entry of a request from the edge proxy's own address,
   `ASCIIDOCOLLAB_MCP_TRUST_PROXY`, else the connecting address), never one the
@@ -31,7 +31,7 @@
   count failed authentication and the token endpoint's limit per agent, so one agent whose tokens fail cannot lock the
   others out ([oauth.md](./oauth.md)).
 - A request body is read only after its credential is established: on a session, once its token is the one the
-  session holds (same key) or an exchange the API accepted, up to the body limit derived from the instance upload
+  session holds or an exchange the API accepted, up to the body limit derived from the instance upload
   limit; on no session, where only a small `initialize` belongs, up to 1 MiB (`413` past it). A body announced
   larger than the limit is refused before any of it is read. At most 8 bodies are read at once, 2 from one client
   address (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`): past them `503` or `429` with `Retry-After: 1`.
