@@ -72,7 +72,7 @@ Rate limit: `decision`.
 
 Success: `{ access_token, token_type: "DPoP", expires_in: 600, refresh_token, scope, authorization_details }`.
 Rate limit: `token`, and the failed-authentication limit (a wrong client, code, refresh or subject token), both per
-address. A request from an address in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` counts under the agent address the MCP
+address. The failure count is one per address, shared with `revoke`, `introspect` and the agent interface. A request from an address in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` counts under the agent address the MCP
 server forwards in `X-Forwarded-For`; nobody else's forwarded address is believed ([mcp.md](./mcp.md)).
 `DPoP` nonce: a missing or stale nonce answers `400 use_dpop_nonce` with a `DPoP-Nonce` header; every answer to a request
 whose proof was good, success or not, carries the nonce for the next one.
@@ -81,8 +81,8 @@ whose proof was good, success or not, carries the nonce for the next one.
 
 | Route | Notes |
 |---|---|
-| `POST /oauth/revoke` (RFC 7009) | `token`, `token_type_hint`; revoking a refresh token revokes the grant; revoking an access token revokes it and every token exchanged from it, and closes the event streams opened with any of them (`access-revoked`, at once on the API process that revoked it, within one re-check period on any other); always `200`. Rate limit: `revoke`. |
-| `POST /oauth/introspect` (RFC 7662) | confidential clients only; `{ active, scope, client_id, sub, exp, cnf: { jkt }, aud, authorization_details }` only for a live token issued to the calling client, otherwise `{ active: false }`; a refresh token already spent on a renewal is not live, though it is kept to detect its reuse. `apps/mcp` does not call it: it checks each MCP request itself (research D24). Rate limit: `introspect`, per address before the caller is authenticated and per client after it; every call audited. |
+| `POST /oauth/revoke` (RFC 7009) | `token`, `token_type_hint`; revoking a refresh token revokes the grant; revoking an access token revokes it and every token exchanged from it, and closes the event streams opened with any of them (`access-revoked`, at once on the API process that revoked it, within one re-check period on any other); always `200`. Rate limit: `revoke`, and the failed-authentication limit: a wrong client secret counts for the address, and a locked-out address answers `429` before anything runs. |
+| `POST /oauth/introspect` (RFC 7662) | confidential clients only; `{ active, scope, client_id, sub, exp, cnf: { jkt }, aud, authorization_details }` only for a live token issued to the calling client, otherwise `{ active: false }`; a refresh token already spent on a renewal is not live, though it is kept to detect its reuse. `apps/mcp` does not call it: it checks each MCP request itself (research D24). Rate limit: `introspect`, per address before the caller is authenticated and per client after it, and the failed-authentication limit (a wrong client secret, or a public client, counts for the address; a locked-out address answers `429` before anything runs); every call audited. |
 
 ## Dynamic registration (RFC 7591)
 

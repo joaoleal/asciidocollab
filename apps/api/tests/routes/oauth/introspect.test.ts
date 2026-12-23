@@ -4,11 +4,13 @@ import rateLimit from '@fastify/rate-limit';
 import { AgentClient, AgentClientId, AgentOAuthError, Timestamps } from '@asciidocollab/domain';
 import type { AgentRefusedError, ClientCredentials, Result } from '@asciidocollab/domain';
 import { installOAuthErrorHandling } from '../../../src/plugins/agent-problem-details';
+import { FailedAuthenticationLimiter } from '../../../src/plugins/agent-rate-limit';
 import { installOAuthFormParser } from '../../../src/routes/oauth/oauth-http';
 import { oauthIntrospectRoute } from '../../../src/routes/oauth/introspect';
 import { decorateApp } from '../../helpers/decorate-app';
 
 const LIMIT = { rateLimitMax: 2, rateLimitWindow: 60_000 };
+const FAILURES = { rateLimitMax: 3, rateLimitWindow: 60_000 };
 
 const ROW_IDS: Record<string, string> = {
   'server-a': '550e8400-e29b-41d4-a716-446655440021',
@@ -47,14 +49,16 @@ async function authenticateCaller(credentials: ClientCredentials): Promise<Resul
 /**
  * Builds an introspection endpoint where the secret `right` authenticates any client.
  *
+ * @param limit - The endpoint's request limit.
  * @returns The app and the use case's answer stub.
  */
-async function introspectionEndpoint() {
+async function introspectionEndpoint(limit = LIMIT) {
   const app = Fastify({ trustProxy: true });
   const execute = jest.fn().mockResolvedValue({ success: true, value: { active: false } });
   await app.register(rateLimit, { global: false });
-  decorateApp(app, 'config', { agent: { oauth: { introspect: LIMIT } } });
+  decorateApp(app, 'config', { agent: { oauth: { introspect: limit } } });
   decorateApp(app, 'agent', {
+    failedAuthentication: new FailedAuthenticationLimiter(FAILURES, Date.now, []),
     introspect: {
       authenticateCaller,
       execute,
@@ -135,6 +139,23 @@ describe('POST /oauth/introspect', () => {
     expect(Number(answers[2]?.headers['retry-after'])).toBeGreaterThan(0);
     const other = await introspect(app, 'server-b', '198.51.100.4');
     expect(other.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('counts wrong secrets as failed authentications and locks the address out, even with the right one', async () => {
+    const { app, execute } = await introspectionEndpoint({ rateLimitMax: 100, rateLimitWindow: 60_000 });
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const response = await introspect(app, 'server-a', '198.51.100.7', 'wrong');
+      statuses.push(response.statusCode);
+    }
+    const locked = await introspect(app, 'server-a', '198.51.100.7');
+    expect(statuses).toEqual([401, 401, 401]);
+    expect(locked.statusCode).toBe(429);
+    expect(Number(locked.headers['retry-after'])).toBeGreaterThan(0);
+    expect(execute).not.toHaveBeenCalled();
+    const elsewhere = await introspect(app, 'server-a', '198.51.100.8');
+    expect(elsewhere.statusCode).toBe(200);
     await app.close();
   });
 });

@@ -107,3 +107,16 @@ export function sendOAuthFailure(reply: FastifyReply, error: DomainError): Fasti
 export function routeRateLimit(limit: { rateLimitMax: number; rateLimitWindow: number }): { max: number; timeWindow: number } {
   return { max: limit.rateLimitMax, timeWindow: limit.rateLimitWindow };
 }
+
+/**
+ * Counts a failed client authentication against the request's address, as the token endpoint does, so
+ * guessing client secrets on any endpoint that checks them ends in the same lockout.
+ *
+ * @param request - The request whose client failed to authenticate.
+ * @param error - The use case's error; only `invalid_client` counts.
+ */
+export function recordFailedClientAuthentication(request: FastifyRequest, error: DomainError): void {
+  if (!(error instanceof AgentOAuthError) || error.code !== 'invalid_client') return;
+  const counter = request.server.agent.failedAuthentication;
+  counter.recordFailure(counter.clientAddressOf(request));
+}
