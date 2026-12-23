@@ -56,8 +56,10 @@ test.describe('Project search — regex safety and limits', () => {
   });
 
   test('caps the returned matches and offers a refine affordance', async ({ page }) => {
-    // Over 1000 matches (the display cap) of "z" in one file.
-    await createAdocFile(page, projectId, 'many.adoc', `= Many\n\n${'z '.repeat(1100)}\n`);
+    // Over 1000 matches (the display cap) of "z" in one file, one to a line. Each result shows its whole line, so
+    // with every match on one line the page lays out that line a thousand times over, which alone took a busy runner
+    // past this test's wait.
+    await createAdocFile(page, projectId, 'many.adoc', `= Many\n\n${'z\n'.repeat(1100)}`);
     await openProject(page, projectId);
     await openSearchTab(page);
     await page.getByLabel('Search query').fill('z');

@@ -27,6 +27,9 @@ A new spec that touches any of these preferences belongs in `PREFERENCE_SPECS`. 
 "disabled by default" assertion in one file starts failing — permanently, retries included — because
 another file clicked a toggle.
 
+**Open registration is one setting for the whole stack.** A spec that opens or closes it, or needs it closed, belongs in
+`REGISTRATION_SPECS` in `playwright.config.ts`, which runs one at a time.
+
 **`toolbarRows` is never written to the shared account, not even with a restore.** The editor ribbon's layout
 (one or two lines of tools) changes every toolbar's height, so a leaked value would move every other spec's
 measurements. A spec that needs a layout answers the preferences itself: `page.route` the GET to the stored values with

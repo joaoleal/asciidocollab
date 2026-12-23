@@ -17,7 +17,7 @@ interface MailpitMessageDetail {
  * earlier one.
  *
  * Deliberately scoped to the address instead of emptying the mailbox. Mailpit is shared by every
- * project in the suite, and `email-gate` runs concurrently with `chromium` by design — a global
+ * project in the suite, and `chromium-registration` runs concurrently with `chromium` by design — a global
  * `DELETE /api/v1/messages` therefore deleted OTHER tests' mail while they were waiting for it, which
  * is what made the cross-device verify-email spec flake with "No email arrived within 15000ms". The
  * message was sent; a sibling test had thrown it away. No timeout would have fixed that.

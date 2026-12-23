@@ -7,8 +7,8 @@ test.describe('Security edge cases', () => {
   });
 
   test.beforeEach(async () => {
-    // Concurrent open-registration tests may enable open-reg; reset it so
-    // /register reliably redirects to /login in the tests below.
+    // An earlier spec that failed partway may have left registration open; /register redirects to
+    // /login only while it is closed.
     await ensureRegistrationClosed();
   });
 

@@ -20,8 +20,16 @@ const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? 'http://localhost:3000';
 // in one edit. The two stack-free suites are matched BY DIRECTORY for the same reason: a fourteenth
 // print-fidelity spec must be covered without anyone remembering this file exists.
 const SETUP_SPEC = '**/auth-first-run.spec.ts';
-const EMAIL_GATE_SPEC = '**/email-verification-gate.spec.ts';
-const OPEN_REG_TOGGLE_SPEC = '**/open-registration-toggle.spec.ts';
+
+// The specs that open or close registration, or that need it closed, serialized into their own project
+// below. The setting belongs to the whole stack, so two of them at once change it under each other: a
+// `/register` that must redirect to `/login` stays put while another spec has registration open.
+const REGISTRATION_SPECS = [
+  '**/email-verification-gate.spec.ts',
+  '**/open-registration-toggle.spec.ts',
+  '**/self-registration.spec.ts',
+  '**/auth-session.spec.ts',
+];
 
 // Run under their own stack-free configs (playwright.pdf-parity.config.ts,
 // playwright.render-equivalence.config.ts): they drive the wasm engine / render worker + shims
@@ -144,28 +152,21 @@ export default defineConfig({
       testMatch: SETUP_SPEC,
     },
 
-    // Phase 2a: Email-verification tests enable/disable openRegistration to create
-    // unverified users. Runs after setup, concurrently with chromium (chromium tests
-    // never touch openRegistration).
+    // Phase 2a: the specs that open, close or depend on open registration, one at a time. It is a single
+    // setting for the whole stack (see REGISTRATION_SPECS above), so `workers: 1` / `fullyParallel: false`
+    // is what keeps one of them from closing registration, or opening it, in the middle of another. They
+    // still run alongside `chromium`, where nothing depends on the setting.
     {
-      name: 'email-gate',
+      name: 'chromium-registration',
       use: { ...devices['Desktop Chrome'] },
-      testMatch: EMAIL_GATE_SPEC,
+      testMatch: REGISTRATION_SPECS,
+      workers: 1,
+      fullyParallel: false,
       dependencies: ['setup'],
     },
 
-    // Phase 2b: Open-registration toggle tests also mutate openRegistration. By
-    // declaring email-gate as a dependency they are guaranteed to run AFTER email-gate
-    // finishes, eliminating the concurrent-mutation race condition on that setting.
-    {
-      name: 'open-reg-toggle',
-      use: { ...devices['Desktop Chrome'] },
-      testMatch: OPEN_REG_TOGGLE_SPEC,
-      dependencies: ['email-gate'],
-    },
-
-    // Phase 2c: All remaining tests. No dependency on openRegistration — safe to
-    // run concurrently with email-gate and open-reg-toggle.
+    // Phase 2c: All remaining tests. None depends on open registration, so they are safe to run
+    // concurrently with chromium-registration.
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
@@ -175,8 +176,7 @@ export default defineConfig({
       // their own serialized projects — still run, just not here.
       testIgnore: [
         SETUP_SPEC,
-        EMAIL_GATE_SPEC,
-        OPEN_REG_TOGGLE_SPEC,
+        ...REGISTRATION_SPECS,
         ...STACK_FREE_SUITES,
         ...PDF_ENGINE_SPECS,
         ...PREVIEW_TIMING_SPECS,
@@ -225,15 +225,14 @@ export default defineConfig({
       // `chromium-prefs` is in the chain too, and not for contention: `preview-adaptive-delay.spec.ts`
       // (in `chromium-timing`, below) selects the Print style, which is stored on the same shared
       // account those specs depend on. Ordering the two phases is what keeps them from overlapping.
-      dependencies: process.env.CI ? ['chromium', 'chromium-prefs'] : ['setup'],
+      dependencies: process.env.CI ? ['chromium', 'chromium-prefs', 'chromium-registration'] : ['setup'],
     },
 
     // Phase 2e: the preview TIMING specs, run last and alone.
     //
     // These three measure elapsed milliseconds — how soon a refresh lands after the last keystroke,
     // how far apart repeated refreshes of one document fall, how long a file switch takes to show
-    // content — and compare them against fixed targets and figures recorded serially on an idle
-    // machine. Each already says in its own header that it must not share the box; what none of them
+    // content — and compare them against fixed targets or other figures from the same run. Each already says in its own header that it must not share the box; what none of them
     // had was anything making that true. `test.describe.configure({ mode: 'serial' })` orders the
     // tests WITHIN a file and does nothing about the two other spec files running beside it, so under
     // the 3-worker `chromium` project they measured contention and attributed it to the preview.
