@@ -284,6 +284,20 @@ describe('introspecting a token', () => {
     });
   });
 
+  it('answers active: false for a refresh token already spent on a renewal, and active for its replacement', async () => {
+    const world = await oauthWorld();
+    const { tokens } = await connectedAgent(world, { clientId: 'confidential-agent' });
+    const spent = tokens.refreshToken ?? '';
+    const renewed = await world.refresh.execute({ credentials: CONFIDENTIAL, refreshToken: spent, jkt: KEY });
+    if (!renewed.success) throw new Error('renewal failed');
+    expect(await world.introspect.execute({ credentials: CONFIDENTIAL, token: spent })).toEqual({
+      success: true,
+      value: { active: false },
+    });
+    const replacement = await world.introspect.execute({ credentials: CONFIDENTIAL, token: renewed.value.refreshToken ?? '' });
+    expect(replacement.success && replacement.value.active).toBe(true);
+  });
+
   it('refuses public and unauthenticated callers, and refuses while agents are off', async () => {
     const world = await oauthWorld();
     expect(failure(await world.introspect.execute({ credentials: PUBLIC, token: 'x' }))).toBe('invalid_client');

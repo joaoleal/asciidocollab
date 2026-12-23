@@ -136,6 +136,8 @@ export class IntrospectAgentTokenUseCase {
     const now = this.deps.clock.now();
     const stored = await this.deps.tokens.findByHash(hashCredential(token));
     if (stored === null || stored.expiresAt.getTime() <= now.getTime()) return inactive;
+    // A refresh token is kept after its renewal only to detect reuse; it can never be used again.
+    if (stored.usedAt !== null) return inactive;
     const grant = await this.deps.grants.findById(stored.grantId);
     if (grant?.agentClientId.value !== callerId || !grant.isUsableAt(now)) return inactive;
     const client = await this.deps.clients.findById(grant.agentClientId);
