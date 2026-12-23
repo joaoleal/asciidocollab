@@ -20,7 +20,6 @@ import { AuthHookExtension } from './extensions/auth-hook.js';
 import { ConnectionLimitExtension } from './extensions/connection-limit.js';
 import { ChangeNotifierExtension } from './extensions/change-notifier.js';
 import { ReviewAnchorHintExtension } from './extensions/review-anchor-hints.js';
-import { AwarenessGuardExtension } from './extensions/awareness-guard.js';
 import { createMtlsFetch } from './extensions/mtls-fetch.js';
 import { createCollabServer } from './server.js';
 import { createCollabConfig } from './config/collab-config.js';
@@ -118,9 +117,6 @@ export async function compositionRoot() {
     [
       authHookExtension,
       connectionLimitExtension,
-      // Every peer draws carets, names and avatars from awareness, so only well-formed states of the
-      // signed-in user are relayed.
-      new AwarenessGuardExtension({ logger }),
       persistenceExtension,
       reviewAnchorHintExtension,
       changeNotifierExtension,

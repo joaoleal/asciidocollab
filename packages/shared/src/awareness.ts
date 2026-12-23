@@ -63,7 +63,7 @@ const documentStateSchema = z.strictObject({
 
 const presenceStateSchema = z.strictObject({
   user: awarenessUserSchema.optional(),
-  openFileNodeId: z.string().min(1).nullable().optional(),
+  openFileNodeId: z.uuid().nullable().optional(),
   cursorLine: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
 });
 

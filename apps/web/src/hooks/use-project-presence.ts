@@ -114,7 +114,7 @@ function collectByFile(awareness: PresenceAwareness, localUserId: string): Map<s
       name: user.name,
       color: user.color,
       colorLight: user.colorLight,
-      avatarKey: user.avatarKey ?? null,
+      avatarKey: user.avatarKey,
       ...(typeof state.cursorLine === 'number' ? { cursorLine: state.cursorLine } : {}),
     });
     byFile.set(openFileNodeId, list);

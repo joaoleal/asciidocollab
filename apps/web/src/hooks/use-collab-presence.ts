@@ -70,7 +70,7 @@ function collectParticipants(awareness: AwarenessLike): ParticipantPresence[] {
       name: user.name,
       color: user.color,
       colorLight: user.colorLight,
-      avatarKey: user.avatarKey ?? null,
+      avatarKey: user.avatarKey,
     });
   }
   return participants;

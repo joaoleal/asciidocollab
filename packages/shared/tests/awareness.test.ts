@@ -69,7 +69,7 @@ describe('parseAwarenessState in a content room', () => {
   });
 
   it('refuses presence fields and unknown fields in a content room', () => {
-    expect(parseAwarenessState(DOCUMENT_ROOM, { user, openFileNodeId: 'n1' })).toBeNull();
+    expect(parseAwarenessState(DOCUMENT_ROOM, { user, openFileNodeId: '550e8400-e29b-41d4-a716-446655440004' })).toBeNull();
     expect(parseAwarenessState(DOCUMENT_ROOM, { user, extra: 1 })).toBeNull();
   });
 
@@ -93,6 +93,7 @@ describe('parseAwarenessState in a presence room', () => {
     ['a fractional cursor line', { cursorLine: 1.5 }],
     ['a cursor line as text', { cursorLine: '3' }],
     ['an empty open file', { openFileNodeId: '' }],
+    ['an open file that is not a node id', { openFileNodeId: 'x'.repeat(1000) }],
     ['an editor selection', { cursor }],
   ])('refuses %s', (_case, fields) => {
     expect(parseAwarenessState(PRESENCE_ROOM, { user, ...fields })).toBeNull();
