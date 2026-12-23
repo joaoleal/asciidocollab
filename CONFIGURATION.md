@@ -12,14 +12,17 @@ secrets and the compose file derives the URLs from your domain.
 
 ## Required for any real deployment
 
-| Variable                                    | Purpose                                                                |
-|---------------------------------------------|------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_DATABASE_URL`                | PostgreSQL connection string                                           |
-| `ASCIIDOCOLLAB_AUTH_SESSION_SECRET`         | Cookie signing secret (`openssl rand -base64 32`)                      |
-| `ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY` | Session encryption key (`openssl rand -base64 32`)                     |
-| `ASCIIDOCOLLAB_API_FRONTEND_URL`            | Address people open the app on ([Public address](#public-address))     |
-| `ASCIIDOCOLLAB_AUTH_EMAIL_FROM`             | From address for outbound email; the API refuses to start without it   |
-| `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` | Encrypts stored git tokens (`openssl rand -base64 32`). The API refuses to start without it, even if nobody uses git sync; the git worker needs the same value. See [Git repository sync](#git-repository-sync) |
+| Variable                                      | Purpose                                                              |
+|-----------------------------------------------|----------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_DATABASE_URL`                  | PostgreSQL connection string                                         |
+| `ASCIIDOCOLLAB_AUTH_SESSION_SECRET`           | Cookie signing secret (`openssl rand -base64 32`)                    |
+| `ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY`   | Session encryption key (`openssl rand -base64 32`)                   |
+| `ASCIIDOCOLLAB_API_FRONTEND_URL`              | Address people open the app on ([Public address](#public-address))   |
+| `ASCIIDOCOLLAB_AUTH_EMAIL_FROM`               | From address for outbound email; the API refuses to start without it |
+| `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` | Encryption key for stored git tokens (`openssl rand -base64 32`)     |
+
+The API refuses to start without `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`, even if nobody uses git sync. The git
+worker needs the same value. See [Git repository sync](#git-repository-sync).
 
 ## Public address
 
