@@ -437,13 +437,8 @@ services:
     build:
       <<: *build
       target: web
-      args:
-        # Build-time only: these are inlined into the browser bundle, so the
-        # image is domain-specific and must be rebuilt if the domain changes.
-        # NOTHING SECRET MAY BE ADDED HERE — build args are readable from the
-        # image history.
-        NEXT_PUBLIC_API_URL: https://${ADC_DOMAIN:?run ./docker/generate-secrets.sh first}
-        NEXT_PUBLIC_COLLAB_URL: wss://${ADC_DOMAIN}/collab
+      # No build args: the browser takes the API and collaboration addresses from
+      # the page it has open, so the image is not tied to a domain.
     image: asciidocollab/web:latest
     restart: unless-stopped
     networks: [edge]
@@ -455,7 +450,7 @@ services:
       # loader, the project and admin guards, and the email-confirm page —
       # prefers this, so server rendering talks to the api directly over the
       # internal network instead of hairpinning out through Caddy and back.
-      # The browser still uses the public URL baked into the client bundle.
+      # The browser uses the origin of the page instead.
       INTERNAL_API_URL: http://api:4000
     healthcheck:
       test:

@@ -8,6 +8,8 @@
  * Server-side API configuration lives in apps/api/config/*.yaml.
  */
 
+import { resolveCollabUrl } from '@/lib/api/public-origin';
+
 /** Milliseconds between the last keystroke and the auto-save PUT request. */
 export const AUTOSAVE_DEBOUNCE_MS = Number(
   process.env.NEXT_PUBLIC_EDITOR_AUTOSAVE_DEBOUNCE_MS ?? 4000,
@@ -122,10 +124,10 @@ export const FONT_SIZE_MAX = 32;
  *
  * The browser auto-attaches the session cookie to the handshake, so no token
  * is appended here (research D5). In production, collab must share a
- * registrable domain with the web app for the cookie to be sent.
+ * registrable domain with the web app for the cookie to be sent. The production
+ * image is built as `same-origin`: the socket is `/collab` on the page's own host.
  */
-export const COLLAB_URL =
-  process.env.NEXT_PUBLIC_COLLAB_URL ?? 'ws://localhost:4002';
+export const COLLAB_URL = resolveCollabUrl(process.env.NEXT_PUBLIC_COLLAB_URL, globalThis.location);
 
 /**
  * Maximum milliseconds to wait for the provider to reach `synced` before the

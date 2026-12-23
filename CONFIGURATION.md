@@ -27,7 +27,7 @@ The web client connects directly to the collaboration WebSocket server.
 
 | Variable                                        | Purpose                                                                                                           |
 |-------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
-| `NEXT_PUBLIC_COLLAB_URL`                        | WebSocket URL of the collab server (default `ws://localhost:4002`; use `wss://` in production)                    |
+| `NEXT_PUBLIC_COLLAB_URL`                        | WebSocket URL of the collab server, set at build time (default `ws://localhost:4002`). `same-origin`, which the production image uses, means `/collab` on the address of the open page |
 | `ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS`          | Comma-separated allowlist of handshake Origins. **Must** be set in production — an empty value disables the check |
 | `ASCIIDOCOLLAB_COLLAB_MAX_PAYLOAD_BYTES`        | Maximum size of a single inbound collaboration message                                                            |
 | `ASCIIDOCOLLAB_COLLAB_MAX_CONNECTIONS_PER_USER` | Concurrent WebSocket connections allowed per user                                                                 |

@@ -122,8 +122,10 @@ RUN set -eu; \
 # URLs must be build args. NOTHING SECRET MAY BE PASSED HERE — build args are
 # recoverable from image history.
 FROM build-backend AS build-web
-ARG NEXT_PUBLIC_API_URL=http://localhost:4000
-ARG NEXT_PUBLIC_COLLAB_URL=ws://localhost:4002
+# Inlined into the browser bundle. `same-origin` makes the browser use the address of the page it has
+# open, so one image serves any domain behind the edge proxy.
+ARG NEXT_PUBLIC_API_URL=same-origin
+ARG NEXT_PUBLIC_COLLAB_URL=same-origin
 ARG NEXT_PUBLIC_EDITOR_AUTOSAVE_DEBOUNCE_MS=4000
 ARG NEXT_PUBLIC_EDITOR_POLL_INTERVAL_MS=30000
 ARG NEXT_PUBLIC_PREVIEW_DEBOUNCE_MS=1500
