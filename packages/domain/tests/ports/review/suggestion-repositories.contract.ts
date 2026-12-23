@@ -89,8 +89,11 @@ export interface SuggestionContractDriver {
   propose(project: ContractProject, count: number, openLimit: number): Promise<{ answer: string; proposalId: string }>;
   // Reads a proposal's title, or null when it is not stored in that project.
   proposalTitle(project: ContractProject, id: string): Promise<string | null>;
-  // Calls `replaceSuggestion` for the agent with this many corrected suggestions; returns the answer.
-  replace(project: ContractProject, seen: SeenSuggestion, count: number, openLimit: number): Promise<string>;
+  // Calls `replaceSuggestion` for the agent with this many corrected suggestions, running `between` after the store
+  // has read the suggestion and before it writes; returns the answer.
+  replace(project: ContractProject, seen: SeenSuggestion, count: number, openLimit: number, between?: () => Promise<unknown>): Promise<string>;
+  // Loads a suggestion, detaches its anchor as losing its passage does, and calls `update`; returns its answer.
+  detachAnchor(project: ContractProject, id: string): Promise<boolean>;
 }
 
 const T0 = new Date('2026-12-01T10:00:00.123Z');
@@ -377,6 +380,19 @@ export function describeSuggestionRepositoriesContract(makeDriver: () => Promise
       expect(answers.filter((answer) => answer === 'gone')).toHaveLength(15);
       expect(await driver.read('first', old.id)).toBeNull();
       expect(await driver.countOpen('first', 'agent')).toBe(1);
+    });
+
+    it('leaves a suggestion that changed while it was being replaced, and answers gone', async () => {
+      const old = await outdated(await suggest());
+      const detached: boolean[] = [];
+      const answer = await driver.replace('first', old, 1, 5, async () => detached.push(await driver.detachAnchor('first', old.id)));
+      expect(detached).toEqual([true]);
+      expect(answer).toBe('gone');
+      const kept = await driver.read('first', old.id);
+      expect(kept).toMatchObject({ outcome: 'OUTDATED' });
+      expect(kept?.updatedAt).not.toEqual(old.updatedAt);
+      const left = await driver.keys('first', 'agent');
+      expect(left.map(({ id }) => id)).toEqual([old.id]);
     });
 
     it('replaces only the grant’s own outdated suggestion, within the limit', async () => {

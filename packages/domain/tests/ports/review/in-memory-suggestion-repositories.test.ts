@@ -14,5 +14,18 @@ describeSuggestionRepositoriesContract(async () => {
     grants: { agent: uuid(5), 'other-agent': uuid(6) },
     userId: uuid(7),
     deleteDocument: async (id) => reviews.loseDocument(domain.DocumentId.create(id)),
+    async duringReplace(between, replace) {
+      const count = reviews.countOpenSuggestions.bind(reviews);
+      const pause = jest.spyOn(reviews, 'countOpenSuggestions').mockImplementationOnce(async (...arguments_) => {
+        const open = await count(...arguments_);
+        await between();
+        return open;
+      });
+      try {
+        return await replace();
+      } finally {
+        pause.mockRestore();
+      }
+    },
   });
 });

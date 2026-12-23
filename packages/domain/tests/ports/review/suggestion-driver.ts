@@ -14,6 +14,8 @@ export interface SuggestionWorld {
   readonly userId: string;
   // Deletes a document the way deleting its file does.
   deleteDocument(documentId: string): Promise<void>;
+  // Runs `replace`, with `between` run once after the proposal store has read the suggestion it replaces and before it writes.
+  duringReplace<T>(between: () => Promise<unknown>, replace: () => Promise<T>): Promise<T>;
 }
 
 /**
@@ -221,15 +223,22 @@ export function suggestionDriver(
       const [found] = await proposals.findByIds(projectOf(project), [domain.ProposalId.create(id)]);
       return found?.title ?? null;
     },
-    replace: async (project, seen, count, openLimit) =>
-      answerOf(
-        await proposals.replaceSuggestion({
+    replace: async (project, seen, count, openLimit, between) => {
+      const replace = () =>
+        proposals.replaceSuggestion({
           projectId: projectOf(project),
           grantId: agent,
           outdated: versions([seen])[0],
           suggestions: many(project, count, null),
           openLimit,
-        }),
-      ),
+        });
+      return answerOf(await (between === undefined ? replace() : world.duringReplace(between, replace)));
+    },
+    detachAnchor: async (project, id) => {
+      const item = await reviews.findById(projectOf(project), idOf(id));
+      if (item === null) return false;
+      item.detachAnchor();
+      return reviews.update(item);
+    },
   };
 }

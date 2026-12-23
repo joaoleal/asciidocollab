@@ -6,6 +6,7 @@ import { PrismaDocumentRepository } from '../../../src/persistence/file-tree/pri
 import { PrismaFileNodeRepository } from '../../../src/persistence/file-tree/prisma-file-node.repository';
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
 import { PrismaProposalRepository } from '../../../src/persistence/review/prisma-proposal.repository';
+import * as reviewComments from '../../../src/persistence/review/prisma-review-comment.repository';
 import { PrismaAgentRequestRepository } from '../../../src/persistence/agent/prisma-agent-request.repository';
 import { PrismaPendingActionRepository } from '../../../src/persistence/agent/prisma-pending-action.repository';
 import { PrismaAgentWaitingItemsRepository } from '../../../src/persistence/review/prisma-agent-waiting-items.repository';
@@ -143,6 +144,20 @@ describe('Prisma suggestion stores', () => {
       userId: USER.value,
       deleteDocument: async (id) => {
         await prisma.document.delete({ where: { id } });
+      },
+      // The replacement counts the open suggestions between its read and its write; the change commits there.
+      async duringReplace(between, replace) {
+        const count = reviewComments.countOpenSuggestions;
+        const pause = jest.spyOn(reviewComments, 'countOpenSuggestions').mockImplementationOnce(async (...arguments_) => {
+          const open = await count(...arguments_);
+          await between();
+          return open;
+        });
+        try {
+          return await replace();
+        } finally {
+          pause.mockRestore();
+        }
       },
     });
   });
