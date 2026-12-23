@@ -27,6 +27,7 @@ import {
   capturePathChanges,
   clearMainFileIfMatches,
   type RenderAttributesOf,
+  type ReferenceWarning,
 } from './reference-rewrite';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 
@@ -76,7 +77,7 @@ export class RenameFileUseCase {
     newName: string,
     projectId: ProjectId,
     context?: RequestContext,
-  ): Promise<Result<{ fileNodeId: FileNodeId; newName: string; newPath: FilePath; mainFileCleared: boolean; referenceWarnings: string[] }, DomainError>> {
+  ): Promise<Result<{ fileNodeId: FileNodeId; newName: string; newPath: FilePath; mainFileCleared: boolean; referenceWarnings: ReferenceWarning[] }, DomainError>> {
     // Renaming a file mutates the project's structure, so it requires write
     // access (editor or owner). A viewer — including every member of a read-only
     // shared project such as the bundled demo — is denied here.
@@ -149,7 +150,7 @@ export class RenameFileUseCase {
       throw error;
     }
 
-    let referenceWarnings: string[] = [];
+    let referenceWarnings: ReferenceWarning[] = [];
     if (this.fileStore) {
       // Best-effort: the rename has already persisted, so a reference-rewrite
       // I/O failure must not fail the rename — log and continue (as audit writes do).

@@ -491,7 +491,8 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    *
    * @param caller - The token and proof to exchange.
    * @returns The new agent-interface session and its grant.
-   * @throws {Refusal} 401 when the token is refused, 502 when the agent interface cannot answer.
+   * @throws {Refusal} 401 when the token is refused, 429 or 503 when it may be accepted later, 502 when the agent
+   *   interface cannot answer.
    */
   const exchange = async (caller: Caller): Promise<{ api: AgentApiSession; grant: GrantView }> => {
     const api = deps.client.openSession();
@@ -502,9 +503,11 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     } catch (error) {
       api.close();
       if (error instanceof Refusal) throw error;
+      // The same token works again later: the assistant keeps it, and asking too often is no failed sign-in.
+      if (error instanceof ExchangeRefusedError && error.isTemporary) {
+        throw new Refusal(error.status === 429 ? 429 : 503, undefined, false, error.retryAfter);
+      }
       if (error instanceof ExchangeRefusedError && error.status < 500) throw new Refusal(401, 'invalid_token', true);
-      // A paused grant works again later: the assistant keeps its token and may ask again.
-      if (error instanceof ExchangeRefusedError && error.code === 'temporarily_unavailable') throw new Refusal(503);
       logger.warn({ err: error instanceof Error ? error.message : 'unknown' }, 'the token exchange failed');
       throw new Refusal(502);
     }
@@ -518,7 +521,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    */
   const sessionHost = (session: Session): ResourceHost => {
     const endOnRefusal = (error: unknown): never => {
-      if (error instanceof ExchangeRefusedError && error.status < 500) setImmediate(() => closeSession(session));
+      if (error instanceof ExchangeRefusedError && !error.isTemporary && error.status < 500) setImmediate(() => closeSession(session));
       throw error;
     };
     return {

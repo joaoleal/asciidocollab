@@ -319,6 +319,8 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
       const isWritten = await this.unlessGitIsAtWork(projectId, async () => {
         this.held.delete(documentName);
         await this.projectFileStore.write(projectId, filePath, bytes);
+        // The file holds these bytes now, so those an earlier waiting write left to remember are out of date.
+        this.writtenFromSavedState.delete(documentName);
         rememberFileBytes(document, bytes, SAVED_BY_CALLER);
       });
       if (!isWritten) this.hold(documentName);

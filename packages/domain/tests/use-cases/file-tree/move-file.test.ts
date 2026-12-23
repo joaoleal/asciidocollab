@@ -302,7 +302,7 @@ describe('MoveFileUseCase — reference rewrite + main-file consistency', () => 
 
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.value.referenceWarnings).toEqual([
+      expect(result.value.referenceWarnings.map((warning) => warning.message)).toEqual([
         expect.stringMatching(/^book\.adoc still refers to "chapters\/intro\.adoc": /),
         expect.stringMatching(/^book\.adoc still refers to "chapters\/intro\.adoc": /),
       ]);

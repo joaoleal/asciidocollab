@@ -331,6 +331,15 @@ describe('agent reads', () => {
       }
     });
 
+    it('lists sections written with Markdown markers or an underline, so none reaches over them', () => {
+      const text = '== Intro\n\ntext\n\n## Details\n\nmore\n\nNotes\n-----\n\nend\n';
+      expect(outlineOf('file', text).map(({ id, level, title, lines }) => [id, level, title.text, lines.from, lines.to])).toEqual([
+        ['_intro', 1, 'Intro', 1, 4],
+        ['_details', 1, 'Details', 5, 8],
+        ['_notes', 1, 'Notes', 9, 13],
+      ]);
+    });
+
     it('gives a text file outline at its version and reports the use', async () => {
       const w = await readWorld();
       const id = await w.textFile(PROJECT, 'a.adoc', '== Intro\ntext', 200);

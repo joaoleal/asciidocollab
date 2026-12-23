@@ -121,12 +121,16 @@ export class ChangePasswordUseCase {
     const updatedHistory = [...user.passwordHistory, user.passwordHash].slice(-historyDepth);
 
     const updatedUser = user.with({ passwordHash: newPasswordHash, passwordHistory: updatedHistory });
+    // A changed password ends every agent's access too: the old one may be how an agent was let in. Ended before
+    // the change is stored, since a failure here can then be retried with the same password.
+    const origin = { actorId: userId, ...(context === undefined ? {} : { context }) };
+    await this.endAgentGrant.revokeAllForUser(userId, 'PASSWORD_CHANGED', origin);
     if (!(await this.userRepo.saveChanges(user, updatedUser))) {
       return { success: false, error: new InvalidPasswordError('Current password is incorrect') };
     }
     await this.sessionRepo.deleteByUserId(userId, currentSessionId);
-    // A changed password ends every agent's access too: the old one may be how an agent was let in.
-    await this.endAgentGrant.revokeAllForUser(userId, 'PASSWORD_CHANGED', { actorId: userId, ...(context === undefined ? {} : { context }) });
+    // Again, for an agent that was let in between the two.
+    await this.endAgentGrant.revokeAllForUser(userId, 'PASSWORD_CHANGED', origin);
 
     // Best-effort: the password change already committed before the audit write, so an
     // audit-store failure must NOT surface as the result (the failure reason must stay

@@ -60,14 +60,36 @@ export class ExchangeRefusedError extends Error {
   /**
    * @param status - The token endpoint's status.
    * @param code - Its OAuth `error` code.
+   * @param retryAfter - Seconds after which asking again may succeed, when the endpoint named them.
    */
   constructor(
     readonly status: number,
     readonly code: string,
+    readonly retryAfter?: number,
   ) {
     super(`The token exchange was refused: ${code}`);
     this.name = 'ExchangeRefusedError';
   }
+
+  /**
+   * Whether the refusal says nothing against the token: a rate limit, a paused grant or agents switched off
+   * for now, after which the same token works again.
+   *
+   * @returns True when the same credentials may be accepted later.
+   */
+  get isTemporary(): boolean {
+    return this.status === 429 || this.code === 'temporarily_unavailable';
+  }
+}
+
+/**
+ * Reads a `Retry-After` header given in seconds.
+ *
+ * @param value - The header, or null.
+ * @returns The seconds, or undefined when it names none.
+ */
+function secondsIn(value: string | null): number | undefined {
+  return value !== null && /^\d{1,9}$/.test(value) ? Number(value) : undefined;
 }
 
 /** RFC 8693 names. */
@@ -292,7 +314,7 @@ export class AgentApiSession {
         return { token, renewAt: this.state.now() + (lifetime > TOKEN_RENEWAL_MARGIN_MS ? lifetime - TOKEN_RENEWAL_MARGIN_MS : lifetime / 2) };
       }
       const code = typeof answer['error'] === 'string' ? answer['error'] : 'invalid_response';
-      if (!asksForNonce(response, code) || attempt === 1) throw new ExchangeRefusedError(response.status, code);
+      if (!asksForNonce(response, code) || attempt === 1) throw new ExchangeRefusedError(response.status, code, secondsIn(response.headers.get('retry-after')));
     }
     throw new ExchangeRefusedError(400, 'use_dpop_nonce');
   }

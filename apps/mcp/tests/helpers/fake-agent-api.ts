@@ -129,8 +129,8 @@ export class FakeAgentApi {
   nonce = 'nonce-1';
   /** Revoked MCP tokens: their exchanged tokens are refused too. */
   private readonly revoked = new Set<string>();
-  /** Whether exchanges are refused as for a paused grant. */
-  private paused = false;
+  /** The status exchanges are refused with for now, or null. */
+  private refusedForNow: 503 | 429 | null = null;
   private readonly mcpTokens = new Map<string, McpTokenRecord>();
   private readonly exchanged = new Map<string, ExchangedRecord>();
   private readonly seenJti = new Set<string>();
@@ -196,12 +196,12 @@ export class FakeAgentApi {
   }
 
   /**
-   * Refuses, or accepts again, every exchange as the API does for a paused grant.
+   * Refuses every exchange for now, as the API does for a paused grant (503) or past its limit (429).
    *
-   * @param paused - Whether the grants are paused.
+   * @param status - The answer's status, or null to accept exchanges again.
    */
-  setPaused(paused: boolean): void {
-    this.paused = paused;
+  refuseForNow(status: 503 | 429 | null): void {
+    this.refusedForNow = status;
   }
 
   /**
@@ -309,7 +309,9 @@ export class FakeAgentApi {
       !this.seenJti.has(`forwarded:${forwarded.jti}`);
     if (!valid || record === undefined || forwarded === null) return answer(400, { error: 'invalid_grant', error_description: 'The subject token or its DPoP proof is invalid.' });
     this.seenJti.add(`forwarded:${forwarded.jti}`);
-    if (this.paused) return answer(503, { error: 'temporarily_unavailable' });
+    if (this.refusedForNow !== null) {
+      return answer(this.refusedForNow, { error: 'temporarily_unavailable' }, this.refusedForNow === 429 ? { 'retry-after': '17' } : {});
+    }
     const token = `exchanged-${randomUUID()}`;
     this.exchanged.set(token, {
       grantId: record.grantId,

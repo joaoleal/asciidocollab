@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import type { AgentClient as AgentClientRow } from '@prisma/client';
 import { AgentClient, AgentClientId, Timestamps, UserId } from '@asciidocollab/domain';
 import type { AgentClientRepository } from '@asciidocollab/domain';
+import { serializable } from '../serializable-transaction';
 
 /**
  * Rebuilds a client from its row, through the entity's own validation.
@@ -40,6 +41,32 @@ export class PrismaAgentClientRepository implements AgentClientRepository {
    * @throws {Error} If the public `clientId` belongs to another row (unique constraint).
    */
   async save(client: AgentClient): Promise<void> {
+    await this.store(this.prisma, client);
+  }
+
+  /**
+   * Reads, changes and stores the client in one serializable transaction, which runs again on what another
+   * writer stored when one got there first.
+   *
+   * @param id - The internal id.
+   * @param apply - Computes the changed client from the stored one.
+   * @returns The client before and after, or null when none has this id.
+   * @throws {DatabaseContentionError} When it keeps losing against concurrent writers.
+   * @throws {Error} What `apply` throws, or on another storage failure.
+   */
+  async change(id: AgentClientId, apply: (stored: AgentClient) => AgentClient): Promise<{ before: AgentClient; after: AgentClient } | null> {
+    return serializable(this.prisma, async (transaction) => {
+      const row = await transaction.agentClient.findUnique({ where: { id: id.value } });
+      if (row === null) return null;
+      const before = toDomain(row);
+      const after = apply(before);
+      await this.store(transaction, after);
+      return { before, after };
+    });
+  }
+
+  /** Inserts or replaces the row of a client. */
+  private async store(prisma: Pick<PrismaClient, 'agentClient'>, client: AgentClient): Promise<void> {
     const data = {
       clientId: client.clientId,
       name: client.name,
@@ -51,7 +78,7 @@ export class PrismaAgentClientRepository implements AgentClientRepository {
       createdVia: client.createdVia,
       updatedAt: client.updatedAt,
     };
-    await this.prisma.agentClient.upsert({
+    await prisma.agentClient.upsert({
       where: { id: client.id.value },
       create: { id: client.id.value, createdAt: client.createdAt, ...data },
       update: data,

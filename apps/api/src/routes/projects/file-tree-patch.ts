@@ -8,6 +8,7 @@ import {
   FileNodeId,
   isReservedMetadataName,
 } from '@asciidocollab/domain';
+import type { ReferenceWarning } from '@asciidocollab/domain';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
@@ -163,7 +164,7 @@ export async function fileTreePatchRoutes(app: FastifyInstance): Promise<void> {
  * @param referenceWarnings - One sentence per reference that could not be rewritten.
  * @returns The sent reply.
  */
-function sendReferenceWarnings(reply: FastifyReply, referenceWarnings: readonly string[]): FastifyReply {
+function sendReferenceWarnings(reply: FastifyReply, referenceWarnings: readonly ReferenceWarning[]): FastifyReply {
   if (referenceWarnings.length === 0) return reply.status(204).send();
-  return reply.status(200).send({ data: { referenceWarnings } });
+  return reply.status(200).send({ data: { referenceWarnings: referenceWarnings.map((warning) => warning.message) } });
 }

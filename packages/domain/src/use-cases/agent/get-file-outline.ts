@@ -1,4 +1,4 @@
-import { extractSymbols, realHeadingOffsets } from '@asciidocollab/asciidoc-core';
+import { extractSymbols, realSectionTitles } from '@asciidocollab/asciidoc-core';
 import type { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { CollaborativeDocumentUnavailableError } from '../../errors/content/collaborative-document-unavailable';
 import type { Result } from '../../types/result';
@@ -21,7 +21,7 @@ import {
 export interface OutlineSection {
   /** The section's id as the renderer generates it, or null when ids are switched off above it. */
   readonly id: string | null;
-  /** Heading level: 0 for the document title, 1 for `==`, up to 5. */
+  /** Heading level: 0 for the document title, 1 for `==`, `##` or a title underlined with `-`, up to 5. */
   readonly level: number;
   /** The heading's title, marked as data. */
   readonly title: UntrustedText;
@@ -44,8 +44,6 @@ export interface FileOutline {
 /** Why an outline cannot be given. */
 export type GetFileOutlineError = AgentRefusedError | CollaborativeDocumentUnavailableError;
 
-const HEADING_LINE = /^(={1,6})\s+(\S.*)$/;
-
 /** The nearest line where a heading at a level or above it starts. */
 function endBefore(nextAtLevel: readonly number[], level: number): number {
   let nearest = nextAtLevel[level];
@@ -66,14 +64,14 @@ export function outlineOf(fileId: string, text: string): OutlineSection[] {
   for (const symbol of extractSymbols(fileId, text)) {
     if (symbol.kind === 'section') ids.set(symbol.range.from, symbol.name);
   }
-  const headings = realHeadingOffsets(text);
+  const titles = realSectionTitles(text);
   const lines = text.split('\n');
   const found: { id: string | null; level: number; title: string; line: number }[] = [];
   let offset = 0;
   for (const [index, line] of lines.entries()) {
-    const match = headings.has(offset) ? HEADING_LINE.exec(line) : null;
-    if (match !== null) {
-      found.push({ id: ids.get(offset) ?? null, level: match[1].length - 1, title: match[2].trim(), line: index + 1 });
+    const title = titles.get(offset);
+    if (title !== undefined) {
+      found.push({ id: ids.get(offset) ?? null, level: title.level, title: title.text, line: index + 1 });
     }
     offset += line.length + 1;
   }

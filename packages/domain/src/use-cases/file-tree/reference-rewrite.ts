@@ -181,6 +181,14 @@ function everyRenderFollows(
   });
 }
 
+/** A reference that was left as it was, now pointing nowhere. */
+export interface ReferenceWarning {
+  /** Project-relative path of the file that holds the reference. */
+  readonly path: string;
+  /** Why it was left, one sentence that names the file. */
+  readonly message: string;
+}
+
 /**
  * Rewrite `include::`/`image::`/`xref:` targets across the project after one or
  * more files change path, so the references keep resolving. Only
@@ -200,13 +208,13 @@ export async function rewriteReferencesForPathChanges(
   deps: ReferenceRewriteDeps,
   projectId: ProjectId,
   pathChanges: Map<string, string>,
-): Promise<{ rewrittenFiles: number; warnings: string[] }> {
+): Promise<{ rewrittenFiles: number; warnings: ReferenceWarning[] }> {
   if (pathChanges.size === 0) return { rewrittenFiles: 0, warnings: [] };
 
   const nodes = await deps.fileNodeRepo.findByProjectId(projectId);
   const documents = nodes.filter((node) => node.type.value === 'file' && isAsciiDocumentFileName(node.name));
   let rewrittenFiles = 0;
-  const warnings: string[] = [];
+  const warnings: ReferenceWarning[] = [];
   const filePaths = new Set(nodes.filter((node) => node.type.value === 'file').map((node) => stripLeadingSlash(node.path.value)));
 
   // Read each file's CURRENT content for the scan: live Yjs content for a file open in a collab
@@ -280,7 +288,7 @@ export async function rewriteReferencesForPathChanges(
       // warn about any image some folder could point at a changed file, and touch none.
       if (!complete) {
         if (anyFolderReaches(spelled, pathChanges)) {
-          warnings.push(`${fromPath} still refers to "${pathPart}": it includes too much to work out which images folder applies there.`);
+          warnings.push({ path: fromPath, message: `${fromPath} still refers to "${pathPart}": it includes too much to work out which images folder applies there.` });
         }
         continue;
       }
@@ -304,25 +312,25 @@ export async function rewriteReferencesForPathChanges(
         ? imageTargetFor(newRelative, scope)
         : relativeProjectPath(fromPath, newRelative);
       if (unescaped === null) {
-        warnings.push(`${fromPath} still refers to "${pathPart}": its images folder is outside the project.`);
+        warnings.push({ path: fromPath, message: `${fromPath} still refers to "${pathPart}": its images folder is outside the project.` });
         continue;
       }
       // Escape what this kind of reference cannot hold (`[` ends every macro target, `#` starts an
       // xref's anchor), so every reader takes the new target back as the new file.
       const written = referenceTargetFor(unescaped, referenceFormOf(reference.kind, slice.trimStart()));
       if (!written.ok) {
-        warnings.push(`${fromPath} still refers to "${pathPart}": ${written.reason}.`);
+        warnings.push({ path: fromPath, message: `${fromPath} still refers to "${pathPart}": ${written.reason}.` });
         continue;
       }
       const newTarget = written.target;
       // Refuse to write a target that would not resolve back to the new location.
       const verification = resolveTarget(newTarget);
       if (!verification.ok || verification.path !== newRelative) {
-        warnings.push(`${fromPath} still refers to "${pathPart}": no reference written there resolves to the new location.`);
+        warnings.push({ path: fromPath, message: `${fromPath} still refers to "${pathPart}": no reference written there resolves to the new location.` });
         continue;
       }
       if (reference.kind === 'image' && !everyRenderFollows(spelled, newTarget, scopes, pathChanges, filePaths)) {
-        warnings.push(`${fromPath} still refers to "${pathPart}": the HTML and PDF renders read it from different folders, and no one target follows the rename in both.`);
+        warnings.push({ path: fromPath, message: `${fromPath} still refers to "${pathPart}": the HTML and PDF renders read it from different folders, and no one target follows the rename in both.` });
         continue;
       }
 
@@ -353,13 +361,13 @@ export async function rewriteReferencesForPathChanges(
       if (!applied.success) {
         // Do NOT fall back to a file-store write: if the room is live, the stale Y.Text would
         // overwrite it on the next writeback. Leave the reference untouched and warn instead.
-        warnings.push(`Could not apply collaborative reference rewrite in ${fromPath}: ${applied.error.message}`);
+        warnings.push({ path: fromPath, message: `Could not apply collaborative reference rewrite in ${fromPath}: ${applied.error.message}` });
         continue;
       }
       if (applied.value === 0) {
         // Transport succeeded but no occurrence matched the live Y.Text: it diverged from the
         // content we scanned. Report it rather than counting a rewrite that did not take effect.
-        warnings.push(`No references rewritten in ${fromPath}: the live document diverged from the scan`);
+        warnings.push({ path: fromPath, message: `No references rewritten in ${fromPath}: the live document diverged from the scan` });
         continue;
       }
       rewrittenFiles += 1;

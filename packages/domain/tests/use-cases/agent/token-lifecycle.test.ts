@@ -327,6 +327,7 @@ describe('introspecting a token', () => {
     // The suspension lands between the caller check (by client id) and the token's own client read (by record id).
     const suspendedOnSecondRead: AgentClientRepository = {
       save: (client) => stored.save(client),
+      change: (id, apply) => stored.change(id, apply),
       findByClientId: (clientId) => stored.findByClientId(clientId),
       findById: async (id) => {
         const client = await stored.findById(id);

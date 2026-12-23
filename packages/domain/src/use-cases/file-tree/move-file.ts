@@ -29,6 +29,7 @@ import {
   capturePathChanges,
   clearMainFileIfMatches,
   type RenderAttributesOf,
+  type ReferenceWarning,
 } from './reference-rewrite';
 
 /** Moves a file or folder to a different parent folder within the same project. */
@@ -74,7 +75,7 @@ export class MoveFileUseCase {
     newParentId: FileNodeId,
     context?: RequestContext,
     newName?: string,
-  ): Promise<Result<{ fileNodeId: FileNodeId; newPath: FilePath; mainFileCleared: boolean; referenceWarnings: string[] }, DomainError>> {
+  ): Promise<Result<{ fileNodeId: FileNodeId; newPath: FilePath; mainFileCleared: boolean; referenceWarnings: ReferenceWarning[] }, DomainError>> {
     // Moving a file mutates the project's structure, so it requires write access
     // (editor or owner). A viewer — including every member of a read-only shared
     // project such as the bundled demo — is denied here.
@@ -142,7 +143,7 @@ export class MoveFileUseCase {
     // Best-effort: the move has already persisted to disk + DB, so a
     // reference-rewrite I/O failure must not fail the move — log and continue,
     // mirroring how audit-write failures are handled.
-    let referenceWarnings: string[] = [];
+    let referenceWarnings: ReferenceWarning[] = [];
     try {
       ({ warnings: referenceWarnings } = await rewriteReferencesForPathChanges(
         {

@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 import { applyEditsToDocument, readDocumentContent, replaceDocumentContent } from '../src/apply-edits';
 import { rememberedLineEnding, rememberLineEnding } from '../src/line-endings';
 import { persistedDocumentFixture } from './helpers/persisted-document';
+import { waitUntil } from './helpers/wait-until';
 
 const INTRO = FilePath.create('/intro.adoc');
 const WINDOWS = 'one\r\ntwo\r\nthree\r\n';
@@ -193,6 +194,39 @@ describe('a file that waits while git is at work', () => {
       await project.persistence.writeHeld(project.projectId.value);
       expect(await project.fileText('/intro.adoc')).toBe('typed\r\none\r\ntwo\nthree\r\n');
     } finally {
+      await project.cleanup();
+    }
+  });
+
+  it('is not taken for a newer file once a save has been written after it', async () => {
+    let gitAtWork = false;
+    const project = await persistedDocumentFixture({ isChangingContent: async () => gitAtWork });
+    await project.fileStore.write(project.projectId, INTRO, Buffer.from('a bird', 'utf8'));
+    const editor = await project.server.hocuspocus.openDirectConnection(project.roomName);
+    try {
+      const live = project.server.hocuspocus.documents.get(project.roomName);
+      if (live === undefined) throw new Error('the room is not open');
+      const text = live.getText('codemirror');
+      const retype = (animal: string) =>
+        live.transact(() => {
+          text.delete(2, text.length - 2);
+          text.insert(2, animal);
+        });
+      gitAtWork = true;
+      retype('cat');
+      await waitUntil(() => project.persistence.isHeld(project.roomName));
+      gitAtWork = false;
+      await project.persistence.writeHeld(project.projectId.value);
+      expect(await project.fileText('/intro.adoc')).toBe('a cat');
+
+      retype('dog');
+      await project.persistence.writeSaved(project.roomName, live, Buffer.from('a dog', 'utf8'));
+      text.insert(5, 's');
+      await editor.disconnect();
+
+      expect(await project.fileText('/intro.adoc')).toBe('a dogs');
+    } finally {
+      await editor.disconnect();
       await project.cleanup();
     }
   });

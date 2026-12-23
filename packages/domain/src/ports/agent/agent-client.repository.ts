@@ -13,6 +13,18 @@ export interface AgentClientRepository {
   save(client: AgentClient): Promise<void>;
 
   /**
+   * Changes a client as one atomic step: the change is computed from the client as it is stored now, so an
+   * approval never undoes a removal made at the same time.
+   *
+   * @param id - The id grants reference.
+   * @param apply - Computes the changed client from the stored one; it may run more than once, and what it
+   *   throws reaches the caller with nothing stored.
+   * @returns The client before and after, or null when none has this id.
+   * @throws {Error} What `apply` throws, or on a storage failure.
+   */
+  change(id: AgentClientId, apply: (stored: AgentClient) => AgentClient): Promise<{ before: AgentClient; after: AgentClient } | null>;
+
+  /**
    * Loads a client by its internal id.
    *
    * @param id - The id grants reference.

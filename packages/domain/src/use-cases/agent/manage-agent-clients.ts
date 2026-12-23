@@ -56,7 +56,7 @@ export interface RemoveAgentClientCommand extends AgentClientAction {
   readonly grantCount: number;
 }
 
-type ClientChangeError = AgentClientNotFoundError | AgentStateTransitionError;
+type ClientChangeError = AgentClientNotFoundError | AgentStateTransitionError | AgentClientChangedError;
 
 /**
  * Loads a client, applies a state change and audits it; a change the state does not allow is an error
@@ -74,16 +74,20 @@ async function changeClient(
   change: (client: AgentClient, at: Date) => AgentClient,
   auditAction: string,
 ): Promise<Result<AgentClient, ClientChangeError>> {
-  const client = await deps.clients.findById(action.agentClientId);
-  if (client === null || client.state === 'REMOVED') return { success: false, error: new AgentClientNotFoundError() };
-  let changed: AgentClient;
+  let done: { before: AgentClient; after: AgentClient } | null;
   try {
-    changed = change(client, deps.clock.now());
+    done = await deps.clients.change(action.agentClientId, (stored) => {
+      if (stored.state === 'REMOVED') throw new AgentClientNotFoundError();
+      return change(stored, deps.clock.now());
+    });
   } catch (error) {
-    if (error instanceof AgentStateTransitionError) return { success: false, error };
+    if (error instanceof AgentStateTransitionError || error instanceof AgentClientNotFoundError || error instanceof AgentClientChangedError) {
+      return { success: false, error };
+    }
     throw error;
   }
-  await deps.clients.save(changed);
+  if (done === null) return { success: false, error: new AgentClientNotFoundError() };
+  const { before, after: changed } = done;
   await recordAuditSuccess(
     deps.auditLogs,
     {
@@ -92,7 +96,7 @@ async function changeClient(
       action: auditAction,
       resourceType: 'AgentClient',
       resourceId: changed.id.value,
-      metadata: { agentClientId: changed.id.value, name: changed.name, from: client.state, to: changed.state },
+      metadata: { agentClientId: changed.id.value, name: changed.name, from: before.state, to: changed.state },
       ...(action.context === undefined ? {} : { context: action.context }),
     },
     deps.logger,
@@ -170,14 +174,18 @@ export class RemoveAgentClientUseCase {
    * @returns The removed client, "not found", or "changed since shown".
    * @throws {Error} Only on a storage failure.
    */
-  async execute(command: RemoveAgentClientCommand): Promise<Result<AgentClient, ClientChangeError | AgentClientChangedError>> {
+  async execute(command: RemoveAgentClientCommand): Promise<Result<AgentClient, ClientChangeError>> {
     const client = await this.deps.clients.findById(command.agentClientId);
     if (client === null || client.state === 'REMOVED') return { success: false, error: new AgentClientNotFoundError() };
     const grants = await this.deps.grants.listForClient(client.id);
     if (client.updatedAt.getTime() !== command.updatedAt.getTime() || grants.length !== command.grantCount) {
       return { success: false, error: new AgentClientChangedError() };
     }
-    const removed = await changeClient(this.deps, command, (current, at) => current.remove(at), AUDIT_AGENT_CLIENT_REMOVED);
+    const asShown = (current: AgentClient, at: Date): AgentClient => {
+      if (current.updatedAt.getTime() !== command.updatedAt.getTime()) throw new AgentClientChangedError();
+      return current.remove(at);
+    };
+    const removed = await changeClient(this.deps, command, asShown, AUDIT_AGENT_CLIENT_REMOVED);
     if (!removed.success) return removed;
     await this.deps.work.stop({ kind: 'client', agentClientId: client.id }, 'client_not_allowed');
     const options = { actorId: command.actorId, ...(command.context === undefined ? {} : { context: command.context }) };

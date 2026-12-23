@@ -12,6 +12,14 @@ export class InMemoryAgentClientRepository implements AgentClientRepository {
     this.storage.set(client.id.value, client);
   }
 
+  async change(id: AgentClientId, apply: (stored: AgentClient) => AgentClient): Promise<{ before: AgentClient; after: AgentClient } | null> {
+    const before = this.storage.get(id.value);
+    if (before === undefined) return null;
+    const after = apply(before);
+    this.storage.set(id.value, after);
+    return { before, after };
+  }
+
   async findById(id: AgentClientId): Promise<AgentClient | null> {
     return this.storage.get(id.value) ?? null;
   }

@@ -7,9 +7,11 @@ import { UploadTooLargeError } from '../../errors/content/upload-too-large';
 import type { AgentAuthorizationAllowed } from '../../services/agent-authorizer';
 import type { Result } from '../../types/result';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
+import { pathAllowedByPatterns } from '../../value-objects/agent/path-pattern';
 import { MimeType } from '../../value-objects/files/mime-type';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
+import type { ReferenceWarning } from '../file-tree/reference-rewrite';
 import {
   authorizeFileWrite,
   becomesActiveFormat,
@@ -200,7 +202,7 @@ export interface MoveAgentFileInput extends DeleteAgentFileInput {
 
 /** A file an agent moved. */
 export interface MovedAgentFile extends CreatedAgentFile {
-  /** Why a reference to the file could not be rewritten, one sentence each. */
+  /** Why a reference to the file could not be rewritten, one sentence each, for the files the grant reaches. */
   readonly referenceWarnings: readonly string[];
 }
 
@@ -252,7 +254,9 @@ export class MoveAgentFile {
       if (!moved.success) return moved;
       const record = { action: AUDIT_AGENT_FILE_MOVED, grant, projectId, fileNodeId: file.id, change: 'moved' as const, details: { path, newPath }, approval: null, ...contextOf(request) };
       await settleFileWrite(this.dependencies, record, await this.dependencies.fileNodes.findById(file.id));
-      return { success: true, value: { kind: 'applied', value: { fileNodeId: file.id, path: newPath, referenceWarnings: moved.value } } };
+      // A warning names the file that holds the reference, which is hidden outside the grant's paths.
+      const referenceWarnings = moved.value.filter((warning) => pathAllowedByPatterns(grant.pathPatterns, warning.path)).map((warning) => warning.message);
+      return { success: true, value: { kind: 'applied', value: { fileNodeId: file.id, path: newPath, referenceWarnings } } };
     });
   }
 }
@@ -280,7 +284,7 @@ export interface FileMove {
  * @returns Why references could not be rewritten, or why the file did not move; it is then where it was.
  * @throws {Error} Only on a storage failure.
  */
-export async function moveFile(dependencies: Pick<AgentFileDependencies, 'fileTree'>, move: FileMove): Promise<Result<string[], DomainError>> {
+export async function moveFile(dependencies: Pick<AgentFileDependencies, 'fileTree'>, move: FileMove): Promise<Result<ReferenceWarning[], DomainError>> {
   const { grant, file, folder, named, context } = move;
   const { fileTree } = dependencies;
   const moved =

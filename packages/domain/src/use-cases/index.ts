@@ -153,6 +153,7 @@ export { SaveDocumentContentUseCase } from './content/save-document-content';
 export { CreateFileUseCase } from './file-tree/create-file';
 export { CreateFolderUseCase } from './file-tree/create-folder';
 export { MoveFileUseCase } from './file-tree/move-file';
+export type { ReferenceWarning } from './file-tree/reference-rewrite';
 export { FindReferencesUseCase } from './content/find-references';
 export type { ReferenceUsage } from './content/find-references';
 export { RenameSymbolUseCase } from './content/rename-symbol';

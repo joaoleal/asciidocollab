@@ -4,6 +4,7 @@ import {
   DeleteAgentFile,
   FileConflictError,
   FileNodeId,
+  FilePath,
   GetAgentPendingAction,
   GitOperationInProgressError,
   MoveAgentFile,
@@ -301,6 +302,23 @@ describe('MoveAgentFile', () => {
     const entry = await entryOf(world, AUDIT_AGENT_FILE_MOVED);
     expect(entry?.metadata).toMatchObject({ via: 'agent', path: 'draft.adoc', newPath: 'chapters/one.adoc' });
     expect(agentEvents(world)).toEqual([{ type: 'agent-file-changed', change: 'moved', fileNodeId: file.value, grantId: GRANT.value, approved: false }]);
+  });
+
+  it('names only files the grant reaches when a reference could not be rewritten', async () => {
+    const world = await fileWorld({ policy: WITHOUT, grant: { pathPatterns: ['docs/**'] } });
+    await world.folder('docs', 700);
+    await world.folder('private', 710);
+    const file = await world.textFile(PROJECT, 'docs/one.adoc', 'text', 800);
+    const references = { 'docs/index.adoc': 'include::one.adoc[]\n', 'private/plan.adoc': 'include::../docs/one.adoc[]\n' };
+    for (const [index, [path, text]] of Object.entries(references).entries()) {
+      await world.textFile(PROJECT, path, text, 810 + index * 10);
+      await world.fileStore.write(PROJECT, FilePath.create(`/${path}`), Buffer.from(text));
+    }
+
+    const result = await valueOf(move(world, file, 'docs/one%20.adoc'));
+
+    if (result.kind !== 'applied') throw new Error('expected the move to be applied');
+    expect(result.value.referenceWarnings).toEqual([expect.stringMatching(/^docs\/index\.adoc still refers to /)]);
   });
 
   it.each(['draft.svg', 'draft.html'])('does not turn a file into %s, whose content nobody checked for that', async (name) => {

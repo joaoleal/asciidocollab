@@ -655,29 +655,36 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(h.mcp.sessionCount()).toBe(0);
   });
 
-  it('opens no session for a paused grant, without telling the assistant to sign in again', async () => {
+  it.each([
+    ['a paused grant', 503, null],
+    ['an address that asked too often', 429, '17'],
+  ] as const)('opens no session for %s, without telling the assistant to sign in again or counting a failure', async (_who, status, retryAfter) => {
+    await h.stop();
+    h = await startMcpHarness({ failedAuthentication: { max: 1, windowMs: 60_000 } });
+    meRoute(h);
     const agent = h.agent(GRANT);
-    h.api.setPaused(true);
+    h.api.refuseForNow(status);
 
     const refused = await post(h, h.authHeaders(agent));
-    h.api.setPaused(false);
-    const resumed = await post(h, h.authHeaders(agent));
+    h.api.refuseForNow(null);
+    const later = await post(h, h.authHeaders(agent));
 
-    expect(refused.status).toBe(503);
+    expect(refused.status).toBe(status);
     expect(refused.headers.get('www-authenticate')).toBeNull();
-    expect(resumed.status).toBe(200);
+    expect(refused.headers.get('retry-after')).toBe(retryAfter);
+    expect(later.status).toBe(200);
   });
 
-  it('keeps the session of a grant that is paused, so it works again once resumed', async () => {
+  it.each([503, 429] as const)('keeps a session whose exchange is refused for now with %d', async (status) => {
     h.api.exchangedLifetimeSeconds = 1;
     const { client } = await h.connect(h.agent(GRANT));
-    h.api.setPaused(true);
+    h.api.refuseForNow(status);
     await new Promise((resolve) => setTimeout(resolve, 600));
 
-    const whilePaused = await client.callTool({ name: 'list_projects', arguments: {} });
+    const refused = await client.callTool({ name: 'list_projects', arguments: {} });
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(whilePaused.isError).toBe(true);
+    expect(refused.isError).toBe(true);
     expect(h.mcp.sessionCount()).toBe(1);
   });
 

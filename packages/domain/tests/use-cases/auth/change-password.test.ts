@@ -123,6 +123,29 @@ describe('ChangePasswordUseCase', () => {
       expect(notices.map((notice) => notice.kind)).toEqual(['AGENT_REVOKED']);
     });
 
+    test('changes nothing when the agents cannot be stopped, so the same request can be sent again', async () => {
+      const userId = UserId.create('550e8400-e29b-41d4-a716-446655440000');
+      jest.spyOn(agents.grants, 'revokeAllForUser').mockRejectedValueOnce(new Error('the database is away'));
+
+      await expect(useCase.execute(userId, 'CurrentP@ssw0rd1', 'NewSecureP@ssw0rd1', 5, CURRENT_SESSION)).rejects.toThrow('the database is away');
+
+      expect(userRepo.saveChanges).not.toHaveBeenCalled();
+    });
+
+    test('stops an agent that was let in while the password was being stored', async () => {
+      const userId = UserId.create('550e8400-e29b-41d4-a716-446655440000');
+      const id = '550e8400-e29b-41d4-a716-446655440071';
+      jest.mocked(userRepo.saveChanges).mockImplementationOnce(async () => {
+        await agents.grant(id, userId, [ProjectId.create('550e8400-e29b-41d4-a716-446655440077')]);
+        return true;
+      });
+
+      await useCase.execute(userId, 'CurrentP@ssw0rd1', 'NewSecureP@ssw0rd1', 5, CURRENT_SESSION);
+
+      const [grant] = await agents.grants.listForUser(userId);
+      expect(grant).toMatchObject({ state: 'REVOKED', revokedReason: 'PASSWORD_CHANGED' });
+    });
+
     test('leaves agent grants alone when the change is refused', async () => {
       const userId = UserId.create('550e8400-e29b-41d4-a716-446655440000');
       const grant = await agents.grant('550e8400-e29b-41d4-a716-446655440071', userId, [ProjectId.create('550e8400-e29b-41d4-a716-446655440077')]);

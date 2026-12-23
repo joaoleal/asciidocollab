@@ -49,6 +49,15 @@ export interface AgentClientContractDriver {
    */
   approve(id: string, at: Date): Promise<void>;
   /**
+   * Calls `change` once per name, all at the same time.
+   *
+   * @param id - The internal id.
+   * @param changes - `approve` (refused for a client that is not pending), or `remove`.
+   * @param at - When.
+   * @returns For each, `changed`, `missing` or `refused`.
+   */
+  changeAtomically(id: string, changes: ReadonlyArray<'approve' | 'remove'>, at: Date): Promise<string[]>;
+  /**
    * Calls `findById`.
    *
    * @param id - The internal id.
@@ -107,6 +116,20 @@ export function describeAgentClientRepositoryContract(makeDriver: () => Promise<
       expect(found?.id).toBe(id);
       expect(found?.state).toBe('APPROVED');
       expect(found?.secretHash).toBeNull();
+    });
+
+    it('never brings a removed client back with an approval made at the same time', async () => {
+      const id = await driver.register({ clientId: 'raced-agent', name: 'Raced', secretHash: null, createdAt: T0 });
+      const [approved, removed] = await driver.changeAtomically(id, ['approve', 'remove'], new Date(T0.getTime() + 1000));
+      expect(['changed', 'refused']).toContain(approved);
+      expect(removed).toBe('changed');
+      expect(await driver.findById(id)).toMatchObject({ state: 'REMOVED' });
+      expect(await driver.changeAtomically(id, ['approve'], new Date(T0.getTime() + 2000))).toEqual(['refused']);
+      expect(await driver.findById(id)).toMatchObject({ state: 'REMOVED' });
+    });
+
+    it('changes no unknown client', async () => {
+      expect(await driver.changeAtomically('550e8400-e29b-41d4-a716-446655449999', ['approve'], T0)).toEqual(['missing']);
     });
 
     it('answers null for unknown clients', async () => {

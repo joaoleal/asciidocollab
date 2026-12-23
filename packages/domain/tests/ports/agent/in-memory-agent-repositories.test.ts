@@ -6,6 +6,7 @@ import {
   AgentClientId,
   AgentGrant,
   AgentGrantId,
+  AgentStateTransitionError,
   AuditLog,
   AuditLogId,
   FileNodeId,
@@ -144,6 +145,18 @@ describeAgentClientRepositoryContract(async () => {
       if (client === null) throw new Error('missing client');
       await repository.save(client.approve(at));
     },
+    changeAtomically: (id, changes, at) =>
+      Promise.all(
+        changes.map(async (change) => {
+          try {
+            const done = await repository.change(AgentClientId.create(id), (stored) => (change === 'approve' ? stored.approve(at) : stored.remove(at)));
+            return done === null ? 'missing' : 'changed';
+          } catch (error) {
+            if (error instanceof AgentStateTransitionError) return 'refused';
+            throw error;
+          }
+        }),
+      ),
     findById: async (id) => clientSnapshot(await repository.findById(AgentClientId.create(id))),
     findByClientId: async (clientId) => clientSnapshot(await repository.findByClientId(clientId)),
     listAll: async () => clientIds(await repository.listAll()),
