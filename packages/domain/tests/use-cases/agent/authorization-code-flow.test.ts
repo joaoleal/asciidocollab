@@ -404,6 +404,55 @@ describe('exchanging an authorization code', () => {
     expect(failure(await exchange(world, code, { jkt: OTHER_KEY }))).toBe('invalid_grant');
   });
 
+  describe('a refused exchange leaves the code to the client it was issued for', () => {
+    const COMMITTED_KEY = 'a'.repeat(43);
+
+    it.each<[string, Record<string, unknown>]>([
+      ['a wrong PKCE verifier', { codeVerifier: `${VERIFIER}x` }],
+      ['a malformed PKCE verifier', { codeVerifier: 'short' }],
+      ['another redirect URI', { redirectUri: `${REDIRECT_URI}/x` }],
+      ['a key other than the committed one', { jkt: OTHER_KEY }],
+      ['another client', { credentials: { clientId: 'confidential-agent', clientSecret: CLIENT_SECRET }, jkt: COMMITTED_KEY }],
+    ])('after %s, the real exchange still succeeds and the grant stays active', async (_label, overrides) => {
+      const world = await oauthWorld();
+      const code = await codeFor(world, { dpopJkt: COMMITTED_KEY });
+      expect(failure(await exchange(world, code, { jkt: COMMITTED_KEY, ...overrides }))).toBe('invalid_grant');
+      const real = await exchange(world, code, { jkt: COMMITTED_KEY });
+      expect(failure(real)).toBe('success');
+      const [grant] = await world.grants.listForUser(USER);
+      expect(grant?.state).toBe('ACTIVE');
+    });
+
+    it('refuses a code nobody issued', async () => {
+      const world = await oauthWorld();
+      expect(failure(await exchange(world, 'never-issued'))).toBe('invalid_grant');
+    });
+
+    it('refuses a code swept away between its checks and its use, and revokes nothing', async () => {
+      const world = await oauthWorld();
+      const code = await codeFor(world);
+      const consume = world.codes.consume.bind(world.codes);
+      world.codes.consume = async (hash, at) => {
+        await world.codes.expireBefore(new Date(at.getTime() + 3_600_000));
+        return consume(hash, at);
+      };
+      expect(failure(await exchange(world, code))).toBe('invalid_grant');
+      const [grant] = await world.grants.listForUser(USER);
+      expect(grant?.state).toBe('ACTIVE');
+    });
+
+    it('a replay after the real exchange that fails a check is refused and revokes nothing', async () => {
+      const world = await oauthWorld();
+      const code = await codeFor(world);
+      const real = await exchange(world, code);
+      expect(real.success).toBe(true);
+      expect(failure(await exchange(world, code, { codeVerifier: `${VERIFIER}x` }))).toBe('invalid_grant');
+      const [grant] = await world.grants.listForUser(USER);
+      expect(grant?.state).toBe('ACTIVE');
+      expect(real.success && (await world.tokens.findByHash(hashCredential(real.value.accessToken)))).not.toBeNull();
+    });
+  });
+
   it('revokes the grant a code produced when the code is presented a second time', async () => {
     const world = await oauthWorld();
     const code = await codeFor(world);

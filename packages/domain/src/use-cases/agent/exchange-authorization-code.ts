@@ -1,9 +1,13 @@
 import type { AgentOAuthError } from '../../errors/agent/agent-oauth-error';
 import type { AgentRefusedError } from '../../errors/agent/agent-refused';
-import type { AgentAuthorizationCodeRepository } from '../../ports/agent/agent-authorization-code.repository';
+import type {
+  AgentAuthorizationCodeRecord,
+  AgentAuthorizationCodeRepository,
+} from '../../ports/agent/agent-authorization-code.repository';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { Clock } from '../../ports/time/clock';
+import type { AgentClientId } from '../../value-objects/ids/agent-client-id';
 import { constantTimeEquals, hashCredential, isPkceVerifier, pkceMatches } from '../../services/agent-credentials';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
@@ -48,9 +52,11 @@ export interface ExchangeAuthorizationCodeDependencies {
 }
 
 /**
- * Exchanges an authorization code for tokens: the client authenticates, the code is consumed atomically,
- * and the client, redirect URI, PKCE verifier and committed DPoP key must all match it. A code presented
- * a second time revokes the grant it produced (a stolen code was used), so neither use keeps access.
+ * Exchanges an authorization code for tokens: the client authenticates, the client, redirect URI, PKCE
+ * verifier and committed DPoP key must all match the stored code, and only then is the code consumed
+ * atomically. A request failing those checks leaves the code usable, so whoever lacks the verifier cannot
+ * spend it. A code presented a second time by a request that passes every check revokes the grant it
+ * produced (a stolen code was used), so neither use keeps access.
  */
 export class ExchangeAuthorizationCodeUseCase {
   /**
@@ -74,10 +80,11 @@ export class ExchangeAuthorizationCodeUseCase {
     if (unauthorized !== null) return { success: false, error: unauthorized };
     const invalid = oauthFailure<IssuedAgentTokens>('invalid_grant', 'The authorization code is invalid.');
     const now = this.deps.clock.now();
-    const consumption = await this.deps.codes.consume(hashCredential(command.code), now);
+    const codeHash = hashCredential(command.code);
+    const code = await this.deps.codes.findByHash(codeHash);
+    if (code === null || !this.matchesBindings(code, client.value.id, command)) return invalid;
+    const consumption = await this.deps.codes.consume(codeHash, now);
     if (consumption.outcome === 'unknown' || consumption.outcome === 'expired') return invalid;
-    const { code } = consumption;
-    if (!code.agentClientId.equals(client.value.id)) return invalid;
     if (consumption.outcome === 'reused') {
       await this.deps.endAgentGrant.revoke(code.grantId, 'CODE_REUSE', {
         actorId: null,
@@ -85,9 +92,6 @@ export class ExchangeAuthorizationCodeUseCase {
       });
       return invalid;
     }
-    if (!constantTimeEquals(command.redirectUri, code.redirectUri)) return invalid;
-    if (!isPkceVerifier(command.codeVerifier) || !pkceMatches(command.codeVerifier, code.codeChallenge)) return invalid;
-    if (code.dpopJkt !== null && !constantTimeEquals(command.jkt, code.dpopJkt)) return invalid;
     const grant = await this.deps.grants.findById(code.grantId);
     if (grant === null || !grant.isUsableAt(now)) return invalid;
     const tokens = await this.deps.issueTokens.execute({
@@ -98,5 +102,21 @@ export class ExchangeAuthorizationCodeUseCase {
       ...(command.context === undefined ? {} : { context: command.context }),
     });
     return { success: true, value: tokens };
+  }
+
+  /**
+   * Checks a request against the stored code before the code is used, so a request that fails here
+   * neither spends the code nor counts as its reuse.
+   *
+   * @param code - The stored code, read without using it.
+   * @param clientId - The authenticated client.
+   * @param command - The token request.
+   * @returns True when the client, redirect URI, PKCE verifier and committed DPoP key all match.
+   */
+  private matchesBindings(code: AgentAuthorizationCodeRecord, clientId: AgentClientId, command: ExchangeAuthorizationCodeCommand): boolean {
+    if (!code.agentClientId.equals(clientId)) return false;
+    if (!constantTimeEquals(command.redirectUri, code.redirectUri)) return false;
+    if (!isPkceVerifier(command.codeVerifier) || !pkceMatches(command.codeVerifier, code.codeChallenge)) return false;
+    return code.dpopJkt === null || constantTimeEquals(command.jkt, code.dpopJkt);
   }
 }

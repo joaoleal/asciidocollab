@@ -209,13 +209,12 @@ describe('agent authorization server', () => {
   }
 
   /**
-   * Runs the code flow as the admin user up to the token response.
+   * Runs the code flow as the admin user up to the redirect that carries the code.
    *
-   * @param key - The agent's key.
-   * @param resource - The interface the tokens are for; the agent interface by default.
-   * @returns The issued tokens.
+   * @param resource - The interface the tokens are for.
+   * @returns The code from the redirect and the PKCE verifier it was requested with.
    */
-  async function connectWithCode(key: ProofKey, resource = AGENT_RESOURCE): Promise<TokenResponse> {
+  async function approvedCode(resource: string): Promise<{ code: string; verifier: string }> {
     const verifier = base64url(randomBytes(32));
     const query = new URLSearchParams({
       response_type: 'code',
@@ -250,14 +249,38 @@ describe('agent authorization server', () => {
     expect(`${redirect.origin}${redirect.pathname}`).toBe(REDIRECT_URI);
     expect(redirect.searchParams.get('state')).toBe('agent-state');
     expect(redirect.searchParams.get('iss')).toBe(ISSUER);
+    return { code: redirect.searchParams.get('code') ?? '', verifier };
+  }
 
-    const token = await tokenRequest(key, {
+  /**
+   * Exchanges an authorization code at the token endpoint.
+   *
+   * @param key - The agent's key.
+   * @param code - The authorization code.
+   * @param verifier - The PKCE verifier sent with it.
+   * @param redirectUri - The redirect URI sent with it.
+   * @returns The response.
+   */
+  async function codeExchange(key: ProofKey, code: string, verifier: string, redirectUri = REDIRECT_URI) {
+    return tokenRequest(key, {
       grant_type: 'authorization_code',
       client_id: clientId,
-      code: redirect.searchParams.get('code') ?? '',
-      redirect_uri: REDIRECT_URI,
+      code,
+      redirect_uri: redirectUri,
       code_verifier: verifier,
     });
+  }
+
+  /**
+   * Runs the code flow as the admin user up to the token response.
+   *
+   * @param key - The agent's key.
+   * @param resource - The interface the tokens are for; the agent interface by default.
+   * @returns The issued tokens.
+   */
+  async function connectWithCode(key: ProofKey, resource = AGENT_RESOURCE): Promise<TokenResponse> {
+    const { code, verifier } = await approvedCode(resource);
+    const token = await codeExchange(key, code, verifier);
     expect(token.statusCode).toBe(200);
     return token.json<TokenResponse>();
   }
@@ -442,6 +465,25 @@ describe('agent authorization server', () => {
     const response = await probe(key, tokens.access_token);
     expect(response.statusCode).toBe(200);
     expect(response.json<{ grantId: string }>().grantId).toMatch(/^[\da-f-]{36}$/);
+  });
+
+  it('keeps a code usable after exchanges that fail its checks, and ends the grant when the code is replayed', async () => {
+    const key = newProofKey();
+    const { code, verifier } = await approvedCode(AGENT_RESOURCE);
+    const wrongVerifier = await codeExchange(newProofKey(), code, base64url(randomBytes(32)));
+    expect(wrongVerifier.statusCode).toBe(400);
+    expect(wrongVerifier.json()).toMatchObject({ error: 'invalid_grant' });
+    const wrongRedirect = await codeExchange(newProofKey(), code, verifier, `${REDIRECT_URI}/elsewhere`);
+    expect(wrongRedirect.json()).toMatchObject({ error: 'invalid_grant' });
+
+    const real = await codeExchange(key, code, verifier);
+    expect(real.statusCode).toBe(200);
+    const tokens = real.json<TokenResponse>();
+    expect(await probeStatus(key, tokens.access_token)).toBe(200);
+
+    const replay = await codeExchange(key, code, verifier);
+    expect(replay.json()).toMatchObject({ error: 'invalid_grant' });
+    expect(await probeStatus(key, tokens.access_token)).toBe(401);
   });
 
   it('refuses an agent request that carries the browser session cookie or an Origin, or no token', async () => {

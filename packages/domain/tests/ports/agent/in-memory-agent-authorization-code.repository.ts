@@ -22,6 +22,11 @@ export class InMemoryAgentAuthorizationCodeRepository implements AgentAuthorizat
   }
 
   /** @inheritdoc */
+  async findByHash(codeHash: string): Promise<AgentAuthorizationCodeRecord | null> {
+    return [...this.codes.values()].find((stored) => stored.codeHash === codeHash) ?? null;
+  }
+
+  /** @inheritdoc */
   async consume(codeHash: string, at: Date): Promise<AuthorizationCodeConsumption> {
     const code = [...this.codes.values()].find((stored) => stored.codeHash === codeHash);
     if (code === undefined) return { outcome: 'unknown' };

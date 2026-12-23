@@ -9,6 +9,7 @@ import type { AgentCredentialFixtures, CodeShape, ContractIds, ContractSubject }
 /** The repository as the contract drives it, over the adapter's id classes. */
 export interface CodeRepositoryShape<I extends ContractIds> {
   save(code: CodeShape<I>): Promise<void>;
+  findByHash(codeHash: string): Promise<CodeShape<I> | null>;
   consume(
     codeHash: string,
     at: Date,
@@ -71,6 +72,16 @@ export function describeAgentAuthorizationCodeRepositoryContract<I extends Contr
       expect(await codes.consume(stored.codeHash, NOW)).toEqual({ outcome: 'consumed', code: { ...stored, usedAt: NOW } });
       const again = await codes.consume(stored.codeHash, NOW);
       expect(again.outcome).toBe('reused');
+    });
+
+    it('reads a code by its hash without using it, and finds no unknown one', async () => {
+      const stored = code(fixtures);
+      await codes.save(stored);
+      expect(await codes.findByHash(stored.codeHash)).toEqual(stored);
+      expect(await codes.findByHash(stored.codeHash)).toEqual(stored);
+      expect(await codes.consume(stored.codeHash, NOW)).toEqual(expect.objectContaining({ outcome: 'consumed' }));
+      expect(await codes.findByHash(stored.codeHash)).toEqual({ ...stored, usedAt: NOW });
+      expect(await codes.findByHash('unknown')).toBeNull();
     });
 
     it('lets exactly one of many racing exchanges use a code', async () => {

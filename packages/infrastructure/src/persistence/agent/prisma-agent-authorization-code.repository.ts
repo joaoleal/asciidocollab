@@ -70,6 +70,16 @@ export class PrismaAgentAuthorizationCodeRepository implements AgentAuthorizatio
 
   /**
    * @param codeHash - Hex SHA-256 of the presented code.
+   * @returns The stored record, or null.
+   * @throws {Error} Only on a storage failure.
+   */
+  async findByHash(codeHash: string): Promise<AgentAuthorizationCodeRecord | null> {
+    const row = await this.prisma.agentAuthorizationCode.findUnique({ where: { codeHash } });
+    return row === null ? null : toRecord(row);
+  }
+
+  /**
+   * @param codeHash - Hex SHA-256 of the presented code.
    * @param at - When it is presented.
    * @returns What the exchange found.
    * @throws {Error} Only on a storage failure.

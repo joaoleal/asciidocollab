@@ -57,7 +57,9 @@ export type AuthorizationCodeConsumption =
 
 /**
  * Authorization codes waiting to be exchanged. `consume` is an atomic compare-and-set on `usedAt`: of
- * two exchanges racing with one code, exactly one is answered `consumed`.
+ * two exchanges racing with one code, exactly one is answered `consumed`. An exchange reads the code with
+ * `findByHash` first and consumes it only once every binding has been checked, so a request that fails
+ * them leaves the code to the client it was issued for.
  */
 export interface AgentAuthorizationCodeRepository {
   /**
@@ -68,6 +70,15 @@ export interface AgentAuthorizationCodeRepository {
    * @throws {Error} If the hash is already stored, or on a storage failure.
    */
   save(code: AgentAuthorizationCodeRecord): Promise<void>;
+
+  /**
+   * Reads a code without using it.
+   *
+   * @param codeHash - Hex SHA-256 of the presented code.
+   * @returns The stored record, used or not, expired or not; null when no code has this hash.
+   * @throws {Error} Only on a storage failure.
+   */
+  findByHash(codeHash: string): Promise<AgentAuthorizationCodeRecord | null>;
 
   /**
    * Uses a code once, atomically.

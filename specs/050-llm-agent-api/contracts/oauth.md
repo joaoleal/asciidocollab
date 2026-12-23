@@ -70,6 +70,12 @@ Rate limit: `decision`.
 | `refresh_token` | `refresh_token` | new access + new refresh (same family); a spent refresh token revokes the grant and answers `invalid_grant` |
 | `urn:ietf:params:oauth:grant-type:token-exchange` | `subject_token` (an `MCP`-audience access token), `subject_token_type=…:access_token`, `resource=…/agent/v1`, `subject_dpop` (the DPoP proof the agent sent with its MCP request: `htu` = the MCP URL, `htm` one of the methods MCP Streamable HTTP uses there, `GET`, `POST` or `DELETE`, checked against the proof's own `htm` and never chosen by the caller; at most 60 s old) | any caller: the result can never be broader. An `AGENT_API` access token for the same grant, user and permissions, bound to the key of the caller's own `DPoP` proof, lifetime ≤ 5 minutes, no refresh token, revoked with the subject token (`AgentToken.subjectTokenId`); audit records carry `via: 'mcp'` (research D16) |
 
+An authorization code is spent only by an exchange that matches its client, `redirect_uri`, PKCE verifier and the key
+committed with `dpop_jkt`, all checked against the stored code before it is used; an exchange that fails any of them
+answers `invalid_grant` and leaves the code to the client it was issued for. Of exchanges racing with one code, exactly
+one is the use. A later exchange that passes every check is a reuse: it answers `invalid_grant` and revokes the grant
+(`CODE_REUSE`).
+
 Success: `{ access_token, token_type: "DPoP", expires_in: 600, refresh_token, scope, authorization_details }`.
 Rate limit: `token`, and the failed-authentication limit (a wrong client, code, refresh or subject token), both per
 address. The failure count is one per address, shared with `revoke`, `introspect` and the agent interface. A request from an address in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` counts under the agent address the MCP
