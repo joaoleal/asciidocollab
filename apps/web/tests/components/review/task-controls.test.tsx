@@ -229,6 +229,22 @@ describe('ReviewTaskControls with agents', () => {
     );
   });
 
+  test.each([
+    ['a person', 'Bob', { id: 'u2', displayName: 'Bob', avatarKey: null }, 'u2'],
+    ['nobody', 'Unassigned', undefined, null],
+  ])('a task moved from an agent to %s stops showing the agent, and the next due date goes to whoever has it', async (_case, pick, assignee, assigneeId) => {
+    const listed = task({ assigneeAgent: writer, updatedAt: '2026-01-01T00:00:00.000Z' });
+    // The API leaves the agent out of its answer once a person, or nobody, has the task.
+    mockAssign.mockResolvedValueOnce(task({ ...(assignee && { assignee }), updatedAt: '2026-01-01T00:00:01.000Z' }));
+    render(<ReviewTaskControls projectId="p1" item={listed} members={[{ id: 'u2', displayName: 'Bob' }]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: pick }));
+    await waitFor(() => expect(screen.getByTestId('task-controls-assignee')).toHaveAttribute('aria-label', `Assignee: ${pick}`));
+    fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '2026-09-15' } });
+
+    await waitFor(() => expect(mockAssign).toHaveBeenLastCalledWith('p1', 't1', { assigneeId, dueDate: '2026-09-15' }));
+  });
+
   test('a task that changed since it was shown is read again, and the person is told to look before assigning', async () => {
     mockAssign.mockRejectedValueOnce(new ApiError(409, 'ITEM_CHANGED', 'changed'));
     const onChanged = jest.fn();

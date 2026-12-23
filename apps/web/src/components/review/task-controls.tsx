@@ -126,13 +126,21 @@ export function ReviewTaskControls({
   const [pending, setPending] = useState(false);
   // The server's answer to the last change made here, and the task as listed when it came. The answer
   // stands in until the list has caught up with it, because each change sends the assignee and the due
-  // date together: a list fetched for an earlier change would otherwise undo the later one.
+  // date together: a list fetched for an earlier change would otherwise undo the later one. The answer
+  // leaves out an assignee, an agent or a due date the task no longer has, so those three are taken
+  // from it as they are, absent included.
   const [saved, setSaved] = useState<{ listed: ReviewItemDto; answer: ReviewItemDto } | null>(null);
   const latestListed = useRef(listed);
   latestListed.current = listed;
   const answerIsNewer = saved !== null && (saved.listed === listed || saved.answer.updatedAt > listed.updatedAt);
   const item = answerIsNewer
-    ? { ...listed, ...saved.answer, assignee: saved.answer.assignee, dueDate: saved.answer.dueDate }
+    ? {
+        ...listed,
+        ...saved.answer,
+        assignee: saved.answer.assignee,
+        assigneeAgent: saved.answer.assigneeAgent,
+        dueDate: saved.answer.dueDate,
+      }
     : listed;
   const [changedMeanwhile, setChangedMeanwhile] = useState(false);
   const dueInputReference = useRef<HTMLInputElement>(null);
