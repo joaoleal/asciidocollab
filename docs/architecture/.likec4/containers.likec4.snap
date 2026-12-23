@@ -6,9 +6,9 @@
   "_stage": "layouted",
   "sourcePath": "views.c4",
   "description": {
-    "md": "Four servers, the git worker and the browser application. While a\ndocument is open, its truth is in `collab`, so the API and the git worker\nedit it there rather than on disk. An AI agent calls the API directly or\nthrough `mcp`, which is only a client of the API. Where state lives is in\nthe next view."
+    "md": "Four servers, the git worker and the browser application. While a\ndocument is open, its truth is in `collab`, so the API and the git worker\nedit it there rather than on disk. An AI agent gets its tokens from the\nAPI and does everything else through `mcp`, which is only a client of the\nAPI. Where state lives is in the next view."
   },
-  "title": "Level 2 — Containers: what runs, and who calls whom",
+  "title": "1 Overview / 1.03 Containers: what runs, and who calls whom",
   "id": "containers",
   "routing": "ortho",
   "autoLayout": {
@@ -58,7 +58,7 @@
       }
     ]
   },
-  "hash": "7MLy2QrJ9HSZ8L1z1L2mpWsIEWY7GqMKoi3zzRL2I90",
+  "hash": "D2mr8P0m8otSYkbEpoU78QOdSTCBI692YgLD5jpgR24",
   "bounds": {
     "x": -240,
     "y": -150,
@@ -229,6 +229,7 @@
         "5t5okz",
         "csfd0z",
         "crxr8a",
+        "1va9sx1",
         "1alwpwn"
       ],
       "title": "AsciiDoCollab",
@@ -365,7 +366,7 @@
         "size": "md"
       },
       "description": {
-        "txt": "MCP front for agents; a plain client of the agent API."
+        "txt": "The one way in for agents; a client of the agent API."
       },
       "tags": [
         "ring-delivery"
@@ -439,6 +440,7 @@
         "5t5okz",
         "csfd0z",
         "crxr8a",
+        "1va9sx1",
         "1ajukal",
         "1czdf6m"
       ],
@@ -541,6 +543,41 @@
       }
     },
     {
+      "id": "assistantSites",
+      "parent": null,
+      "level": 0,
+      "children": [],
+      "inEdges": [
+        "1va9sx1"
+      ],
+      "outEdges": [],
+      "title": "Assistant makers' websites",
+      "modelRef": "assistantSites",
+      "shape": "rectangle",
+      "color": "gray",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "description": {
+        "txt": "Publish a page that says who a program is."
+      },
+      "tags": [],
+      "notation": "Outside this repository",
+      "technology": "HTTPS",
+      "kind": "external",
+      "x": 1280,
+      "y": 160,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 15,
+        "y": 56,
+        "width": 291,
+        "height": 66
+      }
+    },
+    {
       "id": "asciidocollab.gitWorker",
       "parent": "asciidocollab",
       "level": 1,
@@ -632,8 +669,8 @@
       "target": "asciidocollab.web.browser",
       "label": "writes, reviews and publishes in",
       "relations": [
-        "r4rfl0",
-        "iweqwq"
+        "1a9r1mz",
+        "1ikqae3"
       ],
       "color": "gray",
       "line": "solid",
@@ -674,7 +711,7 @@
       "target": "asciidocollab.web.browser",
       "label": "administers in",
       "relations": [
-        "1ewzsce"
+        "dnmtkv"
       ],
       "color": "gray",
       "line": "solid",
@@ -739,7 +776,7 @@
       "target": "asciidocollab.web.server",
       "label": "loads pages from",
       "relations": [
-        "mqilsk"
+        "17tw1px"
       ],
       "color": "gray",
       "line": "solid",
@@ -778,15 +815,15 @@
       "parent": null,
       "source": "agent",
       "target": "asciidocollab.api",
-      "label": "gets tokens, reads\nand writes through",
+      "label": "gets tokens from",
       "relations": [
-        "bshm5d",
-        "bv3f0e"
+        "7yakyc"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
       "kind": "calls",
+      "isCustomized": true,
       "points": [
         [
           840,
@@ -832,11 +869,11 @@
       "labelBBox": {
         "x": 790,
         "y": 470,
-        "width": 130,
-        "height": 42
+        "width": 118,
+        "height": 25
       },
-      "controlPoints": null,
-      "isLabelCustomized": false
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "dde6pf",
@@ -845,7 +882,7 @@
       "target": "asciidocollab.api",
       "label": "reports pushes to",
       "relations": [
-        "p4vz6d"
+        "k6ijrv"
       ],
       "color": "gray",
       "line": "solid",
@@ -888,7 +925,8 @@
         "height": 25
       },
       "isLabelCustomized": false,
-      "controlPoints": null
+      "controlPoints": null,
+      "isCustomized": true
     },
     {
       "id": "1m2ety8",
@@ -897,23 +935,24 @@
       "target": "asciidocollab.api",
       "label": "REST and events",
       "relations": [
-        "1hi2i7n",
-        "51v5wr",
-        "ggspwz",
-        "12u4x3e",
-        "nfmvxo",
-        "judu49",
-        "3noc9k",
-        "10crjwg",
-        "1xk27je",
-        "vva32b",
-        "6sgd80",
-        "cctc3m",
-        "nuc7cv"
+        "14zsn6c",
+        "11604oa",
+        "1atyjw2",
+        "u2tl57",
+        "1ew89e5",
+        "1pnr2c8",
+        "knysbd",
+        "r7eurl",
+        "1004lfv",
+        "1nx4rky",
+        "cca229",
+        "2pwrz7",
+        "ei50f2"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
+      "isCustomized": true,
       "points": [
         [
           160,
@@ -963,8 +1002,7 @@
         "height": 25
       },
       "isLabelCustomized": false,
-      "controlPoints": null,
-      "isCustomized": true
+      "controlPoints": null
     },
     {
       "id": "ylxpk9",
@@ -973,14 +1011,15 @@
       "target": "asciidocollab.api",
       "label": "loads first data from",
       "relations": [
-        "147uq5m",
-        "1bv2aly",
-        "mcf8wf"
+        "1kbojij",
+        "wjg65z",
+        "8848we"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
       "kind": "calls",
+      "isCustomized": true,
       "points": [
         [
           560,
@@ -1006,8 +1045,7 @@
         "height": 25
       },
       "isLabelCustomized": false,
-      "controlPoints": null,
-      "isCustomized": true
+      "controlPoints": null
     },
     {
       "id": "5t5okz",
@@ -1016,13 +1054,14 @@
       "target": "gitHost",
       "label": "gets and renews tokens at",
       "relations": [
-        "137bkmg",
-        "ofqnkp"
+        "4pn4fe",
+        "194enfj"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
       "kind": "calls",
+      "isCustomized": true,
       "points": [
         [
           700,
@@ -1056,7 +1095,7 @@
       "labelBBox": {
         "x": 894,
         "y": 952,
-        "width": 193,
+        "width": 177,
         "height": 25
       },
       "isLabelCustomized": false,
@@ -1069,7 +1108,7 @@
       "target": "smtp",
       "label": "sends mail through",
       "relations": [
-        "um4clr"
+        "1qms46v"
       ],
       "color": "gray",
       "line": "solid",
@@ -1085,27 +1124,27 @@
           710
         ],
         [
-          1220,
+          1238,
           710
         ],
         [
-          1220,
+          1238,
           710
         ],
         [
-          1220,
+          1238,
           710
         ],
         [
-          1220,
+          1238,
           470
         ],
         [
-          1220,
+          1238,
           470
         ],
         [
-          1220,
+          1238,
           470
         ],
         [
@@ -1124,7 +1163,8 @@
         "height": 25
       },
       "isLabelCustomized": false,
-      "controlPoints": null
+      "controlPoints": null,
+      "isCustomized": true
     },
     {
       "id": "crxr8a",
@@ -1133,7 +1173,7 @@
       "target": "hibp",
       "label": "checks new passwords with",
       "relations": [
-        "1qmaowu"
+        "c52gv"
       ],
       "color": "gray",
       "line": "solid",
@@ -1164,7 +1204,73 @@
         "height": 25
       },
       "isLabelCustomized": false,
-      "controlPoints": null
+      "controlPoints": null,
+      "isCustomized": true
+    },
+    {
+      "id": "1va9sx1",
+      "parent": null,
+      "source": "asciidocollab.api",
+      "target": "assistantSites",
+      "label": "reads ID pages from",
+      "relations": [
+        "12za5sz"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "calls",
+      "points": [
+        [
+          720,
+          680
+        ],
+        [
+          720,
+          680
+        ],
+        [
+          1210,
+          680
+        ],
+        [
+          1210,
+          680
+        ],
+        [
+          1210,
+          680
+        ],
+        [
+          1210,
+          250
+        ],
+        [
+          1210,
+          250
+        ],
+        [
+          1210,
+          250
+        ],
+        [
+          1272,
+          250
+        ],
+        [
+          1272,
+          250
+        ]
+      ],
+      "labelBBox": {
+        "x": 1045,
+        "y": 652,
+        "width": 140,
+        "height": 25
+      },
+      "isLabelCustomized": false,
+      "controlPoints": null,
+      "isCustomized": true
     },
     {
       "id": "braz4n",
@@ -1173,13 +1279,14 @@
       "target": "asciidocollab.collab",
       "label": "text and presence",
       "relations": [
-        "1e7ta5z",
-        "eo3hac"
+        "1gr5anq",
+        "1k1uy6d"
       ],
       "color": "delivery",
       "line": "solid",
       "head": "normal",
       "kind": "streams",
+      "isCustomized": true,
       "points": [
         [
           0,
@@ -1205,8 +1312,7 @@
         "height": 25
       },
       "isLabelCustomized": false,
-      "controlPoints": null,
-      "isCustomized": true
+      "controlPoints": null
     },
     {
       "id": "1ajukal",
@@ -1215,7 +1321,7 @@
       "target": "asciidocollab.collab",
       "label": "reads and edits live\ndocuments through",
       "relations": [
-        "1i0h7ha"
+        "17yqsn3"
       ],
       "color": "gray",
       "line": "solid",
@@ -1256,13 +1362,14 @@
       "target": "asciidocollab.api",
       "label": "authorises rooms, reports changes",
       "relations": [
-        "1bo6y7x",
-        "1qwf6r9"
+        "1g1kbng",
+        "eohagk"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
       "kind": "calls",
+      "isCustomized": true,
       "points": [
         [
           160,
@@ -1288,8 +1395,7 @@
         "height": 25
       },
       "isLabelCustomized": false,
-      "controlPoints": null,
-      "isCustomized": true
+      "controlPoints": null
     },
     {
       "id": "1czdf6m",
@@ -1298,7 +1404,7 @@
       "target": "asciidocollab.gitWorker",
       "label": "runs short operations on",
       "relations": [
-        "1yx67n2"
+        "15m2kv"
       ],
       "color": "gray",
       "line": "solid",
@@ -1339,14 +1445,15 @@
       "target": "gitHost",
       "label": "runs git against",
       "relations": [
-        "m89fbz",
-        "10av0g9",
-        "1reqqpr"
+        "zbjh5l",
+        "17p05vv",
+        "1640wfx"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
       "kind": "calls",
+      "isCustomized": true,
       "points": [
         [
           440,
@@ -1381,13 +1488,14 @@
       "target": "asciidocollab.api",
       "label": "has tokens renewed by",
       "relations": [
-        "1rv67b0",
-        "23bu9e"
+        "pkqtnh",
+        "f4e48j"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
       "kind": "calls",
+      "isCustomized": true,
       "points": [
         [
           440,
@@ -1425,8 +1533,7 @@
         "height": 25
       },
       "isLabelCustomized": false,
-      "controlPoints": null,
-      "isCustomized": true
+      "controlPoints": null
     },
     {
       "id": "1o3pbft",
@@ -1435,13 +1542,14 @@
       "target": "asciidocollab.collab",
       "label": "merges into live documents",
       "relations": [
-        "1ldwese",
-        "p7sk28"
+        "1pvk7zz",
+        "j23wy9"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
       "kind": "calls",
+      "isCustomized": true,
       "points": [
         [
           140,
@@ -1467,8 +1575,7 @@
         "height": 25
       },
       "isLabelCustomized": false,
-      "controlPoints": null,
-      "isCustomized": true
+      "controlPoints": null
     },
     {
       "id": "wkv4pi",
@@ -1477,12 +1584,13 @@
       "target": "asciidocollab.mcp",
       "label": "uses tools through",
       "relations": [
-        "1qypda8"
+        "1ktej66"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
       "kind": "calls",
+      "isCustomized": true,
       "points": [
         [
           1000,
@@ -1517,13 +1625,14 @@
       "target": "asciidocollab.api",
       "label": "trades tokens, calls the agent API",
       "relations": [
-        "sf2au7",
-        "76jihu"
+        "1viip83",
+        "xbzypv"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
       "kind": "calls",
+      "isCustomized": true,
       "points": [
         [
           1000,
@@ -1555,13 +1664,13 @@
         ]
       ],
       "labelBBox": {
-        "x": 770,
-        "y": 664,
+        "x": 768,
+        "y": 622,
         "width": 223,
         "height": 25
       },
-      "controlPoints": null,
-      "isLabelCustomized": false
+      "isLabelCustomized": false,
+      "controlPoints": null
     }
   ],
   "edgeEnds": "corner",

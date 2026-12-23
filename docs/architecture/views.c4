@@ -27,8 +27,13 @@ views {
       asciidocollab,
       gitHost,
       smtp,
-      hibp
+      hibp,
+      assistantSites
 
+    // More than one view is of the whole system; this is the next level down.
+    include asciidocollab with {
+      navigateTo containers
+    }
     include asciidocollab -> gitHost with {
       title 'syncs repositories with'
     }
@@ -119,9 +124,9 @@ views {
     description '''
       Four servers, the git worker and the browser application. While a
       document is open, its truth is in `collab`, so the API and the git worker
-      edit it there rather than on disk. An AI agent calls the API directly or
-      through `mcp`, which is only a client of the API. Where state lives is in
-      the next view.
+      edit it there rather than on disk. An AI agent gets its tokens from the
+      API and does everything else through `mcp`, which is only a client of the
+      API. Where state lives is in the next view.
     '''
 
     include
@@ -131,6 +136,7 @@ views {
       gitHost,
       smtp,
       hibp,
+      assistantSites,
       asciidocollab,
       asciidocollab.web.browser,
       asciidocollab.web.server,
@@ -138,6 +144,10 @@ views {
       asciidocollab.collab,
       asciidocollab.gitWorker,
       asciidocollab.mcp
+
+    include asciidocollab with {
+      navigateTo state
+    }
 
     // Each of these merges several relationships, which LikeC4 labels `[...]`
     // unless told otherwise. The component views hold the detail.
@@ -166,7 +176,7 @@ views {
       title 'gets and renews tokens at'
     }
     include agent -> asciidocollab.api with {
-      title 'gets tokens, reads and writes through'
+      title 'gets tokens from'
     }
     include agent -> asciidocollab.mcp with {
       title 'uses tools through'
@@ -795,7 +805,9 @@ views {
   view agentContainers {
     title '4 Agents / 4.01 Who calls whom'
     description '''
-      How an agent, the MCP app and a member's browser reach the API. Inside
+      How an agent, the MCP app and a member's browser reach the API. An agent
+      gets its tokens from the authorization server and uses them at the MCP
+      server; the token exchange and the agent routes answer only that. Inside
       the MCP app, the MCP server calls the agent API through the agent API
       client; that call is not drawn. The use cases behind each route are in
       agentUseCases.
@@ -803,9 +815,12 @@ views {
     include agent, author
     include asciidocollab.mcp.mcpServer, asciidocollab.mcp.agentApiClient
     include asciidocollab.web.browser.agentUi
-    include asciidocollab.api.oauthRoutes, asciidocollab.api.agentRoutes, asciidocollab.api.agentAccountRoutes
+    include asciidocollab.api.oauthRoutes, asciidocollab.api.agentExchange, asciidocollab.api.agentRoutes, asciidocollab.api.agentAccountRoutes
+    include asciidocollab with {
+      navigateTo containers
+    }
     exclude asciidocollab.mcp.* -> asciidocollab.mcp.*
-    autoLayout TopBottom 120 80
+    autoLayout TopBottom 120 110
   }
 
   view agentUseCases {
@@ -817,7 +832,7 @@ views {
       drawn. What the use cases reach is in agentPortsUsed, agentReviewPorts,
       agentSweeps, agentPortsOther and agentLiveState.
     '''
-    include asciidocollab.api.oauthRoutes, asciidocollab.api.agentRoutes, asciidocollab.api.agentAuth, asciidocollab.api.agentAccountRoutes, asciidocollab.api.adminRoutes, asciidocollab.api.sweepTimers
+    include asciidocollab.api.oauthRoutes, asciidocollab.api.agentExchange, asciidocollab.api.agentRoutes, asciidocollab.api.agentAuth, asciidocollab.api.agentAccountRoutes, asciidocollab.api.adminRoutes, asciidocollab.api.sweepTimers
     include asciidocollab.collab.editServer, asciidocollab.collab.revisionRecorder
     include asciidocollab.domain.ucAgent, asciidocollab.domain.ucReview, asciidocollab.domain.ucLive, asciidocollab.domain.ucSweeps, asciidocollab.domain.ucNotifications
     exclude asciidocollab.api.* -> asciidocollab.api.*
@@ -833,7 +848,7 @@ views {
     '''
     include asciidocollab.domain.ucAgent
     include asciidocollab.domain.agentAuthorizer, asciidocollab.domain.gitWriteGuard, asciidocollab.domain.carryOver
-    include asciidocollab.domain.agentRepos, asciidocollab.domain.consentRequests, asciidocollab.domain.usageCounters, asciidocollab.domain.collabDocService, asciidocollab.domain.dpopPorts, asciidocollab.domain.eventPorts, asciidocollab.domain.contentChecks, asciidocollab.domain.stagedStore, asciidocollab.domain.projectGit
+    include asciidocollab.domain.agentRepos, asciidocollab.domain.consentRequests, asciidocollab.domain.usageCounters, asciidocollab.domain.collabDocService, asciidocollab.domain.clientMetadata, asciidocollab.domain.eventPorts, asciidocollab.domain.contentChecks, asciidocollab.domain.stagedStore, asciidocollab.domain.projectGit
     autoLayout LeftRight 220 24
   }
 
@@ -857,7 +872,7 @@ views {
       what expired. The sweeps also take the clock.
     '''
     include asciidocollab.domain.ucSweeps
-    include asciidocollab.domain.agentRepos, asciidocollab.domain.reviewRepos, asciidocollab.domain.dpopPorts, asciidocollab.domain.stagedStore, asciidocollab.domain.eventPorts
+    include asciidocollab.domain.agentRepos, asciidocollab.domain.reviewRepos, asciidocollab.domain.stagedStore, asciidocollab.domain.eventPorts
     autoLayout LeftRight 220 24
   }
 
@@ -883,8 +898,8 @@ views {
       port, in portsServices; they call collab's internal edit server, and
       agentLiveState shows what that server runs.
     '''
-    include asciidocollab.infrastructure.prismaAgentRepos, asciidocollab.infrastructure.signedConsentRequests, asciidocollab.infrastructure.dpopVerifier, asciidocollab.infrastructure.contentCheckers, asciidocollab.infrastructure.collabClients, asciidocollab.infrastructure.stagedAssetAdapters, asciidocollab.infrastructure.gitWorkerProjectGit, asciidocollab.api.streamRegistry, asciidocollab.api.eventStream
-    include asciidocollab.domain.agentRepos, asciidocollab.domain.consentRequests, asciidocollab.domain.usageCounters, asciidocollab.domain.collabDocService, asciidocollab.domain.dpopPorts, asciidocollab.domain.eventPorts, asciidocollab.domain.contentChecks, asciidocollab.domain.stagedStore, asciidocollab.domain.projectGit
+    include asciidocollab.infrastructure.prismaAgentRepos, asciidocollab.infrastructure.signedConsentRequests, asciidocollab.infrastructure.clientMetadataFetcher, asciidocollab.infrastructure.contentCheckers, asciidocollab.infrastructure.collabClients, asciidocollab.infrastructure.stagedAssetAdapters, asciidocollab.infrastructure.gitWorkerProjectGit, asciidocollab.api.streamRegistry, asciidocollab.api.eventStream
+    include asciidocollab.domain.agentRepos, asciidocollab.domain.consentRequests, asciidocollab.domain.usageCounters, asciidocollab.domain.collabDocService, asciidocollab.domain.clientMetadata, asciidocollab.domain.eventPorts, asciidocollab.domain.contentChecks, asciidocollab.domain.stagedStore, asciidocollab.domain.projectGit
     exclude * -> * where kind is not implements
     autoLayout LeftRight 220 24
   }
@@ -896,8 +911,11 @@ views {
       others only compute, or keep their state in the memory of collab or the
       API.
     '''
-    include asciidocollab.infrastructure.prismaAgentRepos, asciidocollab.infrastructure.stagedAssetAdapters, asciidocollab.infrastructure.gitWorkerProjectGit, asciidocollab.infrastructure.gitWorkerClient
-    include asciidocollab.postgres, asciidocollab.projectStorage, asciidocollab.gitWorker.rpcServer
+    include asciidocollab.infrastructure.prismaAgentRepos, asciidocollab.infrastructure.stagedAssetAdapters, asciidocollab.infrastructure.gitWorkerProjectGit, asciidocollab.infrastructure.gitWorkerClient, asciidocollab.infrastructure.clientMetadataFetcher
+    include asciidocollab.postgres, asciidocollab.projectStorage, asciidocollab.gitWorker.rpcServer, assistantSites
+    include asciidocollab with {
+      navigateTo containers
+    }
     exclude * -> * where kind is depends or kind is devdepends
     exclude asciidocollab.gitWorker.rpcServer -> *
     autoLayout LeftRight 160 40
@@ -1167,12 +1185,12 @@ views {
     '''
     variant sequence
 
-    agent -> asciidocollab.mcp.mcpServer 'edit_file (MCP token + DPoP proof)'
+    agent -> asciidocollab.mcp.mcpServer 'edit_file (Bearer token for the MCP server)'
     asciidocollab.mcp.mcpServer -> asciidocollab.mcp.agentApiClient 'edit'
-    asciidocollab.mcp.agentApiClient -> asciidocollab.api.oauthRoutes 'token exchange (forwarded agent proof)'
-    asciidocollab.mcp.agentApiClient <- asciidocollab.api.oauthRoutes '5-minute token tied to the MCP key'
-    asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentRoutes 'POST /edits (baseVersion, anchors, expected text)'
-    asciidocollab.api.agentRoutes -> asciidocollab.api.agentAuth 'authenticate'
+    asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentExchange 'trade the token (with the service secret)'
+    asciidocollab.mcp.agentApiClient <- asciidocollab.api.agentExchange 'agent API token, at most 5 minutes'
+    asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentRoutes 'POST /edits (that token, the service secret, the edit)'
+    asciidocollab.api.agentRoutes -> asciidocollab.api.agentAuth 'check the secret, then the token'
     asciidocollab.api.agentAuth -> asciidocollab.domain.ucAgent 'AuthenticateAgentRequest'
     asciidocollab.api.agentRoutes -> asciidocollab.domain.ucAgent 'AgentEditFile'
     asciidocollab.domain.ucAgent -> asciidocollab.domain.agentAuthorizer 'check, then check again before the write'

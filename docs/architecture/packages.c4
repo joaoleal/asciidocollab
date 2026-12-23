@@ -115,7 +115,7 @@ model {
       // Agents.
       ucAgent = usecases 'agent' {
         summary 'Grants, tokens, agent reads and writes, streams.'
-        description 'Consent, device, token, refresh, token exchange, revoke, introspect, client registration, AuthenticateAgentRequest, read, outline, search, propose, edit, replies, what waits for a person\'s approval and its executors (delete, move, binary replace, direct write, commit, push, each re-checking at run time), the marks on changed text, files (create, upload, stage, replace, delete, move), git (status, log, diff, commit, push request), sessions, ReportConcurrentChanges, AuthorizeStreamEvent, RecheckStream, narrowing a grant, agent activity, the project agent policy and the instance setting.'
+        description 'Consent, token, refresh, token exchange, revoke, client registration, adding the preconfigured clients that have no row yet when the API starts (one that has is never changed, so what an administrator decided stays), reviewing and approving clients, reading an approved client\'s ID page again, AuthenticateAgentRequest, read, outline, search, propose, edit, replies, what waits for a person\'s approval and its executors (delete, move, binary replace, direct write, commit, push, each re-checking at run time), the marks on changed text, files (create, upload, stage, replace, delete, move), git (status, log, diff, commit, push request), sessions, ReportConcurrentChanges, AuthorizeStreamEvent, RecheckStream, narrowing a grant, agent activity, the project agent policy and the instance setting.'
       }
       ucLive = usecases 'live' {
         summary 'Run in collab: versions, anchored edits, claims.'
@@ -123,7 +123,7 @@ model {
       }
       ucSweeps = usecases 'sweeps' {
         summary 'Expire what has outlived its time.'
-        description 'One per expiry rule, over expireBefore(now): pending actions, direct edits whose process died, edit sessions, change markers, expired codes, tokens and replay rows, staged assets, idle grants, stuck accepts and outdated suggestions.'
+        description 'One per expiry rule, over expireBefore(now): pending actions, direct edits whose process died, edit sessions, change markers, expired codes and tokens, staged assets, idle grants, stuck accepts and outdated suggestions.'
       }
       ucNotifications = usecases 'notifications' {
         summary 'The notification centre.'
@@ -143,11 +143,11 @@ model {
       }
       agentRepos = port 'Agent repositories' {
         summary 'Clients, grants, tokens, policy, sessions.'
-        description 'Clients, grants, tokens, codes, device authorizations, policy, edit sessions, direct edits being made, pending actions, requests from comments, staged assets, change markers, notifications.'
+        description 'Clients, grants, tokens, codes, policy, edit sessions, direct edits being made, pending actions, requests from comments, staged assets, change markers, notifications.'
       }
       consentRequests = port 'AgentConsentRequests' {
         summary 'What a consent page is deciding on.'
-        description 'Holds an authorization or device request under an opaque id bound to the signed-in user, between the consent page opening and the decision. With it, AgentConsentDecisions records each authorization request decided (atomic, shared by every API process), so it is decided once.'
+        description 'Holds an authorization request under an opaque id bound to the signed-in user, between the consent page opening and the decision. With it, AgentConsentDecisions records each authorization request decided (atomic, shared by every API process), so it is decided once.'
       }
       usageCounters = port 'Quota counters' {
         technology 'AgentUsageRepository'
@@ -184,9 +184,10 @@ model {
         summary 'How API use cases reach the live side.'
         description 'How API use cases reach the live side. Returns typed outcomes, including "outcome unknown".'
       }
-      dpopPorts = port 'DPoP' {
-        summary 'Proofs, replay and nonces.'
-        description 'DpopProofVerifier, DpopReplayCache (atomic, shared by every API process), DpopNonceIssuer.'
+      clientMetadata = port 'Client ID pages' {
+        technology 'ClientMetadataFetcher'
+        summary 'What a program publishes about itself.'
+        description 'Reads the page a program names as its client id. The use cases decide when it may be read: when an administrator reviews the program, and at most once a day after it was approved.'
       }
       eventPorts = port 'Events and streams' {
         summary 'Announcements and open agent streams.'
@@ -369,7 +370,7 @@ model {
       ucAgent -> consentRequests 'holds consent requests in'
       ucAgent -> usageCounters 'consumes quota through'
       ucAgent -> collabDocService 'reaches live documents through'
-      ucAgent -> dpopPorts
+      ucAgent -> clientMetadata 'reads ID pages through'
       ucAgent -> eventPorts
       ucAgent -> contentChecks
       ucAgent -> stagedStore 'keeps binary requests in'
@@ -392,7 +393,6 @@ model {
       ucLive -> clock
       ucSweeps -> agentRepos 'expires rows in'
       ucSweeps -> reviewRepos 'expires suggestions in'
-      ucSweeps -> dpopPorts 'expires replay rows in'
       ucSweeps -> stagedStore 'discards staged files in'
       ucSweeps -> eventPorts 'announces expired approvals through'
       ucSweeps -> clock
@@ -493,8 +493,8 @@ model {
 
       // Agents.
       prismaAgentRepos = adapter 'Prisma agent repositories' {
-        summary 'Agent rows, quota counters, DPoP replay.'
-        description 'One class per agent repository, notifications included, plus AgentUsageRepository, DpopReplayCache and AgentConsentDecisions, in PostgreSQL.'
+        summary 'Agent rows, quota counters, decided consents.'
+        description 'One class per agent repository, notifications included, plus AgentUsageRepository and AgentConsentDecisions, in PostgreSQL.'
       }
       memJournal = adapter 'In-memory journal' {
         technology 'InMemoryRevisionJournalStore'
@@ -512,10 +512,11 @@ model {
         description 'Kept in collab memory. A database adapter replaces it by passing the same contract suite.'
       }
       systemClock = adapter 'SystemClock'
-      dpopVerifier = adapter 'DPoP proofs and nonces' {
-        technology 'jose, HMAC'
-        summary 'Checks proofs; stateless nonces.'
-        description 'JoseDpopProofVerifier checks a proof; HmacDpopNonceIssuer issues nonces that any API process can check, with no stored state.'
+      clientMetadataFetcher = adapter 'Client ID page fetcher' {
+        #trust-boundary
+        technology 'HTTPS'
+        summary 'Reads a page only from a public address.'
+        description 'Reads one JSON page over HTTPS: no redirect, no credential, at most 5 seconds and 64 KiB. Every address the name resolves to must be public, and the connection goes to the address that was checked, so a second lookup cannot change it.'
       }
       signedConsentRequests = adapter 'SignedAgentConsentRequests' {
         summary 'Consent requests as signed ids, no row.'
@@ -562,19 +563,18 @@ model {
       mail -[implements]-> domain.notifiers 'implements'
 
       prismaAgentRepos -[implements]-> domain.agentRepos 'implements'
-      prismaAgentRepos -[implements]-> domain.dpopPorts 'implements'
       prismaAgentRepos -[implements]-> domain.usageCounters 'implements'
       memJournal -[implements]-> domain.journalStore 'implements'
       memClaims -[implements]-> domain.claimStore 'implements'
       memActivity -[implements]-> domain.activityStore 'implements'
       systemClock -[implements]-> domain.clock 'implements'
-      dpopVerifier -[implements]-> domain.dpopPorts 'implements'
+      clientMetadataFetcher -[implements]-> domain.clientMetadata 'implements'
       signedConsentRequests -[implements]-> domain.consentRequests 'implements'
       contentCheckers -[implements]-> domain.contentChecks 'implements'
       collabClients -[implements]-> domain.collabDocService 'implements'
       stagedAssetAdapters -[implements]-> domain.stagedStore 'implements'
       gitWorkerProjectGit -[implements]-> domain.projectGit 'implements'
-      gitWorkerProjectGit -> gitWorkerClient 'calls the git worker through'
+      gitWorkerProjectGit -> gitWorkerClient 'calls through'
     }
 
     db = package 'db' {
@@ -713,4 +713,5 @@ model {
   asciidocollab.infrastructure.gitWorkerClient -[calls]-> asciidocollab.gitWorker.rpcServer 'calls'
   asciidocollab.infrastructure.authServices -[calls]-> hibp 'checks new passwords with'
   asciidocollab.infrastructure.mail -[calls]-> smtp 'sends mail through'
+  asciidocollab.infrastructure.clientMetadataFetcher -[calls]-> assistantSites 'reads ID pages from'
 }

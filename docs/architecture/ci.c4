@@ -121,7 +121,7 @@ model {
     docker = job 'Docker images' {
       style { icon tech:docker }
       summary 'The production images build and start.'
-      description 'Builds every production target (migrate, api, collab, git-worker, mcp and web), then starts the production stack and waits for every health check. Also checks that /mcp answers with its DPoP challenge and that a caller cannot choose the client address the API sees. It sends no other requests; end to end covers behaviour.'
+      description 'Builds every production target (migrate, api, collab, git-worker, mcp and web), then starts the production stack and waits for every health check. Also checks that /mcp asks for a token and that a caller cannot choose the client address the API sees. It sends no other requests; end to end covers behaviour.'
     }
     pdfWasm = job 'PDF engine build' {
       style { icon tech:ruby }

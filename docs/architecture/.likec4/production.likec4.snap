@@ -7,7 +7,7 @@
   "description": {
     "md": "One Docker host and one public entrance. The database sits on a network\nwith no route out. The lines are what comes in, what goes out to another\nservice, and the migration that has to finish first. How the apps call\neach other, and which uses which store, is in the container views.\n\nThe egress proxy, with a dashed border, is optional: the compose file does\nnot start it, and the git worker then reaches the git host directly."
   },
-  "title": "Deployment — the production stack",
+  "title": "6 Deployment / 6.01 The production stack",
   "id": "production",
   "routing": "ortho",
   "autoLayout": {
@@ -57,7 +57,7 @@
       }
     ]
   },
-  "hash": "CgOOFwGBZd5kOmdMP57d_EG_e9YpiPRvIS0KEWfESAQ",
+  "hash": "rSfv77KPdx89ztjM9_tdcDjpbn6JOO9cEpwQhuVIIoA",
   "bounds": {
     "x": -200,
     "y": -260,
@@ -85,6 +85,7 @@
         "1ar320o",
         "1f6q6qz",
         "4aukln",
+        "9qaht1",
         "1xlpp8n",
         "n48uxh"
       ],
@@ -127,7 +128,8 @@
       "outEdges": [
         "1ar320o",
         "1f6q6qz",
-        "4aukln"
+        "4aukln",
+        "9qaht1"
       ],
       "deploymentRef": "prod.bothNets",
       "title": "Networks: edge and backend",
@@ -436,7 +438,7 @@
       "shape": "rectangle",
       "modelRef": "asciidocollab.mcp",
       "description": {
-        "txt": "Read-only, no keys, no internal channel."
+        "txt": "Read-only, no keypair, one shared secret."
       },
       "tags": [],
       "style": {
@@ -465,7 +467,7 @@
       "kind": "instance",
       "title": "mcp",
       "description": {
-        "txt": "MCP front for agents; a plain client of the agent API."
+        "txt": "The one way in for agents; a client of the agent API."
       },
       "technology": "MCP TypeScript SDK, Streamable HTTP, Node.js",
       "tags": [
@@ -504,7 +506,8 @@
       "outEdges": [
         "1ar320o",
         "1f6q6qz",
-        "4aukln"
+        "4aukln",
+        "9qaht1"
       ],
       "deploymentRef": "prod.bothNets.apiContainer",
       "title": "api",
@@ -893,12 +896,14 @@
       "children": [
         "internet.git",
         "internet.mail",
-        "internet.breaches"
+        "internet.breaches",
+        "internet.assistants"
       ],
       "inEdges": [
         "1ar320o",
         "1f6q6qz",
         "4aukln",
+        "9qaht1",
         "1xlpp8n",
         "n48uxh"
       ],
@@ -1079,6 +1084,41 @@
       }
     },
     {
+      "id": "internet.assistants",
+      "parent": "internet",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "9qaht1"
+      ],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "Assistant makers' websites",
+      "description": {
+        "txt": "Publish a page that says who a program is."
+      },
+      "technology": "HTTPS",
+      "tags": [],
+      "color": "gray",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "deploymentRef": "internet.assistants",
+      "modelRef": "assistantSites",
+      "x": 2840,
+      "y": 480,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 15,
+        "y": 55,
+        "width": 291,
+        "height": 67
+      }
+    },
+    {
       "id": "prod.storageVolume.projectStorage",
       "parent": "prod",
       "level": 1,
@@ -1153,7 +1193,7 @@
       "target": "prod.edgeNet.caddy",
       "label": "push webhooks",
       "relations": [
-        "h09gqc"
+        "19054z0"
       ],
       "color": "gray",
       "line": "solid",
@@ -1426,8 +1466,8 @@
         "width": 45,
         "height": 25
       },
-      "controlPoints": null,
       "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
@@ -1619,7 +1659,7 @@
       "parent": "prod",
       "source": "prod.edgeNet.mcpContainer",
       "target": "prod.bothNets.apiContainer",
-      "label": "agent API, port 4000",
+      "label": "token exchange and\nagent API, port 4000",
       "relations": [
         "1sly0sm"
       ],
@@ -1670,12 +1710,12 @@
       ],
       "labelBBox": {
         "x": 1100,
-        "y": 572,
+        "y": 555,
         "width": 144,
-        "height": 25
+        "height": 42
       },
-      "controlPoints": null,
       "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
@@ -1700,27 +1740,27 @@
           440
         ],
         [
-          2800,
+          2745,
           440
         ],
         [
-          2800,
+          2745,
           440
         ],
         [
-          2800,
+          2745,
           440
         ],
         [
-          2800,
+          2745,
           720
         ],
         [
-          2800,
+          2745,
           720
         ],
         [
-          2800,
+          2745,
           720
         ],
         [
@@ -1739,8 +1779,8 @@
         "height": 25
       },
       "isLabelCustomized": false,
-      "controlPoints": null,
-      "isCustomized": true
+      "isCustomized": true,
+      "controlPoints": null
     },
     {
       "id": "1f6q6qz",
@@ -1828,6 +1868,70 @@
         "x": 2190,
         "y": 312,
         "width": 120,
+        "height": 25
+      },
+      "isLabelCustomized": false,
+      "controlPoints": null,
+      "isCustomized": true
+    },
+    {
+      "id": "9qaht1",
+      "parent": null,
+      "source": "prod.bothNets.apiContainer",
+      "target": "internet.assistants",
+      "label": "ID pages of AI programs",
+      "relations": [
+        "1u3tma4"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "points": [
+        [
+          1670,
+          390
+        ],
+        [
+          1670,
+          390
+        ],
+        [
+          2785,
+          390
+        ],
+        [
+          2785,
+          390
+        ],
+        [
+          2785,
+          390
+        ],
+        [
+          2785,
+          570
+        ],
+        [
+          2785,
+          570
+        ],
+        [
+          2785,
+          570
+        ],
+        [
+          2832,
+          570
+        ],
+        [
+          2832,
+          570
+        ]
+      ],
+      "labelBBox": {
+        "x": 2170,
+        "y": 362,
+        "width": 165,
         "height": 25
       },
       "isLabelCustomized": false,

@@ -79,7 +79,7 @@ Every title is `'<folder> / <number> <name>'`, as in `'2 Apps / 2.05 The API: gi
 - It compares character by character, which puts `2.10` before `2.9`. Write two digits: `2.09`, `2.10`.
 - The view menu sorts folders by name, and views within a folder by their order in the source, so keep the source in the order of the numbers.
 
-To add a view, put it in the folder it belongs to, after the more general ones, and renumber those behind it. Do not start a folder for one view that fits another. Refer to a view by its id, never by its title or number: ids do not change, and the links to a view are made of them. A `/` in a title starts a folder; write `\/` for a plain one.
+To add a view, put it in the folder it belongs to, after the more general ones, and renumber those behind it. Do not start a folder for one view that fits another. Refer to a view by its id, never by its title or number: ids do not change, and the links to a view are made of them. The zoom link of an element goes to the first view `of` it in the source, so check it, and set `navigateTo`, when you move or add one. A `/` in a title starts a folder; write `\/` for a plain one.
 
 ## Rules for the diagrams
 
