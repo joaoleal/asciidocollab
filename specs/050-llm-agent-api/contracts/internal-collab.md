@@ -42,6 +42,13 @@ instead, never that nothing was saved. A
 successful save answers the saved text's `Text-Version`, which the next save is made against. A save that names no
 version replaces whatever the document holds, as before; the web editors always name one. Where the file is written
 directly (no collaboration server), the same check runs against the stored file.
+The `keepalive` saves an editor sends as it closes or the page unloads name the version too. Cross-origin (the dev
+and e2e stacks; production serves web and API on one origin) a `PUT` is preflighted with or without the header, as
+`PUT` is not a CORS-safelisted method, so the header costs no extra request; moving the version into the query would
+not avoid the preflight. Chromium 151 was seen delivering such a preflighted `keepalive` `PUT` while the page
+navigated away; an engine that drops it loses nothing, because the editor writes the text as a localStorage draft
+before sending and lets it go only on a successful answer, which a refused (`TEXT_CHANGED`) or dropped save never
+gives.
 Bytes that are not text are written to the file directly.
 
 ## `POST /internal/collab/read-versioned`

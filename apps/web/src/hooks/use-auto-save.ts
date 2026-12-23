@@ -166,14 +166,19 @@ export function useAutoSave({
     if (!enabled) return;
     function handleBeforeUnload() {
       if (pendingContent.current !== null) {
-        // A draft means that a save has failed, so this one may fail too: the draft has to be the latest text.
-        if (localStorage.getItem(draftKey) !== null) localStorage.setItem(draftKey, pendingContent.current);
+        // The page is usually gone before this save is answered, and a browser may drop it or the server refuse
+        // it: the text waits as a draft first, and is let go only if the page lives to hear it was saved.
+        localStorage.setItem(draftKey, pendingContent.current);
         void fetch(url, {
           method: 'PUT',
           headers: contentSaveHeaders(baseVersion.current),
           credentials: 'include',
           body: pendingContent.current,
           keepalive: true,
+        }).then((response) => {
+          if (response.ok) localStorage.removeItem(draftKey);
+        }).catch(() => {
+          // Dropped or unreachable: the draft written above stays.
         });
       }
     }

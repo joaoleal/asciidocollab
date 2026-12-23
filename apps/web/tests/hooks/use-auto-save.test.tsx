@@ -319,6 +319,54 @@ describe('a save made against the version of the text the editor loaded', () => 
       expect.objectContaining({ keepalive: true, headers: { 'Content-Type': 'text/plain', 'If-Text-Version': 'sha256:loaded' } }),
     );
   });
+
+  test('keeps the text sent as the editor closes as a draft when the text changed since', async () => {
+    mockFetch.mockResolvedValue(textChanged);
+    const { result, unmount } = renderHook(() => useAutoSave(versioned));
+    act(() => result.current.save('= typed and left'));
+
+    unmount();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBe('= typed and left');
+  });
+
+  test('names the version with the text sent as the page closes', () => {
+    const { result } = renderHook(() => useAutoSave(versioned));
+
+    act(() => result.current.save('edit made just before closing'));
+    act(() => fireWindowEvent('beforeunload'));
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ keepalive: true, headers: { 'Content-Type': 'text/plain', 'If-Text-Version': 'sha256:loaded' } }),
+    );
+  });
+
+  test.each([
+    ['is never answered, as when the page is gone first', () => mockFetch.mockReturnValue(new Promise(() => {}))],
+    ['is refused because the text changed since', () => mockFetch.mockResolvedValue(textChanged)],
+    ['is dropped by the browser', () => mockFetch.mockRejectedValue(new TypeError('Failed to fetch'))],
+  ])('keeps the text sent as the page closes as a draft when that save %s', async (_how, arrange) => {
+    const { result } = renderHook(() => useAutoSave(versioned));
+    act(() => result.current.save('= typed and closed'));
+    arrange();
+
+    act(() => fireWindowEvent('beforeunload'));
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBe('= typed and closed');
+  });
+
+  test('lets go of the draft once the save sent as the page closes is answered as saved', async () => {
+    const { result } = renderHook(() => useAutoSave(versioned));
+    act(() => result.current.save('= typed and closed'));
+
+    act(() => fireWindowEvent('beforeunload'));
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBeUndefined();
+  });
 });
 
 // ── Test 5: beforeunload listener registered when unsaved/error ───────────────
