@@ -88,7 +88,7 @@ export function UserMenu({ profile }: UserMenuProperties) {
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
             <a
-              href="https://github.com/joaoleal/asciidocollab"
+              href="https://github.com/asciidocollab/asciidocollab"
               target="_blank"
               rel="noopener noreferrer"
               className="cursor-pointer gap-2"

@@ -31,7 +31,7 @@ the commit history for contact information).
 If you want to explore the code locally:
 
 ```bash
-git clone https://github.com/joaoleal/asciidocollab.git
+git clone https://github.com/asciidocollab/asciidocollab.git
 cd asciidocollab
 ./scripts/dev.sh
 ```
