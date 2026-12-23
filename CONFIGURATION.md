@@ -20,14 +20,13 @@ secrets and the compose file derives the URLs from your domain.
 | `ASCIIDOCOLLAB_API_FRONTEND_URL`              | Address people open the app on ([Public address](#public-address))   |
 | `ASCIIDOCOLLAB_AUTH_EMAIL_FROM`               | From address for outbound email; the API refuses to start without it |
 | `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` | Encryption key for stored git tokens (`openssl rand -base64 32`)     |
-| `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`            | Signs the agent interface's nonces (`openssl rand -base64 32`)       |
+| `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`         | Shared by the API and the MCP server (`openssl rand -base64 32`)     |
 
 The API refuses to start without `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`, even if nobody uses git sync. The git
 worker needs the same value. See [Git repository sync](#git-repository-sync).
 
-In production it also refuses to start without `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`, at least 32 characters long, even
-while agents are switched off. Every API process needs the same value. The agent interface's rate limits, lifetimes and
-defaults are listed in `.env.example`.
+In production the API and the MCP server both refuse to start without `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`, at least 32
+characters long, even while agents are switched off. Give both the same value. See [AI assistants](#ai-assistants).
 
 ## Public address
 
@@ -63,9 +62,10 @@ If `NEXT_PUBLIC_COLLAB_URL` is not set, the web app uses `ws://localhost:4002`. 
 `same-origin`.
 
 With `same-origin`, the browser calls the address of the page it has open, so a reverse proxy has to serve everything
-there. Send `/api*`, `/auth*`, `/admin*`, `/projects*`, `/oauth*`, `/agent/v1*` and `/.well-known/oauth-*` to the API,
+there. Send `/api*`, `/auth*`, `/admin*`, `/projects*`, `/oauth*` and `/.well-known/oauth-*` to the API,
 `/mcp*` to the [MCP server](#mcp-server), `/collab*` to the collab server with the `/collab` prefix removed, and the rest
-to the web app. `docker/Caddyfile` does this. Set `INTERNAL_API_URL` too, because the web
+to the web app. `docker/Caddyfile` does this. Never route `/agent/v1` or `/internal`: the MCP server calls them on the
+API directly, and nothing else may. Set `INTERNAL_API_URL` too, because the web
 server has no open page to take an address from.
 
 If the API has its own address instead, also set `ASCIIDOCOLLAB_API_CORS_ORIGINS` to `https://docs.example.com`, so that
@@ -990,25 +990,75 @@ Startup refusals, in the process log:
 | git-worker | `Another git worker is running as "<id>" (ASCIIDOCOLLAB_GIT_WORKER_ID)`                                                 | Give this process its own identity, or stop the other one           |
 | git-worker | a configuration error naming a setting (for example `userDataCenterDenyCidrs: must be a list of IPv4/IPv6 CIDR blocks`) | Fix that value                                                      |
 
+## AI assistants
+
+People connect assistants such as Claude Code to their projects. Agents are off until an administrator turns them on
+on the **AI Agents** page of the user menu; after that each project's owners decide for their project. An assistant needs
+one address, `<public address>/mcp`. The person signs in through the browser and chooses what it may do. **Connect an
+assistant**, on the account page, shows the exact settings for each program.
+
+These programs are allowed from the start:
+
+| Program            | How it identifies itself                                   |
+|--------------------|------------------------------------------------------------|
+| Claude Code        | A page its maker publishes                                 |
+| Visual Studio Code | A page its maker publishes                                 |
+| GitHub Copilot CLI | A page its maker publishes, or `asciidocollab-copilot-cli` |
+| Codex              | A page its maker publishes                                 |
+| Google Antigravity | A page its maker publishes                                 |
+| OpenCode           | A page its maker publishes                                 |
+| Cursor             | `asciidocollab-cursor`                                     |
+| Gemini CLI         | `asciidocollab-gemini-cli`                                 |
+| JetBrains Junie    | `asciidocollab-junie`                                      |
+
+A name starting with `asciidocollab-` is a client ID the person puts in the program's settings. It is public, so the
+sign-in page says that the program's name is not verified.
+
+**Changing the list.** On the **AI Agents** page an administrator can suspend or remove any program, and add others by
+hand. When someone tries to connect an unlisted program that publishes a page about itself, it appears there as a
+request. **Review** reads the program's page; **Approve** allows the program for everyone.
+
+**Updates keep your changes.** The API adds a program from the list above only if the instance has never had it. A
+program you suspended or removed stays that way after a restart or an update.
+
+**Self-registration** lets a program add itself as a request, for an administrator to approve. It is off by default; the
+switch is on the **AI Agents** page.
+
+**Internet access.** The API reads those pages itself, over HTTPS. It reads a page when an administrator reviews the
+program, and later at most once a day when someone connects it. The listed programs come with a copy of their page, so
+they also work on an instance without internet access. A new program can't be reviewed there; add it by hand.
+
+| Variable                                   | Read by  | Default | Purpose                                                     |
+|--------------------------------------------|----------|---------|-------------------------------------------------------------|
+| `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`      | api, mcp | none    | Proves to the API that the caller is the MCP server         |
+| `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` | api      | empty   | The MCP server's addresses and CIDR ranges, comma-separated |
+
+The API answers its agent interface to nobody but the MCP server. Without the right secret a caller gets the 404 of an
+address that doesn't exist. Outside production the secret may be missing, and then no assistant can connect;
+`scripts/dev.sh` sets one.
+
+The rate limits, lifetimes and defaults are listed in `.env.example`.
+
 ## MCP server
 
-`apps/mcp` serves MCP assistants at `<public URL>/mcp`. It holds no data: every tool call becomes one call to the
+`apps/mcp` serves the assistants at `<public address>/mcp`. It holds no data: every tool call becomes one call to the
 agent interface, with a short-lived token it exchanges for the assistant's own and keeps in memory.
 
-In development, `scripts/dev.sh` starts it at `http://localhost:4005/mcp`. Its proofs and protected resource still name
-the public URL, `http://localhost:3000/mcp`, and the development web app routes neither `/mcp` nor `/.well-known` nor
-`/oauth`, so a client there has to be pointed at the MCP and API ports while it signs for the public URL.
+In development, `scripts/dev.sh` starts it at `http://localhost:4005/mcp`, but its public name is
+`http://localhost:3000/mcp`, and the development web app doesn't pass `/mcp`, `/oauth` and `/.well-known` on. A real
+assistant therefore can't sign in to a development stack.
 
 | Variable                                 | Default                 | Purpose                                                                |
 |------------------------------------------|-------------------------|------------------------------------------------------------------------|
 | `ASCIIDOCOLLAB_MCP_PUBLIC_URL`           | none, required          | The public address, the same as `ASCIIDOCOLLAB_API_FRONTEND_URL`       |
 | `ASCIIDOCOLLAB_MCP_AGENT_API_URL`        | `http://localhost:4000` | Where it reaches the API                                               |
+| `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`    | none                    | The same value as the API's ([AI assistants](#ai-assistants))          |
 | `ASCIIDOCOLLAB_MCP_ALLOWED_ORIGINS`      | the public address      | Origins whose web pages may call it, comma-separated                   |
 | `ASCIIDOCOLLAB_MCP_TRUST_PROXY`          | `false`                 | Addresses and CIDR ranges of the proxy in front of it, comma-separated |
 | `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES` | `20971520`              | The upload limit it shares with the API                                |
 
-Every signed proof and the protected resource name the public address, so the two settings must agree. Only requests from
-an address in `ASCIIDOCOLLAB_MCP_TRUST_PROXY` have the first entry of their `X-Forwarded-For` believed; `true` is
+Assistants learn the public address from both the API and the MCP server, so the two settings must agree. Only requests
+from an address in `ASCIIDOCOLLAB_MCP_TRUST_PROXY` have the first entry of their `X-Forwarded-For` believed; `true` is
 refused. `docker/` sets it to Caddy's fixed address, and the API's address to `http://api:4000`.
 
 The largest request body it takes is the base64 size of the upload limit plus 64 KiB, and at least 4 MiB.
@@ -1022,7 +1072,7 @@ with `Retry-After`. Bodies that open no session yet have places of their own, as
 bounds the bodies it buffers to about 230 MiB.
 
 Its limits (sessions, sessions per grant, requests in progress, subscriptions, idle time, stream age, failed
-authentications, proofs remembered against replay, bodies read at once) are listed with their defaults in `.env.example`.
+authentications, bodies read at once) are listed with their defaults in `.env.example`.
 
 It names the assistant's address, the one it counts failures under, in `X-Forwarded-For` on every call to the API.
 The API believes it only from the addresses in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` (comma-separated addresses

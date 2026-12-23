@@ -96,7 +96,8 @@ You provide a domain and SMTP credentials. Everything else is derived:
 
 - Postgres password, session secret, session encryption key, the key that
   encrypts stored repository tokens, and the secrets the services share with each
-  other are generated with `openssl rand`.
+  other (api and collab, api and git-worker, mcp and api) are generated with
+  `openssl rand`.
 - An internal certificate authority plus mTLS keypairs for api, collab and git-worker.
 - TLS certificates for the public domain, via ACME, renewed automatically.
 - CORS origins, WebSocket allowed origins, the frontend URL and every internal
@@ -223,9 +224,13 @@ CORS never enters the picture:
 |--------------------------------------------------------------|--------------------|
 | `/collab*`                                                   | collab (WebSocket) |
 | `/api*`, `/auth*`, `/admin*`, `/projects*`                   | api                |
-| `/oauth*`, `/.well-known/oauth-*`, `/agent/v1*` (agents)     | api                |
+| `/oauth*`, `/.well-known/oauth-*` (assistants signing in)    | api                |
 | `/mcp*` (MCP assistants)                                     | mcp                |
-| everything else, including `/agent-consent` and `/device`    | web                |
+| everything else, including `/agent-consent`                  | web                |
+
+The api also serves `/agent/v1` and `/internal/agent/exchange`, for the MCP server
+alone. The edge has no route to either, so from outside both end at the web app's
+404 page.
 
 If you add a top-level Next.js route, check it against the API prefixes above —
 an overlap would be shadowed by the api.
@@ -248,16 +253,25 @@ Certificates are issued for the compose service names and expire after 825 days.
 
 ### The MCP server
 
-`mcp` serves MCP assistants at `/mcp`. It has no database, no storage and no internal channel: it is a client of
+`mcp` serves MCP assistants at `/mcp`. It has no database, no storage and no mTLS channel: it is a client of
 the agent interface, which it calls on the api's ordinary listener (`api:4000`) over the edge network, like web's
-server rendering does. So it holds no certificate and is not on the backend network. For each assistant session it
-exchanges the assistant's token for a short-lived one bound to its own key, generated at start and held in memory;
-a restart ends every session, and assistants reconnect. Its protected resource metadata,
+server rendering does. So it holds no certificate and is not on the backend network. It proves itself to the api with
+`ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`, which only these two services get; to any other caller the api's agent
+interface answers 404. For each assistant session it exchanges the assistant's token for a short-lived one held in
+memory; a restart ends every session, and assistants reconnect. Its protected resource metadata,
 `/.well-known/oauth-protected-resource/mcp`, is served by the api.
 
 A file sent through MCP travels as base64 inside JSON, a third larger than the file. The edge allows `/mcp` bodies of
 28 MiB, enough for the 20 MiB upload limit; raise both if you raise `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES`, and pass
 the same value to `mcp`.
+
+### What the api fetches for assistants
+
+Some programs identify themselves with a page their maker publishes. The api reads such a page over HTTPS through the
+`edge` network, which has a way out, when an administrator reviews the program and later at most once a day when
+someone connects it. If your host filters outbound traffic, allow the api HTTPS to those pages. The programs that
+come with AsciiDoCollab carry a copy of their page and work without it.
+[AI assistants](../CONFIGURATION.md#ai-assistants) lists them.
 
 ### Rotating secrets
 
@@ -273,6 +287,7 @@ timestamped backup first:
 ./docker/generate-secrets.sh --rotate session        # signs every user out
 ./docker/generate-secrets.sh --rotate collab-secret  # api <-> collab shared secret
 ./docker/generate-secrets.sh --rotate git-worker-secret  # api <-> git-worker shared secret
+./docker/generate-secrets.sh --rotate agent-secret   # api <-> mcp shared secret
 ./docker/generate-secrets.sh --rotate db-password    # see below
 ./docker/generate-secrets.sh --rotate all
 ```
@@ -288,6 +303,13 @@ services instead; a restart keeps the old values:
 
 ```bash
 docker compose -f docker/docker-compose.prod.yml up -d api collab git-worker
+```
+
+After `--rotate agent-secret`, recreate `api` and `mcp` together. Assistants stay
+connected and open a new session on their next request.
+
+```bash
+docker compose -f docker/docker-compose.prod.yml up -d api mcp
 ```
 
 `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` is never rotated. It encrypts the
@@ -358,6 +380,10 @@ docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 
 **Take a database backup first**, as with any schema change.
+
+`docker compose` stops with `run ./docker/generate-secrets.sh again to add it` when the new version needs a
+secret your `docker/.env` does not have. The script also drops `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`, which nothing
+reads any more.
 
 The `migrate` job runs `prisma migrate deploy`, which applies the reviewed,
 version-controlled migrations in `packages/db/prisma/migrations/`. It never
@@ -447,8 +473,9 @@ It stays readable only by you.
 - Only the reverse proxy is reachable from outside. The database publishes no
   port at all, and sits on a network with no route off the host.
 - The API, the collaboration server and the git worker authenticate each other with
-  mutual TLS (the MCP server uses none of their internal channels and holds no key), so no internal endpoint is usable by anything else on the host — including a
-  compromised web container.
+  mutual TLS, so no internal endpoint is usable by anything else on the host — including a
+  compromised web container. The MCP server uses none of those channels and holds no key;
+  it proves itself with a shared secret, over plain HTTP on the `edge` network.
 - HTTPS is obtained and renewed automatically, HTTP is redirected, and responses
   carry HSTS, a content-security policy, and clickjacking/MIME-sniffing
   protections.
@@ -516,14 +543,25 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
   current role, owners choose what agents may do per project, changes go through review unless the owners decide
   otherwise and the project has git history to return to, large deletions wait for a person, and daily quotas and the
   audit log bound and record what an agent does.
-- **Restarting `mcp` ends every MCP session.** Its DPoP key and the tokens it exchanged live only in its memory, so
+- **Restarting `mcp` ends every MCP session.** The tokens it exchanged live only in its memory, so
   each assistant has to reconnect, and opens a new session with its own token, after a restart or an upgrade.
-- **Run one `mcp` replica.** DPoP proofs sent to `/mcp` carry no server nonce, so replay protection there is the
-  set of proof ids `mcp` remembers in its own memory plus the proof's `iat`, which must lie within 60 seconds of
-  `mcp`'s clock either way. A proof id is remembered only once a live token came with it, so a caller with no
-  credentials cannot fill the set, and the set is capped (`ASCIIDOCOLLAB_MCP_MAX_REMEMBERED_PROOFS`). Each process
-  refuses only the replays it saw itself: with two replicas, a captured proof could be replayed once against the
-  other within its 120-second window. This stack runs one; share the replay store before scaling `mcp` out.
+- **Run one `mcp` replica.** A session lives in the memory of the process that opened it, and nothing sends an
+  assistant's next request to the same process. With two replicas, requests that reach the other one get a 404.
+- **A stolen access token works until it expires.** Assistants send plain Bearer tokens, as the MCP specification
+  requires. Someone who copies one can use it at `/mcp`, with the rights of its grant, for at most 10 minutes, or
+  until the grant is revoked. It works nowhere else, and it can't be renewed without the refresh token. If a refresh
+  token is copied and both copies are used, the grant is revoked. The edge log shows `REDACTED` in place of the
+  `Authorization` header; never set Caddy's `log_credentials`.
+- **Some programs are not proven to be what they say.** Cursor, Gemini CLI and Junie use a client ID that ships with
+  AsciiDoCollab and is public, so another program can use it too. A program that receives its access on the person's
+  own computer is not proven either, even with a published page: any program there can listen on that address. The
+  consent page says when a name is not verified and where access is sent, and asks people to go on only if they
+  started the connection themselves.
+- **The api makes HTTPS requests to addresses an administrator reviews.** A program that is not on the list names the
+  page that identifies it. The api fetches the page only when an administrator presses *Review*, and refreshes it at most
+  once a day after approval. It follows no redirect and connects to public addresses only, so a page can't point it at
+  your private network. It connects directly: an outbound proxy set with `HTTPS_PROXY` is not used. Where only a
+  proxy leads out, add such a program by hand.
 - **Narrowing a grant or changing a project's agent policy is checked at once.** Each open agent stream of the
   project rechecks its access immediately on the api process that handled the change, and within 30 seconds on any
   other, like a revocation.

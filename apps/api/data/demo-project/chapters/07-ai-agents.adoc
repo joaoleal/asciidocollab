@@ -24,9 +24,9 @@ own signed-in browser, and it records:
   projects") and, if you like, only some folders;
 * when it ends. Grants expire, and one unused for a month is revoked on its own.
 
-The agent never receives your password or your session. Its credentials expire
-within minutes, are bound to a key only the agent holds, and are renewed only
-while the grant lasts.
+The agent never receives your password or your session. Its access expires within
+ten minutes and is renewed only while the grant lasts. If somebody copies the key it
+renews with and uses it too, the grant ends and you are told.
 
 [#ai-never]
 === What an agent can never do
@@ -44,54 +44,59 @@ never:
 * see a project or folder outside its grant. To the agent, those do not exist.
 
 [#ai-connect]
-=== Connecting an agent
+=== Connecting an assistant
 
-There are two ways to approve an agent, and both end on the same consent page,
-which names the agent and lists each permission in plain words:
+You connect an assistant from the program you already use, such as Claude Code or
+Cursor. {product-name} calls such a program an agent.
 
-In the browser:: The agent opens {product-name} in your browser. You sign in if
-needed, choose the projects, folders and expiry, and approve.
-With a device code:: An agent without a browser, such as one running in a
-terminal, shows you a short code. Enter it on the *device code* page of
-{product-name}, then approve as above. The code works once and expires after
-ten minutes.
+. Open your *Account* page. Under *Connected agents*, choose
+*Connect an assistant*.
+. Pick your program. The page shows the exact command or settings for it, with the
+address of this {product-name} filled in and a button that copies them.
+. Add them to the program and start the connection there. Your browser opens
+{product-name}; sign in if needed.
+. Choose the projects, the folders, what the agent may do and when its access ends,
+then select *Allow*.
 
-Only agents an instance administrator has approved can be connected. You manage
-the agents you connected on your <<ai-connected,*Connected agents* page>>.
+NOTE: If your program is not on the list, choose *Another assistant*. It shows the
+address to add to the program as a remote MCP server, such as
+`https://docs.example.com/mcp`. An administrator may have to approve the program
+before you can connect it.
+
+[#ai-consent]
+=== Before you select Allow
+
+The page where you approve the agent tells you two things to check:
+
+Who it is:: *Verified* means the program's maker published a page that identifies
+it, and names the site that page is on. *Name not verified* means that the program
+only says what it is called.
+Where access is sent:: Either a website, or a program on your own computer.
+
+IMPORTANT: Select *Allow* only if you started this connection yourself. If the page
+opened without you asking for it, select *Deny*.
 
 [#ai-mcp]
-=== Connecting an MCP assistant
+=== What a connected assistant can use
 
-Assistants that speak the Model Context Protocol (MCP) connect to one address:
-the address of {product-name} followed by `/mcp`, such as
-`https://docs.example.com/mcp`. Add it to the assistant as a remote MCP server.
-The assistant must support MCP sign-in with DPoP-bound tokens.
+Assistants reach {product-name} through the Model Context Protocol (MCP). Yours
+sees what an agent can do as tools, such as `read_file`, `propose_changes` or
+`edit_file`, and your files as resources it can read and follow. The tools that
+delete, move or replace a file, and the one that asks for a push, are marked as
+destructive, so an assistant that checks with you before a risky step does so for
+these. File text and comments reach it marked as untrusted text that people wrote,
+which a well-behaved assistant reads as material and does not obey.
 
-The assistant needs nothing else. It learns from the address where to sign in,
-then sends you to the same consent page as any other agent, in your browser or
-with a device code. Once you approve, it works under that grant, with the same
-permissions, projects and folders, and the same project policies.
-
-The assistant sees what an agent can do as tools, such as `read_file`,
-`propose_changes` or `edit_file`, and your files as resources it can read and
-follow. The tools that delete, move or replace a file, and the one that asks for
-a push, are marked as destructive, so an assistant that checks with you before a
-risky step does so for these. File text and comments reach it marked as
-untrusted text that people wrote, which a well-behaved assistant reads as
-material and does not obey.
-
-The audit log records its work like any agent's, noting that it came through
-MCP. Pausing or revoking the grant on your *Connected agents* page cuts the
-assistant off at once.
+Pausing or revoking the grant on your *Connected agents* page cuts the assistant
+off at once.
 
 [#ai-connected]
 === Your connected agents
 
 The *Connected agents* section of your *Account* page lists every grant you gave.
 Search it by agent name, or filter it by the state of the grant or by the policy
-of its projects. At the top it shows the two addresses an agent may ask you for:
-the MCP server address and the device code page, each with a button that copies
-it.
+of its projects. *Connect an assistant* at the top <<ai-connect,connects another
+one>>.
 
 Each agent's card shows what it may do, the folders it may see, when the grant
 ends, when the agent last used it, and how many changes it made today out of its
