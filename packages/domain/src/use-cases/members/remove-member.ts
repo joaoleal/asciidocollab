@@ -29,7 +29,7 @@ export class RemoveMemberUseCase {
    * @param auditLogRepo - Records the removal and refused attempts.
    * @param endAgentGrant - Takes the project out of the member's agents' grants.
    * @param events - Tells the project's listeners that its members changed.
-   * @param logger - Receives an audit write that failed.
+   * @param logger - Receives an audit write that failed, and a failed second pass over the member's agents.
    */
   constructor(
     private readonly projectRepo: ProjectRepository,
@@ -42,7 +42,8 @@ export class RemoveMemberUseCase {
 
   /**
    * Removes a member from the project after verifying owner authorization. Their agents lose the project
-   * first; only once the membership is gone are the project's listeners told and the removal audited.
+   * first, and again once the membership is gone, for a grant approved in between; only then are the
+   * project's listeners told and the removal audited.
    *
    * @param actorId - The owner removing the member.
    * @param projectId - The project the member leaves.
@@ -110,11 +111,20 @@ export class RemoveMemberUseCase {
     // The member's agents lose the project for good, at once, and before the membership goes: if this
     // fails the member stays, nothing is announced or audited, and a retry finds only what is left to
     // end, since a grant that no longer covers the project is not touched again.
-    await this.endAgentGrant.removeMember(targetUserId, projectId, {
-      actorId,
-      ...(context === undefined ? {} : { context }),
-    });
+    const options = { actorId, ...(context === undefined ? {} : { context }) };
+    await this.endAgentGrant.removeMember(targetUserId, projectId, options);
     await this.projectMemberRepo.removeMember(projectId, targetUserId);
+    // A grant the member approved between the two steps still covers the project, so it is ended now that
+    // no new one can be. The membership is gone either way, so a failure here is logged, not returned.
+    try {
+      await this.endAgentGrant.removeMember(targetUserId, projectId, options);
+    } catch (error) {
+      this.logger?.warn('The removed member\'s agents could not be checked again for the project', {
+        error,
+        projectId: projectId.value,
+        userId: targetUserId.value,
+      });
+    }
 
     // Whoever holds the project's event stream checks its membership again, so theirs ends.
     this.events.publish(projectId, { type: 'members-changed' });
