@@ -39,6 +39,7 @@ function openSucceeds(server: AgentV1Server, deadline = LATER): Promise<(reason:
         userId: grant.userId,
         projectId: input.projectId,
         agentClientId: grant.agentClientId,
+        credentials: [{ tokenId: input.token.id, expiresAt: input.token.expiresAt }],
         close: input.close,
       };
       resolve(input.close);
@@ -147,6 +148,18 @@ describe('GET /agent/v1/projects/:projectId/events', () => {
       { name: 'access-revoked', data: { reason: 'grant_state' } },
     ]);
     expect(server.stubs.authorizeStreamEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the stream with the token the request was authenticated with, so revoking that token closes it', async () => {
+    const closeGiven = openSucceeds(server);
+    const responding = server.app.inject({ method: 'GET', url: URL, headers: AGENT_HEADERS });
+    const close = await closeGiven;
+    close('grant_state');
+    await responding;
+
+    expect(server.stubs.openStream).toHaveBeenCalledWith(
+      expect.objectContaining({ token: { id: 'stream-token', expiresAt: expect.any(Date), subjectTokenId: null } }),
+    );
   });
 
   it('marks a request’s text untrusted', async () => {

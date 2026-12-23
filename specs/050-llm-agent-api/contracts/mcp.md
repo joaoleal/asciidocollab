@@ -18,7 +18,10 @@
   `GET /agent/v1/me` must name the session's grant, or the session ends. A proof's `jti` is remembered only after the token is shown live, by the session or by an
   exchange the API accepted (the API refuses a forwarded proof it saw before), so a caller without a live token
   never fills the memory; a request naming an unknown session, or none, counts as a failed authentication. A revoked or expired MCP token is noticed
-  when its exchanged token, revoked with it, is refused.
+  when its exchanged token, revoked with it, is refused. A session that only listens learns it from the agent event
+  stream: the API closes a stream with `access-revoked` when the token it was opened with, or the MCP token that one was
+  exchanged from, is revoked; the server then calls `GET /me` with the token it holds, and a `401` ends the session
+  and every stream it holds.
 - Every call to the API, the exchange included, carries `X-Forwarded-For` with the agent's address as this server
   worked it out (the first `X-Forwarded-For` entry of a request from the edge proxy's own address,
   `ASCIIDOCOLLAB_MCP_TRUST_PROXY`, else the connecting address), never one the

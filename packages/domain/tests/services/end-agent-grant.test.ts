@@ -120,6 +120,7 @@ async function world() {
         userId: USER,
         projectId: PROJECT,
         agentClientId: CLIENT,
+        credentials: [],
         close: (reason) => closed.push({ id, reason }),
       },
       4,

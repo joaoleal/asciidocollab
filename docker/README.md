@@ -513,7 +513,11 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
 - **An open MCP event stream may keep delivering for up to 30 seconds after revocation.** `mcp` relays the api's
   event stream for the project, so it ends when the api closes that stream: at once on the api process that handled
   the change, and within 30 seconds on any other, the same limit as the api's own streams above. Every tool call and
-  resource read after the revocation is refused.
+  resource read after the revocation is refused. Revoking only the MCP token (RFC 7009) counts as a revocation too:
+  the api closes every stream opened with it or with a token exchanged from it, and `mcp` then finds the token it
+  holds refused and ends the session with all its streams. If that held token is already due for renewal (the
+  assistant sent nothing for about four minutes), `mcp` cannot tell without the assistant's credentials: the session
+  stays open, delivering nothing, until the assistant's next request is refused or the session's idle time ends it.
 - **The api counts MCP assistants apart by the address `mcp` forwards.** `mcp` calls the api directly and names the
   assistant's address, as Caddy gave it, in `X-Forwarded-For`. The api believes that header from `mcp`'s fixed
   address (`ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES`) and for two limits only: the failed-authentication limit

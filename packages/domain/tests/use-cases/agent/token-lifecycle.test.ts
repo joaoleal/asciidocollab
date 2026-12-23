@@ -186,6 +186,34 @@ describe('revoking a token', () => {
     expect(await auditActions(world)).toContain(AUDIT_AGENT_TOKEN_REVOKED);
   });
 
+  it('closes at once the event streams opened with the revoked access token, and leaves the others', async () => {
+    const world = await oauthWorld();
+    const { tokens, grant } = await connectedAgent(world);
+    const stored = await world.tokens.findByHash(hashCredential(tokens.accessToken));
+    if (stored === null) throw new Error('expected the access token');
+    const closed: string[] = [];
+    const register = (id: string, tokenIds: readonly string[]) =>
+      world.streams.tryRegister(
+        {
+          id,
+          grantId: grant.id,
+          userId: grant.userId,
+          projectId: PROJECT,
+          agentClientId: grant.agentClientId,
+          credentials: tokenIds.map((tokenId) => ({ tokenId, expiresAt: new Date(NOW.getTime() + 3_600_000) })),
+          close: (reason) => closed.push(`${id}:${reason}`),
+        },
+        10,
+      );
+    register('opened-with-it', [stored.id]);
+    register('exchanged-from-it', ['exchanged-token', stored.id]);
+    register('another-token', ['another-token']);
+
+    await world.revoke.execute({ credentials: PUBLIC, token: tokens.accessToken });
+
+    expect(closed.toSorted()).toEqual(['exchanged-from-it:grant_state', 'opened-with-it:grant_state']);
+  });
+
   it('answers success and changes nothing for an unknown token or another client’s token', async () => {
     const world = await oauthWorld();
     const { tokens, grant } = await connectedAgent(world);

@@ -8,7 +8,7 @@ import type { AgentGrantRepository } from '../ports/agent/agent-grant.repository
 import type { AgentTokenRepository } from '../ports/agent/agent-token.repository';
 import type { AuditLogRepository } from '../ports/admin/audit-log.repository';
 import type { ProjectEventPublisher } from '../ports/events/project-event-publisher';
-import type { AgentStreamSelector } from '../ports/events/stream-registry';
+import type { AgentWorkSelector } from '../ports/events/stream-registry';
 import type { Logger } from '../ports/observability/logger';
 import type { Clock } from '../ports/time/clock';
 import type { Result } from '../types/result';
@@ -252,7 +252,7 @@ export class EndAgentGrant {
     userId: UserId | null,
     projectId: ProjectId,
     reason: AgentGrantProjectRemovedReason,
-    selector: AgentStreamSelector,
+    selector: AgentWorkSelector,
     options: EndAgentGrantOptions,
   ): Promise<AgentGrant[]> {
     const changed = await this.deps.grants.markProjectRemoved(userId, projectId, reason, this.deps.clock.now());

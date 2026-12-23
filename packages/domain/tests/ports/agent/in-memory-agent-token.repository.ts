@@ -28,6 +28,11 @@ export class InMemoryAgentTokenRepository implements AgentTokenRepository {
   }
 
   /** @inheritdoc */
+  async findById(id: string): Promise<AgentTokenRecord | null> {
+    return this.tokens.get(id) ?? null;
+  }
+
+  /** @inheritdoc */
   async rotateRefresh(tokenHash: string, at: Date): Promise<RefreshRotation> {
     const token = this.find(tokenHash);
     if (token?.kind !== 'REFRESH') return { outcome: 'unknown' };

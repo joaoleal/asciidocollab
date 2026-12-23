@@ -4,6 +4,14 @@ import { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { UserId } from '../../value-objects/ids/user-id';
 
+/** A stored token an open stream depends on: revoking it ends the stream. */
+export interface AgentStreamCredential {
+  /** The token's row id. */
+  readonly tokenId: string;
+  /** When it expires; a token forgotten after this merely expired, and was not revoked. */
+  readonly expiresAt: Date;
+}
+
 /** One open agent event stream, indexed every way a revocation can name it. */
 export interface AgentStreamEntry {
   /** Unique id of this stream. */
@@ -16,6 +24,8 @@ export interface AgentStreamEntry {
   readonly projectId: ProjectId;
   /** The grant's client. */
   readonly agentClientId: AgentClientId;
+  /** The token the stream was opened with and, for one exchanged from another, that one too. */
+  readonly credentials: readonly AgentStreamCredential[];
   /**
    * Tells the agent why its access ended and ends the response. Called at most once, by the registry.
    *
@@ -32,7 +42,14 @@ export type AgentStreamSelector =
   | { readonly kind: 'member'; readonly userId: UserId; readonly projectId: ProjectId }
   | { readonly kind: 'grantInProject'; readonly grantId: AgentGrantId; readonly projectId: ProjectId }
   | { readonly kind: 'client'; readonly agentClientId: AgentClientId }
+  | { readonly kind: 'token'; readonly tokenId: string }
   | { readonly kind: 'all' };
+
+/**
+ * Which agents' work an end of access is about: every selector but a token, which names streams alone
+ * (an edit session belongs to a grant, not to the token it was opened with).
+ */
+export type AgentWorkSelector = Exclude<AgentStreamSelector, { readonly kind: 'token' }>;
 
 /**
  * The one registry of open agent event streams. Every trigger that ends or narrows an agent's access
@@ -103,6 +120,9 @@ export function streamMatches(entry: AgentStreamEntry, selector: AgentStreamSele
     }
     case 'client': {
       return entry.agentClientId.equals(selector.agentClientId);
+    }
+    case 'token': {
+      return entry.credentials.some((credential) => credential.tokenId === selector.tokenId);
     }
     case 'all': {
       return true;

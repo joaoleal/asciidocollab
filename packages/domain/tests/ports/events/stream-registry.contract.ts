@@ -18,6 +18,7 @@ export type StreamContractSelector =
   | { readonly kind: 'member'; readonly grant: StreamContractGrant; readonly project: StreamContractProject }
   | { readonly kind: 'grantInProject'; readonly grant: StreamContractGrant; readonly project: StreamContractProject }
   | { readonly kind: 'client'; readonly grant: StreamContractGrant }
+  | { readonly kind: 'token'; readonly token: string }
   | { readonly kind: 'all' };
 
 /** Drives one registry instance on behalf of the contract. */
@@ -30,9 +31,11 @@ export interface StreamRegistryContractDriver {
    * @param grant - The grant (and so the user and client) of the stream.
    * @param project - The project it watches.
    * @param cap - The cap passed to `tryRegister`.
+   * @param tokens - The ids of the tokens the stream depends on: the one it was opened with, and the one that
+   *   was exchanged for it; none when left out.
    * @returns What `tryRegister` answered.
    */
-  register(id: string, grant: StreamContractGrant, project: StreamContractProject, cap: number): boolean;
+  register(id: string, grant: StreamContractGrant, project: StreamContractProject, cap: number, tokens?: readonly string[]): boolean;
   /**
    * Calls `unregister`.
    *
@@ -117,6 +120,17 @@ export function describeStreamRegistryContract(makeDriver: () => StreamRegistryC
       }
       // The first grant held two streams; a third fits under a cap of 2 only if one of them closed.
       expect(driver.register('d', 'first', 'one', 2)).toBe(closed.includes('a') || closed.includes('b'));
+    });
+
+    it('closes the streams that depend on a token, whether opened with it or with a token exchanged from it', () => {
+      driver.register('a', 'first', 'one', 4, ['mcp-token']);
+      driver.register('b', 'first', 'one', 4, ['exchanged-token', 'mcp-token']);
+      driver.register('c', 'first', 'two', 4, ['other-token']);
+      driver.register('d', 'second', 'one', 4);
+
+      expect(driver.close({ kind: 'token', token: 'mcp-token' }, 'grant_state')).toBe(2);
+
+      expect(['a', 'b', 'c', 'd'].map((id) => driver.closedWith(id))).toEqual([['grant_state'], ['grant_state'], [], []]);
     });
 
     it('names each grant holding an open stream on a project once, and forgets it when its streams end', () => {

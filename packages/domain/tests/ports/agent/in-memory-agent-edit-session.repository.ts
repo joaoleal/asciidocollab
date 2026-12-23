@@ -3,7 +3,7 @@ import { AgentEditSession, AGENT_EDIT_SESSION_LIFETIME_MS, type AgentEditSession
 import type { AgentGrant } from '../../../src/entities/agent/agent-grant';
 import type { AgentEditSessionRepository } from '../../../src/ports/agent/agent-edit-session.repository';
 import type { AgentGrantRepository } from '../../../src/ports/agent/agent-grant.repository';
-import type { AgentStreamSelector } from '../../../src/ports/events/stream-registry';
+import type { AgentWorkSelector } from '../../../src/ports/events/stream-registry';
 import type { AgentEditSessionId } from '../../../src/value-objects/ids/agent-edit-session-id';
 import type { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
 import type { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
@@ -13,7 +13,7 @@ function changed(session: AgentEditSession, change: Partial<AgentEditSessionData
   return AgentEditSession.create({ id, grantId, projectId, fileNodeIds, lastSeen, activity, expiresAt, closedAt, createdAt, ...change });
 }
 
-function selects(selector: AgentStreamSelector, session: AgentEditSession, grant: AgentGrant | null): boolean {
+function selects(selector: AgentWorkSelector, session: AgentEditSession, grant: AgentGrant | null): boolean {
   switch (selector.kind) {
     case 'all': {
       return true;
@@ -85,7 +85,7 @@ export class InMemoryAgentEditSessionRepository implements AgentEditSessionRepos
     return session === null ? null : this.store(changed(session, { closedAt: now }));
   }
 
-  async closeAll(selector: AgentStreamSelector, now: Date): Promise<AgentEditSession[]> {
+  async closeAll(selector: AgentWorkSelector, now: Date): Promise<AgentEditSession[]> {
     const grants = new Map<string, AgentGrant | null>();
     for (const { grantId } of this.storage.values()) grants.set(grantId.value, await this.grants.findById(grantId));
     return [...this.storage.values()]

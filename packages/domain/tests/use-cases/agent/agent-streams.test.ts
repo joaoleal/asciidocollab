@@ -2,12 +2,40 @@ import { AuthorizeStreamEventUseCase, OpenAgentStreamUseCase, RecheckStreamUseCa
 import type { AgentRefusalReason } from '@asciidocollab/primitives';
 import type { AgentStreamAccess, OpenedAgentStream, ProjectEvent } from '../../../src';
 import { InMemoryStreamRegistry } from '../../ports/events/in-memory-stream-registry';
+import { InMemoryAgentTokenRepository } from '../../ports/agent/in-memory-agent-token.repository';
+import type { AgentTokenRecord } from '../../../src/ports/agent/agent-token.repository';
 import { GRANT, NOW, OTHER_PROJECT, PROJECT, UNGRANTED_PROJECT, USER, readWorld, uuid } from './agent-read-world';
 import type { ReadWorld, ReadWorldSetup } from './agent-read-world';
 
 const HOUR = 60 * 60 * 1000;
 const DEFAULT_LIMITS = { perGrantCap: 2, maxAgeMs: 2 * HOUR };
 const DOCS_ONLY: ReadWorldSetup = { grant: { pathPatterns: ['docs/**'] } };
+
+/**
+ * Builds a stored token of the grant.
+ *
+ * @param id - Its row id.
+ * @param change - Fields to set.
+ * @returns The record.
+ */
+function tokenRecord(id: string, change: Partial<AgentTokenRecord> = {}): AgentTokenRecord {
+  return {
+    id,
+    tokenHash: `hash-of-${id}`,
+    grantId: GRANT,
+    kind: 'ACCESS',
+    audience: 'AGENT_API',
+    jkt: 'thumbprint',
+    familyId: 'family',
+    expiresAt: new Date(NOW.getTime() + HOUR),
+    usedAt: null,
+    subjectTokenId: null,
+    ...change,
+  };
+}
+
+/** The token the streams of these tests are opened with. */
+const STREAM_TOKEN = tokenRecord('stream-token');
 
 /**
  * Builds the stream use cases over a read world.
@@ -21,12 +49,15 @@ const DOCS_ONLY: ReadWorldSetup = { grant: { pathPatterns: ['docs/**'] } };
 async function streamWorld(setup: ReadWorldSetup = {}, limits: { perGrantCap: number; maxAgeMs: number } = DEFAULT_LIMITS) {
   const world = await readWorld(setup);
   const streams = new InMemoryStreamRegistry();
+  const tokens = new InMemoryAgentTokenRepository();
+  await tokens.save(STREAM_TOKEN);
   const authorizer = world.dependencies.authorizer;
   return {
     world,
     streams,
-    open: new OpenAgentStreamUseCase({ authorizer, streams, clock: world.clock, limits, activity: world.dependencies }),
-    recheck: new RecheckStreamUseCase({ authorizer, streams }),
+    tokens,
+    open: new OpenAgentStreamUseCase({ authorizer, streams, tokens, clock: world.clock, limits, activity: world.dependencies }),
+    recheck: new RecheckStreamUseCase({ authorizer, streams, tokens, clock: world.clock }),
     authorizeEvent: new AuthorizeStreamEventUseCase({ fileNodes: world.fileNodes, documents: world.documents }),
   };
 }
@@ -39,12 +70,13 @@ async function streamWorld(setup: ReadWorldSetup = {}, limits: { perGrantCap: nu
  * @param projectId - The project, the granted one by default.
  * @returns The outcome and the reasons the stream was closed with.
  */
-async function openStream(open: OpenAgentStreamUseCase, id: string, projectId = PROJECT) {
+async function openStream(open: OpenAgentStreamUseCase, id: string, projectId = PROJECT, token: AgentTokenRecord = STREAM_TOKEN) {
   const closed: AgentRefusalReason[] = [];
   const result = await open.execute({
     principal: { grantId: GRANT },
     projectId,
     streamId: id,
+    token: { id: token.id, expiresAt: token.expiresAt, subjectTokenId: token.subjectTokenId },
     close: (reason) => closed.push(reason),
   });
   return { result, closed };
@@ -63,6 +95,31 @@ function opened(outcome: { result: Awaited<ReturnType<OpenAgentStreamUseCase['ex
 }
 
 describe('OpenAgentStreamUseCase', () => {
+  it('records the token the stream was opened with, and the one it was exchanged from', async () => {
+    const { open, tokens } = await streamWorld();
+    const mcpToken = tokenRecord('mcp-token', { audience: 'MCP', expiresAt: new Date(NOW.getTime() + 3 * HOUR) });
+    const exchanged = tokenRecord('exchanged-token', { subjectTokenId: mcpToken.id, expiresAt: new Date(NOW.getTime() + 5 * 60 * 1000) });
+    await tokens.save(mcpToken);
+    await tokens.save(exchanged);
+
+    const stream = opened(await openStream(open, 's1', PROJECT, exchanged));
+
+    expect(stream.entry.credentials).toEqual([
+      { tokenId: exchanged.id, expiresAt: exchanged.expiresAt },
+      { tokenId: mcpToken.id, expiresAt: mcpToken.expiresAt },
+    ]);
+  });
+
+  it('refuses a stream whose token was exchanged from one revoked since', async () => {
+    const { open, streams } = await streamWorld();
+    const exchanged = tokenRecord('exchanged-token', { subjectTokenId: 'revoked-mcp-token' });
+
+    const outcome = await openStream(open, 's1', PROJECT, exchanged);
+
+    expect(outcome.result.success ? null : outcome.result.error.refusal.reason).toBe('grant_state');
+    expect(streams.openIds()).toEqual([]);
+  });
+
   it('registers an authorized stream with a two-hour deadline', async () => {
     const { open, streams } = await streamWorld();
     const stream = opened(await openStream(open, 's1'));
@@ -164,6 +221,39 @@ describe('RecheckStreamUseCase', () => {
     expect(await recheck.execute({ entry: stream.entry, principal: { grantId: GRANT } })).toBeNull();
     expect(outcome.closed).toEqual([reason]);
     expect(streams.openIds()).toEqual([]);
+  });
+
+  it('closes a stream whose token, or the token it was exchanged from, was revoked on another server', async () => {
+    for (const revoked of ['exchanged-token', 'mcp-token']) {
+      const { open, recheck, streams, tokens } = await streamWorld();
+      const mcpToken = tokenRecord('mcp-token', { audience: 'MCP', expiresAt: new Date(NOW.getTime() + 3 * HOUR) });
+      const exchanged = tokenRecord('exchanged-token', { subjectTokenId: mcpToken.id });
+      await tokens.save(mcpToken);
+      await tokens.save(exchanged);
+      const outcome = await openStream(open, 's1', PROJECT, exchanged);
+      const stream = opened(outcome);
+      await tokens.revoke(revoked === 'mcp-token' ? mcpToken.tokenHash : exchanged.tokenHash);
+
+      expect(await recheck.execute({ entry: stream.entry, principal: { grantId: GRANT } })).toBeNull();
+      expect(outcome.closed).toEqual(['grant_state']);
+      expect(streams.openIds()).toEqual([]);
+    }
+  });
+
+  it('keeps a stream open after its short-lived token merely expired and was forgotten', async () => {
+    const { open, recheck, streams, tokens, world } = await streamWorld();
+    const mcpToken = tokenRecord('mcp-token', { audience: 'MCP', expiresAt: new Date(NOW.getTime() + 3 * HOUR) });
+    const exchanged = tokenRecord('exchanged-token', { subjectTokenId: mcpToken.id, expiresAt: new Date(NOW.getTime() + 5 * 60 * 1000) });
+    await tokens.save(mcpToken);
+    await tokens.save(exchanged);
+    const outcome = await openStream(open, 's1', PROJECT, exchanged);
+    const stream = opened(outcome);
+    world.clock.set(new Date(NOW.getTime() + 10 * 60 * 1000));
+    await tokens.expireBefore(world.clock.now());
+
+    expect(await recheck.execute({ entry: stream.entry, principal: { grantId: GRANT } })).not.toBeNull();
+    expect(outcome.closed).toEqual([]);
+    expect(streams.openIds()).toEqual(['s1']);
   });
 });
 

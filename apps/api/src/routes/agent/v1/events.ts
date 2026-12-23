@@ -120,7 +120,9 @@ export async function agentEventsRoutes(app: FastifyInstance): Promise<void> {
         end();
       };
 
-      const opened = await agent.openStream.execute({ principal, projectId, streamId: randomUUID(), close, context });
+      const token = request.agentAuth?.token;
+      if (token === undefined) throw new Error('agent route reached without agent authentication');
+      const opened = await agent.openStream.execute({ principal, projectId, streamId: randomUUID(), token, close, context });
       if (!opened.success) {
         const { refusal } = opened.error;
         if (refusal.reason === 'limit') {

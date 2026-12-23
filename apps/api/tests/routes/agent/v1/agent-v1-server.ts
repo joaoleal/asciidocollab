@@ -138,7 +138,14 @@ export function authenticatedAgent(): AuthenticatedAgent {
     },
     new Timestamps(at, at),
   );
-  return { principal: { grantId: grant.id }, grant, client, jkt: 'thumbprint', via: 'agent' };
+  return {
+    principal: { grantId: grant.id },
+    grant,
+    client,
+    jkt: 'thumbprint',
+    via: 'agent',
+    token: { id: 'stream-token', expiresAt: new Date(at.getTime() + 3_600_000), subjectTokenId: null },
+  };
 }
 
 /** The refusal a missing or out-of-grant resource gets. */

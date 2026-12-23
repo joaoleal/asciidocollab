@@ -216,7 +216,7 @@ describe('approving a binary replacement', () => {
     const { file, actionId } = await replaceWaits(world);
     const asset = await world.assets.findById(file);
     if (asset === null) throw new Error('no asset');
-    await world.files.fileTree.uploads.replaceContent(USER, PROJECT, file, asset.mimeType, Buffer.from('a person’s picture'));
+    await world.files.fileTree.uploads.replaceContent(USER, PROJECT, file, asset.mimeType, Buffer.from('a person’s picture'), asset.sha256 ?? '');
     expect(await world.approve(actionId)).toMatchObject({ success: true, value: { state: 'FAILED' } });
     const stored = await world.stored('cover.png');
     expect(stored?.toString()).toBe('a person’s picture');

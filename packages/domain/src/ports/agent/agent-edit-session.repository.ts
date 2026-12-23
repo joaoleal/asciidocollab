@@ -3,7 +3,7 @@ import type { AgentEditSession } from '../../entities/agent/agent-edit-session';
 import type { AgentEditSessionId } from '../../value-objects/ids/agent-edit-session-id';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
-import type { AgentStreamSelector } from '../events/stream-registry';
+import type { AgentWorkSelector } from '../events/stream-registry';
 
 /**
  * The files agents work on now. A session that expired counts as closed for every method. Each change is
@@ -87,7 +87,7 @@ export interface AgentEditSessionRepository {
    * @returns The sessions this call closed.
    * @throws {Error} Only on a storage failure.
    */
-  closeAll(selector: AgentStreamSelector, now: Date): Promise<AgentEditSession[]>;
+  closeAll(selector: AgentWorkSelector, now: Date): Promise<AgentEditSession[]>;
 
   /**
    * Deletes the sessions that are closed or expired; the audit log keeps what happened in them.

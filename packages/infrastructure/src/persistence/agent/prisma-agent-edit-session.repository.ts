@@ -8,7 +8,7 @@ import {
   FileNodeId,
   ProjectId,
 } from '@asciidocollab/domain';
-import type { AgentEditSessionRepository, AgentStreamSelector } from '@asciidocollab/domain';
+import type { AgentEditSessionRepository, AgentWorkSelector } from '@asciidocollab/domain';
 import type { AgentActivity } from '@asciidocollab/primitives';
 import { serializable } from '../serializable-transaction';
 import { fromJsonObjectColumn } from './json-column';
@@ -44,7 +44,7 @@ function openAt(now: Date): Prisma.AgentEditSessionWhereInput {
 }
 
 /** Narrows a query to the sessions a selector names. */
-function selected(selector: AgentStreamSelector): Prisma.AgentEditSessionWhereInput {
+function selected(selector: AgentWorkSelector): Prisma.AgentEditSessionWhereInput {
   switch (selector.kind) {
     case 'grant': {
       return { grantId: selector.grantId.value };
@@ -198,7 +198,7 @@ export class PrismaAgentEditSessionRepository implements AgentEditSessionReposit
    * @returns The sessions this call closed.
    * @throws {Error} Only on a storage failure.
    */
-  async closeAll(selector: AgentStreamSelector, now: Date): Promise<AgentEditSession[]> {
+  async closeAll(selector: AgentWorkSelector, now: Date): Promise<AgentEditSession[]> {
     return this.closeWhere(selected(selector), now);
   }
 

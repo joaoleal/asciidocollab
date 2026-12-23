@@ -1,3 +1,4 @@
+import type { AgentStreamToken } from './open-agent-stream';
 import type { AgentTokenAudience } from '@asciidocollab/primitives';
 import type { AgentClient } from '../../entities/agent/agent-client';
 import type { AgentGrant } from '../../entities/agent/agent-grant';
@@ -46,6 +47,8 @@ export interface AuthenticatedAgent {
   readonly jkt: string;
   /** `mcp` when the token was exchanged for an MCP token, so the MCP server makes the request for the agent. */
   readonly via: 'agent' | 'mcp';
+  /** The stored token presented, which an event stream opened with it depends on. */
+  readonly token: AgentStreamToken;
 }
 
 /** The stores and services authentication reads. */
@@ -129,6 +132,6 @@ export class AuthenticateAgentRequestUseCase {
     }
     const used = grant.recordUse(now);
     if (used !== grant) await this.deps.grants.recordUse(grant.id, now);
-    return { success: true, value: { principal: { grantId: grant.id }, grant: used, client, jkt: proof.value.jkt, via: token.subjectTokenId === null ? 'agent' : 'mcp' } };
+    return { success: true, value: { principal: { grantId: grant.id }, grant: used, client, jkt: proof.value.jkt, via: token.subjectTokenId === null ? 'agent' : 'mcp', token: { id: token.id, expiresAt: token.expiresAt, subjectTokenId: token.subjectTokenId } } };
   }
 }

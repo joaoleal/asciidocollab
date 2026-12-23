@@ -4,6 +4,7 @@ import type { AuditLogRepository } from '../../ports/admin/audit-log.repository'
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { AgentTokenRepository } from '../../ports/agent/agent-token.repository';
+import type { StreamRegistry } from '../../ports/events/stream-registry';
 import type { Logger } from '../../ports/observability/logger';
 import { hashCredential } from '../../services/agent-credentials';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
@@ -33,6 +34,8 @@ export interface RevokeAgentTokenDependencies {
   readonly grants: AgentGrantRepository;
   /** Ends the grant when its refresh token is revoked. */
   readonly endAgentGrant: EndAgentGrant;
+  /** Open event streams, closed at once when a token they depend on is revoked. */
+  readonly streams: Pick<StreamRegistry, 'close'>;
   /** The audit log. */
   readonly auditLogs: AuditLogRepository;
   /** Sink for an audit write that failed. */
@@ -41,7 +44,8 @@ export interface RevokeAgentTokenDependencies {
 
 /**
  * Revokes a token its client presents (RFC 7009). Revoking a refresh token ends the whole grant
- * (`TOKEN_REVOKED`); revoking an access token removes it and every token exchanged from it. An unknown
+ * (`TOKEN_REVOKED`); revoking an access token removes it and every token exchanged from it, and closes the
+ * event streams opened with any of them on this server (another server's re-check closes its own). An unknown
  * token, or one issued to another client, is answered as a success with nothing changed. Stays available
  * while agents are off, so a client can always end what it started.
  */
@@ -73,6 +77,7 @@ export class RevokeAgentTokenUseCase {
       return done;
     }
     if ((await this.deps.tokens.revoke(hash)) === null) return done;
+    this.deps.streams.close({ kind: 'token', tokenId: stored.id }, 'grant_state');
     await recordAuditSuccess(
       this.deps.auditLogs,
       {

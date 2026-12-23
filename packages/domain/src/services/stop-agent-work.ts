@@ -1,7 +1,7 @@
 import type { AgentRefusalReason } from '@asciidocollab/primitives';
 import type { AgentEditSession } from '../entities/agent/agent-edit-session';
 import type { AgentEditSessionRepository } from '../ports/agent/agent-edit-session.repository';
-import type { AgentStreamSelector, StreamRegistry } from '../ports/events/stream-registry';
+import type { AgentWorkSelector, StreamRegistry } from '../ports/events/stream-registry';
 import type { Logger } from '../ports/observability/logger';
 import type { CollaborativeDocumentService } from '../ports/storage/collaborative-document-service';
 import type { Clock } from '../ports/time/clock';
@@ -44,7 +44,7 @@ export class StopAgentWork {
    * @param reason - What a listening agent is told.
    * @returns Once people no longer see the agents, or the live side did not answer.
    */
-  async stop(selector: AgentStreamSelector, reason: AgentRefusalReason): Promise<void> {
+  async stop(selector: AgentWorkSelector, reason: AgentRefusalReason): Promise<void> {
     const { streams, sessions, clock, logger } = this.dependencies;
     streams.close(selector, reason);
     let ended: AgentEditSession[];

@@ -300,7 +300,7 @@ export type {
 
 // events/
 export type { AgentFileChangeKind, ProjectEvent, ProjectEventPublisher } from './events/project-event-publisher';
-export type { AgentStreamEntry, StreamRegistry, AgentStreamSelector } from './events/stream-registry';
+export type { AgentStreamCredential, AgentStreamEntry, StreamRegistry, AgentStreamSelector, AgentWorkSelector } from './events/stream-registry';
 export { streamMatches } from './events/stream-registry';
 
 // time/

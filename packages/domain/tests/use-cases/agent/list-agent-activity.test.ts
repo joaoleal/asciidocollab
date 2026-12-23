@@ -123,7 +123,7 @@ describe('ListAgentActivityUseCase', () => {
   it('counts a project the agent only listens to, and leaves out one the user can no longer see', async () => {
     const world = await setUp();
     const { id: grantId, userId, agentClientId } = world.grant;
-    world.streams.tryRegister({ id: 's', grantId, userId, projectId: SECOND_PROJECT, agentClientId, close: () => undefined }, 5);
+    world.streams.tryRegister({ id: 's', grantId, userId, projectId: SECOND_PROJECT, agentClientId, credentials: [], close: () => undefined }, 5);
     expect(await world.list()).toMatchObject({ success: true, value: { now: [] } });
     expect(world.asked).toEqual([SECOND_PROJECT.value]);
   });

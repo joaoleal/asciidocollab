@@ -70,6 +70,16 @@ export class PrismaAgentTokenRepository implements AgentTokenRepository {
   }
 
   /**
+   * @param id - The token's row id.
+   * @returns The token, or null.
+   * @throws {Error} Only on a storage failure.
+   */
+  async findById(id: string): Promise<AgentTokenRecord | null> {
+    const row = await this.prisma.agentToken.findUnique({ where: { id } });
+    return row === null ? null : toRecord(row);
+  }
+
+  /**
    * @param tokenHash - Hex SHA-256 of the presented refresh token.
    * @param at - When the renewal is made.
    * @returns What the renewal found.

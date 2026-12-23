@@ -254,7 +254,7 @@ export async function oauthWorld() {
     verifyUserCode: new VerifyUserCodeUseCase({ devices, clients, attempts, consentRequests, clock }),
     pollDevice: new PollDeviceTokenUseCase({ clients, devices, grants, issueTokens, settings, clock }),
     refresh: new RefreshAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, issueTokens, settings, auditLogs, clock }),
-    revoke: new RevokeAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, auditLogs }),
+    revoke: new RevokeAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, streams, auditLogs }),
     introspect: new IntrospectAgentTokenUseCase({ clients, tokens, grants, settings, auditLogs, clock, addresses: ADDRESSES }),
     authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, settings, dpop, endAgentGrant, clock }),
     exchangeMcp: new ExchangeMcpTokenUseCase({

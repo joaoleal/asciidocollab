@@ -24,7 +24,7 @@ function stream(id: string, grantId: AgentGrantId, userId: UserId, projectId: Pr
   const reasons: AgentRefusalReason[] = [];
   return {
     reasons,
-    entry: { id, grantId, userId, projectId, agentClientId, close: (reason) => reasons.push(reason) },
+    entry: { id, grantId, userId, projectId, agentClientId, credentials: [], close: (reason) => reasons.push(reason) },
   };
 }
 
@@ -112,16 +112,20 @@ describeStreamRegistryContract(() => {
       case 'client': {
         return { kind: 'client', agentClientId: grants[selector.grant].agentClientId };
       }
+      case 'token': {
+        return { kind: 'token', tokenId: selector.token };
+      }
       case 'all': {
         return { kind: 'all' };
       }
     }
   };
   return {
-    register(id, grant, project, cap) {
+    register(id, grant, project, cap, tokens = []) {
       const reasons: string[] = [];
       closed.set(id, reasons);
-      return registry.tryRegister({ id, ...grants[grant], projectId: projects[project], close: (reason) => reasons.push(reason) }, cap);
+      const credentials = tokens.map((tokenId) => ({ tokenId, expiresAt: new Date('2099-01-01T00:00:00.000Z') }));
+      return registry.tryRegister({ id, ...grants[grant], projectId: projects[project], credentials, close: (reason) => reasons.push(reason) }, cap);
     },
     unregister: (id) => registry.unregister(id),
     close: (selector, reason) => registry.close(selectorFor(selector), reason),

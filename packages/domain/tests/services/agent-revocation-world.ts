@@ -110,6 +110,7 @@ export async function agentRevocationWorld() {
             userId,
             projectId,
             agentClientId: AGENT_CLIENT,
+            credentials: [],
             close: (reason) => closed.push({ id: streamId, reason }),
           },
           4,

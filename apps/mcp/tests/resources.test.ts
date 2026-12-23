@@ -247,6 +247,37 @@ describe('the MCP resources of project files', () => {
     expect(updated).toEqual([]);
     expect(h.api.calls.filter((call) => call.url.endsWith('/events'))).toHaveLength(1);
   });
+
+  it('keeps the session when access to one project ends while its token still works', async () => {
+    const { client } = await h.connect(h.agent(GRANT));
+    await client.subscribeResource({ uri: uri(TEXT_FILE) });
+    await until(() => streams.length === 1);
+
+    streams[0]?.write(`event: access-revoked\ndata: ${JSON.stringify({ reason: 'role' })}\n\n`);
+    streams[0]?.end();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(h.mcp.sessionCount()).toBe(1);
+    await client.close();
+  });
+
+  it('ends the session, and with it every stream it holds, once the MCP token it was opened with is revoked', async () => {
+    const agent = h.agent(GRANT);
+    const { client, transport } = await h.connect(agent);
+    await client.subscribeResource({ uri: uri(TEXT_FILE) });
+    await until(() => streams.length === 1);
+
+    h.api.revokeMcpToken(agent.token);
+    streams[0]?.write(`event: access-revoked\ndata: ${JSON.stringify({ reason: 'grant_state' })}\n\n`);
+    streams[0]?.end();
+
+    await until(() => h.mcp.sessionCount() === 0);
+    const after = await fetch(h.localUrl, {
+      method: 'GET',
+      headers: { accept: 'text/event-stream', 'mcp-session-id': transport.sessionId ?? '', ...h.authHeaders(agent, 'GET') },
+    });
+    expect(after.status).toBe(404);
+  });
 });
 
 describe('uploading through the MCP server', () => {

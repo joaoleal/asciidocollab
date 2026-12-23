@@ -16,7 +16,7 @@ async function setUp(pathPatterns: string[] = []) {
   const closed: string[] = [];
   const watch = (name: string, projectId: ProjectId): void => {
     const { id: grantId, userId, agentClientId } = grant;
-    world.streams.tryRegister({ id: name, grantId, userId, projectId, agentClientId, close: (reason) => closed.push(`${name}:${reason}`) }, 5);
+    world.streams.tryRegister({ id: name, grantId, userId, projectId, agentClientId, credentials: [], close: (reason) => closed.push(`${name}:${reason}`) }, 5);
   };
   watch('first', PROJECT);
   watch('second', SECOND_PROJECT);

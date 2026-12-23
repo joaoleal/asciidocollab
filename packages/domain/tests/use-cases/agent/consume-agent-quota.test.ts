@@ -75,7 +75,7 @@ async function world(editsPerDay = 2) {
   );
   const closed: AgentRefusalReason[] = [];
   streams.tryRegister(
-    { id: 's', grantId: GRANT, userId: USER, projectId: PROJECT, agentClientId: CLIENT, close: (reason) => closed.push(reason) },
+    { id: 's', grantId: GRANT, userId: USER, projectId: PROJECT, agentClientId: CLIENT, credentials: [], close: (reason) => closed.push(reason) },
     4,
   );
   const endAgentGrant = new EndAgentGrant({

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentEditSession, AgentEditSessionRepository, AgentStreamSelector } from '../../../src';
+import type { AgentEditSession, AgentEditSessionRepository, AgentWorkSelector } from '../../../src';
 import type {
   AgentEditSessionContractDriver,
   SessionFile,
@@ -53,7 +53,7 @@ export function agentEditSessionDriver(domain: Domain, repository: AgentEditSess
     expiresAt: session.expiresAt,
   });
   const snapshotOrNull = (session: AgentEditSession | null): SessionSnapshot | null => (session === null ? null : snapshot(session));
-  const select = (selector: SessionSelector): AgentStreamSelector => {
+  const select = (selector: SessionSelector): AgentWorkSelector => {
     switch (selector.kind) {
       case 'grant': {
         return { kind: 'grant', grantId: grantOf(selector.grant) };

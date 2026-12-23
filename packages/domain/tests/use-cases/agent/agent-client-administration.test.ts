@@ -56,7 +56,7 @@ function administration(world: OAuthWorld) {
 function openStream(world: OAuthWorld, grantId: Parameters<OAuthWorld['streams']['tryRegister']>[0]['grantId']): AgentRefusalReason[] {
   const closed: AgentRefusalReason[] = [];
   world.streams.tryRegister(
-    { id: 'stream-1', grantId, userId: USER, projectId: PROJECT, agentClientId: PUBLIC_CLIENT, close: (reason) => closed.push(reason) },
+    { id: 'stream-1', grantId, userId: USER, projectId: PROJECT, agentClientId: PUBLIC_CLIENT, credentials: [], close: (reason) => closed.push(reason) },
     4,
   );
   return closed;

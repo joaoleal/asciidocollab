@@ -35,6 +35,12 @@ export interface ResourceHost extends ToolHost {
    * @returns Their ids.
    */
   projects(): readonly string[];
+  /**
+   * Asks whether the session's token still works, after an event stream was closed with access revoked:
+   * the agent interface closes a stream also when the token it was opened with is revoked, and then the
+   * session ends, with every stream it holds.
+   */
+  accessEnded(): void;
 }
 
 /** Controls the subscriptions of one session. */
@@ -210,6 +216,7 @@ export function registerResources(
         revoked = true;
         project.files.clear();
         drop(projectId);
+        host.accessEnded();
         return;
       }
       if (name !== 'file-changed') return;

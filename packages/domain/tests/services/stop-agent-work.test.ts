@@ -38,7 +38,7 @@ async function setUp() {
   }
   const streams = new InMemoryStreamRegistry();
   const closed: AgentRefusalReason[] = [];
-  streams.tryRegister({ id: 's', grantId: GRANT, userId: USER, projectId: PROJECT, agentClientId: CLIENT, close: (reason) => closed.push(reason) }, 4);
+  streams.tryRegister({ id: 's', grantId: GRANT, userId: USER, projectId: PROJECT, agentClientId: CLIENT, credentials: [], close: (reason) => closed.push(reason) }, 4);
   const world = agentWorkWorld({ streams, grants, clock });
   await world.openSession(GRANT, PROJECT, 1);
   await world.openSession(GRANT, OTHER_PROJECT, 2);

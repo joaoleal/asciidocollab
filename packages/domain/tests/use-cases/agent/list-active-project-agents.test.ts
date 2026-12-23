@@ -186,6 +186,7 @@ function listen(world: ActiveWorld, grant: AgentGrant): void {
     userId: grant.userId,
     projectId: PROJECT,
     agentClientId: grant.agentClientId,
+    credentials: [],
     close: () => undefined,
   };
   world.streams.tryRegister(entry, 10);

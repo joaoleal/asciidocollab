@@ -1,5 +1,6 @@
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
-import type { AgentStreamEntry, StreamRegistry } from '../../ports/events/stream-registry';
+import type { AgentStreamCredential, AgentStreamEntry, StreamRegistry } from '../../ports/events/stream-registry';
+import type { AgentTokenRepository } from '../../ports/agent/agent-token.repository';
 import type { Clock } from '../../ports/time/clock';
 import type { AgentAuthorizer, AgentPrincipal } from '../../services/agent-authorizer';
 import type { RequestContext } from '../../types/request-context';
@@ -19,6 +20,16 @@ export interface AgentStreamLimits {
   readonly maxAgeMs: number;
 }
 
+/** The stored token a stream is opened with, as authentication found it. */
+export interface AgentStreamToken {
+  /** Its row id. */
+  readonly id: string;
+  /** When it expires. */
+  readonly expiresAt: Date;
+  /** For a token exchanged from another (an MCP server's), that token's row id; null otherwise. */
+  readonly subjectTokenId: string | null;
+}
+
 /** What opening a stream needs from the delivery code. */
 export interface OpenAgentStreamInput {
   /** The grant the credential carries. */
@@ -27,6 +38,8 @@ export interface OpenAgentStreamInput {
   readonly projectId: ProjectId;
   /** A fresh id for the stream. */
   readonly streamId: string;
+  /** The token the request was authenticated with; revoking it, or the token it was exchanged from, ends the stream. */
+  readonly token: AgentStreamToken;
   /**
    * Tells the agent its access ended and ends the response; the registry calls it at most once.
    *
@@ -50,6 +63,9 @@ export interface OpenedAgentStream {
 /** The detail an agent gets when its grant already holds every stream it may. */
 const CAP_DETAIL = 'This agent already holds as many open event streams as its grant allows; close one first.';
 
+/** The detail an agent gets when the token its stream's token was exchanged from is gone. */
+const REVOKED_DETAIL = 'The token this one was exchanged from was revoked; sign in again.';
+
 /**
  * Opens an agent's event stream on a project: authorizes it, then registers it in the one stream
  * registry, within the grant's cap, so every revocation trigger can close it at once. The stream's
@@ -60,6 +76,7 @@ export class OpenAgentStreamUseCase {
    * @param dependencies - The authorizer, the registry, the clock, the limits and the activity report.
    * @param dependencies.authorizer - Decides whether the grant may watch the project.
    * @param dependencies.streams - The registry the stream joins.
+   * @param dependencies.tokens - Where the token a stream's token was exchanged from is looked up.
    * @param dependencies.clock - The opening time, from which the deadline counts.
    * @param dependencies.limits - The per-grant cap and the maximum age.
    * @param dependencies.activity - Where the opening counts as the agent's request in the project.
@@ -68,6 +85,7 @@ export class OpenAgentStreamUseCase {
     private readonly dependencies: {
       readonly authorizer: AgentAuthorizer;
       readonly streams: StreamRegistry;
+      readonly tokens: Pick<AgentTokenRepository, 'findById'>;
       readonly clock: Clock;
       readonly limits: AgentStreamLimits;
       readonly activity: ActivityReportDependencies;
@@ -78,14 +96,16 @@ export class OpenAgentStreamUseCase {
    * Opens one stream.
    *
    * @param input - The grant, the project, the stream id and how to close it.
-   * @returns The registered stream with its deadline, or a refusal: the authorizer's, or `limit` when
-   *   the grant already holds its cap of streams.
+   * @returns The registered stream with its deadline, or a refusal: the authorizer's, `limit` when the
+   *   grant already holds its cap of streams, or `grant_state` when the token was exchanged from one gone.
    * @throws {Error} Only on a storage failure.
    */
   async execute(input: OpenAgentStreamInput): Promise<Result<OpenedAgentStream, AgentRefusedError>> {
     const { authorizer, streams, clock, limits, activity } = this.dependencies;
     const access = await authorizeAgentStream(authorizer, input.principal, input.projectId, input.context);
     if (!access.success) return access;
+    const credentials = await this.credentialsOf(input.token);
+    if (credentials === null) return { success: false, error: new AgentRefusedError(AgentRefusal.create('grant_state', REVOKED_DETAIL)) };
     const { grant } = access.value;
     const entry: AgentStreamEntry = {
       id: input.streamId,
@@ -93,6 +113,7 @@ export class OpenAgentStreamUseCase {
       userId: grant.userId,
       projectId: input.projectId,
       agentClientId: grant.agentClientId,
+      credentials,
       close: input.close,
     };
     if (!streams.tryRegister(entry, limits.perGrantCap)) {
@@ -105,5 +126,18 @@ export class OpenAgentStreamUseCase {
     const oldest = clock.now().getTime() + limits.maxAgeMs;
     const deadline = new Date(Math.min(oldest, grant.expiresAt.getTime()));
     return { success: true, value: { entry, access: access.value, deadline } };
+  }
+
+  /**
+   * Lists the tokens the stream depends on: its own, and the one it was exchanged from.
+   *
+   * @param token - The stream's token.
+   * @returns The tokens, or null when the one it was exchanged from is gone.
+   */
+  private async credentialsOf(token: AgentStreamToken): Promise<AgentStreamCredential[] | null> {
+    const own = { tokenId: token.id, expiresAt: token.expiresAt };
+    if (token.subjectTokenId === null) return [own];
+    const subject = await this.dependencies.tokens.findById(token.subjectTokenId);
+    return subject === null ? null : [own, { tokenId: subject.id, expiresAt: subject.expiresAt }];
   }
 }

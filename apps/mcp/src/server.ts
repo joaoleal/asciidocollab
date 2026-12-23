@@ -504,6 +504,16 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       stream: async (path: string, auth: AuthInfo | undefined, signal: AbortSignal) => session.api.stream(path, subjectOf(auth), signal),
       uploadLimit: () => session.uploadLimit,
       projects: () => session.projects,
+      accessEnded: () => {
+        // The held token, within its renewal time, refused: it, or the MCP token it came from, was revoked.
+        // Past its renewal time nothing can be told without the agent's credentials; its next request tells.
+        session.api.call({ method: 'GET', path: '/me' }, null).then(
+          (response) => {
+            if (response.status === 401) closeSession(session);
+          },
+          () => undefined,
+        );
+      },
     };
   };
 

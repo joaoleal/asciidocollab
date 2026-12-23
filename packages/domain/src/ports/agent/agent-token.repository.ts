@@ -63,6 +63,15 @@ export interface AgentTokenRepository {
   findByHash(tokenHash: string): Promise<AgentTokenRecord | null>;
 
   /**
+   * Looks a token up by its row id, as an open stream checks the tokens it was opened with.
+   *
+   * @param id - The token's row id.
+   * @returns The token, expired or not, or null when none has this id (revoked, or forgotten after expiry).
+   * @throws {Error} Only on a storage failure.
+   */
+  findById(id: string): Promise<AgentTokenRecord | null>;
+
+  /**
    * Spends a refresh token for one renewal, atomically.
    *
    * @param tokenHash - Hex SHA-256 of the presented refresh token.

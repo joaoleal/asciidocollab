@@ -10,6 +10,7 @@ import type { AgentCredentialFixtures, ContractIds, ContractSubject, TokenShape 
 export interface TokenRepositoryShape<I extends ContractIds> {
   save(token: TokenShape<I>): Promise<void>;
   findByHash(tokenHash: string): Promise<TokenShape<I> | null>;
+  findById(id: string): Promise<TokenShape<I> | null>;
   rotateRefresh(
     tokenHash: string,
     at: Date,
@@ -66,6 +67,20 @@ export function describeAgentTokenRepositoryContract<I extends ContractIds>(
       await tokens.save(stored);
       expect(await tokens.findByHash(stored.tokenHash)).toEqual(stored);
       expect(await tokens.findByHash('unknown')).toBeNull();
+    });
+
+    it('finds a stored token by its id, and nothing once it or the token it was exchanged from is revoked', async () => {
+      const mcpToken = token<I>(fixtures.grants.first, { kind: 'ACCESS', audience: 'MCP' });
+      const exchanged = token<I>(fixtures.grants.first, { kind: 'ACCESS', subjectTokenId: mcpToken.id });
+      await tokens.save(mcpToken);
+      await tokens.save(exchanged);
+      expect(await tokens.findById(exchanged.id)).toEqual(exchanged);
+      expect(await tokens.findById(randomUUID())).toBeNull();
+
+      await tokens.revoke(mcpToken.tokenHash);
+
+      expect(await tokens.findById(mcpToken.id)).toBeNull();
+      expect(await tokens.findById(exchanged.id)).toBeNull();
     });
 
     it('refuses a second token with the same hash', async () => {

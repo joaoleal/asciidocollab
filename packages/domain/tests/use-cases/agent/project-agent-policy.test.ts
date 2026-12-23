@@ -218,6 +218,7 @@ function openStream(world: PolicyWorld, grant: AgentGrant, projectId: ProjectId)
     userId: grant.userId,
     projectId,
     agentClientId: grant.agentClientId,
+    credentials: [],
     close: (reason) => closed.push(reason),
   };
   world.streams.tryRegister(entry, 10);
