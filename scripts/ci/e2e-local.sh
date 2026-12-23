@@ -96,7 +96,7 @@ export ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT="${E2E_COLLAB_EDIT_PORT:-4103}"
 export ASCIIDOCOLLAB_COLLAB_EDIT_URL="http://127.0.0.1:${ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT}"
 # Shared file storage so the collab server's write-back is visible to the API's GET /content.
 export ASCIIDOCOLLAB_STORAGE_PATH="${ASCIIDOCOLLAB_STORAGE_PATH:-$ROOT/.local/e2e/storage}"
-# Empty allowlist disables the Origin check for the isolated local stack.
+# Empty: the collab server accepts only ASCIIDOCOLLAB_API_FRONTEND_URL, set below, whatever the caller's shell exports.
 export ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS=""
 # Raise the per-USER connect rate limit (default 120/min). Unlike the per-IP HTTP limits above, this
 # one is keyed on the authenticated user, and the whole suite drives its parallel workers through

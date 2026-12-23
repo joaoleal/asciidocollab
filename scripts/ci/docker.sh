@@ -9,8 +9,7 @@
 # docker-compose.prod.yml starts and passes its health check with generated secrets. It sends no user
 # requests; the e2e job covers behaviour, against the dev build rather than these images.
 #
-# The images are built with buildx rather than by compose, so CI can pass its layer cache. The web
-# image therefore gets the Dockerfile's default public URLs, not the ones compose would pass.
+# The images are built with buildx rather than by compose, so CI can pass its layer cache.
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; RESET='\033[0m'

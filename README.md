@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/assets/banner.png" alt="AsciiDoCollab" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/joaoleal/asciidocollab/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/joaoleal/asciidocollab/ci.yml?branch=main&label=CI&logo=github" alt="CI status"></a>
+  <a href="https://github.com/asciidocollab/asciidocollab/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/asciidocollab/asciidocollab/ci.yml?branch=main&label=CI&logo=github" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/node-%3E%3D24-339933?logo=node.js&logoColor=white" alt="Node >= 24">
   <img src="https://img.shields.io/badge/pnpm-%3E%3D11-f69220?logo=pnpm&logoColor=white" alt="pnpm >= 11">
@@ -124,7 +124,7 @@ One script takes a machine from a fresh clone to a running app. It needs:
 - about 10 GB of free disk for the first run
 
 ```bash
-git clone https://github.com/joaoleal/asciidocollab.git
+git clone https://github.com/asciidocollab/asciidocollab.git
 cd asciidocollab
 ./scripts/dev.sh
 ```

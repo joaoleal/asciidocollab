@@ -21,7 +21,8 @@ These hold in every package.
 - **Import the API base URL as `API_BASE_URL` from `@/lib/api/base-url`.** It is isomorphic: `INTERNAL_API_URL`
   (runtime, server) wins over `NEXT_PUBLIC_API_URL` (build-time, browser), so server rendering reaches the API directly
   instead of hairpinning through the proxy. A local `process.env` copy silently loses that. `@/lib/api/file-content` and
-  `@/lib/api/file-tree` re-export it for existing call sites.
+  `@/lib/api/file-tree` re-export it for existing call sites. The production image is built with `same-origin`, which the
+  browser resolves to the address of the open page (`public-origin.ts`): never build an address into the image.
 - **Describe the behaviour, never a spec ID**, in code, comments and test names (`describe`/`it`/`test` strings).
   Spec-local IDs recur across specs, so outside `specs/<feature>/` they mean nothing; reword the sentence if an ID was
   integral. The families: `FR-###`, `NFR-###`, `US#`, `SC-###`, `T###` (`[T042]`, `T-042`), `R##`, `INV-#`, `SEC#`,

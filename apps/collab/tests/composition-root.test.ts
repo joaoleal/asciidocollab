@@ -22,4 +22,22 @@ describe('collab composition root', () => {
       await postgres.close();
     }
   });
+
+  it('refuses to start on an unusable site address, which would leave sockets open to any website', async () => {
+    const previous = {
+      site: process.env.ASCIIDOCOLLAB_API_FRONTEND_URL,
+      origins: process.env.ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS,
+      url: process.env.ASCIIDOCOLLAB_DATABASE_URL,
+    };
+    process.env.ASCIIDOCOLLAB_API_FRONTEND_URL = 'docs.example.com';
+    process.env.ASCIIDOCOLLAB_DATABASE_URL = 'postgresql://nobody:nothing@127.0.0.1:1/none';
+    delete process.env.ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS;
+    try {
+      await expect(compositionRoot()).rejects.toThrow('ASCIIDOCOLLAB_API_FRONTEND_URL');
+    } finally {
+      restore('ASCIIDOCOLLAB_API_FRONTEND_URL', previous.site);
+      restore('ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS', previous.origins);
+      restore('ASCIIDOCOLLAB_DATABASE_URL', previous.url);
+    }
+  });
 });

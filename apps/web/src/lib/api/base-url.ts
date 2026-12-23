@@ -1,3 +1,5 @@
+import { resolveApiOrigin } from './public-origin';
+
 /**
  * The single source of truth for the API's base URL.
  *
@@ -15,11 +17,14 @@
  * That asymmetry is why the fallback order matters and must not be rearranged:
  * `NEXT_PUBLIC_API_URL` is inlined at BUILD time into both bundles, so it can
  * never point at an internal address, and `INTERNAL_API_URL` must therefore win
- * wherever it is actually defined.
+ * wherever it is actually defined. The production image is built with
+ * `NEXT_PUBLIC_API_URL=same-origin`, which the browser resolves to the origin of
+ * the open page (see `public-origin.ts`).
  *
- * Without the internal URL, every server-rendered page would call the public
- * origin and hairpin back through the reverse proxy — costing a round trip, and
- * requiring the proxy to be resolvable and TLS-trusted from inside the network.
+ * A `same-origin` build therefore needs the internal URL: the server has no open
+ * page, so it would call the development address and fail. A build with an explicit
+ * URL works without it, but every server-rendered page then hairpins through the
+ * reverse proxy, which has to be resolvable and TLS-trusted from inside the network.
  */
 export const API_BASE_URL =
-  process.env.INTERNAL_API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+  process.env.INTERNAL_API_URL ?? resolveApiOrigin(process.env.NEXT_PUBLIC_API_URL, globalThis.location);

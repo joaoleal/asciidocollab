@@ -265,9 +265,9 @@ services:
       # Same volume, same path as the api. Do not change one without the other.
       ASCIIDOCOLLAB_STORAGE_PATH: /data/storage
 
-      # Cross-site WebSocket hijacking defence: empty would disable the Origin
-      # check entirely, so this is pinned to the public origin.
-      ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS: https://${ADC_DOMAIN}
+      # Cross-site WebSocket hijacking defence: only pages on this address may
+      # join a document.
+      ASCIIDOCOLLAB_API_FRONTEND_URL: https://${ADC_DOMAIN}
 
       # Outbound to the api's internal auth server, over mTLS.
       ASCIIDOCOLLAB_COLLAB_API_INTERNAL_URL: https://api:4001
@@ -437,13 +437,9 @@ services:
     build:
       <<: *build
       target: web
-      args:
-        # Build-time only: these are inlined into the browser bundle, so the
-        # image is domain-specific and must be rebuilt if the domain changes.
-        # NOTHING SECRET MAY BE ADDED HERE — build args are readable from the
-        # image history.
-        NEXT_PUBLIC_API_URL: https://${ADC_DOMAIN:?run ./docker/generate-secrets.sh first}
-        NEXT_PUBLIC_COLLAB_URL: wss://${ADC_DOMAIN}/collab
+      # No build args: the browser calls the API and collaboration server on the
+      # address of the page it has open, so one image works for any domain. Which
+      # domain is accepted is set at run time by ADC_DOMAIN.
     image: asciidocollab/web:latest
     restart: unless-stopped
     networks: [edge]
@@ -455,7 +451,8 @@ services:
       # loader, the project and admin guards, and the email-confirm page —
       # prefers this, so server rendering talks to the api directly over the
       # internal network instead of hairpinning out through Caddy and back.
-      # The browser still uses the public URL baked into the client bundle.
+      # Required: without it, server rendering has no address for the api, because
+      # only a browser has an open page to take one from.
       INTERNAL_API_URL: http://api:4000
     healthcheck:
       test:
@@ -491,10 +488,9 @@ services:
     networks:
       edge:
         aliases:
-          # Safety net. Server rendering now calls the api directly via
-          # INTERNAL_API_URL, so nothing depends on this today — but if a future
-          # server component reaches for the public URL, this keeps it resolvable
-          # from inside the network instead of failing outright.
+          # Safety net. Server rendering calls the api directly via
+          # INTERNAL_API_URL, so nothing depends on this today, but it keeps the
+          # public address resolvable from inside the network.
           - ${ADC_DOMAIN:?run ./docker/generate-secrets.sh first}
     ports:
       - "80:80"

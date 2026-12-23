@@ -83,10 +83,11 @@ profile.
 
 Two things to know:
 
-- **The address is baked into the web image.** Changing the IP or hostname later
-  means rebuilding: `docker compose -f docker/docker-compose.prod.yml up -d --build`.
+- **Changing the address later** needs no rebuild: run
+  `./docker/generate-secrets.sh --domain <new address>`, which keeps the existing secrets, then
+  `docker compose -f docker/docker-compose.prod.yml up -d`.
 - **Use a fixed address.** If the host's IP is assigned by DHCP and changes, the
-  instance becomes unreachable until it is rebuilt with the new one. Reserve the
+  instance becomes unreachable until you change the address as above. Reserve the
   address on your router, or use a LAN hostname you control.
 
 ### What is configured automatically
@@ -322,8 +323,10 @@ docker compose -f docker/docker-compose.prod.yml run --rm --entrypoint sh migrat
 That records the baseline migration as already applied without running its SQL.
 Subsequent upgrades then work normally. A fresh install needs none of this.
 
-Because `NEXT_PUBLIC_*` values are compiled into the browser bundle, **changing
-the domain requires rebuilding the web image**, not just restarting it.
+The web image works on any domain, because the browser calls the API and the
+collaboration server on the address of the page it has open. To change the domain,
+run `./docker/generate-secrets.sh --domain <new domain>` and then `up -d` again.
+[Public address](../CONFIGURATION.md#public-address) lists what else to update.
 
 ### Rollback
 
@@ -361,9 +364,10 @@ cannot verify accounts or reset passwords.
 DNS before retrying repeatedly. The `caddy_data` volume must persist across
 redeploys or every deploy re-issues.
 
-**WebSocket connections are rejected.** `ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS`
+**WebSocket connections are rejected.** `ASCIIDOCOLLAB_API_FRONTEND_URL`
 must match the origin the browser actually uses. It is derived from `ADC_DOMAIN`,
-so a mismatch usually means the domain changed without a rebuild.
+so a mismatch usually means the domain changed in `docker/.env` without
+recreating the containers (`up -d`).
 
 **`migrate` fails with a data-loss warning.** Working as designed — see
 "Upgrading" above.
