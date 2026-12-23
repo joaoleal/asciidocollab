@@ -14,7 +14,7 @@ AsciiDoCollab runs on your own server. There is no hosted version, no telemetry,
 
 [source,bash]
 ----
-git clone https://github.com/joaoleal/asciidocollab.git && cd asciidocollab
+git clone https://github.com/asciidocollab/asciidocollab.git && cd asciidocollab
 ./docker/generate-secrets.sh --domain docs.example.com --acme-email ops@example.com
 $EDITOR docker/.env   # add your SMTP details
 docker compose -f docker/docker-compose.prod.yml up -d --build

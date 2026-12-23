@@ -5,7 +5,7 @@
 site:
   title: AsciiDoCollab
   # Overridden with --url by the Pages workflow, which knows the real address.
-  url: https://joaoleal.github.io/asciidocollab
+  url: https://asciidocollab.github.io/asciidocollab
   start_page: ROOT::index.adoc
   robots: allow
 
@@ -29,7 +29,7 @@ asciidoc:
     # Where the videos are published, inside the folder Antora gives images and videos (_images).
     media: video
     # The source repository, for links.
-    repo-url: https://github.com/joaoleal/asciidocollab
+    repo-url: https://github.com/asciidocollab/asciidocollab
     hide-uri-scheme: ''
     experimental: ''
     idprefix: ''

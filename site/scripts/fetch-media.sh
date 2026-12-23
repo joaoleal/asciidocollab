@@ -10,7 +10,7 @@ set -euo pipefail
 out="${1:?usage: fetch-media.sh <output-dir>}"
 mkdir -p "$out"
 gh release download site-media \
-  --repo "${GITHUB_REPOSITORY:-joaoleal/asciidocollab}" \
+  --repo "${GITHUB_REPOSITORY:-asciidocollab/asciidocollab}" \
   --dir "$out" --pattern '*.mp4' --pattern '*.webm' --pattern '*.jpg' --clobber
 echo "Media in $out:"
 ls -l "$out"
