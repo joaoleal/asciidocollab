@@ -71,8 +71,9 @@ export interface IntrospectAgentTokenDependencies {
 
 /**
  * Answers an introspection (RFC 7662) for a confidential client: the token's details only when it is
- * live and was issued to the calling client, `{ active: false }` for anything else, so a client learns
- * nothing about another client's tokens. Public clients cannot introspect. Every call is audited.
+ * live and was issued to the calling client, `{ active: false }` for anything else (a token of a client
+ * that is no longer approved included), so a client learns nothing about another client's tokens. Public
+ * clients cannot introspect, nor can a client that is not approved. Every call is audited.
  */
 export class IntrospectAgentTokenUseCase {
   /**
@@ -84,8 +85,9 @@ export class IntrospectAgentTokenUseCase {
    * Checks who is asking, before any token is looked at, so the caller can be counted by a proven identity.
    *
    * @param credentials - How the calling client identified itself.
-   * @returns The confidential client, `invalid_client` for a public or unauthenticated caller, or the
-   *   instance refusal.
+   * @returns The confidential client, `invalid_client` for a public or unauthenticated caller,
+   *   `unauthorized_client` for a client that is not approved (pending, suspended or removed), as the token
+   *   endpoint answers, or the instance refusal.
    * @throws {Error} Only on a storage failure.
    */
   async authenticateCaller(credentials: ClientCredentials): Promise<Result<AgentClient, AgentOAuthError | AgentRefusedError>> {
@@ -94,6 +96,7 @@ export class IntrospectAgentTokenUseCase {
     const client = await authenticateClient(this.deps.clients, credentials);
     if (!client.success) return client;
     if (!client.value.isConfidential()) return oauthFailure('invalid_client', 'Only confidential clients may introspect.');
+    if (!client.value.isUsable()) return oauthFailure('unauthorized_client', 'The client is not approved on this instance.');
     return client;
   }
 
@@ -101,7 +104,8 @@ export class IntrospectAgentTokenUseCase {
    * Answers the introspection.
    *
    * @param command - The request.
-   * @returns The answer, `invalid_client` for a public or unauthenticated caller, or the instance refusal.
+   * @returns The answer, `invalid_client` for a public or unauthenticated caller, `unauthorized_client` for a
+   *   client that is not approved, or the instance refusal.
    * @throws {Error} Only on a storage failure.
    */
   async execute(command: IntrospectAgentTokenCommand): Promise<Result<AgentTokenIntrospection, AgentOAuthError | AgentRefusedError>> {
@@ -141,7 +145,8 @@ export class IntrospectAgentTokenUseCase {
     const grant = await this.deps.grants.findById(stored.grantId);
     if (grant?.agentClientId.value !== callerId || !grant.isUsableAt(now)) return inactive;
     const client = await this.deps.clients.findById(grant.agentClientId);
-    if (client === null) return inactive;
+    // The caller was checked first, but a suspension or removal may land before this read.
+    if (client === null || !client.isUsable()) return inactive;
     return {
       active: true,
       scope: grant.scopes.join(' '),

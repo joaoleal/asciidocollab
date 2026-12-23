@@ -10,10 +10,13 @@ import {
   hashCredential,
   InvalidAgentTokenError,
   InvalidDpopProofError,
+  IntrospectAgentTokenUseCase,
 } from '../../../src';
+import type { AgentClientRepository } from '../../../src';
 import {
   ADDRESSES,
   CLIENT_SECRET,
+  CONFIDENTIAL_CLIENT,
   connectedAgent,
   KEY,
   NOW,
@@ -296,6 +299,54 @@ describe('introspecting a token', () => {
     });
     const replacement = await world.introspect.execute({ credentials: CONFIDENTIAL, token: renewed.value.refreshToken ?? '' });
     expect(replacement.success && replacement.value.active).toBe(true);
+  });
+
+  it('refuses a suspended or removed caller as the token endpoint does, before it looks at any token', async () => {
+    const world = await oauthWorld();
+    const { tokens } = await connectedAgent(world, { clientId: 'confidential-agent' });
+    const approved = await world.clients.findById(CONFIDENTIAL_CLIENT);
+    if (approved === null) throw new Error('the confidential client is missing');
+    await world.clients.save(approved.suspend(NOW));
+    expect(failure(await world.introspect.authenticateCaller(CONFIDENTIAL))).toBe('unauthorized_client');
+    expect(failure(await world.introspect.execute({ credentials: CONFIDENTIAL, token: tokens.accessToken }))).toBe(
+      'unauthorized_client',
+    );
+    const suspended = await world.clients.findById(CONFIDENTIAL_CLIENT);
+    if (suspended === null) throw new Error('the confidential client is missing');
+    await world.clients.save(suspended.remove(NOW));
+    expect(failure(await world.introspect.execute({ credentials: CONFIDENTIAL, token: tokens.accessToken }))).toBe(
+      'unauthorized_client',
+    );
+    expect(await auditActions(world)).not.toContain(AUDIT_AGENT_TOKEN_INTROSPECTED);
+  });
+
+  it('answers active: false for a token whose client was suspended after the caller was checked', async () => {
+    const world = await oauthWorld();
+    const { tokens } = await connectedAgent(world, { clientId: 'confidential-agent' });
+    const stored = world.clients;
+    // The suspension lands between the caller check (by client id) and the token's own client read (by record id).
+    const suspendedOnSecondRead: AgentClientRepository = {
+      save: (client) => stored.save(client),
+      findByClientId: (clientId) => stored.findByClientId(clientId),
+      findById: async (id) => {
+        const client = await stored.findById(id);
+        return client?.isUsable() === true ? client.suspend(NOW) : client;
+      },
+      listAll: () => stored.listAll(),
+    };
+    const introspect = new IntrospectAgentTokenUseCase({
+      clients: suspendedOnSecondRead,
+      tokens: world.tokens,
+      grants: world.grants,
+      settings: world.settings,
+      auditLogs: world.auditLogs,
+      clock: world.clock,
+      addresses: ADDRESSES,
+    });
+    expect(await introspect.execute({ credentials: CONFIDENTIAL, token: tokens.accessToken })).toEqual({
+      success: true,
+      value: { active: false },
+    });
   });
 
   it('refuses public and unauthenticated callers, and refuses while agents are off', async () => {
