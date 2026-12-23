@@ -296,7 +296,11 @@ MCP_PID=$!
 # re-transformed everything, spawning 200 postcss child processes and 12.5 GB before finishing. Set
 # inline rather than exported, so only `next dev` sees it and every build still targets `.next`.
 info "Starting web app …"
-(cd "$ROOT/apps/web" && NEXT_DIST_DIR=.next-dev pnpm dev) &
+#
+# It also stands in for the production edge: an assistant signs in at the web app's address, which
+# forwards /mcp, /oauth and /.well-known/oauth-* (apps/web/next.config.js) to these two.
+(cd "$ROOT/apps/web" && NEXT_DIST_DIR=.next-dev INTERNAL_API_URL="${INTERNAL_API_URL:-http://localhost:${API_PORT}}" \
+  ASCIIDOCOLLAB_MCP_PORT="$MCP_PORT" pnpm dev) &
 WEB_PID=$!
 
 echo ""
@@ -306,7 +310,7 @@ echo ""
 echo -e "  Web app   →  ${CYAN}http://localhost:3000${RESET}"
 echo -e "  API       →  ${CYAN}http://localhost:4000${RESET}"
 echo -e "  Collab    →  ${CYAN}ws://localhost:${ASCIIDOCOLLAB_COLLAB_PORT:-4002}${RESET}"
-echo -e "  MCP       →  ${CYAN}http://localhost:${MCP_PORT}/mcp${RESET}  (its public name is ${ASCIIDOCOLLAB_MCP_PUBLIC_URL:-${ASCIIDOCOLLAB_API_FRONTEND_URL:-http://localhost:3000}}/mcp)"
+echo -e "  MCP       →  ${CYAN}${ASCIIDOCOLLAB_MCP_PUBLIC_URL:-${ASCIIDOCOLLAB_API_FRONTEND_URL:-http://localhost:3000}}/mcp${RESET}  (connect assistants here)"
 echo -e "  API docs  →  ${CYAN}http://localhost:4000/documentation${RESET}"
 echo -e "  Email UI  →  ${CYAN}http://localhost:8025${RESET}  (captured emails)"
 echo -e "  Git remote → ${CYAN}http://127.0.0.1:${ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT}/<name>.git${RESET}  (token: ${ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN}; handbook.git is seeded)"

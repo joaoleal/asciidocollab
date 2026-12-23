@@ -103,7 +103,8 @@ cd apps/web && npx playwright test git- --project=chromium --no-deps
 
 Part of Job 5 too. The isolated stack starts the MCP server on 4105 and CI on 4005, both through `scripts/lib/e2e-mcp.sh`;
 `scripts/dev.sh` starts it on 4005. `agent-mcp.spec.ts` finds it through `ASCIIDOCOLLAB_MCP_PORT`, 4005 by default, so
-export the port `scripts/e2e-stack-persist.sh` prints when running specs against that stack.
+export the port `scripts/e2e-stack-persist.sh` prints when running specs against that stack. The agent specs also call the
+internal agent interface, so export that stack's `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET` too.
 
 ## Known coverage gaps
 

@@ -39,6 +39,23 @@ const nextConfig = {
   // cheap (a 4-worker build is not measurably slower here) and it bounds the one pool we can bound.
   experimental: {
     cpus: 4,
+    // A forwarded event stream may be silent for as long as the MCP server keeps one open (2 hours);
+    // the default ends it after 30 seconds. It concerns only the development forwarding below.
+    proxyTimeout: 7_500_000,
+  },
+  // In production the edge gives the web, the API and the MCP server one public address, which an
+  // assistant's sign-in depends on: the MCP server names the pages under it. In development there is no
+  // edge, so the web server forwards the same paths (docker/Caddyfile). The agent interface is not among them.
+  async rewrites() {
+    if (process.env.NODE_ENV !== 'development') return [];
+    const api = process.env.INTERNAL_API_URL || 'http://localhost:4000';
+    const mcp = `http://localhost:${process.env.ASCIIDOCOLLAB_MCP_PORT || '4005'}`;
+    return [
+      { source: '/mcp', destination: `${mcp}/mcp` },
+      { source: '/oauth/:path*', destination: `${api}/oauth/:path*` },
+      { source: '/.well-known/:document(oauth-.*)', destination: `${api}/.well-known/:document` },
+      { source: '/.well-known/:document(oauth-.*)/:path*', destination: `${api}/.well-known/:document/:path*` },
+    ];
   },
   transpilePackages: [
     '@asciidocollab/asciidoc-core',

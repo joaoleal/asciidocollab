@@ -138,7 +138,7 @@ The script checks those requirements and that the ports it needs are free, then:
    15–25 minutes; later runs skip it)
 5. Applies the database schema
 6. Starts the API (`http://localhost:4000`), the collaboration server (`ws://localhost:4002`), the
-   git worker, a local git remote (`http://127.0.0.1:4020`), the MCP server (`http://localhost:4005/mcp`)
+   git worker, a local git remote (`http://127.0.0.1:4020`), the MCP server (`http://localhost:3000/mcp`)
    and the web app (`http://localhost:3000`)
 
 Re-running it skips the work already done. Runtime data (file storage, git remotes, PDF extensions)

@@ -6,10 +6,10 @@ that document must state.
 
 ## Cross-cutting rules
 
-- **Auth**: `Authorization: DPoP <token>` + `DPoP` proof on every request; audience `AGENT_API`. A `sessionId` cookie or
-  an `Origin` header → `401` / `403` (research D4). `WWW-Authenticate: DPoP` with `error`. A missing or stale
-  nonce answers `401 use_dpop_nonce` with `DPoP-Nonce`, which never counts as a failed authentication; every answer to
-  an authenticated request carries the nonce for the next one. While agents are off on the instance, every request is
+- **Internal**: the interface answers only `apps/mcp`, which sends the service secret in `X-Agent-Internal-Secret`; the edge
+  has no route to it, and without the secret every path answers as an unknown route ([oauth.md](./oauth.md)).
+- **Auth**: `Authorization: Bearer <token>`, a token of audience `AGENT_API` from the exchange. A `sessionId` cookie or
+  an `Origin` header → `401` / `403` (research D4). `WWW-Authenticate: Bearer` with `error`. While agents are off on the instance, every request is
   refused with `instance_setting`, whatever the route.
 - **Permission**: `AgentAuthorizer` at the start of the use case and again before any write lands (research D5).
   Outside the grant or missing → `404` identical bodies (FR-020). Scope, role and policy are judged before paths, so a

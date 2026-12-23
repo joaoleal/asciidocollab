@@ -1044,9 +1044,8 @@ The rate limits, lifetimes and defaults are listed in `.env.example`.
 `apps/mcp` serves the assistants at `<public address>/mcp`. It holds no data: every tool call becomes one call to the
 agent interface, with a short-lived token it exchanges for the assistant's own and keeps in memory.
 
-In development, `scripts/dev.sh` starts it at `http://localhost:4005/mcp`, but its public name is
-`http://localhost:3000/mcp`, and the development web app doesn't pass `/mcp`, `/oauth` and `/.well-known` on. A real
-assistant therefore can't sign in to a development stack.
+In development, `scripts/dev.sh` starts it on port 4005 and the web app passes `/mcp`, `/oauth` and
+`/.well-known/oauth-*` on, so an assistant connects to `http://localhost:3000/mcp`.
 
 | Variable                                 | Default                 | Purpose                                                                |
 |------------------------------------------|-------------------------|------------------------------------------------------------------------|
