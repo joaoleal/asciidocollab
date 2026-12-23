@@ -509,8 +509,10 @@ describe('SaveDocumentContentUseCase — who may save, and the record of it', ()
 
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBeInstanceOf(PermissionDeniedError);
-    expect((await fileStore.read(projectId4, filePath4))?.toString()).toBe('= Chapter\n');
-    expect((await documentRepo.findByFileNodeId(fileNodeId4))?.contentId.value).toBe('cc0e8400-e29b-41d4-a716-446655440028');
+    const inFile = await fileStore.read(projectId4, filePath4);
+    const document = await documentRepo.findByFileNodeId(fileNodeId4);
+    expect(inFile?.toString()).toBe('= Chapter\n');
+    expect(document?.contentId.value).toBe('cc0e8400-e29b-41d4-a716-446655440028');
     const entries = await auditLog.findAll();
     expect(entries.map((entry) => [entry.action, entry.userId?.value, entry.metadata.reason])).toEqual([
       ['authz.denied', viewerId.value, 'insufficient_role'],
@@ -525,8 +527,9 @@ describe('SaveDocumentContentUseCase — who may save, and the record of it', ()
 
     const result = await useCase.execute(actorId, projectId4, fileNodeId4, Buffer.from('= Saved\n'));
 
+    const inFile = await fileStore.read(projectId4, filePath4);
     expect(result.success).toBe(true);
-    expect((await fileStore.read(projectId4, filePath4))?.toString()).toBe('= Saved\n');
+    expect(inFile?.toString()).toBe('= Saved\n');
   });
 
   it('records the save: who, which file, its path, its size and where the request came from', async () => {
