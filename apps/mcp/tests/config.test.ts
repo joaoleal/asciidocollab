@@ -23,6 +23,7 @@ describe('the MCP server configuration', () => {
       maxUploadBytes: 20_971_520,
       maxRememberedProofs: 100_000,
       trustedProxies: [],
+      maxBodyReads: { total: 8, perAddress: 2 },
     });
     expect(config).toMatchObject({ host: '127.0.0.1', port: 4005, agentApiUrl: 'http://localhost:4000', requestTimeoutMs: 30_000 });
   });
@@ -46,6 +47,8 @@ describe('the MCP server configuration', () => {
       ASCIIDOCOLLAB_MCP_MAX_REMEMBERED_PROOFS: '5000',
       ASCIIDOCOLLAB_MCP_TRUST_PROXY: '172.16.103.2, 10.1.0.0/16',
       ASCIIDOCOLLAB_MCP_REQUEST_TIMEOUT_MS: '10000',
+      ASCIIDOCOLLAB_MCP_MAX_BODY_READS: '6',
+      ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS: '3',
     });
 
     expect(config.server).toMatchObject({
@@ -60,6 +63,7 @@ describe('the MCP server configuration', () => {
       maxUploadBytes: 1_048_576,
       maxRememberedProofs: 5000,
       trustedProxies: ['172.16.103.2', '10.1.0.0/16'],
+      maxBodyReads: { total: 6, perAddress: 3 },
     });
     expect(config).toMatchObject({ host: '0.0.0.0', port: 4100, agentApiUrl: 'http://api:4000', requestTimeoutMs: 10_000 });
   });

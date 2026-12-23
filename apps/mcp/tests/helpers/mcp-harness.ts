@@ -85,6 +85,7 @@ export const TEST_SETTINGS: McpServerSettings = {
   maxUploadBytes: 1_048_576,
   maxRememberedProofs: 100_000,
   trustedProxies: [],
+  maxBodyReads: { total: 8, perAddress: 2 },
 };
 
 /**

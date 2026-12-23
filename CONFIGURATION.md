@@ -1002,8 +1002,14 @@ the public URL, `http://localhost:3000/mcp`, and the development web app routes 
 | `ASCIIDOCOLLAB_MCP_TRUST_PROXY`         | The edge proxy's addresses and CIDR ranges, comma-separated: the first `X-Forwarded-For` entry is believed from them alone. `false` (default) for none; `true` is refused. `docker/` sets Caddy's fixed address |
 | `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES`| The upload limit it shares with the API; its request body limit is the base64 size of it plus 64 KiB, at least 4 MiB         |
 
+That body limit applies only on a session whose token it holds or the API just exchanged: it checks the credential
+before reading a body, and reads at most 1 MiB of one that opens no session yet. A body is held in memory whole while
+it is read, so it reads at most `ASCIIDOCOLLAB_MCP_MAX_BODY_READS` (8) at once, and
+`ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS` (2) from one client address; past either it answers `503` or `429`
+with `Retry-After`. With the default 20 MiB uploads that bounds the bodies it buffers to about 220 MiB.
+
 Its limits (sessions, sessions per grant, requests in progress, subscriptions, idle time, stream age, failed
-authentications, proofs remembered against replay) are listed with their defaults in `.env.example`.
+authentications, proofs remembered against replay, bodies read at once) are listed with their defaults in `.env.example`.
 
 It names the assistant's address, the one it counts failures under, in `X-Forwarded-For` on every call to the API.
 The API believes it only from the addresses in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` (comma-separated addresses

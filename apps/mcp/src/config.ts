@@ -164,6 +164,18 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       default: [],
       env: 'ASCIIDOCOLLAB_MCP_TRUST_PROXY',
     },
+    maxBodyReads: {
+      doc: 'Request bodies read at once; each is held in memory whole while it is read.',
+      format: positive,
+      default: 8,
+      env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS',
+    },
+    maxBodyReadsPerAddress: {
+      doc: 'Request bodies read at once from one client address.',
+      format: positive,
+      default: 2,
+      env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS',
+    },
     requestTimeoutMs: {
       doc: 'Longest agent-interface call, in ms.',
       format: positive,
@@ -197,6 +209,7 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       maxUploadBytes: config.get('maxUploadBytes'),
       maxRememberedProofs: config.get('maxRememberedProofs'),
       trustedProxies: config.get('trustedProxies'),
+      maxBodyReads: { total: config.get('maxBodyReads'), perAddress: config.get('maxBodyReadsPerAddress') },
     },
   };
 }

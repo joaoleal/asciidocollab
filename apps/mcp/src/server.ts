@@ -47,6 +47,11 @@ export interface McpServerSettings {
    * connecting from one of them, and from nobody else. Empty: never believed.
    */
   readonly trustedProxies: readonly string[];
+  /**
+   * Request bodies read at once, in all and from one address. A body is held in memory whole while it is
+   * read, so these bound what the server can be made to buffer.
+   */
+  readonly maxBodyReads: { readonly total: number; readonly perAddress: number };
 }
 
 /** The running server. */
@@ -83,6 +88,11 @@ const ALGORITHMS = 'ES256 EdDSA';
 const MIN_BODY_LIMIT = 4 * 1_048_576;
 /** Room for the JSON around base64 bytes. */
 const BODY_ENVELOPE = 65_536;
+/**
+ * The most read of a body on no session yet: an `initialize` message is small, and the caller has shown no
+ * live credential, only a proof any key can sign.
+ */
+const SESSIONLESS_BODY_LIMIT = 1_048_576;
 /** Most addresses whose failed authentications are counted at once; the oldest are forgotten first. */
 const MAX_TRACKED_ADDRESSES = 10_000;
 /** How often idle sessions are looked for, at most. */
@@ -175,11 +185,13 @@ class Refusal extends Error {
    * @param status - The HTTP status.
    * @param error - The `WWW-Authenticate` error code of a 401.
    * @param counted - Whether it counts as a failed authentication of its address.
+   * @param retryAfter - Seconds after which asking again may succeed, when that is known.
    */
   constructor(
     readonly status: number,
     readonly error?: 'invalid_token' | 'invalid_dpop_proof',
     readonly counted = false,
+    readonly retryAfter?: number,
   ) {
     super(`Refused with ${status}`);
     this.name = 'Refusal';
@@ -406,6 +418,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const failures = new FailedAuthentications(settings.failedAuthentication.max, settings.failedAuthentication.windowMs);
   const seen = new SeenProofs(settings.maxRememberedProofs);
   let opening = 0;
+  /** Bodies being read now, per address; never more addresses than bodies read in all. */
+  const reading = new Map<string, number>();
+  let readingTotal = 0;
 
   const challenge = (error?: string): string =>
     `DPoP ${error === undefined ? '' : `error="${error}", `}algs="${ALGORITHMS}", resource_metadata="${metadataUrl}"`;
@@ -617,7 +632,35 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   };
 
   /**
-   * Serves one request on `/mcp`.
+   * Reads a request body within the limits on bodies read at once.
+   *
+   * @param request - The MCP request whose body is still unread.
+   * @param address - The client address it is counted under.
+   * @param limit - The most bytes read.
+   * @returns The bytes of the whole body.
+   * @throws {Refusal} 429 when its address has as many bodies being read as it may, 503 when the server has,
+   *   413 over the limit.
+   */
+  const readBoundedBody = async (request: IncomingMessage, address: string, limit: number): Promise<Buffer> => {
+    const ofAddress = reading.get(address) ?? 0;
+    if (ofAddress >= settings.maxBodyReads.perAddress) throw new Refusal(429, undefined, false, 1);
+    if (readingTotal >= settings.maxBodyReads.total) throw new Refusal(503, undefined, false, 1);
+    reading.set(address, ofAddress + 1);
+    readingTotal += 1;
+    try {
+      return await readBody(request, limit);
+    } finally {
+      readingTotal -= 1;
+      const left = (reading.get(address) ?? 1) - 1;
+      if (left === 0) reading.delete(address);
+      else reading.set(address, left);
+    }
+  };
+
+  /**
+   * Serves one request on `/mcp`. The credential is established before a body is read: a request on a
+   * session is admitted first, so only a token the session holds or the API exchanged gets the full body
+   * limit, and a request on no session, which can only be a small `initialize`, is read to a small one.
    *
    * @param request - The HTTP request on `/mcp`.
    * @param response - Its answer.
@@ -628,9 +671,21 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     if (origin !== undefined && !settings.allowedOrigins.includes(origin)) throw new Refusal(403);
     if (failures.limited(address, Date.now())) throw new Refusal(429);
     const caller = authenticate(request, address);
+    const header = request.headers['mcp-session-id'];
+    const id = Array.isArray(header) ? header[0] : header;
+    let admitted: Session | undefined;
+    if (id !== undefined) {
+      admitted = sessions.get(id);
+      if (admitted === undefined) {
+        failures.fail(address, Date.now());
+        sendJson(response, 404, rpcError('Session not found'), { connection: 'close' });
+        return;
+      }
+      await admit(admitted, caller);
+    }
     let parsed: unknown;
     if (request.method === 'POST') {
-      const body = await readBody(request, bodyLimit);
+      const body = await readBoundedBody(request, address, admitted === undefined ? SESSIONLESS_BODY_LIMIT : bodyLimit);
       try {
         parsed = JSON.parse(body.toString('utf8'));
       } catch {
@@ -638,10 +693,8 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
         return;
       }
     }
-    const header = request.headers['mcp-session-id'];
-    const id = Array.isArray(header) ? header[0] : header;
     let session: Session;
-    if (id === undefined) {
+    if (admitted === undefined) {
       if (request.method !== 'POST' || !isInitializeRequest(parsed)) {
         failures.fail(address, Date.now());
         sendJson(response, 400, rpcError('Bad Request: no session; start one with initialize'));
@@ -649,14 +702,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       }
       session = await openSession(caller);
     } else {
-      const found = sessions.get(id);
-      if (found === undefined) {
-        failures.fail(address, Date.now());
-        sendJson(response, 404, rpcError('Session not found'));
-        return;
-      }
-      await admit(found, caller);
-      session = found;
+      session = admitted;
     }
     const streaming = request.method === 'GET';
     if (!streaming && session.inFlight >= settings.maxConcurrentRequestsPerSession) {
@@ -700,7 +746,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       if (error.counted) failures.fail(address, Date.now());
       const headers: Record<string, string> = {};
       if (error.status === 401) headers['www-authenticate'] = challenge(error.error);
-      if (error.status === 413) headers['connection'] = 'close';
+      // A refused body is never read: closing the connection keeps it from being taken for the next request.
+      if (!request.complete) headers['connection'] = 'close';
+      if (error.retryAfter !== undefined) headers['retry-after'] = String(error.retryAfter);
       sendJson(response, error.status, rpcError(error.status === 401 ? 'Unauthorized' : `Refused (${error.status})`), headers);
     });
   });

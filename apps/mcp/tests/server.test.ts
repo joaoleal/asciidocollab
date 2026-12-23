@@ -48,6 +48,75 @@ async function post(h: McpHarness, headers: Record<string, string>, body: unknow
   return fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers }, body: JSON.stringify(body) });
 }
 
+/** What became of a body sent in pieces: the status answered, and how many bytes went out before it came. */
+interface StreamedBody {
+  readonly status: number | null;
+  readonly sent: number;
+}
+
+/**
+ * Sends a body of up to `total` bytes in 64 KiB pieces, stopping once the server answers or hangs up.
+ *
+ * @param url - Where to send it.
+ * @param headers - The request headers.
+ * @param total - The most bytes to send.
+ * @returns The status, or null when the server hung up first, and the bytes sent until then.
+ */
+async function streamBody(url: string, headers: Record<string, string>, total: number): Promise<StreamedBody> {
+  const piece = Buffer.alloc(65_536, 0x20);
+  return new Promise((resolve) => {
+    let sent = 0;
+    let done = false;
+    const finish = (status: number | null) => {
+      if (done) return;
+      done = true;
+      outgoing.destroy();
+      resolve({ status, sent });
+    };
+    const outgoing = request(url, { method: 'POST', headers: { ...MCP_POST, ...headers, 'transfer-encoding': 'chunked' } }, (incoming) => {
+      incoming.resume();
+      finish(incoming.statusCode ?? null);
+    });
+    outgoing.on('error', () => finish(null));
+    const pump = () => {
+      while (!done && sent < total) {
+        sent += piece.length;
+        if (!outgoing.write(piece)) {
+          outgoing.once('drain', pump);
+          return;
+        }
+      }
+      if (!done) outgoing.end();
+    };
+    outgoing.write('{"jsonrpc":"2.0","id":1,"method":"initialize","padding":"');
+    pump();
+  });
+}
+
+/**
+ * Starts a POST whose body never comes, and waits for its answer.
+ *
+ * @param url - Where to send it.
+ * @param headers - The request headers, with the length it announces.
+ * @returns The status answered, or null when none came within two seconds.
+ */
+async function announceBody(url: string, headers: Record<string, string>): Promise<number | null> {
+  return new Promise((resolve) => {
+    const outgoing = request(url, { method: 'POST', headers: { ...MCP_POST, ...headers } }, (incoming) => {
+      incoming.resume();
+      clearTimeout(timer);
+      outgoing.destroy();
+      resolve(incoming.statusCode ?? null);
+    });
+    const timer = setTimeout(() => {
+      outgoing.destroy();
+      resolve(null);
+    }, 2000);
+    outgoing.on('error', () => undefined);
+    outgoing.flushHeaders();
+  });
+}
+
 describe('the MCP server over Streamable HTTP', () => {
   let h: McpHarness;
   beforeEach(async () => {
@@ -334,6 +403,87 @@ describe('the MCP server over Streamable HTTP', () => {
     });
 
     expect(response.status).toBe(413);
+  });
+
+  describe('a body from a caller it does not know yet', () => {
+    const MiB = 1_048_576;
+
+    it('refuses a large one that opens no session at once, without waiting for it', async () => {
+      const stranger = { ...h.agent(GRANT), token: 'made-up' };
+      expect(h.mcp.bodyLimit).toBeGreaterThan(2 * MiB);
+
+      const status = await announceBody(h.localUrl, { ...h.authHeaders(stranger), 'content-length': String(2 * MiB) });
+
+      expect(status).toBe(413);
+    });
+
+    it('stops reading one sent in pieces at a small limit, far below the body limit', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxUploadBytes: 48 * MiB });
+      meRoute(h);
+      const stranger = { ...h.agent(GRANT), token: 'made-up' };
+
+      const streamed = await streamBody(h.localUrl, h.authHeaders(stranger), h.mcp.bodyLimit);
+
+      expect(streamed.status === 413 || streamed.status === null).toBe(true);
+      expect(streamed.sent).toBeLessThan(16 * MiB);
+      expect(h.mcp.bodyLimit).toBeGreaterThan(48 * MiB);
+    });
+
+    it('reads nothing on a session before the token is shown live: an unknown session, or a token the session does not hold', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxUploadBytes: 48 * MiB });
+      meRoute(h);
+      const owner = h.agent(GRANT);
+      const opened = await post(h, h.authHeaders(owner));
+      const sessionId = opened.headers.get('mcp-session-id') ?? '';
+      await opened.text();
+      const stranger = { ...h.agent(GRANT), token: 'made-up' };
+
+      const unknown = await announceBody(h.localUrl, { ...h.authHeaders(owner), 'mcp-session-id': '550e8400-e29b-41d4-a716-446655440999', 'content-length': String(8 * MiB) });
+      const foreign = await announceBody(h.localUrl, { ...h.authHeaders(stranger), 'mcp-session-id': sessionId, 'content-length': String(8 * MiB) });
+
+      expect([unknown, foreign]).toEqual([404, 401]);
+      expect(h.mcp.sessionCount()).toBe(1);
+    });
+
+    it('still takes a large body on a session whose token it holds', async () => {
+      const agent = h.agent(GRANT);
+      const opened = await post(h, h.authHeaders(agent));
+      const sessionId = opened.headers.get('mcp-session-id') ?? '';
+      await opened.text();
+
+      const large = await post(
+        h,
+        { ...h.authHeaders(agent), 'mcp-session-id': sessionId, 'mcp-protocol-version': LATEST_PROTOCOL_VERSION },
+        { ...TOOLS_LIST, params: { padding: 'x'.repeat(2 * MiB) } },
+      );
+
+      expect(large.status).toBe(200);
+    });
+
+    it('reads only a few bodies at once from one address, and only so many in all', async () => {
+      await h.stop();
+      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 3, perAddress: 2 } });
+      meRoute(h);
+      const stranger = { ...h.agent(GRANT), token: 'made-up' };
+      const from = (address: string) => ({ ...h.authHeaders(stranger), 'x-forwarded-for': address });
+      const held = ['203.0.113.1', '203.0.113.1', '203.0.113.2'].map((address) => {
+        const outgoing = request(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...from(address), 'transfer-encoding': 'chunked' } });
+        outgoing.on('error', () => undefined);
+        outgoing.write('{');
+        return outgoing;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      const sameAddress = await announceBody(h.localUrl, { ...from('203.0.113.1'), 'content-length': '10' });
+      const elsewhere = await announceBody(h.localUrl, { ...from('203.0.113.3'), 'content-length': '10' });
+      for (const outgoing of held) outgoing.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const afterwards = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': '203.0.113.2' });
+
+      expect([sameAddress, elsewhere, afterwards.status]).toEqual([429, 503, 200]);
+    });
   });
 
   it('closes a listening stream once it reaches its maximum age', async () => {

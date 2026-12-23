@@ -30,6 +30,11 @@
   agent named. The API believes it from the addresses in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` alone, and only to
   count failed authentication and the token endpoint's limit per agent, so one agent whose tokens fail cannot lock the
   others out ([oauth.md](./oauth.md)).
+- A request body is read only after its credential is established: on a session, once its token is the one the
+  session holds (same key) or an exchange the API accepted, up to the body limit derived from the instance upload
+  limit; on no session, where only a small `initialize` belongs, up to 1 MiB (`413` past it). A body announced
+  larger than the limit is refused before any of it is read. At most 8 bodies are read at once, 2 from one client
+  address (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`): past them `503` or `429` with `Retry-After: 1`.
 - Each tool result starts with the `changes` notice when the agent API returned one (US7 scenario 3).
 - Errors: the agent API's Problem Details become tool errors with `isError: true`, keeping `refusal.reason`.
 
