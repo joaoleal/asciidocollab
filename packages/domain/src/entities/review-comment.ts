@@ -104,7 +104,10 @@ export class ReviewComment {
     public readonly id: ReviewCommentId,
     /** Owning project (tenant key). */
     public readonly projectId: ProjectId,
-    /** Document the item is attached to; null for a suggestion about a whole file or one whose file is gone. */
+    /**
+     * Document the item is attached to; null for a suggestion about a whole file or one whose file is gone,
+     * and for a reply in such a suggestion's thread.
+     */
     public readonly documentId: DocumentId | null,
     /** Root item id when this is a reply; null for roots. */
     public readonly parentId: ReviewCommentId | null,
@@ -128,7 +131,8 @@ export class ReviewComment {
       if (parentId === null) checkSuggestion(suggestion, anchor, documentId);
     } else {
       if (body.trim().length === 0) throw new Error('review body must be non-empty');
-      if (documentId === null) throw new Error('a comment or task must have a document');
+      // A reply's document is its thread's: one about a suggestion loses it with the suggestion's file.
+      if (documentId === null && parentId === null) throw new Error('a comment or task must have a document');
       if (suggestion !== null) throw new Error('only a suggestion carries a suggested change');
       if (anchor?.quote?.exact === '') throw new Error('anchor quote.exact must be non-empty');
     }

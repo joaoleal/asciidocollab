@@ -18,6 +18,11 @@ import {
   ValidationError,
 } from '@asciidocollab/domain';
 import { AGENT_HEADERS, FILE_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
+// The real listing over the domain's own stores, which deleting a file changes the way the database does.
+import * as domain from '../../../../../../packages/domain/src';
+import { peopleWorld } from '../../../../../../packages/domain/tests/use-cases/review/people-world';
+import { makeSuggestion } from '../../../../../../packages/domain/tests/use-cases/review/suggestion-factory';
+import { GRANT, NOW, PROJECT, USER } from '../../../../../../packages/domain/tests/use-cases/agent/agent-read-world';
 
 const SUGGESTION_ID = '550e8400-e29b-41d4-a716-446655440061';
 const PROPOSAL_ID = '550e8400-e29b-41d4-a716-446655440062';
@@ -319,6 +324,26 @@ describe('GET /agent/v1/projects/:projectId/review-items', () => {
     const cursor = /cursor=([^>&]+)/.exec(String(response.headers.link))?.[1];
     await server.app.inject({ url: `${url}?cursor=${cursor}`, headers: AGENT_HEADERS });
     expect(server.stubs.listReviewItems.mock.calls[1]?.[1]).toMatchObject({ kind: null, state: null, fileNodeId: null, after: 'k1', limit: 50 });
+  });
+
+  it('still lists a suggestion and what was replied to it once its file is deleted', async () => {
+    const world = await peopleWorld();
+    const suggestion = makeSuggestion({ projectId: PROJECT, documentId: world.document, exact: 'Hello', text: 'Hi', authorId: USER, grantId: GRANT, at: NOW });
+    await world.reviews.create(suggestion);
+    const said = new domain.ReviewComment(
+      domain.ReviewCommentId.create('550e8400-e29b-41d4-a716-446655440066'), PROJECT, world.document, suggestion.id, 'comment', 'Not like this', USER,
+    );
+    await world.reviews.create(said);
+    world.reviews.loseDocument(world.document);
+    const listing = new domain.ListAgentReviewItemsUseCase({ ...world.review, users: world.users, members: world.members });
+    server.stubs.listReviewItems.mockImplementation((_request: unknown, input: { kind: null; state: null; after: string | null; limit: number }) =>
+      listing.execute({ principal: { grantId: GRANT } }, { ...input, projectId: PROJECT, fileNodeId: null }),
+    );
+    const response = await server.app.inject({ url, headers: AGENT_HEADERS });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().items).toEqual([
+      expect.objectContaining({ id: suggestion.id.value, file: null, state: 'outdated', replies: [expect.objectContaining({ id: said.id.value })] }),
+    ]);
   });
 
   it('answers 401, 403, 404 and 400', async () => {

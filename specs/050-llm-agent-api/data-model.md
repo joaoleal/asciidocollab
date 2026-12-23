@@ -166,7 +166,9 @@ OPEN ─accept→ ACCEPTING ─applied→ deleted
 Target invariant: a text suggestion (`REPLACE`, `INSERT`, `DELETE`) has a `documentId`, or none once its file was
 deleted (the database sets it to null), and is then outdated by definition, with no write needed; `CREATE_FILE` and
 `ADD_BINARY` have a `suggestionTargetPath` and no document; `REPLACE_BINARY` has a `targetFileNodeId`. `ADD_BINARY` and `REPLACE_BINARY` also have a `suggestionAssetId`; once their staged asset is removed (the database sets it to null) they are outdated by definition, like a text suggestion without its file. Accepting a whole-file suggestion re-checks its target (the path still free and its folder still there, or the replaced file's bytes still those of `baseAssetSha256`) and the staged bytes through the upload checks, then writes through file creation or upload; a failed check makes it `OUTDATED` and writes nothing. Comments and
-tasks always have a `documentId`. The agent learns of an orphaned suggestion from its next listing; an outdated suggestion stays until the agent
+tasks always have a `documentId`. A reply's `documentId` is its thread's: the replies to a suggestion lose it with the
+suggestion's file and stay with the suggestion until it is decided (they go with it), while a comment's or task's replies
+go with their root, are no longer read once the file is gone, and are removed by the sweep with it. The agent learns of an orphaned suggestion from its next listing; an outdated suggestion stays until the agent
 replaces or withdraws it or a person rejects it (FR-045, FR-046).
 
 A decided suggestion is deleted; its audit record (actor, proposal, originating grant, outcome) is all that remains

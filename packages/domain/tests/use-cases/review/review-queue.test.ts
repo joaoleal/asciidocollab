@@ -29,6 +29,7 @@ import {
   ProjectNotFoundError,
   ReadPendingActionImageUseCase,
   ReadSuggestionImageUseCase,
+  ReviewComment,
   ReviewCommentId,
   ReviewItemNotFoundError,
   Role,
@@ -360,6 +361,21 @@ describe('GetReviewQueueUseCase', () => {
     expect(inFile.success && inFile.value.items.map((item) => idOf(item))).toEqual([fromAgent.id.value, between.id.value]);
     const inOtherFile = await queue.execute({ ...input, fileNodeId: OTHER_FILE });
     expect(inOtherFile.success && inOtherFile.value.total).toBe(0);
+  });
+
+  it('still lists a replied-to suggestion as outdated once its file is deleted', async () => {
+    const world = await queueWorld();
+    const suggestion = makeSuggestion({ projectId: PROJECT, documentId: DOCUMENT, at: NOW, authorId: EDITOR });
+    await world.reviews.create(suggestion);
+    await world.reviews.create(new ReviewComment(ReviewCommentId.create(randomUUID()), PROJECT, DOCUMENT, suggestion.id, 'comment', 'Why?', VIEWER));
+    world.reviews.loseDocument(DOCUMENT);
+    const page = await new GetReviewQueueUseCase(world.dependencies).execute({
+      actorId: VIEWER, projectId: PROJECT, grantId: null, fileNodeId: null, after: null, limit: 50,
+    });
+    if (!page.success) throw page.error;
+    expect(page.value.items.map((item) => (item.kind === 'suggestion' ? [item.suggestion.id.value, item.suggestion.outcome, item.file] : null))).toEqual([
+      [suggestion.id.value, 'OUTDATED', null],
+    ]);
   });
 
   it('names the file a suggestion about a whole file creates or replaces, and the new image a binary one brings', async () => {

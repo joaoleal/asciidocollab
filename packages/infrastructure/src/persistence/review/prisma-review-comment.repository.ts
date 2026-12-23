@@ -351,7 +351,12 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
   async listReplies(projectId: ProjectId, rootIds: readonly ReviewCommentId[]): Promise<ReviewComment[]> {
     if (rootIds.length === 0) return [];
     const records = await this.prisma.reviewComment.findMany({
-      where: { projectId: projectId.value, parentId: { in: rootIds.map((id) => id.value) } },
+      where: {
+        projectId: projectId.value,
+        parentId: { in: rootIds.map((id) => id.value) },
+        // A comment's thread is gone with its file, even before the sweep removes it; a suggestion's stays.
+        OR: [{ documentId: { not: null } }, { parent: { kind: 'SUGGESTION' } }],
+      },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     return records.map((record) => toDomainReviewComment(record));

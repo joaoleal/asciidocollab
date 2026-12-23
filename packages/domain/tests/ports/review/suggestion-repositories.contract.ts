@@ -352,6 +352,21 @@ export function describeSuggestionRepositoriesContract(makeDriver: () => Promise
       expect(await driver.read('first', suggestion.id)).not.toBeNull();
     });
 
+    it('keeps what was said about a suggestion while it outlives its file, and drops it with the suggestion', async () => {
+      const suggestion = await suggest();
+      const said = await driver.reply('first', suggestion.id);
+      const comment = await driver.comment('first');
+      expect(await driver.replies('first', [comment])).toHaveLength(1);
+      await driver.deleteDocument('first');
+      expect(await driver.replies('first', [suggestion.id, comment])).toEqual([said]);
+      expect(await driver.deleteWithoutDocument()).toBe(1);
+      expect(await driver.replies('first', [suggestion.id])).toEqual([said]);
+      const outdated = await driver.read('first', suggestion.id);
+      const seen = outdated === null ? [] : [{ id: suggestion.id, updatedAt: outdated.updatedAt }];
+      expect(await driver.close('first', seen, null)).toEqual([suggestion.id]);
+      expect(await driver.replies('first', [suggestion.id])).toEqual([]);
+    });
+
     it('stores a proposal with its suggestions, or nothing when that passes the limit', async () => {
       const stored = await driver.propose('first', 3, 5);
       expect(stored.answer).toBe('stored');

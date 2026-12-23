@@ -171,7 +171,8 @@ export class InMemoryReviewCommentRepository implements ReviewCommentRepository 
     const roots = new Set(rootIds.map((id) => id.value));
     return this.all(projectId)
       .filter((c) => c.parentId !== null && roots.has(c.parentId.value))
-      .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((c) => copyOf(c));
   }
 
   async countOpenAnswers(projectId: ProjectId, threadId: ReviewCommentId): Promise<number> {
@@ -225,7 +226,8 @@ export class InMemoryReviewCommentRepository implements ReviewCommentRepository 
   loseDocument(documentId: DocumentId): void {
     for (const [key, item] of this.storage) {
       if (item.documentId?.value !== documentId.value) continue;
-      if (item.isSuggestion()) {
+      const root = item.parentId === null ? item : this.storage.get(item.parentId.value);
+      if (root?.isSuggestion() === true) {
         this.storage.set(key, copyOf(item, null));
       } else {
         if (item.isRoot()) this.withoutDocument += 1;

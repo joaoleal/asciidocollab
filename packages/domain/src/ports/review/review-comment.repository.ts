@@ -253,7 +253,8 @@ export interface ReviewCommentRepository {
   countOpenSuggestions(projectId: ProjectId, grantId: AgentGrantId | null): Promise<number>;
 
   /**
-   * Lists what was replied in the given threads, whatever their first item is.
+   * Lists what was replied in the given threads, whatever their first item is. A suggestion's thread
+   * outlives its file with the suggestion; a comment's or task's goes with its file.
    *
    * @param projectId - The tenant scope.
    * @param rootIds - The first items of the threads.
@@ -285,7 +286,7 @@ export interface ReviewCommentRepository {
 
   /**
    * Removes the comments and tasks whose file was deleted, with their replies. Suggestions outlive their
-   * file and stay.
+   * file and stay, with what was replied to them.
    *
    * @returns How many rows were removed, not counting replies that went with their root.
    * @throws {Error} Only on a storage failure.

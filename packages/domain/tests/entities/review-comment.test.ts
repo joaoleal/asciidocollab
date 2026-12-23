@@ -43,6 +43,13 @@ describe('ReviewComment invariants', () => {
     expect(reply.anchor).toBeNull();
   });
 
+  test('a reply loses its document with its thread, while a comment or task always has one', () => {
+    const orphaned = new ReviewComment(REPLY, PROJECT, null, ROOT, 'comment', 'r', AUTHOR);
+    expect(orphaned.documentId).toBeNull();
+    expect(() => new ReviewComment(ROOT, PROJECT, null, null, 'comment', 'c', AUTHOR)).toThrow('a comment or task must have a document');
+    expect(() => new ReviewComment(ROOT, PROJECT, null, null, 'task', 't', AUTHOR, 'open')).toThrow('a comment or task must have a document');
+  });
+
   test('a comment must not carry task fields; a task must carry a status', () => {
     expect(() => new ReviewComment(ROOT, PROJECT, DOCUMENT, null, 'comment', 'c', AUTHOR, 'open')).toThrow();
     expect(() => new ReviewComment(ROOT, PROJECT, DOCUMENT, null, 'task', 't', AUTHOR, null)).toThrow();
@@ -404,10 +411,10 @@ describe('ReviewComment suggestions', () => {
     expect(suggestionWith({ operation: 'CREATE_FILE', targetPath: 'a.adoc', assetId: null }, null, null).outcome).toBe('OPEN');
   });
 
-  test('a text suggestion whose file was deleted is outdated; a comment always has a document', () => {
+  test('a text suggestion whose file was deleted is outdated; a root comment always has a document', () => {
     expect(suggestionWith({}, anchor(), null).outcome).toBe('OUTDATED');
     expect(() => new ReviewComment(ROOT, PROJECT, null, null, 'comment', 'c', AUTHOR)).toThrow(/document/);
-    expect(() => new ReviewComment(REPLY, PROJECT, null, ROOT, 'comment', 'c', AUTHOR)).toThrow(/document/);
+    expect(new ReviewComment(REPLY, PROJECT, null, ROOT, 'comment', 'c', AUTHOR).documentId).toBeNull();
   });
 
   test('a comment is attached to a real passage', () => {

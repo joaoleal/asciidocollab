@@ -153,6 +153,19 @@ describe('ListAgentReviewItemsUseCase', () => {
     expect(items.map(({ id, file }) => [id.value, file])).toEqual([[own.id.value, null]]);
   });
 
+  it('keeps listing its own suggestion with what was replied to it after the file is deleted', async () => {
+    const world = await itemsWorld();
+    const own = await suggestion(world, 1);
+    const said = await item(world, 2, { parent: own, body: 'Not like this' });
+    const comment = await item(world, 3);
+    await item(world, 4, { parent: comment });
+    world.reviews.loseDocument(world.document);
+    const { items } = await list(world);
+    expect(items.map(({ id, file, state, replies }) => [id.value, file, state, replies.map((reply) => reply.id.value)])).toEqual([
+      [own.id.value, null, 'outdated', [said.id.value]],
+    ]);
+  });
+
   it('lists a suggestion about a whole file by the path it creates or the file it replaces, inside the grant only', async () => {
     const world = await itemsWorld();
     const cover = await world.binaryFile(PROJECT, 'chapters/cover.png', Buffer.from('png'), 720);
