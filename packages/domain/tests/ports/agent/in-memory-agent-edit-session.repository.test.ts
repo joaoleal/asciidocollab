@@ -30,6 +30,7 @@ describeAgentEditSessionRepositoryContract(async () => {
           lastUsedAt: T0,
           state: 'ACTIVE',
           pauseReason: null,
+          pausedAt: null,
           revokedReason: null,
           quotas: { editsPerDay: 1, openSuggestionsPerProject: 1, suggestionsPerProposal: 1 },
           projects: Object.values(WORLD.projects).map((project) => ({ projectId: ProjectId.create(project), removedAt: null, removedReason: null })),

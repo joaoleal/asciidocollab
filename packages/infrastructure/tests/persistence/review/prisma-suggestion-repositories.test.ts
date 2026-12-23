@@ -119,6 +119,7 @@ async function seed(): Promise<Record<keyof typeof PROJECTS, string>> {
           lastUsedAt: SEEDED,
           state: 'ACTIVE',
           pauseReason: null,
+          pausedAt: null,
           revokedReason: null,
           quotas: { editsPerDay: 10, openSuggestionsPerProject: 20, suggestionsPerProposal: 30 },
           projects: Object.values(PROJECTS).map((project) => ({

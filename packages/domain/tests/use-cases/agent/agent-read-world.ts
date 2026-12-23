@@ -181,6 +181,7 @@ export async function readWorld(setup: ReadWorldSetup = {}): Promise<ReadWorld> 
         lastUsedAt: NOW,
         state: 'ACTIVE',
         pauseReason: null,
+        pausedAt: null,
         revokedReason: null,
         quotas: { editsPerDay: 10, openSuggestionsPerProject: 10, suggestionsPerProposal: 10 },
         projects: [

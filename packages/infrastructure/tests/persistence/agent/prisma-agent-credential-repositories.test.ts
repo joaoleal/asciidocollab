@@ -71,6 +71,7 @@ function grant(id: AgentGrantId): AgentGrant {
       lastUsedAt: SEEDED,
       state: 'ACTIVE',
       pauseReason: null,
+      pausedAt: null,
       revokedReason: null,
       quotas: { editsPerDay: 10, openSuggestionsPerProject: 20, suggestionsPerProposal: 30 },
       projects: [{ projectId: FIXTURES.projectId, removedAt: null, removedReason: null }],

@@ -171,6 +171,7 @@ describeAgentGrantRepositoryContract(async () => {
           lastUsedAt: input.lastUsedAt,
           state: 'ACTIVE',
           pauseReason: null,
+          pausedAt: null,
           revokedReason: null,
           quotas: { editsPerDay: 10, openSuggestionsPerProject: 20, suggestionsPerProposal: 30 },
           projects: input.projects.map((project) => ({ projectId: PROJECTS[project], removedAt: null, removedReason: null })),

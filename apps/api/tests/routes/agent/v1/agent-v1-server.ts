@@ -115,6 +115,7 @@ export function authenticatedAgent(): AuthenticatedAgent {
       lastUsedAt: at,
       state: 'ACTIVE',
       pauseReason: null,
+      pausedAt: null,
       revokedReason: null,
       quotas: { editsPerDay: 50, openSuggestionsPerProject: 20, suggestionsPerProposal: 10 },
       projects: [

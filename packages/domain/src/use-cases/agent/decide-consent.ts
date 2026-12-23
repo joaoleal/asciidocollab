@@ -373,6 +373,7 @@ export class DecideConsentUseCase {
         lastUsedAt: now,
         state: 'ACTIVE',
         pauseReason: null,
+        pausedAt: null,
         revokedReason: null,
         quotas: {
           editsPerDay: defaults.editsPerDay,

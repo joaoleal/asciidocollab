@@ -72,6 +72,7 @@ export async function sessionWorld(setup: ReadWorldSetup = {}): Promise<SessionW
         lastUsedAt,
         state: 'ACTIVE',
         pauseReason: null,
+        pausedAt: null,
         revokedReason: null,
         quotas,
         projects,

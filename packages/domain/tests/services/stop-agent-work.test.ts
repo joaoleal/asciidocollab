@@ -30,6 +30,7 @@ async function setUp() {
         lastUsedAt: NOW,
         state: 'ACTIVE',
         pauseReason: null,
+        pausedAt: null,
         revokedReason: null,
         quotas: { editsPerDay: 10, openSuggestionsPerProject: 10, suggestionsPerProposal: 10 },
         projects: [PROJECT, OTHER_PROJECT].map((projectId) => ({ projectId, removedAt: null, removedReason: null })),

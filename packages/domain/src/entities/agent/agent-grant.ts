@@ -79,11 +79,8 @@ export interface AgentGrantData {
   readonly state: string;
   /** Why the grant is paused, when it is. */
   readonly pauseReason: string | null;
-  /**
-   * When the grant was paused, while it is. Omitted, a paused grant counts as paused at its last change;
-   * a store always gives it, since later changes to a paused grant move that.
-   */
-  readonly pausedAt?: Date | null;
+  /** When the grant was paused, while it is; null otherwise. */
+  readonly pausedAt: Date | null;
   /** Why the grant was revoked, when it was. */
   readonly revokedReason: string | null;
   /** Limits accepted at consent. */
@@ -293,7 +290,7 @@ export class AgentGrant {
         lastUsedAt: data.lastUsedAt,
         state: data.state,
         pauseReason,
-        pausedAt: data.pausedAt === undefined ? (data.state === 'PAUSED' ? timestamps.updatedAt : null) : data.pausedAt,
+        pausedAt: data.pausedAt,
         revokedReason,
         quotas: data.quotas,
         projects: data.projects.map((row) => toProjectRow(row)),

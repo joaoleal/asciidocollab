@@ -50,6 +50,7 @@ async function world(editsPerDay = 2) {
       lastUsedAt: GRANTED,
       state: 'ACTIVE',
       pauseReason: null,
+      pausedAt: null,
       revokedReason: null,
       quotas: { editsPerDay, openSuggestionsPerProject: 10, suggestionsPerProposal: 10 },
       projects: [{ projectId: PROJECT, removedAt: null, removedReason: null }],

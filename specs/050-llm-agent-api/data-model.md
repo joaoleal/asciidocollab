@@ -53,7 +53,7 @@ One user's delegation to one client.
 | lastUsedAt | DateTime | bumped at most once a minute |
 | state | enum | `ACTIVE` ⇄ `PAUSED`; `REVOKED` terminal |
 | pauseReason | enum? | `USER`, `QUOTA` |
-| pausedAt | DateTime? | when the grant was paused, set exactly while `PAUSED`; the sweep resumes a `QUOTA` pause from an earlier UTC day by this, never by `updatedAt`, which narrowing or losing a project moves |
+| pausedAt | DateTime? | when the grant was paused, set exactly while `PAUSED`; the sweep resumes a `QUOTA` pause from an earlier UTC day by this, never by `updatedAt`, which narrowing or losing a project moves. A row paused before this column existed (a database whose schema was pushed over it) holds NULL and reads, and is swept, as paused at its `updatedAt` |
 | revokedReason | enum? | `USER`, `REVOKE_ALL`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `ACCOUNT_DELETED`, `REFRESH_REUSE`, `CODE_REUSE`, `KEY_MISMATCH`, `TOKEN_REVOKED`, `NO_PROJECTS`, `IDLE`, `EXPIRED`, `CLIENT_REMOVED` |
 | quotas | Json | `{ editsPerDay, openSuggestionsPerProject, suggestionsPerProposal }`: only `editsPerDay` is a daily counter (`AgentUsageDay.edits`, every applied write: edits, creations, uploads, deletes, moves, commits); open suggestions are counted from the review rows; suggestions per proposal are checked on the request |
 

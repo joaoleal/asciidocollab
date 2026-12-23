@@ -243,7 +243,7 @@ describe('EditAgentFile', () => {
       ['the grant cannot write files', { grant: { scopes: ['files:read', 'review:write'] as const } }, 'scope'],
       ['the user may only read the project', { role: 'viewer' }, 'role'],
       ['the file is outside the grant’s paths', { grant: { pathPatterns: ['notes/**'] } }, 'not_in_grant'],
-      ['the grant is paused', { grant: { state: 'PAUSED', pauseReason: 'USER' } as const }, 'grant_state'],
+      ['the grant is paused', { grant: { state: 'PAUSED', pauseReason: 'USER', pausedAt: new Date(0) } as const }, 'grant_state'],
     ])('refuses when %s, before any work', async (_case, setup, reason) => {
       const world = await chapterWorld(setup);
       expect(await reasonOf(world.edit([OLD], { baseVersion: null }))).toBe(reason);

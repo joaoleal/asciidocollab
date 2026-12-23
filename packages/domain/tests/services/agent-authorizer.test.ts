@@ -114,6 +114,7 @@ async function world(setup: Setup = {}): Promise<World> {
         lastUsedAt: GRANTED,
         state: 'ACTIVE',
         pauseReason: null,
+        pausedAt: null,
         revokedReason: null,
         quotas: { editsPerDay: 10, openSuggestionsPerProject: 10, suggestionsPerProposal: 10 },
         projects: [{ projectId: PROJECT, removedAt: null, removedReason: null }],
@@ -220,7 +221,7 @@ describe('AgentAuthorizer', () => {
 
   describe('the grant', () => {
     it.each([
-      ['paused', { state: 'PAUSED', pauseReason: 'USER' }],
+      ['paused', { state: 'PAUSED', pauseReason: 'USER', pausedAt: new Date(0) }],
       ['revoked', { state: 'REVOKED', revokedReason: 'USER' }],
       ['expired', { expiresAt: NOW }],
     ])('refuses a %s grant as grant_state', async (_case, grant) => {

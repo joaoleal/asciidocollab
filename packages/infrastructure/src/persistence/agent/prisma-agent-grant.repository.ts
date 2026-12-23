@@ -68,7 +68,7 @@ function toDomain(row: GrantRow): AgentGrant {
       lastUsedAt: row.lastUsedAt,
       state: orphaned ? 'REVOKED' : row.state,
       pauseReason: orphaned ? null : row.pauseReason,
-      pausedAt: orphaned ? null : row.pausedAt,
+      pausedAt: pausedAtOf(row, orphaned),
       revokedReason: orphaned ? 'NO_PROJECTS' : row.revokedReason,
       quotas: toQuotas(row.quotas),
       projects: row.projects.map((project) => ({
@@ -79,6 +79,19 @@ function toDomain(row: GrantRow): AgentGrant {
     },
     new Timestamps(row.createdAt, row.updatedAt),
   );
+}
+
+/**
+ * Reads when a grant was paused. A row paused before the pause time had its own column (a database whose
+ * schema was pushed over it) holds none; its last change is the best record of the pause there is.
+ *
+ * @param row - The grant row.
+ * @param orphaned - Whether the row reads as revoked because it lost every project.
+ * @returns The pause time of a paused grant, null for any other.
+ */
+function pausedAtOf(row: GrantRow, orphaned: boolean): Date | null {
+  if (orphaned || row.state !== 'PAUSED') return null;
+  return row.pausedAt ?? row.updatedAt;
 }
 
 /** Rolls back a listed revocation whose list is no longer the truth; never leaves the adapter. */
@@ -173,7 +186,12 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
    */
   async resumeQuotaPausedBefore(before: Date, at: Date): Promise<AgentGrant[]> {
     const resumed = await this.prisma.agentGrant.updateManyAndReturn({
-      where: { state: 'PAUSED', pauseReason: 'QUOTA', pausedAt: { lt: before } },
+      where: {
+        state: 'PAUSED',
+        pauseReason: 'QUOTA',
+        // A row paused before the pause time had its own column counts as paused at its last change.
+        OR: [{ pausedAt: { lt: before } }, { pausedAt: null, updatedAt: { lt: before } }],
+      },
       data: { state: 'ACTIVE', pauseReason: null, pausedAt: null, updatedAt: at },
       select: { id: true },
     });

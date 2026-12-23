@@ -29,6 +29,7 @@ function fields(overrides: Partial<AgentGrantData> = {}): AgentGrantData {
     lastUsedAt: GRANTED,
     state: 'ACTIVE',
     pauseReason: null,
+    pausedAt: null,
     revokedReason: null,
     quotas: { editsPerDay: 2000, openSuggestionsPerProject: 500, suggestionsPerProposal: 200 },
     projects: [
@@ -119,7 +120,7 @@ describe('AgentGrant', () => {
       expect(() => build({ state: 'REVOKED' })).toThrow(ValidationError);
       expect(() => build({ pauseReason: 'USER' })).toThrow(ValidationError);
       expect(() => build({ revokedReason: 'USER' })).toThrow(ValidationError);
-      expect(build({ state: 'PAUSED', pauseReason: 'QUOTA' }).pauseReason).toBe('QUOTA');
+      expect(build({ state: 'PAUSED', pauseReason: 'QUOTA', pausedAt: GRANTED }).pauseReason).toBe('QUOTA');
     });
 
     it('refuses quotas that are not positive whole numbers', () => {
@@ -145,7 +146,7 @@ describe('AgentGrant', () => {
 
     it('refuses to issue a grant that is not active', () => {
       expect(() =>
-        AgentGrant.issue(fields({ state: 'PAUSED', pauseReason: 'USER' }), { at: GRANTED, maxLifetimeMs: 90 * DAY_MS }),
+        AgentGrant.issue(fields({ state: 'PAUSED', pauseReason: 'USER', pausedAt: GRANTED }), { at: GRANTED, maxLifetimeMs: 90 * DAY_MS }),
       ).toThrow(ValidationError);
     });
   });
@@ -157,7 +158,7 @@ describe('AgentGrant', () => {
       expect(grant.isUsableAt(grant.expiresAt)).toBe(false);
       expect(grant.coversProject(P1)).toBe(true);
       expect(grant.coversProject(P3)).toBe(false);
-      expect(build({ state: 'PAUSED', pauseReason: 'USER' }).isUsableAt(later(1000))).toBe(false);
+      expect(build({ state: 'PAUSED', pauseReason: 'USER', pausedAt: GRANTED }).isUsableAt(later(1000))).toBe(false);
     });
 
     it('reports whether it holds a scope', () => {
@@ -200,11 +201,10 @@ describe('AgentGrant', () => {
       expect(build().pausedAt).toBeNull();
     });
 
-    it('requires a pause time exactly when paused, taking its last change when a paused grant is loaded without one', () => {
+    it('requires a pause time exactly when paused', () => {
       expect(() => build({ state: 'PAUSED', pauseReason: 'QUOTA', pausedAt: null })).toThrow(ValidationError);
       expect(() => build({ pausedAt: later(1) })).toThrow(ValidationError);
       expect(build({ state: 'PAUSED', pauseReason: 'QUOTA', pausedAt: later(1) }).pausedAt).toEqual(later(1));
-      expect(build({ state: 'PAUSED', pauseReason: 'QUOTA' }).pausedAt).toEqual(GRANTED);
     });
 
     it('refuses to pause a paused grant or resume an active one', () => {

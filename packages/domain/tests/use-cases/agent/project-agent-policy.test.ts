@@ -192,6 +192,7 @@ async function connect(world: PolicyWorld, userId: UserId, projectIds: readonly 
       lastUsedAt: createdAt,
       state: 'ACTIVE',
       pauseReason: null,
+      pausedAt: null,
       revokedReason: null,
       quotas: { editsPerDay: 10, openSuggestionsPerProject: 10, suggestionsPerProposal: 10 },
       projects: projectIds.map((projectId) => ({ projectId, removedAt: null, removedReason: null })),

@@ -94,6 +94,7 @@ export async function agentRevocationWorld() {
           lastUsedAt: created,
           state: 'ACTIVE',
           pauseReason: null,
+          pausedAt: null,
           revokedReason: null,
           quotas: { editsPerDay: 10, openSuggestionsPerProject: 10, suggestionsPerProposal: 10 },
           projects: projectIds.map((projectId) => ({ projectId, removedAt: null, removedReason: null })),

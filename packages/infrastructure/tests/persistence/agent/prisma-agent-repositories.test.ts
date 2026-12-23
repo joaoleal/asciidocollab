@@ -155,6 +155,7 @@ function grant(
       lastUsedAt: times.lastUsedAt,
       state: 'ACTIVE',
       pauseReason: null,
+      pausedAt: null,
       revokedReason: null,
       quotas: { editsPerDay: 10, openSuggestionsPerProject: 20, suggestionsPerProposal: 30 },
       projects: projects.map((projectId) => ({ projectId, removedAt: null, removedReason: null })),
@@ -515,6 +516,30 @@ describe('Prisma agent repositories', () => {
       const live = listed.filter((stored) => stored.state === 'ACTIVE');
       const revoked = await repository.revokeListedForUser(USERS.alice, live, 'REVOKE_ALL', later);
       expect(revoked === null ? null : sortedIds(revoked)).toEqual([GRANTS.first.value]);
+    });
+  });
+
+  describe('a grant paused before its pause time was stored', () => {
+    const yesterday = new Date('2026-12-04T23:00:00Z');
+    const midnight = new Date('2026-12-05T00:00:00Z');
+    const today = new Date('2026-12-05T08:00:00Z');
+
+    it('loads as paused at its last change, and the sweep resumes it once that day is over', async () => {
+      await reset();
+      const repository = new PrismaAgentGrantRepository(prisma);
+      await prisma.agentGrant.update({
+        where: { id: GRANTS.first.value },
+        data: { state: 'PAUSED', pauseReason: 'QUOTA', pausedAt: null, updatedAt: yesterday },
+      });
+      await prisma.agentGrant.update({
+        where: { id: GRANTS.second.value },
+        data: { state: 'PAUSED', pauseReason: 'QUOTA', pausedAt: null, updatedAt: today },
+      });
+      expect(await repository.findById(GRANTS.first)).toMatchObject({ state: 'PAUSED', pauseReason: 'QUOTA', pausedAt: yesterday });
+      const resumed = await repository.resumeQuotaPausedBefore(midnight, today);
+      expect(resumed.map((stored) => stored.id.value)).toEqual([GRANTS.first.value]);
+      expect(await repository.findById(GRANTS.first)).toMatchObject({ state: 'ACTIVE', pauseReason: null, pausedAt: null });
+      expect(await repository.findById(GRANTS.second)).toMatchObject({ state: 'PAUSED', pausedAt: today });
     });
   });
 

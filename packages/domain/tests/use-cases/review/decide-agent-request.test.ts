@@ -58,7 +58,7 @@ describe('DecideAgentRequest', () => {
   });
 
   it.each([
-    ['the grant is paused', { grant: { state: 'PAUSED', pauseReason: 'USER' } }],
+    ['the grant is paused', { grant: { state: 'PAUSED', pauseReason: 'USER', pausedAt: new Date(0) } }],
     ['the grant may not read reviews', { grant: { scopes: ['projects:read'] } }],
     ['the file is outside the paths of the grant', { grant: { pathPatterns: ['reference/**'] } }],
   ])('does not ask when %s', async (_case, setup) => {
