@@ -1,9 +1,3 @@
-<!-- SPECKIT START -->
-For additional context about technologies to be used, project structure,
-shell commands, and other important information, read the current plan
-at specs/049-editor-ribbon/plan.md
-<!-- SPECKIT END -->
-
 # AsciiDoCollab
 
 A browser-based collaborative AsciiDoc editor: real-time multi-user editing, project and file management, git sync,
@@ -61,7 +55,7 @@ packages/db               Prisma schema + committed migrations
 packages/testing          Testcontainers helper, factories
 docker/                   every compose file (dev, e2e, prod), Dockerfile, Caddyfile, README.md
 docs/architecture/        LikeC4 model of the system, its packages, deployment and CI → docs/architecture/README.md
-specs/<NNN>-<feature>/    speckit artifacts; the active plan is named at the top of this file
+specs/<NNN>-<feature>/    speckit artifacts; on a feature branch the active plan is specs/<branch>/plan.md
 ```
 
 TypeScript 6, pnpm workspaces. A directory's `AGENTS.md` loads when you read a file under it. Git-sync code outside
