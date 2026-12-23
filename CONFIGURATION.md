@@ -43,7 +43,6 @@ image. If you use any of these, change them yourself:
 | Variable                                | Read by           | Value for `https://docs.example.com`                                                      |
 |-----------------------------------------|-------------------|-------------------------------------------------------------------------------------------|
 | `ASCIIDOCOLLAB_API_FRONTEND_URL`        | api               | `https://docs.example.com`                                                                |
-| `ASCIIDOCOLLAB_API_CORS_ORIGINS`        | api               | `https://docs.example.com`                                                                |
 | `ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS`  | collab            | `https://docs.example.com`                                                                |
 | `NEXT_PUBLIC_API_URL`                   | web, at build     | `same-origin`, or the API's own URL when it has one                                       |
 | `NEXT_PUBLIC_COLLAB_URL`                | web, at build     | `same-origin`, or the collab server's own `wss://` URL when it has one                    |
@@ -53,6 +52,9 @@ With `same-origin`, the browser calls the address of the page it has open, so a 
 there. Send `/api*`, `/auth*`, `/admin*` and `/projects*` to the API, `/collab*` to the collab server with the `/collab`
 prefix removed, and the rest to the web app. `docker/Caddyfile` does this. Set `INTERNAL_API_URL` too, because the web
 server has no open page to take an address from.
+
+If the API has its own address instead, also set `ASCIIDOCOLLAB_API_CORS_ORIGINS` to `https://docs.example.com`, so that
+browsers let the app call it.
 
 ## Real-time collaboration
 
