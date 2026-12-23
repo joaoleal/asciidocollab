@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { FilesystemYjsStateStore } from '../../../src/persistence/storage/filesystem-yjs-state-store';
@@ -55,6 +55,27 @@ describe('FilesystemYjsStateStore', () => {
     await expect(store.save(projectId, yjsStateId, state)).resolves.not.toThrow();
     const result = await store.load(projectId, yjsStateId);
     expect(result).not.toBeNull();
+  });
+
+  it('replaces the state in one step, so a load under way never reads a half-written one', async () => {
+    await store.save(projectId, yjsStateId, state);
+    const reader = await open(path.join(storageRoot, projectId.value, '.collab', yjsStateId.value));
+    try {
+      await store.save(projectId, yjsStateId, Buffer.from([9]));
+      expect(await reader.readFile()).toEqual(state);
+    } finally {
+      await reader.close();
+    }
+    expect(await store.load(projectId, yjsStateId)).toEqual(Buffer.from([9]));
+  });
+
+  it('leaves nothing behind when the state cannot be put in place', async () => {
+    const collabDirectory = path.join(storageRoot, projectId.value, '.collab');
+    await mkdir(path.join(collabDirectory, yjsStateId.value), { recursive: true });
+
+    await expect(store.save(projectId, yjsStateId, state)).rejects.toMatchObject({ code: 'EISDIR' });
+
+    expect(await readdir(collabDirectory)).toEqual([yjsStateId.value]);
   });
 
   it('delete removes the file', async () => {
