@@ -218,6 +218,8 @@ jobs:
       ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT: ${{ github.workspace }}/.local/e2e/git-remotes
       ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT: 4020
       ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN: e2e-git-token
+      # Where the MCP server listens, and where apps/web/e2e/helpers/mcp.ts looks for it.
+      ASCIIDOCOLLAB_MCP_PORT: 4005
       # The folder pdf-extensions.spec.ts drops extensions into, and how soon the API looks again.
       ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH: ${{ github.workspace }}/.local/e2e/pdf-extensions
       ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL: 1000
@@ -348,6 +350,8 @@ jobs:
           # minute refuse the last of them. Matches scripts/ci/e2e-local.sh.
           ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_VERIFY_RATE_LIMIT_MAX: 10000
           ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_AUTHORIZATION_RATE_LIMIT_MAX: 10000
+          # The MCP spec registers a client per test, as an assistant does; production allows 5 an hour.
+          ASCIIDOCOLLAB_AGENT_OAUTH_REGISTER_RATE_LIMIT_MAX: 10000
 
       - name: Wait for API to be ready
         run: |
@@ -405,6 +409,17 @@ jobs:
           ASCIIDOCOLLAB_STORAGE_PATH: ${{ github.workspace }}/.local/e2e/storage
           # The worker edits open documents through the collaboration server.
           ASCIIDOCOLLAB_COLLAB_EDIT_URL: http://127.0.0.1:4003
+
+      # The functions the local stacks use, so both start the server alike. It names the API's frontend URL
+      # as its public address, and the step fails when it does not become healthy.
+      - name: Start the MCP server
+        run: |
+          ROOT="$GITHUB_WORKSPACE"
+          source scripts/lib/proc.sh
+          source scripts/lib/e2e-mcp.sh
+          e2e_mcp_env "$ASCIIDOCOLLAB_MCP_PORT" http://localhost:3000 http://localhost:4000
+          e2e_mcp_start
+          echo "MCP server is ready."
 
       - name: Build Next.js
         run: pnpm --filter @asciidocollab/web build

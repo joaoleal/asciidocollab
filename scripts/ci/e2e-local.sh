@@ -31,6 +31,7 @@ source "$ROOT/scripts/lib/term.sh"
 source "$ROOT/scripts/lib/proc.sh"
 source "$ROOT/scripts/lib/e2e-lock.sh"
 source "$ROOT/scripts/lib/e2e-git.sh"
+source "$ROOT/scripts/lib/e2e-mcp.sh"
 term_save
 
 command -v docker &>/dev/null || die "Docker is required."
@@ -117,6 +118,7 @@ export ASCIIDOCOLLAB_AUTH_SESSION_SECRET="e2e-local-session-secret-not-for-produ
 export ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY="Y2ktdGVzdC1lbmNyeXB0aW9uLWtleS0zMmJ5dGVzISE="
 export ASCIIDOCOLLAB_AGENT_NONCE_SECRET="e2e-local-agent-nonce-secret-not-for-production"
 e2e_git_env "${E2E_GIT_WORKER_PORT:-4110}" "${E2E_GIT_REMOTE_PORT:-4120}"
+e2e_mcp_env "${E2E_MCP_PORT:-4105}" "http://localhost:${WEB_PORT}" "http://localhost:${API_PORT}"
 export ASCIIDOCOLLAB_AUTH_COOKIE_SECURE="false"
 export ASCIIDOCOLLAB_AUTH_EMAIL_PROVIDER="smtp"
 export ASCIIDOCOLLAB_AUTH_EMAIL_ENABLED="true"
@@ -150,6 +152,8 @@ export ASCIIDOCOLLAB_PROJECT_CLONE_RATE_LIMIT_MAX=10000
 # "Too many wrong codes", though no code was wrong.
 export ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_VERIFY_RATE_LIMIT_MAX=10000
 export ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_AUTHORIZATION_RATE_LIMIT_MAX=10000
+# The MCP spec registers a client per test, as an assistant does; production allows 5 an hour per address.
+export ASCIIDOCOLLAB_AGENT_OAUTH_REGISTER_RATE_LIMIT_MAX=10000
 
 # PDF converter-extension drop folder. The default (/data/pdf-extensions) is a production bind mount
 # that does not exist here, and a missing folder is deliberately the "no extensions offered" case —
@@ -179,6 +183,7 @@ cleanup() {
   stop_tree "$API_PID"
   stop_tree "$COLLAB_PID"
   e2e_git_stop
+  e2e_mcp_stop
   stop_tree "$WEB_PID"
   $COMPOSE down -v --remove-orphans 2>/dev/null || true
   term_restore
@@ -237,6 +242,11 @@ ok "Collab server is ready."
 step "Starting the local git remote and the git worker …"
 e2e_git_start || die "Git sync did not start."
 ok "Git remote and git worker are ready."
+
+# ─── MCP server ──────────────────────────────────────────────────────────────
+step "Starting the MCP server on :${ASCIIDOCOLLAB_MCP_PORT} …"
+e2e_mcp_start || die "The MCP server did not start."
+ok "MCP server is ready."
 
 # ─── Web ─────────────────────────────────────────────────────────────────────
 # E2E_WEB_DEV=1 runs the web with `next dev` (the scripts/dev.sh code path: React

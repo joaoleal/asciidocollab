@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bring up the ISOLATED e2e stack (Postgres + Mailpit + API + COLLAB + web) and keep it running so
+# Bring up the ISOLATED e2e stack (Postgres + Mailpit + API + COLLAB + git + MCP + web) and keep it running so
 # targeted Playwright specs can be run against it deterministically (`--workers=1`) from another shell.
 # Mirrors scripts/ci/e2e-local.sh's stack setup but never runs the suite and never tears down until interrupted.
 set -euo pipefail
@@ -13,7 +13,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 cd "$ROOT"
 source "$ROOT/scripts/lib/term.sh"; source "$ROOT/scripts/lib/proc.sh"
-source "$ROOT/scripts/lib/e2e-lock.sh"; source "$ROOT/scripts/lib/e2e-git.sh"; term_save
+source "$ROOT/scripts/lib/e2e-lock.sh"; source "$ROOT/scripts/lib/e2e-git.sh"
+source "$ROOT/scripts/lib/e2e-mcp.sh"; term_save
 
 # ─── One owner of the isolated stack ─────────────────────────────────────────
 # The stack lives exactly as long as this process (it stays in the foreground and
@@ -53,6 +54,7 @@ export ASCIIDOCOLLAB_AUTH_SESSION_SECRET="e2e-local-session-secret-not-for-produ
 export ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY="Y2ktdGVzdC1lbmNyeXB0aW9uLWtleS0zMmJ5dGVzISE="
 export ASCIIDOCOLLAB_AGENT_NONCE_SECRET="e2e-local-agent-nonce-secret-not-for-production"
 e2e_git_env "${E2E_GIT_WORKER_PORT:-4110}" "${E2E_GIT_REMOTE_PORT:-4120}"
+e2e_mcp_env "${E2E_MCP_PORT:-4105}" "http://localhost:${WEB_PORT}" "http://localhost:${API_PORT}"
 export ASCIIDOCOLLAB_AUTH_COOKIE_SECURE="false"
 export ASCIIDOCOLLAB_AUTH_EMAIL_PROVIDER="smtp"; export ASCIIDOCOLLAB_AUTH_EMAIL_ENABLED="true"
 export ASCIIDOCOLLAB_AUTH_EMAIL_FROM="noreply@asciidocollab.local"
@@ -81,6 +83,8 @@ export ASCIIDOCOLLAB_PROJECT_CLONE_RATE_LIMIT_MAX=10000
 # "Too many wrong codes", though no code was wrong.
 export ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_VERIFY_RATE_LIMIT_MAX=10000
 export ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_AUTHORIZATION_RATE_LIMIT_MAX=10000
+# The MCP spec registers a client per test, as an assistant does; production allows 5 an hour per address.
+export ASCIIDOCOLLAB_AGENT_OAUTH_REGISTER_RATE_LIMIT_MAX=10000
 
 # PDF converter-extension drop folder. The default (/data/pdf-extensions) is a production bind mount
 # that does not exist here, and a missing folder is deliberately the "no extensions offered" case —
@@ -102,7 +106,7 @@ e2e_export_stack_owner "e2e-stack-persist"
 API_PID=""; WEB_PID=""; COLLAB_PID=""
 cleanup() {
   step "Tearing down …"
-  stop_tree "$API_PID"; stop_tree "$COLLAB_PID"; e2e_git_stop; stop_tree "$WEB_PID"
+  stop_tree "$API_PID"; stop_tree "$COLLAB_PID"; e2e_git_stop; e2e_mcp_stop; stop_tree "$WEB_PID"
   $COMPOSE down -v --remove-orphans 2>/dev/null || true
   term_restore
 }
@@ -132,6 +136,10 @@ step "Collab ready."
 step "Starting the local git remote and the git worker …"
 e2e_git_start
 
+step "Starting the MCP server on :${ASCIIDOCOLLAB_MCP_PORT} …"
+e2e_mcp_start
+step "MCP server ready."
+
 step "Building web …"
 NEXT_PUBLIC_API_URL="http://localhost:${API_PORT}" NEXT_PUBLIC_COLLAB_URL="ws://localhost:${COLLAB_PORT}" \
   pnpm --filter @asciidocollab/web build
@@ -141,7 +149,8 @@ NEXT_PUBLIC_API_URL="http://localhost:${API_PORT}" NEXT_PUBLIC_COLLAB_URL="ws://
   PORT="$WEB_PORT" pnpm --filter @asciidocollab/web start & WEB_PID=$!
 until curl -sf "http://localhost:${WEB_PORT}" &>/dev/null; do sleep 1; done
 
-echo "STACK_READY api=http://localhost:${API_PORT} web=http://localhost:${WEB_PORT} collab=ws://localhost:${COLLAB_PORT}"
+echo "STACK_READY api=http://localhost:${API_PORT} web=http://localhost:${WEB_PORT} collab=ws://localhost:${COLLAB_PORT} mcp=http://localhost:${ASCIIDOCOLLAB_MCP_PORT}"
 echo "For the git specs: export ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT=${ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT} ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN=${ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN}"
+echo "For the MCP spec: export ASCIIDOCOLLAB_MCP_PORT=${ASCIIDOCOLLAB_MCP_PORT}"
 step "Stack up. Ctrl-C to tear down."
 wait

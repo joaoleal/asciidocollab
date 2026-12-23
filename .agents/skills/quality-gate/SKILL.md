@@ -62,7 +62,7 @@ E2E tests are mandatory before merge — they are the only layer that catches mi
 contracts.
 
 **`scripts/ci/e2e-local.sh` (= `pnpm e2e:local`)** spins up a throwaway Postgres + Mailpit from `docker/docker-compose.e2e.yml` on distinct ports (
-5433/1126/8126, API 4100, web 3100, collab-internal 4101) and tears down — it never touches your dev containers, ports,
+5433/1126/8126, API 4100, web 3100, collab-internal 4101, MCP server 4105) and tears down — it never touches your dev containers, ports,
 or data, so it coexists with a running `dev.sh`. `scripts/e2e-stack-persist.sh` (also `e2e-stack-up.sh`) brings the isolated
 stack **up and leaves it running** for iterating on individual specs. CI runs the same suite from its own workflow steps
 (`.github/workflows/ci.yml`, job `e2e`): what one stack starts, the other has to start too.
@@ -98,6 +98,12 @@ Part of Job 5 like all others: the isolated stack starts the git worker (4110) a
 ```bash
 cd apps/web && npx playwright test git- --project=chromium --no-deps
 ```
+
+## Agent e2e specs
+
+Part of Job 5 too. The isolated stack starts the MCP server on 4105 and CI on 4005, both through `scripts/lib/e2e-mcp.sh`;
+`scripts/dev.sh` starts it on 4005. `agent-mcp.spec.ts` finds it through `ASCIIDOCOLLAB_MCP_PORT`, 4005 by default, so
+export the port `scripts/e2e-stack-persist.sh` prints when running specs against that stack.
 
 ## Known coverage gaps
 

@@ -131,7 +131,7 @@ model {
     e2e = job 'End to end' {
       style { icon bootstrap:window }
       summary 'Playwright, on the whole stack.'
-      description 'Runs as many workers as the runner has cores to spare beside the stack. Uploads the report, and the logs of the servers when it fails.'
+      description 'Starts the API, the collaboration server, the git worker with a local git remote, the MCP server and the web server from this checkout, then drives them with a real browser. There is no edge proxy: the specs send each request to the server behind it. Runs as many workers as the runner has cores to spare beside the stack. Uploads the report, and the logs of the servers when it fails.'
     }
     pdfParity = job 'PDF parity' {
       style { icon bootstrap:file-earmark-pdf }
