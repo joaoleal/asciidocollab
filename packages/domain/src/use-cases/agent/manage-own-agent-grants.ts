@@ -24,7 +24,13 @@ import { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
+import { keyedPage } from './keyed-page';
 import { AGENT_PAGE_MAX } from './list-granted-projects';
+
+/** Clamps a requested page size to between one and the listing maximum. */
+function pageSize(limit: number): number {
+  return Math.max(1, Math.min(limit, AGENT_PAGE_MAX));
+}
 
 /** The stores a user's own agent grants are read and changed through. */
 export interface OwnAgentGrantsDependencies {
@@ -74,7 +80,7 @@ export interface ListOwnAgentGrantsInput {
   readonly state: AgentGrantState | null;
   /** Only grants covering a project whose policy has this mode; null for any. */
   readonly policy: string | null;
-  /** The last grant id of the previous page, or null. */
+  /** The previous page's `next` cursor, or null for the first page. */
   readonly after: string | null;
   /** Page size, capped at the listing maximum. */
   readonly limit: number;
@@ -86,7 +92,7 @@ export interface OwnAgentGrantPage {
   readonly items: readonly OwnAgentGrant[];
   /** How many grants match across every page. */
   readonly total: number;
-  /** The id after which the next page starts, or null on the last page. */
+  /** The cursor the next page starts after, or null on the last page. */
   readonly next: string | null;
 }
 
@@ -110,23 +116,6 @@ export interface ShownGrant {
 
 /** The shape of a grant id. */
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-/**
- * Pages a list by id.
- *
- * @param items - The whole list, in order.
- * @param idOf - Reads an item's id.
- * @param after - The last id of the previous page, or null.
- * @param limit - The page size requested.
- * @returns The page and the id the next one starts after.
- */
-function page<T>(items: readonly T[], idOf: (item: T) => string, after: string | null, limit: number): { items: T[]; next: string | null } {
-  const size = Math.max(1, Math.min(limit, AGENT_PAGE_MAX));
-  const start = after === null ? 0 : items.findIndex((item) => idOf(item) === after) + 1;
-  const slice = items.slice(start, start + size);
-  const last = slice.at(-1);
-  return { items: slice, next: start + size < items.length && last !== undefined ? idOf(last) : null };
-}
 
 /**
  * Finds one of the user's grants; another user's grant is answered as missing.
@@ -185,7 +174,13 @@ export class ListOwnAgentGrantsUseCase {
       }
       matching.push({ grant, agentName, projectCount: projectIds.length, editsToday: await usage.usedOn(grant.id, today) });
     }
-    const paged = page(matching, (item) => item.grant.id.value, input.after, input.limit);
+    const paged = keyedPage(
+      matching,
+      [{ of: (item) => item.grant.createdAt.getTime(), descending: true }],
+      (item) => item.grant.id.value,
+      input.after,
+      pageSize(input.limit),
+    );
     return { items: paged.items, total: matching.length, next: paged.next };
   }
 }
@@ -208,7 +203,7 @@ export class ListOwnGrantProjectsUseCase {
    * @param input.grantId - The grant whose projects are listed.
    * @param input.query - Part of a project name; empty for all.
    * @param input.coverage - Every project, only those still covered, or only those that left the grant.
-   * @param input.after - The last project id of the previous page, or null.
+   * @param input.after - The previous page's `next` cursor, or null for the first page.
    * @param input.limit - Page size.
    * @returns The page, or not found for a grant that is not the user's.
    * @throws {Error} Only on a storage failure.
@@ -233,11 +228,14 @@ export class ListOwnGrantProjectsUseCase {
       if (needle !== '' && !name.toLowerCase().includes(needle)) continue;
       projects.push({ id: row.projectId, name, removedAt: row.removedAt });
     }
-    const ordered = projects.toSorted(
-      (a, b) => Number(a.removedAt !== null) - Number(b.removedAt !== null) || a.name.localeCompare(b.name),
+    const paged = keyedPage(
+      projects,
+      [{ of: (item) => Number(item.removedAt !== null) }, { of: (item) => item.name }],
+      (item) => item.id.value,
+      input.after,
+      pageSize(input.limit),
     );
-    const paged = page(ordered, (item) => item.id.value, input.after, input.limit);
-    return { success: true, value: { items: paged.items, total: ordered.length, next: paged.next } };
+    return { success: true, value: { items: paged.items, total: projects.length, next: paged.next } };
   }
 }
 

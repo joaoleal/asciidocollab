@@ -64,6 +64,9 @@ async function buildTestServer() {
   return app;
 }
 
+/** A cursor as a page hands it out: the sort key of its last row, longer than an id. */
+const NAMED_CURSOR = Buffer.from(JSON.stringify([0, 'A project with a long name that a cursor carries', '550e8400-e29b-41d4-a716-446655440077'])).toString('base64url');
+
 beforeEach(() => {
   jest.clearAllMocks();
 });
@@ -127,6 +130,18 @@ describe('GET /auth/me/agent-consent', () => {
 });
 
 describe('GET /auth/me/agent-consent/projects', () => {
+  it('hands a page’s cursor to the list as it came, and refuses one that is no cursor', async () => {
+    listProjects.mockResolvedValue({ success: true, value: { items: [], total: 0, next: null } });
+    const app = await buildTestServer();
+    const url = '/auth/me/agent-consent/projects?requestId=abc';
+    const accepted = await app.inject({ method: 'GET', url: `${url}&cursor=${NAMED_CURSOR}` });
+    expect(accepted.statusCode).toBe(200);
+    expect(listProjects).toHaveBeenCalledWith(expect.objectContaining({ after: NAMED_CURSOR }));
+    const refused = await app.inject({ method: 'GET', url: `${url}&cursor=not%20a%20cursor` });
+    expect(refused.statusCode).toBe(400);
+    await app.close();
+  });
+
   it('pages the projects with role, policy and availability', async () => {
     listProjects.mockResolvedValue({
       success: true,

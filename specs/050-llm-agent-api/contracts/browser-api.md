@@ -3,6 +3,10 @@
 **Feature**: `050-llm-agent-api` | Session auth (`requireAuth`, email verified), origin check, today's error shape
 `{ error: { code, message } }`. Authorization in use cases. Agent credentials are refused here (research D4).
 Each write route has a configurable rate limit under `agent.browser.<route>` unless marked "no limit" with the reason.
+The agent lists (`/projects/:projectId/agents`, `/auth/me/agents`, a grant's `projects`, the consent picker and
+`/admin/agents/clients`) page with an opaque `nextCursor`: base64url, at most 1024 characters, carrying the sort key of
+the page's last row. The next page starts after the first row that sorts past that key, so a row that left the list or
+moved since never makes "load more" repeat or skip one. A cursor that is not base64url answers `400`.
 
 ## Project agent policy (owner)
 

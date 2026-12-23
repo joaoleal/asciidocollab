@@ -217,4 +217,24 @@ describe('listing clients', () => {
     const all = [...first.items, ...second.items];
     expect(all.find((item) => item.client.id.equals(PUBLIC_CLIENT))?.grantCount).toBe(1);
   });
+
+  it('continues after a client that left the list since the previous page, repeating none', async () => {
+    const world = await oauthWorld();
+    const { list } = administration(world);
+    const whole = await list.execute({});
+    const everyone = whole.items.map((item) => item.client.id.value);
+    expect(everyone).toHaveLength(3);
+    const first = await list.execute({ limit: 2 });
+    expect(first.items.map((item) => item.client.id.value)).toEqual(everyone.slice(0, 2));
+
+    const listAll = world.clients.listAll.bind(world.clients);
+    world.clients.listAll = async () => {
+      const clients = await listAll();
+      return clients.filter((client) => client.id.value !== everyone[1]);
+    };
+    const second = await list.execute({ limit: 2, cursor: first.nextCursor ?? '' });
+
+    expect(second.items.map((item) => item.client.id.value)).toEqual([everyone[2]]);
+    expect(second.nextCursor).toBeNull();
+  });
 });

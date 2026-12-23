@@ -14,6 +14,7 @@ import { updateInstanceAgentSettingsSchema } from '@asciidocollab/shared';
 import type { InstanceAgentSettingsDto } from '@asciidocollab/shared';
 import { requireAuth, getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requireAdmin } from '../../plugins/require-admin';
+import { PAGE_CURSOR } from '../../lib/page-cursor';
 import { requestContextFrom } from '../../lib/request-context';
 import { routeRateLimit } from '../oauth/oauth-http';
 import '../../types/session';
@@ -145,7 +146,7 @@ export async function adminAgentsRoute(app: FastifyInstance): Promise<void> {
           properties: {
             q: { type: 'string', maxLength: 200 },
             state: { type: 'string', enum: [...AGENT_CLIENT_STATES] },
-            cursor: { type: 'string', maxLength: 64 },
+            cursor: PAGE_CURSOR,
             limit: { type: 'integer', minimum: 1, maximum: 100 },
           },
         },

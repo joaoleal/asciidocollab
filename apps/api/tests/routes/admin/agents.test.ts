@@ -116,6 +116,9 @@ async function buildTestServer(adminSettings = MINUTE) {
   return app;
 }
 
+/** A cursor as a page hands it out: the sort key of its last row, longer than an id. */
+const NAMED_CURSOR = Buffer.from(JSON.stringify([0, 'A project with a long name that a cursor carries', '550e8400-e29b-41d4-a716-446655440077'])).toString('base64url');
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockAdministrator.allowed = true;
@@ -193,6 +196,17 @@ describe('PATCH /admin/agents/settings', () => {
 });
 
 describe('GET /admin/agents/clients', () => {
+  it('hands a page’s cursor to the list as it came, and refuses one that is no cursor', async () => {
+    listClients.mockResolvedValue({ items: [], nextCursor: null });
+    const app = await buildTestServer();
+    const accepted = await app.inject({ method: 'GET', url: `/admin/agents/clients?cursor=${NAMED_CURSOR}` });
+    expect(accepted.statusCode).toBe(200);
+    expect(listClients).toHaveBeenCalledWith(expect.objectContaining({ cursor: NAMED_CURSOR }));
+    const refused = await app.inject({ method: 'GET', url: '/admin/agents/clients?cursor=not%20a%20cursor' });
+    expect(refused.statusCode).toBe(400);
+    await app.close();
+  });
+
   it('lists the clients with their live grant counts and the next cursor, never a secret hash', async () => {
     listClients.mockResolvedValue({ items: [{ client: client(), grantCount: 3 }], nextCursor: null });
     const app = await buildTestServer();

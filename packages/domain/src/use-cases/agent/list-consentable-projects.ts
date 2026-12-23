@@ -9,6 +9,7 @@ import type { Result } from '../../types/result';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import type { DecideConsentUseCase } from './decide-consent';
+import { keyedPage } from './keyed-page';
 import { AGENT_PAGE_MAX } from './list-granted-projects';
 
 /** Why a project cannot be chosen on the consent page. */
@@ -34,7 +35,7 @@ export interface ConsentableProjectPage {
   readonly items: readonly ConsentableProject[];
   /** How many projects match the search and filter, across all pages, so "select all" can say how many. */
   readonly total: number;
-  /** The id after which the next page starts, or null on the last page. */
+  /** The cursor the next page starts after, or null on the last page. */
   readonly next: string | null;
 }
 
@@ -48,7 +49,7 @@ export interface ListConsentableProjectsInput {
   readonly query: string;
   /** `allowing` shows only projects that can be chosen (the default view); `all` shows the others too. */
   readonly policy: 'allowing' | 'all';
-  /** The last id of the previous page, or null. */
+  /** The previous page's `next` cursor, or null for the first page. */
   readonly after: string | null;
   /** Page size, capped at the listing maximum. */
   readonly limit: number;
@@ -108,11 +109,8 @@ export class ListConsentableProjectsUseCase {
       if (input.policy === 'allowing' && unavailable !== null) continue;
       candidates.push({ id: member.projectId, name, role: member.role.value, policyMode: policy.mode, unavailable });
     }
-    const sorted = candidates.toSorted((a, b) => a.name.localeCompare(b.name) || (a.id.value < b.id.value ? -1 : 1));
-    const start = input.after === null ? 0 : sorted.findIndex((item) => item.id.value === input.after) + 1;
     const limit = Math.max(1, Math.min(input.limit, AGENT_PAGE_MAX));
-    const items = sorted.slice(start, start + limit);
-    const next = start + limit < sorted.length ? (items.at(-1)?.id.value ?? null) : null;
-    return { success: true, value: { items, total: sorted.length, next } };
+    const { items, next } = keyedPage(candidates, [{ of: (item) => item.name }], (item) => item.id.value, input.after, limit);
+    return { success: true, value: { items, total: candidates.length, next } };
   }
 }

@@ -2,6 +2,7 @@ import type { AgentClientState } from '@asciidocollab/primitives';
 import type { AgentClient } from '../../entities/agent/agent-client';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
+import { keyedPage } from './keyed-page';
 
 /** Largest page the client list returns. */
 export const AGENT_CLIENT_PAGE_MAX = 100;
@@ -12,7 +13,7 @@ export interface ListAgentClientsQuery {
   readonly q?: string;
   /** Only clients in this state. */
   readonly state?: AgentClientState;
-  /** The last record id of the previous page. */
+  /** The previous page's `nextCursor`. */
   readonly cursor?: string;
   /** Page size, at most {@link AGENT_CLIENT_PAGE_MAX}. */
   readonly limit?: number;
@@ -58,16 +59,19 @@ export class ListAgentClientsUseCase {
     const all = await this.clients.listAll();
     const matching = all
       .filter((client) => query.state === undefined || client.state === query.state)
-      .filter((client) => text === '' || client.name.toLowerCase().includes(text) || client.clientId.toLowerCase().includes(text))
-      .toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || a.id.value.localeCompare(b.id.value));
-    const start = query.cursor === undefined ? 0 : matching.findIndex((client) => client.id.value === query.cursor) + 1;
-    const page = matching.slice(start, start + limit);
+      .filter((client) => text === '' || client.name.toLowerCase().includes(text) || client.clientId.toLowerCase().includes(text));
+    const { items: page, next } = keyedPage(
+      matching,
+      [{ of: (client) => client.createdAt.getTime(), descending: true }],
+      (client) => client.id.value,
+      query.cursor ?? null,
+      limit,
+    );
     const items: AgentClientListItem[] = [];
     for (const client of page) {
       const grants = await this.grants.listForClient(client.id);
       items.push({ client, grantCount: grants.length });
     }
-    const last = page.at(-1);
-    return { items, nextCursor: last !== undefined && start + limit < matching.length ? last.id.value : null };
+    return { items, nextCursor: next };
   }
 }

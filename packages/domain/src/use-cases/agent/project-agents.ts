@@ -22,6 +22,7 @@ import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
 import type { NotifyUsersUseCase } from '../notifications/notify-users';
+import { keyedPage } from './keyed-page';
 import { AGENT_PAGE_MAX } from './list-granted-projects';
 
 /** The resource type recorded when a project's agent list or disconnection is refused. */
@@ -82,7 +83,7 @@ export interface ListProjectAgentsInput {
   readonly query: string;
   /** Only grants in this state; null for active and paused alike. */
   readonly state: AgentGrantState | null;
-  /** The last grant id of the previous page, or null. */
+  /** The previous page's `next` cursor, or null for the first page. */
   readonly after: string | null;
   /** Page size, capped at the listing maximum. */
   readonly limit: number;
@@ -94,7 +95,7 @@ export interface ProjectAgentPage {
   readonly items: readonly ProjectAgentRow[];
   /** How many match across every page. */
   readonly total: number;
-  /** The id after which the next page starts, or null on the last page. */
+  /** The cursor the next page starts after, or null on the last page. */
   readonly next: string | null;
 }
 
@@ -154,10 +155,7 @@ export class ListProjectAgentsUseCase {
       rows.push({ grant, agentName, userName, own, allowedActions: owner || own ? ['disconnect'] : [] });
     }
     const size = Math.max(1, Math.min(input.limit, AGENT_PAGE_MAX));
-    const start = input.after === null ? 0 : rows.findIndex((row) => row.grant.id.value === input.after) + 1;
-    const items = rows.slice(start, start + size);
-    const last = items.at(-1);
-    const next = start + size < rows.length && last !== undefined ? last.grant.id.value : null;
+    const { items, next } = keyedPage(rows, [{ of: (row) => row.grant.createdAt.getTime(), descending: true }], (row) => row.grant.id.value, input.after, size);
     return { success: true, value: { items, total: rows.length, next } };
   }
 }

@@ -22,6 +22,7 @@ export * from './list-agent-clients';
 export * from './agent-read-support';
 export * from './list-agent-activity';
 export * from './list-granted-projects';
+export { KEYED_PAGE_CURSOR_MAX_LENGTH, KEYED_PAGE_CURSOR_PATTERN } from './keyed-page';
 export * from './list-granted-files';
 export * from './read-agent-file';
 export * from './get-file-outline';

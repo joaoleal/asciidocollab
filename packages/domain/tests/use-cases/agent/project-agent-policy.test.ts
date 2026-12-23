@@ -424,9 +424,28 @@ describe('ListProjectAgentsUseCase', () => {
     expect(paused.success && paused.value.items.map((row) => row.grant.id.value)).toEqual([first.id.value]);
     const page = await list.execute({ ...input, limit: 1 });
     if (!page.success) throw page.error;
-    expect(page.value).toMatchObject({ total: 2, next: second.id.value });
+    expect(page.value.total).toBe(2);
+    expect(page.value.items.map((row) => row.grant.id.value)).toEqual([second.id.value]);
     const rest = await list.execute({ ...input, limit: 1, after: page.value.next });
     expect(rest.success && rest.value.items.map((row) => row.grant.id.value)).toEqual([first.id.value]);
+    expect(rest.success && rest.value.next).toBeNull();
+  });
+
+  it('continues after an agent that left the list since the previous page, repeating none', async () => {
+    const world = await policyWorld();
+    const oldest = await connect(world, EDITOR, [PROJECT], new Date('2026-12-01T10:00:00Z'));
+    const middle = await connect(world, VIEWER, [PROJECT], new Date('2026-12-02T10:00:00Z'));
+    const newest = await connect(world, EDITOR, [PROJECT], new Date('2026-12-03T10:00:00Z'));
+    const list = new ListProjectAgentsUseCase(world.agents);
+    const input = { actorId: OWNER, projectId: PROJECT, query: '', state: 'ACTIVE' as const, after: null, limit: 2 };
+    const page = await list.execute(input);
+    if (!page.success) throw page.error;
+    expect(page.value.items.map((row) => row.grant.id.value)).toEqual([newest.id.value, middle.id.value]);
+
+    await world.grants.save(middle.pause('USER', NOW));
+    const rest = await list.execute({ ...input, after: page.value.next });
+
+    expect(rest.success && rest.value.items.map((row) => row.grant.id.value)).toEqual([oldest.id.value]);
     expect(rest.success && rest.value.next).toBeNull();
   });
 

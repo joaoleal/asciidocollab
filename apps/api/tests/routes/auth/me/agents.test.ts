@@ -77,6 +77,9 @@ async function statusOf(
   return response.statusCode;
 }
 
+/** A cursor as a page hands it out: the sort key of its last row, longer than an id. */
+const NAMED_CURSOR = Buffer.from(JSON.stringify([0, 'A project with a long name that a cursor carries', '550e8400-e29b-41d4-a716-446655440077'])).toString('base64url');
+
 beforeEach(() => {
   jest.clearAllMocks();
 });
@@ -114,9 +117,28 @@ describe('GET /auth/me/agents', () => {
     expect(await statusOf(app, { method: 'GET', url: '/auth/me/agents?state=GONE' })).toBe(400);
     await app.close();
   });
+
+  it('hands a page’s cursor to the list as it came, and refuses one that is no cursor', async () => {
+    listOwnGrants.mockResolvedValue({ items: [], total: 0, next: null });
+    const app = await buildTestServer();
+    expect(await statusOf(app, { method: 'GET', url: `/auth/me/agents?cursor=${NAMED_CURSOR}` })).toBe(200);
+    expect(listOwnGrants).toHaveBeenCalledWith(expect.objectContaining({ after: NAMED_CURSOR }));
+    expect(await statusOf(app, { method: 'GET', url: '/auth/me/agents?cursor=not%20a%20cursor' })).toBe(400);
+    await app.close();
+  });
 });
 
 describe('GET /auth/me/agents/:grantId/projects', () => {
+  it('hands a page’s cursor to the list as it came, and refuses one that is no cursor', async () => {
+    listOwnGrantProjects.mockResolvedValue({ success: true, value: { items: [], total: 0, next: null } });
+    const app = await buildTestServer();
+    const url = `/auth/me/agents/${GRANT_ID}/projects`;
+    expect(await statusOf(app, { method: 'GET', url: `${url}?cursor=${NAMED_CURSOR}` })).toBe(200);
+    expect(listOwnGrantProjects).toHaveBeenCalledWith(expect.objectContaining({ after: NAMED_CURSOR }));
+    expect(await statusOf(app, { method: 'GET', url: `${url}?cursor=not%20a%20cursor` })).toBe(400);
+    await app.close();
+  });
+
   it('pages the grant’s projects', async () => {
     listOwnGrantProjects.mockResolvedValue({
       success: true,

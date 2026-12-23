@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import {
+  AgentGrant,
   AgentGrantId,
   AgentGrantNotFoundError,
   AgentGrantsChangedError,
@@ -11,14 +13,27 @@ import {
   ListOwnAgentGrantsUseCase,
   ListOwnGrantProjectsUseCase,
   Project,
+  ProjectId,
   ProjectName,
+  Timestamps,
   utcDay,
 } from '../../../src';
 import type { ListOwnAgentGrantsInput, OwnAgentGrantsDependencies } from '../../../src';
 import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
 import { InMemoryAgentUsageRepository } from '../../ports/agent/in-memory-agent-usage.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
-import { NOW, OTHER_USER, PROJECT, SECOND_PROJECT, USER, connectedAgent, oauthWorld, type OAuthWorld } from './oauth-world';
+import {
+  DISABLED_PROJECT,
+  NOW,
+  OTHER_USER,
+  PROJECT,
+  PUBLIC_CLIENT,
+  SECOND_PROJECT,
+  USER,
+  connectedAgent,
+  oauthWorld,
+  type OAuthWorld,
+} from './oauth-world';
 
 /** A grant store whose listed revocation always finds the list stale, as after a racing change. */
 class StaleListGrantRepository extends InMemoryAgentGrantRepository {
@@ -39,6 +54,7 @@ async function ownDependencies(world: OAuthWorld): Promise<{ deps: OwnAgentGrant
   await projects.save(
     new Project(SECOND_PROJECT, ProjectName.create('Articles'), null, [], FileNodeId.create('550e8400-e29b-41d4-a716-446655440112')),
   );
+  await projects.save(new Project(DISABLED_PROJECT, ProjectName.create('Diary'), null, [], FileNodeId.create('550e8400-e29b-41d4-a716-446655440113')));
   const usage = new InMemoryAgentUsageRepository();
   return {
     usage,
@@ -55,6 +71,37 @@ async function ownDependencies(world: OAuthWorld): Promise<{ deps: OwnAgentGrant
       clock: world.clock,
     },
   };
+}
+
+/**
+ * Stores an active grant of the user's, made at the given time, over the given projects.
+ *
+ * @param world - The server.
+ * @param createdAt - When it was made.
+ * @param projectIds - The projects it covers.
+ * @returns The grant.
+ */
+async function grantOf(world: OAuthWorld, createdAt: Date, projectIds: readonly ProjectId[] = [PROJECT]): Promise<AgentGrant> {
+  const grant = AgentGrant.create(
+    {
+      id: AgentGrantId.create(randomUUID()),
+      userId: USER,
+      agentClientId: PUBLIC_CLIENT,
+      scopes: ['files:read'],
+      pathPatterns: [],
+      allowRequestsFromEditors: false,
+      expiresAt: new Date('2027-06-01T00:00:00Z'),
+      lastUsedAt: createdAt,
+      state: 'ACTIVE',
+      pauseReason: null,
+      revokedReason: null,
+      quotas: { editsPerDay: 10, openSuggestionsPerProject: 10, suggestionsPerProposal: 10 },
+      projects: projectIds.map((projectId) => ({ projectId, removedAt: null, removedReason: null })),
+    },
+    new Timestamps(createdAt, createdAt),
+  );
+  await world.grants.save(grant);
+  return grant;
 }
 
 /**
@@ -106,6 +153,41 @@ describe('the user’s own agent grants', () => {
     const searched = await projects.execute({ userId: USER, grantId: grant.id, query: 'boo', coverage: 'all', after: null, limit: 10 });
     if (!searched.success) throw searched.error;
     expect(searched.value.total).toBe(1);
+  });
+
+  it('continues after a grant that left the list since the previous page, repeating none', async () => {
+    const world = await oauthWorld();
+    const oldest = await grantOf(world, new Date('2026-12-01T10:00:00Z'));
+    const middle = await grantOf(world, new Date('2026-12-02T10:00:00Z'));
+    const newest = await grantOf(world, new Date('2026-12-03T10:00:00Z'));
+    const { deps } = await ownDependencies(world);
+    const list = new ListOwnAgentGrantsUseCase(deps);
+    const first = await list.execute(listInput({ state: 'ACTIVE', limit: 2 }));
+    expect(first.items.map((item) => item.grant.id.value)).toEqual([newest.id.value, middle.id.value]);
+
+    await world.grants.save(middle.pause('USER', NOW));
+    const second = await list.execute(listInput({ state: 'ACTIVE', limit: 2, after: first.next }));
+
+    expect(second.items.map((item) => item.grant.id.value)).toEqual([oldest.id.value]);
+    expect(second.next).toBeNull();
+  });
+
+  it('continues after a project that left a grant since the previous page, repeating none', async () => {
+    const world = await oauthWorld();
+    const grant = await grantOf(world, NOW, [PROJECT, SECOND_PROJECT, DISABLED_PROJECT]);
+    const { deps } = await ownDependencies(world);
+    const projects = new ListOwnGrantProjectsUseCase(deps);
+    const input = { userId: USER, grantId: grant.id, query: '', coverage: 'covered' as const, after: null, limit: 2 };
+    const first = await projects.execute(input);
+    if (!first.success) throw first.error;
+    expect(first.value.items.map((item) => item.name)).toEqual(['Articles', 'Book']);
+
+    await world.grants.save(grant.removeProject(PROJECT, 'USER_NARROWED', NOW));
+    const second = await projects.execute({ ...input, after: first.value.next });
+
+    if (!second.success) throw second.error;
+    expect(second.value.items.map((item) => item.name)).toEqual(['Diary']);
+    expect(second.value.next).toBeNull();
   });
 
   it('filters a grant’s projects by whether the grant still covers them', async () => {

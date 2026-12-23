@@ -187,6 +187,22 @@ describe('the consent page project picker', () => {
     expect(second.value.next).toBeNull();
   });
 
+  it('continues after a project that left the picker since the previous page, repeating none', async () => {
+    const world = await oauthWorld();
+    const use = await picker(world);
+    const requestId = await openAuthorize(world);
+    const first = await use.execute(input(requestId, { policy: 'all', limit: 2 }));
+    if (!first.success) throw first.error;
+    expect(first.value.items.map((item) => item.name)).toEqual(['Articles', 'Book']);
+
+    await world.members.removeMember(PROJECT, USER);
+    const second = await use.execute(input(requestId, { policy: 'all', limit: 2, after: first.value.next }));
+
+    if (!second.success) throw second.error;
+    expect(second.value.items.map((item) => item.name)).toEqual(['Diary']);
+    expect(second.value.next).toBeNull();
+  });
+
   it('offers only the projects the request named, when it named any', async () => {
     const world = await oauthWorld();
     const details = JSON.stringify([{ type: 'asciidocollab_project', projects: [PROJECT.value] }]);

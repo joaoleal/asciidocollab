@@ -5,6 +5,7 @@ import { AGENT_GRANT_STATES } from '@asciidocollab/primitives';
 import type { AgentGrantState } from '@asciidocollab/primitives';
 import type { ActiveProjectAgentDto, ActiveProjectAgentsDto, ProjectAgentDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
+import { PAGE_CURSOR } from '../../lib/page-cursor';
 import { requestContextFrom } from '../../lib/request-context';
 import { routeRateLimit } from '../oauth/oauth-http';
 import { sendPolicyFailure } from './agent-policy';
@@ -83,7 +84,7 @@ export async function projectAgentsRoutes(app: FastifyInstance): Promise<void> {
             active: { type: 'boolean' },
             q: { type: 'string', maxLength: 200 },
             state: { type: 'string', enum: [...AGENT_GRANT_STATES] },
-            cursor: UUID,
+            cursor: PAGE_CURSOR,
             limit: { type: 'integer', minimum: 1, maximum: PAGE_MAX },
           },
         },

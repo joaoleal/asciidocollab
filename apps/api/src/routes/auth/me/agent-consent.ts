@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { UserId } from '@asciidocollab/domain';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
+import { PAGE_CURSOR } from '../../../lib/page-cursor';
 import { sendBrowserOAuthFailure } from '../../oauth/decision';
 
 /** Longest consent request id accepted; the signed id is far shorter. */
@@ -69,7 +70,7 @@ export async function agentConsentRoutes(app: FastifyInstance): Promise<void> {
             requestId: { type: 'string', minLength: 1, maxLength: REQUEST_ID_MAX },
             q: { type: 'string', maxLength: 200 },
             policy: { type: 'string', enum: ['allowing', 'all'] },
-            cursor: { type: 'string', maxLength: 64 },
+            cursor: PAGE_CURSOR,
             limit: { type: 'integer', minimum: 1, maximum: PAGE_MAX },
           },
         },

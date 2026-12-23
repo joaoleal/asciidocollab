@@ -41,11 +41,25 @@ async function buildTestServer(projectAgentDisconnect = GENEROUS) {
 
 const { grant } = authenticatedAgent();
 
+/** A cursor as a page hands it out: the sort key of its last row, longer than an id. */
+const NAMED_CURSOR = Buffer.from(JSON.stringify([0, 'A project with a long name that a cursor carries', '550e8400-e29b-41d4-a716-446655440077'])).toString('base64url');
+
 beforeEach(() => {
   jest.clearAllMocks();
 });
 
 describe('GET /projects/:projectId/agents', () => {
+  it('hands a page’s cursor to the list as it came, and refuses one that is no cursor', async () => {
+    listProjectAgents.mockResolvedValue({ success: true, value: { items: [], total: 0, next: null } });
+    const app = await buildTestServer();
+    const accepted = await app.inject({ method: 'GET', url: `${LIST_URL}?cursor=${NAMED_CURSOR}` });
+    expect(accepted.statusCode).toBe(200);
+    expect(listProjectAgents).toHaveBeenCalledWith(expect.objectContaining({ after: NAMED_CURSOR }));
+    const refused = await app.inject({ method: 'GET', url: `${LIST_URL}?cursor=not%20a%20cursor` });
+    expect(refused.statusCode).toBe(400);
+    await app.close();
+  });
+
   it('lists the connected agents with the actions the viewer may take on each', async () => {
     listProjectAgents.mockResolvedValue({
       success: true,

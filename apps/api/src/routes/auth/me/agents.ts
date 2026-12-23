@@ -13,6 +13,7 @@ import { AGENT_GRANT_STATES } from '@asciidocollab/primitives';
 import { narrowAgentGrantSchema } from '@asciidocollab/shared';
 import type { AgentActivityPageDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
+import { PAGE_CURSOR } from '../../../lib/page-cursor';
 import { requestContextFrom } from '../../../lib/request-context';
 import { routeRateLimit } from '../../oauth/oauth-http';
 import { activeAgentRow } from '../../projects/agents';
@@ -118,7 +119,7 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
             q: { type: 'string', maxLength: 200 },
             state: { type: 'string', enum: [...AGENT_GRANT_STATES] },
             policy: { type: 'string', maxLength: 32 },
-            cursor: UUID,
+            cursor: PAGE_CURSOR,
             limit: { type: 'integer', minimum: 1, maximum: PAGE_MAX },
           },
         },
@@ -152,7 +153,7 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
           properties: {
             q: { type: 'string', maxLength: 200 },
             coverage: { type: 'string', enum: ['all', 'covered', 'removed'] },
-            cursor: UUID,
+            cursor: PAGE_CURSOR,
             limit: { type: 'integer', minimum: 1, maximum: PAGE_MAX },
           },
         },
