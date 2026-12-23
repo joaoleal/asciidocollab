@@ -52,7 +52,6 @@ export ASCIIDOCOLLAB_API_FRONTEND_URL="http://localhost:${WEB_PORT}"
 export ASCIIDOCOLLAB_API_CORS_ORIGINS="http://localhost:${WEB_PORT}"
 export ASCIIDOCOLLAB_AUTH_SESSION_SECRET="e2e-local-session-secret-not-for-production"
 export ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY="Y2ktdGVzdC1lbmNyeXB0aW9uLWtleS0zMmJ5dGVzISE="
-export ASCIIDOCOLLAB_AGENT_NONCE_SECRET="e2e-local-agent-nonce-secret-not-for-production"
 e2e_git_env "${E2E_GIT_WORKER_PORT:-4110}" "${E2E_GIT_REMOTE_PORT:-4120}"
 e2e_mcp_env "${E2E_MCP_PORT:-4105}" "http://localhost:${WEB_PORT}" "http://localhost:${API_PORT}"
 export ASCIIDOCOLLAB_AUTH_COOKIE_SECURE="false"
@@ -78,11 +77,11 @@ export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SOURCE_RATE_LIMIT_MAX=10000
 # in the same way the render-config one was — the dialog reports "too many clones recently" and the
 # test fails on an assertion about the copy that was never made.
 export ASCIIDOCOLLAB_PROJECT_CLONE_RATE_LIMIT_MAX=10000
-# Every agent spec connects its agents through the device flow as the one test account, and the agent
-# specs run back to back: at the production 10 code checks a minute the last of them is refused with
-# "Too many wrong codes", though no code was wrong.
-export ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_VERIFY_RATE_LIMIT_MAX=10000
-export ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_AUTHORIZATION_RATE_LIMIT_MAX=10000
+# The agent specs run back to back, and each connects its agents through the browser sign-in as the one
+# test account from one address: production allows 30 sign-ins and 60 token requests a minute.
+export ASCIIDOCOLLAB_AGENT_OAUTH_AUTHORIZE_RATE_LIMIT_MAX=10000
+export ASCIIDOCOLLAB_AGENT_OAUTH_DECISION_RATE_LIMIT_MAX=10000
+export ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX=10000
 # The MCP spec registers a client per test, as an assistant does; production allows 5 an hour per address.
 export ASCIIDOCOLLAB_AGENT_OAUTH_REGISTER_RATE_LIMIT_MAX=10000
 
@@ -151,6 +150,6 @@ until curl -sf "http://localhost:${WEB_PORT}" &>/dev/null; do sleep 1; done
 
 echo "STACK_READY api=http://localhost:${API_PORT} web=http://localhost:${WEB_PORT} collab=ws://localhost:${COLLAB_PORT} mcp=http://localhost:${ASCIIDOCOLLAB_MCP_PORT}"
 echo "For the git specs: export ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT=${ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT} ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN=${ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN}"
-echo "For the MCP spec: export ASCIIDOCOLLAB_MCP_PORT=${ASCIIDOCOLLAB_MCP_PORT}"
+echo "For the agent specs: export ASCIIDOCOLLAB_MCP_PORT=${ASCIIDOCOLLAB_MCP_PORT} ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET=${ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET}"
 step "Stack up. Ctrl-C to tear down."
 wait

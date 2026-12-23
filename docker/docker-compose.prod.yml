@@ -150,8 +150,9 @@ services:
       ASCIIDOCOLLAB_AUTH_SESSION_SECRET: ${ASCIIDOCOLLAB_AUTH_SESSION_SECRET:?run ./docker/generate-secrets.sh first}
       ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY: ${ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY:?run ./docker/generate-secrets.sh first}
 
-      # Keys the DPoP nonces of the LLM agent interface; the api refuses to start without it.
-      ASCIIDOCOLLAB_AGENT_NONCE_SECRET: ${ASCIIDOCOLLAB_AGENT_NONCE_SECRET:?run ./docker/generate-secrets.sh again to add it}
+      # Proves a caller of the agent interface is the MCP server; the same value on mcp below.
+      # Neither starts without it.
+      ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET: ${ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET:?run ./docker/generate-secrets.sh again to add it}
 
       # Shared file storage — MUST be the same volume at the same path as
       # collab, or collab's startup check fails and live edits would diverge.
@@ -515,9 +516,9 @@ services:
 
   # ─── MCP server ─────────────────────────────────────────────────────────────
   # Serves MCP assistants at /mcp. It is only a client of the agent interface: no
-  # database, no storage, no internal channel, so it joins `edge` alone and calls
-  # the api's public listener like web does. Its DPoP key and every token bound to
-  # it live in memory and die with the container.
+  # database, no storage, no mTLS channel, so it joins `edge` alone and calls the
+  # api's ordinary listener like web does, proving itself with a shared secret. The
+  # tokens it exchanges live in memory and die with the container.
   mcp:
     build: {<<: *build, target: mcp}
     image: asciidocollab/mcp:latest
@@ -533,9 +534,11 @@ services:
     environment:
       ASCIIDOCOLLAB_MCP_HOST: 0.0.0.0
       ASCIIDOCOLLAB_MCP_PORT: "4005"
-      # Must equal the api's FRONTEND_URL: every proof and the protected resource name it.
+      # Must equal the api's FRONTEND_URL: the protected resource metadata names it.
       ASCIIDOCOLLAB_MCP_PUBLIC_URL: https://${ADC_DOMAIN:?run ./docker/generate-secrets.sh first}
       ASCIIDOCOLLAB_MCP_AGENT_API_URL: http://api:4000
+      # The same value as the api's: it answers the agent interface to nobody else.
+      ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET: ${ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET:?run ./docker/generate-secrets.sh again to add it}
       # Caddy writes X-Forwarded-For itself (client_address); it is believed from
       # Caddy's fixed address alone, so a neighbour on `edge` calling mcp directly
       # is counted under its own address, whatever it forwards.
@@ -550,7 +553,6 @@ services:
       ASCIIDOCOLLAB_MCP_STREAM_MAX_AGE_MS:
       ASCIIDOCOLLAB_MCP_FAILED_AUTH_MAX:
       ASCIIDOCOLLAB_MCP_FAILED_AUTH_WINDOW_MS:
-      ASCIIDOCOLLAB_MCP_MAX_REMEMBERED_PROOFS:
       ASCIIDOCOLLAB_MCP_MAX_BODY_READS:
       ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS:
     healthcheck:
@@ -651,7 +653,8 @@ networks:
   backend:
     internal: true
   # Proxy <-> application traffic, plus the outbound access the app needs for
-  # SMTP, ACME and breach-check lookups. A fixed /24 so Caddy (.2), mcp (.3) and
+  # SMTP, ACME, breach-check lookups and reading the page an assistant's program
+  # identifies itself with (HTTPS, only to public addresses). A fixed /24 so Caddy (.2), mcp (.3) and
   # web (.4) keep the addresses the api and mcp trust; containers get addresses
   # from the upper half only.
   # If it collides with a network of the host, set ADC_EDGE_PREFIX in

@@ -25,8 +25,8 @@ step "Infrastructure integration tests …"
 # the threshold was checked by nothing. (The unit job — scripts/ci/unit.sh — covers every OTHER
 # package but not this one.) Paired with the `collectCoverageFrom` added to that config, the number
 # is now measured over the whole of src and actually enforced.
-# --experimental-vm-modules: the DPoP verifier reaches the ESM-only `jose` through a dynamic import,
-# which jest's CommonJS runtime refuses without it (the package's own `test` script sets it too).
+# --experimental-vm-modules, as in the package's own `test` script: jest's CommonJS runtime refuses a
+# dynamic import of an ESM-only dependency without it.
 TESTCONTAINERS_RYUK_DISABLED=true NODE_OPTIONS=--experimental-vm-modules pnpm --filter @asciidocollab/infrastructure exec jest --coverage --coverageReporters=text --coverageReporters=lcov
 
 ok "All integration tests passed."

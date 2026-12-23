@@ -91,6 +91,9 @@ export ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN="${ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN:
 export ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS="${ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS:-github.com,gitlab.com,bitbucket.org,127.0.0.1}"
 export ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS="${ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS:-127.0.0.1}"
 
+# The API answers the agent interface to nobody but the MCP server, which proves itself with this.
+export ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET="${ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET:-dev-agent-internal-secret-not-for-production}"
+
 # The folder an administrator drops PDF extensions into; pdf-extensions.spec.ts writes there. The
 # production default (/data/pdf-extensions) is a bind mount. Looked at again every second, not every 30.
 export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH:-$ROOT/.local/dev/pdf-extensions}"
@@ -275,9 +278,9 @@ info "Starting git worker …"
   node dist/index.js) &
 GIT_WORKER_PID=$!
 
-# The MCP server is only a client of the agent interface, so it waits for nothing but the API. Every
-# DPoP proof and its protected resource name the public URL, which must be the API's frontend URL,
-# not the port it listens on.
+# The MCP server is only a client of the agent interface, so it waits for nothing but the API. Its
+# protected resource and every token name the public URL, which must be the API's frontend URL, not the
+# port it listens on.
 MCP_PORT="${ASCIIDOCOLLAB_MCP_PORT:-4005}"
 info "Starting MCP server …"
 (cd "$ROOT/apps/mcp" && NODE_ENV=development \
@@ -303,7 +306,7 @@ echo ""
 echo -e "  Web app   →  ${CYAN}http://localhost:3000${RESET}"
 echo -e "  API       →  ${CYAN}http://localhost:4000${RESET}"
 echo -e "  Collab    →  ${CYAN}ws://localhost:${ASCIIDOCOLLAB_COLLAB_PORT:-4002}${RESET}"
-echo -e "  MCP       →  ${CYAN}http://localhost:${MCP_PORT}/mcp${RESET}  (proofs name ${ASCIIDOCOLLAB_MCP_PUBLIC_URL:-${ASCIIDOCOLLAB_API_FRONTEND_URL:-http://localhost:3000}}/mcp)"
+echo -e "  MCP       →  ${CYAN}http://localhost:${MCP_PORT}/mcp${RESET}  (its public name is ${ASCIIDOCOLLAB_MCP_PUBLIC_URL:-${ASCIIDOCOLLAB_API_FRONTEND_URL:-http://localhost:3000}}/mcp)"
 echo -e "  API docs  →  ${CYAN}http://localhost:4000/documentation${RESET}"
 echo -e "  Email UI  →  ${CYAN}http://localhost:8025${RESET}  (captured emails)"
 echo -e "  Git remote → ${CYAN}http://127.0.0.1:${ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT}/<name>.git${RESET}  (token: ${ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN}; handbook.git is seeded)"

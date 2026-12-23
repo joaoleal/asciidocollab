@@ -270,7 +270,7 @@ EXPOSE 4010
 CMD ["node", "dist/index.js"]
 
 # ─── mcp (MCP server) ─────────────────────────────────────────────────────────
-# No storage, no database and no state to keep: its DPoP key and the tokens bound to it live in memory.
+# No storage, no database and no state to keep: the tokens it exchanges live in memory.
 FROM runtime AS mcp
 WORKDIR /app
 COPY --from=prod-mcp --chown=node:node /prod/mcp ./

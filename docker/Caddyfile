@@ -7,10 +7,13 @@
 # Routing:
 #   /collab*                        -> collab  (WebSocket)
 #   /api, /auth, /admin, /projects  -> api
-#   /oauth, /.well-known/oauth-*,
-#   /agent/v1                       -> api     (agents)
+#   /oauth, /.well-known/oauth-*    -> api     (assistants signing in)
 #   /mcp                            -> mcp     (MCP server)
 #   everything else                 -> web (Next.js)
+#
+# The agent interface (/agent/v1) and the token exchange (/internal/agent/exchange)
+# are deliberately absent: only the MCP server calls them, on the internal network.
+# From outside they are the web app's 404. Never add a route for either.
 #
 # These prefixes were checked against the Next.js page routes: the app's own
 # pages live at /login, /register, /dashboard/*, /403 and similar, so there is
@@ -145,23 +148,17 @@
 		}
 	}
 
-	# ─── Agents ───────────────────────────────────────────────────────────────
-	# The authorization server, its metadata and the agent interface live on the
-	# api. The consent page (/agent-consent) and the device-code page (/device)
-	# are web pages and fall through to web below. The CSP above is unchanged:
-	# the consent page leaves by script navigation, never by a form post to a
-	# third-party redirect URI, so form-action 'self' still holds.
+	# ─── Assistants signing in ────────────────────────────────────────────────
+	# The authorization server and its metadata live on the api. The consent page
+	# (/agent-consent) is a web page and falls through to web below. The CSP above
+	# is unchanged: the consent page leaves by script navigation, never by a form
+	# post to a third-party redirect URI, so form-action 'self' still holds.
 	handle /oauth* {
 		reverse_proxy api:4000 {
 			import client_address
 		}
 	}
 	handle /.well-known/oauth-* {
-		reverse_proxy api:4000 {
-			import client_address
-		}
-	}
-	handle /agent/v1* {
 		reverse_proxy api:4000 {
 			import client_address
 		}
@@ -204,6 +201,9 @@
 		max_size 28MiB
 	}
 
+	# Caddy writes "REDACTED" for the Authorization and Cookie headers of a logged
+	# request. Never set `log_credentials`: the assistants' tokens travel in
+	# Authorization, and the log would then hold working ones.
 	log {
 		output stdout
 		format console

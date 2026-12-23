@@ -8,8 +8,8 @@
 # SCOPE, so a pass is not over-read: this proves that every image builds and that every service of
 # docker-compose.prod.yml starts and passes its health check with generated secrets, and that a caller
 # cannot choose the client address the api or mcp sees, while both see the one Caddy worked out, web's server
-# rendering included. It sends no other user
-# requests; the e2e job covers behaviour, against the dev build rather than these images.
+# rendering included; and that the edge neither routes the internal agent interface nor logs a token. It sends
+# no other user requests; the e2e job covers behaviour, against the dev build rather than these images.
 #
 # The images are built with buildx rather than by compose, so CI can pass its layer cache.
 set -euo pipefail
@@ -94,19 +94,53 @@ done
 # The MCP server has no internal channel, so it is given no key at all.
 if compose exec -T mcp ls /run/pki >/dev/null 2>&1; then die "mcp can read /run/pki; it needs no key."; fi
 
-# The MCP server is only reachable through the edge route, and asks an unauthenticated caller for a DPoP
-# token naming its protected resource metadata, which the api serves.
+# The MCP server is only reachable through the edge route, and asks an unauthenticated caller for a Bearer
+# token, naming its protected resource metadata, which the api serves.
 step "Checking the MCP route and its discovery …"
 # Busybox wget prints no headers of an error answer, so the web container's node asks, through Caddy.
 challenge="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
   fetch('https://stack-check.internal/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
     .then((r) => console.log(r.status, r.headers.get('www-authenticate')), (e) => console.log('failed', e.message))
 " 2>/dev/null | tr -d '\r' || true)"
-grep -q '^401 DPoP .*resource_metadata="https://stack-check.internal/.well-known/oauth-protected-resource/mcp"' \
-  <<<"$challenge" || die "/mcp did not answer with the MCP server's DPoP challenge: $challenge"
+grep -q '^401 Bearer .*resource_metadata="https://stack-check.internal/.well-known/oauth-protected-resource/mcp"' \
+  <<<"$challenge" || die "/mcp did not answer with the MCP server's Bearer challenge: $challenge"
 metadata="$(compose exec -T caddy wget -qO- --no-check-certificate \
   "https://stack-check.internal/.well-known/oauth-protected-resource/mcp" 2>&1 || true)"
 grep -q '"resource":"https://stack-check.internal/mcp"' <<<"$metadata" || die "The MCP protected resource metadata is missing: $metadata"
+
+# The agent interface and the token exchange answer the MCP server alone, so the edge routes neither: a caller
+# outside gets the web app's 404 page and the api never hears of the request. There is no device page and no
+# introspection endpoint; the last is under /oauth, so its 404 is the api's.
+step "Checking that the agent interface is not reachable from outside …"
+edge_answers="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
+  const ask = async (method, path) => {
+    const answer = await fetch('https://stack-check.internal' + path, { method, redirect: 'manual' });
+    const page = (answer.headers.get('content-type') ?? '').startsWith('text/html') ? 'page' : 'data';
+    return method + ' ' + path + ' ' + answer.status + ' ' + page;
+  };
+  (async () => {
+    console.log(await ask('GET', '/agent/v1/me?not-routed-check'));
+    console.log(await ask('POST', '/internal/agent/exchange?not-routed-check'));
+    console.log(await ask('GET', '/device?not-routed-check'));
+    console.log(await ask('POST', '/oauth/introspect'));
+  })().catch((error) => console.log('failed', error.message));
+" 2>/dev/null | tr -d '\r' || true)"
+[ "$edge_answers" = "GET /agent/v1/me?not-routed-check 404 page
+POST /internal/agent/exchange?not-routed-check 404 page
+GET /device?not-routed-check 404 page
+POST /oauth/introspect 404 data" ] || die "The edge answered the internal or removed addresses with: $edge_answers"
+api_log="$(compose logs --no-log-prefix api)"
+if grep -q "not-routed-check" <<<"$api_log"; then die "The edge passed a request for an internal address to the api."; fi
+
+# An assistant's token travels in the Authorization header of every request, so no log may hold that header.
+step "Checking that no service logs an access token …"
+compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
+  fetch('https://stack-check.internal/mcp?token-log-check', { method: 'POST', body: '{}',
+    headers: { authorization: 'Bearer logged-token-marker', 'content-type': 'application/json' } }).then(() => {}, () => {});
+" >/dev/null 2>&1 || true
+sleep 1
+grep -q "token-log-check" <<<"$(compose logs --no-log-prefix caddy)" || die "The request for the token log check never reached the edge."
+if grep -q "logged-token-marker" <<<"$(compose logs --no-log-prefix)"; then die "A service logged the access token of a request."; fi
 
 # Rate limits and the audit log use the client address, so nobody may choose it: not even a caller with a
 # private address, which is what every client on the same network has.
@@ -164,7 +198,7 @@ grep -q "\"remoteAddress\":\"$mcp_address\"" <<<"$line" \
 # and a client through the edge under the address Caddy worked out.
 step "Checking that mcp believes the forwarded address from Caddy alone …"
 mcp_statuses="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
-  const refused = { authorization: 'DPoP wrong', dpop: 'wrong', 'content-type': 'application/json' };
+  const refused = { authorization: 'Bearer wrong', 'content-type': 'application/json' };
   (async () => {
     let direct = 0;
     for (let i = 1; i <= 40; i += 1) {

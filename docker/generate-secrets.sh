@@ -17,6 +17,7 @@
 #   ./docker/generate-secrets.sh --rotate session         # session keys (signs everyone out)
 #   ./docker/generate-secrets.sh --rotate collab-secret   # api<->collab shared secret
 #   ./docker/generate-secrets.sh --rotate git-worker-secret  # api<->git-worker shared secret
+#   ./docker/generate-secrets.sh --rotate agent-secret    # api<->mcp shared secret
 #   ./docker/generate-secrets.sh --rotate db-password     # DB password, applied to the live database
 #   ./docker/generate-secrets.sh --rotate all
 #
@@ -35,7 +36,7 @@ ROTATE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --rotate)     ROTATE="${2:?--rotate needs one of: certs|session|collab-secret|git-worker-secret|db-password|all}"; shift 2 ;;
+    --rotate)     ROTATE="${2:?--rotate needs one of: certs|session|collab-secret|git-worker-secret|agent-secret|db-password|all}"; shift 2 ;;
     --domain)     DOMAIN="${2:?--domain needs a value}"; shift 2 ;;
     --acme-email) ACME_EMAIL="${2:?--acme-email needs a value}"; shift 2 ;;
     --force)
@@ -44,16 +45,16 @@ while [ $# -gt 0 ]; do
       echo "  * a new POSTGRES_PASSWORD does NOT change the password inside the existing" >&2
       echo "    database volume, so the stack could no longer reach its own database;" >&2
       echo "  * hand-edited SMTP credentials were overwritten." >&2
-      echo "Use --rotate <certs|session|collab-secret|git-worker-secret|db-password|all> instead." >&2
+      echo "Use --rotate <certs|session|collab-secret|git-worker-secret|agent-secret|db-password|all> instead." >&2
       exit 2 ;;
-    -h|--help)    sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help)    sed -n '2,25p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 
 case "$ROTATE" in
-  ""|certs|session|collab-secret|git-worker-secret|db-password|all) ;;
-  *) echo "FATAL: --rotate must be one of: certs|session|collab-secret|git-worker-secret|db-password|all" >&2; exit 2 ;;
+  ""|certs|session|collab-secret|git-worker-secret|agent-secret|db-password|all) ;;
+  *) echo "FATAL: --rotate must be one of: certs|session|collab-secret|git-worker-secret|agent-secret|db-password|all" >&2; exit 2 ;;
 esac
 
 command -v openssl >/dev/null || { echo "FATAL: openssl is required" >&2; exit 1; }
@@ -90,7 +91,7 @@ COLLAB_EDIT_SECRET="$(current ASCIIDOCOLLAB_COLLAB_EDIT_SECRET)"
 GIT_WORKER_SECRET="$(current ASCIIDOCOLLAB_GIT_WORKER_SECRET)"
 GIT_CREDENTIAL_KEY="$(current ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY)"
 GIT_OAUTH_STATE_KEY="$(current ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY)"
-AGENT_NONCE_SECRET="$(current ASCIIDOCOLLAB_AGENT_NONCE_SECRET)"
+AGENT_INTERNAL_SECRET="$(current ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET)"
 [ -n "$DOMAIN" ]     || DOMAIN="$(current ADC_DOMAIN)"
 [ -n "$ACME_EMAIL" ] || ACME_EMAIL="$(current ADC_ACME_EMAIL)"
 SMTP_HOST="$(current ASCIIDOCOLLAB_AUTH_SMTP_HOST)"
@@ -102,6 +103,7 @@ EMAIL_FROM="$(current ASCIIDOCOLLAB_AUTH_EMAIL_FROM)"
 rotating session       && { backup_env; SESSION_SECRET=""; SESSION_ENCRYPTION_KEY=""; }
 rotating collab-secret && { backup_env; COLLAB_EDIT_SECRET=""; }
 rotating git-worker-secret && { backup_env; GIT_WORKER_SECRET=""; }
+rotating agent-secret  && { backup_env; AGENT_INTERNAL_SECRET=""; }
 
 # Hex rather than base64 for the DB password: it lands inside a postgresql:// URL,
 # and hex needs no percent-encoding, so it cannot corrupt the DSN.
@@ -112,7 +114,7 @@ rotating git-worker-secret && { backup_env; GIT_WORKER_SECRET=""; }
 [ -n "$GIT_WORKER_SECRET" ]      || GIT_WORKER_SECRET="$(openssl rand -base64 32)"
 [ -n "$GIT_CREDENTIAL_KEY" ]     || GIT_CREDENTIAL_KEY="$(openssl rand -base64 32)"
 [ -n "$GIT_OAUTH_STATE_KEY" ]    || GIT_OAUTH_STATE_KEY="$(openssl rand -base64 32)"
-[ -n "$AGENT_NONCE_SECRET" ]     || AGENT_NONCE_SECRET="$(openssl rand -base64 32)"
+[ -n "$AGENT_INTERNAL_SECRET" ]  || AGENT_INTERNAL_SECRET="$(openssl rand -base64 32)"
 [ -n "$SMTP_PORT" ]              || SMTP_PORT="587"
 
 if [ -z "$DOMAIN" ]; then
@@ -197,12 +199,13 @@ if [ "$EXISTING" -eq 1 ] && [ -z "$ROTATE" ]; then
   echo "==> $(basename "$ENV_FILE") exists — filling in missing values only, existing secrets preserved"
 fi
 
-# Settings an administrator added by hand (the optional ones in README.md) are carried over.
+# Settings an administrator added by hand (the optional ones in README.md) are carried over. The
+# nonce secret of earlier versions is listed so that it is dropped: nothing reads it any more.
 WRITTEN_KEYS='ADC_DOMAIN|ADC_ACME_EMAIL|ADC_TLS|POSTGRES_PASSWORD'
 WRITTEN_KEYS+='|ASCIIDOCOLLAB_AUTH_(SESSION_SECRET|SESSION_ENCRYPTION_KEY|EMAIL_FROM|SMTP_(HOST|PORT|USER|PASSWORD))'
 WRITTEN_KEYS+='|ASCIIDOCOLLAB_COLLAB_EDIT_SECRET'
 WRITTEN_KEYS+='|ASCIIDOCOLLAB_GIT_(WORKER_SECRET|CREDENTIAL_ENCRYPTION_KEY|OAUTH_STATE_ENCRYPTION_KEY)'
-WRITTEN_KEYS+='|ASCIIDOCOLLAB_AGENT_NONCE_SECRET'
+WRITTEN_KEYS+='|ASCIIDOCOLLAB_AGENT_(INTERNAL|NONCE)_SECRET'
 EXTRA_SETTINGS=""
 if [ -f "$ENV_FILE" ]; then
   EXTRA_SETTINGS="$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$ENV_FILE" | grep -vE "^($WRITTEN_KEYS)=" || true)"
@@ -218,6 +221,7 @@ cat > "$ENV_FILE" <<EOF
 #   ./docker/generate-secrets.sh --rotate session        # signs every user out
 #   ./docker/generate-secrets.sh --rotate collab-secret
 #   ./docker/generate-secrets.sh --rotate git-worker-secret
+#   ./docker/generate-secrets.sh --rotate agent-secret
 #   ./docker/generate-secrets.sh --rotate db-password    # also updates the live database
 # Each rotation writes a timestamped .env.bak.* backup first.
 
@@ -242,9 +246,9 @@ ASCIIDOCOLLAB_GIT_WORKER_SECRET=$GIT_WORKER_SECRET
 ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY=$GIT_CREDENTIAL_KEY
 # Protects the guided "connect with GitHub/GitLab/Bitbucket" sign-in.
 ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY=$GIT_OAUTH_STATE_KEY
-# Keys the DPoP nonces of the LLM agent interface. Rotating it only makes agents
-# fetch a fresh nonce on their next request.
-ASCIIDOCOLLAB_AGENT_NONCE_SECRET=$AGENT_NONCE_SECRET
+# Shared secret for the mcp -> api agent interface. Must be identical on both
+# services; compose wires this one value into both.
+ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET=$AGENT_INTERNAL_SECRET
 
 # ─── Outbound email (REQUIRED — the api refuses to start without EMAIL_FROM) ──
 ASCIIDOCOLLAB_AUTH_EMAIL_FROM=$EMAIL_FROM

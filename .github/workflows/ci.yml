@@ -220,6 +220,8 @@ jobs:
       ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN: e2e-git-token
       # Where the MCP server listens, and where apps/web/e2e/helpers/mcp.ts looks for it.
       ASCIIDOCOLLAB_MCP_PORT: 4005
+      # Shared by the API and the MCP server, and read by the e2e helpers that call the agent interface.
+      ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET: e2e-ci-agent-internal-secret-not-for-production
       # The folder pdf-extensions.spec.ts drops extensions into, and how soon the API looks again.
       ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH: ${{ github.workspace }}/.local/e2e/pdf-extensions
       ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL: 1000
@@ -346,10 +348,12 @@ jobs:
           ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SOURCE_RATE_LIMIT_MAX: 10000
           # 20 clones per hour in production; the clone spec alone spends six per attempt.
           ASCIIDOCOLLAB_PROJECT_CLONE_RATE_LIMIT_MAX: 10000
-          # The agent specs connect back to back through the device flow as one account; 10 code checks a
-          # minute refuse the last of them. Matches scripts/ci/e2e-local.sh.
-          ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_VERIFY_RATE_LIMIT_MAX: 10000
-          ASCIIDOCOLLAB_AGENT_OAUTH_DEVICE_AUTHORIZATION_RATE_LIMIT_MAX: 10000
+          # The agent specs connect back to back through the browser sign-in as one account from one
+          # address; production allows 30 sign-ins and 60 token requests a minute. Matches
+          # scripts/ci/e2e-local.sh.
+          ASCIIDOCOLLAB_AGENT_OAUTH_AUTHORIZE_RATE_LIMIT_MAX: 10000
+          ASCIIDOCOLLAB_AGENT_OAUTH_DECISION_RATE_LIMIT_MAX: 10000
+          ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX: 10000
           # The MCP spec registers a client per test, as an assistant does; production allows 5 an hour.
           ASCIIDOCOLLAB_AGENT_OAUTH_REGISTER_RATE_LIMIT_MAX: 10000
 
