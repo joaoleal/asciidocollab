@@ -363,17 +363,18 @@ export function describeSuggestionRepositoriesContract(makeDriver: () => Promise
     });
 
     it('never passes the limit when proposals race', async () => {
-      const answers = await Promise.all(Array.from({ length: 6 }, () => driver.propose('first', 2, 5)));
-      expect(answers.filter(({ answer }) => answer === 'stored')).toHaveLength(2);
-      expect(await driver.countOpen('first', 'agent')).toBe(4);
+      const answers = await Promise.all(Array.from({ length: 64 }, () => driver.propose('first', 2, 65)));
+      expect(answers.filter(({ answer }) => answer === 'stored')).toHaveLength(32);
+      expect(await driver.countOpen('first', 'agent')).toBe(64);
     });
 
     it('replaces an outdated suggestion once', async () => {
       const old = await outdated(await suggest());
       expect(await driver.replace('first', { ...old, updatedAt: at(7) }, 1, 5)).toBe('gone');
       expect(await driver.replace('second', old, 1, 5)).toBe('gone');
-      const answers = await Promise.all([driver.replace('first', old, 1, 5), driver.replace('first', old, 1, 5)]);
-      expect(answers.toSorted()).toEqual(['gone', 'stored']);
+      const answers = await Promise.all(Array.from({ length: 16 }, () => driver.replace('first', old, 1, 5)));
+      expect(answers.filter((answer) => answer === 'stored')).toHaveLength(1);
+      expect(answers.filter((answer) => answer === 'gone')).toHaveLength(15);
       expect(await driver.read('first', old.id)).toBeNull();
       expect(await driver.countOpen('first', 'agent')).toBe(1);
     });

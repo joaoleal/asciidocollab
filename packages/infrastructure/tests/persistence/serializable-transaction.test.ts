@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { serializable, type SerializableClient } from '../../src/persistence/serializable-transaction';
+import { DatabaseContentionError } from '../../src/persistence/database-contention';
 
 /** The refusal the database gives a serializable transaction that lost against a concurrent one. */
 function conflict(): Prisma.PrismaClientKnownRequestError {
@@ -47,11 +48,14 @@ describe('a serializable transaction that loses against concurrent ones', () => 
     expect(new Set(runs.map((pause) => Math.round(pause))).size).toBeGreaterThan(1);
   });
 
-  it('gives up with the refusal after a bounded number of attempts, within a bounded time', async () => {
+  it('gives up after a bounded number of attempts, within a bounded time, with an error that says to retry', async () => {
     const { client, starts } = losingClient(Number.POSITIVE_INFINITY);
     const began = performance.now();
 
-    await expect(serializable(client, async () => 'never')).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+    const failure = await serializable(client, async () => 'never').catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(DatabaseContentionError);
+    expect(failure).toHaveProperty('cause', expect.any(Prisma.PrismaClientKnownRequestError));
 
     expect(starts).toHaveLength(10);
     expect(performance.now() - began).toBeLessThan(2000);

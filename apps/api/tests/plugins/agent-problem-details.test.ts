@@ -12,6 +12,7 @@ import {
   ValidationError,
 } from '@asciidocollab/domain';
 import { AGENT_PROBLEM_TYPE_BASE, untrustedText } from '@asciidocollab/shared';
+import { DatabaseContentionError } from '@asciidocollab/infrastructure';
 import {
   conflictProblem,
   domainErrorProblem,
@@ -144,6 +145,20 @@ describe('agent problem details', () => {
     await app.close();
   });
 
+  it('answers a database busy with concurrent writes with a retryable 503, never a 500', async () => {
+    const app = await buildAgentScope((scope) => {
+      scope.post('/busy', async () => {
+        throw new DatabaseContentionError({ cause: new Error('could not serialize access') });
+      });
+    });
+    const { response, body } = await injectJson(app, '/agent/v1/busy', 'POST');
+    expect(response.statusCode).toBe(503);
+    expect(response.headers['retry-after']).toBe('1');
+    expect(body).toMatchObject({ type: `${AGENT_PROBLEM_TYPE_BASE}/busy`, status: 503 });
+    expect(response.body).not.toContain('serialize');
+    await app.close();
+  });
+
   it('answers a schema violation with a 400 problem', async () => {
     const app = await buildAgentScope((scope) => {
       scope.post('/validated', {
@@ -228,6 +243,19 @@ describe('OAuth error answers', () => {
     const failed = await injectJson(app, '/oauth/revoke', 'POST');
     expect(failed.response.statusCode).toBe(500);
     expect(failed.body).toEqual({ error: 'server_error' });
+    await app.close();
+  });
+
+  it('answers a database busy with concurrent writes with temporarily_unavailable and Retry-After', async () => {
+    const app = await buildOAuthScope((scope) => {
+      scope.post('/token', async () => {
+        throw new DatabaseContentionError();
+      });
+    });
+    const { response, body } = await injectJson(app, '/oauth/token', 'POST');
+    expect(response.statusCode).toBe(503);
+    expect(response.headers['retry-after']).toBe('1');
+    expect(body.error).toBe('temporarily_unavailable');
     await app.close();
   });
 

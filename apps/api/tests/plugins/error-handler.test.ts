@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { DatabaseContentionError } from '@asciidocollab/infrastructure';
 import { errorHandler, notFoundHandler } from '../../src/plugins/error-handler';
 
 function buildTestServer(throwValue: unknown) {
@@ -17,6 +18,14 @@ describe('errorHandler', () => {
     const response = await app.inject({ method: 'GET', url: '/error' });
     expect(response.statusCode).toBe(500);
     expect(JSON.parse(response.body).error.code).toBe('INTERNAL_ERROR');
+  });
+
+  it('returns a retryable 503 BUSY when the database is busy with concurrent writes', async () => {
+    const app = buildTestServer(new DatabaseContentionError({ cause: new Error('could not serialize access') }));
+    const response = await app.inject({ method: 'GET', url: '/error' });
+    expect(response.statusCode).toBe(503);
+    expect(response.headers['retry-after']).toBe('1');
+    expect(JSON.parse(response.body).error).toEqual({ code: 'BUSY', message: 'The server is busy; retry the request', retryAfter: 1 });
   });
 
   it('returns 400 VALIDATION_ERROR for a FastifyError with statusCode 400', async () => {

@@ -9,7 +9,7 @@ import type {
   PendingActionSummary,
   WaitingLimits,
 } from '@asciidocollab/domain';
-import { serializable } from '../serializable-transaction';
+import { underRowLock } from '../row-locked-transaction';
 import { fromJsonColumn, fromJsonObjectColumn } from './json-column';
 
 /**
@@ -86,16 +86,17 @@ export class PrismaPendingActionRepository implements PendingActionRepository {
   ) {}
 
   /**
-   * The counts and the insert run in one serializable transaction: of two that would pass a limit
-   * together the database refuses one, which then runs again and sees the other's row.
+   * The counts and the insert run under the grant's row lock, so creations for one grant take turns
+   * and each counts every row the ones before it stored.
    *
    * @param action - A new, undecided action.
    * @param limits - How much of its grant may wait undecided and unexpired.
    * @returns Whether it was stored.
-   * @throws {Error} Only on a storage failure.
+   * @throws {DatabaseContentionError} When the creation could not get its turn in time.
+   * @throws {Error} On another storage failure.
    */
   async create(action: PendingAction, limits: WaitingLimits): Promise<boolean> {
-    return serializable(this.prisma, async (transaction) => {
+    return underRowLock(this.prisma, { kind: 'grant', id: action.grantId.value }, async (transaction) => {
       const open = await transaction.pendingAction.aggregate({
         where: { grantId: action.grantId.value, state: 'PENDING', expiresAt: { gt: action.createdAt } },
         _count: true,

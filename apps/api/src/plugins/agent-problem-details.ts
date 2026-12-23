@@ -36,11 +36,11 @@ import {
   ValidationError,
   WorkingTreeMissingError,
 } from '@asciidocollab/domain';
-import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
+import { DatabaseContentionError, GitWorkerTransportError } from '@asciidocollab/infrastructure';
 import type { ChangedAnchor, ClaimHolder, EditConflict } from '@asciidocollab/domain';
 import { agentProblemType, untrustedText } from '@asciidocollab/shared';
 import type { ClaimHolderDto, EditConflictDto, OAuthErrorCode, OAuthErrorDto, ProblemDetailsDto } from '@asciidocollab/shared';
-import { extractRetryAfterSeconds } from './error-handler';
+import { BUSY_RETRY_AFTER_SECONDS, extractRetryAfterSeconds } from './error-handler';
 
 /** Media type of every agent-interface error body (RFC 9457). */
 export const PROBLEM_JSON = 'application/problem+json; charset=utf-8';
@@ -264,6 +264,12 @@ function agentErrorHandler(error: FastifyError | Error, request: FastifyRequest,
     void sendAgentProblem(reply, body);
     return;
   }
+  if (error instanceof DatabaseContentionError) {
+    request.log.warn({ err: error }, 'The database turned an agent request away for concurrent writes');
+    reply.header('retry-after', String(BUSY_RETRY_AFTER_SECONDS));
+    void sendAgentProblem(reply, problem('busy', 503, 'Busy', 'Concurrent requests held the data this one needed and nothing changed; retry shortly.'));
+    return;
+  }
   if (error instanceof GitWorkerTransportError) {
     request.log.warn({ err: error }, 'The git worker could not be reached from the agent interface');
     void sendAgentProblem(reply, problem('git_unavailable', 503, 'Git unavailable', 'Git cannot be reached right now; retry later.'));
@@ -342,6 +348,12 @@ function oauthErrorHandler(error: FastifyError | Error, request: FastifyRequest,
   const status = statusOf(error);
   if (isValidationFailure(error)) {
     void sendOAuthError(reply, 400, 'invalid_request', error.message);
+    return;
+  }
+  if (error instanceof DatabaseContentionError) {
+    request.log.warn({ err: error }, 'The database turned an authorization request away for concurrent writes');
+    reply.header('retry-after', String(BUSY_RETRY_AFTER_SECONDS));
+    void sendOAuthError(reply, 503, 'temporarily_unavailable', 'The server is busy; retry the request.');
     return;
   }
   if (status === 429) {

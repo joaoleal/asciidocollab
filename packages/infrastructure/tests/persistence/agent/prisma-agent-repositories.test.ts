@@ -32,6 +32,7 @@ import { PrismaFileNodeRepository } from '../../../src/persistence/file-tree/pri
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
+import { closeApiInstances, inTurn, openApiInstances } from '../../helpers/api-instances';
 import { createTestDocument, createTestFileNode, createTestProject, createTestUser } from '../../helpers/test-data';
 import { PrismaAuditLogRepository } from '../../../src/persistence/admin/prisma-audit-log.repository';
 import { PrismaAgentEditIntentRepository } from '../../../src/persistence/agent/prisma-agent-edit-intent.repository';
@@ -74,15 +75,28 @@ const SEEDED = new Date('2026-11-01T00:00:00Z');
 
 let container: TestContainer;
 let prisma: PrismaClient;
+/** Separate API processes on the same database, for the creations that race against a limit. */
+let instances: PrismaClient[];
 
 beforeAll(async () => {
   container = await startTestContainer();
   prisma = container.client;
+  instances = openApiInstances(container);
 });
 
 afterAll(async () => {
+  await closeApiInstances(instances);
   await stopTestContainer(container);
 });
+
+/** A session store whose creations go to several API processes in turn, the rest to the main client. */
+class SessionsAcrossInstances extends PrismaAgentEditSessionRepository {
+  private readonly next = inTurn(instances.map((instance) => new PrismaAgentEditSessionRepository(instance)));
+
+  override create(session: domain.AgentEditSession, openLimit: number): Promise<boolean> {
+    return this.next().create(session, openLimit);
+  }
+}
 
 /**
  * Builds a client for the seed or the contract.
@@ -420,6 +434,7 @@ describe('Prisma agent repositories', () => {
   describePendingActionRepositoryContract(async () => {
     await reset();
     const repository = new PrismaPendingActionRepository(prisma);
+    const creator = inTurn(instances.map((instance) => new PrismaPendingActionRepository(instance)));
     return {
       async createPending(input) {
         const action = actionOf(input);
@@ -428,7 +443,7 @@ describe('Prisma agent repositories', () => {
       },
       async createWithin(input, openLimit, byteLimit = 1_000_000) {
         const action = actionOf(input);
-        return (await repository.create(action, { count: openLimit, bytes: byteLimit })) ? action.id.value : null;
+        return (await creator().create(action, { count: openLimit, bytes: byteLimit })) ? action.id.value : null;
       },
       failUnsettled: async (approvedBefore, reason) => idsInOrder(await repository.failUnsettled(approvedBefore, reason)),
       async claim(name, id, state, at) {
@@ -593,7 +608,7 @@ describeAgentChangeMarkerRepositoryContract(async () => {
 describeAgentEditSessionRepositoryContract(async () => {
   await reset();
   await prisma.agentGrant.update({ where: { id: GRANTS.second.value }, data: { userId: USERS.bob.value } });
-  return agentEditSessionDriver(domain, new PrismaAgentEditSessionRepository(prisma), {
+  return agentEditSessionDriver(domain, new SessionsAcrossInstances(prisma), {
     grants: { first: GRANTS.first.value, second: GRANTS.second.value },
     users: { first: USERS.alice.value, second: USERS.bob.value },
     projects: { first: PROJECTS.first.value, second: PROJECTS.second.value },

@@ -100,8 +100,8 @@ export function describeAgentEditSessionRepositoryContract(makeDriver: () => Pro
     });
 
     it('lets only as many through as the limit allows when they come at once', async () => {
-      const ids = await Promise.all(Array.from({ length: 5 }, async () => driver.open('first', 'first', T0, 2)));
-      expect(ids.filter((id) => id !== null)).toHaveLength(2);
+      const ids = await Promise.all(Array.from({ length: 96 }, async () => driver.open('first', 'first', T0, 48)));
+      expect(ids.filter((id) => id !== null)).toHaveLength(48);
     });
 
     it('renews every open session of an agent and lists them oldest first, bringing back none that ended', async () => {

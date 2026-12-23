@@ -2,6 +2,9 @@
  * @packageDocumentation Barrel file for the infrastructure package.
  */
 
+// database contention, answered as "retry"
+export { DatabaseContentionError } from './persistence/database-contention';
+
 // user/
 export { PrismaUserRepository } from './persistence/user/prisma-user.repository';
 export { PrismaSessionRepository } from './persistence/user/prisma-session.repository';

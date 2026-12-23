@@ -112,7 +112,8 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
    * @param id - The grant to change.
    * @param apply - Computes the changed grant from the stored one.
    * @returns The grant as now stored, or null.
-   * @throws {Error} What `apply` throws, or on a storage failure.
+   * @throws {DatabaseContentionError} When it keeps losing against concurrent writers.
+   * @throws {Error} What `apply` throws, or on another storage failure.
    */
   async change(id: AgentGrantId, apply: (stored: AgentGrant) => AgentGrant): Promise<AgentGrant | null> {
     return serializable(this.prisma, async (transaction) => {

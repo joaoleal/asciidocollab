@@ -19,6 +19,7 @@ import { mentionDriver } from '../../helpers/mention-driver';
 import { suggestionDriver } from '../../helpers/suggestion-driver';
 import { waitingItemsDriver } from '../../helpers/waiting-items-driver';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
+import { closeApiInstances, inTurn, openApiInstances } from '../../helpers/api-instances';
 import { createTestDocument, createTestFileNode, createTestProject, createTestUser } from '../../helpers/test-data';
 
 const uuid = (n: number): string => `550e8400-e29b-41d4-a716-4466554400${String(n).padStart(2, '0')}`;
@@ -31,15 +32,34 @@ const SEEDED = new Date('2026-11-01T00:00:00Z');
 
 let container: TestContainer;
 let prisma: PrismaClient;
+/** Separate API processes on the same database, for the proposals that race against a limit. */
+let instances: PrismaClient[];
 
 beforeAll(async () => {
   container = await startTestContainer();
   prisma = container.client;
+  instances = openApiInstances(container);
 });
 
 afterAll(async () => {
+  await closeApiInstances(instances);
   await stopTestContainer(container);
 });
+
+/** A proposal store whose writes against the limit go to several API processes in turn, the rest to the main client. */
+class ProposalsAcrossInstances extends PrismaProposalRepository {
+  private readonly next = inTurn(instances.map((instance) => new PrismaProposalRepository(instance)));
+
+  override create(...arguments_: Parameters<PrismaProposalRepository['create']>): ReturnType<PrismaProposalRepository['create']> {
+    return this.next().create(...arguments_);
+  }
+
+  override replaceSuggestion(
+    ...arguments_: Parameters<PrismaProposalRepository['replaceSuggestion']>
+  ): ReturnType<PrismaProposalRepository['replaceSuggestion']> {
+    return this.next().replaceSuggestion(...arguments_);
+  }
+}
 
 /** Empties the tables the contract touches and seeds the member, the grants and the projects. */
 async function seed(): Promise<Record<keyof typeof PROJECTS, string>> {
@@ -116,7 +136,7 @@ async function seed(): Promise<Record<keyof typeof PROJECTS, string>> {
 describe('Prisma suggestion stores', () => {
   describeSuggestionRepositoriesContract(async () => {
     const documents = await seed();
-    return suggestionDriver(domain, new PrismaReviewCommentRepository(prisma), new PrismaProposalRepository(prisma), {
+    return suggestionDriver(domain, new PrismaReviewCommentRepository(prisma), new ProposalsAcrossInstances(prisma), {
       projects: PROJECTS,
       documents,
       grants: GRANTS,

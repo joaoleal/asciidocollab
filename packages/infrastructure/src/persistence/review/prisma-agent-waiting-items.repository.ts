@@ -63,7 +63,8 @@ export class PrismaAgentWaitingItemsRepository implements AgentWaitingItemsRepos
    * @param listed - Every item as the person saw it.
    * @param by - Who declines.
    * @returns What was declined, or null when the list was not the current one.
-   * @throws {Error} Only on a storage failure.
+   * @throws {DatabaseContentionError} When it keeps losing against concurrent writers.
+   * @throws {Error} On another storage failure.
    */
   async declineListed(scope: AgentWaitingScope, listed: readonly AgentWaitingItemVersion[], by: UserId): Promise<DeclinedAgentItems | null> {
     const seen = new Set(listed.map((item) => keyOf(item)));

@@ -1,7 +1,7 @@
 import type { PrismaClient, Proposal as ProposalRow } from '@prisma/client';
 import { AgentGrantId, ProjectId, Proposal, ProposalId, ReviewCommentId, UserId } from '@asciidocollab/domain';
 import type { ProposalRepository, ProposalWrite, ReviewComment, SuggestionReplacement } from '@asciidocollab/domain';
-import { serializable } from '../serializable-transaction';
+import { underRowLock } from '../row-locked-transaction';
 import { countOpenSuggestions, toDomainReviewComment, toPersistenceReviewComment } from './prisma-review-comment.repository';
 
 /**
@@ -26,8 +26,8 @@ function toDomain(row: ProposalRow): Proposal {
 
 /**
  * Stores proposals in `proposals` and their suggestions in `review_comments`. The count and the insert
- * run in one serializable transaction: of two that would pass the limit together the database refuses
- * one, which then runs again and sees the other's rows.
+ * run under the project's row lock, which every write against the limit takes first: they take turns,
+ * and each counts all the rows the ones before it stored.
  */
 export class PrismaProposalRepository implements ProposalRepository {
   /** Wraps the shared Prisma client. */
@@ -41,10 +41,11 @@ export class PrismaProposalRepository implements ProposalRepository {
    * @param suggestions - The single changes it consists of.
    * @param openLimit - How many open suggestions its grant may have in the project.
    * @returns Whether it was stored, or that the limit stands in the way.
-   * @throws {Error} Only on a storage failure.
+   * @throws {DatabaseContentionError} When the write could not get its turn in time.
+   * @throws {Error} On another storage failure.
    */
   async create(proposal: Proposal, suggestions: readonly ReviewComment[], openLimit: number): Promise<ProposalWrite> {
-    return serializable(this.prisma, async (transaction) => {
+    return underRowLock(this.prisma, { kind: 'project', id: proposal.projectId.value }, async (transaction) => {
       const open = await countOpenSuggestions(transaction, proposal.projectId, proposal.grantId);
       if (open + suggestions.length > openLimit) return { kind: 'limit', open };
       await transaction.proposal.create({
@@ -68,10 +69,11 @@ export class PrismaProposalRepository implements ProposalRepository {
   /**
    * @param replacement - What to replace with what.
    * @returns Whether it was done, or what stands in the way.
-   * @throws {Error} Only on a storage failure.
+   * @throws {DatabaseContentionError} When the write could not get its turn in time.
+   * @throws {Error} On another storage failure.
    */
   async replaceSuggestion({ projectId, grantId, outdated, suggestions, openLimit }: SuggestionReplacement): Promise<ProposalWrite> {
-    return serializable(this.prisma, async (transaction) => {
+    return underRowLock(this.prisma, { kind: 'project', id: projectId.value }, async (transaction) => {
       const row = await transaction.reviewComment.findFirst({
         where: {
           id: outdated.id.value,
@@ -84,7 +86,9 @@ export class PrismaProposalRepository implements ProposalRepository {
       if (row === null || toDomainReviewComment(row).outcome !== 'OUTDATED') return { kind: 'gone' };
       const open = await countOpenSuggestions(transaction, projectId, grantId);
       if (open + suggestions.length > openLimit) return { kind: 'limit', open };
-      await transaction.reviewComment.delete({ where: { id: row.id } });
+      // Conditional on the version read, so a change that committed since, without the lock, leaves it alone.
+      const deleted = await transaction.reviewComment.deleteMany({ where: { id: row.id, updatedAt: row.updatedAt } });
+      if (deleted.count === 0) return { kind: 'gone' };
       await transaction.reviewComment.createMany({ data: suggestions.map((item) => toPersistenceReviewComment(item)) });
       return { kind: 'stored' };
     });

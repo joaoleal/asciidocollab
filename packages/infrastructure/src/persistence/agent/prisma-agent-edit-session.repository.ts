@@ -10,7 +10,7 @@ import {
 } from '@asciidocollab/domain';
 import type { AgentEditSessionRepository, AgentWorkSelector } from '@asciidocollab/domain';
 import type { AgentActivity } from '@asciidocollab/primitives';
-import { serializable } from '../serializable-transaction';
+import { underRowLock } from '../row-locked-transaction';
 import { fromJsonObjectColumn } from './json-column';
 
 /**
@@ -79,16 +79,17 @@ export class PrismaAgentEditSessionRepository implements AgentEditSessionReposit
   ) {}
 
   /**
-   * The count and the insert run in one serializable transaction, so sessions opened at once cannot pass
-   * the limit together.
+   * The count and the insert run under the grant's row lock, so sessions opened at once take turns and
+   * cannot pass the limit together.
    *
    * @param session - A new session.
    * @param openLimit - How many open sessions its grant may have.
    * @returns Whether it was stored.
-   * @throws {Error} Only on a storage failure.
+   * @throws {DatabaseContentionError} When the creation could not get its turn in time.
+   * @throws {Error} On another storage failure.
    */
   async create(session: AgentEditSession, openLimit: number): Promise<boolean> {
-    return serializable(this.prisma, async (transaction) => {
+    return underRowLock(this.prisma, { kind: 'grant', id: session.grantId.value }, async (transaction) => {
       const open = await transaction.agentEditSession.count({ where: { grantId: session.grantId.value, ...openAt(session.createdAt) } });
       if (open >= openLimit) return false;
       await transaction.agentEditSession.create({
