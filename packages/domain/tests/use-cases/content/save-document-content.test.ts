@@ -10,6 +10,7 @@ import { CollaborativeDocumentUnavailableError } from '../../../src/errors/conte
 import { ApplyOutcomeUnknownError } from '../../../src/errors/content/apply-outcome-unknown';
 import { TextChangedError } from '../../../src/errors/content/text-changed';
 import { textVersion } from '../../../src/text/text-version';
+import type { CollaborativeContentSaver } from '../../../src/ports/storage/collaborative-content-saver';
 import { Project } from '../../../src/entities/project';
 import { ProjectMember } from '../../../src/entities/project-member';
 import { FileNode } from '../../../src/entities/file-node';
@@ -538,8 +539,10 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
     await documentRepo.save(new Document(DocumentId.create('bb0e8400-e29b-41d4-a716-446655440037'), fileNodeId5, contentId5, yjsStateId5, MimeType.create('text/asciidoc')));
     await fileStore.write(projectId5, filePath5, Buffer.from(LOADED));
     await projectMemberRepo.addMember(new ProjectMember(projectId5, actorId5, Role.create('editor')));
+    const useCaseWith = (saver: CollaborativeContentSaver) =>
+      new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, auditLog, new InMemoryCollaborationSessionRepository(), saver);
     const useCase = options.collaborative
-      ? new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, auditLog, new InMemoryCollaborationSessionRepository(), live)
+      ? useCaseWith(live)
       : new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, auditLog);
     const inFile = async () => {
       const bytes = await fileStore.read(projectId5, filePath5);
@@ -553,7 +556,7 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
       const entries = await auditLog.findAll();
       return entries.filter((entry) => entry.action === 'file.saved').length;
     };
-    return { useCase, fileStore, live, inFile, contentVersion, savesRecorded };
+    return { useCase, useCaseWith, fileStore, live, inFile, contentVersion, savesRecorded };
   }
 
   it('is refused with the version the live text is at, and changes nothing, when an agent changed the text since', async () => {
@@ -603,6 +606,25 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
     expect(result.success).toBe(true);
     expect(live.saveAttempts).toBe(2);
     expect(live.contentFor(projectId5, yjsStateId5)).toBe(SAVED);
+  });
+
+  it('says the outcome is unknown, never that nothing was saved, when a try whose answer was lost is followed by a text that moved on', async () => {
+    const { live, useCaseWith } = await world({ collaborative: true });
+    live.typeAtEnd(projectId5, yjsStateId5, LOADED, '');
+    live.loseNextSaves(1);
+    // The first try lands with its answer lost; an agent then edits the saved text before the next try.
+    const saver: CollaborativeContentSaver = {
+      saveContent: async (...arguments_) => {
+        const taken = await live.saveContent(...arguments_);
+        if (!taken.success) live.typeAtEnd(projectId5, yjsStateId5, SAVED, 'An agent added this.\n');
+        return taken;
+      },
+    };
+
+    const result = await useCaseWith(saver).execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED), undefined, textVersion(LOADED));
+
+    expect(result).toEqual({ success: false, error: new ApplyOutcomeUnknownError() });
+    expect(live.saveAttempts).toBe(2);
   });
 
   it('is refused, the file kept, where the file is written directly and changed since it was loaded', async () => {

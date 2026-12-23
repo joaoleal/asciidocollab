@@ -207,7 +207,8 @@ export class SaveDocumentContentUseCase {
    * Offers the saved text to the collaboration server until it confirms it, at most
    * {@link SAVE_HAND_OFF_ATTEMPTS} times. A try whose answer was lost may have landed; offering the same
    * text again is harmless and confirms it, since the collaboration server takes a text it holds already
-   * whatever version the save was made against. A text that moved on is not tried again.
+   * whatever version the save was made against. A text that moved on is not tried again; after a try whose
+   * answer was lost, it may hold that try, so the outcome is then unknown.
    *
    * @returns Null once a try was confirmed; "text changed" when the live text moved on from `baseVersion`,
    *   nothing written; "unavailable" when every try was refused, so nothing was written; "outcome unknown"
@@ -224,7 +225,9 @@ export class SaveDocumentContentUseCase {
     for (let attempt = 1; attempt <= SAVE_HAND_OFF_ATTEMPTS; attempt += 1) {
       const taken = await saver.saveContent(projectId, document.yjsStateId, saved.toString('utf8'), baseVersion);
       if (taken.success) return null;
-      if (taken.error instanceof TextChangedError) return taken.error;
+      // A text that moved on after a try whose answer was lost may hold that try: it is not "nothing saved".
+      if (taken.error instanceof TextChangedError && !lost) return taken.error;
+      if (taken.error instanceof TextChangedError) break;
       if (taken.error instanceof ApplyOutcomeUnknownError) lost = true;
     }
     const details = { attempts: SAVE_HAND_OFF_ATTEMPTS, projectId: projectId.value, documentId: document.id.value };

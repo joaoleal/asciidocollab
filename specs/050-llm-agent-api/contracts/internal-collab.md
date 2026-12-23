@@ -36,7 +36,9 @@ and sends it as `baseVersion` with the save. Collab compares it with the live te
 apply the save: when the live text is at another version and does not already hold the save (a retried save that
 landed is confirmed), nothing is changed or written and it answers `200 { changed: true, version }`. The API does not
 offer such a save again and answers `409 { error: { code: "TEXT_CHANGED", message, currentVersion } }` with the
-current `Text-Version`, so an agent's edit made since the editor loaded the text is never replaced unseen. A
+current `Text-Version`, so an agent's edit made since the editor loaded the text is never replaced unseen. When an
+earlier try's answer was lost, that try may be in the moved-on text, so the save answers `SAVE_OUTCOME_UNKNOWN`
+instead, never that nothing was saved. A
 successful save answers the saved text's `Text-Version`, which the next save is made against. A save that names no
 version replaces whatever the document holds, as before; the web editors always name one. Where the file is written
 directly (no collaboration server), the same check runs against the stored file.
