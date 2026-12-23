@@ -25,6 +25,10 @@ secrets and the compose file derives the URLs from your domain.
 The API refuses to start without `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`, even if nobody uses git sync. The git
 worker needs the same value. See [Git repository sync](#git-repository-sync).
 
+In production it also refuses to start without `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`, at least 32 characters long, even
+while agents are switched off. Every API process needs the same value. The agent interface's rate limits, lifetimes and
+defaults are listed in `.env.example`.
+
 ## Public address
 
 **With Docker**, you give the domain to `generate-secrets.sh`, which stores it as `ADC_DOMAIN` in `docker/.env`. The
@@ -59,8 +63,9 @@ If `NEXT_PUBLIC_COLLAB_URL` is not set, the web app uses `ws://localhost:4002`. 
 `same-origin`.
 
 With `same-origin`, the browser calls the address of the page it has open, so a reverse proxy has to serve everything
-there. Send `/api*`, `/auth*`, `/admin*` and `/projects*` to the API, `/collab*` to the collab server with the `/collab`
-prefix removed, and the rest to the web app. `docker/Caddyfile` does this. Set `INTERNAL_API_URL` too, because the web
+there. Send `/api*`, `/auth*`, `/admin*`, `/projects*`, `/oauth*`, `/agent/v1*` and `/.well-known/oauth-*` to the API,
+`/mcp*` to the [MCP server](#mcp-server), `/collab*` to the collab server with the `/collab` prefix removed, and the rest
+to the web app. `docker/Caddyfile` does this. Set `INTERNAL_API_URL` too, because the web
 server has no open page to take an address from.
 
 If the API has its own address instead, also set `ASCIIDOCOLLAB_API_CORS_ORIGINS` to `https://docs.example.com`, so that
@@ -994,13 +999,19 @@ In development, `scripts/dev.sh` starts it at `http://localhost:4005/mcp`. Its p
 the public URL, `http://localhost:3000/mcp`, and the development web app routes neither `/mcp` nor `/.well-known` nor
 `/oauth`, so a client there has to be pointed at the MCP and API ports while it signs for the public URL.
 
-| Variable                                | Purpose                                                                                                                       |
-|-----------------------------------------|-------------------------------------------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_MCP_PUBLIC_URL`          | Required. The public origin, identical to `ASCIIDOCOLLAB_API_FRONTEND_URL`: proofs and the protected resource name it         |
-| `ASCIIDOCOLLAB_MCP_AGENT_API_URL`       | Where the API is reached (default `http://localhost:4000`; `http://api:4000` in `docker/`)                                    |
-| `ASCIIDOCOLLAB_MCP_ALLOWED_ORIGINS`     | Origins whose pages may call it, comma-separated; the public origin when empty                                                |
-| `ASCIIDOCOLLAB_MCP_TRUST_PROXY`         | The edge proxy's addresses and CIDR ranges, comma-separated: the first `X-Forwarded-For` entry is believed from them alone. `false` (default) for none; `true` is refused. `docker/` sets Caddy's fixed address |
-| `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES`| The upload limit it shares with the API; its request body limit is the base64 size of it plus 64 KiB, at least 4 MiB         |
+| Variable                                 | Default                 | Purpose                                                                |
+|------------------------------------------|-------------------------|------------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_MCP_PUBLIC_URL`           | none, required          | The public address, the same as `ASCIIDOCOLLAB_API_FRONTEND_URL`       |
+| `ASCIIDOCOLLAB_MCP_AGENT_API_URL`        | `http://localhost:4000` | Where it reaches the API                                               |
+| `ASCIIDOCOLLAB_MCP_ALLOWED_ORIGINS`      | the public address      | Origins whose web pages may call it, comma-separated                   |
+| `ASCIIDOCOLLAB_MCP_TRUST_PROXY`          | `false`                 | Addresses and CIDR ranges of the proxy in front of it, comma-separated |
+| `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES` | `20971520`              | The upload limit it shares with the API                                |
+
+Every signed proof and the protected resource name the public address, so the two settings must agree. Only requests from
+an address in `ASCIIDOCOLLAB_MCP_TRUST_PROXY` have the first entry of their `X-Forwarded-For` believed; `true` is
+refused. `docker/` sets it to Caddy's fixed address, and the API's address to `http://api:4000`.
+
+The largest request body it takes is the base64 size of the upload limit plus 64 KiB, and at least 4 MiB.
 
 That body limit applies only on a session whose token it holds or the API just exchanged: it checks the credential
 before reading a body, and reads at most 1 MiB of one that opens no session yet. A body is held in memory whole while
@@ -1019,11 +1030,19 @@ List the MCP server alone: whoever controls a listed address can name any addres
 
 ## Behind a reverse proxy
 
-| Variable                           | Purpose                                                                                                                                                                |
-|------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_API_TRUST_PROXY`    | Whose `X-Forwarded-For` and `X-Forwarded-Proto` to believe: `false` (default, nobody), the addresses and CIDR ranges of your proxies separated by commas, or `true` (every caller; only when nothing but your proxy can reach the API). `docker/` sets it to the fixed addresses of Caddy and of web, whose server rendering forwards the visitor's address |
-| `ASCIIDOCOLLAB_API_HTTPS_REDIRECT` | Redirect HTTP to HTTPS at the application. Leave off when the proxy already does it — otherwise internal plaintext callers get redirected into a failing TLS handshake |
-| `ASCIIDOCOLLAB_API_CORS_ORIGINS`   | Allowed browser origins. Unnecessary when the app and API share one origin                                                                                             |
+| Variable                           | Default | Purpose                                                            |
+|------------------------------------|---------|--------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_API_TRUST_PROXY`    | `false` | Whose `X-Forwarded-For` and `X-Forwarded-Proto` headers to believe |
+| `ASCIIDOCOLLAB_API_HTTPS_REDIRECT` | `false` | Whether the API itself redirects HTTP to HTTPS                     |
+| `ASCIIDOCOLLAB_API_CORS_ORIGINS`   | empty   | Browser origins allowed to call the API                            |
+
+`ASCIIDOCOLLAB_API_TRUST_PROXY` takes `false` for nobody, or the addresses and CIDR ranges of your proxies, separated by
+commas. `true` believes every caller, so use it only when nothing but your proxy can reach the API. `docker/` sets it to
+the fixed addresses of Caddy and of the web server, whose server rendering forwards the visitor's address.
+
+Leave `ASCIIDOCOLLAB_API_HTTPS_REDIRECT` off when the proxy already redirects. Otherwise calls inside the network are
+redirected into a failing TLS handshake. `ASCIIDOCOLLAB_API_CORS_ORIGINS` is unnecessary when the app and the API share
+one address.
 
 ## Everything else
 
