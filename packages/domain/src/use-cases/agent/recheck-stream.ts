@@ -122,7 +122,7 @@ export class RecheckStreamUseCase {
    * Tells whether a token the stream depends on was revoked: it is gone before its expiry. One gone after
    * it merely expired; the stream's own deadline and the grant govern then.
    *
-   * @param entry - The stream.
+   * @param entry - The open stream, with the tokens it was opened with and their expiry times.
    * @returns `grant_state` when one was revoked, else null.
    */
   private async revokedToken(entry: AgentStreamEntry): Promise<AgentRefusalReason | null> {

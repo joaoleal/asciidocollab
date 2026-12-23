@@ -34,6 +34,14 @@ export interface AgentStreamEntry {
   close(reason: AgentRefusalReason): void;
 }
 
+/** Names the streams opened with one access token, or with a token exchanged from it. */
+export interface AgentTokenStreamSelector {
+  /** Selects by token. */
+  readonly kind: 'token';
+  /** The revoked access token's id. */
+  readonly tokenId: string;
+}
+
 /** Which open streams a revocation closes. */
 export type AgentStreamSelector =
   | { readonly kind: 'grant'; readonly grantId: AgentGrantId }
@@ -42,14 +50,14 @@ export type AgentStreamSelector =
   | { readonly kind: 'member'; readonly userId: UserId; readonly projectId: ProjectId }
   | { readonly kind: 'grantInProject'; readonly grantId: AgentGrantId; readonly projectId: ProjectId }
   | { readonly kind: 'client'; readonly agentClientId: AgentClientId }
-  | { readonly kind: 'token'; readonly tokenId: string }
+  | AgentTokenStreamSelector
   | { readonly kind: 'all' };
 
 /**
  * Which agents' work an end of access is about: every selector but a token, which names streams alone
  * (an edit session belongs to a grant, not to the token it was opened with).
  */
-export type AgentWorkSelector = Exclude<AgentStreamSelector, { readonly kind: 'token' }>;
+export type AgentWorkSelector = Exclude<AgentStreamSelector, AgentTokenStreamSelector>;
 
 /**
  * The one registry of open agent event streams. Every trigger that ends or narrows an agent's access
