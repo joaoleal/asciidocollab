@@ -1,6 +1,6 @@
 /**
- * @file Behaviour every `AssetRepository` adapter must show when a reader records the digest it computed,
- * run against the in-memory fake here and against the Prisma adapter in `packages/infrastructure`, through
+ * @file Behaviour every `AssetRepository` adapter must show when a reader records the digest it computed, and
+ * when a writer replaces an asset only from the digest it read, run against the in-memory fake here and against the Prisma adapter in `packages/infrastructure`, through
  * a driver that speaks only strings, sizes and dates (each side builds its own domain objects).
  */
 
@@ -28,10 +28,23 @@ export interface AssetRepositoryContractDriver<Read> {
   record(read: Read, sha256: string): Promise<boolean>;
   // Calls `delete`.
   remove(fileId: string): Promise<void>;
+  // Calls `replaceIfSha256` with an asset of that size and digest, the digest the writer read, and its write of the bytes.
+  swap(fileId: string, sizeBytes: bigint, expectedSha256: string, sha256: string, write: () => Promise<void>): Promise<boolean>;
 }
 
 const OLD_DIGEST = 'a'.repeat(64);
 const NEW_DIGEST = 'b'.repeat(64);
+const THIRD_DIGEST = 'c'.repeat(64);
+
+/**
+ * Waits a while, so that a write is still running when another starts.
+ *
+ * @param ms - How long.
+ * @returns Resolves after it.
+ */
+async function pause(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 /**
  * Registers the contract's tests.
@@ -127,6 +140,113 @@ export function describeAssetRepositoryContract<Read>(makeDriver: () => Promise<
 
         expect(outcomes.filter(Boolean)).toHaveLength(1);
         expect(await snapshotOf(id)).toEqual({ sizeBytes: 9n, sha256: outcomes[0] ? OLD_DIGEST : NEW_DIGEST });
+      }
+    });
+  });
+
+  describe('AssetRepository contract: replacing an asset only from the digest its writer read', () => {
+    let driver: AssetRepositoryContractDriver<Read>;
+
+    /** Makes an asset whose recorded digest is the one given. */
+    async function assetWithDigest(sha256: string): Promise<string> {
+      const id = await driver.file();
+      await driver.write(id, 9n, new Date('2026-12-01T10:00:00.000Z'));
+      const asset = await driver.read(id);
+      if (asset === null || !(await driver.record(asset.read, sha256))) throw new Error('expected a recorded digest');
+      return id;
+    }
+
+    /** Reads what an asset that must be there holds now. */
+    async function snapshotOf(fileId: string): Promise<AssetSnapshot> {
+      const asset = await driver.read(fileId);
+      if (asset === null) throw new Error('expected an asset');
+      return asset.snapshot;
+    }
+
+    beforeEach(async () => {
+      driver = await makeDriver();
+    });
+
+    it('stores the new record and runs the write while the digest is the one the writer read', async () => {
+      const id = await assetWithDigest(OLD_DIGEST);
+      const written: string[] = [];
+
+      const swapped = await driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, async () => {
+        written.push('new bytes');
+      });
+
+      expect(swapped).toBe(true);
+      expect(written).toEqual(['new bytes']);
+      expect(await snapshotOf(id)).toEqual({ sizeBytes: 10n, sha256: NEW_DIGEST });
+    });
+
+    it('stores nothing and runs no write once the digest is another', async () => {
+      const id = await assetWithDigest(OLD_DIGEST);
+      const written: string[] = [];
+
+      const swapped = await driver.swap(id, 10n, NEW_DIGEST, THIRD_DIGEST, async () => {
+        written.push('new bytes');
+      });
+
+      expect(swapped).toBe(false);
+      expect(written).toEqual([]);
+      expect(await snapshotOf(id)).toEqual({ sizeBytes: 9n, sha256: OLD_DIGEST });
+    });
+
+    it('stores nothing when the write fails, and passes the failure on', async () => {
+      const id = await assetWithDigest(OLD_DIGEST);
+
+      await expect(driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, async () => {
+        throw new Error('disk full');
+      })).rejects.toThrow('disk full');
+
+      expect(await snapshotOf(id)).toEqual({ sizeBytes: 9n, sha256: OLD_DIGEST });
+    });
+
+    it('lets exactly one of two writers who read the same digest replace it, and keeps that writer’s bytes', async () => {
+      for (let round = 0; round < 20; round += 1) {
+        const id = await assetWithDigest(OLD_DIGEST);
+        let bytes = 'old';
+
+        const outcomes = await Promise.all([
+          driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, async () => {
+            await pause(round % 3);
+            bytes = 'first';
+          }),
+          driver.swap(id, 11n, OLD_DIGEST, THIRD_DIGEST, async () => {
+            await pause((round + 1) % 3);
+            bytes = 'second';
+          }),
+        ]);
+
+        expect(outcomes.filter(Boolean)).toHaveLength(1);
+        const [firstWon] = outcomes;
+        expect(await snapshotOf(id)).toEqual(firstWon ? { sizeBytes: 10n, sha256: NEW_DIGEST } : { sizeBytes: 11n, sha256: THIRD_DIGEST });
+        expect(bytes).toBe(firstWon ? 'first' : 'second');
+      }
+    });
+
+    it('never leaves an earlier writer’s bytes under the record of a writer who read its digest', async () => {
+      for (let round = 0; round < 10; round += 1) {
+        const id = await assetWithDigest(OLD_DIGEST);
+        let bytes = 'old';
+
+        const first = driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, async () => {
+          await pause(20);
+          bytes = 'first';
+        });
+        await pause(round);
+        const second = driver.swap(id, 11n, NEW_DIGEST, THIRD_DIGEST, async () => {
+          bytes = 'second';
+        });
+        const [firstSwapped, secondSwapped] = await Promise.all([first, second]);
+
+        expect(firstSwapped).toBe(true);
+        expect({ snapshot: await snapshotOf(id), bytes }).toEqual(
+          secondSwapped
+            ? { snapshot: { sizeBytes: 11n, sha256: THIRD_DIGEST }, bytes: 'second' }
+            : { snapshot: { sizeBytes: 10n, sha256: NEW_DIGEST }, bytes: 'first' },
+        );
       }
     });
   });

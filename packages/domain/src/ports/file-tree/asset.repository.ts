@@ -51,6 +51,21 @@ export interface AssetRepository {
   replace(asset: Asset): Promise<void>;
 
   /**
+   * Replaces a binary file's record and bytes together, only while its stored digest is still the one the
+   * writer read: the record is matched on that digest and held while `write` puts the new bytes in place,
+   * then stored. A writer who read the same digest and comes second finds another and is refused without
+   * running its write, and one who read this writer's digest waits until its bytes are in place, so the
+   * bytes on disk always belong to the stored digest. When `write` fails nothing is stored.
+   *
+   * @param asset - The record as it should be stored once the new bytes are written, with their digest.
+   * @param expectedSha256 - The digest the writer read, which the stored one must still be.
+   * @param write - Puts the new bytes in place; run only when the digest still matches.
+   * @returns True when replaced; false, with nothing written, when the digest is another or the asset is gone.
+   * @throws {Error} Whatever `write` throws, or a storage failure; the record is then unchanged.
+   */
+  replaceIfSha256(asset: Asset, expectedSha256: string, write: () => Promise<void>): Promise<boolean>;
+
+  /**
    * Stores the digest a reader computed for an asset whose writer left it empty, atomically and only while
    * the asset is still exactly as the reader read it: no digest yet, and the same size and write times. A
    * writer that stored the asset again since may have stored other bytes, so the digest is not kept and a

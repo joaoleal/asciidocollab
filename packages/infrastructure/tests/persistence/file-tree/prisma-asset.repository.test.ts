@@ -148,6 +148,8 @@ describe('PrismaAssetRepository', () => {
       },
       record: (read, sha256) => repo.recordSha256(read, sha256),
       remove: (fileId) => repo.delete(FileNodeId.create(fileId)),
+      swap: (fileId, sizeBytes, expectedSha256, sha256, write) =>
+        repo.replaceIfSha256(new Asset(FileNodeId.create(fileId), MimeType.create('image/png'), sizeBytes, undefined, null, sha256), expectedSha256, write),
     };
   });
 

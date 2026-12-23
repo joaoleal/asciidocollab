@@ -1,3 +1,4 @@
+import { BinaryVersionMismatchError } from '../../../src/errors/content/binary-version-mismatch';
 import { createHash } from 'node:crypto';
 import { UploadAssetUseCase } from '../../../src/use-cases/content/upload-asset';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
@@ -537,17 +538,18 @@ describe('UploadAssetUseCase', () => {
     const textId = FileNodeId.create('990e8400-e29b-41d4-a716-446655440006');
     const oldBytes = Buffer.from('old image');
     const newBytes = Buffer.from('new image bytes');
+    const oldDigest = createHash('sha256').update(oldBytes).digest('hex');
 
     beforeEach(async () => {
       await fileNodeRepo.save(new FileNode(imageId, projectId, rootFolderId, 'logo.png', FileNodeType.create('file'), FilePath.create('/logo.png')));
       await fileStore.write(projectId, FilePath.create('/logo.png'), oldBytes);
-      await assetRepo.save(new Asset(imageId, MimeType.create('image/png'), BigInt(oldBytes.length), undefined, null, createHash('sha256').update(oldBytes).digest('hex')));
+      await assetRepo.save(new Asset(imageId, MimeType.create('image/png'), BigInt(oldBytes.length), undefined, null, oldDigest));
       await fileNodeRepo.save(new FileNode(textId, projectId, rootFolderId, 'a.adoc', FileNodeType.create('file'), FilePath.create('/a.adoc')));
       await documentRepo.save(new Document(DocumentId.create('990e8400-e29b-41d4-a716-446655440007'), textId, ContentId.create('990e8400-e29b-41d4-a716-446655440008'), YjsStateId.create('990e8400-e29b-41d4-a716-446655440009'), MimeType.create('text/asciidoc')));
     });
 
     it('writes the new bytes and records their type, size and digest', async () => {
-      const result = await useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/webp'), newBytes);
+      const result = await useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/webp'), newBytes, oldDigest);
       expect(result).toEqual({ success: true, value: { fileNodeId: imageId, storagePath: '/logo.png' } });
       expect(await fileStore.read(projectId, FilePath.create('/logo.png'))).toEqual(newBytes);
       const asset = await assetRepo.findById(imageId);
@@ -561,7 +563,7 @@ describe('UploadAssetUseCase', () => {
 
     it('refuses new bytes that fail the upload checks and leaves the file as it was', async () => {
       sniffer.refuseType('image/png');
-      const result = await useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/png'), newBytes);
+      const result = await useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/png'), newBytes, oldDigest);
       expect(result).toEqual({ success: false, error: new UnsupportedMediaTypeError(['its content is not image/png']) });
       expect(await fileStore.read(projectId, FilePath.create('/logo.png'))).toEqual(oldBytes);
     });
@@ -569,13 +571,13 @@ describe('UploadAssetUseCase', () => {
     it('refuses a viewer', async () => {
       const viewerId = UserId.create('550e8400-e29b-41d4-a716-44665544000a');
       await projectMemberRepo.addMember(new ProjectMember(projectId, viewerId, Role.create('viewer')));
-      const result = await useCase.replaceContent(viewerId, projectId, imageId, MimeType.create('image/png'), newBytes);
+      const result = await useCase.replaceContent(viewerId, projectId, imageId, MimeType.create('image/png'), newBytes, oldDigest);
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error).toBeInstanceOf(PermissionDeniedError);
     });
 
     it('refuses a text file, whose changes are edits', async () => {
-      const result = await useCase.replaceContent(actorId, projectId, textId, MimeType.create('text/plain'), newBytes);
+      const result = await useCase.replaceContent(actorId, projectId, textId, MimeType.create('text/plain'), newBytes, oldDigest);
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
     });
@@ -583,9 +585,39 @@ describe('UploadAssetUseCase', () => {
     it('answers not found for a file of another project or none', async () => {
       const otherProject = ProjectId.create('ff0e8400-e29b-41d4-a716-446655440099');
       await projectMemberRepo.addMember(new ProjectMember(otherProject, actorId, Role.create('editor')));
-      const result = await useCase.replaceContent(actorId, otherProject, imageId, MimeType.create('image/png'), newBytes);
+      const result = await useCase.replaceContent(actorId, otherProject, imageId, MimeType.create('image/png'), newBytes, oldDigest);
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error).toBeInstanceOf(FileNodeNotFoundError);
+    });
+
+    it('refuses new bytes sent against a digest the file no longer has, naming the one it has, and leaves it as it was', async () => {
+      const result = await useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/png'), newBytes, 'f'.repeat(64));
+
+      expect(result).toEqual({ success: false, error: new BinaryVersionMismatchError(`sha256:${oldDigest}`) });
+      const asset = await assetRepo.findById(imageId);
+      expect(await fileStore.read(projectId, FilePath.create('/logo.png'))).toEqual(oldBytes);
+      expect(asset?.sha256).toBe(oldDigest);
+      expect(await auditLogRepo.findAll()).toEqual([]);
+    });
+
+    it('lets one of two replacements sent against the same digest land, refuses the other, and keeps the bytes of the one that landed', async () => {
+      const first = Buffer.from('first new image');
+      const second = Buffer.from('second new image');
+
+      const results = await Promise.all([
+        useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/png'), first, oldDigest),
+        useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/png'), second, oldDigest),
+      ]);
+
+      expect(results.filter((result) => result.success)).toHaveLength(1);
+      const refused = results.find((result) => !result.success);
+      expect(refused?.success === false ? refused.error : null).toBeInstanceOf(BinaryVersionMismatchError);
+      const landed = results[0]?.success === true ? first : second;
+      const asset = await assetRepo.findById(imageId);
+      const entries = await auditLogRepo.findAll();
+      expect(await fileStore.read(projectId, FilePath.create('/logo.png'))).toEqual(landed);
+      expect(asset?.sha256).toBe(createHash('sha256').update(landed).digest('hex'));
+      expect(entries.map((entry) => entry.action)).toEqual(['file.replaced']);
     });
   });
 });

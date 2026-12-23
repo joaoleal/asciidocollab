@@ -30,6 +30,7 @@ import { AUDIT_FILE_REPLACED, AUDIT_FILE_UPLOADED } from '../../audit-actions';
 import type { MediaTypeSniffer } from '../../ports/content/media-type-sniffer';
 import type { SvgValidator } from '../../ports/content/svg-validator';
 import { UploadTooLargeError } from '../../errors/content/upload-too-large';
+import { BinaryVersionMismatchError } from '../../errors/content/binary-version-mismatch';
 import { UploadValidation } from './upload-validation';
 import { createHash, randomUUID } from 'crypto';
 
@@ -163,17 +164,21 @@ export class UploadAssetUseCase {
   }
 
   /**
-   * Replaces the bytes of an existing binary file, under the same checks as an upload. A text file is
-   * refused: its changes are edits to its live document.
+   * Replaces the bytes of an existing binary file, under the same checks as an upload, when they are still
+   * those the writer read. The new bytes go in only while the file's digest is the one it read, so of two
+   * writers who read the same bytes one lands and the other is told the file changed, with nothing of its
+   * own written. A text file is refused: its changes are edits to its live document.
    *
    * @param actorId - Who replaces it; an editor or owner.
    * @param projectId - Where the file is.
    * @param fileNodeId - The binary file.
    * @param mimeType - The type the new bytes are declared as.
    * @param bytes - The whole new file.
+   * @param expectedSha256 - The digest of the bytes the writer read, which the file must still have.
    * @param context - Where the request came from, for the audit.
-   * @returns The file and its path; or a refusal, a size or type problem, a missing file, or a text file.
-   * @throws {Error} Only on a storage failure.
+   * @returns The file and its path; or a refusal, a size or type problem, a missing file, a text file, or
+   *   `BinaryVersionMismatchError` naming the file's version when its bytes are no longer those read.
+   * @throws {Error} Only on a storage failure; the file and its record are then as they were.
    */
   async replaceContent(
     actorId: UserId,
@@ -181,6 +186,7 @@ export class UploadAssetUseCase {
     fileNodeId: FileNodeId,
     mimeType: MimeType,
     bytes: Buffer,
+    expectedSha256: string,
     context?: RequestContext,
   ): Promise<Result<{ fileNodeId: FileNodeId; storagePath: string }, DomainError>> {
     if (!(await this.mayWrite(actorId, projectId))) return { success: false, error: new PermissionDeniedError() };
@@ -193,8 +199,14 @@ export class UploadAssetUseCase {
     }
     const checked = await this.validation.check(mimeType.value, bytes);
     if (!checked.success) return checked;
-    await this.fileStore.write(projectId, node.path, bytes);
-    await this.assetRepo.replace(assetOf(fileNodeId, mimeType, bytes));
+    const swapped = await this.assetRepo.replaceIfSha256(assetOf(fileNodeId, mimeType, bytes), expectedSha256, () =>
+      this.fileStore.write(projectId, node.path, bytes),
+    );
+    if (!swapped) {
+      const current = await this.assetRepo.findById(fileNodeId);
+      if (current === null) return { success: false, error: new FileNodeNotFoundError(fileNodeId.value) };
+      return { success: false, error: new BinaryVersionMismatchError(`sha256:${current.sha256 ?? ''}`) };
+    }
     await this.record(actorId, projectId, AUDIT_FILE_REPLACED, fileNodeId, node.path.value, bytes, context);
     return { success: true, value: { fileNodeId, storagePath: node.path.value } };
   }

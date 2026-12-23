@@ -2,6 +2,12 @@ import { PrismaClient } from '@prisma/client';
 import { Asset, FileNodeId, MimeType, AssetRepository } from '@asciidocollab/domain';
 
 /**
+ * Longest a conditional replacement may hold its asset's row, in ms: long enough to write a file of the
+ * largest upload size; a writer waiting for the row counts its wait in it too.
+ */
+const REPLACE_HOLD_TIMEOUT_MS = 30_000;
+
+/**
  * Prisma-backed implementation of the `AssetRepository` interface.
  * Asset.id is a FK to FileNode.id (1:1). ProjectId, filename, and path
  * are on the associated FileNode and are not duplicated here.
@@ -43,6 +49,31 @@ export class PrismaAssetRepository implements AssetRepository {
    */
   async replace(asset: Asset): Promise<void> {
     await this.save(asset);
+  }
+
+  /**
+   * Matches the row on the expected digest in a conditional update, which locks it, runs the write while
+   * it is locked, and commits. A concurrent replacement waits for the lock and then finds the digest
+   * changed (PostgreSQL re-reads a row updated under it), so it is refused without writing; a failed write
+   * rolls the update back.
+   *
+   * @param asset - The record as it should be stored, with the new digest.
+   * @param expectedSha256 - The digest the writer read.
+   * @param write - Puts the new bytes in place.
+   * @returns Whether the record was replaced.
+   * @throws {Error} Whatever `write` throws, or a database failure.
+   */
+  async replaceIfSha256(asset: Asset, expectedSha256: string, write: () => Promise<void>): Promise<boolean> {
+    const { id, ...fields } = toPersistenceAsset(asset);
+    return this.prisma.$transaction(
+      async (transaction) => {
+        const matched = await transaction.asset.updateMany({ where: { id, sha256: expectedSha256 }, data: fields });
+        if (matched.count === 0) return false;
+        await write();
+        return true;
+      },
+      { timeout: REPLACE_HOLD_TIMEOUT_MS },
+    );
   }
 
   /**

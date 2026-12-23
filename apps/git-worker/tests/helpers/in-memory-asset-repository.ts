@@ -43,6 +43,14 @@ export class InMemoryAssetRepository implements AssetRepository {
     this.storage.set(asset.id.value, asset);
   }
 
+  /** Runs the write and stores the record while the stored digest is the expected one; the worker never calls it. */
+  async replaceIfSha256(asset: Asset, expectedSha256: string, write: () => Promise<void>): Promise<boolean> {
+    if (this.storage.get(asset.id.value)?.sha256 !== expectedSha256) return false;
+    await write();
+    this.storage.set(asset.id.value, asset);
+    return true;
+  }
+
   /**
    * Stores a copy carrying the digest while the stored asset is still the one read (compared field by
    * field, never by instance); anything else is left as it is.

@@ -443,7 +443,7 @@ export async function replaceFile(dependencies: AgentFileDependencies, write: Re
   const current = await currentDigest(dependencies, file);
   if (current === null) return notFound();
   if (current !== write.baseSha256) return { success: false, error: new BinaryVersionMismatchError(`${SHA256_VERSION}${current}`) };
-  const replaced = await dependencies.fileTree.uploads.replaceContent(grant.userId, file.projectId, file.id, mediaType, bytes, write.context);
+  const replaced = await dependencies.fileTree.uploads.replaceContent(grant.userId, file.projectId, file.id, mediaType, bytes, current, write.context);
   if (!replaced.success) return replaced;
   const path = agentPath(file);
   const record = {

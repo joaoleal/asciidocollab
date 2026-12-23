@@ -108,7 +108,7 @@ async function replaceBinary(dependencies: FileSuggestionDependencies, acceptanc
   if (file === null || baseAssetSha256 === null || (await currentDigest(dependencies, file)) !== baseAssetSha256) return null;
   const staged = await stagedBytes(dependencies, projectId, assetId);
   if (staged === null) return null;
-  const replaced = await dependencies.fileTree.uploads.replaceContent(actorId, projectId, file.id, staged.mediaType, staged.bytes, context);
+  const replaced = await dependencies.fileTree.uploads.replaceContent(actorId, projectId, file.id, staged.mediaType, staged.bytes, baseAssetSha256, context);
   if (!replaced.success) return null;
   await discardStagedAsset({ assets: dependencies.stagedAssets, store: dependencies.stagedStore }, staged.id);
   return { id: suggestion.id, fileNodeId: file.id, path: agentPath(file) };

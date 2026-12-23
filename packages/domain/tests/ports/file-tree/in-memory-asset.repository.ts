@@ -16,6 +16,8 @@ function unchangedSince(stored: Asset, read: Asset): boolean {
 /** In-memory implementation of AssetRepository for use in tests. */
 export class InMemoryAssetRepository implements AssetRepository {
   private readonly storage = new Map<string, Asset>();
+  /** The last conditional replacement of each asset, which the next one waits for, as a row lock would. */
+  private readonly held = new Map<string, Promise<unknown>>();
 
   /** Returns the asset with the given FileNode id, or null if not found. */
   async findById(id: FileNodeId): Promise<Asset | null> {
@@ -48,6 +50,23 @@ export class InMemoryAssetRepository implements AssetRepository {
   /** Stores the record whether or not one is there. */
   async replace(asset: Asset): Promise<void> {
     this.storage.set(asset.id.value, asset);
+  }
+
+  /**
+   * Runs the write and stores the record while the stored digest is the expected one, one replacement of
+   * an asset at a time, as the database's row lock serializes them.
+   */
+  async replaceIfSha256(asset: Asset, expectedSha256: string, write: () => Promise<void>): Promise<boolean> {
+    const key = asset.id.value;
+    const before = this.held.get(key) ?? Promise.resolve();
+    const swap = before.then(async () => {
+      if (this.storage.get(key)?.sha256 !== expectedSha256) return false;
+      await write();
+      this.storage.set(key, asset);
+      return true;
+    });
+    this.held.set(key, swap.catch(() => undefined));
+    return swap;
   }
 
   /**

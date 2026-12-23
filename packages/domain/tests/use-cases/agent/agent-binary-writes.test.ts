@@ -226,6 +226,27 @@ describe('ReplaceAgentBinary', () => {
     expect(await world.stored('cover.png')).toEqual(PNG);
   });
 
+  it('of two replacements sent against the same version, writes one and answers the other with the version that landed', async () => {
+    const world = await fileWorld({ policy: WITHOUT });
+    const file = await world.binaryFile(PROJECT, 'cover.png', PNG, 800);
+    const OTHER_PNG = Buffer.from('a third picture');
+
+    const results = await Promise.all([
+      replace(world, file, `sha256:${digest(PNG)}`, NEW_PNG),
+      replace(world, file, `sha256:${digest(PNG)}`, OTHER_PNG),
+    ]);
+
+    const landed = results[0]?.success === true ? NEW_PNG : OTHER_PNG;
+    const refused = results.find((result) => !result.success);
+    expect(results.filter((result) => result.success)).toHaveLength(1);
+    expect(refused?.success === false && refused.error instanceof BinaryVersionMismatchError && refused.error.currentVersion).toBe(`sha256:${digest(landed)}`);
+    const asset = await world.assets.findById(file);
+    const recorded = await actions(world);
+    expect(await world.stored('cover.png')).toEqual(landed);
+    expect(asset?.sha256).toBe(digest(landed));
+    expect(recorded.filter((action) => action === AUDIT_AGENT_FILE_REPLACED)).toHaveLength(1);
+  });
+
   it('refuses a text file, which changes through edits', async () => {
     const world = await fileWorld({ policy: WITHOUT });
     const file = await world.textFile(PROJECT, 'one.adoc', 'text', 800);
