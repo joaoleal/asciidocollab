@@ -5,23 +5,22 @@
 
 ## Prerequisites
 
-- Dev stack up: `scripts/dev.sh` (API on `:4000`, collab, web on `:3000`, Postgres, and the MCP server at
-  `http://localhost:4005/mcp`). Proofs and resources name the public URL `http://localhost:3000`, which in
-  development routes neither `/mcp`, `/oauth` nor `/.well-known`: point the agent at `:4000` and the MCP client at
-  `:4005` while it signs for `:3000`. Behind the production edge everything is one origin.
+- Dev stack up: `scripts/dev.sh` (API on `:4000`, collab, web on `:3000`, Postgres, and the MCP server on `:4005`). An
+  assistant connects to `http://localhost:3000/mcp`, which works once the development web app forwards `/mcp`,
+  `/oauth` and `/.well-known/oauth-*` (T186). Behind the production edge everything is one origin already.
 - Two accounts, Rui (owner of project *Book*) and Ana (editor of *Book*); a second project *Secret* owned by Rui.
 - *Book* connected to a git repository (a local bare remote is enough).
 - An admin account to switch the instance setting.
-- A test agent: the `agent:demo` tool in `apps/api` (a `*.tool.ts` script) that holds an ES256 key, runs the code or
-  device flow, signs DPoP proofs and calls the agent API; or any MCP client for the MCP steps.
+- Claude Code or another assistant from the preconfigured list. "Agent" below is that assistant, asked to use the tool
+  that does the step ([contracts/mcp.md](./contracts/mcp.md)).
 
 ## Scenarios
 
 | # | Steps | Expected |
 |---|---|---|
-| 1 | Admin: instance `on`; approve the demo client. Rui: *Book* → Project settings → AI agents → **Suggest only**. | Every member of *Book* gets a notification; header shows the policy. |
-| 2 | `agent:demo connect --device`; Rui enters the code at `/device`, selects *Book*, read + suggest. | Tokens issued; `GET /agent/v1/projects` lists *Book* only; *Secret* answers 404. |
-| 3 | Copy the access token into `curl` without a DPoP proof; then send the browser cookie to `/agent/v1/projects`. | Both refused (401). |
+| 1 | Admin: instance `on`. Rui: *Book* → Project settings → AI agents → **Suggest only**. | The preconfigured programs are listed as approved. Every member of *Book* gets a notification; header shows the policy. |
+| 2 | Rui: Account → Connected agents → **Connect an assistant** → Claude Code; runs the command it shows and starts the connection. On the consent page he selects *Book*, read + suggest. | The page names `claude.ai` as the verified maker and says access goes to a program on this computer. `list_projects` shows *Book* only; *Secret* is not found. |
+| 3 | On the production stack: `curl` `/agent/v1/me` and `/internal/agent/exchange` with a copied access token, then `/projects` with it. Call `/agent/v1/me` from the `web` container on `api:4000` with it too. | From outside the first two are the web app's 404; `/projects` refuses the token (401); from the container the answer is 404, for lack of the service secret. |
 | 4 | Agent reads `chapters/install.adoc`, keeps the `ETag`; Ana types in the file; agent `GET …/changes?since=`. | Report names Ana and the lines; `If-None-Match` with the new version → 304. |
 | 5 | Agent sends a proposal with suggestions in two separate regions of one file and one in another file. | Three suggestions appear live in Rui's rail and editor; large one collapsed; invisible characters marked. |
 | 6 | Ana edits one suggested sentence; Rui clicks **Accept all**; then **Undo** on the accept notice. Close every editor and accept another suggestion from the project review list. | Two applied and removed from the rail, one outdated with the current text, agent notified, audit names Rui; Undo restores the text of both, the suggestions do not come back; the last accept applies with no editor open. |
@@ -34,8 +33,10 @@
 | 13 | Ana mentions Rui's agent: once without, once with "allow requests from editors". Another agent mentions it too. | Request event only in the allowed case; thread says why not otherwise; agent's reply and suggestion attach to the thread with "asked by Ana". |
 | 14 | Agent opens the event stream; Rui sets *Book* to **Disabled**. | `access-revoked` event, stream closes, pending actions cancelled, suggestions still acceptable. |
 | 15 | Drive the agent past its daily edit quota. | Paused within one request; Rui notified; **Decline all** for the agent closes every open item, no document changes. |
-| 16 | Connect an MCP client with only the server address. | Discovery, consent, tools listed with hints; `read_file` result equals the agent API's; audit identical. |
-| 17 | Open the Guided Tour. | New AI agents chapter after Git; renders and exports to PDF without warnings. |
+| 16 | Connect OpenCode with only the server address. | Discovery, consent, tools listed with hints; the audit log names OpenCode, the person and `via: mcp`. |
+| 17 | Admin: remove OpenCode; restart the API; connect OpenCode again. | It stays removed and the connection is refused, with no redirect. |
+| 18 | Connect a program whose ID page is not on the list; admin: **Review**, then **Approve**; connect again. | The first attempt says an administrator must approve it and makes no outgoing request; it appears first in the admin list, named by its host; after approval the second attempt reaches the consent page. |
+| 19 | Open the Guided Tour. | New AI agents chapter after Git; renders and exports to PDF without warnings. |
 
 ## Test suites to run
 

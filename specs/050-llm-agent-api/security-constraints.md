@@ -8,9 +8,9 @@ the specification itself live in `spec.md` and are not repeated here.
 
 | Finding | Constraint |
 |---|---|
-| SEC-007 | Every OAuth endpoint (authorization, token, device authorization, device-code entry, registration, revocation, introspection) has its own configurable `rateLimitMax`/`rateLimitWindow` pair in the `apps/api/src/config/schema-agent.ts` fragment (composed into `schema.ts` like the other fragments), bound to environment variables, with the limit and its `429` response in the route contract. The agent interface is limited per grant and per client, and live streams are capped per grant. |
+| SEC-007 | Every OAuth endpoint (discovery, authorization, decision, token, revocation, registration), and the administrator's review of an ID page, has its own configurable `rateLimitMax`/`rateLimitWindow` pair in the `apps/api/src/config/schema-agent.ts` fragment (composed into `schema.ts` like the other fragments), bound to environment variables, with the limit and its `429` response in the route contract. Failed authentication has one count per address, shared by the token endpoint, revocation and the token exchange. The agent interface is limited per grant and per client, and live streams are capped per grant. |
 | SEC-008 | Withdrawn: agent writes carry no request keys and the server stores no replies (FR-055, research D8), so no record can be replayed across grants. |
-| SEC-011 | Exact redirect URI matching, except that a loopback registration without a port (`127.0.0.1`, `[::1]` or `localhost`, plain `http`) matches any port (RFC 8252 §7.3; rule in [contracts/oauth.md](./contracts/oauth.md)); authorization-response issuer identification (RFC 9207); PKCE (S256) for every client, confidential ones included; DPoP proof replay protection with server-issued nonces (on the api; `/mcp` has none, see *Recorded after the final security review*); the consent approval is a browser route under the existing origin check (`apps/api/src/plugins/origin-check.ts`). |
+| SEC-011 | Exact redirect URI matching, except that the port of a loopback address (`127.0.0.1`, `[::1]` or `localhost`, plain `http`) is ignored (RFC 8252 §7.3; rule in [contracts/oauth.md](./contracts/oauth.md)); authorization-response issuer identification (RFC 9207); PKCE (S256) for every client, confidential ones included; Bearer access tokens valid only at `/mcp`, for at most 10 minutes; refresh tokens replaced at every use with no overlap, reuse revoking the grant; the consent approval is a browser route under the existing origin check (`apps/api/src/plugins/origin-check.ts`). |
 | SEC-012 | The edge CSP (`docker/Caddyfile`) stays unchanged for every page. It is a floor: an API response that sends a stricter CSP of its own (the SVG sandbox, `sandbox; default-src 'none'`) keeps it, and an API response that sends none gets the edge CSP. After "Allow", the consent page navigates to the client's redirect from script; only if that is impossible may `form-action` be relaxed, and then on the consent route alone. |
 | SEC-013 | The plan's Constitution Check records: the security constitution amendment adding delegated agent credentials beside sessions (drafted with the plan); the egress consent mechanism for Principle X (owner opt-in + member grant naming agent and projects); the "no revert, git is the history" integrity trade-off and its mitigation (changes without review need a git repository). |
 | SEC-014 | Recorded as accepted residual risk: marking content untrusted does not stop prompt injection; the structural controls (live permission cap, review, thresholds, quotas, no agent-triggered requests) are the defence. |
@@ -31,12 +31,9 @@ the specification itself live in `spec.md` and are not repeated here.
 
 ## Recorded after the final security review
 
-- **Proofs sent to `/mcp` carry no server nonce.** The api's own endpoints ask for one (research D3); the MCP server
-  does not, because MCP clients send DPoP proofs without a nonce round trip. Replay protection on `/mcp` is the MCP
-  server's in-memory set of proof `jti`s, held for the proof's lifetime, plus the ±60 s `iat` window: a captured proof
-  is refused once seen, and useless after two minutes. A proof is remembered only after a live credential was
-  presented with it, so callers without credentials cannot fill the set; its size is capped
-  (`ASCIIDOCOLLAB_MCP_MAX_REMEMBERED_PROOFS`). The set is per process, which is why the stack runs one `mcp`.
+- **Amended on 2026-12-23: Bearer tokens instead of DPoP** (research D2, security constitution 2.0.0). The assistants
+  people use send no proofs. The agent interface and the token exchange left the internet at the same time: the edge does
+  not route them, and the API answers them only with the service secret (research D4).
 - **Narrowing a grant or changing a project's agent policy rechecks open streams at once.** An `agents-changed`
   event naming the narrowed grant, or an `agent-policy-changed` event, makes each open agent stream of that project
   recheck its access immediately, on the api process that handled the change; other processes catch up on their
@@ -48,6 +45,18 @@ the specification itself live in `spec.md` and are not repeated here.
   in the audit log; agents never use it (their writes go through the collaboration server with a version check). A
   text save is landed and written by the collaboration server, so a room an agent holds open never drifts from its
   file; when collab refuses it 3 times the save is refused with 503 and nothing is written, and when an answer was lost and no try confirmed it, it answers 503 `SAVE_OUTCOME_UNKNOWN`, the editor sending the same text again.
+
+## Residual risks accepted with the change to Bearer tokens
+
+Accepted by the project owner on 2026-12-23.
+
+| Risk | What limits it |
+|---|---|
+| A stolen access token works at `/mcp` for at most 10 minutes, with the grant's rights. | It works nowhere else and cannot be renewed. Revoking the grant ends it on the next request. Tokens travel only in the `Authorization` header over TLS; no log holds that header (checked by `scripts/ci/docker.sh` on the running stack). |
+| A stolen refresh token works until the assistant renews next, at most about 10 minutes while it is in use, and until the grant ends if it is not. | The second use of a spent refresh token revokes the grant and notifies the person. An unused grant is revoked after 30 days, and every grant has an end date. |
+| A program using a shipped ID (`asciidocollab-…`) is not proven: the ID is public, so any program can send it. | The consent page says that the name is not verified and where access is sent. Return addresses are matched exactly, apart from the port of a loopback address. |
+| A program that returns to a loopback address is not proven, even with an ID page: another program on the same computer can listen there. | PKCE stops a program that only intercepts the code. Against one that starts the sign-in itself, the consent page advises going on only if the person started the connection. |
+| Reading an ID page is an outgoing request to an address an outsider supplied. | Only after an administrator asks; HTTPS to public addresses, connection pinned, no redirect, 5 s, 64 KiB (research D25). |
 
 ## Declined proposals (accepted risks)
 
@@ -61,4 +70,4 @@ them cheaper, or if an incident or test shows the gap.
 | SEC-003 | Re-authorize every event at delivery and close streams on any narrowing | Streams close at once on revocation, pause, expiry, removal from the project, disconnection, account deletion or password change, project disabled, instance off or client suspended (FR-010a). A stream open before a role downgrade or a narrowed grant keeps delivering in-scope events until it reconnects; path confinement still applies. |
 | SEC-004 | Validate client names against product and member names | An approved client may carry a misleading name; instance administrators approve every client and names render as plain text. |
 | SEC-005 | Flag structural changes and leave them out of "Accept all" | A bulk accept can include an added include, passthrough block, attribute definition or external link; invisible and bidirectional characters are shown. |
-| SEC-006 | Show the client, approval state and issue time on the code page with an anti-phishing warning | Device-code phishing relies on the user recognising the client on the consent page that follows; codes expire and are attempt-limited. |
+| SEC-006 | Show the client, approval state and issue time on the code page with an anti-phishing warning | Closed on 2026-12-23: the device-code grant and its page were withdrawn. |

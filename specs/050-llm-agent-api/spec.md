@@ -95,7 +95,7 @@ unanswered.
 - Q: Which security-review fixes go into the spec? → A: Choices that apply changes without review need a git
   repository; the member who asked an agent for work is recorded and shown; events, change reports and presence
   never cross the grant; agent and app text renders as untrusted plain text; suggestion diffs show invisible and
-  bidirectional characters; device codes expire and are attempt-limited; every member is told when agents are
+  bidirectional characters; every member is told when agents are
   enabled; grants have a maximum lifetime and idle expiry (FR-004, FR-002a, FR-021, FR-027, FR-028a, FR-038c,
   FR-088b, FR-094). The remaining proposals were declined and are recorded as accepted risks in the security review.
 - Q: Can agents handle binary files? → A: Yes, through the agent interface and MCP: download any file, upload new
@@ -129,15 +129,14 @@ unanswered.
 
 A writer wants their AI assistant to read two of their projects to answer questions and check consistency. From the
 assistant they start "connect to AsciiDoCollab"; their browser opens a consent page that names the assistant, lists
-what it asks for, and lets them pick the projects, narrow to folders, and set an expiry. A headless agent (a CLI or CI
-bot) shows a short code that the writer enters in the app instead. The assistant never sees the writer's password.
-The writer can see every connected agent, when it was last used, and revoke it at once.
+what it asks for, and lets them pick the projects, narrow to folders, and set an expiry. The assistant never sees the
+writer's password. The writer can see every connected agent, when it was last used, and revoke it at once.
 
 **Why this priority**: Every other story rests on a delegated, revocable, least-privilege credential. Read access alone
 is useful (questions, reviews, consistency checks) and carries no risk to anyone's work.
 
-**Independent Test**: On a project an owner opted in, connect an agent through the browser flow and through the code
-flow with read scopes on that project; confirm it lists only that project, reads its files, is refused everything
+**Independent Test**: On a project an owner opted in, connect an agent through the browser
+with read scopes on that project; confirm it lists only that project, reads its files, is refused everything
 else; downgrade, remove, and revoke in turn and confirm each takes effect on the agent's next request.
 
 **Acceptance Scenarios**:
@@ -150,8 +149,9 @@ else; downgrade, remove, and revoke in turn and confirm each takes effect on the
    read but every write is refused with a reason that names the user's role.
 4. **Given** a connected agent, **When** the user revokes it on the agents page, **Then** its very next request is
    refused, whether or not its current access credential has expired.
-5. **Given** a stolen access credential used from another machine, **When** it is presented, **Then** it is refused
-   because the request is not signed by the key the credential was issued to.
+5. **Given** a stolen access credential, **When** it is presented anywhere but the MCP server, or more than 10 minutes
+   after it was issued, **Then** it is refused; **and given** a renewal credential that two parties have used, **Then**
+   the grant is revoked.
 6. **Given** the browser session cookie of the user, **When** it is sent to the agent interface, **Then** it is refused;
    **and given** an agent credential sent to a browser route, **Then** it is refused too.
 
@@ -860,7 +860,7 @@ the task, and that every comment it reads carries its author and is marked untru
 - **Agent client**: an agent application allowed on the instance (name, owner, how it authenticates, approval state).
 - **Agent grant**: one user's delegation to one client (projects, scopes, path patterns, expiry, quotas, state:
   active, paused, revoked).
-- **Agent credential**: short-lived access and rotating renewal credentials of a grant, bound to the agent's key.
+- **Agent credential**: short-lived access and rotating renewal credentials of a grant, valid only at the MCP server.
 - **Project agent policy**: per project: disabled, suggest-only, allowed; when allowed, the kinds of change permitted,
   the deletion threshold and the optional allowed clients.
 - **Agent activity**: what an active agent is doing now (project, files, claimed regions, kind of work), derived from
@@ -895,8 +895,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **SC-004**: An editor accepts or rejects a 50-suggestion proposal in a single click, and takes it back with one Undo
   click.
 - **SC-005**: An agent learns of a concurrent change to its file in the response to its next request, 100% of the time.
-- **SC-006**: A copied agent credential is refused 100% of the time when used without the agent's key, and expires
-  within 10 minutes even with it.
+- **SC-006**: A copied access credential is refused 100% of the time anywhere but the MCP server, and expires within 10
+  minutes; a copied renewal credential ends the grant as soon as both copies have been used.
 - **SC-007**: A project owner stops every agent on their project in one action, effective on the next request.
 - **SC-008**: Every agent action in the audit log names the user and the agent; a reviewer can list everything one
   agent did in a day in one view.

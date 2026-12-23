@@ -1,6 +1,6 @@
 # Phase 0 Research: Safe API for LLM Agents
 
-**Feature**: `050-llm-agent-api` | **Date**: 2026-12-20 | [spec.md](./spec.md) | [plan.md](./plan.md)
+**Feature**: `050-llm-agent-api` | **Date**: 2026-12-20, revised 2026-12-23 | [spec.md](./spec.md) | [plan.md](./plan.md)
 
 The decisions below resolve every technical unknown found while drafting the plan. Each entry has a
 **Decision**, a **Rationale** and the **Alternatives considered**. Facts about today's code are cited by path, so a
@@ -40,62 +40,72 @@ reader can check them.
 
 ## D1. Where the authorization server lives: inside `apps/api`
 
-- **Decision**: `apps/api` hosts the OAuth 2.1 authorization server (`/oauth/*`, `/.well-known/*`) and the agent
-  resource server (`/agent/v1/*`). The grant logic (create, narrow, revoke, rotate, effective permission) is domain use
-  cases behind new ports in `packages/domain/src/ports/agent/`; Prisma adapters in `packages/infrastructure`.
+- **Decision**: `apps/api` hosts the OAuth 2.1 authorization server (`/oauth/*`, `/.well-known/*`), the agent interface
+  (`/agent/v1/*`) and the token exchange (`/internal/agent/exchange`). Only the first is public: the edge routes neither
+  of the others, and both answer the MCP server alone (D4). The grant logic (create, narrow, revoke, rotate, effective
+  permission) is domain use cases behind ports in `packages/domain/src/ports/agent/`; Prisma adapters in
+  `packages/infrastructure`.
 - **Rationale**: Consent needs the browser session, the project membership and the policy, which all live in the API.
   Grants are revoked by the same use cases that already revoke sessions (password change, reset, user removal). One
   process keeps "revocation takes effect on the next request" trivially true.
 - **Alternatives considered**: An external identity provider (Keycloak, ORY Hydra): a second stateful service for
   self-hosters, and consent still needs AsciiDoCollab's project data, so it would call back anyway. A full OAuth
   library (`oidc-provider`): built around OpenID Connect and a JWT/session model of its own, hard to make it store only
-  hashes and to bind grants to projects and paths; the needed subset (code + PKCE, device grant, refresh rotation,
-  DPoP, revocation, introspection, metadata) is small and testable.
+  hashes and to bind grants to projects and paths; the needed subset (code + PKCE, refresh rotation, revocation,
+  metadata, ID pages) is small and testable.
 
-## D2. Token format: opaque, hashed, DPoP-bound
+## D2. Token format: opaque, hashed Bearer tokens, valid only at `/mcp`
+
+Rewritten on 2026-12-23. The first version bound every token to a key with DPoP (RFC 9449).
 
 - **Decision**: Access and refresh tokens are 256-bit random opaque strings. Only their sha256 is stored, together with
-  the grant, the DPoP key thumbprint (`jkt`, RFC 7638), the audience (resource indicator) and the expiry. Access tokens
-  live 10 minutes. A refresh token is used only to renew an expired access token (about once every 10 minutes, never
-  per request); each renewal replaces it with a new one of the same family, and presenting a replaced refresh token
-  again revokes the grant (FR-005). An ordinary request never touches the refresh token. Every agent request carries `Authorization: DPoP <token>` and a `DPoP` proof JWT; the server checks
-  the proof's signature against its embedded JWK, `htm`, `htu`, `iat` (±60 s), `ath`, a server-issued nonce, the `jti`
-  replay cache, and that the key's thumbprint equals the token's `jkt`.
-- **Expected `htu`**: the existing public URL setting `ASCIIDOCOLLAB_API_FRONTEND_URL` (`config.server.frontendUrl`,
-  `https://${ADC_DOMAIN}` in production) plus the request path, without query or fragment (RFC 9449 §4.3). The edge
-  forwards `/api*`, `/auth*` and the new agent, OAuth and well-known paths unchanged, so the path the API sees is the
-  public path. Request headers (`Host`, `X-Forwarded-*`) are never used. The same setting gives the `issuer` and the
-  RFC 9728 `resource`; no new setting.
-- **Library**: `jose` (MIT, zero dependencies, maintained) for JWS verification and JWK thumbprints, only in
-  `packages/infrastructure` behind a `DpopProofVerifier` port. Allowed algorithms: `ES256`, `EdDSA`; `none` and
-  symmetric algorithms are refused.
-- **Rationale**: Opaque tokens make revocation immediate (a lookup per request, which FR-010 and FR-013 need anyway)
-  and introspection natural; hashing satisfies FR-009. DPoP satisfies FR-006 without client certificates.
-- **Alternatives considered**: JWT access tokens: self-contained claims tempt skipping the per-request lookup that
-  live permission requires, and revocation needs a deny list. mTLS-bound tokens (RFC 8705): needs client certificates
-  through the edge; hostile to MCP clients. Writing JWS verification by hand: Constitution IV (reuse before rebuild).
+  the grant, the audience and the expiry. An assistant sends its access token as `Authorization: Bearer <token>`, never
+  in the query string. The token has the audience `MCP`: it works at `/mcp` and nowhere else, and lives 10 minutes. A
+  refresh token is used only to renew an expired access token (about once every 10 minutes, never per request); each
+  renewal replaces it with a new one of the same family, with no overlap period, and presenting a replaced refresh token
+  again revokes the grant (FR-005).
+- **Addresses**: the existing public URL setting `ASCIIDOCOLLAB_API_FRONTEND_URL` gives the `issuer` and the RFC 9728
+  `resource`. Request headers (`Host`, `X-Forwarded-*`) are never used for either.
+- **Why DPoP went**: the MCP authorization specification requires Bearer tokens, and the assistants people use send
+  nothing else. Tested on 2026-12-23 against a small authorization server that logs every request, Claude Code 2.1.356
+  and OpenCode 2.6.7 each finished the browser sign-in and then called `/mcp` with `Authorization: Bearer` and no `DPoP`
+  header. With DPoP required, neither could connect.
+- **What limits a stolen token instead**: one audience, a 10-minute life, rotation with reuse detection, live permission
+  on every request (D5), and TLS. The rest is a residual risk, recorded in
+  [security-constraints.md](./security-constraints.md).
+- **Rationale for opaque tokens**: revocation is immediate, because every request looks the token up anyway (FR-010,
+  FR-013); hashing satisfies FR-009.
+- **Alternatives considered**: DPoP where the program supports it, Bearer otherwise: two ways to connect to test and
+  explain, and a thief picks the weaker one. mTLS-bound tokens (RFC 8705): needs client certificates through the edge.
+  JWT access tokens: self-contained claims tempt skipping the per-request lookup that live permission requires, and
+  revocation needs a deny list. A local bridge program that signs for the assistant: one more thing to install, for
+  every person and every update.
 
-## D3. DPoP nonces and replay cache: Postgres, short-lived rows
+## D3. DPoP nonces and replay cache: withdrawn
 
-- **Decision**: Server nonces are HMAC-derived from a time slot (rotating every 5 minutes, current and previous slot
-  accepted), so issuing them needs no storage. Seen `jti` values go through the `DpopReplayCache` port (D23), whose
-  contract is atomic and shared by every API process; the adapter stores `DpopProofReplay(jti, jkt, expiresAt)` in
-  Postgres, swept through `expireBefore(now)`.
-- **Rationale**: The API may run as more than one process; an in-memory cache would let a proof replay on a sibling.
-- **Alternatives considered**: In-memory LRU (unsafe with two API replicas); Redis (a new service).
+Withdrawn on 2026-12-23 with DPoP (D2). There are no proofs, so there is no nonce secret, no `DpopProofReplay` table and
+no replay cache in either process. `jose` leaves the workspace.
 
-## D4. Agent interface separation from browser routes
+## D4. The agent interface answers only the MCP server
 
-- **Decision**: The agent routes live in one encapsulated Fastify scope `/agent/v1` registered outside the
-  `protectedRoutes` scope, with its own `preHandler` (`requireAgentToken`) that (1) refuses any request carrying the
-  `sessionId` cookie with 401 `agent_credentials_required`, (2) parses the headers and calls the
-  `AuthenticateAgentRequest` use case (D23), which verifies DPoP and the token, loads the grant and returns an
-  `AgentPrincipal`. Browser routes keep `requireAuth`, which reads only the session, so an `Authorization`
-  header there is ignored and the request is refused for lack of a session; a test pins this. The token audience is
-  checked: an `/agent/v1` token is refused by `/mcp` and the reverse (FR-007).
-- **Origin check**: agent requests send no `Origin`, so the global check lets them through. The agent scope refuses
-  any request that carries an `Origin` header: agents are not browsers, and this stops any web page, the app's own
-  included, from driving the agent interface from script.
+Rewritten on 2026-12-23. The first version offered `/agent/v1` to any agent.
+
+- **Decision**: The agent routes live in one encapsulated Fastify scope `/agent/v1`, outside the `protectedRoutes`
+  scope. Every request to it, and to `POST /internal/agent/exchange`, must carry `X-Agent-Internal-Secret` equal to
+  `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`, compared in constant time before anything else, the body included. Without it the answer is
+  the 404 of an unknown route. Then the scope's own `preHandler` refuses any request carrying the `sessionId` cookie or
+  an `Origin` header, reads the Bearer token and calls `AuthenticateAgentRequest`, which checks the token (audience
+  `AGENT_API`), loads the grant and returns an `AgentPrincipal`.
+- **Two locks**: the edge has no route to these paths, so from outside they are the web app's 404; and the secret keeps
+  out every other container on the network. In production the API and the MCP server refuse to start without it.
+- **Browser routes** keep `requireAuth`, which reads only the session, so an `Authorization` header there is ignored and
+  the request is refused for lack of a session; a test pins this.
+- **Rationale**: One public way in is one to secure, document and test. No program in the preconfigured list (D25) uses
+  a REST interface of ours; they all speak MCP. The interface keeps its routes, rules and tests, since the MCP server needs them.
+- **Alternatives considered**: keeping `/agent/v1` public with Bearer tokens: a second place where a stolen token works.
+  mTLS between the two, as on the api's other internal channels: those have a listener of their own, while this one
+  shares the api's ordinary port with web's server rendering. A network of its own for the two: the secret would still
+  be wanted, because web calls the same port.
 - **CORS**: none for `/agent/v1` and `/oauth/token`; browser-based agents are out of scope.
 
 ## D5. Effective permission: one domain service, evaluated twice
@@ -358,21 +368,21 @@ reader can check them.
 
 - **Decision**: New app `apps/mcp` using the official TypeScript MCP SDK (`@modelcontextprotocol/sdk`) over the
   Streamable HTTP transport, mounted at `/mcp` by the edge. It is a protected resource (RFC 9728 metadata pointing at
-  the API's authorization server). On each session it exchanges the MCP access token for an `/agent/v1` token through
-  RFC 8693 token exchange at `/oauth/token` (same grant, same user, audience narrowed), and calls the agent API over
-  HTTP with its own DPoP key. Tools map one-to-one to agent routes and carry `readOnlyHint` and `destructiveHint`;
-  binary files are resources (`blob`, base64, with `mimeType`) and an `upload_file` tool within the
+  the API's authorization server). It exchanges the assistant's token for an `/agent/v1` token at
+  `POST /internal/agent/exchange` (same grant, same user, audience narrowed) and calls the agent interface over HTTP with
+  that one. Both calls carry the service secret (D4). Tools map one-to-one to agent routes and carry `readOnlyHint` and
+  `destructiveHint`; binary files are resources (`blob`, base64, with `mimeType`) and an `upload_file` tool within the
   same limit.
 - **Token exchange limits**: the exchange cannot widen anything: the issued token has the subject token's grant, user
-  and permissions, so it is open to any caller, not only `apps/mcp`. The caller presents the `MCP` token together with
-  the DPoP proof the agent sent with its MCP request (checked like any proof, `htu` = the MCP URL, at most 60 s old),
-  and its own DPoP proof, to whose key the issued token is bound. The issued token lives at most 5 minutes, has no
-  refresh token, is held only in memory for the MCP session, and is revoked with the subject token (`AgentToken.subjectTokenId`). Audit records
-  carry `via: 'mcp'`. The real exposure, `apps/mcp` holding many users' tokens at once, is bounded by those limits.
-- **Rationale**: As a plain client of the agent API it cannot grant more than the API (FR-077) by construction, and its
-  audit records are the API's. A separate process keeps the SDK's dependencies out of the API.
+  and permissions. Only a caller with the service secret can ask for one. The issued token lives at most 5 minutes, has
+  no refresh token, is held only in memory for the MCP session, and is revoked with the subject token
+  (`AgentToken.subjectTokenId`). Audit records carry `via: 'mcp'`. The assistant's token is never passed on, as the MCP
+  specification demands. The real exposure, `apps/mcp` holding many users' tokens at once, is bounded by those limits.
+- **Rationale**: As a plain client of the agent interface it cannot grant more than the interface (FR-077) by
+  construction, and its audit records are the API's. A separate process keeps the SDK's dependencies out of the API.
 - **Alternatives considered**: MCP inside `apps/api` (shares the process but needs its own principal model; easy to
-  bypass the agent scope by calling use cases directly).
+  bypass the agent scope by calling use cases directly). RFC 8693 token exchange at the public `/oauth/token`, as first
+  built: with one caller, a public grant type is only something more to attack.
 - **Architecture model**: a new app means updating `docs/architecture` (container, deployment, CI job) in the same
   change, plus `docker/docker-compose.*.yml` and a Caddy route.
 
@@ -397,12 +407,15 @@ reader can check them.
 
 ## D19. Revision of the security constitution
 
-- **Decision**: Draft an amendment (security constitution 1.3.0 → 1.4.0) adding a section "Delegated Agent
-  Credentials" beside "Session-based authentication": OAuth 2.1 with PKCE and the device grant only; DPoP-bound opaque
-  tokens stored hashed; 10-minute access tokens; a refresh token replaced at each renewal (not each request), with reuse detection; agent credentials
-  accepted only on the agent interface and never on browser routes; effective permission recomputed per request; no
-  long-lived personal tokens. The draft text is in [plan.md](./plan.md) › Constitution Check; ratification follows the
-  constitution's amendment procedure and is a task before any token is issued.
+- **1.4.0 (2026-12-20)** added "Delegated agent credentials" beside "Session-based authentication", with DPoP-bound
+  tokens and the device grant.
+- **2.0.0 (2026-12-23, major)** replaces that text. Agents connect only through the MCP server, by authorization code
+  with PKCE; no device grant and no long-lived personal token. Access tokens are Bearer tokens, valid only at the MCP
+  server, 10 minutes at most, stored hashed. The agent interface is internal and proves its caller with a service secret.
+  Only programs an administrator allows can be granted access, and the common ones ship allowed. An address an outsider
+  supplies is never fetched until an administrator asks for it. The version is major because a stated guarantee, the
+  binding of a token to a key, is withdrawn. The project owner approved it on 2026-12-23; the text is in
+  `.specify/memory/security_constitution.md`.
 
 ## D20. Instance setting and defaults
 
@@ -470,8 +483,6 @@ reader can check them.
     no shared transaction is assumed).
   - `SuggestionRepository.claimForAccept([{ id, updatedAt }])` → the ids moved from `OPEN` to `ACCEPTING`, compare
     and set on `updatedAt`.
-  - `DpopReplayCache.seenBefore(jti, jkt, expiresAt)` → boolean, atomic, and **shared by every API process** (stated
-    in its JSDoc: an in-memory adapter passes atomicity and is still wrong). `DpopNonceIssuer` is stateless (HMAC).
   - `StreamRegistry` (`tryRegister(entry, cap)`, atomic, and `close(selector, reason)`), the one port for open streams; `ProjectEventPublisher`
     for every event a use case emits (`proposal-changed`, `pending-action-changed`, `request`, the git-disconnect
     policy reset), whose adapter is today's in-process `fileTreeEventBus`.
@@ -487,13 +498,13 @@ reader can check them.
   - Live side, run by collab: `ApplyAnchoredEdits` (takes the deletion threshold and answers "over threshold" itself,
     so no dry run is needed), `ApplySuggestions`, `UndoAcceptedChanges`, `ReadChangesSince`, `RecordRevision`,
     `TakeRegionClaims`, `ReleaseIdleJournals`.
-  - API side: `AuthenticateAgentRequest` (token lookup, DPoP checks, key-mismatch revocation, `AgentPrincipal`),
+  - API side: `AuthenticateAgentRequest` (token lookup, audience and grant checks, `AgentPrincipal`),
     `AuthorizeStreamEvent`, `RecheckStream`, `ReportConcurrentChanges`, the edit, accept and agent use cases.
   - Sweeps, each a use case over `expireBefore(now)`: pending actions (24 h), `ACCEPTING` left after a crash, change
-    markers (30 d), replay rows, staged assets, idle grants, outdated suggestions (30 d). Timers live only in
+    markers (30 d), staged assets, idle grants, outdated suggestions (30 d). Timers live only in
     composition roots; ages come from config.
 - **Delivery code only translates**: Fastify plugins (`agent-auth.ts`: cookie and `Origin` refusal, header parsing,
-  the `htu` from config; the SSE route: writing events), collab endpoints and Yjs observers, the MCP app and web hooks
+  the service secret; the SSE route: writing events), collab endpoints and Yjs observers, the MCP app and web hooks
   turn requests and events into use-case calls and results into responses.
 - **Proof that a swap is safe**: each port has a contract suite in `packages/domain/tests/ports/<area>/`
   (`describeRegionClaimStoreContract(factory)` and so on), including concurrent `tryClaim`, concurrent `append` and
@@ -501,30 +512,59 @@ reader can check them.
 - **Adapters today**: in-memory `RevisionJournalStore`, `RegionClaimStore`, `AgentFileActivityStore` and `SystemClock`
   in `packages/infrastructure`; `YjsLiveDocumentGateway` (with the per-document queue) and the synthetic-awareness
   `AgentPresencePublisher` in `apps/collab`; an in-memory `StreamRegistry` in the API; Prisma adapters for the
-  repositories and `DpopReplayCache`; a filesystem `StagedAssetStore`.
+  repositories; a filesystem `StagedAssetStore`.
 - **Alternatives considered**: Journal and claim logic inside `apps/collab` (the earlier draft: storage and rules
   mixed in a delivery app). Relying on collab handling one request at a time (it does not).
 
-## D24. MCP authenticates each request itself, not through introspection
+## D24. MCP authenticates each request itself
 
-- **Decision**: `apps/mcp` does not call `POST /oauth/introspect`. It checks every MCP request on its own: the agent's
-  DPoP proof is verified locally (signature, `htm`, `htu` = the MCP URL, `ath` against the presented token, age) and
-  its `jti` remembered; a token whose SHA-256 matches the one the session last exchanged, presented with the same
-  key, is admitted; any other token is exchanged at `/oauth/token` (RFC 8693, D16) and `GET /agent/v1/me` must name
-  the session's grant, or the session ends. The exchange accepts the forwarded proof of any request the MCP
-  Streamable HTTP transport makes on the MCP URL (`GET`, `POST`, `DELETE`), checked against the proof's own `htm`,
-  with `htu` still the MCP URL; it used to require `htm=POST`, which refused a renewed token first shown on a `GET`
-  listening stream (and counted it as a failed authentication). The caller never names the method, so it cannot
-  widen the set.
-- **Rationale**: The exchange already does what introspection would. It validates the MCP token: active, MCP
-  audience, presented with the same DPoP key, on a live grant; a key mismatch revokes the grant. The exchanged token
-  expires no later than the MCP token or the grant, and is revoked with the MCP token it came from
-  (`AgentToken.subjectTokenId`). Every tool call and resource read reaches the agent interface with that token, and
+- **Decision**: A session id only routes; every MCP request is authenticated by its own token. A token whose SHA-256
+  matches the one the session last exchanged (compared in constant time) is admitted while the exchanged token is
+  current. Any other token is exchanged at `/internal/agent/exchange` (D16), and `GET /agent/v1/me` must name the
+  session's grant; otherwise the request is refused and the session it named is left alone.
+- **Rationale**: The exchange proves everything needed: the token is live, has the MCP audience and belongs to a live
+  grant. The exchanged token expires no later than the MCP token or the grant, and is revoked with the MCP token it came
+  from (`AgentToken.subjectTokenId`). Every tool call and resource read reaches the agent interface with that token, and
   `apps/mcp` serves no cached document data, so a revoked, paused or expired grant takes effect on the next action,
-  without a second round trip per request and without an introspection client secret for `apps/mcp`. The
-  introspection endpoint admits confidential clients only, and no artifact defined how `apps/mcp` would authenticate
-  to it. The authorization decisions stay the agent interface's, as D16 requires.
-- **Alternatives considered**: introspecting every MCP request (a confidential-client registration for `apps/mcp`, a
-  secret in its environment, and one more call per request for no decision it could make); introspecting once per
-  session (the exchange already proves the token live at that moment); signed JWT access tokens checked locally by
-  `apps/mcp` (rejected: revocation would wait for the token to expire).
+  without a second round trip per request. An assistant that renewed its token goes on in the same session.
+- **Alternatives considered**: a token introspection endpoint (RFC 7662), called per request or per session: it answers
+  what the exchange already answers, so it was removed. Signed JWT access tokens checked locally by `apps/mcp`:
+  revocation would wait for the token to expire.
+
+## D25. Which programs may connect: ID pages and a preconfigured list
+
+- **Decision**: A program is identified by the page its maker publishes, a Client ID Metadata Document: the `client_id`
+  is the page's `https` address, and the page holds the program's name and return addresses. A program without one gets a
+  fixed public ID that ships with AsciiDoCollab (`asciidocollab-cursor`, `asciidocollab-gemini-cli`,
+  `asciidocollab-junie`, `asciidocollab-copilot-cli`), which the person puts in its settings. The programs people
+  commonly use ship approved; the list is in [contracts/oauth.md](./contracts/oauth.md).
+- **Evidence**: tested on 2026-12-23 against a small authorization server that logs every request. Claude Code 2.1.356
+  and OpenCode 2.6.7 did the same thing in both runs:
+
+  | Server metadata offers | What the program sends as `client_id` |
+  |---|---|
+  | ID pages (`client_id_metadata_document_supported`) | its own page: `https://claude.ai/oauth/claude-code-client-metadata`, `https://opencode.ai/oauth/opencode/client.json` |
+  | registration only | the ID it got by registering itself, a new one for each installation |
+
+  Both use the authorization code with PKCE (S256), a loopback return address on a port chosen at run time, and the
+  `resource` parameter. The other programs of the list have not been
+  tested this way.
+- **Why ID pages**: one approval covers everyone who uses the program, because the ID is the same on every computer.
+  With self-registration each installation is a new client with a name it chose itself, so an administrator would approve
+  the same program again and again without knowing who made it.
+- **The list is starting data, not a rule**: at start the API adds each entry whose `client_id` has no row in any state,
+  and never changes a row that exists. So an administrator's suspension or removal survives restarts and upgrades. One
+  constant in `apps/api` holds the list, and no other code names a program. Entries with a page carry a copy of it, so an
+  instance without internet access can use them.
+- **Fetching a page is a server-side request to an address somebody else chose.** An unknown address is only recorded
+  when a signed-in person tries to connect, and is fetched when an administrator presses *Review*. The fetch is HTTPS
+  only, to public addresses only, with the connection pinned to the address that was checked, no redirect, 5 seconds and
+  64 KiB at most. An approved page is read again at most every 24 hours; when its name or the host or scheme of a return address
+  changed, the stored copy stays in use until an administrator reviews it.
+- **What it does not prove**: a page proves who publishes the program, not which program on the person's computer listens
+  on a loopback address. A shipped ID proves nothing. The consent page says which of the two it is and where access is
+  sent (FR-011c).
+- **Alternatives considered**: self-registration on by default: any script on the internet could fill the
+  administrators' list. An empty list: every self-hoster would have to look up addresses before the first person could
+  connect. A list built into the code that decides at run time: an administrator could not withdraw a program. Fetching
+  unknown pages at once, for a nicer request list: lets any signed-in person make the server call an address they chose.

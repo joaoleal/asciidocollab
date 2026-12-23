@@ -25,14 +25,26 @@ An agent application the instance allows.
 | Field | Type | Rules |
 |---|---|---|
 | id | UUID | |
-| clientId | string | public identifier, unique, `[A-Za-z0-9._-]{8,64}` |
+| clientId | string | public identifier, unique: the address of the program's ID page (`https`, at most 512 characters, [contracts/oauth.md](./contracts/oauth.md)), or an ID of ours, `[A-Za-z0-9._-]{8,64}` |
 | name | string | 1–60 chars, rendered as plain text; no control character and no invisible formatting character (zero-width characters, direction marks and overrides) (FR-088b) |
-| ownerUserId | UUID? | the administrator or self-registering user |
-| redirectUris | string[] | exact-match list (SEC-011); `https`, or loopback `http` to `127.0.0.1`, `[::1]` or `localhost` per RFC 8252 (a portless one matches any port) |
-| grantTypes | enum[] | `authorization_code`, `device_code`, `refresh_token`, `token_exchange` |
+| ownerUserId | UUID? | the administrator who added it; null for the others |
+| requestedByUserId | UUID? | the person whose attempt to connect asked for a `METADATA_DOCUMENT` client |
+| redirectUris | string[] | exact-match list (SEC-011); `https`, or loopback `http` to `127.0.0.1`, `[::1]` or `localhost` per RFC 8252, whose port is ignored when matching |
+| grantTypes | enum[] | `authorization_code`, `refresh_token` |
 | secretHash | string? | confidential clients only; PKCE is required anyway |
 | state | enum | `PENDING` → `APPROVED` ⇄ `SUSPENDED`; `REMOVED` is terminal |
-| createdVia | enum | `ADMIN`, `DYNAMIC_REGISTRATION` |
+| createdVia | enum | `ADMIN`, `DYNAMIC_REGISTRATION`, `PRECONFIGURED`, `METADATA_DOCUMENT` |
+| reviewedAt | DateTime? | when an administrator last had the ID page read; null when nobody has |
+| fetchedAt | DateTime? | when the ID page was last read successfully; at `authorize`, a copy older than 24 hours is read again |
+| fetchTriedAt | DateTime? | when an automatic read was last started; at least 10 minutes lie between two |
+| changedSinceReview | bool | the page now names another program, or another host or scheme to return to; the stored copy stays in use |
+
+A `METADATA_DOCUMENT` client starts `PENDING` with its page's host as its name and no return address. It is approved
+only once its page was read, and only as the administrator was shown it (`updatedAt`). At most 5 requests wait per person and 100 on the
+instance. Whether a client is *verified* or only *claimed* is derived from its `clientId`, never stored.
+
+At start the API inserts each preconfigured client whose `clientId` has no row, in any state, as `APPROVED`; it changes
+no row that exists. `REMOVED` rows are therefore kept.
 
 Transitions: only an instance administrator moves state (browser session). Suspending closes the client's streams
 (FR-010a) and refuses its tokens; removing revokes every grant of the client.
@@ -54,7 +66,7 @@ One user's delegation to one client.
 | state | enum | `ACTIVE` ⇄ `PAUSED`; `REVOKED` terminal |
 | pauseReason | enum? | `USER`, `QUOTA` |
 | pausedAt | DateTime? | when the grant was paused, set exactly while `PAUSED`; the sweep resumes a `QUOTA` pause from an earlier UTC day by this, never by `updatedAt`, which narrowing or losing a project moves. A row paused before this column existed (a database whose schema was pushed over it) holds NULL and reads, and is swept, as paused at its `updatedAt` |
-| revokedReason | enum? | `USER`, `REVOKE_ALL`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `ACCOUNT_DELETED`, `REFRESH_REUSE`, `CODE_REUSE`, `KEY_MISMATCH`, `TOKEN_REVOKED`, `NO_PROJECTS`, `IDLE`, `EXPIRED`, `CLIENT_REMOVED` |
+| revokedReason | enum? | `USER`, `REVOKE_ALL`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `ACCOUNT_DELETED`, `REFRESH_REUSE`, `CODE_REUSE`, `TOKEN_REVOKED`, `NO_PROJECTS`, `IDLE`, `EXPIRED`, `CLIENT_REMOVED` |
 | quotas | Json | `{ editsPerDay, openSuggestionsPerProject, suggestionsPerProposal }`: only `editsPerDay` is a daily counter (`AgentUsageDay.edits`, every applied write: edits, creations, uploads, deletes, moves, commits); open suggestions are counted from the review rows; suggestions per proposal are checked on the request |
 
 **AgentGrantProject** `(grantId, projectId, removedAt?, removedReason?)`: at least one live row per grant (FR-002).
@@ -69,15 +81,11 @@ live row reads as `REVOKED` / `NO_PROJECTS`),
 Invariants (`@invariant` on the entity): never zero live projects while active; `expiresAt` within the instance
 maximum; scopes non-empty; narrowing is the only change allowed without consent (widening starts a new consent).
 
-### AgentAuthorizationCode / AgentDeviceAuthorization
+### AgentAuthorizationCode
 
 | Model | Fields | Rules |
 |---|---|---|
-| AgentAuthorizationCode | codeHash, agentClientId, userId, requested (scopes, projects, paths, expiry), redirectUri, codeChallenge (S256), dpopJkt?, resource, expiresAt (60 s), usedAt? | single use; a second use revokes the grant it produced |
-| AgentDeviceAuthorization | deviceCodeHash, userCodeHash, agentClientId, requested, state (`PENDING`, `APPROVED`, `DENIED`, `EXPIRED`), approvedGrantId?, expiresAt (10 min), lastPolledAt, interval | user code 8 chars from an unambiguous alphabet; poll faster than `interval` → `slow_down` |
-
-**DeviceCodeAttempt** `(sessionId | ipHash, window, count, lockedUntil)`: attempt limit per session and per address
-(FR-004), counted in Postgres.
+| AgentAuthorizationCode | codeHash, agentClientId, userId, requested (scopes, projects, paths, expiry), redirectUri, codeChallenge (S256), resource, expiresAt (60 s), usedAt? | single use; a second use revokes the grant it produced |
 
 ### AgentToken
 
@@ -87,15 +95,10 @@ maximum; scopes non-empty; narrowing is the only change allowed without consent 
 | grantId | UUID | |
 | kind | enum | `ACCESS`, `REFRESH` |
 | audience | enum | `AGENT_API`, `MCP` (FR-007) |
-| jkt | string | DPoP key thumbprint |
 | familyId | UUID | refresh rotation family |
 | expiresAt | DateTime | access 10 min; refresh ≤ grant `expiresAt` |
 | usedAt | DateTime? | refresh: set on rotation; use of a row with `usedAt` → revoke grant (FR-005) |
 | subjectTokenId | UUID? | an exchanged `AGENT_API` token: the `MCP` token it was exchanged for; revoking that token revokes this one (research D16) |
-
-### DpopProofReplay
-
-`(jti, jkt, expiresAt)` unique on `(jti, jkt)`; swept after expiry (research D3).
 
 ### AgentConsentDecision
 
@@ -291,7 +294,7 @@ Region claims are not stored in Postgres: they live in collab memory (see Live s
 `(id, userId, kind, projectId?, subjectType, subjectId, text ≤ 300, createdAt, readAt?)`. Kinds: `AGENT_PAUSED_QUOTA`,
 `AGENT_DISCONNECTED_BY_OWNER`, `AGENT_REVOKED`, `AGENT_IDLE_REVOKED`, `PROPOSAL_WAITING`, `PENDING_ACTION_WAITING`,
 `PROJECT_AGENT_POLICY_CHANGED`, `MENTIONED`, `AGENT_FALLBACK_NO_GIT` (FR-087). `AGENT_REVOKED` covers rights changes
-and leaked credentials (`CODE_REUSE`, `REFRESH_REUSE`, `KEY_MISMATCH`); its text names which. `text` is built server-side from
+and leaked credentials (`CODE_REUSE`, `REFRESH_REUSE`); its text names which. `text` is built server-side from
 templates; agent-supplied strings inside it are plain text.
 
 ### Session (existing)

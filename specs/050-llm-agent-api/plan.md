@@ -1,6 +1,6 @@
 # Implementation Plan: Safe API for LLM Agents
 
-**Branch**: `050-llm-agent-api` | **Date**: 2026-12-20 | **Spec**: [spec.md](./spec.md)
+**Branch**: `050-llm-agent-api` | **Date**: 2026-12-20, revised 2026-12-23 | **Spec**: [spec.md](./spec.md)
 
 **Input**: Feature specification from `/specs/050-llm-agent-api/spec.md`; security constraints from
 [security-constraints.md](./security-constraints.md).
@@ -9,20 +9,26 @@
 
 Let external LLM agents (chat assistants, IDE agents, CI bots, MCP clients) read and change AsciiDoCollab projects on
 behalf of one user, never beyond that user's **current** rights and never losing anyone's work. A user delegates
-through OAuth consent (browser or device code) to an administrator-approved client. Project owners opt each project
+through OAuth consent in the browser to a client the instance allows; the common assistants ship allowed. Project owners opt each project
 in (disabled by default; suggest-only or allowed with per-kind switches). Agents read with versioned responses,
 propose changes as a new **suggestion** kind of review item that people accept or reject in one click (bulk
 included), and, where the owner allows it and git backs the project, edit directly with anchored, expected-text,
 all-or-nothing batches that never overwrite concurrent typing. People see every agent: header list, editor presence
 and claimed regions, file-tree marks, review counts, change markers, a notification centre. Comments can address
-agents by mention or task assignment. An MCP server exposes the same surface.
+agents by mention or task assignment. Agents reach all of it through one MCP server.
+
+**Revised on 2026-12-23**: agents connect in one way, browser sign-in and Bearer tokens at `/mcp`. DPoP, the device
+grant, introspection and public access to `/agent/v1` are withdrawn, because the assistants people use could not
+connect (research D2, D4, D16, D24, D25; tasks T176 onward).
 
 **Technical approach** (from [research.md](./research.md)):
 
-- **Credentials** (D1–D4): `apps/api` becomes an OAuth 2.1 authorization server and the `/agent/v1` resource server.
-  Tokens are opaque, sha256-hashed and DPoP-bound (`jose` verifies proofs). Access tokens live 10 minutes; refresh
-  tokens rotate, and reuse revokes the grant. The agent scope refuses cookies and `Origin`; browser routes refuse
-  agent tokens.
+- **Credentials** (D1–D4): `apps/api` becomes an OAuth 2.1 authorization server and serves `/agent/v1` to the MCP
+  server alone, which proves itself with a service secret. Tokens are opaque Bearer tokens, sha256-hashed, valid only at
+  `/mcp`. Access tokens live 10 minutes; refresh tokens rotate, and reuse revokes the grant. The agent scope refuses
+  cookies and `Origin`; browser routes refuse agent tokens.
+- **Programs** (D25): a program is identified by the page its maker publishes, or by an ID we ship. The common ones are
+  added approved at start; an administrator's changes to the list survive upgrades.
 - **Permission** (D5): a domain `AgentAuthorizer` intersects the grant, the live `ProjectMember` role, the
   `ProjectAgentPolicy` and the instance setting. It runs at the start of each use case and again right before the
   write.
@@ -39,7 +45,7 @@ agents by mention or task assignment. An MCP server exposes the same surface.
   presence UI. `AgentChangeMarker` rows record attribution; no history is kept (git is the history).
 - **People-facing features** (D13–D15): mentions, agent requests and a notification centre; an SSE stream per grant
   that revocation closes; binary upload through `UploadAsset`, which gains content sniffing for everyone.
-- **MCP** (D16): a thin new app `apps/mcp` (official MCP SDK, Streamable HTTP). It token-exchanges (RFC 8693) and calls
+- **MCP** (D16): a thin new app `apps/mcp` (official MCP SDK, Streamable HTTP). It exchanges each token on an internal route and calls
   `/agent/v1`, so it cannot grant more than the agent interface.
 
 See [data-model.md](./data-model.md), [contracts/](./contracts/), [quickstart.md](./quickstart.md).
@@ -51,9 +57,8 @@ See [data-model.md](./data-model.md), [contracts/](./contracts/), [quickstart.md
 **Primary Dependencies**:
 - Existing: Fastify (API), Next.js 16 / React 19 (web), Hocuspocus 4 + Yjs (collab), Prisma 7.9 (Postgres),
   `@fastify/rate-limit`, convict.
-- New: `jose`, used only in `packages/infrastructure` behind a `DpopProofVerifier` port.
 - New: `@modelcontextprotocol/sdk`, used only in `apps/mcp`.
-- No OAuth server library (research D1). No new store or broker.
+- No OAuth server library (research D1), no JOSE library (research D3). No new store or broker.
 
 **Storage**: PostgreSQL (Prisma) for the new models in [data-model.md](./data-model.md). Staged agent binaries go through the
 `StagedAssetStore` port, under a root outside every project directory. The revision journal and the synthetic awareness entries live in collab
@@ -95,7 +100,7 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 - **III Seam testing / fakes**: PASS. New ports live in `ports/agent/`, `ports/notification/` and `ports/review/`, plus
   the collab and sniffer ports; each gets an in-memory `Map`-backed fake.
 - **IV Reuse before rebuild**: PASS.
-  - `jose` for JWS/JWK; the official MCP SDK.
+  - The official MCP SDK.
   - Carry-over extends the first-party `apps/collab/src/carry-over.ts`, moved to `packages/domain`.
   - A hand-written OAuth server subset is chosen over `oidc-provider`, with the incompatibility recorded (research
     D1); see Complexity Tracking.
@@ -139,7 +144,7 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 - **Layers**: PASS.
   - Grants, authorization, suggestions, pending actions, sessions and notifications are domain entities and use
     cases.
-  - Prisma adapters and the DPoP verifier live in `packages/infrastructure`.
+  - Prisma adapters and the ID-page reader live in `packages/infrastructure`.
   - `apps/api`, `apps/collab`, `apps/web` and `apps/mcp` are delivery apps.
   - `apps/mcp` imports no domain or infrastructure package; it is an HTTP client of `/agent/v1`. `onion.config.json`
     gains an `mcp` layer (`./apps/mcp/src`) allowed to import `shared` only, so the architecture guard enforces it.
@@ -161,41 +166,44 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
   the SQL into `0_init` without asking. Tasks follow it.
 - **P0 list**: PASS by design. No `any` or `as`, tests under `tests/`, no package importing an app.
 - **Architecture model**: the `docs/architecture` change (AGENTS.md rule) adds the `apps/mcp` container, its deployment
-  node and CI job; the new domain ports (`DpopProofVerifier`, `SvgValidator`, `MediaTypeSniffer`, the `ports/agent/*`
+  node and CI job; the new domain ports (`ClientMetadataFetcher`, `SvgValidator`, `MediaTypeSniffer`, the `ports/agent/*`
   repositories, `NotificationRepository`, the collab ports) and their infrastructure adapters; the new api→collab
-  internal endpoints; and the mcp→api and mcp→oauth calls. The planned model is the `llmAgentApi` diff in
+  internal endpoints; and the mcp→api calls. The planned model is the `llmAgentApi` diff in
   `docs/architecture/diff-050-llm-agent-api.c4`. Its six static views wait in
   `specs/050-llm-agent-api/architecture/views-agents.c4` and move into `views.c4` when the diff is applied. Applying it
   also means *Sync with latest* and a manual arrangement in every saved view the new elements reach, as the README's
   *Saved layouts* section describes.
 
-**Security constitution (v1.3.0, amended here to 1.4.0)**
+**Security constitution (v1.3.0, amended here to 1.4.0, then to 2.0.0)**
 
 - **RBAC in the domain**: PASS. `AgentAuthorizer` runs in use cases, and so does accept and approve authorization.
-- **Authentication standard**: AMENDED (SEC-013); security constitution 1.4.0, ratified 2026-12-20.
+- **Authentication standard**: AMENDED (SEC-013).
   - The constitution names session-based auth. Delegated agent credentials are added beside it; sessions stay the
     only browser authentication.
-  - Amendment (1.3.0 → 1.4.0), ratified 2026-12-20:
+  - 1.3.0 → 1.4.0, ratified 2026-12-20: agents authenticate with DPoP-bound tokens from the authorization code or
+    device grant.
+  - 1.4.0 → 2.0.0, approved by the project owner on 2026-12-23. The current text is *Delegated agent credentials* and
+    the two bullets after it in `.specify/memory/security_constitution.md`.
 
-    > **Delegated agent credentials.** External agents authenticate only with OAuth 2.1 credentials a user granted in
-    > a signed-in browser session: authorization code with PKCE (S256) or the device authorization grant; no implicit,
-    > password or long-lived personal tokens. Access tokens are opaque, sender-constrained with DPoP, live at most 10
-    > minutes and are stored only as hashes. An agent renews its access token with its refresh token, about once every
-    > 10 minutes and never per request; each renewal replaces the refresh token, and presenting a replaced refresh
-    > token again revokes the grant. Agent credentials are accepted only on the agent interface and its MCP adapter,
-    > never on browser routes, and browser session cookies are refused on the agent interface. An agent's effective permission is recomputed on every
-    > request and before every write from the grant, the user's current project role, the project agent policy and
-    > the instance setting; global administrator rights never apply. Password change or reset and account deletion
-    > revoke every grant.
+    | Constitution 2.0.0 | How this plan meets it |
+    |---|---|
+    | Only through the MCP server; code with PKCE; no device, implicit or password grant, no personal token | One flow in `contracts/oauth.md`; the token endpoint knows two grant types |
+    | Only programs an administrator allows; common ones ship allowed and can be withdrawn | The preconfigured list is starting data (research D25) |
+    | Bearer tokens valid only at the MCP server, 10 minutes, in the header only, stored hashed | Audience `MCP`; no token is read from a query string; sha256 only |
+    | Refresh tokens replaced at each renewal, no overlap, reuse revokes the grant | Unchanged from 1.4.0 |
+    | The agent interface answers only the MCP server; the agent's token is never passed on | Service secret, no edge route, an exchanged token of its own (research D4, D16) |
+    | Permission recomputed on every request and before every write; password change and account deletion revoke | Unchanged from 1.4.0 |
+    | An outsider's address is fetched only when an administrator asks, over HTTPS, to a public address, no redirect | *Review* reads the page through the guarded fetch (research D25) |
 
 - **Secrets**: PASS.
   - Tokens, codes and client secrets are stored as sha256 only and never logged.
-  - The pino `redact` arrays gain `authorization`, `dpop`, `refresh_token`, `access_token`, `code`, `code_verifier`,
-    `device_code`, `user_code`, `subject_token`, `subject_dpop` and `client_secret`.
+  - The pino `redact` arrays gain `authorization`, `x-agent-internal-secret`, `refresh_token`, `access_token`, `code`,
+    `code_verifier`, `client_secret` and `token`.
   - Fastify logs a request's address with its query string and never its parsed query, so the API's `req`
-    serializer blanks those parameters, plus `requestId`, `userCode`, `token`, `email` and the passwords, in the
+    serializer blanks those parameters, plus `requestId`, `token`, `email` and the passwords, in the
     logged `url`. The MCP and collab servers log no request address.
-  - DPoP nonces are HMAC'd with a new `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`.
+  - The API and the MCP server share a new `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`, generated by
+    `docker/generate-secrets.sh`.
 - **Input validation and typed errors**: PASS. Problem Details carry no internals.
 - **Rate limiting**: PASS (SEC-007). Every OAuth endpoint and agent route family has a configurable pair in
   `schema-agent.ts`. Unlimited routes state their reason in [contracts/browser-api.md](./contracts/browser-api.md).
@@ -204,7 +212,7 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 - **Audit**: PASS. Every agent action and refusal is audited with grant, client and requester (FR-072). Authentication
   events (token issue, refresh, reuse, revoke) are audited too.
 - **Incident triggers**: applied to agents.
-  - Refresh-token reuse, and a DPoP key mismatch on a valid token, revoke the grant. This is the agent analogue of
+  - Reuse of a refresh token or an authorization code revokes the grant. This is the agent analogue of
     session termination.
   - Out-of-grant requests are audited and logged at `warn`.
 
@@ -217,7 +225,7 @@ consent, suggestions, presence and policy. SC-001 is a collab integration proper
 - **Untrusted marking does not stop prompt injection.** The structural controls are the defence: live permission
   cap, review, threshold, quotas, and no agent-triggered requests.
 
-**Gate result**: PASS, with three constitution amendments: security 1.4.0, governance 2.7.0 (Principle X) and
+**Gate result**: PASS, with three constitution amendments: security 1.4.0 and its replacement 2.0.0, governance 2.7.0 (Principle X) and
 architecture 2.7.0 (migration policy).
 No NON-NEGOTIABLE principle is waived.
 
@@ -232,7 +240,7 @@ specs/050-llm-agent-api/
 ├── security-constraints.md      # constraints the plan and tasks must satisfy
 ├── security-review-plan.md      # plan-stage security review and decisions
 ├── plan.md                      # this file
-├── research.md                  # Phase 0 decisions D1–D23
+├── research.md                  # Phase 0 decisions D1–D25
 ├── data-model.md                # entities, Prisma changes, transitions
 ├── contracts/
 │   ├── oauth.md                 # authorization server
@@ -250,7 +258,7 @@ specs/050-llm-agent-api/
 ```text
 packages/
 ├── db/prisma/schema.prisma          # + Agent*, ProjectAgentPolicy, Proposal, PendingAction, StagedAsset,
-│                                    #   ReviewMention, AgentRequest, Notification, DpopProofReplay;
+│                                    #   ReviewMention, AgentRequest, Notification;
 │                                    #   ReviewItemKind.SUGGESTION + suggestion columns; Asset.sha256
 ├── primitives/src/agent/            # NEW closed value sets shared by domain and shared (no mirrored copies)
 ├── shared/src/agent/                # NEW wire DTOs: grants, policy, suggestions, pending actions, events, problems
@@ -271,15 +279,15 @@ packages/
 │   ├── use-cases/sweeps/            # one per expiry rule, over repository expireBefore(now)
 │   ├── value-objects/agent/         # Scope, Capability, PathPattern, AgentRefusal
 │   ├── services/agent-authorizer.ts # effective-permission intersection
-│   ├── ports/agent/                 # grant, client, token, code, device, policy, session, usage,
+│   ├── ports/agent/                 # grant, client, token, code, policy, session, usage,
 │   │                                #   pending-action, staged-asset (metadata), change-marker repos;
-│   │                                #   DpopProofVerifier, DpopReplayCache, DpopNonceIssuer
+│   │                                #   ClientMetadataFetcher (reads an ID page)
 │   ├── ports/storage/               # + CollaborativeDocumentService (API → live side), AgentPresencePublisher
 │   ├── ports/content/media-type-sniffer.ts
 │   ├── ports/content/svg-validator.ts
 │   ├── ports/notification/          # NotificationRepository
 │   ├── use-cases/agent/             # authenticate-request, authorize-stream-event, recheck-stream, report-changes,
-│   │                                #   consent, device, token, refresh, revoke, narrow, pause, read, search,
+│   │                                #   consent, token, refresh, clients, revoke, narrow, pause, read, search,
 │   │                                #   propose, edit, create, upload, delete/move, git, sessions, decline-all
 │   ├── use-cases/review/            # + accept/undo-accept/reject suggestions, mentions, agent requests
 │   ├── use-cases/notifications/
@@ -293,7 +301,7 @@ packages/
     ├── persistence/agent/           # Prisma adapters
     ├── live/                        # InMemoryRevisionJournalStore, InMemoryRegionClaimStore,
     │                                #   InMemoryAgentFileActivityStore, SystemClock (swappable, research D23)
-    ├── services/dpop-proof-verifier.ts        # jose
+    ├── services/                              # + ID-page reader: HTTPS, public addresses, pinned connection
     ├── services/media-type-sniffer.ts         # magic bytes
     ├── services/svg-validator.ts              # strict XML parse, allowlist check; refuses, never modifies
     └── services/http-collaborative-content-editor.ts    # existing; also implements CollaborativeDocumentService
@@ -304,12 +312,12 @@ apps/
 │   ├── tools/agent-demo.tool.ts     # test agent for the quickstart (a tool, not a test)
 │   └── src/
 │       ├── bootstrap/demo-project/manifest.ts  # + chapter entry (fixed UUID v4s)
-│       ├── config/schema-agent.ts   # NEW fragment: limits, quotas, lifetimes, nonce secret
-│       ├── plugins/agent-auth.ts    # cookie/Origin refusal, header parsing, htu from config → AuthenticateAgentRequest
+│       ├── config/schema-agent.ts   # NEW fragment: limits, quotas, lifetimes, internal secret
+│       ├── plugins/agent-auth.ts    # cookie/Origin refusal, header parsing, service secret → AuthenticateAgentRequest
 │       ├── plugins/agent-problem-details.ts
 │       ├── plugins/agent-stream-registry.ts  # StreamRegistry adapter (in memory); rules live in use cases
-│       ├── routes/oauth/            # authorize, decision, device, token, revoke, introspect, register, well-known
-│       ├── routes/agent/v1/         # contracts/agent-api.md, + openapi.json
+│       ├── routes/oauth/            # authorize, decision, token, revoke, register, well-known
+│       ├── routes/agent/v1/         # contracts/agent-api.md, + openapi.json; internal, for apps/mcp
 │       ├── routes/projects/         # + agent-policy, agents, suggestions, pending-actions, review-queue
 │       ├── routes/projects/assets.ts  # SVG responses: CSP sandbox + nosniff
 │       ├── routes/auth/me/          # + agents, notifications, agent-consent (under /auth/me, already routed by the edge)
@@ -322,7 +330,7 @@ apps/
 ├── mcp/                             # NEW delivery app: MCP SDK server, token exchange, agent API client
 └── web/src/
     ├── app/(dashboard)/dashboard/account/       # sectioned page + Connected agents section
-    ├── app/agent-consent/, app/device/          # consent and device-code pages (web routes, outside /oauth)
+    ├── app/agent-consent/                       # consent page (a web route, outside /oauth)
     ├── app/(dashboard)/dashboard/admin/agents/  # instance AI agents section
     ├── components/settings/sections.ts          # + 'agents' (ownerOnly)
     ├── components/agents/                       # header list, badges, policy chip, consent picker, connected list
@@ -331,8 +339,8 @@ apps/
     ├── lib/codemirror/                          # + suggestion-decorations, agent-change-markers, agent-claims
     ├── hooks/use-suggestion-accept.ts           # accept by ids; Undo on the accept notice
     └── (styles)                                 # --agent token, light and dark
-docker/                              # + mcp service in compose files, nonce secret; Caddy: /mcp* → mcp,
-                                     #   /oauth*, /agent/v1*, /.well-known/oauth-* → api (pages stay on web)
+docker/                              # + mcp service in compose files, internal secret; Caddy: /mcp* → mcp,
+                                     #   /oauth*, /.well-known/oauth-* → api; no route for /agent/v1 or /internal
 docs/architecture/                   # + mcp container, deployment node, CI job, new ports/adapters and calls
 onion.config.json                    # + mcp layer; primitives for infrastructure and collab
 ```
@@ -351,7 +359,7 @@ Each phase ships on its own and updates the Guided Tour chapter for what it deli
 
 | Phase | Delivers | Stories |
 |---|---|---|
-| 1. Foundation | Grants, clients, OAuth (code + device), DPoP, agent scope, `AgentAuthorizer`, policy and instance setting with UI, revocation hooks, stream registry, audit, rate limits and quotas, revision journal in collab, read routes with versions (change reports arrive with edit sessions, phase 3), the one revoke-or-pause path that closes streams at once, account Connected agents section, admin section, consent pages, notification centre, `--agent` token, header agent list, security constitution amendment | US1, US2, US9 (read activity) |
+| 1. Foundation | Grants, clients, OAuth, agent scope, `AgentAuthorizer`, policy and instance setting with UI, revocation hooks, stream registry, audit, rate limits and quotas, revision journal in collab, read routes with versions (change reports arrive with edit sessions, phase 3), the one revoke-or-pause path that closes streams at once, account Connected agents section, admin section, consent pages, notification centre, `--agent` token, header agent list, security constitution amendment | US1, US2, US9 (read activity) |
 | 2. Suggestions | Suggestion kind, proposals, region split, accept and Undo, reject, bulk and decline-all, large-suggestion rendering, invisible-character marks, review queue, mentions and agent requests | US3, US10, US8 (decline-all) |
 | 3. Direct edits and awareness | Anchored edits on the journal, threshold → pending action, edit sessions, claims, synthetic presence, change markers | US4, US5, US9 (editing) |
 | 4. Files, binaries and git | Create, upload with sniffing, binary replace, delete/move with the three-way choice and git gating, pending-action approvals, git read/commit/push request with re-authentication | US6, binary requirements |
@@ -363,13 +371,13 @@ Each phase ships on its own and updates the Guided Tour chapter for what it deli
 | Deviation | Why needed | Simpler alternative rejected because |
 |---|---|---|
 | New app `apps/mcp` | The MCP SDK and its session model stay out of the API. MCP as an HTTP client of `/agent/v1` cannot grant more (FR-077). | MCP inside `apps/api` makes it easy to call use cases directly and bypass the agent scope. |
-| Hand-written OAuth 2.1 server subset | Grants must bind to projects, paths and live roles; only hashes may be stored; and code, device, refresh, exchange, DPoP, revocation and introspection are needed. | `oidc-provider` is OpenID-Connect-centric, with its own storage and JWT model. An external IdP is a second stateful service for self-hosters and still needs AsciiDoCollab's project data. |
+| Hand-written OAuth 2.1 server subset | Grants must bind to projects, paths and live roles; only hashes may be stored; and code, refresh, revocation and ID pages are needed. | `oidc-provider` is OpenID-Connect-centric, with its own storage and JWT model. An external IdP is a second stateful service for self-hosters and still needs AsciiDoCollab's project data. |
 | In-memory revision journal in collab | Versions and change reports need every Yjs change with its author; per-keystroke Postgres writes are heavy. | A Postgres journal is durable but costly. Yjs snapshots with `gc: false` grow without bound. A content hash cannot rebase or report authors. Past the journal, or after a restart, an edit is refused with the current version and the agent re-reads. |
 | Second permission check before the write, not a lock | FR-014 requires a check when the write lands. | Row locks need raw SQL and block owners. A check inside collab duplicates the authorizer. The residual window (one internal call) is recorded (research D5). |
 
 ## Phase 0 — Outline & Research
 
-**Output**: [research.md](./research.md), decisions D1–D23. No `NEEDS CLARIFICATION` remains. The spec's open item on
+**Output**: [research.md](./research.md), decisions D1–D25. No `NEEDS CLARIFICATION` remains. The spec's open item on
 where revision history lives is resolved in D6; the deferred latency targets are set in D22.
 
 ## Phase 1 — Design & Contracts
@@ -383,7 +391,7 @@ where revision history lives is resolved in D6; the deferred latency targets are
 - The domain stays pure, with ports and fakes throughout.
 - Authorization runs in use cases.
 - Rendering stays client-side, and egress needs two-sided consent.
-- One reference-constitution amendment (security 1.4.0) was ratified on 2026-12-20.
+- Security constitution 1.4.0 was ratified on 2026-12-20 and replaced by 2.0.0 on 2026-12-23.
 - The security constraints are all reflected:
   - SEC-007: `schema-agent.ts`.
   - SEC-008: research D8.
