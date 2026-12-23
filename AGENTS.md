@@ -1,9 +1,3 @@
-<!-- SPECKIT START -->
-For additional context about technologies to be used, project structure,
-shell commands, and other important information, read the current plan
-at specs/049-editor-ribbon/plan.md
-<!-- SPECKIT END -->
-
 # AsciiDoCollab
 
 A browser-based collaborative AsciiDoc editor: real-time multi-user editing, project and file management, git sync,
@@ -18,6 +12,9 @@ These hold in every package.
 - **Agent guidance goes in `AGENTS.md`**, at the root or in the directory it concerns. This project never has a
   `CLAUDE.md`.
 - **Commit freely; ask before every `git push` or `git merge`.**
+- **A pull request shows each visible change.** A change to UI, preview, PDF or motion gets a screenshot (an MP4 for
+  motion), before and after; a change with no visible effect needs none. Attach with `gh pr create|edit --attach
+  <file>`; a `![alt](./file.png)` in the body file is rewritten to point at the upload.
 - **Fix lint at its root cause.** Inline `eslint-disable` comments are banned.
 - **Type with annotations, not assertions.** `assertionStyle: 'never'` bans `as X`: use a typed variable or restructure
   the types.
@@ -58,7 +55,7 @@ packages/db               Prisma schema + committed migrations
 packages/testing          Testcontainers helper, factories
 docker/                   every compose file (dev, e2e, prod), Dockerfile, Caddyfile, README.md
 docs/architecture/        LikeC4 model of the system, its packages, deployment and CI → docs/architecture/README.md
-specs/<NNN>-<feature>/    speckit artifacts; the active plan is named at the top of this file
+specs/<NNN>-<feature>/    speckit artifacts; on a feature branch the active plan is specs/<branch>/plan.md
 ```
 
 TypeScript 6, pnpm workspaces. A directory's `AGENTS.md` loads when you read a file under it. Git-sync code outside
