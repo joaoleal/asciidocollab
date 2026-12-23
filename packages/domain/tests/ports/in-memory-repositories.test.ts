@@ -8,6 +8,7 @@ import { InMemoryGitRepositoryRepository } from './project/in-memory-git-reposit
 import { InMemoryTemplateRepository } from './project/in-memory-template.repository';
 import { InMemoryAssetRepository } from './file-tree/in-memory-asset.repository';
 import { describeAssetRepositoryContract } from './file-tree/asset-repository.contract';
+import { describeDocumentRepositoryContract } from './file-tree/document-repository.contract';
 import { InMemoryAuditLogRepository } from './admin/in-memory-audit-log.repository';
 import { InMemoryActiveCloneRegistry } from './project/in-memory-active-clone-registry';
 import { Project } from '../../src/entities/project';
@@ -396,5 +397,31 @@ describeAssetRepositoryContract<Asset>(async () => {
     remove: (fileId) => repository.delete(FileNodeId.create(fileId)),
     swap: (fileId, sizeBytes, expectedSha256, sha256, stage) =>
       repository.replaceIfSha256(new Asset(FileNodeId.create(fileId), MimeType.create('image/png'), sizeBytes, undefined, null, sha256), expectedSha256, stage),
+  };
+});
+
+describeDocumentRepositoryContract(async () => {
+  const repository = new InMemoryDocumentRepository();
+  const documentWith = (documentId: string, contentId: string) =>
+    new Document(DocumentId.create(documentId), FileNodeId.create(randomUUID()), ContentId.create(contentId), YjsStateId.create(randomUUID()), MimeType.create('text/asciidoc'));
+  const made = new Map<string, Document>();
+  return {
+    async document(contentId) {
+      const document = documentWith(randomUUID(), contentId);
+      made.set(document.id.value, document);
+      await repository.save(document);
+      return document.id.value;
+    },
+    async contentIdOf(documentId) {
+      const document = await repository.findById(DocumentId.create(documentId));
+      return document?.contentId.value ?? null;
+    },
+    remove: (documentId) => repository.delete(DocumentId.create(documentId)),
+    swap(documentId, expectedContentId, contentId, stage) {
+      const found = made.get(documentId);
+      if (found === undefined) throw new Error('expected a document made by the driver');
+      const document = new Document(found.id, found.fileNodeId, ContentId.create(contentId), found.yjsStateId, found.mimeType);
+      return repository.replaceIfContentId(document, ContentId.create(expectedContentId), stage);
+    },
   };
 });

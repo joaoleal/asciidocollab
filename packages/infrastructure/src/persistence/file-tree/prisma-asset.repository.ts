@@ -1,30 +1,14 @@
 import { PrismaClient } from '@prisma/client';
 import { Asset, FileNodeId, MimeType, AssetRepository } from '@asciidocollab/domain';
-import type { PlacedFile, StagedFile } from '@asciidocollab/domain';
+import type { StagedFile } from '@asciidocollab/domain';
 import pino from 'pino';
+import { DEFAULT_REPLACE_HOLD, replaceWhileMatched } from './replace-while-matched';
+import type { ReplaceHold } from './replace-while-matched';
 
 const logger = pino({ name: 'prisma-asset-repository' });
 
-/**
- * Longest a conditional replacement may hold its asset's row, in ms: long enough to stage a file of the
- * largest upload size; a writer waiting for the row counts its wait in it too.
- */
-const REPLACE_HOLD_TIMEOUT_MS = 30_000;
-
-/**
- * Time a conditional replacement must still have left on its hold to put its staged bytes in place, in ms.
- * Placing and committing take milliseconds; this margin keeps the database from ending the hold after the
- * bytes are placed, which would leave them under the old digest.
- */
-const PLACE_MARGIN_MS = 5000;
-
-/** How long a conditional replacement may hold its row; the defaults suit production, tests shorten them. */
-export interface AssetReplaceHold {
-  /** Longest the row is held, in ms; the database ends the transaction after it. */
-  readonly timeoutMs: number;
-  /** Time that must still be left on the hold to place the staged bytes, in ms. */
-  readonly placeMarginMs: number;
-}
+/** How long a conditional replacement may hold its asset's row; the defaults suit production, tests shorten them. */
+export type AssetReplaceHold = ReplaceHold;
 
 /**
  * Prisma-backed implementation of the `AssetRepository` interface.
@@ -36,7 +20,7 @@ export class PrismaAssetRepository implements AssetRepository {
   constructor(
     private readonly prisma: PrismaClient,
     /** How long a conditional replacement may hold its row. */
-    private readonly hold: AssetReplaceHold = { timeoutMs: REPLACE_HOLD_TIMEOUT_MS, placeMarginMs: PLACE_MARGIN_MS },
+    private readonly hold: AssetReplaceHold = DEFAULT_REPLACE_HOLD,
   ) {}
 
   /** Finds an asset by its FileNode id. */
@@ -95,36 +79,16 @@ export class PrismaAssetRepository implements AssetRepository {
    */
   async replaceIfSha256(asset: Asset, expectedSha256: string, stage: () => Promise<StagedFile>): Promise<boolean> {
     const { id, ...fields } = toPersistenceAsset(asset);
-    const { timeoutMs, placeMarginMs } = this.hold;
-    let staging: Promise<StagedFile> | undefined;
-    let placing: Promise<PlacedFile> | undefined;
-    let replaced: boolean;
-    try {
-      replaced = await this.prisma.$transaction(
-        async (transaction) => {
-          const startedAt = Date.now();
-          const matched = await transaction.asset.updateMany({ where: { id, sha256: expectedSha256 }, data: fields });
-          if (matched.count === 0) return false;
-          staging = stage();
-          const staged = await staging;
-          if (Date.now() - startedAt > timeoutMs - placeMarginMs) {
-            throw new Error(`Staging the new bytes held the asset row past ${timeoutMs - placeMarginMs} ms; nothing was replaced`);
-          }
-          placing = staged.place();
-          await placing;
-          return true;
-        },
-        { timeout: timeoutMs },
-      );
-    } catch (error) {
-      await putBack(staging, () => placing);
-      throw error;
-    }
-    const placed = await placing;
-    await placed?.keep().catch((error: unknown) => {
-      logger.warn({ err: error, assetId: id }, 'The replaced bytes were committed but their old copy could not be dropped; a backup is left beside the file');
-    });
-    return replaced;
+    return replaceWhileMatched(
+      this.prisma,
+      this.hold,
+      async (transaction) => {
+        const { count } = await transaction.asset.updateMany({ where: { id, sha256: expectedSha256 }, data: fields });
+        return count > 0;
+      },
+      stage,
+      (error) => logger.warn({ err: error, assetId: id }, 'The replaced bytes were committed but their old copy could not be dropped; a backup is left beside the file'),
+    );
   }
 
   /**
@@ -162,27 +126,6 @@ export class PrismaAssetRepository implements AssetRepository {
   async delete(id: FileNodeId): Promise<void> {
     await this.prisma.asset.deleteMany({ where: { id: id.value } });
   }
-}
-
-/**
- * Leaves the file as it was after a replacement that did not commit: placed bytes are undone, staged ones
- * discarded. Waits for a staging the database gave up on, since the transaction's callback goes on running
- * after a timeout; that callback places nothing then, its hold having run out.
- *
- * @param staging - The staging, when it was started.
- * @param placing - Reads the placing once the staging settled, when it was started.
- * @returns Resolves once the file is as it was.
- * @throws {Error} Only on a storage failure while putting it back.
- */
-async function putBack(staging: Promise<StagedFile> | undefined, placing: () => Promise<PlacedFile> | undefined): Promise<void> {
-  const staged = await staging?.catch(() => undefined);
-  const started = placing();
-  if (started === undefined) {
-    await staged?.discard();
-    return;
-  }
-  const placed = await started.catch(() => undefined);
-  await placed?.undo();
 }
 
 type AssetRecord = {

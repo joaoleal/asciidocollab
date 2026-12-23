@@ -115,6 +115,7 @@ function bookOnlyWorld() {
     findByFileNodeId: async () => null,
     findByFileNodeIds: async () => [],
     save: notReached,
+    replaceIfContentId: notReached,
     delete: notReached,
     deleteMany: notReached,
     findByYjsStateId: notReached,

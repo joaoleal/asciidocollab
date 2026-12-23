@@ -27,6 +27,7 @@ import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
 import { Document } from '../../entities/document';
 import { Timestamps } from '../../value-objects/common/timestamps';
+import { FilePath } from '../../value-objects/files/file-path';
 import { randomUUID } from 'crypto';
 
 /**
@@ -140,23 +141,13 @@ export class SaveDocumentContentUseCase {
       }
     }
 
-    let saved: Buffer;
+    let stored: Buffer | null;
     try {
-      const stored = await this.fileStore.read(projectId, fileNode.path);
-      saved = inLineEndingsOf(stored, content);
-      if (this.collaborativeContentSaver === undefined || !isEditableTextContent(saved)) {
-        const current = movedOnFrom(baseVersion, stored, saved);
-        if (current !== null) return { success: false, error: new TextChangedError(current) };
-        await this.fileStore.write(projectId, fileNode.path, saved);
-      }
+      stored = await this.fileStore.read(projectId, fileNode.path);
     } catch {
       return { success: false, error: new FileNodeNotFoundError(fileNodeId.value) };
     }
-    if (this.collaborativeContentSaver !== undefined && isEditableTextContent(saved)) {
-      const handedOff = await this.handOff(this.collaborativeContentSaver, projectId, document, saved, baseVersion);
-      if (handedOff !== null) return { success: false, error: handedOff };
-    }
-
+    const saved = inLineEndingsOf(stored, content);
     const updated = new Document(
       document.id,
       document.fileNodeId,
@@ -165,7 +156,14 @@ export class SaveDocumentContentUseCase {
       document.mimeType,
       new Timestamps(document.createdAt, new Date()),
     );
-    await this.documentRepo.save(updated);
+    if (this.collaborativeContentSaver === undefined || !isEditableTextContent(saved)) {
+      const written = await this.writeDirectly(projectId, fileNode.path, document, updated, stored, saved, baseVersion);
+      if (written !== null) return { success: false, error: written };
+    } else {
+      const handedOff = await this.handOff(this.collaborativeContentSaver, projectId, document, saved, baseVersion);
+      if (handedOff !== null) return { success: false, error: handedOff };
+      await this.documentRepo.save(updated);
+    }
     await recordAuditSuccess(
       this.auditLogRepo,
       {
@@ -201,6 +199,45 @@ export class SaveDocumentContentUseCase {
       this.logger,
     );
     return new PermissionDeniedError('Permission denied', 'FileNode', fileNodeId.value, 'not_editor');
+  }
+
+  /**
+   * Writes the file itself and stores the document's new content id. A save made against a version is checked
+   * against the stored file and written only while the document's content id is still the one read with it,
+   * in one step with storing the new one, so of two saves made against the same version, whichever API
+   * process serves them, exactly one lands and the other is refused with the version the first wrote.
+   *
+   * @returns Null once written; "text changed", nothing written, when the file moved on from `baseVersion`;
+   *   "not found" when the file cannot be written or the document is gone.
+   */
+  private async writeDirectly(
+    projectId: ProjectId,
+    path: FilePath,
+    document: Document,
+    updated: Document,
+    stored: Buffer | null,
+    saved: Buffer,
+    baseVersion: string | undefined,
+  ): Promise<TextChangedError | FileNodeNotFoundError | null> {
+    const notFound = new FileNodeNotFoundError(document.fileNodeId.value);
+    const current = movedOnFrom(baseVersion, stored, saved);
+    if (current !== null) return new TextChangedError(current);
+    try {
+      if (baseVersion === undefined) {
+        await this.fileStore.write(projectId, path, saved);
+      } else {
+        const replaced = await this.documentRepo.replaceIfContentId(updated, document.contentId, () => this.fileStore.stage(projectId, path, saved));
+        if (replaced) return null;
+        // Another save landed since the file was read: it is the version this one is refused against.
+        const now = await this.fileStore.read(projectId, path);
+        if (now === null || (await this.documentRepo.findById(document.id)) === null) return notFound;
+        return now.equals(saved) ? null : new TextChangedError(textVersion(now.toString('utf8')));
+      }
+    } catch {
+      return notFound;
+    }
+    await this.documentRepo.save(updated);
+    return null;
   }
 
   /**

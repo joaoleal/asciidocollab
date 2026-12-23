@@ -6,6 +6,8 @@ import { PrismaProjectRepository } from '../../../src/persistence/project/prisma
 import { PrismaFileNodeRepository } from '../../../src/persistence/file-tree/prisma-file-node.repository';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
 import { createTestUser, createTestProject, createTestFileNode, createTestDocument } from '../../helpers/test-data';
+import { ContentId, Document } from '@asciidocollab/domain';
+import { describeDocumentRepositoryContract } from '../../../../domain/tests/ports/file-tree/document-repository.contract';
 
 describe('PrismaDocumentRepository', () => {
   let container: TestContainer;
@@ -113,6 +115,30 @@ describe('PrismaDocumentRepository', () => {
   it('should return null when finding by non-existent fileNodeId', async () => {
     const result = await repo.findByFileNodeId(FileNodeId.create('00000000-0000-4000-8000-000000000003'));
     expect(result).toBeNull();
+  });
+
+  describeDocumentRepositoryContract(async () => {
+    const made = new Map<string, Document>();
+    return {
+      async document(contentId) {
+        const fileNode = await setupFileNode(`${made.size}.adoc`);
+        const document = createTestDocument(fileNode.id, { contentId: ContentId.create(contentId) });
+        made.set(document.id.value, document);
+        await repo.save(document);
+        return document.id.value;
+      },
+      async contentIdOf(documentId) {
+        const document = await repo.findById(DocumentId.create(documentId));
+        return document?.contentId.value ?? null;
+      },
+      remove: (documentId) => repo.delete(DocumentId.create(documentId)),
+      swap(documentId, expectedContentId, contentId, stage) {
+        const found = made.get(documentId);
+        if (found === undefined) throw new Error('expected a document made by the driver');
+        const document = new Document(found.id, found.fileNodeId, ContentId.create(contentId), found.yjsStateId, found.mimeType);
+        return repo.replaceIfContentId(document, ContentId.create(expectedContentId), stage);
+      },
+    };
   });
 
   async function setupFileNode(name = 'test.adoc'): Promise<FileNode> {

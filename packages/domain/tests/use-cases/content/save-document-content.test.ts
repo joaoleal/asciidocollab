@@ -648,6 +648,23 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
     expect(await inFile()).toBe(SAVED);
   });
 
+  it('lets exactly one of two saves made against the same version land where the file is written directly, refusing the other as changed', async () => {
+    const { useCase, inFile, savesRecorded } = await world({ collaborative: false });
+    const OTHER = '= Chapter\n\nWhat a second tab typed.\n';
+
+    const results = await Promise.all(
+      [SAVED, OTHER].map((text) => useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(text), undefined, textVersion(LOADED))),
+    );
+
+    expect(results.filter((result) => result.success)).toHaveLength(1);
+    const landed = await inFile();
+    expect([SAVED, OTHER]).toContain(landed);
+    expect(results.filter((result) => !result.success)).toEqual([
+      { success: false, error: new TextChangedError(textVersion(landed ?? '')) },
+    ]);
+    expect(await savesRecorded()).toBe(1);
+  });
+
   it('replaces the text as before when the save names no version', async () => {
     const { useCase, live } = await world({ collaborative: true });
     live.typeAtEnd(projectId5, yjsStateId5, AGENT_EDITED, '');

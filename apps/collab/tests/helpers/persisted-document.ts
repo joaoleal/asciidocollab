@@ -51,6 +51,9 @@ export async function persistedDocumentFixture(
     findByFileNodeId: async () => document,
     findByFileNodeIds: async () => [document],
     save: async () => undefined,
+    replaceIfContentId: async () => {
+      throw new Error('The collaboration server never saves a document from a content id it read');
+    },
     delete: async () => undefined,
     deleteMany: async () => undefined,
     findByYjsStateId: async (id) => (id.equals(yjsStateId) ? document : null),

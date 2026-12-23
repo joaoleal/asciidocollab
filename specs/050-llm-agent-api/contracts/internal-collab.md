@@ -44,7 +44,11 @@ earlier try's answer was lost, that try may be in the moved-on text, so the save
 instead, never that nothing was saved. A
 successful save answers the saved text's `Text-Version`, which the next save is made against. A save that names no
 version replaces whatever the document holds, as before; the web editors always name one. Where the file is written
-directly (no collaboration server), the same check runs against the stored file.
+directly (no collaboration server, or bytes that are not text), the same check runs against the stored file, and
+the write is conditional: the document row is matched on the content id read with the file and held while the new
+bytes are staged and renamed into place, then committed with a new content id, as a binary replacement is matched
+on its digest. Of two saves made against the same version, from one API process or several, exactly one lands; the
+other waits for the row, finds the content id changed and is refused with the version the first wrote.
 The `keepalive` saves an editor sends as it closes or the page unloads name the version too. Cross-origin (the dev
 and e2e stacks; production serves web and API on one origin) a `PUT` is preflighted with or without the header, as
 `PUT` is not a CORS-safelisted method, so the header costs no extra request; moving the version into the query would

@@ -5,6 +5,8 @@
  */
 
 import type { StagedFile } from '../../../src/ports/storage/project-file-store';
+import { pause, staging } from './staged-bytes';
+import type { Disk } from './staged-bytes';
 
 /** An asset as the contract sees it. */
 export interface AssetSnapshot {
@@ -34,60 +36,9 @@ export interface AssetRepositoryContractDriver<Read> {
   swap(fileId: string, sizeBytes: bigint, expectedSha256: string, sha256: string, stage: () => Promise<StagedFile>): Promise<boolean>;
 }
 
-/** The bytes a contract test's file holds, as a name, and what happened to them. */
-interface Disk {
-  bytes: string;
-  readonly events: string[];
-}
-
-/**
- * Stages bytes for a contract test's file: placing them records it and keeps the bytes that were there
- * for an undo.
- *
- * @param disk - The file.
- * @param bytes - The new bytes, as a name.
- * @param before - Runs first, while staging: a wait, or a failure.
- * @returns The staging to hand to `swap`.
- */
-function staging(disk: Disk, bytes: string, before: () => Promise<void> = async () => undefined): () => Promise<StagedFile> {
-  return async () => {
-    await before();
-    disk.events.push(`staged ${bytes}`);
-    return {
-      place: async () => {
-        const previous = disk.bytes;
-        disk.bytes = bytes;
-        disk.events.push(`placed ${bytes}`);
-        return {
-          keep: async () => {
-            disk.events.push(`kept ${bytes}`);
-          },
-          undo: async () => {
-            disk.bytes = previous;
-            disk.events.push(`undid ${bytes}`);
-          },
-        };
-      },
-      discard: async () => {
-        disk.events.push(`discarded ${bytes}`);
-      },
-    };
-  };
-}
-
 const OLD_DIGEST = 'a'.repeat(64);
 const NEW_DIGEST = 'b'.repeat(64);
 const THIRD_DIGEST = 'c'.repeat(64);
-
-/**
- * Waits a while, so that a write is still running when another starts.
- *
- * @param ms - How long.
- * @returns Resolves after it.
- */
-async function pause(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /**
  * Registers the contract's tests.
