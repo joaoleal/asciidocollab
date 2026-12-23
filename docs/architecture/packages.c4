@@ -147,7 +147,7 @@ model {
       }
       consentRequests = port 'AgentConsentRequests' {
         summary 'What a consent page is deciding on.'
-        description 'Holds an authorization or device request under an opaque id bound to the signed-in user, between the consent page opening and the decision.'
+        description 'Holds an authorization or device request under an opaque id bound to the signed-in user, between the consent page opening and the decision. With it, AgentConsentDecisions records each authorization request decided (atomic, shared by every API process), so it is decided once.'
       }
       usageCounters = port 'Quota counters' {
         technology 'AgentUsageRepository'
@@ -493,7 +493,7 @@ model {
       // Agents.
       prismaAgentRepos = adapter 'Prisma agent repositories' {
         summary 'Agent rows, quota counters, DPoP replay.'
-        description 'One class per agent repository, notifications included, plus AgentUsageRepository and DpopReplayCache, in PostgreSQL.'
+        description 'One class per agent repository, notifications included, plus AgentUsageRepository, DpopReplayCache and AgentConsentDecisions, in PostgreSQL.'
       }
       memJournal = adapter 'In-memory journal' {
         technology 'InMemoryRevisionJournalStore'

@@ -36,6 +36,7 @@ import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-lo
 import { InMemorySystemSettingRepository } from '../../ports/admin/in-memory-system-setting.repository';
 import { InMemoryAgentAuthorizationCodeRepository } from '../../ports/agent/in-memory-agent-authorization-code.repository';
 import { InMemoryAgentClientRepository } from '../../ports/agent/in-memory-agent-client.repository';
+import { InMemoryAgentConsentDecisions } from '../../ports/agent/in-memory-agent-consent-decisions';
 import { InMemoryAgentConsentRequests } from '../../ports/agent/in-memory-agent-consent-requests';
 import { InMemoryAgentDeviceAuthorizationRepository } from '../../ports/agent/in-memory-agent-device-authorization.repository';
 import { InMemoryAgentGrantRepository } from '../../ports/agent/in-memory-agent-grant.repository';
@@ -168,6 +169,7 @@ export async function oauthWorld() {
   const devices = new InMemoryAgentDeviceAuthorizationRepository();
   const attempts = new InMemoryDeviceCodeAttemptRepository();
   const consentRequests = new InMemoryAgentConsentRequests();
+  const consentDecisions = new InMemoryAgentConsentDecisions();
   const policies = new InMemoryProjectAgentPolicyRepository();
   const members = new InMemoryProjectMemberRepository();
   const streams = new InMemoryStreamRegistry();
@@ -219,6 +221,7 @@ export async function oauthWorld() {
     devices,
     attempts,
     consentRequests,
+    consentDecisions,
     policies,
     members,
     streams,
@@ -236,6 +239,7 @@ export async function oauthWorld() {
     decideConsent: new DecideConsentUseCase({
       startAuthorization,
       consentRequests,
+      consentDecisions,
       devices,
       clients,
       grants,

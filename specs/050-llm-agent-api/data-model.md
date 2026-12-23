@@ -94,6 +94,13 @@ maximum; scopes non-empty; narrowing is the only change allowed without consent 
 
 `(jti, jkt, expiresAt)` unique on `(jti, jkt)`; swept after expiry (research D3).
 
+### AgentConsentDecision
+
+`(requestHash, expiresAt)`, primary key `requestHash`, the SHA-256 of an authorization consent request id. A consent
+request id is stateless (signed), so this row is what makes its decision single-use: approving and denying, or
+approving twice, from two tabs inserts one row, and the decision that does not insert it is refused. Swept with the
+other credentials once the request has expired (`expiresAt` is the decision time plus the request's lifetime).
+
 ---
 
 ## Policy

@@ -191,6 +191,7 @@ import {
   PrismaAgentUsageRepository,
   PrismaDeviceCodeAttemptRepository,
   PrismaDpopReplayCache,
+  PrismaAgentConsentDecisions,
   PrismaNotificationRepository,
   PrismaPendingActionRepository,
   PrismaProjectAgentPolicyRepository,
@@ -567,6 +568,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const replays = new PrismaDpopReplayCache(prisma);
   const policies = new PrismaProjectAgentPolicyRepository(prisma);
   const consentRequests = new SignedAgentConsentRequests(secret);
+  const consentDecisions = new PrismaAgentConsentDecisions(prisma);
   const settings = new InstanceAgentSettings(input.systemSettings, config.agent.defaults);
   const notifications = new PrismaNotificationRepository(prisma);
   const notifyUsers = new NotifyUsersUseCase(notifications, clock);
@@ -596,6 +598,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const decideConsent = new DecideConsentUseCase({
     startAuthorization,
     consentRequests,
+    consentDecisions,
     devices,
     clients,
     grants,
@@ -849,7 +852,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     suspendClient: new SuspendAgentClientUseCase(manage),
     removeClient: new RemoveAgentClientUseCase(manage),
     listClients: new ListAgentClientsUseCase(clients, grants),
-    sweepCredentials: new SweepAgentCredentialsUseCase({ codes, devices, attempts, replays, tokens, clock }),
+    sweepCredentials: new SweepAgentCredentialsUseCase({ codes, devices, attempts, replays, tokens, consentDecisions, clock }),
     sweepGrants: new SweepAgentGrantsUseCase({ grants, endAgentGrant, events: input.events, settings, auditLogs, clock, logger }),
     authorizer,
     listProjects: new ListGrantedProjectsUseCase(reads),

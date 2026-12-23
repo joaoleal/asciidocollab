@@ -1118,6 +1118,17 @@ model DpopProofReplay {
   @@map("dpop_proof_replays")
 }
 
+// The consent requests already decided (by the SHA-256 of their id), so each is decided once: the
+// request id is stateless, and the primary key lets exactly one of two racing decisions insert.
+// Swept once the request has expired.
+model AgentConsentDecision {
+  requestHash String   @id
+  expiresAt   DateTime
+
+  @@index([expiresAt])
+  @@map("agent_consent_decisions")
+}
+
 // A project's agent policy; a missing row reads as the default (disabled).
 model ProjectAgentPolicy {
   projectId                String                 @id @db.Uuid

@@ -112,6 +112,16 @@ function asking(paths: string[]): string {
   return JSON.stringify([{ type: 'asciidocollab_project', projects: [PROJECT.value], paths }]);
 }
 
+/**
+ * Tells whether a decision went through.
+ *
+ * @param result - The decision's answer.
+ * @returns True on success.
+ */
+function succeeded(result: { success: boolean }): boolean {
+  return result.success;
+}
+
 /** One more path pattern than a grant may hold. */
 const TOO_MANY_PATTERNS = Array.from({ length: AGENT_GRANT_MAX_PATH_PATTERNS + 1 }, (_, index) => `docs/${index}/**`);
 
@@ -278,6 +288,51 @@ describe('deciding consent', () => {
     expect(failure(await world.decideConsent.execute(approval('unknown')))).toBe('invalid_request');
     world.clock.advance(600_000);
     expect(failure(await world.decideConsent.execute(approval(requestId)))).toBe('invalid_request');
+  });
+
+  describe('a request decided twice', () => {
+    const ALREADY = 'The consent request was already decided.';
+
+    it('refuses a second approval, issuing no second grant or code', async () => {
+      const world = await oauthWorld();
+      const requestId = await open(world);
+      expect(succeeded(await world.decideConsent.execute(approval(requestId)))).toBe(true);
+      const again = await world.decideConsent.execute(approval(requestId));
+      expect(again).toEqual({ success: false, error: expect.objectContaining({ code: 'invalid_request', description: ALREADY }) });
+      expect(await world.grants.listForUser(USER)).toHaveLength(1);
+    });
+
+    it('refuses an approval after a denial, and a denial after an approval', async () => {
+      const world = await oauthWorld();
+      const denied = await open(world);
+      expect(succeeded(await world.decideConsent.execute(approval(denied, { approve: false })))).toBe(true);
+      expect(failure(await world.decideConsent.execute(approval(denied)))).toBe('invalid_request');
+      expect(await world.grants.listForUser(USER)).toEqual([]);
+
+      const approved = await open(world);
+      expect(succeeded(await world.decideConsent.execute(approval(approved)))).toBe(true);
+      expect(failure(await world.decideConsent.execute(approval(approved, { approve: false })))).toBe('invalid_request');
+    });
+
+    it('lets exactly one of decisions racing in two tabs stand', async () => {
+      const world = await oauthWorld();
+      const requestId = await open(world);
+      const answers = await Promise.all([
+        world.decideConsent.execute(approval(requestId)),
+        world.decideConsent.execute(approval(requestId, { approve: false })),
+        world.decideConsent.execute(approval(requestId)),
+      ]);
+      expect(answers.filter((answer) => answer.success)).toHaveLength(1);
+      const grants = await world.grants.listForUser(USER);
+      expect(grants.length).toBeLessThanOrEqual(1);
+    });
+
+    it('still lets a refused choice be corrected on the same request', async () => {
+      const world = await oauthWorld();
+      const requestId = await open(world);
+      expect(failure(await world.decideConsent.execute(approval(requestId, { scopes: [] })))).toBe('invalid_request');
+      expect(succeeded(await world.decideConsent.execute(approval(requestId)))).toBe(true);
+    });
   });
 
   it('validates the stored request again: a client suspended meanwhile gets nothing', async () => {

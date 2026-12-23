@@ -8,6 +8,7 @@ import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AgentAuthorizationCodeRepository } from '../../ports/agent/agent-authorization-code.repository';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
+import type { AgentConsentDecisions } from '../../ports/agent/agent-consent-decisions';
 import type { AgentConsentRequests } from '../../ports/agent/agent-consent-requests';
 import type { AgentDeviceAuthorizationRepository } from '../../ports/agent/agent-device-authorization.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
@@ -28,6 +29,7 @@ import { ValidationError } from '../../errors/common/validation-error';
 import { recordAuditSuccess } from '../audit-recording';
 import { oauthFailure, refuseUnauthorizedClient, refuseWhileAgentsOff } from './oauth-request';
 import type { AgentServerAddresses } from './oauth-request';
+import { CONSENT_REQUEST_TTL_MS } from './start-authorization';
 import type { StartAuthorizationUseCase } from './start-authorization';
 
 /** Milliseconds in a day. */
@@ -67,6 +69,8 @@ export interface DecideConsentDependencies {
   readonly startAuthorization: StartAuthorizationUseCase;
   /** Open consent requests. */
   readonly consentRequests: AgentConsentRequests;
+  /** The consent requests already decided, so each is decided once. */
+  readonly consentDecisions: AgentConsentDecisions;
   /** Device authorizations, for the device flow. */
   readonly devices: AgentDeviceAuthorizationRepository;
   /** Registered clients. */
@@ -120,6 +124,15 @@ export interface ConsentRequestDetails extends RequestedAccess {
 }
 
 /**
+ * Answers a decision of a consent request that was decided before, in this tab or another.
+ *
+ * @returns The refusal to show on the page.
+ */
+function alreadyDecided(): Result<never, AgentOAuthError> {
+  return oauthFailure('invalid_request', 'The consent request was already decided.');
+}
+
+/**
  * Appends query parameters to a redirect URI that may already carry some.
  *
  * @param base - The registered redirect URI.
@@ -164,21 +177,27 @@ export class DecideConsentUseCase {
       const request = validated.value;
       const answer = (query: Record<string, string | null>): string =>
         withQuery(request.redirectUri, { ...query, state: request.state, iss: this.deps.addresses.issuer });
-      if (!decision.approve) return { success: true, value: { redirectTo: answer({ error: 'access_denied' }) } };
-      const grant = await this.createGrant(decision, request);
-      if (!grant.success) return grant;
+      if (!decision.approve) {
+        if (!(await this.decideOnce(decision.requestId, now))) return alreadyDecided();
+        return { success: true, value: { redirectTo: answer({ error: 'access_denied' }) } };
+      }
+      const prepared = await this.prepareGrant(decision, request);
+      if (!prepared.success) return prepared;
+      // Checked first, so a refused choice can be corrected on the same page; claimed before anything is stored.
+      if (!(await this.decideOnce(decision.requestId, now))) return alreadyDecided();
+      const grant = await this.storeGrant(decision, request, prepared.value);
       const code = newCredential();
       await this.deps.codes.save({
         id: randomUUID(),
         codeHash: hashCredential(code),
         agentClientId: request.client.id,
         userId: decision.userId,
-        grantId: grant.value.id,
+        grantId: grant.id,
         requested: {
-          scopes: grant.value.scopes,
-          projectIds: grant.value.liveProjectIds(),
-          pathPatterns: grant.value.pathPatterns.map((pattern) => pattern.value),
-          expiresAt: grant.value.expiresAt,
+          scopes: grant.scopes,
+          projectIds: grant.liveProjectIds(),
+          pathPatterns: grant.pathPatterns.map((pattern) => pattern.value),
+          expiresAt: grant.expiresAt,
         },
         redirectUri: request.redirectUri,
         codeChallenge: request.codeChallenge,
@@ -288,6 +307,17 @@ export class DecideConsentUseCase {
   }
 
   /**
+   * Records an authorization request as decided, unless it already was.
+   *
+   * @param requestId - The id the consent page carries.
+   * @param now - The time of the decision; the record lives as long as the request could.
+   * @returns True when this decision is the request's one.
+   */
+  private async decideOnce(requestId: string, now: Date): Promise<boolean> {
+    return this.deps.consentDecisions.decideOnce(hashCredential(requestId), new Date(now.getTime() + CONSENT_REQUEST_TTL_MS));
+  }
+
+  /**
    * Checks that the decision only narrows the request, then creates and audits the grant.
    *
    * @param decision - The user's answer.
@@ -295,6 +325,20 @@ export class DecideConsentUseCase {
    * @returns The new grant, or why it cannot be created.
    */
   private async createGrant(decision: ConsentDecision, requested: RequestedAccess): Promise<Result<AgentGrant, DecisionError>> {
+    const prepared = await this.prepareGrant(decision, requested);
+    if (!prepared.success) return prepared;
+    return { success: true, value: await this.storeGrant(decision, requested, prepared.value) };
+  }
+
+  /**
+   * Checks that the decision only narrows the request and that every chosen project allows agents, and
+   * builds the grant without storing it.
+   *
+   * @param decision - The user's answer.
+   * @param requested - What the client asked for.
+   * @returns The grant to store, or why it cannot be created.
+   */
+  private async prepareGrant(decision: ConsentDecision, requested: RequestedAccess): Promise<Result<AgentGrant, DecisionError>> {
     const now = this.deps.clock.now();
     const narrowing = this.checkNarrowing(decision, requested, now);
     if (!narrowing.success) return narrowing;
@@ -333,6 +377,18 @@ export class DecideConsentUseCase {
       },
       { at: now, maxLifetimeMs: defaults.maxGrantLifetimeDays * DAY_MS },
     );
+    return { success: true, value: grant };
+  }
+
+  /**
+   * Stores and audits a prepared grant.
+   *
+   * @param decision - The user's answer.
+   * @param requested - What the client asked for.
+   * @param grant - The grant the decision allows.
+   * @returns The stored grant.
+   */
+  private async storeGrant(decision: ConsentDecision, requested: RequestedAccess, grant: AgentGrant): Promise<AgentGrant> {
     await this.deps.grants.save(grant);
     await recordAuditSuccess(
       this.deps.auditLogs,
@@ -347,15 +403,15 @@ export class DecideConsentUseCase {
           agentClientId: requested.client.id.value,
           agentName: requested.client.name,
           scopes: [...grant.scopes],
-          projectIds: projectIds.map((projectId) => projectId.value),
-          pathPatterns: [...pathPatterns],
+          projectIds: grant.liveProjectIds().map((projectId) => projectId.value),
+          pathPatterns: grant.pathPatterns.map((pattern) => pattern.value),
           expiresAt: grant.expiresAt.toISOString(),
         },
         ...(decision.context === undefined ? {} : { context: decision.context }),
       },
       this.deps.logger,
     );
-    return { success: true, value: grant };
+    return grant;
   }
 
   /**

@@ -38,6 +38,10 @@ The public base URL is the existing `ASCIIDOCOLLAB_API_FRONTEND_URL` setting. It
 `POST /oauth/authorize/decision` — browser session + origin check (SEC-011). Body: `{ requestId, approve, scopes,
 projects, paths, expiresAt, allowRequestsFromEditors }`; may only narrow what was requested. Response `200 { redirectTo }`
 (the page navigates by script, SEC-012) with `code`, `state` and `iss` (RFC 9207), or `error=access_denied`.
+A request is decided once: the first approval or denial to be recorded stands, and any other decision of the same
+`requestId`, from another tab or a resubmission, answers `400 { error: { code: 'invalid_request', message: 'The
+consent request was already decided.' } }` and creates nothing (like a device request decided elsewhere). A decision
+refused for its choices (a widened scope, a disabled project) decides nothing, so the page may correct and resend it.
 Rate limit: `decision`.
 
 ## Device authorization (RFC 8628)

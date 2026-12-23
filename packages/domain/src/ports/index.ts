@@ -289,6 +289,7 @@ export type { DpopProofVerifier, DpopProofExpectations, VerifiedDpopProof } from
 export type { DpopReplayCache } from './agent/dpop-replay-cache';
 export type { DpopNonceIssuer } from './agent/dpop-nonce-issuer';
 export type { AgentConsentRequests, AuthorizationQuery, PendingConsent } from './agent/agent-consent-requests';
+export type { AgentConsentDecisions } from './agent/agent-consent-decisions';
 export { utcDay } from './agent/agent-usage.repository';
 
 // notification/

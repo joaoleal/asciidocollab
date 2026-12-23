@@ -1,3 +1,4 @@
+import type { AgentConsentDecisions } from '../../ports/agent/agent-consent-decisions';
 import type { AgentAuthorizationCodeRepository } from '../../ports/agent/agent-authorization-code.repository';
 import type { AgentDeviceAuthorizationRepository } from '../../ports/agent/agent-device-authorization.repository';
 import type { AgentTokenRepository } from '../../ports/agent/agent-token.repository';
@@ -17,6 +18,8 @@ export interface AgentCredentialSweep {
   readonly dpopReplays: number;
   /** Expired access and refresh tokens. */
   readonly tokens: number;
+  /** Records of consent requests decided, once the requests expired. */
+  readonly consentDecisions: number;
 }
 
 /** The credential stores a sweep empties of expired rows. */
@@ -31,13 +34,15 @@ export interface SweepAgentCredentialsDependencies {
   readonly replays: DpopReplayCache;
   /** Stored tokens. */
   readonly tokens: AgentTokenRepository;
+  /** Decided consent requests. */
+  readonly consentDecisions: AgentConsentDecisions;
   /** The time of the sweep. */
   readonly clock: Clock;
 }
 
 /**
  * Deletes every expired short-lived credential row: authorization codes, device authorizations,
- * wrong-code counters, DPoP replay records and tokens. Nothing deleted here is still usable, so the sweep
+ * wrong-code counters, DPoP replay records, tokens and the records of decided consent requests. Nothing deleted here is still usable, so the sweep
  * only keeps the tables small; every credential is also refused on its own expiry when presented.
  */
 export class SweepAgentCredentialsUseCase {
@@ -60,6 +65,7 @@ export class SweepAgentCredentialsUseCase {
       deviceCodeAttempts: await this.deps.attempts.expireBefore(now),
       dpopReplays: await this.deps.replays.expireBefore(now),
       tokens: await this.deps.tokens.expireBefore(now),
+      consentDecisions: await this.deps.consentDecisions.expireBefore(now),
     };
   }
 }

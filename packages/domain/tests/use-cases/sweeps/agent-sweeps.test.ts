@@ -26,7 +26,7 @@ function grantSweep(world: OAuthWorld): SweepAgentGrantsUseCase {
 }
 
 describe('sweeping agent credentials', () => {
-  it('deletes expired codes, device authorizations, replay records and tokens, and nothing live', async () => {
+  it('deletes expired codes, device authorizations, replay records, tokens and consent decisions, and nothing live', async () => {
     const world = await oauthWorld();
     const replays = new InMemoryDpopReplayCache();
     const { tokens } = await connectedAgent(world);
@@ -42,11 +42,16 @@ describe('sweeping agent credentials', () => {
       attempts: world.attempts,
       replays,
       tokens: world.tokens,
+      consentDecisions: world.consentDecisions,
       clock: world.clock,
     });
-    expect(await sweep.execute()).toEqual({ authorizationCodes: 0, deviceAuthorizations: 0, deviceCodeAttempts: 0, dpopReplays: 0, tokens: 0 });
+    expect(await sweep.execute()).toEqual({
+      authorizationCodes: 0, deviceAuthorizations: 0, deviceCodeAttempts: 0, dpopReplays: 0, tokens: 0, consentDecisions: 0,
+    });
     world.clock.advance(600_000);
-    expect(await sweep.execute()).toEqual({ authorizationCodes: 1, deviceAuthorizations: 1, deviceCodeAttempts: 0, dpopReplays: 1, tokens: 1 });
+    expect(await sweep.execute()).toEqual({
+      authorizationCodes: 1, deviceAuthorizations: 1, deviceCodeAttempts: 0, dpopReplays: 1, tokens: 1, consentDecisions: 1,
+    });
     expect(await world.tokens.findByHash(hashCredential(tokens.accessToken))).toBeNull();
     expect(await world.tokens.findByHash(hashCredential(tokens.refreshToken ?? ''))).not.toBeNull();
   });

@@ -457,6 +457,38 @@ describe('agent authorization server', () => {
     expect(response.statusCode).toBe(401);
   });
 
+  it('decides a consent request once: a second answer from another tab is refused and nothing more is issued', async () => {
+    const query = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: REDIRECT_URI,
+      scope: 'projects:read',
+      state: 'twice',
+      code_challenge: base64url(createHash('sha256').update(base64url(randomBytes(32))).digest()),
+      code_challenge_method: 'S256',
+      resource: AGENT_RESOURCE,
+    });
+    const authorize = await app.inject({ method: 'GET', url: `/oauth/authorize?${query}`, headers: { cookie: adminCookie } });
+    const requestId = new URL(String(authorize.headers.location)).searchParams.get('requestId') ?? '';
+    const decide = (approve: boolean) =>
+      app.inject({
+        method: 'POST',
+        url: '/oauth/authorize/decision',
+        headers: { cookie: adminCookie },
+        payload: { requestId, approve, scopes: ['projects:read'], projects: [projectId], expiresAt: new Date(Date.now() + 86_400_000).toISOString() },
+      });
+    const grantsBefore = await testContext.client.agentGrant.count();
+
+    const answers = await Promise.all([decide(true), decide(false), decide(true)]);
+
+    expect(answers.map(({ statusCode }) => statusCode).toSorted()).toEqual([200, 400, 400]);
+    for (const refused of answers.filter(({ statusCode }) => statusCode === 400)) {
+      expect(refused.json()).toEqual({ error: { code: 'invalid_request', message: 'The consent request was already decided.' } });
+    }
+    expect((await testContext.client.agentGrant.count()) - grantsBefore).toBeLessThanOrEqual(1);
+    expect(await testContext.client.agentConsentDecision.count()).toBeGreaterThan(0);
+  });
+
   it('ends the grant when a token is presented with a proof from another key', async () => {
     const key = newProofKey();
     const tokens = await connectWithCode(key);
@@ -585,6 +617,20 @@ describe('agent authorization server', () => {
       const call = await probe(serverKey, exchanged.access_token);
       expect(call.statusCode).toBe(200);
       expect(call.json()).toMatchObject({ via: 'mcp' });
+    });
+
+    it('takes the proof of a GET or DELETE on the MCP URL, and refuses one of another method or address', async () => {
+      const agentKey = newProofKey();
+      const mcp = await connectWithCode(agentKey, MCP_RESOURCE);
+      const forwarded = (method: string, url = MCP_RESOURCE) => proofFor(agentKey, method, url, undefined, mcp.access_token);
+
+      const listening = await exchange(newProofKey(), mcp.access_token, forwarded('GET'));
+      const ending = await exchange(newProofKey(), mcp.access_token, forwarded('DELETE'));
+      const put = await exchange(newProofKey(), mcp.access_token, forwarded('PUT'));
+      const elsewhere = await exchange(newProofKey(), mcp.access_token, forwarded('GET', AGENT_RESOURCE));
+
+      expect([listening.statusCode, ending.statusCode, put.statusCode, elsewhere.statusCode]).toEqual([200, 200, 400, 400]);
+      expect(put.json()).toMatchObject({ error: 'invalid_grant' });
     });
 
     it('never lets the MCP token itself call the agent interface', async () => {

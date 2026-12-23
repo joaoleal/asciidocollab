@@ -686,6 +686,14 @@ CREATE TABLE "dpop_proof_replays" (
 );
 
 -- CreateTable
+CREATE TABLE "agent_consent_decisions" (
+    "requestHash" TEXT NOT NULL,
+    "expiresAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "agent_consent_decisions_pkey" PRIMARY KEY ("requestHash")
+);
+
+-- CreateTable
 CREATE TABLE "project_agent_policies" (
     "projectId" UUID NOT NULL,
     "mode" "ProjectAgentPolicyMode" NOT NULL DEFAULT 'DISABLED',
@@ -1085,6 +1093,9 @@ CREATE INDEX "agent_tokens_subjectTokenId_idx" ON "agent_tokens"("subjectTokenId
 
 -- CreateIndex
 CREATE INDEX "dpop_proof_replays_expiresAt_idx" ON "dpop_proof_replays"("expiresAt");
+
+-- CreateIndex
+CREATE INDEX "agent_consent_decisions_expiresAt_idx" ON "agent_consent_decisions"("expiresAt");
 
 -- CreateIndex
 CREATE INDEX "proposals_projectId_idx" ON "proposals"("projectId");
