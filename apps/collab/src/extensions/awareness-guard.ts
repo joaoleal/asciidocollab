@@ -19,7 +19,8 @@ const MAX_BOUND_CLIENT_IDS_PER_CONNECTION = 32;
 /**
  * How long a client id stays bound to its user after its last accepted state. Live clients renew their
  * state every 15 seconds, so only clients that are away age; this outlasts a reconnect, a room being
- * unloaded and loaded again, and a laptop lid closed over lunch, while keeping the binding table small.
+ * unloaded and loaded again, and a short loss of network, while keeping the binding table small. An id
+ * that expires is a random one again, and a client that finds it taken moves on.
  */
 export const CLIENT_ID_BINDING_MS = 10 * 60_000;
 

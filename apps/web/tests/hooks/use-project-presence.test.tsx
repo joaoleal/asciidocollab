@@ -303,6 +303,7 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
   test("moves its awareness to a fresh id when the server says the id is taken, until it unmounts", () => {
     const handlers = new Map<string, Set<(payload?: unknown) => void>>();
     let awareness: Awareness | null = null;
+    const provided: { document?: Y.Doc } = {};
     const tell = (payload: string): void => { for (const handler of handlers.get('stateless') ?? []) handler({ payload }); };
     const { unmount } = renderHook(() =>
       useProjectPresence({
@@ -311,6 +312,7 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
         user: { userId: 'u-local', name: 'Me' },
         openFileNodeId: null,
         createProvider: ({ document }) => {
+          provided.document = document;
           awareness = new Awareness(document);
           return {
             awareness,
@@ -328,6 +330,8 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
     act(() => { tell(awarenessIdTakenMessage(before)); });
 
     expect(created.clientID).not.toBe(before);
+    // The provider's document carries the id too: the provider syncs and says goodbye under it.
+    expect(provided.document?.clientID).toBe(created.clientID);
     expect(created.getLocalState()).toEqual(expect.objectContaining({ user: expect.objectContaining({ userId: 'u-local' }) }));
 
     unmount();

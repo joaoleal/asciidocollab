@@ -32,12 +32,21 @@ describe('keepOwnAwarenessId', () => {
   let peer: Awareness;
   /** The states this client sent under each id. */
   let sent: Map<number, unknown[]>;
+  /** What a test creates besides, destroyed after it whether it passes or not. */
+  let created: Array<{ destroy(): void }>;
+
+  /** Keeps `thing` for destruction after the test. */
+  function made<T extends { destroy(): void }>(thing: T): T {
+    created.push(thing);
+    return thing;
+  }
 
   beforeEach(() => {
     document = new Y.Doc();
     awareness = new Awareness(document);
     peer = new Awareness(new Y.Doc());
     sent = new Map();
+    created = [];
     // As the collab server relays: a removal (a null state) never reaches peers while the connection is open.
     awareness.on('update', ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }) => {
       const relayed = [...added, ...updated, ...removed].filter((clientId) => awareness.getStates().has(clientId));
@@ -50,6 +59,7 @@ describe('keepOwnAwarenessId', () => {
   });
 
   afterEach(() => {
+    for (const thing of created.splice(0)) thing.destroy();
     stop();
     awareness.destroy();
     peer.destroy();
@@ -95,7 +105,7 @@ describe('keepOwnAwarenessId', () => {
 
   test("moves to a fresh id, keeping its own state, when a peer's state arrives under its id", () => {
     const before = awareness.clientID;
-    const squatter = new Awareness(new Y.Doc());
+    const squatter = made(new Awareness(made(new Y.Doc())));
     squatter.clientID = before;
     for (let tick = 0; tick < 5; tick += 1) squatter.setLocalState({ user: { userId: 'u-eve', name: `Eve ${tick}` } });
 
@@ -105,13 +115,12 @@ describe('keepOwnAwarenessId', () => {
     expect(awareness.getLocalState()).toEqual(ada);
     // The state under the old id is the peer's now, and still drawn.
     expect(awareness.getStates().get(before)).toEqual({ user: { userId: 'u-eve', name: 'Eve 4' } });
-    squatter.destroy();
   });
 
   test('follows the document when Yjs gives it a new id after seeing its own used by another client', () => {
     document.getText('codemirror').insert(0, 'mine');
     // Another document writing under this document's id, further than this one has: Yjs sees a clash.
-    const other = new Y.Doc();
+    const other = made(new Y.Doc());
     other.clientID = document.clientID;
     other.getText('codemirror').insert(0, 'somebody else');
     const before = document.clientID;
@@ -124,17 +133,15 @@ describe('keepOwnAwarenessId', () => {
     expect(drawnByPeer()).toEqual(new Map([[awareness.clientID, ada]]));
     expect(peer.getStates().get(before)).toEqual({});
     expect(awareness.getStates().has(before)).toBe(false);
-    other.destroy();
   });
 
   test('is drawn once by peers however many times Yjs changes its id', () => {
     for (let clash = 0; clash < 4; clash += 1) {
       document.getText('codemirror').insert(0, 'mine');
-      const other = new Y.Doc();
+      const other = made(new Y.Doc());
       other.clientID = document.clientID;
       other.getText('codemirror').insert(0, 'somebody else, further along');
       Y.applyUpdate(document, Y.encodeStateAsUpdate(other));
-      other.destroy();
     }
 
     expect(drawnByPeer()).toEqual(new Map([[awareness.clientID, ada]]));

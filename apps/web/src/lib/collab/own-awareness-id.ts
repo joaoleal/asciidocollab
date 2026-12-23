@@ -130,7 +130,7 @@ export function keepOwnAwarenessId(document: Y.Doc, awareness: MovableAwareness,
       own = awareness.getLocalState();
       return;
     }
-    if (origin !== MOVED_AWAY && [...added, ...updated].includes(awareness.clientID)) renew(false);
+    if ([...added, ...updated].includes(awareness.clientID)) renew(false);
   };
   const onStateless = (event?: unknown): void => {
     if (typeof event !== 'object' || event === null || !('payload' in event)) return;
