@@ -1,7 +1,8 @@
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { YjsStateStore } from '@asciidocollab/domain';
 import { ProjectId, YjsStateId } from '@asciidocollab/domain';
+import { writeFileAtomically } from './write-file-atomically';
 
 /** Filesystem implementation of YjsStateStore. States stored under storageRoot/<projectId>/.collab/<yjsStateId>. */
 export class FilesystemYjsStateStore implements YjsStateStore {
@@ -27,12 +28,12 @@ export class FilesystemYjsStateStore implements YjsStateStore {
     }
   }
 
-  /** Saves Yjs state bytes for the given project document, creating the storage directory on first use. */
+  /** Atomically saves Yjs state bytes for the given project document, creating the storage directory on first use. */
   async save(projectId: ProjectId, yjsStateId: YjsStateId, state: Buffer): Promise<void> {
     const collabDirectory = this.collabDirectory(projectId);
     await mkdir(collabDirectory, { recursive: true });
     const statePath = this.statePath(projectId, yjsStateId);
-    await writeFile(statePath, state);
+    await writeFileAtomically(statePath, state);
   }
 
   /** Removes the state file for a single document. */

@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fileTreeEventBusPlugin } from '../../src/plugins/file-tree-event-bus';
 import { eventsRoutes } from '../../src/routes/projects/events';
 import { decorateApp } from '../helpers/decorate-app';
+import { waitUntil } from '../helpers/wait-until';
 
 // Mock requireAuth and project member check
 jest.mock('../../src/plugins/require-auth', () => ({
@@ -57,28 +58,19 @@ describe('GET /projects/:projectId/events', () => {
     const app = await buildTestServer(true);
 
     // SSE connections keep open, so we test headers without waiting for the full response
-    let statusCode: number;
-    let headers: Record<string, string>;
-
-    const request = app.inject({
+    const pending = app.inject({
       method: 'GET',
       url: '/projects/770e8400-e29b-41d4-a716-446655440003/events',
     });
+    // The stream stays open until the client goes away, so end it to read the response.
+    await waitUntil(() => jest.mocked(app.gitOperationWatcher.watchActive).mock.calls.length > 0);
+    openRequests[0].emit('close');
+    openReplies[0].end();
+    const response = await pending;
 
-    // The SSE connection will eventually timeout in test, but we can check early headers
-    // by using a timeout
-    const timeoutResult = await Promise.race([
-      request,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 100)),
-    ]);
-
-    if (timeoutResult) {
-      statusCode = timeoutResult.statusCode;
-      headers = timeoutResult.headers as Record<string, string>;
-      expect(statusCode).toBe(200);
-      expect(headers['content-type']).toMatch(/text\/event-stream/i);
-      expect(headers['cache-control']).toMatch(/no-cache/i);
-    }
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toMatch(/text\/event-stream/i);
+    expect(response.headers['cache-control']).toMatch(/no-cache/i);
 
     await app.close();
   });
@@ -87,12 +79,14 @@ describe('GET /projects/:projectId/events', () => {
     const app = await buildTestServer(true);
     const subscribeSpy = jest.spyOn(app.fileTreeEventBus, 'subscribe');
 
-    const request = app.inject({
+    const pending = app.inject({
       method: 'GET',
       url: '/projects/770e8400-e29b-41d4-a716-446655440003/events',
     });
-
-    await Promise.race([request, new Promise((resolve) => setTimeout(resolve, 100))]);
+    await waitUntil(() => jest.mocked(app.gitOperationWatcher.watchActive).mock.calls.length > 0);
+    openRequests[0].emit('close');
+    openReplies[0].end();
+    await pending;
 
     expect(subscribeSpy).toHaveBeenCalledWith('770e8400-e29b-41d4-a716-446655440003', expect.any(Function));
     // A git operation may already be under way when the client connects.
@@ -108,7 +102,7 @@ describe('GET /projects/:projectId/events', () => {
     const setIntervalSpy = jest.spyOn(globalThis, 'setInterval');
 
     const pending = app.inject({ method: 'GET', url: `/projects/${projectId}/events` });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitUntil(() => setIntervalSpy.mock.calls.some(([, delay]) => delay === 30_000));
 
     app.fileTreeEventBus.emit(projectId, { type: 'content-changed', fileNodeId: 'node-9' });
 

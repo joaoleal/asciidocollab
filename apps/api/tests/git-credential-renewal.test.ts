@@ -14,6 +14,7 @@ import type { GitOAuthProviderConfig } from '../src/config/schema-git';
 import { decorateApp } from './helpers/decorate-app';
 import { startTestContainer, stopTestContainer, type TestContainer } from './helpers/prisma-test-container';
 import { StandInTokenEndpoint } from './helpers/stand-in-token-endpoint';
+import { waitUntil } from './helpers/wait-until';
 
 const MINUTE_MS = 60_000;
 /** How often the renewal tries to store new tokens before it answers the request. */
@@ -49,15 +50,6 @@ function renewalsFailingToStore(
     },
   };
   return renewals;
-}
-
-/** Waits until `condition` holds, for ten seconds at most. */
-async function eventually(condition: () => Promise<boolean> | boolean): Promise<void> {
-  const giveUpAt = Date.now() + 10_000;
-  while (!(await condition())) {
-    if (Date.now() > giveUpAt) throw new Error('the condition never held');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
 }
 
 describe('renewing the access token of a guided connection', () => {
@@ -260,7 +252,7 @@ describe('renewing the access token of a guided connection', () => {
     endpoint.delayMs = 300;
 
     const renewing = renew();
-    while (endpoint.requests.length === 0) await new Promise((resolve) => setTimeout(resolve, 10));
+    await waitUntil(() => endpoint.requests.length > 0);
     await store.save(projectId, { token: 'typed-in-token', provider: GitProvider.create('gitlab'), createdByUserId: ownerId });
 
     expect(await renewing).toEqual({ outcome: 'usable' });
@@ -286,7 +278,7 @@ describe('renewing the access token of a guided connection', () => {
 
       expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
 
-      await eventually(async () => (await storedToken()) === 'access-token-1');
+      await waitUntil(async () => (await storedToken()) === 'access-token-1');
       expect(endpoint.requests).toHaveLength(1);
       expect(await renew(patient)).toEqual({ outcome: 'usable' });
       await patient.close();
@@ -309,7 +301,7 @@ describe('renewing the access token of a guided connection', () => {
 
       expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
 
-      await eventually(async () => (await storedToken()) === 'access-token-1');
+      await waitUntil(async () => (await storedToken()) === 'access-token-1');
       expect(logged.join('\n')).not.toContain('were lost');
       await patient.close();
     });
@@ -328,7 +320,7 @@ describe('renewing the access token of a guided connection', () => {
 
       expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
 
-      await eventually(() => logged.some((line) => line.includes('were lost')));
+      await waitUntil(() => logged.some((line) => line.includes('were lost')));
       expect(tookOver).toBe(true);
       expect(logged.join('\n')).not.toContain('stored after all');
       await patient.close();
@@ -342,11 +334,11 @@ describe('renewing the access token of a guided connection', () => {
       const patient = await serve(endpointUrl, undefined, { renewals, storeRetry: { intervalMs: 10, giveUpAfterMs: 3000 } });
 
       expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
-      await eventually(() => renewals.attempts >= STORE_ATTEMPTS_BEFORE_ANSWERING + 2);
+      await waitUntil(() => renewals.attempts >= STORE_ATTEMPTS_BEFORE_ANSWERING + 2);
 
       // Past the lapse of the claim as it was first taken, but not of the claim as it was held since.
       expect(await real.claim(projectId, new Date(claimedAround + 61_500))).toBeNull();
-      await eventually(() => logged.some((line) => line.includes('were lost')));
+      await waitUntil(() => logged.some((line) => line.includes('were lost')));
       await patient.close();
     });
 
@@ -363,7 +355,7 @@ describe('renewing the access token of a guided connection', () => {
 
       expect(await renew(patient)).toEqual({ outcome: 'unavailable' });
 
-      await eventually(() => logged.some((line) => line.includes('were lost')));
+      await waitUntil(() => logged.some((line) => line.includes('were lost')));
       const claim = await new PrismaGitCredentialRenewals(container.client, encryption).claim(projectId, new Date());
       expect(claim).not.toBeNull();
       const said = logged.join('\n');

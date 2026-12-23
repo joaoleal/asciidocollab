@@ -2,6 +2,7 @@ import { FilePath } from '@asciidocollab/domain';
 import { replaceDocumentContent } from '../src/apply-edits';
 import { flushProjectWritebacks } from '../src/flush-writebacks';
 import { editInSession, persistedDocumentFixture } from './helpers/persisted-document';
+import { waitUntil } from './helpers/wait-until';
 
 const BEFORE = '= Guide\n\nIntroduction\n\nClosing words\n';
 const AFTER = '= Guide\n\nIntroduction from the remote\n\nClosing words\n';
@@ -87,6 +88,10 @@ describe('typing in an open document between git finishing and its result reachi
       project.startGit();
       await project.gitWrites(AFTER);
       await project.typeAfter('Closing words', ' typed');
+      await waitUntil(async () => {
+        const persisted = await project.persistedText();
+        return persisted?.includes('Closing words typed') ?? false;
+      });
       await project.letWritebacksRun();
 
       expect(await project.fileText('/intro.adoc')).toBe(AFTER);
@@ -119,7 +124,7 @@ describe('typing in an open document between git finishing and its result reachi
       expect(await project.fileText('/intro.adoc')).toBe(BEFORE);
 
       project.endGit();
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await waitUntil(async () => (await project.fileText('/intro.adoc')) !== BEFORE);
 
       expect(await project.fileText('/intro.adoc')).toContain('Closing words typed');
     } finally {
