@@ -108,6 +108,29 @@ describe('accepting', () => {
     expect(result.current.canUndo).toBe(false);
   });
 
+  it.each([
+    ['is refused', () => fetchMock.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: { code: 'git_operation_in_progress', message: 'Git is busy.' } }) })],
+    ['gets no answer', () => fetchMock.mockRejectedValueOnce(new Error('Git is busy.'))],
+  ])('offers Undo again for what is left when an undo %s', async (_how, fail) => {
+    const ids = Array.from({ length: 401 }, (_, index) => `s${index}`);
+    for (const part of [ids.slice(0, 200), ids.slice(200, 400), ids.slice(400)]) {
+      fetchMock.mockResolvedValueOnce(answer({ ...accepted('a'), accepted: part.flatMap((id) => accepted(id).accepted) }));
+    }
+    fetchMock.mockResolvedValueOnce(answer({ undone: 1, left: [] }));
+    fail();
+    fetchMock.mockResolvedValue(answer({ undone: 200, left: [] }));
+    const result = start();
+    await act(() => result.current.accept(seen(...ids)));
+    await act(() => result.current.undo());
+    expect(result.current.notice).toEqual({ kind: 'undone', undone: 1, left: 0, error: 'Git is busy.' });
+    expect(result.current.canUndo).toBe(true);
+    await act(() => result.current.undo());
+    expect(bodyOf(5)).toMatchObject({ changes: { length: 200, 0: { range: 's200' } } });
+    expect(bodyOf(6)).toMatchObject({ changes: { length: 200, 0: { range: 's0' } } });
+    expect(result.current.notice).toEqual({ kind: 'undone', undone: 400, left: 0, error: null });
+    expect(result.current.canUndo).toBe(false);
+  });
+
   it('says what went wrong on an HTTP error, keeping what was applied before it', async () => {
     fetchMock
       .mockResolvedValueOnce(answer(ACCEPTED))

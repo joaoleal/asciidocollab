@@ -47,6 +47,13 @@ interface TypedName {
 
 const NOBODY: Candidates = { people: [], agents: [] };
 
+/** The candidates still fitting a longer name than they were asked for, until the server answers for it. */
+function stillFitting({ people, agents }: Candidates, query: string): Candidates {
+  const typed = query.trim().toLowerCase();
+  const fits = ({ label }: Candidate): boolean => label.toLowerCase().includes(typed);
+  return { people: people.filter((candidate) => fits(candidate)), agents: agents.filter((candidate) => fits(candidate)) };
+}
+
 /** Turns the answer of the server into list entries. */
 function toCandidates({ members, agents }: MentionCandidatesDto): Candidates {
   return {
@@ -144,7 +151,7 @@ export interface MentionPicker {
 export function useMentionPicker({ projectId, field, text, onText }: MentionPickerOptions): MentionPicker {
   const listId = useId();
   const [typed, setTyped] = useState<TypedName | null>(null);
-  const [found, setFound] = useState<Candidates>(NOBODY);
+  const [answer, setAnswer] = useState<Candidates & { query: string }>({ ...NOBODY, query: '' });
   const [failed, setFailed] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const picked = useRef<Candidate[]>([]);
@@ -163,7 +170,7 @@ export function useMentionPicker({ projectId, field, text, onText }: MentionPick
 
   const close = useCallback(() => {
     setTyped(null);
-    setFound(NOBODY);
+    setAnswer({ ...NOBODY, query: '' });
     setFailed(false);
   }, []);
 
@@ -182,7 +189,9 @@ export function useMentionPicker({ projectId, field, text, onText }: MentionPick
       if (typed !== null) close();
       return;
     }
-    if (typed?.start !== start || typed.query !== query) setTyped({ start, query });
+    if (typed?.start === start && typed.query === query) return;
+    setTyped({ start, query });
+    setActiveIndex(0);
   };
 
   const query = typed?.query;
@@ -191,14 +200,14 @@ export function useMentionPicker({ projectId, field, text, onText }: MentionPick
     let current = true;
     const timer = setTimeout(async () => {
       try {
-        const answer = await listMentionCandidates(projectId, query);
+        const candidates = await listMentionCandidates(projectId, query);
         if (!current) return;
-        setFound(toCandidates(answer));
+        setAnswer({ ...toCandidates(candidates), query });
         setActiveIndex(0);
         setFailed(false);
       } catch {
         if (!current) return;
-        setFound(NOBODY);
+        setAnswer({ ...NOBODY, query });
         setFailed(true);
       }
     }, SEARCH_DELAY_MS);
@@ -208,6 +217,8 @@ export function useMentionPicker({ projectId, field, text, onText }: MentionPick
     };
   }, [projectId, query]);
 
+  // Enter picks what the list shows, so it never shows somebody the name typed meanwhile does not fit.
+  const found = query === undefined || answer.query === query ? answer : stillFitting(answer, query);
   const all = [...found.people, ...found.agents];
   const open = typed !== null && all.length > 0;
   const optionId = (index: number) => `${listId}-option-${index}`;

@@ -49,6 +49,14 @@ describe('useProjectFileChanges', () => {
     expect(onAllFilesChanged).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['created', 'replaced', 'moved', 'deleted'] as const)('counts a file an agent %s as a change to any file', (change) => {
+    const { send, onAllFilesChanged } = subscribe();
+
+    send.onAgentFileChanged?.({ type: 'agent-file-changed', change, fileNodeId: 'n1', grantId: 'g1', approved: true });
+
+    expect(onAllFilesChanged).toHaveBeenCalledTimes(1);
+  });
+
   it('counts the return of an interrupted stream as one, but not the first connection', () => {
     const { send, onAllFilesChanged } = subscribe();
 

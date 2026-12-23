@@ -23,7 +23,7 @@ export interface AgentFileNoticeState {
 /** The last unapproved deletion or move of a file, by grant. */
 interface Seen {
   readonly fileNodeId: string;
-  readonly grantId: string;
+  readonly grantId: string | null;
   readonly change: AgentFileNotice['change'];
 }
 

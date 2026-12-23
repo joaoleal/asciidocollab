@@ -291,6 +291,14 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
       }
     });
 
+    it('revokes a grant whose last projects are removed at the same time', async () => {
+      for (let round = 0; round < 5; round += 1) {
+        const id = await issue('alice', ['first', 'second']);
+        await Promise.all([driver.markProjectRemoved('alice', 'first', at(1000)), driver.markProjectRemoved('alice', 'second', at(1000))]);
+        expect(await driver.find(id)).toMatchObject({ state: 'REVOKED', revokedReason: 'NO_PROJECTS' });
+      }
+    });
+
     it('stores nothing for a refused change, an unchanged grant or one that does not exist', async () => {
       const id = await issue('alice', ['first']);
       expect(await driver.changeAtomically(id, ['throw', 'none'], at(1000))).toEqual(['refused', 'changed']);

@@ -16,17 +16,28 @@ export class DatabaseContentionError extends Error {
 /** Prisma's codes for a transaction lost to a concurrent one (write conflict or deadlock), and for one that timed out. */
 const CONTENTION_CODES: ReadonlySet<string> = new Set(['P2034', 'P2028']);
 
+/** PostgreSQL's code for a transaction it ended because it and another waited for each other. */
+const DEADLOCK_DETECTED = '40P01';
+
+/** Reads one member of a value that may be no object at all. */
+function memberOf(value: unknown, name: string): unknown {
+  return typeof value === 'object' && value !== null ? Reflect.get(value, name) : undefined;
+}
+
 /**
  * Tells whether the database refused a transaction because of a concurrent one. Prisma reports it with
- * its own code during a query, and as the driver's bare error when the refusal comes at the commit.
+ * its own code during a query, a deadlock only as the database's code inside a general one, and either as
+ * the driver's bare error when the refusal comes at the commit.
  *
  * @param error - What the transaction failed with.
  * @returns True when running it again can succeed.
  */
 export function lostToAnother(error: unknown): boolean {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === 'P2034';
-  if (!(error instanceof Error) || typeof error.cause !== 'object' || error.cause === null) return false;
-  return 'kind' in error.cause && error.cause.kind === 'TransactionWriteConflict';
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    return error.code === 'P2034' || memberOf(memberOf(error.meta?.['driverAdapterError'], 'cause'), 'originalCode') === DEADLOCK_DETECTED;
+  }
+  const cause = error instanceof Error ? error.cause : undefined;
+  return memberOf(cause, 'kind') === 'TransactionWriteConflict' || memberOf(cause, 'originalCode') === DEADLOCK_DETECTED;
 }
 
 /**

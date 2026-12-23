@@ -11,6 +11,7 @@ import {
   AgentStateTransitionError,
   AuditLog,
   AuditLogId,
+  DocumentId,
   FileNodeId,
   FileNodeType,
   FilePath,
@@ -21,6 +22,7 @@ import {
   Timestamps,
   UserId,
 } from '@asciidocollab/domain';
+import { serializable } from '../../../src/persistence/serializable-transaction';
 import { PrismaAgentChangeMarkerRepository } from '../../../src/persistence/agent/prisma-agent-change-marker.repository';
 import { PrismaAgentClientRepository } from '../../../src/persistence/agent/prisma-agent-client.repository';
 import { PrismaAgentEditSessionRepository } from '../../../src/persistence/agent/prisma-agent-edit-session.repository';
@@ -681,17 +683,23 @@ describeAgentEditIntentRepositoryContract(async () => {
 describeAgentChangeMarkerRepositoryContract(async () => {
   await reset();
   const repository = new PrismaAgentChangeMarkerRepository(prisma);
-  const documentIn = async (projectId: ProjectId, name: string): Promise<DocumentId> => {
-    const file = createTestFileNode(projectId, { name, path: FilePath.create(`/${name}`) });
+  const rootOf = async (projectId: ProjectId): Promise<FileNodeId> => {
+    const root = createTestFileNode(projectId, { name: 'root', type: FileNodeType.create('folder'), path: FilePath.create('/') });
+    await new PrismaFileNodeRepository(prisma).save(root);
+    return root.id;
+  };
+  const documentIn = async (projectId: ProjectId, parentId: FileNodeId, name: string): Promise<DocumentId> => {
+    const file = createTestFileNode(projectId, { name, parentId, path: FilePath.create(`/${name}`) });
     const document = createTestDocument(file.id);
     await new PrismaFileNodeRepository(prisma).save(file);
     await new PrismaDocumentRepository(prisma).save(document);
     return document.id;
   };
+  const root = await rootOf(PROJECTS.first);
   const documents = {
-    first: await documentIn(PROJECTS.first, 'one.adoc'),
-    second: await documentIn(PROJECTS.first, 'two.adoc'),
-    elsewhere: await documentIn(PROJECTS.second, 'three.adoc'),
+    first: await documentIn(PROJECTS.first, root, 'one.adoc'),
+    second: await documentIn(PROJECTS.first, root, 'two.adoc'),
+    elsewhere: await documentIn(PROJECTS.second, await rootOf(PROJECTS.second), 'three.adoc'),
   };
   return {
     save: (name, marks, by = 'first') =>
@@ -728,5 +736,29 @@ describeAgentEditSessionRepositoryContract(async () => {
     users: { first: USERS.alice.value, second: USERS.bob.value },
     projects: { first: PROJECTS.first.value, second: PROJECTS.second.value },
     client: CLIENT.value,
+  });
+});
+
+describe('a serializable transaction that ends in a deadlock', () => {
+  it('runs again and succeeds, as after any other conflict', async () => {
+    await reset();
+    const attempts = { first: 0, second: 0 };
+    let arrived = 0;
+    const bothHoldTheirs = Promise.withResolvers<void>();
+    const rename = (own: UserId, other: UserId, name: keyof typeof attempts) =>
+      serializable(prisma, async (transaction) => {
+        attempts[name] += 1;
+        await transaction.user.update({ where: { id: own.value }, data: { displayName: name } });
+        arrived += 1;
+        if (arrived === 2) bothHoldTheirs.resolve();
+        await bothHoldTheirs.promise;
+        await transaction.user.update({ where: { id: other.value }, data: { displayName: name } });
+        return name;
+      });
+
+    const done = await Promise.all([rename(USERS.alice, USERS.bob, 'first'), rename(USERS.bob, USERS.alice, 'second')]);
+
+    expect(done).toEqual(['first', 'second']);
+    expect(attempts.first + attempts.second).toBeGreaterThan(2);
   });
 });

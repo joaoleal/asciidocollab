@@ -184,6 +184,16 @@ export function registerResources(
   const subscriptionCount = (): number => [...projects.values()].reduce((count, project) => count + project.files.size, 0);
 
   /**
+   * Tells the client that a file it follows may have changed.
+   *
+   * @param projectId - Where the file is.
+   * @param fileId - Which one it follows.
+   */
+  const announceUpdate = (projectId: string, fileId: string): void => {
+    void server.server.sendResourceUpdated({ uri: fileUri(projectId, fileId) }).catch(() => undefined);
+  };
+
+  /**
    * Calls off the next attempt to reopen a stream.
    *
    * @param project - The stream.
@@ -247,6 +257,8 @@ export function registerResources(
       throw readRefusal(response.status, Buffer.alloc(0));
     }
     project.failures = 0;
+    // Nothing repeats what changed while no stream was open, so whoever follows a file reads it again.
+    if (project.opened) for (const fileId of project.files) announceUpdate(projectId, fileId);
     project.opened = true;
     let revoked = false;
     void readEvents(response.body, (name, data) => {
@@ -261,7 +273,7 @@ export function registerResources(
       if (name !== 'file-changed') return;
       const fileId = changedFile(data);
       if (fileId !== null && project.files.has(fileId)) {
-        void server.server.sendResourceUpdated({ uri: fileUri(projectId, fileId) }).catch(() => undefined);
+        announceUpdate(projectId, fileId);
       }
     })
       .catch((error: unknown) => {

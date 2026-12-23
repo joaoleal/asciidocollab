@@ -193,8 +193,11 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
         if (changes.length === 0) return;
         endOffer();
         // The last ones go first, as the server does within a request, so neighbouring changes come apart in order.
-        const { answers, error } = await sendBatches(inBatches(changes).toReversed(), (batch) => suggestionsApi.undoAccept(projectId, { changes: batch }));
-        announce({ kind: 'undone', undone: sum(answers.map(({ undone }) => undone)), left: sum(answers.map(({ left }) => left.length)), error }, []);
+        const batches = inBatches(changes).toReversed();
+        const { answers, error } = await sendBatches(batches, (batch) => suggestionsApi.undoAccept(projectId, { changes: batch }));
+        // What got no answer can be undone again: the server leaves alone whatever is no longer as it was accepted.
+        const unanswered = batches.slice(answers.length).toReversed().flat();
+        announce({ kind: 'undone', undone: sum(answers.map(({ undone }) => undone)), left: sum(answers.map(({ left }) => left.length)), error }, unanswered);
       }),
     [announce, decide, endOffer, projectId],
   );

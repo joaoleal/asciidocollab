@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { AgentClientId, AgentGrant, AgentGrantId, ProjectId, Timestamps, UserId } from '@asciidocollab/domain';
 import type { AgentGrantQuotas, AgentGrantRepository } from '@asciidocollab/domain';
 import type { AgentGrantProjectRemovedReason, AgentGrantRevokedReason } from '@asciidocollab/primitives';
+import { underRowLock } from '../row-locked-transaction';
 import { serializable } from '../serializable-transaction';
 import { fromScopeColumn, toScopeColumn } from './agent-scope-column';
 
@@ -322,7 +323,9 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
     });
     const changed: string[] = [];
     for (const { id } of candidates) {
-      const won = await this.prisma.$transaction(async (tx) => {
+      // The grant's row first, as every other change of a grant takes it: the other way round two of them
+      // would wait for each other, and two last projects removed at once would each see the other one left.
+      const won = await underRowLock(this.prisma, { kind: 'grant', id }, async (tx) => {
         const removed = await tx.agentGrantProject.updateMany({
           where: { grantId: id, projectId: projectId.value, removedAt: null },
           data: { removedAt: at, removedReason: reason },

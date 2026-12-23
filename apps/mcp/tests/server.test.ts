@@ -683,7 +683,8 @@ describe('the MCP server over Streamable HTTP', () => {
   ] as const)('opens no session while the agent interface is %s, and counts no failure', async (_why, answered, status, retryAfter) => {
     await h.stop();
     h = await startMcpHarness({ failedAuthentication: { max: 1, windowMs: 60_000 } });
-    h.api.route('GET', '/me', () => ({ status: answered, headers: retryAfter === null ? {} : { 'retry-after': retryAfter }, json: {} }));
+    const headers: Record<string, string> = retryAfter === null ? {} : { 'retry-after': retryAfter };
+    h.api.route('GET', '/me', () => ({ status: answered, headers, json: {} }));
     const agent = h.agent(GRANT);
 
     const refused = await post(h, h.authHeaders(agent));

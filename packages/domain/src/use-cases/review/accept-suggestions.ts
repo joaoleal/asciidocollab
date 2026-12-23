@@ -240,6 +240,13 @@ export class AcceptSuggestionsUseCase {
       } else {
         await reviews.deleteAccepted(projectId, [suggestion.id]);
         accepted.push(written);
+        events.publish(projectId, {
+          type: 'agent-file-changed',
+          change: suggestion.suggestion?.operation === 'REPLACE_BINARY' ? 'replaced' : 'created',
+          fileNodeId: written.fileNodeId.value,
+          grantId: suggestion.suggestion?.grantId?.value ?? null,
+          approved: true,
+        });
       }
       const action = written === null ? AUDIT_AGENT_SUGGESTION_OUTDATED : AUDIT_AGENT_SUGGESTION_ACCEPTED;
       await auditSuggestions(this.dependencies, { ...decision, action }, [suggestion]);

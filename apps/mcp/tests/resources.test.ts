@@ -167,6 +167,25 @@ describe('the MCP resources of project files', () => {
     expect(h.api.calls.filter((call) => call.url.endsWith('/events'))).toHaveLength(2);
   });
 
+  it('tells a subscriber to read every followed file again once an ended stream is open again', async () => {
+    const { client } = await h.connect(h.agent(GRANT));
+    const updated: string[] = [];
+    client.setNotificationHandler(ResourceUpdatedNotificationSchema, (notification) => {
+      updated.push(notification.params.uri);
+    });
+    await client.subscribeResource({ uri: uri(TEXT_FILE) });
+    await client.subscribeResource({ uri: uri(IMAGE) });
+    await until(() => streams.length === 1);
+    const whileOpen = updated.length;
+
+    streams[0]?.end();
+    await until(() => updated.length === 2);
+
+    expect(whileOpen).toBe(0);
+    expect(streams).toHaveLength(2);
+    expect(updated.toSorted()).toEqual([uri(TEXT_FILE), uri(IMAGE)].toSorted());
+  });
+
   it('ends a stream whose event grows past the size it holds, and opens it again', async () => {
     const { client } = await h.connect(h.agent(GRANT));
     await client.subscribeResource({ uri: uri(TEXT_FILE) });

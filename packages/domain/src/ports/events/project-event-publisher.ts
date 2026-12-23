@@ -69,14 +69,14 @@ export type ProjectEvent =
       readonly narrowedGrantId?: string;
     }
   | {
-      /** An agent created, replaced, deleted or moved a file; the tree is read again. */
+      /** An agent created, replaced, deleted or moved a file, or a person accepted one it suggested; the tree is read again. */
       readonly type: 'agent-file-changed';
       /** What happened to the file. */
       readonly change: AgentFileChangeKind;
       /** The file. */
       readonly fileNodeId: string;
-      /** The grant of the agent, whose name a person's view looks up. */
-      readonly grantId: string;
+      /** The grant of the agent, whose name a person's view looks up; null once the grant is gone. */
+      readonly grantId: string | null;
       /** Whether a person approved it first. */
       readonly approved: boolean;
     }

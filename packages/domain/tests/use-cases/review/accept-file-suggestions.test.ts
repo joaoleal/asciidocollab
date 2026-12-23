@@ -104,6 +104,22 @@ describe('AcceptSuggestionsUseCase, for suggestions about whole files', () => {
     expect(await auditedActions(world)).toEqual([AUDIT_FILE_REPLACED, AUDIT_AGENT_SUGGESTION_ACCEPTED]);
   });
 
+  it('tells everyone with the project open that the accepted files are there, and nothing of one that did not fit', async () => {
+    const world = await setUp();
+    const added = await suggestImage(world, 'diagram.png');
+    const taken = await suggestFile(world, 'CREATE_FILE', { targetPath: 'cover.png', text: 'Text.\n' });
+    const replaced = await suggestCover(world);
+
+    const result = await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(added, taken, replaced) });
+
+    if (!result.success) throw result.error;
+    const announced = world.events.published.flatMap(({ event }) => (event.type === 'agent-file-changed' ? [event] : []));
+    expect(announced).toEqual([
+      { type: 'agent-file-changed', change: 'created', fileNodeId: result.value.acceptedFiles[0].fileNodeId.value, grantId: GRANT.value, approved: true },
+      { type: 'agent-file-changed', change: 'replaced', fileNodeId: world.cover.value, grantId: GRANT.value, approved: true },
+    ]);
+  });
+
   it.each<[string, (world: World) => Promise<ReviewComment>]>([
     ['a replacement made against other bytes than the file has now', (world) => suggestCover(world, 'f'.repeat(64))],
     ['a new file whose path is taken by now', (world) => suggestFile(world, 'CREATE_FILE', { targetPath: 'cover.png', text: 'Text.\n' })],

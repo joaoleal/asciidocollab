@@ -2905,7 +2905,7 @@ describe('RealGitCommandRunner.previewPush', () => {
     expect(result).toEqual({ success: true, value: { outgoing: [], changedPaths: [] } });
   });
 
-  it('degrades gracefully to an empty preview when the branch has no remote-tracking ref yet', async () => {
+  it('previews every commit as outgoing when nothing was ever fetched or pushed', async () => {
     const projectId = ProjectId.create('550e8400-e29b-41d4-a716-446655440152');
     const storageRoot = await createTemporaryStorageRootWithProject(projectId.value);
     const cwd = path.join(storageRoot, projectId.value);
@@ -2916,7 +2916,9 @@ describe('RealGitCommandRunner.previewPush', () => {
     const runner = new RealGitCommandRunner(storageRoot);
     const result = await runner.previewPush(projectId, { branch: 'main' });
 
-    expect(result).toEqual({ success: true, value: { outgoing: [], changedPaths: [] } });
+    if (!result.success) throw result.error;
+    expect(result.value.outgoing.map(({ message }) => message)).toEqual(['init']);
+    expect(result.value.changedPaths).toEqual(['a.adoc']);
   });
 
   it('touches no network — no egress allowlist is needed to preview a push', async () => {

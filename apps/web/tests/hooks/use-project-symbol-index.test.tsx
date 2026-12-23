@@ -34,6 +34,7 @@ function latestSseHandlers(): {
   onContentChanged: (event: { type: 'content-changed'; fileNodeId: string }) => void;
   onReconnect: () => void;
   onTreeChanged: () => void;
+  onAgentFileChanged: () => void;
 } {
   const calls = mockFileTreeEvents.mock.calls;
   const handlers = calls.at(-1)![1];
@@ -42,6 +43,7 @@ function latestSseHandlers(): {
     onContentChanged: handlers.onContentChanged!,
     onReconnect: handlers.onReconnect!,
     onTreeChanged: () => handlers.onTreeChanged!({ type: 'tree-changed' }),
+    onAgentFileChanged: () => handlers.onAgentFileChanged!({ type: 'agent-file-changed', change: 'replaced', fileNodeId: 'n1', grantId: 'g1', approved: true }),
   };
 }
 
@@ -492,13 +494,13 @@ describe('useProjectSymbolIndex', () => {
     expect(result.current.index!.resolveXref('anchor-a')).not.toBe('unresolved'); // still resolves safely
   });
 
-  test.each(['onReconnect', 'onTreeChanged'] as const)('clears the entire cache and rebuilds on %s', async (signal) => {
+  test.each(['onReconnect', 'onTreeChanged', 'onAgentFileChanged'] as const)('clears the entire cache and rebuilds on %s', async (signal) => {
     const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
     await waitFor(() => expect(result.current.index).not.toBeNull());
     await new Promise((resolve) => setTimeout(resolve, 300)); // let the debounced rebuild settle
     const before = mockGetContent.mock.calls.length;
 
-    // Either one may hide any number of changes, so it drops the whole cache + tree and re-reads the full reachable set.
+    // Each of them may hide any number of changes, so it drops the whole cache + tree and re-reads the full reachable set.
     const handlers = latestSseHandlers();
     act(() => {
       handlers[signal]();

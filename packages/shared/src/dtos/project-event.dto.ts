@@ -114,8 +114,8 @@ export interface AgentsChangedEventDto {
 }
 
 /**
- * Emitted via SSE when an agent created, replaced, deleted or moved a file. Ids only: the client re-reads
- * the tree, and a view with the file open names the agent from the project's agent list.
+ * Emitted via SSE when an agent created, replaced, deleted or moved a file, or a person accepted
+ * one it suggested. Ids only: the client re-reads the tree and what it keeps of the project's files, and a view with the file open names the agent from the project's agent list.
  */
 export interface AgentFileWriteEventDto {
   /** Discriminator identifying this as an agent's file write. */
@@ -124,8 +124,8 @@ export interface AgentFileWriteEventDto {
   change: 'created' | 'replaced' | 'deleted' | 'moved';
   /** The file. */
   fileNodeId: string;
-  /** The grant of the agent that wrote it. */
-  grantId: string;
+  /** The grant of the agent it comes from, or null once the grant is gone. */
+  grantId: string | null;
   /** Whether a person approved the write first. */
   approved: boolean;
 }

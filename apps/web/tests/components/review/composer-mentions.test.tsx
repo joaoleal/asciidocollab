@@ -111,6 +111,22 @@ describe('naming someone in a comment', () => {
     await waitFor(() => expect(written()).toEqual([{ body: '@Anabel' }]));
   });
 
+  it('never picks somebody the name typed meanwhile does not fit, however fast Enter follows', async () => {
+    const people = ['Adam', 'Ana'].map((displayName) => ({ id: displayName, displayName, avatarKey: null, email: `${displayName}@example.com` }));
+    fetchMock.mockImplementation(async (url: string) => answer(url.includes('/mention-candidates') ? { members: people, agents: [] } : {}));
+    render(<CommentComposer mode="reply" projectId="p1" rootId="r1" />);
+    const field = type('@A');
+    await screen.findByRole('option', { name: 'Adam' });
+    type('@Ana');
+    expect(screen.getAllByRole('option').map(({ textContent }) => textContent)).toEqual(['Ana']);
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(field).toHaveValue('@Ana ');
+    type('@A');
+    await screen.findByRole('option', { name: 'Adam' });
+    type('@Ax');
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
   it('tells a hyphenated name from the shorter one picked before, and still names whose something is', async () => {
     render(<CommentComposer mode="reply" projectId="p1" rootId="r1" />);
     const field = type('@ana');

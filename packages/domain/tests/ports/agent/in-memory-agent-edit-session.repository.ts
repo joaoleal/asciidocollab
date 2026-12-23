@@ -7,6 +7,7 @@ import type { AgentWorkSelector } from '../../../src/ports/events/stream-registr
 import type { AgentEditSessionId } from '../../../src/value-objects/ids/agent-edit-session-id';
 import type { AgentGrantId } from '../../../src/value-objects/ids/agent-grant-id';
 import type { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
+import type { ProjectId } from '../../../src/value-objects/ids/project-id';
 
 function changed(session: AgentEditSession, change: Partial<AgentEditSessionData>): AgentEditSession {
   const { id, grantId, projectId, fileNodeIds, lastSeen, activity, expiresAt, closedAt, createdAt } = session;

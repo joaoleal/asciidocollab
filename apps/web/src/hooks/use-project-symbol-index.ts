@@ -367,6 +367,7 @@ export function useProjectSymbolIndex({
     onFileTreeEvent: handleEvent,
     onContentChanged: handleContentChanged,
     onTreeChanged: handleReconnect,
+    onAgentFileChanged: handleReconnect,
     onReconnect: handleReconnect,
   });
 
