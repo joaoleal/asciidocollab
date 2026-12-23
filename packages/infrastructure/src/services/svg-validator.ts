@@ -51,7 +51,10 @@ const REFUSED_ELEMENTS: ReadonlyMap<string, string> = new Map([
   ['a', 'a link element (a)'],
 ]);
 
-/** Animation elements, whose `attributeName` must not name a link or an event handler. */
+/**
+ * Animation elements, whose `attributeName` must not name a link, the base links resolve against, or an event
+ * handler.
+ */
 const ANIMATION_ELEMENTS: ReadonlySet<string> = new Set(['animate', 'animateTransform', 'animateMotion', 'set']);
 
 /** Geometry, presentation, paint, text, filter and animation attributes, without a namespace. */
@@ -126,6 +129,33 @@ function cssUrlTargets(css: string): string[] | null {
     from = lower.indexOf('url(', end + 1);
   }
   return targets;
+}
+
+/**
+ * Checks the attribute an animation element changes, reading its prefix as the browser does: against the
+ * namespaces in scope, so any prefix bound to XLink counts, not only `xlink:`.
+ *
+ * @param attributeName - The `attributeName` value as written.
+ * @param resolve - Reads a prefix against the animation element's in-scope namespaces.
+ * @param findings - Where a refusal is recorded.
+ */
+function checkAnimatedAttribute(
+  attributeName: string,
+  resolve: (prefix: string) => string | undefined,
+  findings: Findings,
+): void {
+  const written = attributeName.trim();
+  const colon = written.indexOf(':');
+  const prefix = colon === -1 ? '' : written.slice(0, colon);
+  const local = written.slice(colon + 1);
+  const uri = prefix === '' ? '' : resolve(prefix);
+  if (uri === undefined) {
+    findings.add(`an animation of an attribute whose prefix is not declared (${quote(written)})`);
+    return;
+  }
+  const link = /^href$/i.test(local) && (uri === '' || uri === XLINK_NS);
+  const base = uri === XML_NS && /^base$/i.test(local);
+  if (link || base || /^on/i.test(local)) findings.add('an animation that changes a link or an event handler');
 }
 
 /** Limits of one validator: the upload limit and the size of the tree. */
@@ -235,7 +265,7 @@ export class StrictSvgValidator implements SvgValidator {
         throw new StopWalking();
       }
       if (depth === 0 && (tag.uri !== SVG_NS || tag.local !== 'svg')) findings.add('the root element is not svg');
-      this.checkElement(tag, findings);
+      this.checkElement(tag, (prefix) => parser.resolve(prefix), findings);
       if (tag.uri === SVG_NS && tag.local === 'style') styleText = '';
       depth += 1;
     });
@@ -258,8 +288,8 @@ export class StrictSvgValidator implements SvgValidator {
     }
   }
 
-  /** Checks one element and its attributes. */
-  private checkElement(tag: SaxesTagNS, findings: Findings): void {
+  /** Checks one element and its attributes; `resolve` reads a prefix against the element's in-scope namespaces. */
+  private checkElement(tag: SaxesTagNS, resolve: (prefix: string) => string | undefined, findings: Findings): void {
     const metadata = METADATA_NAMESPACES.has(tag.uri);
     if (tag.uri === SVG_NS) {
       const refused = REFUSED_ELEMENTS.get(tag.local);
@@ -268,11 +298,14 @@ export class StrictSvgValidator implements SvgValidator {
     } else if (!metadata) {
       findings.add(`an element outside the drawing subset (${quote(tag.name)})`);
     }
-    for (const attribute of Object.values(tag.attributes)) this.checkAttribute(tag, attribute, metadata, findings);
+    for (const attribute of Object.values(tag.attributes)) this.checkAttribute(attribute, metadata, findings);
+    const animated: SaxesAttributeNS | undefined =
+      tag.uri === SVG_NS && ANIMATION_ELEMENTS.has(tag.local) ? tag.attributes.attributeName : undefined;
+    if (animated !== undefined && animated.uri === '') checkAnimatedAttribute(animated.value, resolve, findings);
   }
 
   /** Checks one attribute of an element. */
-  private checkAttribute(tag: SaxesTagNS, attribute: SaxesAttributeNS, metadata: boolean, findings: Findings): void {
+  private checkAttribute(attribute: SaxesAttributeNS, metadata: boolean, findings: Findings): void {
     const { uri, local, name, value } = attribute;
     if (/^on/i.test(local)) {
       findings.add(`an event handler attribute (${quote(name)})`);
@@ -289,9 +322,6 @@ export class StrictSvgValidator implements SvgValidator {
     if (!known) {
       findings.add(`an attribute outside the drawing subset (${quote(name)})`);
       return;
-    }
-    if (local === 'attributeName' && ANIMATION_ELEMENTS.has(tag.local) && /^(?:(?:xlink:)?href|on.*)$/i.test(value.trim())) {
-      findings.add('an animation that changes a link or an event handler');
     }
     findings.checkCss(value);
   }

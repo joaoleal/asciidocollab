@@ -62,6 +62,21 @@ describe('StrictSvgValidator', () => {
     expect(reasonsFor(name)).toMatch(reason);
   });
 
+  it('takes same-file links and animations under any prefix bound to the XLink namespace as safe', () => {
+    expect(validator.validate(fixture('custom-prefix-same-file.svg'))).toEqual({ safe: true });
+  });
+
+  it.each([
+    ['custom-prefix-link-set.svg', /animation that changes a link/],
+    ['custom-prefix-link-animate.svg', /animation that changes a link/],
+    ['base-changing-animation.svg', /animation that changes a link/],
+    ['unbound-prefix-animation.svg', /animation of an attribute whose prefix is not declared \(u:href\)/],
+    ['custom-prefix-external-use.svg', /link that leaves the file \(https:\/\/evil\.example\/sprite\.svg#icon\)/],
+    ['custom-prefix-external-image.svg', /link that leaves the file \(https:\/\/evil\.example\/pixel\.png\)/],
+  ])('reads the XLink namespace under any prefix: refuses %s', (name, reason) => {
+    expect(reasonsFor(name)).toMatch(reason);
+  });
+
   it('names both the script and the javascript link of one file', () => {
     const reasons = reasonsFor('script-and-javascript-link.svg');
     expect(reasons).toMatch(/script element/);
