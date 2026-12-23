@@ -321,7 +321,12 @@ reader can check them.
      64, and `agents.svg.maxElements`, default 50,000) and walks the tree against an allowlist of drawing elements
      and presentation attributes. A file containing anything else is refused with the reason: `script`,
      `foreignObject`, event-handler attributes, animation elements that change links or attributes, or any link or
-     CSS `url()` except a same-file `#id`. A file that does not parse is refused.
+     CSS `url()` except a same-file `#id`. A CSS image function that takes a plain string as a file to load
+     (`image()`, `image-set()`, `-webkit-image-set()`, `cross-fade()`, `-webkit-cross-fade()`, `src()`) is held to
+     the same rule for every string inside it, and is refused when it is not closed or builds its argument from a
+     substitution function (`var()`, `attr()`, `env()`, `if()`, `inherit()`, a custom `--function()`), which could
+     bring in a string from a custom property. `@import` is refused in every form. A file that does not parse is
+     refused.
   2. **Served inert**: every SVG response (the existing `/projects/:id/images/*` route, which serves inline, and the
      agent download) carries `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'` and
      `X-Content-Type-Options: nosniff`, so opening it directly runs nothing.

@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg"><style>rect { background-image: cross-fade("https://evil.example/a.png", url(#fade) 50%) }</style><rect width="1" height="1"/></svg>

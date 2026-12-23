@@ -131,6 +131,81 @@ function cssUrlTargets(css: string): string[] | null {
   return targets;
 }
 
+/** CSS functions that load an image named by a plain string as readily as by `url()`. */
+const CSS_IMAGE_FUNCTIONS: ReadonlySet<string> = new Set([
+  'image', 'image-set', '-webkit-image-set', 'cross-fade', '-webkit-cross-fade', 'src',
+]);
+
+/** CSS functions that put a value written elsewhere (a custom property, an attribute) in their place. */
+const CSS_SUBSTITUTION_FUNCTIONS: ReadonlySet<string> = new Set(['var', 'attr', 'env', 'if', 'inherit']);
+
+/** What CSS image functions are given: their plain strings and the substitution functions inside them. */
+interface CssImageArguments {
+  strings: string[];
+  substitutions: string[];
+}
+
+/** A character that continues a CSS identifier. */
+const CSS_NAME_CHAR = /[\w-]/;
+
+/** CSS line breaks, which end a string that is not closed. */
+const CSS_LINE_BREAK = new Set(['\n', '\r', '\f']);
+
+/**
+ * Reads what every CSS image function (`image-set("…")` and the like) is given, tokenizing by hand as CSS
+ * does: comments are skipped, and a function name inside a string or a comment is not a function. A string
+ * inside such a function names a file to load, and a substitution function can bring one in from a custom
+ * property, so the caller refuses both unless the string is a same-file `#id`.
+ *
+ * @param css - A style sheet or an attribute value.
+ * @returns The strings and substitution functions found, or null when an image function or a string inside
+ *   one is not closed.
+ */
+function cssImageArguments(css: string): CssImageArguments | null {
+  const found: CssImageArguments = { strings: [], substitutions: [] };
+  let depth = 0;
+  let at = 0;
+  while (at < css.length) {
+    const char = css[at];
+    if (css.startsWith('/*', at)) {
+      const end = css.indexOf('*/', at + 2);
+      if (end === -1) break;
+      at = end + 2;
+    } else if (char === '"' || char === "'") {
+      let end = at + 1;
+      while (end < css.length && css[end] !== char && !CSS_LINE_BREAK.has(css[end])) end += 1;
+      const closed = css[end] === char;
+      if (depth > 0) {
+        if (!closed) return null;
+        found.strings.push(css.slice(at + 1, end));
+      }
+      at = end + 1;
+    } else if (CSS_NAME_CHAR.test(char) && !CSS_NAME_CHAR.test(css[at - 1] ?? '')) {
+      let end = at;
+      while (end < css.length && CSS_NAME_CHAR.test(css[end])) end += 1;
+      const name = css.slice(at, end).toLowerCase();
+      at = end;
+      if (css[end] !== '(') continue;
+      at = end + 1;
+      let inner = at;
+      while (CSS_SPACE.has(css[inner] ?? '')) inner += 1;
+      if (name === 'url' && css[inner] !== '"' && css[inner] !== "'") {
+        // An unquoted url() is one token up to its `)`, quotes included; its target is checked on its own.
+        const close = css.indexOf(')', inner);
+        at = close === -1 ? css.length : close + 1;
+        continue;
+      }
+      if (depth > 0 && (CSS_SUBSTITUTION_FUNCTIONS.has(name) || name.startsWith('--'))) found.substitutions.push(name);
+      if (depth > 0 || CSS_IMAGE_FUNCTIONS.has(name)) depth += 1;
+    } else {
+      if (char === '(' && depth > 0) depth += 1;
+      if (char === ')' && depth > 0) depth -= 1;
+      at += 1;
+    }
+  }
+  return depth > 0 ? null : found;
+}
+
 /**
  * Checks the attribute an animation element changes, reading its prefix as the browser does: against the
  * namespaces in scope, so any prefix bound to XLink counts, not only `xlink:`.
@@ -204,6 +279,15 @@ class Findings {
     for (const target of targets) {
       if (!SAME_FILE_LINK.test(target.trim())) this.add(`a url() that leaves the file (${quote(target)})`);
     }
+    const images = cssImageArguments(css);
+    if (images === null) {
+      this.add('a CSS image function that is not closed');
+      return;
+    }
+    for (const target of images.strings) {
+      if (!SAME_FILE_LINK.test(target.trim())) this.add(`a CSS image that loads from outside the file (${quote(target)})`);
+    }
+    for (const name of images.substitutions) this.add(`a CSS image built from ${name}()`);
   }
 }
 
@@ -212,8 +296,8 @@ class Findings {
  * no document type declaration (so no entities beyond XML's own), within the upload limit, a depth and an
  * element count, and walks the elements and attributes against an allowlist of drawing elements and
  * presentation attributes. Anything that can run script, embed HTML, react to events, change a link by
- * animation, or load from outside the file (a link or `url()` other than a same-file `#id`) is refused with
- * the reason.
+ * animation, or load from outside the file (a link, a `url()` or a string in a CSS image function other than
+ * a same-file `#id`) is refused with the reason.
  */
 export class StrictSvgValidator implements SvgValidator {
   /**

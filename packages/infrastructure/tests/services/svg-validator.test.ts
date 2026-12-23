@@ -62,6 +62,24 @@ describe('StrictSvgValidator', () => {
     expect(reasonsFor(name)).toMatch(reason);
   });
 
+  it.each([
+    ['css-image-set-string.svg', /CSS image that loads from outside the file \(https:\/\/evil\.example\/a\.png\)/],
+    ['css-webkit-image-set-attribute.svg', /CSS image that loads from outside the file \(pixel\.png\)/],
+    ['css-image-string.svg', /CSS image that loads from outside the file \(https:\/\/evil\.example\/a\.png\)/],
+    ['css-cross-fade-string.svg', /CSS image that loads from outside the file \(https:\/\/evil\.example\/a\.png\)/],
+    ['css-src-string.svg', /CSS image that loads from outside the file \(https:\/\/evil\.example\/a\.png\)/],
+    ['css-image-set-uppercase.svg', /CSS image that loads from outside the file \(\/\/evil\.example\/a\.png\)/],
+    ['css-image-set-unclosed.svg', /CSS image function that is not closed/],
+    ['css-image-set-variable.svg', /CSS image built from var\(\)/],
+    ['css-image-set-custom-function.svg', /CSS image built from --beacon\(\)/],
+  ])('refuses a CSS image function that names a file by a plain string or a value from elsewhere: %s', (name, reason) => {
+    expect(reasonsFor(name)).toMatch(reason);
+  });
+
+  it('takes CSS image functions that name same-file ids, and image-like text outside them, as safe', () => {
+    expect(validator.validate(fixture('css-same-file-images.svg'))).toEqual({ safe: true });
+  });
+
   it('takes same-file links and animations under any prefix bound to the XLink namespace as safe', () => {
     expect(validator.validate(fixture('custom-prefix-same-file.svg'))).toEqual({ safe: true });
   });
