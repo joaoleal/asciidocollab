@@ -5,7 +5,7 @@ import { ShieldMinus } from "lucide-react";
 import { AGENT_SCOPES } from "@asciidocollab/primitives";
 import type { NarrowAgentGrantInput } from "@asciidocollab/shared";
 import { agentFailureMessage } from "@/components/agents/agent-failure-message";
-import { SCOPE_WORDS, dateOnly, expiryInstant } from "@/components/agents/consent-form";
+import { SCOPE_WORDS, expiryInstant, localDay } from "@/components/agents/consent-form";
 import { AppDialog } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -96,7 +96,7 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
   const [removedProjects, setRemovedProjects] = useState(NOTHING);
   const [removedPaths, setRemovedPaths] = useState(NOTHING);
   const [paths, setPaths] = useState("");
-  const [expiry, setExpiry] = useState(dateOnly(grant.expiresAt));
+  const [expiry, setExpiry] = useState(localDay(grant.expiresAt));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
@@ -126,13 +126,14 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
   }
   if (removedProjects.size > 0) change.projects = keptProjects.map((project) => project.id);
   if (limited ? removedPaths.size > 0 : keptPaths.length > 0) change.paths = keptPaths;
-  if (expiry !== "" && expiry !== dateOnly(grant.expiresAt)) change.expiresAt = expiryInstant(expiry, grant.expiresAt);
+  const expiresAt = expiryInstant(expiry, grant.expiresAt);
+  if (expiresAt !== null && expiry !== localDay(grant.expiresAt)) change.expiresAt = expiresAt;
 
   let reason: string | null = null;
   if (change.scopes?.length === 0) reason = "Keep at least one permission, or revoke the agent";
   else if (change.projects?.length === 0) reason = "Keep at least one project, or revoke the agent";
   else if (limited && keptPaths.length === 0) reason = "Keep at least one path, or revoke the agent";
-  else if (expiry === "") reason = "Choose when the access ends";
+  else if (expiresAt === null) reason = "Choose when the access ends";
   else if (Object.keys(change).length === 0) reason = "Take something away first";
 
   async function save() {
@@ -191,7 +192,7 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
       )}
       <div className="space-y-1">
         <Label htmlFor={`${id}-expiry`}>Access ends on</Label>
-        <Input id={`${id}-expiry`} type="date" value={expiry} max={dateOnly(grant.expiresAt)} onChange={(event) => setExpiry(event.target.value)} />
+        <Input id={`${id}-expiry`} type="date" value={expiry} max={localDay(grant.expiresAt)} onChange={(event) => setExpiry(event.target.value)} />
       </div>
       {projects === null && error === null && <p className="text-sm text-muted-foreground">Loading its projects…</p>}
       {projects !== null && (

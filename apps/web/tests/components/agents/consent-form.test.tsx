@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { tooltipOf } from '../../helpers/tooltip';
-import { ConsentForm, expiryInstant } from '@/components/agents/consent-form';
+import { ConsentForm, expiryInstant, localDay } from '@/components/agents/consent-form';
 import { DeviceCodeEntry } from '@/components/agents/device-code-entry';
 import { navigateTo } from '@/lib/navigate';
 
@@ -213,10 +213,42 @@ describe('ConsentForm', () => {
   });
 });
 
+/** A zone a fixed number of hours from UTC, as `getTimezoneOffset` counts: minutes to add to local time. */
+function hoursFromUtc(hours: number): () => number {
+  return () => -hours * 60;
+}
+
 describe('expiryInstant', () => {
   it('ends the chosen day, but never after the latest expiry allowed', () => {
-    expect(expiryInstant('2027-01-10', '2027-03-01T00:00:00.000Z')).toBe('2027-01-10T23:59:59.000Z');
-    expect(expiryInstant('2027-03-01', '2027-03-01T00:00:00.000Z')).toBe('2027-03-01T00:00:00.000Z');
+    expect(expiryInstant('2027-01-10', '2027-03-01T00:00:00.000Z', hoursFromUtc(0))).toBe('2027-01-10T23:59:59.000Z');
+    expect(expiryInstant('2027-03-01', '2027-03-01T00:00:00.000Z', hoursFromUtc(0))).toBe('2027-03-01T00:00:00.000Z');
+  });
+
+  it('ends the chosen day in the person’s own time zone', () => {
+    expect(expiryInstant('2027-01-10', '2027-03-01T00:00:00.000Z', hoursFromUtc(-5))).toBe('2027-01-11T04:59:59.000Z');
+    expect(expiryInstant('2027-01-10', '2027-03-01T00:00:00.000Z', hoursFromUtc(9))).toBe('2027-01-10T14:59:59.000Z');
+  });
+
+  it('gives a person west of UTC who picks their own today an expiry still to come', () => {
+    const now = new Date('2027-01-11T01:00:00.000Z');
+    const zone = hoursFromUtc(-5);
+    const today = localDay(now.toISOString(), zone);
+    expect(today).toBe('2027-01-10');
+    const expiry = expiryInstant(today, '2027-03-01T00:00:00.000Z', zone);
+    expect(new Date(expiry ?? '').getTime()).toBeGreaterThan(now.getTime());
+  });
+
+  it('is none for a day that is not a date', () => {
+    expect(expiryInstant('', '2027-03-01T00:00:00.000Z', hoursFromUtc(0))).toBeNull();
+    expect(expiryInstant('2027-02-30', '2027-03-01T00:00:00.000Z', hoursFromUtc(0))).toBeNull();
+  });
+});
+
+describe('localDay', () => {
+  it('is the calendar day of an instant where the person is', () => {
+    expect(localDay('2027-03-01T03:00:00.000Z', hoursFromUtc(-5))).toBe('2027-02-28');
+    expect(localDay('2027-03-01T03:00:00.000Z', hoursFromUtc(0))).toBe('2027-03-01');
+    expect(localDay('2027-02-28T20:00:00.000Z', hoursFromUtc(9))).toBe('2027-03-01');
   });
 });
 

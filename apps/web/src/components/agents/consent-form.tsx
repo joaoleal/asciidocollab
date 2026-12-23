@@ -54,26 +54,48 @@ function failureMessage(error: unknown, what: string): string {
 }
 
 /**
- * Formats an ISO instant as the `yyyy-mm-dd` a date field holds.
+ * Minutes to add to local time to reach UTC at an instant, as `Date.getTimezoneOffset` counts them.
  *
- * @param iso - The instant.
- * @returns The calendar date, in UTC.
+ * @param instant - The instant asked about; daylight saving makes the answer depend on it.
+ * @returns The offset in minutes: positive west of UTC.
  */
-export function dateOnly(iso: string): string {
-  return iso.slice(0, 10);
+export type ZoneOffset = (instant: Date) => number;
+
+/** The browser's own time zone. */
+const BROWSER_ZONE: ZoneOffset = (instant) => instant.getTimezoneOffset();
+
+const MINUTE_MS = 60_000;
+
+/**
+ * The calendar day of an instant where the person is, as the `yyyy-mm-dd` a date field holds.
+ *
+ * @param iso - The instant, ISO 8601.
+ * @param zone - The person's time zone; the browser's by default.
+ * @returns The local calendar date.
+ */
+export function localDay(iso: string, zone: ZoneOffset = BROWSER_ZONE): string {
+  const instant = new Date(iso);
+  return new Date(instant.getTime() - zone(instant) * MINUTE_MS).toISOString().slice(0, 10);
 }
 
 /**
- * The instant a chosen end day stands for: its last second in UTC, never past the latest expiry allowed.
+ * The instant a chosen end day stands for: its last second in the person's own time zone, never past the
+ * latest expiry allowed. A day read in UTC would end hours early west of UTC, before the person's own
+ * today is over.
  *
  * @param day - The chosen `yyyy-mm-dd`.
  * @param latest - The latest expiry the request allows, ISO 8601.
- * @returns The expiry to send, ISO 8601, or null when `day` is not a date (a cleared field).
+ * @param zone - The person's time zone; the browser's by default.
+ * @returns The expiry to send, ISO 8601, or null when `day` is not a calendar date (a cleared field).
  */
-export function expiryInstant(day: string, latest: string): string | null {
-  const endOfDay = new Date(`${day}T23:59:59.000Z`);
-  if (Number.isNaN(endOfDay.getTime())) return null;
-  return endOfDay.getTime() > new Date(latest).getTime() ? latest : endOfDay.toISOString();
+export function expiryInstant(day: string, latest: string, zone: ZoneOffset = BROWSER_ZONE): string | null {
+  const wallClock = new Date(`${day}T23:59:59.000Z`);
+  if (Number.isNaN(wallClock.getTime()) || wallClock.toISOString().slice(0, 10) !== day) return null;
+  // The offset is the one in force at the end of that day, which daylight saving can make differ from now.
+  const guess = wallClock.getTime() + zone(wallClock) * MINUTE_MS;
+  const endOfDay = wallClock.getTime() + zone(new Date(guess)) * MINUTE_MS;
+  const capped = Math.min(endOfDay, new Date(latest).getTime());
+  return capped === endOfDay ? new Date(endOfDay).toISOString() : latest;
 }
 
 /**
@@ -109,7 +131,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
         setDetails(loaded);
         setScopes(new Set(loaded.scopes.filter((scope) => PRESELECTED_SCOPES.has(scope))));
         setPaths(loaded.paths.join("\n"));
-        setExpiry(dateOnly(loaded.latestExpiry));
+        setExpiry(localDay(loaded.latestExpiry));
       })
       .catch((error: unknown) => {
         if (!cancelled) setDetailsError(failureMessage(error, "this request"));
@@ -321,7 +343,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
             id="consent-expiry"
             type="date"
             value={expiry}
-            max={dateOnly(details.latestExpiry)}
+            max={localDay(details.latestExpiry)}
             onChange={(event) => setExpiry(event.target.value)}
           />
         </div>
