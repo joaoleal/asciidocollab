@@ -431,7 +431,7 @@ identical to the direct interface for the same grant, and that change notices ar
 - [X] T172 [P] Record the accepted limitations in `docker/README.md`: revocation reaches streams on other API replicas within 30 s; the revision journal and claims live in collab memory and are lost on restart; the residual window of one internal call before a write; and the accepted prompt-injection residual (SEC-014).
 - [X] T173 Run every quickstart.md scenario on the dev stack and fix what fails.
 - [X] T174 Run `/speckit-security-review-branch` over the branch and resolve its findings.
-- [ ] T175 Run the full gate with e2e (`pnpm gate`, through the `quality-gate` skill, Job 4 security scan included), then `/code-review` in a loop until zero findings.
+- [X] T175 Run the full gate with e2e (`pnpm gate`, through the `quality-gate` skill, Job 4 security scan included), then `/code-review` in a loop until zero findings.
 
 ---
 
