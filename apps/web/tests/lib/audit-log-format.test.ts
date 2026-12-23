@@ -89,6 +89,7 @@ describe('formatAuditAction', () => {
     expect(formatAuditAction('agent.grant_paused')).toBe('Agent Paused');
     expect(formatAuditAction('agent.file_replaced')).toBe('Agent Replaced File');
     expect(formatAuditAction('agent.asset_staged')).toBe('Agent Staged File');
+    expect(formatAuditAction('agent.consent_denied')).toBe('Agent Connection Denied');
     expect(formatAuditAction('file.replaced')).toBe('File Replaced');
   });
 

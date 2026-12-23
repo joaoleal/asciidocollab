@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentScope, AgentTokenAudience } from '@asciidocollab/primitives';
-import { AUDIT_AGENT_GRANT_CREATED } from '../../audit-actions';
+import { AUDIT_AGENT_CONSENT_DENIED, AUDIT_AGENT_GRANT_CREATED } from '../../audit-actions';
 import type { AgentClient } from '../../entities/agent/agent-client';
 import { AgentGrant, grantPathPatterns } from '../../entities/agent/agent-grant';
 import type { AgentOAuthError } from '../../errors/agent/agent-oauth-error';
@@ -146,7 +146,8 @@ function withQuery(base: string, query: Record<string, string | null>): string {
 }
 
 /**
- * Records the user's consent decision. A denial answers the client with `access_denied`. An approval may
+ * Records the user's consent decision. A denial answers the client with `access_denied` and is audited
+ * once it stands. An approval may
  * only narrow what was requested; it refuses projects the user does not belong to or whose agent policy is
  * disabled, creates the grant with at least one project, and then either issues a 60-second single-use
  * authorization code bound to the request's PKCE challenge and DPoP key, or approves the device
@@ -179,6 +180,7 @@ export class DecideConsentUseCase {
         withQuery(request.redirectUri, { ...query, state: request.state, iss: this.deps.addresses.issuer });
       if (!decision.approve) {
         if (!(await this.decideOnce(decision.requestId, now))) return alreadyDecided();
+        await this.recordDenial(decision, request, 'authorize');
         return { success: true, value: { redirectTo: answer({ error: 'access_denied' }) } };
       }
       const prepared = await this.prepareGrant(decision, request);
@@ -297,6 +299,7 @@ export class DecideConsentUseCase {
       if (!(await this.deps.devices.deny(deviceId, now))) {
         return oauthFailure('invalid_request', 'The device request is no longer waiting for a decision.');
       }
+      await this.recordDenial(decision, access, 'device');
       return { success: true, value: { redirectTo: done('denied') } };
     }
     const grant = await this.createGrant(decision, access);
@@ -415,6 +418,37 @@ export class DecideConsentUseCase {
       this.deps.logger,
     );
     return grant;
+  }
+
+  /**
+   * Audits a denial that was recorded as the request's one decision. Called only after the denial won,
+   * so a denial refused because the request was decided elsewhere first leaves no entry.
+   *
+   * @param decision - The user's answer.
+   * @param requested - What the client asked for.
+   * @param flow - Whether the agent waited on a browser redirect or on a device code.
+   * @returns Resolves once the entry is written, or its failure logged.
+   */
+  private async recordDenial(decision: ConsentDecision, requested: RequestedAccess, flow: 'authorize' | 'device'): Promise<void> {
+    await recordAuditSuccess(
+      this.deps.auditLogs,
+      {
+        actorId: decision.userId,
+        projectId: null,
+        action: AUDIT_AGENT_CONSENT_DENIED,
+        resourceType: 'AgentClient',
+        resourceId: requested.client.id.value,
+        metadata: {
+          flow,
+          agentClientId: requested.client.id.value,
+          agentName: requested.client.name,
+          scopes: [...requested.scopes],
+          projectIds: requested.projectIds.map((projectId) => projectId.value),
+        },
+        ...(decision.context === undefined ? {} : { context: decision.context }),
+      },
+      this.deps.logger,
+    );
   }
 
   /**

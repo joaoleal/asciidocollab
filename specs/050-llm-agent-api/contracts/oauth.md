@@ -54,7 +54,9 @@ A request is decided once: the first approval or denial to be recorded stands, a
 consent request was already decided.' } }` and creates nothing. A device request decided elsewhere first, even between
 the page's read and its own approval or denial, answers `400 invalid_request` 'The device request is no longer waiting
 for a decision.' the same way: a late denial never reports `status=denied` over an approval that stands. A decision
-refused for its choices (a widened scope, a disabled project) decides nothing, so the page may correct and resend it.
+refused for its choices (a widened scope, a disabled project) decides nothing, so the page may correct and resend it. A
+denial that stands, of a code request or a device request, is audited as `agent.consent_denied` (the client, the
+flow, and the scopes and projects asked for); a denial refused because the request was already decided writes nothing.
 Rate limit: `decision`.
 
 ## Device authorization (RFC 8628)

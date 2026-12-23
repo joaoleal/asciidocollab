@@ -90,6 +90,7 @@ export const AUDIT_GIT_CREDENTIAL_ROTATED = 'git.credential_rotated';
 // `metadata { via, grantId, clientId, agentName, requestedById? }`; refusals are also written through
 // `recordAuthorizationDenial`.
 export const AUDIT_AGENT_GRANT_CREATED = 'agent.grant_created';
+export const AUDIT_AGENT_CONSENT_DENIED = 'agent.consent_denied';
 export const AUDIT_AGENT_GRANT_NARROWED = 'agent.grant_narrowed';
 export const AUDIT_AGENT_GRANT_REQUESTERS_CHANGED = 'agent.grant_requesters_changed';
 export const AUDIT_AGENT_GRANT_PAUSED = 'agent.grant_paused';

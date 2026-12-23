@@ -450,6 +450,9 @@ describe('agent authorization server', () => {
     const redirect = new URL(decision.json<{ redirectTo: string }>().redirectTo);
     expect(`${redirect.origin}${redirect.pathname}`).toBe('http://localhost:33418/callback');
     expect(redirect.searchParams.get('error')).toBe('access_denied');
+    const denials = await testContext.client.auditLog.findMany({ where: { action: 'agent.consent_denied', resourceId: pending?.id ?? '' } });
+    expect(denials).toHaveLength(1);
+    expect(denials[0]?.metadata).toMatchObject({ flow: 'authorize', agentName: 'Local assistant', scopes: ['projects:read'] });
   });
 
   it('sends a person who is not signed in to sign in and back to the authorization request', async () => {

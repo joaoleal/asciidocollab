@@ -1,4 +1,4 @@
-import { AGENT_GRANT_MAX_PATH_PATTERNS, AgentOAuthError, AgentRefusedError, AUDIT_AGENT_GRANT_CREATED, AUDIT_AGENT_TOKEN_ISSUED, hashCredential } from '../../../src';
+import { AGENT_GRANT_MAX_PATH_PATTERNS, AgentOAuthError, AgentRefusedError, AUDIT_AGENT_CONSENT_DENIED, AUDIT_AGENT_GRANT_CREATED, AUDIT_AGENT_TOKEN_ISSUED, hashCredential } from '../../../src';
 import type { ConsentDecision } from '../../../src';
 import {
   ADDRESSES,
@@ -14,6 +14,7 @@ import {
   OTHER_KEY,
   OTHER_USER,
   PROJECT,
+  PUBLIC_CLIENT,
   REDIRECT_URI,
   SECOND_PROJECT,
   USER,
@@ -241,6 +242,29 @@ describe('deciding consent', () => {
     expect(await world.grants.listForUser(USER)).toEqual([]);
   });
 
+  it('records a denial in the audit log, naming the agent and what it asked for', async () => {
+    const world = await oauthWorld();
+    const context = { ipAddress: '192.0.2.1', userAgent: 'Browser' };
+    await world.decideConsent.execute({ ...approval(await open(world), { approve: false }), context });
+    const entries = await world.auditLogs.findAll();
+    const denials = entries.filter((entry) => entry.action === AUDIT_AGENT_CONSENT_DENIED);
+    expect(denials).toHaveLength(1);
+    expect(denials[0]).toMatchObject({
+      userId: USER,
+      projectId: null,
+      resourceType: 'AgentClient',
+      resourceId: PUBLIC_CLIENT.value,
+      metadata: expect.objectContaining({
+        flow: 'authorize',
+        agentClientId: PUBLIC_CLIENT.value,
+        agentName: 'Agent public-agent',
+        scopes: ['files:read', 'review:write'],
+        projectIds: [],
+        origin: { ipAddress: '192.0.2.1', userAgent: 'Browser' },
+      }),
+    });
+  });
+
   it.each<[string, Partial<ConsentDecision>]>([
     ['a scope that was not requested', { scopes: ['files:read', 'files:delete'] }],
     ['no scope', { scopes: [] }],
@@ -312,6 +336,10 @@ describe('deciding consent', () => {
       const approved = await open(world);
       expect(succeeded(await world.decideConsent.execute(approval(approved)))).toBe(true);
       expect(failure(await world.decideConsent.execute(approval(approved, { approve: false })))).toBe('invalid_request');
+      expect(failure(await world.decideConsent.execute(approval(denied, { approve: false })))).toBe('invalid_request');
+      const actions = await auditActions(world);
+      const denials = actions.filter((action) => action === AUDIT_AGENT_CONSENT_DENIED);
+      expect(denials).toHaveLength(1);
     });
 
     it('lets exactly one of decisions racing in two tabs stand', async () => {

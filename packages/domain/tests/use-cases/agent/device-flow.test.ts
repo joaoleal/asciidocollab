@@ -1,6 +1,6 @@
-import { AgentOAuthError, AgentRefusedError, DeviceCodeLockedError, hashCredential, USER_CODE_ALPHABET } from '../../../src';
+import { AgentOAuthError, AgentRefusedError, AUDIT_AGENT_CONSENT_DENIED, DeviceCodeLockedError, hashCredential, USER_CODE_ALPHABET } from '../../../src';
 import type { ConsentDecision, StartedDeviceAuthorization } from '../../../src';
-import { ADDRESSES, DAY_MS, KEY, NOW, oauthWorld, OTHER_USER, PROJECT, USER } from './oauth-world';
+import { ADDRESSES, DAY_MS, KEY, NOW, oauthWorld, OTHER_USER, PROJECT, PUBLIC_CLIENT, USER } from './oauth-world';
 import type { OAuthWorld } from './oauth-world';
 
 /**
@@ -122,6 +122,32 @@ describe('the device flow', () => {
     expect(await world.grants.listForUser(USER)).toEqual([]);
   });
 
+  it('records the denial in the audit log, naming the agent and what it asked for', async () => {
+    const world = await oauthWorld();
+    const started = await start(world);
+    const checked = await verify(world, started.userCode);
+    if (!checked.success) throw new Error('verify failed');
+    const context = { ipAddress: '192.0.2.1', userAgent: 'Browser' };
+    await world.decideConsent.execute({ ...decision(checked.value.requestId, false), context });
+    const entries = await world.auditLogs.findAll();
+    const denials = entries.filter((entry) => entry.action === AUDIT_AGENT_CONSENT_DENIED);
+    expect(denials).toHaveLength(1);
+    expect(denials[0]).toMatchObject({
+      userId: USER,
+      projectId: null,
+      resourceType: 'AgentClient',
+      resourceId: PUBLIC_CLIENT.value,
+      metadata: expect.objectContaining({
+        flow: 'device',
+        agentClientId: PUBLIC_CLIENT.value,
+        agentName: 'Agent public-agent',
+        scopes: ['files:read'],
+        projectIds: [],
+        origin: { ipAddress: '192.0.2.1', userAgent: 'Browser' },
+      }),
+    });
+  });
+
   it('answers expired_token once the codes expired, and the code page no longer finds it', async () => {
     const world = await oauthWorld();
     const started = await start(world);
@@ -162,6 +188,9 @@ describe('the device flow', () => {
     expect(failure(denied)).toBe('invalid_request');
     world.clock.advance(5000);
     expect(succeeded(await poll(world, started.deviceCode))).toBe(true);
+    const entries = await world.auditLogs.findAll();
+    const actions = entries.map((entry) => entry.action);
+    expect(actions).not.toContain(AUDIT_AGENT_CONSENT_DENIED);
   });
 
   it('refuses a device code polled by another client', async () => {
