@@ -95,6 +95,13 @@ const SESSIONLESS_BODY_LIMIT = 1_048_576;
 const SESSIONLESS_BODY_TIMEOUT_MS = 10_000;
 /** Most addresses whose failed authentications are counted at once; the oldest are forgotten first. */
 const MAX_TRACKED_ADDRESSES = 10_000;
+/** Most tokens of one address waiting to be shown live; past it a request is told to come back. */
+const MAX_WAITING_PER_ADDRESS = 200;
+/**
+ * How many requests with a live token may name a session that is gone, per failure allowed an address. They
+ * are no failures, since every client does so after a restart, but each costs an exchange.
+ */
+const LOST_SESSIONS_PER_FAILURE = 20;
 /** How often idle sessions are looked for, at most. */
 const MAX_SWEEP_INTERVAL_MS = 60_000;
 
@@ -286,14 +293,14 @@ function subjectOf(auth: AuthInfo | undefined): SubjectCredentials | null {
   return { mcpToken: auth.token, ...(typeof clientAddress === 'string' ? { clientAddress } : {}) };
 }
 
-/** Counts failed authentications per address in fixed windows. */
-class FailedAuthentications {
+/** Counts something held against an address, such as its failed authentications, in fixed windows. */
+class AddressCounts {
   private readonly windows = new Map<string, { start: number; count: number }>();
-  /** Tokens being shown live, per address: each may turn out to be a failure. */
-  private readonly attempts = new Map<string, number>();
+  /** Tokens being shown live, per address, each of which may turn out to be a failure, and what waits for them. */
+  private readonly attempts = new Map<string, { underWay: number; waiting: (() => void)[] }>();
 
   /**
-   * @param max - Failures allowed per window.
+   * @param max - How many are allowed per window.
    * @param windowMs - The window, in ms.
    */
   constructor(
@@ -302,7 +309,7 @@ class FailedAuthentications {
   ) {}
 
   /**
-   * Tells whether an address has used up its failures.
+   * Tells whether an address has used up what it is allowed.
    *
    * @param address - The client address.
    * @param now - The time.
@@ -314,32 +321,46 @@ class FailedAuthentications {
   }
 
   /**
-   * Shows a token live while counting it against its address, so that tokens tried all at once cannot
-   * pass the number tried one after another.
+   * Shows a token live, with never more under way for its address than the failures it has left, so that
+   * tokens tried all at once cannot pass the number tried one after another. The others wait their turn:
+   * live tokens then all get it, and bad ones run into the limit. A refused token is counted here, once.
    *
    * @param address - The client address.
-   * @param now - The time.
    * @param prove - Asks whether the token is live.
    * @returns What `prove` gave.
-   * @throws {Refusal} 429 when the attempts under way could already use up the address's failures.
+   * @throws {Refusal} What `prove` refused with, or 429 when the address has failed too often or too many wait.
    */
-  async attempt<T>(address: string, now: number, prove: () => Promise<T>): Promise<T> {
-    const window = this.windows.get(address);
-    const failed = window !== undefined && now - window.start < this.windowMs ? window.count : 0;
-    const underWay = this.attempts.get(address) ?? 0;
-    if (failed + underWay >= this.max) throw new Refusal(429, undefined, false, 1);
-    this.attempts.set(address, underWay + 1);
+  async attempt<T>(address: string, prove: () => Promise<T>): Promise<T> {
+    const attempts = this.attempts.get(address) ?? { underWay: 0, waiting: [] };
+    this.attempts.set(address, attempts);
+    for (;;) {
+      const window = this.windows.get(address);
+      const failed = window !== undefined && Date.now() - window.start < this.windowMs ? window.count : 0;
+      if (failed + attempts.underWay < this.max) break;
+      // At the limit with none under way there is nothing to wait for.
+      if (failed >= this.max || attempts.waiting.length >= MAX_WAITING_PER_ADDRESS) {
+        if (attempts.underWay === 0) this.attempts.delete(address);
+        throw new Refusal(429, undefined, false, failed >= this.max ? undefined : 1);
+      }
+      await new Promise<void>((resolve) => attempts.waiting.push(resolve));
+    }
+    this.attempts.set(address, attempts);
+    attempts.underWay += 1;
     try {
       return await prove();
+    } catch (error) {
+      if (!(error instanceof Refusal) || !error.counted) throw error;
+      this.fail(address, Date.now());
+      throw new Refusal(error.status, error.error, false, error.retryAfter);
     } finally {
-      const left = (this.attempts.get(address) ?? 1) - 1;
-      if (left === 0) this.attempts.delete(address);
-      else this.attempts.set(address, left);
+      attempts.underWay -= 1;
+      if (attempts.underWay === 0 && attempts.waiting.length === 0) this.attempts.delete(address);
+      for (const wake of attempts.waiting.splice(0)) wake();
     }
   }
 
   /**
-   * Counts one failure of an address.
+   * Counts one more of an address.
    *
    * @param address - The client address.
    * @param now - The time.
@@ -458,7 +479,8 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const metadataUrl = `${settings.publicUrl}/.well-known/oauth-protected-resource/mcp`;
   const bodyLimit = bodyLimitFor(settings.maxUploadBytes);
   const sessions = new Map<string, Session>();
-  const failures = new FailedAuthentications(settings.failedAuthentication.max, settings.failedAuthentication.windowMs);
+  const failures = new AddressCounts(settings.failedAuthentication.max, settings.failedAuthentication.windowMs);
+  const lostSessions = new AddressCounts(settings.failedAuthentication.max * LOST_SESSIONS_PER_FAILURE, settings.failedAuthentication.windowMs);
   /** Opens begun but not yet registered in `sessions`: in all, and per grant once the grant is known. */
   let opening = 0;
   const openingByGrant = new Map<string, number>();
@@ -513,30 +535,29 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * Shows a caller's MCP token live by exchanging it, once, on a new agent-interface session.
    *
    * @param caller - The token to exchange and the address it came from.
-   * @param use - What is done with the exchanged token before the attempt counts as over.
+   * @param use - What is done with the exchanged token.
    * @returns What `use` gave.
    * @throws {Refusal} 401 only when the token itself is refused; 429 or 503 when it may be accepted later, 502
    *   when the API cannot answer.
    */
-  const exchange = async <T>(caller: Caller, use: (api: AgentApiSession) => Promise<T>): Promise<T> =>
-    failures.attempt(caller.clientAddress, Date.now(), async () => {
-      const api = deps.client.openSession();
-      try {
-        await api.exchange(caller);
-        return await use(api);
-      } catch (error) {
-        api.close();
-        if (error instanceof Refusal) throw error;
-        if (error instanceof ExchangeRefusedError) {
-          if (error.refusesToken) throw new Refusal(401, 'invalid_token', true);
-          // The same token works again later: the assistant keeps it, and this is no failed sign-in.
-          if (error.status === 429) throw new Refusal(429, undefined, false, error.retryAfter);
-          if (error.status === 503 || error.status === 403) throw new Refusal(503, undefined, false, error.retryAfter);
-        }
-        logger.warn({ err: error instanceof Error ? error.message : 'unknown' }, 'the token exchange failed; a 404 means the API has another ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET, or none');
-        throw new Refusal(502);
+  const exchange = async <T>(caller: Caller, use: (api: AgentApiSession) => Promise<T>): Promise<T> => {
+    const api = deps.client.openSession();
+    try {
+      await api.exchange(caller);
+      return await use(api);
+    } catch (error) {
+      api.close();
+      if (error instanceof Refusal) throw error;
+      if (error instanceof ExchangeRefusedError) {
+        if (error.refusesToken) throw new Refusal(401, 'invalid_token', true);
+        // The same token works again later: the assistant keeps it, and this is no failed sign-in.
+        if (error.status === 429) throw new Refusal(429, undefined, false, error.retryAfter);
+        if (error.status === 503 || error.status === 403) throw new Refusal(503, undefined, false, error.retryAfter);
       }
-    });
+      logger.warn({ err: error instanceof Error ? error.message : 'unknown' }, 'the token exchange failed; a 404 means the API has another ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET, or none');
+      throw new Refusal(502);
+    }
+  };
 
   /**
    * Exchanges a caller's MCP token and asks which grant it acts under.
@@ -704,7 +725,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     const key = tokenHash(caller.mcpToken).toString('hex');
     let admission = session.admissions.get(key);
     if (admission === undefined) {
-      admission = renew(session, caller).finally(() => session.admissions.delete(key));
+      admission = failures.attempt(caller.clientAddress, async () => renew(session, caller)).finally(() => session.admissions.delete(key));
       session.admissions.set(key, admission);
     }
     await admission;
@@ -731,8 +752,10 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       admitted = sessions.get(id);
       if (admitted === undefined) {
         // Only a live token learns that the session is gone; a bad one is told to renew instead.
-        await exchange(caller, async (api) => api.close());
-        failures.fail(address, Date.now());
+        const now = Date.now();
+        if (lostSessions.limited(address, now)) throw new Refusal(429, undefined, false, Math.ceil(settings.failedAuthentication.windowMs / 1000));
+        lostSessions.fail(address, now);
+        await failures.attempt(address, async () => exchange(caller, async (api) => api.close()));
         sendJson(response, 404, rpcError('Session not found'), { connection: 'close' });
         return;
       }
@@ -757,7 +780,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
         sendJson(response, 400, rpcError('Bad Request: no session; start one with initialize'));
         return;
       }
-      session = await openSession(caller);
+      session = await failures.attempt(address, async () => openSession(caller));
     } else {
       session = admitted;
       if (session.closed) {

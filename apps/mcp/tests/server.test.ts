@@ -358,19 +358,67 @@ describe('the MCP server over Streamable HTTP', () => {
     await client.close();
   });
 
-  it('counts a request on a session it does not know, and one that opens none, as a failed authentication', async () => {
+  it('counts no failure for a live token naming a session it does not know, but one for a request that opens none', async () => {
     await h.stop();
-    h = await startMcpHarness({ failedAuthentication: { max: 3, windowMs: 60_000 } });
+    h = await startMcpHarness({ failedAuthentication: { max: 2, windowMs: 60_000 } });
     meRoute(h);
     const agent = h.agent(GRANT);
+    const lost = onSession('550e8400-e29b-41d4-a716-446655440999');
     const statuses: number[] = [];
-    for (const sessionId of ['550e8400-e29b-41d4-a716-446655440998', '550e8400-e29b-41d4-a716-446655440999', undefined, undefined]) {
-      const response = await post(h, { ...h.authHeaders(agent), ...(sessionId === undefined ? {} : { 'mcp-session-id': sessionId }) }, TOOLS_LIST);
+    for (const named of [lost, lost, lost, lost, {}, {}, {}]) {
+      const response = await post(h, { ...h.authHeaders(agent), ...named }, TOOLS_LIST);
       statuses.push(response.status);
     }
 
-    expect(statuses).toEqual([404, 404, 400, 429]);
+    expect(statuses).toEqual([404, 404, 404, 404, 400, 400, 429]);
   });
+
+  it('lets forty clients behind one address start again after a restart, all at once', async () => {
+    const agents = Array.from({ length: 40 }, (_, index) => h.agent(`550e8400-e29b-41d4-a716-4466554403${String(index).padStart(2, '0')}`));
+
+    const lost = await Promise.all(
+      agents.map(async (agent, index) => {
+        const session = onSession(`550e8400-e29b-41d4-a716-4466554409${String(index).padStart(2, '0')}`);
+        const response = await post(h, { ...h.authHeaders(agent), ...session }, TOOLS_LIST);
+        return response.status;
+      }),
+    );
+    const opened = await Promise.all(
+      agents.map(async (agent) => {
+        // Few bodies are read at once for one address: a client told to come back in a second does.
+        for (;;) {
+          const response = await post(h, h.authHeaders(agent));
+          await response.arrayBuffer();
+          if (response.status !== 429 || response.headers.get('retry-after') !== '1') return response.status;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+      }),
+    );
+
+    expect(new Set(lost)).toEqual(new Set([404]));
+    expect(new Set(opened)).toEqual(new Set([200]));
+    expect(h.mcp.sessionCount()).toBe(40);
+  });
+
+  it('exchanges only so many live tokens that keep naming unknown sessions, answering 429 past that and locking nobody out', async () => {
+    await h.stop();
+    h = await startMcpHarness({ failedAuthentication: { max: 1, windowMs: 60_000 } });
+    meRoute(h);
+    const agent = h.agent(GRANT);
+    const lost = { ...h.authHeaders(agent), ...onSession('550e8400-e29b-41d4-a716-446655440999') };
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 22; attempt += 1) {
+      const response = await post(h, lost, TOOLS_LIST);
+      statuses.push(response.status);
+    }
+    const exchanges = h.api.exchanges.length;
+    const opened = await post(h, h.authHeaders(agent));
+
+    expect(statuses).toEqual([...Array.from({ length: 20 }, () => 404), 429, 429]);
+    expect(exchanges).toBe(20);
+    expect(opened.status).toBe(200);
+  });
+
 
   it('limits failed authentications per address', async () => {
     const statuses: number[] = [];
