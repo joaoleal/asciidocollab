@@ -188,6 +188,10 @@ export function formatAuditAction(action: string, metadata: Record<string, unkno
       return 'File Replaced';
     }
 
+    case 'file.saved': {
+      return 'File Saved';
+    }
+
     case 'authz.denied': {
       return 'Authorization Denied';
     }

@@ -24,6 +24,7 @@ import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
 import { PermissionDeniedError } from '../../../src/errors/common/permission-denied';
 import { FileNodeNotFoundError } from '../../../src/errors/file-tree/file-node-not-found';
 import { InMemoryCollaborativeContentWriter } from '../../ports/storage/in-memory-collaborative-content-writer';
+import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
 
 describe('SaveDocumentContentUseCase', () => {
   let projectRepo: InMemoryProjectRepository;
@@ -50,7 +51,7 @@ describe('SaveDocumentContentUseCase', () => {
     documentRepo = new InMemoryDocumentRepository();
     fileStore = new InMemoryProjectFileStore();
 
-    useCase = new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore);
+    useCase = new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, new InMemoryAuditLogRepository());
 
     const project = new Project(projectId, ProjectName.create('Test'), null, [], rootFolderId);
     await projectRepo.save(project);
@@ -184,6 +185,7 @@ describe('SaveDocumentContentUseCase', () => {
       fileNodeRepo,
       documentRepo,
       failingStore,
+      new InMemoryAuditLogRepository(),
     );
 
     const documentBefore = await documentRepo.findByFileNodeId(fileNodeId);
@@ -228,7 +230,7 @@ describe('SaveDocumentContentUseCase — a theme is an ordinary document', () =>
     fileNodeRepo = new InMemoryFileNodeRepository();
     documentRepo = new InMemoryDocumentRepository();
     fileStore = new InMemoryProjectFileStore();
-    useCase = new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore);
+    useCase = new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, new InMemoryAuditLogRepository());
 
     const rootFolder = new FileNode(rootFolderId, projectId, null, 'Test', FileNodeType.create('folder'), FilePath.create('/'));
     await fileNodeRepo.save(rootFolder);
@@ -321,6 +323,7 @@ describe('SaveDocumentContentUseCase — active-session guard', () => {
       repos.fileNodeRepo,
       repos.documentRepo,
       repos.fileStore,
+      new InMemoryAuditLogRepository(),
       repos.collabSessionRepo,
     );
 
@@ -341,6 +344,7 @@ describe('SaveDocumentContentUseCase — active-session guard', () => {
       repos.fileNodeRepo,
       repos.documentRepo,
       repos.fileStore,
+      new InMemoryAuditLogRepository(),
       repos.collabSessionRepo,
     );
 
@@ -356,6 +360,7 @@ describe('SaveDocumentContentUseCase — active-session guard', () => {
       repos.fileNodeRepo,
       repos.documentRepo,
       repos.fileStore,
+      new InMemoryAuditLogRepository(),
     );
 
     const result = await useCase.execute(actorId2, projectId2, fileNodeId2, Buffer.from('no repo'));
@@ -388,7 +393,7 @@ describe('SaveDocumentContentUseCase — the collaborative document follows the 
     );
     await fileStore.write(projectId3, filePath3, Buffer.from('= Chapter\n\nThe first draft.\n'));
     await projectMemberRepo.addMember(new ProjectMember(projectId3, actorId3, Role.create('editor')));
-    const useCase = new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, sessions, live, {
+    const useCase = new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, new InMemoryAuditLogRepository(), sessions, live, {
       warn: (message) => warnings.push(message),
     });
     return { useCase, fileStore, sessions, live, warnings };
@@ -460,5 +465,94 @@ describe('SaveDocumentContentUseCase — the collaborative document follows the 
 
     expect(result.success).toBe(true);
     expect(live.contentFor(projectId3, yjsStateId3)).toBeUndefined();
+  });
+});
+
+describe('SaveDocumentContentUseCase — who may save, and the record of it', () => {
+  const ownerId = UserId.create('550e8400-e29b-41d4-a716-446655440021');
+  const editorId = UserId.create('550e8400-e29b-41d4-a716-446655440022');
+  const viewerId = UserId.create('550e8400-e29b-41d4-a716-446655440023');
+  const projectId4 = ProjectId.create('770e8400-e29b-41d4-a716-446655440024');
+  const rootFolderId4 = FileNodeId.create('880e8400-e29b-41d4-a716-446655440025');
+  const fileNodeId4 = FileNodeId.create('aa0e8400-e29b-41d4-a716-446655440026');
+  const filePath4 = FilePath.create('/book/chapter.adoc');
+
+  async function world(sessions?: InMemoryCollaborationSessionRepository) {
+    const projectMemberRepo = new InMemoryProjectMemberRepository();
+    const fileNodeRepo = new InMemoryFileNodeRepository();
+    const documentRepo = new InMemoryDocumentRepository();
+    const fileStore = new InMemoryProjectFileStore();
+    const auditLog = new InMemoryAuditLogRepository();
+    await fileNodeRepo.save(new FileNode(rootFolderId4, projectId4, null, 'root', FileNodeType.create('folder'), FilePath.create('/')));
+    await fileNodeRepo.save(new FileNode(fileNodeId4, projectId4, rootFolderId4, 'chapter.adoc', FileNodeType.create('file'), filePath4));
+    await documentRepo.save(
+      new Document(
+        DocumentId.create('bb0e8400-e29b-41d4-a716-446655440027'),
+        fileNodeId4,
+        ContentId.create('cc0e8400-e29b-41d4-a716-446655440028'),
+        YjsStateId.create('dd0e8400-e29b-41d4-a716-446655440029'),
+        MimeType.create('text/asciidoc'),
+      ),
+    );
+    await fileStore.write(projectId4, filePath4, Buffer.from('= Chapter\n'));
+    await projectMemberRepo.addMember(new ProjectMember(projectId4, ownerId, Role.create('owner')));
+    await projectMemberRepo.addMember(new ProjectMember(projectId4, editorId, Role.create('editor')));
+    await projectMemberRepo.addMember(new ProjectMember(projectId4, viewerId, Role.create('viewer')));
+    const useCase = new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, auditLog, sessions);
+    return { useCase, fileStore, documentRepo, auditLog };
+  }
+
+  it('refuses a viewer, leaves the file and its content version as they were, and records the refusal', async () => {
+    const { useCase, fileStore, documentRepo, auditLog } = await world();
+
+    const result = await useCase.execute(viewerId, projectId4, fileNodeId4, Buffer.from('= Overwritten\n'));
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(PermissionDeniedError);
+    expect((await fileStore.read(projectId4, filePath4))?.toString()).toBe('= Chapter\n');
+    expect((await documentRepo.findByFileNodeId(fileNodeId4))?.contentId.value).toBe('cc0e8400-e29b-41d4-a716-446655440028');
+    const entries = await auditLog.findAll();
+    expect(entries.map((entry) => [entry.action, entry.userId?.value, entry.metadata.reason])).toEqual([
+      ['authz.denied', viewerId.value, 'insufficient_role'],
+    ]);
+  });
+
+  it.each([
+    ['an owner', ownerId],
+    ['an editor', editorId],
+  ])('lets %s save', async (_who, actorId) => {
+    const { useCase, fileStore } = await world();
+
+    const result = await useCase.execute(actorId, projectId4, fileNodeId4, Buffer.from('= Saved\n'));
+
+    expect(result.success).toBe(true);
+    expect((await fileStore.read(projectId4, filePath4))?.toString()).toBe('= Saved\n');
+  });
+
+  it('records the save: who, which file, its path, its size and where the request came from', async () => {
+    const { useCase, auditLog } = await world();
+
+    const result = await useCase.execute(editorId, projectId4, fileNodeId4, Buffer.from('= Saved\n'), { ipAddress: '203.0.113.9' });
+
+    expect(result.success).toBe(true);
+    const [entry, ...others] = await auditLog.findAll();
+    expect(others).toEqual([]);
+    expect(entry?.action).toBe('file.saved');
+    expect(entry?.userId?.value).toBe(editorId.value);
+    expect(entry?.projectId?.value).toBe(projectId4.value);
+    expect(entry?.resourceType).toBe('FileNode');
+    expect(entry?.resourceId).toBe(fileNodeId4.value);
+    expect(entry?.metadata).toEqual(expect.objectContaining({ path: '/book/chapter.adoc', sizeBytes: 8, origin: { ipAddress: '203.0.113.9', userAgent: undefined } }));
+  });
+
+  it('records no save when a browser in the room refuses it', async () => {
+    const sessions = new InMemoryCollaborationSessionRepository();
+    await sessions.open(projectId4, DocumentId.create('bb0e8400-e29b-41d4-a716-446655440027'));
+    const { useCase, auditLog } = await world(sessions);
+
+    const result = await useCase.execute(editorId, projectId4, fileNodeId4, Buffer.from('= Saved\n'));
+
+    expect(result.success).toBe(false);
+    expect(await auditLog.findAll()).toEqual([]);
   });
 });

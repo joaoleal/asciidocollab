@@ -10,6 +10,11 @@ import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { CollaborationSessionRepository } from '../../ports/project/collaboration-session.repository';
 import { CollaborativeContentWriter } from '../../ports/storage/collaborative-content-writer';
 import { Logger } from '../../ports/observability/logger';
+import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
+import { RequestContext } from '../../types/request-context';
+import { PermissionDeniedError } from '../../errors/common/permission-denied';
+import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
+import { AUDIT_FILE_SAVED } from '../../audit-actions';
 import { isEditableTextContent } from '../../value-objects/files/project-file-kind';
 import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-found';
 import { requireMemberAndFileNode } from './content-helpers';
@@ -26,8 +31,12 @@ function inLineEndingsOf(stored: Buffer | null, content: Buffer): Buffer {
   return Buffer.from(restoreLineEndings(content.toString('utf8'), stored.toString('utf8')), 'utf8');
 }
 
+/** The roles that may change a project's files. */
+const WRITER_ROLES: ReadonlySet<string> = new Set(['owner', 'editor']);
+
 /**
- * Atomically saves updated AsciiDoc content for a document a project member can edit.
+ * Atomically saves updated AsciiDoc content for a document an editor or owner of the project can edit.
+ * A viewer is refused, and the refusal recorded; every save is recorded too.
  *
  * The editor gives back a text with `\n` line breaks whatever the file has. The file keeps its own
  * line endings then; content that brings others than `\n` is stored as it is.
@@ -44,6 +53,7 @@ export class SaveDocumentContentUseCase {
    * @param fileNodeRepo - Finds the file and its path.
    * @param documentRepo - Finds the file's document and stores its new content id.
    * @param fileStore - The files themselves.
+   * @param auditLogRepo - Where each save, and each refusal for want of a role, is recorded.
    * @param collaborationSessionRepo - Rooms with a browser in them, each of which refuses the save; left out, none is checked.
    * @param collaborativeContentWriter - Puts the saved text into the collaborative document; left out where there is none.
    * @param logger - Told when the collaborative document could not take the text; the file has it all the same.
@@ -53,21 +63,37 @@ export class SaveDocumentContentUseCase {
     private readonly fileNodeRepo: FileNodeRepository,
     private readonly documentRepo: DocumentRepository,
     private readonly fileStore: ProjectFileStore,
+    private readonly auditLogRepo: AuditLogRepository,
     private readonly collaborationSessionRepo?: CollaborationSessionRepository,
     private readonly collaborativeContentWriter?: CollaborativeContentWriter,
     private readonly logger?: Logger,
   ) {}
 
-  /** Validates membership, writes the content to disk, and bumps the document's content ID. */
+  /**
+   * Checks the person may change the file, writes the content to disk, bumps the document's content ID and
+   * records the save.
+   *
+   * @param actorId - Who saves; an editor or owner of the project.
+   * @param projectId - The project the file is in.
+   * @param fileNodeId - The text file saved.
+   * @param content - Its whole new content.
+   * @param context - Where the request came from, for the audit.
+   * @returns The new content id; or a refusal for a non-member or viewer, a missing file or document, or a
+   *   browser in the document's room.
+   * @throws {Error} Only when the content version cannot be stored after the file was written.
+   */
   async execute(
     actorId: UserId,
     projectId: ProjectId,
     fileNodeId: FileNodeId,
     content: Buffer,
+    context?: RequestContext,
   ): Promise<Result<{ contentId: string }, DomainError>> {
     const access = await requireMemberAndFileNode(this.projectMemberRepo, this.fileNodeRepo, projectId, actorId, fileNodeId);
     if (!access.success) return access;
     const { fileNode } = access;
+    const denied = await this.refusedUnlessWriter(actorId, projectId, fileNodeId, context);
+    if (denied !== null) return { success: false, error: denied };
 
     const document = await this.documentRepo.findByFileNodeId(fileNodeId);
     if (!document) {
@@ -100,8 +126,41 @@ export class SaveDocumentContentUseCase {
       new Timestamps(document.createdAt, new Date()),
     );
     await this.documentRepo.save(updated);
+    await recordAuditSuccess(
+      this.auditLogRepo,
+      {
+        actorId,
+        projectId,
+        action: AUDIT_FILE_SAVED,
+        resourceType: 'FileNode',
+        resourceId: fileNodeId.value,
+        metadata: { path: fileNode.path.value, sizeBytes: saved.length },
+        context,
+      },
+      this.logger,
+    );
 
     return { success: true, value: { contentId: updated.contentId.value } };
+  }
+
+  /**
+   * Refuses a member who may only read the project, and records the refusal. Membership itself is already
+   * established by then.
+   */
+  private async refusedUnlessWriter(
+    actorId: UserId,
+    projectId: ProjectId,
+    fileNodeId: FileNodeId,
+    context: RequestContext | undefined,
+  ): Promise<PermissionDeniedError | null> {
+    const member = await this.projectMemberRepo.findByCompositeKey(projectId, actorId);
+    if (member !== null && WRITER_ROLES.has(member.role.value)) return null;
+    await recordAuthorizationDenial(
+      this.auditLogRepo,
+      { actorId, projectId, resourceType: 'FileNode', resourceId: fileNodeId.value, reason: 'insufficient_role', context },
+      this.logger,
+    );
+    return new PermissionDeniedError('Permission denied', 'FileNode', fileNodeId.value, 'not_editor');
   }
 
   /**

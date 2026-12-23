@@ -81,6 +81,7 @@ describe('formatAuditAction', () => {
   test('folder.created', () => expect(formatAuditAction('folder.created')).toBe('Folder Created'));
   test('file.uploaded', () => expect(formatAuditAction('file.uploaded')).toBe('File Uploaded'));
   test('file.moved', () => expect(formatAuditAction('file.moved')).toBe('File Moved'));
+  test('file.saved', () => expect(formatAuditAction('file.saved')).toBe('File Saved'));
   test('authz.denied', () => expect(formatAuditAction('authz.denied')).toBe('Authorization Denied'));
 
   test('names what agents did and what was done to them', () => {

@@ -15,6 +15,7 @@ import type { CollabDocumentInfo } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { logAuthorizationDenial } from '../audit-log-denial';
 import { requestLogger } from '../../lib/request-logger';
+import { requestContextFrom } from '../../lib/request-context';
 import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
 import { setFileBytesHeaders } from '../../lib/file-bytes-headers';
 
@@ -152,12 +153,13 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
           request.server.repos.fileNode,
           request.server.repos.document,
           request.server.stores.fileStore,
+          request.server.repos.auditLog,
           request.server.repos.collaborationSession,
           request.server.stores.collaborativeContentEditor,
           requestLogger(request),
         );
 
-        const result = await useCase.execute(actorId, projectId, fileNodeId, content);
+        const result = await useCase.execute(actorId, projectId, fileNodeId, content, requestContextFrom(request));
 
         if (!result.success) {
           if (result.error instanceof ActiveCollaborationSessionError) {

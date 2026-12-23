@@ -24,12 +24,12 @@ const CONTENT_ID = '660e8400-e29b-41d4-a716-446655440004';
 const DOC_ID = '770e8400-e29b-41d4-a716-446655440005';
 const YJS_STATE_ID = '880e8400-e29b-41d4-a716-446655440006';
 
-function buildTestServer(options: { contentId?: string; activeSession?: boolean } = {}) {
+function buildTestServer(options: { contentId?: string; activeSession?: boolean; role?: 'viewer' | 'editor' | 'owner' } = {}) {
   const app = Fastify();
   decorateApp(app, 'repos', {
     ...gitActivity(),
     auditLog: { save: jest.fn() },
-    projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'viewer' } }) },
+    projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: options.role ?? 'editor' } }) },
     fileNode: { findById: jest.fn().mockResolvedValue({ projectId: { value: PROJECT_ID }, path: { value: '/test.adoc' } }) },
     document: {
       findByFileNodeId: jest.fn().mockResolvedValue({
@@ -335,7 +335,7 @@ describe('PUT /projects/:projectId/files/:fileNodeId/content', () => {
     decorateApp(app, 'repos', {
       ...gitActivity(),
     auditLog: { save: jest.fn() },
-      projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'viewer' } }) },
+      projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'editor' } }) },
       fileNode: { findById: jest.fn().mockResolvedValue({ projectId: { value: PROJECT_ID }, path: { value: '/test.adoc' } }) },
       document: {
         findByFileNodeId: jest.fn().mockResolvedValue({
@@ -396,5 +396,37 @@ describe('PUT /projects/:projectId/files/:fileNodeId/content', () => {
     const body = JSON.parse(response.body);
     expect(body.error).toEqual(expect.objectContaining({ code: 'CONFLICT' }));
     expect(typeof body.error.message).toBe('string');
+  });
+
+  test('refuses a viewer with 403, writes nothing and records the refusal', async () => {
+    const app = buildTestServer({ role: 'viewer' });
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content`,
+      payload: '= Overwritten by a viewer',
+      headers: { 'content-type': 'text/plain' },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(JSON.parse(response.body).error.code).toBe('FORBIDDEN');
+    expect(app.stores.fileStore.write).not.toHaveBeenCalled();
+    expect(app.repos.document.save).not.toHaveBeenCalled();
+    expect(emitMock(app)).not.toHaveBeenCalled();
+    expect(app.repos.auditLog.save).toHaveBeenCalledWith(expect.objectContaining({ action: 'authz.denied', resourceId: FILE_NODE_ID }));
+  });
+
+  test('records the save in the audit log, with where the request came from', async () => {
+    const app = buildTestServer({ role: 'owner' });
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/projects/${PROJECT_ID}/files/${FILE_NODE_ID}/content`,
+      payload: '= Updated',
+      headers: { 'content-type': 'text/plain', 'user-agent': 'save-test' },
+    });
+    expect(response.statusCode).toBe(204);
+    expect(app.repos.auditLog.save).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'file.saved',
+      resourceId: FILE_NODE_ID,
+      metadata: expect.objectContaining({ path: '/test.adoc', origin: expect.objectContaining({ userAgent: 'save-test' }) }),
+    }));
   });
 });
