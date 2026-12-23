@@ -4,7 +4,7 @@ import {
   EXTERNAL_CHANGE_POLL_INTERVAL_MS,
   OFFLINE_QUEUE_KEY_PREFIX,
 } from '@/lib/editor-config';
-import { ContentNotSavedError, contentSaveHeaders, saveDocumentContent, fileContentUrl } from '@/lib/api/file-content';
+import { ContentNotSavedError, saveDocumentContent, fileContentUrl } from '@/lib/api/file-content';
 import { isRefusedDuringGit } from '@/lib/git/refused-during-git';
 
 /**
@@ -34,37 +34,46 @@ function mayHaveLanded(error: unknown): boolean {
 /** Added to a draft's key for the key of the version its text was made against. */
 const DRAFT_BASE_SUFFIX = ':base';
 
+/** Added to a draft's key for the key of an earlier text of this editor's that may have been saved unconfirmed. */
+const DRAFT_EARLIER_SUFFIX = ':earlier';
+
 /**
- * Keeps text as the file's draft, with the version it was made against, so that restoring it later is a save
- * made against that version: refused, never replacing anything, when the text moved on since.
+ * Keeps text as the file's draft, with what it builds on, so that restoring it later is the save it would have
+ * been: the earlier text, when one may have been saved unconfirmed, is confirmed first, and the draft is then
+ * saved against the version that answers; a text someone else moved on since refuses it, never is replaced.
  *
  * @param draftKey - The file's draft key.
  * @param text - The text kept.
  * @param base - The version the text was made against, when known.
+ * @param earlier - This editor's earlier text that may have been saved over `base` unconfirmed, or null.
  */
-function keepDraft(draftKey: string, text: string, base: string | null): void {
+function keepDraft(draftKey: string, text: string, base: string | null, earlier: string | null): void {
   localStorage.setItem(draftKey, text);
   if (base === null) localStorage.removeItem(draftKey + DRAFT_BASE_SUFFIX);
   else localStorage.setItem(draftKey + DRAFT_BASE_SUFFIX, base);
+  if (earlier === null || earlier === text) localStorage.removeItem(draftKey + DRAFT_EARLIER_SUFFIX);
+  else localStorage.setItem(draftKey + DRAFT_EARLIER_SUFFIX, earlier);
 }
 
-/** Lets go of the file's draft and the version it was made against. */
+/** Lets go of the file's draft and what it builds on. */
 function dropDraft(draftKey: string): void {
   localStorage.removeItem(draftKey);
   localStorage.removeItem(draftKey + DRAFT_BASE_SUFFIX);
+  localStorage.removeItem(draftKey + DRAFT_EARLIER_SUFFIX);
 }
 
-/** A draft offered when the file was opened, and the version its text was made against, if known. */
+/** A draft offered when the file was opened, and what its text builds on, if known. */
 interface RecoveredDraft {
   text: string;
   base: string | null;
+  earlier: string | null;
 }
 
-/** A save that may have been made, and the generation of the save that sent it. */
-interface SaveOfUnknownOutcome {
-  content: string;
-  generation: number;
-}
+/** How one save in the queue ended: saved, refused because someone else changed the text, or failed otherwise. */
+type SaveOutcome =
+  | { kind: 'saved'; etag: string | null }
+  | { kind: 'changed' }
+  | { kind: 'failed'; error: unknown };
 
 interface UseAutoSaveOptions {
   projectId: string;
@@ -123,113 +132,126 @@ export function useAutoSave({
 }: UseAutoSaveOptions): UseAutoSaveResult {
   const [saveState, setSaveState] = useState<EditorSaveState>('saved');
   const pendingContent = useRef<string | null>(null);
-  // Counter instead of boolean so concurrent saves (debounce + retry overlap) don't
-  // prematurely clear the in-flight guard when the first of two saves finishes.
-  const savesInFlight = useRef(0);
-  // Monotonically-increasing save generation. Each performSave captures its generation
-  // on entry; the success/error path only runs if the generation still matches, ensuring
-  // a stale in-flight retry cannot overwrite a more recent completed save.
-  const saveGeneration = useRef(0);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const storedEtag = useRef<string | null>(initialEtag ?? null);
   // The version of the text the next save is made against.
   const baseVersion = useRef<string | null>(initialTextVersion ?? null);
-  // The saves sent and not yet answered.
-  const savesUnderWay = useRef(new Set<Promise<unknown>>());
+  // This editor's text whose save is under way, or was answered with a lost answer: it may have moved the text
+  // from `baseVersion`, so it is confirmed (sent again; the server takes a text it holds) before anything newer.
+  const unconfirmed = useRef<string | null>(null);
+  // Every save waits for the one before it, so each is made against the version the one before answered.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  // How many saves are queued or under way.
+  const queued = useRef(0);
   // The text the editor loaded, read when a draft is found.
   const loadedText = useRef(initialContent);
   loadedText.current = initialContent;
   // The draft offered when the file was opened, until it is restored or discarded.
   const recoveredDraft = useRef<RecoveredDraft | null>(null);
-  // A save that may have been made though its answer was lost. Made, it moved the text from the version a newer
-  // save names, so it is sent again before any newer one: the server confirms it if it was made.
-  const outcomeUnknown = useRef<SaveOfUnknownOutcome | null>(null);
-  // The generation of the newest save answered as saved. One sent after a lost save proves that save was not
-  // made over it, so the lost save is never sent again over a newer text.
-  const landedGeneration = useRef(0);
 
   const draftKey = OFFLINE_QUEUE_KEY_PREFIX + fileNodeId;
   const url = fileContentUrl(projectId, fileNodeId);
 
-  const performSave = useCallback(async (content: string): Promise<void> => {
-    saveGeneration.current += 1;
-    const myGeneration = saveGeneration.current;
-    savesInFlight.current += 1;
-    setSaveState('saving');
-    let sending = content;
-    let sentBase = baseVersion.current;
-    let request: Promise<{ etag: string | null; version?: string }> = Promise.resolve({ etag: null });
-    const send = (text: string) => {
-      sending = text;
-      sentBase = baseVersion.current;
-      request = saveDocumentContent(projectId, fileNodeId, text, sentBase);
-      savesUnderWay.current.add(request);
-      return request;
-    };
+  /**
+   * Sends one text once, against the version the last answer named. While it is under way the text is the
+   * unconfirmed one; an answer settles that, a lost answer leaves it unconfirmed.
+   */
+  const sendOnce = useCallback(async (text: string, keepalive: boolean): Promise<SaveOutcome> => {
+    const base = baseVersion.current;
+    const before = unconfirmed.current;
+    // A save naming no version replaces the text whatever it holds, so nothing newer needs it confirmed first.
+    if (base !== null) unconfirmed.current = text;
     try {
-      const unsure = outcomeUnknown.current;
-      if (unsure !== null && unsure.content !== content) {
-        const { version } = await send(unsure.content);
-        savesUnderWay.current.delete(request);
-        if (version !== undefined) baseVersion.current = version;
-        if (outcomeUnknown.current === unsure) outcomeUnknown.current = null;
-      }
-      const { etag, version } = await send(content);
-      // Whichever save landed last moved the text, so the next one is made against it, stale or not.
+      const { etag, version } = await saveDocumentContent(projectId, fileNodeId, text, base, { keepalive });
       if (version !== undefined) baseVersion.current = version;
-      landedGeneration.current = Math.max(landedGeneration.current, myGeneration);
-      if (outcomeUnknown.current !== null && outcomeUnknown.current.generation <= myGeneration) outcomeUnknown.current = null;
-      // Discard stale results: a newer save already completed while this one was in-flight.
-      if (myGeneration !== saveGeneration.current) return;
-      if (etag) storedEtag.current = etag;
-      dropDraft(draftKey);
-      // Text typed while this save was under way is still waiting for its own.
-      const typedMeanwhile = pendingContent.current !== null && pendingContent.current !== content;
-      if (!typedMeanwhile) pendingContent.current = null;
-      setSaveState(typedMeanwhile ? 'unsaved' : 'saved');
+      unconfirmed.current = null;
+      return { kind: 'saved', etag };
     } catch (error) {
-      // Recorded even when a newer save is under way: that one was sent against the version this one may have moved.
-      // A save naming no version replaces the text whatever it holds, so one lost needs no sending again first.
-      if (sentBase !== null && mayHaveLanded(error) && landedGeneration.current < myGeneration) {
-        outcomeUnknown.current = { content: sending, generation: myGeneration };
-      }
-      if (myGeneration !== saveGeneration.current) return;
-      keepDraft(draftKey, content, baseVersion.current);
-      if (isTextChanged(error)) {
-        // The server says the text is not this one: a lost save of it was not made, or was overwritten since.
-        if (outcomeUnknown.current?.content === sending) outcomeUnknown.current = null;
-        // This editor's own earlier save, still under way when this one went, may be what moved the text:
-        // once those are answered, a base they moved on, or a lost one to send again first, is tried again.
-        const earlier = request;
-        await Promise.allSettled([...savesUnderWay.current].filter((other) => other !== earlier));
-        if (myGeneration !== saveGeneration.current) return;
-        if (baseVersion.current !== sentBase || outcomeUnknown.current !== null) {
-          void performSave(content);
-          return;
-        }
-        // Someone else changed it: sending it again would be refused again, or replace a text the person has not seen.
-        setSaveState('conflict');
-        onExternalChange?.();
-        return;
-      }
-      setSaveState(isRefusedDuringGit(error) ? 'held' : 'error');
-      scheduleRetry(content);
-    } finally {
-      savesUnderWay.current.delete(request);
-      savesInFlight.current -= 1;
+      // Someone else's text is there: this one is not, whatever became of an earlier try of it.
+      if (isTextChanged(error)) unconfirmed.current = null;
+      // A refusal wrote nothing this time; an earlier try of the same text stays as unconfirmed as it was.
+      else if (!mayHaveLanded(error)) unconfirmed.current = before;
+      return isTextChanged(error) ? { kind: 'changed' } : { kind: 'failed', error };
     }
-  }, [projectId, fileNodeId, draftKey, onExternalChange]);
+  }, [projectId, fileNodeId]);
 
-  function scheduleRetry(content: string) {
+  /**
+   * Saves a text in its turn, confirming first an earlier one that may have moved the text unconfirmed;
+   * `stillWanted`, asked when its turn comes, can call it off.
+   */
+  const saveInOrder = useCallback((content: string, keepalive: boolean, stillWanted: () => boolean = () => true): Promise<SaveOutcome> => {
+    const run = async (): Promise<SaveOutcome> => {
+      // A save ahead of it in the queue may have saved this very text already.
+      if (!stillWanted()) return { kind: 'saved', etag: null };
+      const earlier = unconfirmed.current;
+      if (earlier !== null && earlier !== content) {
+        const confirmed = await sendOnce(earlier, keepalive);
+        if (confirmed.kind !== 'saved') return confirmed;
+      }
+      return sendOnce(content, keepalive);
+    };
+    // Idle, the save goes out at once (a page that is closing has no later); otherwise after the one before.
+    const turn = queued.current === 0 ? run() : queue.current.then(run);
+    queued.current += 1;
+    const done = turn.finally(() => {
+      queued.current -= 1;
+    });
+    queue.current = done;
+    return done;
+  }, [sendOnce]);
+
+  const performSave = useCallback(async (content: string): Promise<void> => {
+    setSaveState('saving');
+    const outcome = await saveInOrder(content, false);
+    // Text typed while this save was under way is still waiting for its own.
+    const typedMeanwhile = pendingContent.current !== null && pendingContent.current !== content;
+    if (outcome.kind === 'saved') {
+      if (outcome.etag) storedEtag.current = outcome.etag;
+      if (!typedMeanwhile) {
+        pendingContent.current = null;
+        dropDraft(draftKey);
+      }
+      setSaveState(typedMeanwhile ? 'unsaved' : 'saved');
+      return;
+    }
+    if (!typedMeanwhile) keepDraft(draftKey, content, baseVersion.current, unconfirmed.current);
+    if (outcome.kind === 'changed') {
+      // Someone else changed it: sending it again would be refused again, or replace a text the person has not seen.
+      setSaveState('conflict');
+      onExternalChange?.();
+      return;
+    }
+    setSaveState(isRefusedDuringGit(outcome.error) ? 'held' : 'error');
+    scheduleRetry();
+  }, [saveInOrder, draftKey, onExternalChange]);
+
+  /**
+   * Sends the text not yet saved as the editor goes away, in its turn and with `keepalive`. It is kept as a
+   * draft with what it builds on first, and let go only if a save of it is answered as saved.
+   */
+  const flush = useCallback(() => {
+    const content = pendingContent.current;
+    if (content === null) return;
+    keepDraft(draftKey, content, baseVersion.current, unconfirmed.current);
+    // Its draft is let go once a save ahead of it saved this text, which then needs no sending.
+    void saveInOrder(content, true, () => localStorage.getItem(draftKey) === content).then((outcome) => {
+      if (outcome.kind === 'saved') {
+        if (localStorage.getItem(draftKey) === content) dropDraft(draftKey);
+        if (pendingContent.current === content) pendingContent.current = null;
+      } else if (localStorage.getItem(draftKey) === content) {
+        keepDraft(draftKey, content, baseVersion.current, unconfirmed.current);
+      }
+    });
+  }, [draftKey, saveInOrder]);
+
+  function scheduleRetry() {
     if (retryTimer.current) clearTimeout(retryTimer.current);
-    // Capture generation at arm time — if a newer save starts before the timer
-    // fires, the retry is stale and must not send old content to the server.
-    const genAtArm = saveGeneration.current;
+    // The latest text goes, never one a newer save has replaced since.
     retryTimer.current = setTimeout(() => {
-      if (saveGeneration.current !== genAtArm) return;
-      void performSave(content);
+      const latest = pendingContent.current;
+      if (latest !== null) void performSave(latest);
     }, 5000);
   }
 
@@ -237,12 +259,10 @@ export function useAutoSave({
     // Collab path: the collaboration server owns persistence — never PUT.
     if (!enabled) return;
     if (!navigator.onLine) {
-      // Bump the generation so any in-flight save's generation guard fires and
-      // it cannot removeItem the draft we are about to write.
-      saveGeneration.current += 1;
+      // A save under way that lands meanwhile leaves this draft alone: it was typed after.
       pendingContent.current = content;
       setSaveState('unsaved');
-      keepDraft(draftKey, content, baseVersion.current);
+      keepDraft(draftKey, content, baseVersion.current, unconfirmed.current);
       return;
     }
     pendingContent.current = content;
@@ -259,29 +279,15 @@ export function useAutoSave({
   useEffect(() => {
     if (!enabled) return;
     function handleBeforeUnload() {
-      if (pendingContent.current !== null) {
-        // The page is usually gone before this save is answered, and a browser may drop it or the server refuse
-        // it: the text waits as a draft first, and is let go only if the page lives to hear it was saved.
-        keepDraft(draftKey, pendingContent.current, baseVersion.current);
-        void fetch(url, {
-          method: 'PUT',
-          headers: contentSaveHeaders(baseVersion.current),
-          credentials: 'include',
-          body: pendingContent.current,
-          keepalive: true,
-        }).then((response) => {
-          if (response.ok) dropDraft(draftKey);
-        }).catch(() => {
-          // Dropped or unreachable: the draft written above stays.
-        });
-      }
+      // The page is usually gone before this save is answered, and it waits for any save before it.
+      flush();
     }
 
     if (saveState !== 'saved') {
       globalThis.addEventListener('beforeunload', handleBeforeUnload);
       return () => globalThis.removeEventListener('beforeunload', handleBeforeUnload);
     }
-  }, [enabled, saveState, url, draftKey]);
+  }, [enabled, saveState, flush]);
 
   // Online/offline listeners
   useEffect(() => {
@@ -312,7 +318,7 @@ export function useAutoSave({
       if (!storedEtag.current) return;
       // Skip polling while any save is in-flight: the server ETag will change as a result
       // of our own PUT, and a concurrent HEAD would spuriously call onExternalChange.
-      if (savesInFlight.current > 0) return;
+      if (queued.current > 0) return;
       try {
         const response = await fetch(url, {
           method: 'HEAD',
@@ -342,7 +348,11 @@ export function useAutoSave({
       dropDraft(draftKey);
       return;
     }
-    recoveredDraft.current = { text: draft, base: localStorage.getItem(draftKey + DRAFT_BASE_SUFFIX) };
+    recoveredDraft.current = {
+      text: draft,
+      base: localStorage.getItem(draftKey + DRAFT_BASE_SUFFIX),
+      earlier: localStorage.getItem(draftKey + DRAFT_EARLIER_SUFFIX),
+    };
     if (draft && onDraftRecovered) {
       onDraftRecovered(draft);
     }
@@ -358,6 +368,10 @@ export function useAutoSave({
     };
   }, [url]);
 
+  // The flush as of the last render, for the unmount cleanup, which runs once.
+  const flushOnUnmount = useRef(flush);
+  flushOnUnmount.current = flush;
+
   // Cleanup all timers on unmount and FLUSH any unsaved content. In-app (SPA) navigation does
   // not fire `beforeunload`, so without this an edit made within the autosave debounce window is
   // silently lost when the user leaves the page (or switches files — the editor is keyed by node
@@ -368,24 +382,9 @@ export function useAutoSave({
       if (debounceTimer.current) clearTimeout(debounceTimer.current);
       if (retryTimer.current) clearTimeout(retryTimer.current);
       if (pollTimer.current) clearInterval(pollTimer.current);
-      if (pendingContent.current !== null) {
-        const content = pendingContent.current;
-        // The server can refuse this one as well, and nobody is left to try again: the text then waits
-        // as a draft, which the editor offers the next time the file is opened.
-        const base = baseVersion.current;
-        const keepAsDraft = () => keepDraft(draftKey, content, base);
-        void fetch(url, {
-          method: 'PUT',
-          headers: contentSaveHeaders(baseVersion.current),
-          credentials: 'include',
-          body: content,
-          keepalive: true,
-        }).then((response) => {
-          if (response.ok) dropDraft(draftKey);
-          else keepAsDraft();
-        }).catch(keepAsDraft);
-        pendingContent.current = null;
-      }
+      // The text waits as a draft until a save of it is answered, which the editor offers when the file opens again.
+      flushOnUnmount.current();
+      pendingContent.current = null;
     };
   }, []); // url is stable for this editor instance; flush must run exactly once, on unmount
 
@@ -393,7 +392,9 @@ export function useAutoSave({
     const recovered = recoveredDraft.current;
     recoveredDraft.current = null;
     // A draft from before the version was kept with it is saved against the loaded text, as it always was.
-    if (recovered?.base) baseVersion.current = recovered.base;
+    if (!recovered?.base) return;
+    baseVersion.current = recovered.base;
+    unconfirmed.current = recovered.earlier;
   }, []);
 
   const discardDraft = useCallback(() => {

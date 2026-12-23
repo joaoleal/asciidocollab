@@ -32,10 +32,11 @@ since a room may be live that never took it. When some try was lost and none con
 the same text again. A save whose text was taken (by collab, or written to the file directly) but whose new
 content id could not be stored answers the same `SAVE_OUTCOME_UNKNOWN`, never a `500`. The editor counts every
 server error but `SERVICE_UNAVAILABLE` (nothing written) as a save that may have landed, a gateway's included.
-Such a save, or one whose answer never came back, may have moved the text from the version the
-editor's next save would name, so the editor sends it again before any newer text, against the same version: the
-server confirms it if it was made, and the newer text then goes against the version it answers. Refused as
-`TEXT_CHANGED`, someone else changed the text, and the newer text waits as a draft.
+The editor sends its saves one at a time, in order: each waits for the one before and names the version that
+one answered, so its own saves never race. A save under way, or one whose answer was lost, is unconfirmed: it
+may have moved the text from the version the next save would name, so the editor sends it again first, against
+the same version; the server confirms it if it was made, and the newer text then goes against the version it
+answers. Refused as `TEXT_CHANGED`, someone else changed the text, and the newer text waits as a draft.
 A save can name the version of the text it was made against: the API serves a text document's `GET …/content` with
 `Text-Version: sha256:<hex>` (of the text with every line break `\n`), takes it back as `If-Text-Version` on the `PUT`
 and sends it as `baseVersion` with the save. Collab compares it with the live text inside the transaction that would
@@ -58,10 +59,13 @@ and e2e stacks; production serves web and API on one origin) a `PUT` is prefligh
 not avoid the preflight. Chromium 151 was seen delivering such a preflighted `keepalive` `PUT` while the page
 navigated away; an engine that drops it loses nothing, because the editor writes the text as a localStorage draft
 before sending and lets it go only on a successful answer, which a refused (`TEXT_CHANGED`) or dropped save never
-gives. As the page is usually gone before that answer, a draft can outlive a save that landed, so a draft never
-replaces anything by itself: it is kept with the version its text was made against, a draft holding the text the
-file opens with is let go unoffered, and a restored draft is saved against its own version, not the one just
-loaded, so an agent's edit made since is refused as `TEXT_CHANGED` instead of replaced.
+gives. These saves take their turn too: idle, the editor sends one at once; behind a save still under way it
+waits, and dies with the page, never overtaking it. As the page is usually gone before an answer, a draft can
+outlive a save that landed, so a draft never replaces anything by itself: it is kept with what its text builds
+on (the version, and the earlier unconfirmed text, if any), a draft holding the text the file opens with is let go
+unoffered, and a restored draft is saved as it would have been: the earlier text is confirmed first, then the
+draft goes against the version that answers. The person's own earlier save is never a conflict, and an agent's
+edit made since is refused as `TEXT_CHANGED` instead of replaced.
 Bytes that are not text are written to the file directly.
 
 ## `POST /internal/collab/read-versioned`

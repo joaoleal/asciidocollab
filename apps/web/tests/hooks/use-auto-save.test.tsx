@@ -286,11 +286,10 @@ describe('a save made against the version of the text the editor loaded', () => 
     expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBe('= Typed next');
   });
 
-  test('sends a save again against the version its own earlier save answered, when that save landed first', async () => {
+  test('waits for its own earlier save, and is made against the version that save answered', async () => {
     let answerFirst!: (value: unknown) => void;
     mockFetch
       .mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }))
-      .mockResolvedValueOnce(textChanged)
       .mockResolvedValue({ ok: true, status: 204, headers: { get: (name: string) => (name === 'Text-Version' ? 'sha256:second' : null) } });
     const { result } = renderHook(() => useAutoSave(versioned));
 
@@ -298,13 +297,14 @@ describe('a save made against the version of the text the editor loaded', () => 
     await settleSave();
     act(() => result.current.save('second'));
     await settleSave();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
     await act(async () => {
       answerFirst({ ok: true, status: 204, headers: { get: (name: string) => (name === 'Text-Version' ? 'sha256:first' : null) } });
       for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
     });
 
     const sent = mockFetch.mock.calls.map(([, init]) => [init.body, init.headers['If-Text-Version']]);
-    expect(sent).toEqual([['first', 'sha256:loaded'], ['second', 'sha256:loaded'], ['second', 'sha256:first']]);
+    expect(sent).toEqual([['first', 'sha256:loaded'], ['second', 'sha256:first']]);
     expect(result.current.saveState).toBe('saved');
   });
 
@@ -479,6 +479,45 @@ describe('a draft left as the page closed', () => {
     expect(localStorageStore[draftKey]).toBe(typed);
     const restoredSave = mockFetch.mock.calls.at(-1);
     expect(restoredSave?.[1].headers['If-Text-Version']).toBe(versionOf(loaded));
+  });
+
+  test.each([
+    ['still under way', 'never answered' as const],
+    ['answered with its answer lost', 'lost' as const],
+  ])('restored after closing while the person’s own earlier save was %s, is saved, never a conflict', async (_how, earlierSave) => {
+    const typedFirst = '= Loaded and typed first';
+    const server = fakeServer(loaded);
+    if (earlierSave === 'lost') server.loseAnswer = 'unknown';
+    const answer = mockFetch.getMockImplementation();
+    // The page is gone before anything it sends from now on is answered; what it sends still lands.
+    let pageGone = false;
+    let firstPage = true;
+    mockFetch.mockImplementation((url: string, init: SaveRequest) => {
+      const reply = answer?.(url, init);
+      const unanswered = pageGone || (firstPage && earlierSave === 'never answered' && init.body === typedFirst);
+      return unanswered ? new Promise(() => {}) : reply;
+    });
+    const first = renderHook(() => useAutoSave({ ...defaultOptions, initialTextVersion: versionOf(loaded), initialContent: loaded }));
+    await saveAndWait(first.result.current.save, typedFirst);
+    act(() => first.result.current.save(typed));
+    pageGone = true;
+    act(() => fireWindowEvent('beforeunload'));
+    first.unmount();
+    expect(server.live).toBe(typedFirst);
+
+    pageGone = false;
+    firstPage = false;
+    const onDraftRecovered = jest.fn();
+    const { result } = renderHook(() =>
+      useAutoSave({ ...defaultOptions, initialTextVersion: versionOf(typedFirst), initialContent: typedFirst, onDraftRecovered }),
+    );
+    expect(onDraftRecovered).toHaveBeenCalledWith(typed);
+    act(() => result.current.restoreDraft());
+    await saveAndWait(result.current.save, typed);
+
+    expect(server.live).toBe(typed);
+    expect(result.current.saveState).toBe('saved');
+    expect(localStorageStore[draftKey]).toBeUndefined();
   });
 
   test('restored over the text it was made against, is saved', async () => {
@@ -1212,13 +1251,12 @@ test('beforeunload listener stays registered while saveState is "saving" (PUT in
   removeSpy.mockRestore();
 });
 
-test('keepalive fetch is dispatched on beforeunload while saveState is "saving"', async () => {
-  // PUT never resolves — stays in-flight
+test('on beforeunload while a save is under way, the text waits as a draft and never overtakes that save', async () => {
+  // PUT never resolves until told — stays in-flight
   let resolvePut!: (value: unknown) => void;
   mockFetch.mockImplementationOnce(
     () => new Promise((resolve) => { resolvePut = resolve; }),
   );
-  // The keepalive fetch itself
   mockFetch.mockResolvedValue({ ok: true, status: 204, headers: { get: () => null } });
 
   const { result } = renderHook(() => useAutoSave(defaultOptions));
@@ -1233,14 +1271,16 @@ test('keepalive fetch is dispatched on beforeunload while saveState is "saving"'
   // Fire beforeunload while PUT is still in-flight
   act(() => { globalThis.dispatchEvent(new Event('beforeunload')); });
 
-  const keepaliveCalls = mockFetch.mock.calls.filter(
-    ([, options]) => (options as RequestInit)?.keepalive === true,
-  );
-  expect(keepaliveCalls).toHaveLength(1);
-  expect(keepaliveCalls[0][1]).toMatchObject({ method: 'PUT', body: 'unsaved content' });
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBe('unsaved content');
 
-  resolvePut({ ok: true, status: 204, headers: { get: () => '"etag-v1"' } });
-  await act(async () => { await Promise.resolve(); });
+  // The save ahead of it saved this very text: nothing more is sent, and the draft is let go.
+  await act(async () => {
+    resolvePut({ ok: true, status: 204, headers: { get: () => '"etag-v1"' } });
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+  expect(localStorageStore[OFFLINE_QUEUE_KEY_PREFIX + 'file-1']).toBeUndefined();
 });
 
 // ── Issue 4: handleOnline must not remove draft before performSave succeeds ───
@@ -1286,7 +1326,7 @@ test('when coming back online, the draft stays in localStorage until performSave
 
 // ── Issue 2 (race): in-flight retry PUT must not overwrite a later debounce PUT ─
 
-test('when a retry is already in-flight and the debounce resolves first, the retry resolving second must not overwrite storedEtag — verified by absence of spurious onExternalChange', async () => {
+test('a save typed while a retry is under way goes after it, and its ETag is the one kept — verified by absence of spurious onExternalChange', async () => {
   const onExternalChange = jest.fn();
 
   // Abort controller ref to cancel stale requests — doesn't exist yet, so this test
@@ -1327,14 +1367,21 @@ test('when a retry is already in-flight and the debounce resolves first, the ret
     await Promise.resolve();
   });
 
-  // Step 4: debounce (fresh) resolves first → storedEtag = '"etag-fresh"'
-  resolveDebounce({ ok: true, status: 204, headers: { get: () => '"etag-fresh"' } });
-  await act(async () => { await Promise.resolve(); });
-  expect(result.current.saveState).toBe('saved');
+  // Step 4: the fresh save waits behind the retry, so only the retry is on the wire.
+  const puts = () => mockFetch.mock.calls.filter(([, init]) => (init as RequestInit)?.method === 'PUT').map(([, init]) => (init as RequestInit).body);
+  expect(puts()).toEqual(['stale content', 'stale content']);
 
-  // Step 5: retry (stale) resolves second — MUST NOT overwrite storedEtag with '"etag-stale"'
-  resolveRetryPut({ ok: true, status: 204, headers: { get: () => '"etag-stale"' } });
-  await act(async () => { await Promise.resolve(); });
+  // Step 5: the retry is answered first, then the fresh save goes and is answered — its ETag is kept.
+  await act(async () => {
+    resolveRetryPut({ ok: true, status: 204, headers: { get: () => '"etag-stale"' } });
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  expect(puts()).toEqual(['stale content', 'stale content', 'fresh content']);
+  await act(async () => {
+    resolveDebounce({ ok: true, status: 204, headers: { get: () => '"etag-fresh"' } });
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.saveState).toBe('saved');
 
   // Step 6: poll fires — if storedEtag is '"etag-stale"', server would return 200 with
   // '"etag-fresh"' and onExternalChange would fire spuriously.
@@ -1659,15 +1706,15 @@ test('save returning null ETag preserves existing storedEtag so polling can stil
 
 // ── L70: stale catch guard — v2 success prevents v1 failure from setting error state ─
 
-test('when v1 PUT fails after v2 PUT already succeeded, saveState stays "saved"', async () => {
+test('when v1 fails while v2 waits behind it, v2 is still saved and nothing older is sent again', async () => {
   let rejectV1!: (reason: unknown) => void;
 
   // v1 is slow and will fail later
   mockFetch.mockImplementationOnce(
     () => new Promise((_, reject) => { rejectV1 = reject; }),
   );
-  // v2 succeeds immediately
-  mockFetch.mockResolvedValueOnce({ ok: true, status: 204, headers: { get: () => '"etag-v2"' } });
+  // v2 succeeds
+  mockFetch.mockResolvedValue({ ok: true, status: 204, headers: { get: () => '"etag-v2"' } });
 
   const { result } = renderHook(() => useAutoSave(defaultOptions));
 
@@ -1679,19 +1726,27 @@ test('when v1 PUT fails after v2 PUT already succeeded, saveState stays "saved"'
   });
   expect(result.current.saveState).toBe('saving');
 
-  // User types v2 while v1 is in-flight — new debounce
+  // User types v2 while v1 is in-flight — its save waits its turn
   act(() => result.current.save('content v2'));
-  // v2 debounce fires and v2 succeeds
   await act(async () => {
     jest.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
     await Promise.resolve();
   });
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+
+  // v1 now fails; v2 goes next and is saved
+  await act(async () => {
+    rejectV1(new TypeError('Network error'));
+    await jest.advanceTimersByTimeAsync(0);
+  });
   expect(result.current.saveState).toBe('saved');
 
-  // v1 PUT now fails — stale generation guard must prevent state regression to 'error'
-  rejectV1(new TypeError('Network error'));
-  await act(async () => { await Promise.resolve(); });
-
+  // The retry v1's failure armed finds nothing left unsaved
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(5000);
+  });
+  const bodies = mockFetch.mock.calls.map(([, init]) => (init as RequestInit).body);
+  expect(bodies).toEqual(['content v1', 'content v2']);
   expect(result.current.saveState).toBe('saved');
 });
 

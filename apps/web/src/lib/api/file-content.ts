@@ -74,6 +74,7 @@ export function contentSaveHeaders(baseVersion?: string | null): Record<string, 
  * @param fileNodeId - The file saved.
  * @param content - Its whole new text.
  * @param baseVersion - The version of the text the save was made against, if known.
+ * @param options - `keepalive` lets the save outlive the page that sends it, as it closes.
  * @returns The ETag, which seeds external-change polling, and the version of the saved text, which the
  *   next save is made against.
  * @throws {ContentNotSavedError} When the server turns the save down; `TEXT_CHANGED` carries the version
@@ -84,6 +85,7 @@ export async function saveDocumentContent(
   fileNodeId: string,
   content: string,
   baseVersion?: string | null,
+  options: { keepalive?: boolean } = {},
 ): Promise<{ etag: string | null; version?: string }> {
   const response = await fetch(
     fileContentUrl(projectId, fileNodeId),
@@ -92,6 +94,7 @@ export async function saveDocumentContent(
       credentials: 'include',
       headers: contentSaveHeaders(baseVersion),
       body: content,
+      ...(options.keepalive ? { keepalive: true } : {}),
     },
   );
 
