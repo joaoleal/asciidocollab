@@ -29,7 +29,10 @@ same text again confirms it. Once a try is confirmed the save counts: its conten
 When every try was refused, the save answers 503 `SERVICE_UNAVAILABLE` with `Retry-After: 1` and nothing is written,
 since a room may be live that never took it. When some try was lost and none confirmed, it answers 503
 `SAVE_OUTCOME_UNKNOWN` with `Retry-After: 1`, never claiming nothing was saved; the editor keeps its draft and sends
-the same text again.
+the same text again. Such a save, or one whose answer never came back, may have moved the text from the version the
+editor's next save would name, so the editor sends it again before any newer text, against the same version: the
+server confirms it if it was made, and the newer text then goes against the version it answers. Refused as
+`TEXT_CHANGED`, someone else changed the text, and the newer text waits as a draft.
 A save can name the version of the text it was made against: the API serves a text document's `GET …/content` with
 `Text-Version: sha256:<hex>` (of the text with every line break `\n`), takes it back as `If-Text-Version` on the `PUT`
 and sends it as `baseVersion` with the save. Collab compares it with the live text inside the transaction that would

@@ -20,6 +20,21 @@ function isTextChanged(error: unknown): boolean {
   return error instanceof ContentNotSavedError && error.code === 'TEXT_CHANGED';
 }
 
+/**
+ * Tells whether a failed save may still have been made: its answer was lost on the way (the request threw), the
+ * server could not tell (`SAVE_OUTCOME_UNKNOWN`), or something other than the API answered (no error code).
+ */
+function mayHaveLanded(error: unknown): boolean {
+  if (!(error instanceof ContentNotSavedError)) return true;
+  return error.code === 'SAVE_OUTCOME_UNKNOWN' || error.code === 'ERROR';
+}
+
+/** A save that may have been made, and the generation of the save that sent it. */
+interface SaveOfUnknownOutcome {
+  content: string;
+  generation: number;
+}
+
 interface UseAutoSaveOptions {
   projectId: string;
   fileNodeId: string;
@@ -79,6 +94,12 @@ export function useAutoSave({
   const baseVersion = useRef<string | null>(initialTextVersion ?? null);
   // The saves sent and not yet answered.
   const savesUnderWay = useRef(new Set<Promise<unknown>>());
+  // A save that may have been made though its answer was lost. Made, it moved the text from the version a newer
+  // save names, so it is sent again before any newer one: the server confirms it if it was made.
+  const outcomeUnknown = useRef<SaveOfUnknownOutcome | null>(null);
+  // The generation of the newest save answered as saved. One sent after a lost save proves that save was not
+  // made over it, so the lost save is never sent again over a newer text.
+  const landedGeneration = useRef(0);
 
   const draftKey = OFFLINE_QUEUE_KEY_PREFIX + fileNodeId;
   const url = fileContentUrl(projectId, fileNodeId);
@@ -88,13 +109,29 @@ export function useAutoSave({
     const myGeneration = saveGeneration.current;
     savesInFlight.current += 1;
     setSaveState('saving');
-    const sentBase = baseVersion.current;
-    const request = saveDocumentContent(projectId, fileNodeId, content, sentBase);
-    savesUnderWay.current.add(request);
+    let sending = content;
+    let sentBase = baseVersion.current;
+    let request: Promise<{ etag: string | null; version?: string }> = Promise.resolve({ etag: null });
+    const send = (text: string) => {
+      sending = text;
+      sentBase = baseVersion.current;
+      request = saveDocumentContent(projectId, fileNodeId, text, sentBase);
+      savesUnderWay.current.add(request);
+      return request;
+    };
     try {
-      const { etag, version } = await request;
+      const unsure = outcomeUnknown.current;
+      if (unsure !== null && unsure.content !== content) {
+        const { version } = await send(unsure.content);
+        savesUnderWay.current.delete(request);
+        if (version !== undefined) baseVersion.current = version;
+        if (outcomeUnknown.current === unsure) outcomeUnknown.current = null;
+      }
+      const { etag, version } = await send(content);
       // Whichever save landed last moved the text, so the next one is made against it, stale or not.
       if (version !== undefined) baseVersion.current = version;
+      landedGeneration.current = Math.max(landedGeneration.current, myGeneration);
+      if (outcomeUnknown.current !== null && outcomeUnknown.current.generation <= myGeneration) outcomeUnknown.current = null;
       // Discard stale results: a newer save already completed while this one was in-flight.
       if (myGeneration !== saveGeneration.current) return;
       if (etag) storedEtag.current = etag;
@@ -104,14 +141,22 @@ export function useAutoSave({
       if (!typedMeanwhile) pendingContent.current = null;
       setSaveState(typedMeanwhile ? 'unsaved' : 'saved');
     } catch (error) {
+      // Recorded even when a newer save is under way: that one was sent against the version this one may have moved.
+      // A save naming no version replaces the text whatever it holds, so one lost needs no sending again first.
+      if (sentBase !== null && mayHaveLanded(error) && landedGeneration.current < myGeneration) {
+        outcomeUnknown.current = { content: sending, generation: myGeneration };
+      }
       if (myGeneration !== saveGeneration.current) return;
       localStorage.setItem(draftKey, content);
       if (isTextChanged(error)) {
+        // The server says the text is not this one: a lost save of it was not made, or was overwritten since.
+        if (outcomeUnknown.current?.content === sending) outcomeUnknown.current = null;
         // This editor's own earlier save, still under way when this one went, may be what moved the text:
-        // once those are answered, a base they moved on is tried again.
-        await Promise.allSettled([...savesUnderWay.current].filter((other) => other !== request));
+        // once those are answered, a base they moved on, or a lost one to send again first, is tried again.
+        const earlier = request;
+        await Promise.allSettled([...savesUnderWay.current].filter((other) => other !== earlier));
         if (myGeneration !== saveGeneration.current) return;
-        if (baseVersion.current !== sentBase) {
+        if (baseVersion.current !== sentBase || outcomeUnknown.current !== null) {
           void performSave(content);
           return;
         }

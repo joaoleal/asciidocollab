@@ -369,6 +369,148 @@ describe('a save made against the version of the text the editor loaded', () => 
   });
 });
 
+/** A text's version as the fake server names it. */
+function versionOf(text: string): string {
+  return `sha256:${text}`;
+}
+
+/**
+ * Answers saves the way the API does: a save naming a version the text moved on from is refused, unless the
+ * text already holds it. `loseAnswer` makes the next save land with its answer lost, as `lose` says.
+ */
+interface FakeServer {
+  live: string;
+  loseAnswer: null | 'unknown' | 'network';
+}
+
+/** The parts of a save request the fake server reads. */
+interface SaveRequest {
+  body: string;
+  headers: Record<string, string>;
+}
+
+function fakeServer(loaded: string): FakeServer {
+  const server: FakeServer = { live: loaded, loseAnswer: null };
+  mockFetch.mockImplementation(async (_url: string, init: SaveRequest) => {
+    const body = init.body;
+    const base = init.headers['If-Text-Version'];
+    if (base !== undefined && base !== versionOf(server.live) && body !== server.live) {
+      return {
+        ok: false,
+        status: 409,
+        headers: { get: () => null },
+        json: async () => ({ error: { code: 'TEXT_CHANGED', message: 'The file changed.', currentVersion: versionOf(server.live) } }),
+      };
+    }
+    server.live = body;
+    const lost = server.loseAnswer;
+    server.loseAnswer = null;
+    if (lost === 'network') throw new TypeError('Failed to fetch');
+    if (lost === 'unknown') {
+      return {
+        ok: false,
+        status: 503,
+        headers: { get: () => null },
+        json: async () => ({ error: { code: 'SAVE_OUTCOME_UNKNOWN', message: 'The save may have been made.' } }),
+      };
+    }
+    return { ok: true, status: 204, headers: { get: (name: string) => (name === 'Text-Version' ? versionOf(body) : null) } };
+  });
+  return server;
+}
+
+describe('a save whose answer was lost', () => {
+  const loaded = '= Loaded';
+  const versioned = { ...defaultOptions, initialTextVersion: versionOf(loaded) };
+  const draftKey = OFFLINE_QUEUE_KEY_PREFIX + 'file-1';
+
+  test.each([
+    ['the server could not tell whether it was made', 'unknown' as const],
+    ['the connection broke', 'network' as const],
+  ])('is sent again before what is typed next, which is then saved, when %s', async (_how, lose) => {
+    const server = fakeServer(loaded);
+    server.loseAnswer = lose;
+    const onExternalChange = jest.fn();
+    const { result } = renderHook(() => useAutoSave({ ...versioned, onExternalChange }));
+
+    await saveAndWait(result.current.save, '= Loaded and typed');
+    expect(result.current.saveState).toBe('error');
+    await saveAndWait(result.current.save, '= Loaded and typed again');
+
+    expect(server.live).toBe('= Loaded and typed again');
+    expect(result.current.saveState).toBe('saved');
+    expect(onExternalChange).not.toHaveBeenCalled();
+    expect(localStorageStore[draftKey]).toBeUndefined();
+  });
+
+  test('is sent again before what is typed next when it never arrived, and what is typed next is saved', async () => {
+    const server = fakeServer(loaded);
+    mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const { result } = renderHook(() => useAutoSave(versioned));
+
+    await saveAndWait(result.current.save, '= Loaded and typed');
+    await saveAndWait(result.current.save, '= Loaded and typed again');
+
+    const bodies = mockFetch.mock.calls.map(([, init]) => init.body);
+    expect(bodies).toEqual(['= Loaded and typed', '= Loaded and typed', '= Loaded and typed again']);
+    expect(server.live).toBe('= Loaded and typed again');
+    expect(result.current.saveState).toBe('saved');
+  });
+
+  test('still says the file changed, keeping what is typed next as the draft, when someone else changed the text', async () => {
+    const server = fakeServer(loaded);
+    server.loseAnswer = 'unknown';
+    const { result } = renderHook(() => useAutoSave(versioned));
+
+    await saveAndWait(result.current.save, '= Loaded and typed');
+    server.live = '= An agent rewrote it';
+    await saveAndWait(result.current.save, '= Loaded and typed again');
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+    });
+
+    expect(result.current.saveState).toBe('conflict');
+    expect(server.live).toBe('= An agent rewrote it');
+    expect(localStorageStore[draftKey]).toBe('= Loaded and typed again');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('is sent again before a save typed while it was under way, which is then saved', async () => {
+    const server = fakeServer(loaded);
+    let answerFirst!: () => void;
+    mockFetch.mockImplementationOnce(async (_url: string, init: SaveRequest) => {
+      server.live = init.body;
+      await new Promise<void>((resolve) => { answerFirst = resolve; });
+      throw new TypeError('Failed to fetch');
+    });
+    const { result } = renderHook(() => useAutoSave(versioned));
+
+    await saveAndWait(result.current.save, '= Loaded and typed');
+    await saveAndWait(result.current.save, '= Loaded and typed again');
+    await act(async () => {
+      answerFirst();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
+    expect(server.live).toBe('= Loaded and typed again');
+    expect(result.current.saveState).toBe('saved');
+  });
+
+  test('is not sent again over a newer save that was answered as saved', async () => {
+    const server = fakeServer(loaded);
+    server.loseAnswer = 'unknown';
+    const { result } = renderHook(() => useAutoSave(versioned));
+
+    await saveAndWait(result.current.save, '= Loaded and typed');
+    await saveAndWait(result.current.save, '= Loaded and typed again');
+    await saveAndWait(result.current.save, '= Loaded and typed a third time');
+
+    const bodies = mockFetch.mock.calls.map(([, init]) => init.body);
+    expect(bodies).toEqual(['= Loaded and typed', '= Loaded and typed', '= Loaded and typed again', '= Loaded and typed a third time']);
+    expect(server.live).toBe('= Loaded and typed a third time');
+  });
+});
+
 // ── Test 5: beforeunload listener registered when unsaved/error ───────────────
 
 test('beforeunload listener is registered when saveState is "unsaved" or "error"', () => {
