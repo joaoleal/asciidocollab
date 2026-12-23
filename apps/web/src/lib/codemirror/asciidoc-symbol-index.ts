@@ -13,6 +13,7 @@ import {
 } from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../asciidoc/sandbox-path';
 import { RENDER_INTRINSIC_ATTRIBUTES } from '../asciidoc/render-intrinsics';
+import { withRenderGating } from '../asciidoc/region-scope';
 import type { DocumentTree, ProjectSymbol, Reference } from '@asciidocollab/shared';
 
 // A single shared empty map for files that inherit nothing (the common single-file / root case).
@@ -111,6 +112,15 @@ export interface ProjectSymbolIndex {
    * @returns The attributes (lowercase name → value), for conditional regions only.
    */
   gatingAttributes(): ReadonlyMap<string, string>;
+  /**
+   * The attributes in effect at the top of a file for the HTML preview: the renderer's attributes and
+   * the project's render options, less those its includers unset above its include, with what it
+   * inherits over them. The editor decides the file's conditional regions from it in document order.
+   *
+   * @param fileId - The file whose top to describe.
+   * @returns The attributes (lowercase name → value), for conditional regions only.
+   */
+  regionStart(fileId: string): ReadonlyMap<string, string>;
   /**
    * The level offset a file inherits along the include path.
    *
@@ -282,6 +292,15 @@ export function buildProjectSymbolIndex(
       });
     },
     gatingAttributes: () => renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, projectAttributes()),
+    regionStart: (fileId) => {
+      const options = projectAttributes();
+      const graph = graphFor(RENDER_INTRINSIC_ATTRIBUTES, options);
+      return withRenderGating(
+        graph.inheritedAttributes.get(fileId) ?? new Map(),
+        renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, options),
+        graph.inheritedUnsets.get(fileId),
+      );
+    },
     resolveXref: (target) =>
       resolveReference({ kind: 'xref', target, fileId: rootFileId, range: { from: 0, to: 0 } }, symbols),
     resolveAttribute: (name) =>

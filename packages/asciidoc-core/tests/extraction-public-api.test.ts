@@ -802,6 +802,15 @@ describe('buildIncludeGraphWithInheritance tells whether the render stays within
     expect(graphOf(files).withinIncludeLimits).toBe(false);
   });
 
+  test('an include the render refuses as a cycle costs nothing', () => {
+    // Each file is longer than half the limit, so counting the cycle back to `main.adoc` would pass it.
+    const files = new Map([
+      ['main.adoc', `include::a.adoc[]\n${'m'.repeat(MAX_INCLUDED_CHARACTERS / 2)}`],
+      ['a.adoc', `include::main.adoc[]\n${'a'.repeat(MAX_INCLUDED_CHARACTERS / 2 + 10)}`],
+    ]);
+    expect(graphOf(files).withinIncludeLimits).toBe(true);
+  });
+
   test('includes count the part they take, not the whole file', () => {
     const big = `// tag::snippet[]\nputs 1\n// end::snippet[]\n${'x'.repeat(MAX_INCLUDED_CHARACTERS / 2)}\n`;
     const files = new Map([['main.adoc', 'include::big.adoc[tag=snippet]\n'.repeat(3)], ['big.adoc', big]]);
@@ -826,5 +835,27 @@ describe('resolveRenderedPositionsAt past the characters the render includes', (
     });
     expect(position.scope.has('imagesdir')).toBe(false);
     expect(position.complete).toBe(true);
+  });
+});
+
+/**
+ * The files the include graph reaches from a main file that may include `a.adoc`.
+ *
+ * @param main - The main file's text.
+ * @returns The reached file ids, in walk order.
+ */
+function reachedFrom(main: string): string[] {
+  const files = new Map([['main.adoc', main], ['a.adoc', 'A\n']]);
+  return buildIncludeGraphWithInheritance('main.adoc', (id) => files.get(id) ?? null, (_from, target) => target).tree.nodes;
+}
+
+describe('the include graph reads directives where the preprocessor does', () => {
+
+  test('a region a listing block opens gates the include below it', () => {
+    expect(reachedFrom('----\nifdef::nope[]\n----\ninclude::a.adoc[]\nendif::[]\n')).toEqual(['main.adoc']);
+  });
+
+  test('a directive inside a comment block opens nothing', () => {
+    expect(reachedFrom('////\nifdef::nope[]\n////\ninclude::a.adoc[]\n')).toEqual(['main.adoc', 'a.adoc']);
   });
 });

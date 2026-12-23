@@ -122,8 +122,6 @@ export function buildIncludeGraphWithInheritance(
   };
 
   const walk = (fileId: string): IncludeCost => {
-    // A file still being walked is an ancestor: the render refuses that include as a cycle.
-    if (chain.has(fileId)) return { ...NO_COST, cutAt: new Set([fileId]) };
     if (visited.has(fileId)) {
       const known = costs.get(fileId) ?? NO_COST;
       if ([...known.cutAt].some((ancestor) => !chain.has(ancestor))) unbounded = true;
@@ -187,6 +185,12 @@ export function buildIncludeGraphWithInheritance(
         continue;
       }
       edges.push({ from: fileId, to: resolved, includeDirectiveRange: range, leveloffset: parseIncludeLevelOffset(match[2]) });
+      // A file still being walked is an ancestor: the render refuses that include as a cycle, and it
+      // costs nothing, on a path through that ancestor.
+      if (chain.has(resolved)) {
+        cutAt.add(resolved);
+        continue;
+      }
       const below = walk(resolved);
       // The render expands only a file it can read; a missing one costs nothing. It counts the part the
       // include takes, while what that part includes is bounded by what the whole file includes.

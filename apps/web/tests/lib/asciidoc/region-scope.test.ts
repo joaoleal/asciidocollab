@@ -47,6 +47,11 @@ describe('regionLines', () => {
     expect([directive[2], directive[4]]).toEqual([true, true]);
   });
 
+  test('reads no directive inside a comment block, which the preprocessor skips', () => {
+    const { inactive, directive } = regionLines('////\nifdef::nope[]\n////\nshown\n', new Map());
+    expect([directive[2], inactive[4]]).toEqual([false, false]);
+  });
+
   test('marks the directive lines apart from the lines they guard', () => {
     const { directive } = regionLines('ifdef::x[]\nbody\nendif::[]\n', new Map());
     expect([directive[1], directive[2], directive[3]]).toEqual([true, false, true]);

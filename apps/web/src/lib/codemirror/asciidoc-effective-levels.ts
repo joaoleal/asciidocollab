@@ -32,6 +32,9 @@ import {
 } from '@asciidocollab/asciidoc-core';
 import { INCLUDE_LINE_RE, ConditionalRegionStack } from '../asciidoc/conditional-regions';
 
+/** The fence of a comment block, inside which the preprocessor reads no directive. */
+const COMMENT_FENCE_RE = /^\/{4,}$/;
+
 /** A line that may open a conditional region: whether the walk must track regions at all. */
 const CONDITIONAL_REGION_RE = /^[ \t]*if(?:n?def|eval)::/m;
 
@@ -259,8 +262,8 @@ export function computeHeadingLevels(
     // `verbatimRanges` excludes these ranges wholesale.
     if (openVerbatim !== null) {
       // The preprocessor reads a conditional directive here too, before any block: it opens or closes a
-      // region, though nothing in the block sets an attribute.
-      if (attributes) tracingConditionals?.applyLine(line, conditionScope ?? attributes);
+      // region, though nothing in the block sets an attribute. It skips a comment block whole.
+      if (attributes && !COMMENT_FENCE_RE.test(openVerbatim)) tracingConditionals?.applyLine(line, conditionScope ?? attributes);
       const fence = line.trimEnd();
       // The fence of the block around it ends the verbatim one too, as Asciidoctor reads that block's lines first.
       if (fence === openVerbatim || fence === openStructural) openVerbatim = null;
@@ -279,9 +282,9 @@ export function computeHeadingLevels(
 
     // Preprocessor: track conditional regions against the real attribute state, then fold this line's
     // own attribute effects in document order so a later include/conditional sees them. Placed AFTER
-    // the verbatim guard and skipping `//` comment lines so directives inside a verbatim block
-    // (listing/literal/comment) are treated as literal text — matching the preview's `documentOrderEvents`
-    // walk, which excludes verbatim ranges. It DOES run inside a structural block (example/open/sidebar/
+    // the verbatim guard (which reads only the directives there) and skipping `//` comment lines, so an
+    // entry inside a verbatim block is literal text — as in the shared `documentOrderEvents` walk. It
+    // DOES run inside a structural block (example/open/sidebar/
     // quote/table), which the preview also processes. Order matters: an `ifdef::x[]` opener is evaluated
     // against attributes established ABOVE it, before this line's own definition (a line is never both).
     if (attributes && !trimmed.startsWith('//')) {

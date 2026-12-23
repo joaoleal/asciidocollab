@@ -96,6 +96,7 @@ function fakeIndex(
     resolveXref: () => 'unresolved',
     resolveAttribute: () => 'unresolved',
     gatingAttributes: () => empty,
+    regionStart: () => empty,
     inheritedOffset: () => 0,
     pathOf: (fileId: string) => fileId,
     lineOf: () => 1,

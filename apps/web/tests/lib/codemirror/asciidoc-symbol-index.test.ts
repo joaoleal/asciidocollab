@@ -263,6 +263,18 @@ describe('buildProjectSymbolIndex attribute scopes', () => {
     expect(index.gatingAttributes().get('doctype')).toBe('book');
   });
 
+  test('starts a file\'s regions from what it inherits, with the render options its includers unset hidden', () => {
+    const files: Record<string, string> = { main: ':draft!:\n:flavor: dark\ninclude::chapter1.adoc[]\n', chapter1: '== One\n' };
+    const options = new Map([['draft', ''], ['doctype', 'book']]);
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf, () => options);
+
+    const start = index.regionStart('chapter1');
+    expect(start.has('draft')).toBe(false);
+    expect(start.get('flavor')).toBe('dark');
+    expect(start.has('doctype-book')).toBe(true);
+    expect(start.has('backend-html5')).toBe(true);
+  });
+
   test('the PDF render takes its own conditional branches', () => {
     const files: Record<string, string> = {
       main: 'ifdef::backend-html5[]\n:imagesdir: web\nendif::[]\nifdef::backend-pdf[]\ninclude::chapter1.adoc[]\nendif::[]\n\nimage::x.png[]\n',

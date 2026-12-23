@@ -167,6 +167,7 @@ const projectIndex = {
   lineOf: (_fileId: string, offset: number) => offset + 1,
   inheritedOffset: () => 0,
   gatingAttributes: () => new Map(),
+  regionStart: () => new Map(),
   inheritedAttributes: () => new Map<string, string>(),
 };
 jest.mock('@/hooks/use-project-symbol-index', () => ({

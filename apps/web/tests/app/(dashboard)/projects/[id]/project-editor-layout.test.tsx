@@ -253,6 +253,7 @@ describe('ProjectEditorLayout', () => {
         pathOf: (id: string) => pathById[id] ?? null,
         inheritedOffset: () => 0,
         gatingAttributes: () => new Map(),
+        regionStart: () => new Map(),
         inheritedAttributes: () => new Map(),
         symbols: [],
       },
@@ -283,7 +284,7 @@ describe('ProjectEditorLayout', () => {
   it('does not flag the main document itself as outside its own tree', async () => {
     const files = { 'main.adoc': '= Main\n\nBody.\n' };
     mockUseProjectSymbolIndex.mockReturnValue({
-      index: { pathOf: (id: string) => (id === 'id-main' ? 'main.adoc' : null), inheritedOffset: () => 0, gatingAttributes: () => new Map(), inheritedAttributes: () => new Map(), symbols: [] },
+      index: { pathOf: (id: string) => (id === 'id-main' ? 'main.adoc' : null), inheritedOffset: () => 0, gatingAttributes: () => new Map(), regionStart: () => new Map(), inheritedAttributes: () => new Map(), symbols: [] },
       getIndex: () => null,
       getFiles: () => files,
       resolvedScopeOf: () => new Map(),

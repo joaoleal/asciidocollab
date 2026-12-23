@@ -583,7 +583,10 @@ export function useEditorMount({
         // The renderer's attributes and the project's render options under the file's scope, so the
         // dimming and the outline decide `ifdef::backend-html5[]` and option regions as the preview does.
         getOutlineResolvedScope: () => withRenderGating(resolvedScopeReference.current, projectIndexAccessor()?.gatingAttributes()),
-        getRegionStartScope: () => withRenderGating(inheritedAttributesReference.current, projectIndexAccessor()?.gatingAttributes()),
+        getRegionStartScope: () => {
+          const index = projectIndexAccessor();
+          return index ? index.regionStart(index.activeFileId) : withRenderGating(inheritedAttributesReference.current);
+        },
         projectIndexAccessor,
         getInheritedOffset: () => inheritedOffsetReference.current,
         getIncludeContext: () => {
@@ -594,14 +597,11 @@ export function useEditorMount({
             getContent: (id) => index.getContent(id),
             resolveInclude: (fromId, target) => index.resolveInclude(fromId, target),
             // Gating seed for conditional includes: the render intrinsics (e.g. `backend-html5`) and the
-            // project's render options, plus the open file's inherited attributes, so an
-            // `ifdef`/`ifeval`-guarded include is gated in the editor exactly as the preview renders it —
-            // keeping their effective heading levels in lockstep (R2). Matches the seed the preview
-            // worker/assembler and effectiveLevelOffset use.
-            seedAttributes: new Map<string, string>([
-              ...index.gatingAttributes(),
-              ...inheritedAttributesReference.current,
-            ]),
+            // project's render options, less what the includers unset, plus the open file's inherited
+            // attributes, so an `ifdef`/`ifeval`-guarded include is gated in the editor exactly as the
+            // preview renders it — keeping their effective heading levels in lockstep. The same start
+            // the dimming and the outline decide regions from.
+            seedAttributes: index.regionStart(index.activeFileId),
           };
         },
         collabActive,

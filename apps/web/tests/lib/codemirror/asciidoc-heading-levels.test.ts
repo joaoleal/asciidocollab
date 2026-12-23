@@ -280,4 +280,8 @@ describe('asciidocHeadingLevels — a region opened inside a verbatim block', ()
     const view = mount('----\nifdef::backend-pdf[]\n----\n:leveloffset: +1\nendif::[]\n\n== After');
     expect(lineClasses(view).at(-1)).toBe('cm-line cm-ad-h1');
   });
+  test('reads no region inside a comment block', () => {
+    const view = mount('////\nifdef::backend-pdf[]\n////\n:leveloffset: +1\n\n== After');
+    expect(lineClasses(view).at(-1)).toBe('cm-line cm-ad-h2');
+  });
 });
