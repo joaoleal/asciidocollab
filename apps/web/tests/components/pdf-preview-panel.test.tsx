@@ -1539,6 +1539,9 @@ describe('PdfPreviewPanel refreshing pages already on screen', () => {
       const { rerender } = render(<PdfPreviewPanel pdf={pdf} isRendering showsOtherDocument phase="converting" />);
       const veil = screen.getByTestId('pdf-preview-pending');
       expect(veil).toHaveClass('backdrop-blur-sm');
+      // Beside the scrolling pages, not among them: scrolled down, it would be out of sight.
+      expect(veil.parentElement).toContainElement(screen.getByLabelText('Rendered PDF pages'));
+      expect(screen.getByLabelText('Rendered PDF pages').parentElement).not.toContainElement(veil);
       expect(within(veil).getByRole('status')).toHaveTextContent(/render/i);
       act(() => jest.advanceTimersByTime(INDICATOR_DELAY_MS));
       expect(screen.queryByTestId('pdf-preview-refreshing')).not.toBeInTheDocument();

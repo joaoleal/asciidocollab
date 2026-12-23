@@ -1160,7 +1160,8 @@ export function PdfPreviewPanel({
           describes and never sits among the rendered pages. */}
       <RenderStatsOverlay title="Page preview" rows={pageRenderStatRows(stats)} />
 
-      {/* The page area: the refresh note below is placed against it, so it never covers the diagnostics. */}
+      {/* The page area: the cover and the refresh note below are placed against it, so neither scrolls
+          with the pages nor covers the diagnostics. */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={scrollReference} className="relative flex-1 overflow-auto">
           {/* The stack grows to `max-content` (as wide as the widest page) but never narrower than the
@@ -1180,29 +1181,30 @@ export function PdfPreviewPanel({
               <p className="mt-8 text-sm text-muted-foreground">{EMPTY_LABEL}</p>
             </div>
           ) : null}
-
-          {/* Before the first pages there is nothing to cover, so the status sits where they will be. Pages
-              of another document are covered: left clear, they would read as the open file's. */}
-          {isRendering && (pdf === null || showsOtherDocument) ? (
-            <div
-              data-testid="pdf-preview-pending"
-              className={cn(
-                "pointer-events-none absolute inset-0 flex items-center justify-center",
-                pdf !== null && "bg-background/60 backdrop-blur-sm"
-              )}
-            >
-              <div className="flex items-center gap-2">
-                <Loader2
-                  className="h-4 w-4 animate-spin text-primary"
-                  aria-hidden="true"
-                />
-                <span role="status" className="text-sm text-muted-foreground">
-                  {statusLabel}
-                </span>
-              </div>
-            </div>
-          ) : null}
         </div>
+
+        {/* Before the first pages there is nothing to cover, so the status sits where they will be. Pages
+            of another document are covered: left clear, they would read as the open file's.
+            The cover sits beside the scrolling element, so it is in view however far down the pages are. */}
+        {isRendering && (pdf === null || showsOtherDocument) ? (
+          <div
+            data-testid="pdf-preview-pending"
+            className={cn(
+              "pointer-events-none absolute inset-0 z-10 flex items-center justify-center",
+              pdf !== null && "bg-background/60 backdrop-blur-sm"
+            )}
+          >
+            <div className="flex items-center gap-2">
+              <Loader2
+                className="h-4 w-4 animate-spin text-primary"
+                aria-hidden="true"
+              />
+              <span role="status" className="text-sm text-muted-foreground">
+                {statusLabel}
+              </span>
+            </div>
+          </div>
+        ) : null}
 
         {/* A refresh of the same document keeps the pages on screen untouched until the new ones swap in, so nothing is
             veiled or blurred while the author types; a small note says a render is under way, and only
