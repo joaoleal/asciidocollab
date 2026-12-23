@@ -34,7 +34,10 @@
   session holds or an exchange the API accepted, up to the body limit derived from the instance upload
   limit; on no session, where only a small `initialize` belongs, up to 1 MiB (`413` past it). A body announced
   larger than the limit is refused before any of it is read. At most 8 bodies are read at once, 2 from one client
-  address (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`): past them `503` or `429` with `Retry-After: 1`.
+  address (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`), counted apart for requests on a session and on none.
+  Past them a request waits its turn, its body unread, for up to 5 seconds, addresses taking turns; when none comes, or
+  64 of its address or 512 in all already wait, it answers `429` (its address is at its bound) or `503`, with
+  `Retry-After: 1`.
 - Each tool result starts with the `changes` notice when the agent API returned one (US7 scenario 3).
 - A paused grant whose token needs a new exchange answers `503`, never `401`, and its sessions stay.
 - Errors: the agent API's Problem Details become tool errors with `isError: true`, keeping `refusal.reason`.

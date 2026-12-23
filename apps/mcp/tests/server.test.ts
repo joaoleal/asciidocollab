@@ -163,15 +163,16 @@ async function announceBody(url: string, headers: Record<string, string>): Promi
 }
 
 /**
- * Starts requests on no session, from two addresses, whose bodies never end.
+ * Starts requests on no session whose bodies never end, one from each address.
  *
  * @param h - The harness whose server is called.
+ * @param addresses - The client addresses; two of them by default.
  * @returns The open requests, and the statuses they were answered with so far.
  */
-function holdBodies(h: McpHarness) {
+function holdBodies(h: McpHarness, addresses: readonly string[] = ['203.0.113.1', '203.0.113.2']) {
   const stranger = { ...h.agent(GRANT), token: 'made-up' };
   const answered: number[] = [];
-  const held = ['203.0.113.1', '203.0.113.2'].map((address) => {
+  const held = addresses.map((address) => {
     const headers = { ...MCP_POST, ...h.authHeaders(stranger), 'x-forwarded-for': address, 'transfer-encoding': 'chunked' };
     const outgoing = request(h.localUrl, { method: 'POST', headers }, (response) => {
       answered.push(response.statusCode ?? 0);
@@ -373,7 +374,7 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(statuses).toEqual([404, 404, 404, 404, 400, 400, 429]);
   });
 
-  it('lets forty clients behind one address start again after a restart, all at once', async () => {
+  it('lets forty clients behind one address start again after a restart, all at once and without a retry', async () => {
     const agents = Array.from({ length: 40 }, (_, index) => h.agent(`550e8400-e29b-41d4-a716-4466554403${String(index).padStart(2, '0')}`));
 
     const lost = await Promise.all(
@@ -385,13 +386,9 @@ describe('the MCP server over Streamable HTTP', () => {
     );
     const opened = await Promise.all(
       agents.map(async (agent) => {
-        // Few bodies are read at once for one address: a client told to come back in a second does.
-        for (;;) {
-          const response = await post(h, h.authHeaders(agent));
-          await response.arrayBuffer();
-          if (response.status !== 429 || response.headers.get('retry-after') !== '1') return response.status;
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-        }
+        const response = await post(h, h.authHeaders(agent));
+        await response.arrayBuffer();
+        return response.status;
       }),
     );
 
@@ -635,7 +632,7 @@ describe('the MCP server over Streamable HTTP', () => {
 
     it('reads only a few bodies at once from one address, and only so many in all', async () => {
       await h.stop();
-      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 3, perAddress: 2 } });
+      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 3, perAddress: 2 }, bodyWaitMs: 200 });
       meRoute(h);
       const stranger = { ...h.agent(GRANT), token: 'made-up' };
       const from = (address: string) => ({ ...h.authHeaders(stranger), 'x-forwarded-for': address });
@@ -654,6 +651,61 @@ describe('the MCP server over Streamable HTTP', () => {
       const afterwards = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': '203.0.113.2' });
 
       expect([sameAddress, elsewhere, afterwards.status]).toEqual([429, 503, 200]);
+    });
+
+    it('has a request wait for a place, and takes turns between addresses however many one has waiting', async () => {
+      await h.stop();
+      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 1, perAddress: 1 } });
+      meRoute(h);
+      const { held } = holdBodies(h, ['203.0.113.1']);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const order: string[] = [];
+      const open = async (address: string): Promise<number> => {
+        const response = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': address }, TOOLS_LIST);
+        await response.arrayBuffer();
+        order.push(address);
+        return response.status;
+      };
+      const many = Array.from({ length: 10 }, () => open('203.0.113.1'));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const other = open('203.0.113.2');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const beforeFree = order.length;
+      for (const outgoing of held) outgoing.destroy();
+      const statuses = await Promise.all([other, ...many]);
+
+      expect(beforeFree).toBe(0);
+      // Read, then told that the message opens no session: nobody was refused a place.
+      expect(new Set(statuses)).toEqual(new Set([400]));
+      expect(order.indexOf('203.0.113.2')).toBeLessThan(5);
+    });
+
+    it('lets only so many wait for one address, and frees the place of one that leaves', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxBodyReads: { total: 1, perAddress: 1 } });
+      meRoute(h);
+      const { held } = holdBodies(h, ['203.0.113.1']);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const headers = h.authHeaders(h.agent(GRANT));
+      const leaving = new AbortController();
+      const waiting = Array.from({ length: 64 }, async () =>
+        fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers }, body: JSON.stringify(INITIALIZE), signal: leaving.signal }),
+      );
+      const left = Promise.allSettled(waiting);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      const oneTooMany = await post(h, headers);
+      leaving.abort();
+      await left;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const next = post(h, headers);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      for (const outgoing of held) outgoing.destroy();
+      const served = await next;
+
+      expect([oneTooMany.status, oneTooMany.headers.get('retry-after')]).toEqual([429, '1']);
+      expect(served.status).toBe(200);
+      expect(h.mcp.sessionCount()).toBe(1);
     });
 
     it('keeps serving open sessions while requests on no session take every place of theirs', async () => {

@@ -52,6 +52,8 @@ export interface McpServerSettings {
   readonly maxBodyReads: { readonly total: number; readonly perAddress: number };
   /** Longest a body on no session may take to arrive, in ms; `SESSIONLESS_BODY_TIMEOUT_MS` when left out. */
   readonly sessionlessBodyTimeoutMs?: number;
+  /** Longest a request waits for a place to have its body read, in ms; `BODY_WAIT_MS` when left out. */
+  readonly bodyWaitMs?: number;
 }
 
 /** The running server. */
@@ -93,6 +95,10 @@ const BODY_ENVELOPE = 65_536;
 const SESSIONLESS_BODY_LIMIT = 1_048_576;
 /** An `initialize` arrives in one go; one still arriving after this long is holding a place on purpose. */
 const SESSIONLESS_BODY_TIMEOUT_MS = 10_000;
+/** Longest a request waits for a place to have its body read, before it is told to come back. */
+const BODY_WAIT_MS = 5000;
+/** Most requests waiting for such a place, from one address and in all; none of their bodies is read yet. */
+const MAX_BODY_WAITERS = { total: 512, perAddress: 64 };
 /** Most addresses whose failed authentications are counted at once; the oldest are forgotten first. */
 const MAX_TRACKED_ADDRESSES = 10_000;
 /** Most tokens of one address waiting to be shown live; past it a request is told to come back. */
@@ -423,33 +429,42 @@ async function readBodyWithin(request: IncomingMessage, limit: number, timeoutMs
   }
 }
 
-/** Places for request bodies being read at once, in all and per client address. */
+/**
+ * Places for request bodies being read at once, in all and per client address. A request that finds none
+ * free waits a little for one, and addresses take turns, so one with many waiting holds up nobody else.
+ */
 class BodyReads {
   /** Never more addresses than bodies read in all. */
   private readonly byAddress = new Map<string, number>();
   private total = 0;
+  /** What to call to give each waiting request its place, per address; the address whose turn is next comes first. */
+  private readonly waiting = new Map<string, (() => void)[]>();
+  private waiters = 0;
 
   /**
    * @param limits - The most bodies read at once.
    * @param limits.total - Bodies from every address together.
    * @param limits.perAddress - Bodies from any single client.
+   * @param waitMs - Longest a request waits for a place, in ms.
    */
-  constructor(private readonly limits: { readonly total: number; readonly perAddress: number }) {}
+  constructor(
+    private readonly limits: { readonly total: number; readonly perAddress: number },
+    private readonly waitMs: number,
+  ) {}
 
   /**
-   * Holds a place while a body is read.
+   * Holds a place while a body is read, waiting for one when none is free.
    *
    * @param address - The client address it is counted under.
+   * @param response - The answer of the request, whose end while waiting gives up the wait.
    * @param read - Starts the reading once a place is held.
    * @returns The bytes of the whole body.
-   * @throws {Refusal} 429 when its address has as many bodies being read as it may, 503 when all places are taken.
+   * @throws {Refusal} When no place came free in time or too many wait: 429 when its address has as many
+   *   bodies being read as it may, else 503.
    */
-  async read(address: string, read: () => Promise<Buffer>): Promise<Buffer> {
-    const ofAddress = this.byAddress.get(address) ?? 0;
-    if (ofAddress >= this.limits.perAddress) throw new Refusal(429, undefined, false, 1);
-    if (this.total >= this.limits.total) throw new Refusal(503, undefined, false, 1);
-    this.byAddress.set(address, ofAddress + 1);
-    this.total += 1;
+  async read(address: string, response: ServerResponse, read: () => Promise<Buffer>): Promise<Buffer> {
+    if (this.free(address)) this.take(address);
+    else await this.turn(address, response);
     try {
       return await read();
     } finally {
@@ -457,7 +472,73 @@ class BodyReads {
       const left = (this.byAddress.get(address) ?? 1) - 1;
       if (left === 0) this.byAddress.delete(address);
       else this.byAddress.set(address, left);
+      this.giveNext();
     }
+  }
+
+  /** Whether an address may have one more body read now. */
+  private free(address: string): boolean {
+    return this.total < this.limits.total && (this.byAddress.get(address) ?? 0) < this.limits.perAddress;
+  }
+
+  /** Counts one more body being read for an address. */
+  private take(address: string): void {
+    this.byAddress.set(address, (this.byAddress.get(address) ?? 0) + 1);
+    this.total += 1;
+  }
+
+  /**
+   * Waits until a place is given to this request; the place is taken when this resolves.
+   *
+   * @param address - The client address it is counted under.
+   * @param response - The answer whose connection may end meanwhile.
+   * @returns Resolves with the place held.
+   * @throws {Refusal} 429 or 503 when it is not given one.
+   */
+  private async turn(address: string, response: ServerResponse): Promise<void> {
+    const queue = this.waiting.get(address) ?? [];
+    if (response.destroyed || queue.length >= MAX_BODY_WAITERS.perAddress || this.waiters >= MAX_BODY_WAITERS.total) throw this.refusal(address);
+    await new Promise<void>((resolve, reject) => {
+      const settle = (): void => {
+        clearTimeout(timer);
+        response.off('close', giveUp);
+        this.waiters -= 1;
+      };
+      const given = (): void => {
+        settle();
+        resolve();
+      };
+      const giveUp = (): void => {
+        settle();
+        queue.splice(queue.indexOf(given), 1);
+        if (queue.length === 0) this.waiting.delete(address);
+        reject(this.refusal(address));
+      };
+      const timer = setTimeout(giveUp, this.waitMs);
+      response.once('close', giveUp);
+      queue.push(given);
+      this.waiting.set(address, queue);
+      this.waiters += 1;
+    });
+  }
+
+  /** Gives a place that came free to the next address that may have it, which then goes to the back. */
+  private giveNext(): void {
+    for (const [address, queue] of this.waiting) {
+      if (!this.free(address)) continue;
+      const given = queue.shift();
+      this.waiting.delete(address);
+      if (queue.length > 0) this.waiting.set(address, queue);
+      if (given === undefined) continue;
+      this.take(address);
+      given();
+      return;
+    }
+  }
+
+  /** Words the refusal of a request that got no place. */
+  private refusal(address: string): Refusal {
+    return new Refusal((this.byAddress.get(address) ?? 0) >= this.limits.perAddress ? 429 : 503, undefined, false, 1);
   }
 }
 
@@ -484,8 +565,8 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   /** Opens begun but not yet registered in `sessions`: in all, and per grant once the grant is known. */
   let opening = 0;
   const openingByGrant = new Map<string, number>();
-  const sessionBodies = new BodyReads(settings.maxBodyReads);
-  const sessionlessBodies = new BodyReads(settings.maxBodyReads);
+  const sessionBodies = new BodyReads(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS);
+  const sessionlessBodies = new BodyReads(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS);
 
   const challenge = (error?: string): string =>
     `Bearer resource_metadata="${metadataUrl}"${error === undefined ? '' : `, error="${error}"`}`;
@@ -764,8 +845,8 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     let parsed: unknown;
     if (request.method === 'POST') {
       const body = await (admitted === undefined
-        ? sessionlessBodies.read(address, () => readBodyWithin(request, SESSIONLESS_BODY_LIMIT, settings.sessionlessBodyTimeoutMs ?? SESSIONLESS_BODY_TIMEOUT_MS))
-        : sessionBodies.read(address, () => readBody(request, bodyLimit)));
+        ? sessionlessBodies.read(address, response, () => readBodyWithin(request, SESSIONLESS_BODY_LIMIT, settings.sessionlessBodyTimeoutMs ?? SESSIONLESS_BODY_TIMEOUT_MS))
+        : sessionBodies.read(address, response, () => readBody(request, bodyLimit)));
       try {
         parsed = JSON.parse(body.toString('utf8'));
       } catch {

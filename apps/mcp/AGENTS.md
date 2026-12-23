@@ -39,10 +39,12 @@ are all limits in `src/config.ts`. An open that has not registered its session y
 closes, so opens running at once cannot pass them. A body is read only once the credential is established: a request on
 a session is admitted first, and one on no session (an `initialize`, whose token is exchanged after it is read) is read
 to 1 MiB at most, from places of its own, so a caller without a live token cannot make the server buffer large bodies. A
-bad token costs one exchange, and an address has no more exchanges under way than the failures it has left; the rest
-wait their turn. A live token naming an unknown session gets `404` and is no failure, since every client does that after
-a restart; those have a count of their own, 20 times the failures allowed, then `429`. Subscriptions share one agent
-event stream per project; a stream that ends while no exchanged token is held waits for the next request's credentials.
+request with no place free for its body waits up to 5 seconds (64 per address, 512 in all, addresses taking turns), then
+gets `429` or `503`. A bad token costs one exchange, and an address has no more exchanges under way than the failures it
+has left; the rest wait their turn. A live token naming an unknown session gets `404` and is no failure, since every
+client does that after a restart; those have a count of their own, 20 times the failures allowed, then `429`.
+Subscriptions share one agent event stream per project; a stream that ends while no exchanged token is held waits for
+the next request's credentials.
 
 **Client address.** Failures are counted, and the API told, under the first `X-Forwarded-For` entry only when the
 peer connects from an address in `trustedProxies` (Caddy's fixed one in `docker/`); from anyone else, under the
