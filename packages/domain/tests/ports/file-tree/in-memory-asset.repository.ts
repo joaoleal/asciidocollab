@@ -1,6 +1,7 @@
 import { Asset } from '../../../src/entities/asset';
 import { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
 import { AssetRepository } from '../../../src/ports/file-tree/asset.repository';
+import type { StagedFile } from '../../../src/ports/storage/project-file-store';
 
 /** Whether a stored asset is still as a reader found it: no digest yet, the same type, size and times. */
 function unchangedSince(stored: Asset, read: Asset): boolean {
@@ -53,16 +54,18 @@ export class InMemoryAssetRepository implements AssetRepository {
   }
 
   /**
-   * Runs the write and stores the record while the stored digest is the expected one, one replacement of
+   * Stages, places and stores the record while the stored digest is the expected one, one replacement of
    * an asset at a time, as the database's row lock serializes them.
    */
-  async replaceIfSha256(asset: Asset, expectedSha256: string, write: () => Promise<void>): Promise<boolean> {
+  async replaceIfSha256(asset: Asset, expectedSha256: string, stage: () => Promise<StagedFile>): Promise<boolean> {
     const key = asset.id.value;
     const before = this.held.get(key) ?? Promise.resolve();
     const swap = before.then(async () => {
       if (this.storage.get(key)?.sha256 !== expectedSha256) return false;
-      await write();
+      const staged = await stage();
+      const placed = await staged.place();
       this.storage.set(key, asset);
+      await placed.keep();
       return true;
     });
     this.held.set(key, swap.catch(() => undefined));

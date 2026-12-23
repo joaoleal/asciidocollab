@@ -1,4 +1,4 @@
-import type { Asset, AssetRepository, FileNodeId } from '@asciidocollab/domain';
+import type { Asset, AssetRepository, FileNodeId, StagedFile } from '@asciidocollab/domain';
 
 /** Whether a stored asset is still as a reader found it: no digest yet, the same type, size and times. */
 function unchangedSince(stored: Asset, read: Asset): boolean {
@@ -43,11 +43,13 @@ export class InMemoryAssetRepository implements AssetRepository {
     this.storage.set(asset.id.value, asset);
   }
 
-  /** Runs the write and stores the record while the stored digest is the expected one; the worker never calls it. */
-  async replaceIfSha256(asset: Asset, expectedSha256: string, write: () => Promise<void>): Promise<boolean> {
+  /** Stages, places and stores the record while the stored digest is the expected one; the worker never calls it. */
+  async replaceIfSha256(asset: Asset, expectedSha256: string, stage: () => Promise<StagedFile>): Promise<boolean> {
     if (this.storage.get(asset.id.value)?.sha256 !== expectedSha256) return false;
-    await write();
+    const staged = await stage();
+    const placed = await staged.place();
     this.storage.set(asset.id.value, asset);
+    await placed.keep();
     return true;
   }
 

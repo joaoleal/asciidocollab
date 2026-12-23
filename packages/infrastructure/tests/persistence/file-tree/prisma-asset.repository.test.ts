@@ -1,7 +1,11 @@
 import { randomUUID } from 'crypto';
-import { Asset, AssetRepository, MimeType, UserRepository, ProjectRepository, Project, FileNodeId } from '@asciidocollab/domain';
+import { Asset, AssetRepository, FilePath, MimeType, UserRepository, ProjectRepository, Project, FileNodeId } from '@asciidocollab/domain';
 import { PrismaClient } from '@prisma/client';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { PrismaAssetRepository } from '../../../src/persistence/file-tree/prisma-asset.repository';
+import { FilesystemProjectFileStore } from '../../../src/persistence/storage/filesystem-project-file-store';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
@@ -134,6 +138,124 @@ describe('PrismaAssetRepository', () => {
     expect(found).toBeNull();
   });
 
+  /** Reads the digest stored for the asset. */
+  async function digestOf(fileNodeId: FileNodeId): Promise<string | null | undefined> {
+    const asset = await repo.findById(fileNodeId);
+    return asset?.sha256;
+  }
+
+  describe('replacing an asset whose record cannot be stored after its bytes were written', () => {
+    const OLD_DIGEST = 'a'.repeat(64);
+    const NEW_DIGEST = 'b'.repeat(64);
+    const PATH = FilePath.create('/images/picture.png');
+    let storageRoot: string;
+    let store: FilesystemProjectFileStore;
+
+    beforeEach(async () => {
+      storageRoot = await mkdtemp(path.join(tmpdir(), 'asset-replace-'));
+      store = new FilesystemProjectFileStore(storageRoot);
+    });
+
+    afterEach(async () => {
+      await rm(storageRoot, { recursive: true, force: true });
+    });
+
+    /** Makes an asset whose stored digest is the old one, with the old bytes on disk. */
+    async function oldAsset(): Promise<{ project: Project; fileNodeId: FileNodeId }> {
+      const project = await setupProject();
+      const { fileNodeId } = await setupFileNode(project.id.value);
+      await repo.save(new Asset(fileNodeId, MimeType.create('image/png'), 3n, undefined, null, OLD_DIGEST));
+      await store.write(project.id, PATH, Buffer.from('old'));
+      return { project, fileNodeId };
+    }
+
+    /** Reads the file's bytes as text. */
+    async function bytesOf(project: Project): Promise<string | undefined> {
+      const bytes = await store.read(project.id, PATH);
+      return bytes?.toString();
+    }
+
+    /** Lists what the project's folder holds besides the file itself: a staged or kept copy left behind. */
+    async function leftovers(project: Project): Promise<string[]> {
+      const names = await readdir(path.join(storageRoot, project.id.value, 'images'));
+      return names.filter((name) => name !== 'picture.png');
+    }
+
+    it('keeps the old bytes and the old digest when the commit fails after the bytes were placed', async () => {
+      const { project, fileNodeId } = await oldAsset();
+      const replacement = new Asset(fileNodeId, MimeType.create('image/png'), 3n, undefined, null, NEW_DIGEST);
+      let placedBytes: string | undefined;
+
+      await expect(
+        repo.replaceIfSha256(replacement, OLD_DIGEST, async () => {
+          const staged = await store.stage(project.id, PATH, Buffer.from('new'));
+          return {
+            discard: () => staged.discard(),
+            async place() {
+              const placed = await staged.place();
+              placedBytes = await bytesOf(project);
+              // Ends the replacement's own connection, so its transaction can no longer commit.
+              await client.$queryRaw`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle in transaction' AND pid <> pg_backend_pid()`;
+              return placed;
+            },
+          };
+        }),
+      ).rejects.toThrow();
+
+      expect(placedBytes).toBe('new');
+      expect(await digestOf(fileNodeId)).toBe(OLD_DIGEST);
+      expect(await bytesOf(project)).toBe('old');
+      expect(await leftovers(project)).toEqual([]);
+    });
+
+    it('places nothing when staging ran past the time the row may still be held', async () => {
+      const { project, fileNodeId } = await oldAsset();
+      const shortHold = new PrismaAssetRepository(client, { timeoutMs: 1500, placeMarginMs: 1000 });
+      const replacement = new Asset(fileNodeId, MimeType.create('image/png'), 3n, undefined, null, NEW_DIGEST);
+
+      await expect(
+        shortHold.replaceIfSha256(replacement, OLD_DIGEST, async () => {
+          const staged = await store.stage(project.id, PATH, Buffer.from('new'));
+          await new Promise((resolve) => setTimeout(resolve, 700));
+          return staged;
+        }),
+      ).rejects.toThrow('nothing was replaced');
+
+      expect(await digestOf(fileNodeId)).toBe(OLD_DIGEST);
+      expect(await bytesOf(project)).toBe('old');
+      expect(await leftovers(project)).toEqual([]);
+    });
+
+    it('places nothing when the database ended the hold while the bytes were still being staged', async () => {
+      const { project, fileNodeId } = await oldAsset();
+      const shortHold = new PrismaAssetRepository(client, { timeoutMs: 500, placeMarginMs: 100 });
+      const replacement = new Asset(fileNodeId, MimeType.create('image/png'), 3n, undefined, null, NEW_DIGEST);
+
+      await expect(
+        shortHold.replaceIfSha256(replacement, OLD_DIGEST, async () => {
+          const staged = await store.stage(project.id, PATH, Buffer.from('new'));
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          return staged;
+        }),
+      ).rejects.toThrow();
+
+      expect(await digestOf(fileNodeId)).toBe(OLD_DIGEST);
+      expect(await bytesOf(project)).toBe('old');
+      expect(await leftovers(project)).toEqual([]);
+    });
+
+    it('drops the kept old bytes once the replacement committed', async () => {
+      const { project, fileNodeId } = await oldAsset();
+      const replacement = new Asset(fileNodeId, MimeType.create('image/png'), 3n, undefined, null, NEW_DIGEST);
+
+      expect(await repo.replaceIfSha256(replacement, OLD_DIGEST, () => store.stage(project.id, PATH, Buffer.from('new')))).toBe(true);
+
+      expect(await digestOf(fileNodeId)).toBe(NEW_DIGEST);
+      expect(await bytesOf(project)).toBe('new');
+      expect(await leftovers(project)).toEqual([]);
+    });
+  });
+
   describeAssetRepositoryContract<Asset>(async () => {
     const project = await setupProject();
     return {
@@ -148,8 +270,8 @@ describe('PrismaAssetRepository', () => {
       },
       record: (read, sha256) => repo.recordSha256(read, sha256),
       remove: (fileId) => repo.delete(FileNodeId.create(fileId)),
-      swap: (fileId, sizeBytes, expectedSha256, sha256, write) =>
-        repo.replaceIfSha256(new Asset(FileNodeId.create(fileId), MimeType.create('image/png'), sizeBytes, undefined, null, sha256), expectedSha256, write),
+      swap: (fileId, sizeBytes, expectedSha256, sha256, stage) =>
+        repo.replaceIfSha256(new Asset(FileNodeId.create(fileId), MimeType.create('image/png'), sizeBytes, undefined, null, sha256), expectedSha256, stage),
     };
   });
 

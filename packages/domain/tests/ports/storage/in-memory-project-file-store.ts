@@ -1,5 +1,5 @@
 import { Readable } from 'stream';
-import { ProjectFileStore } from '../../../src/ports/storage/project-file-store';
+import { ProjectFileStore, StagedFile } from '../../../src/ports/storage/project-file-store';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { FilePath } from '../../../src/value-objects/files/file-path';
 import { FileConflictError } from '../../../src/errors/file-tree/file-conflict';
@@ -19,6 +19,25 @@ export class InMemoryProjectFileStore implements ProjectFileStore {
 
   async write(projectId: ProjectId, filePath: FilePath, content: Buffer): Promise<void> {
     this.storage.set(this.key(projectId, filePath), content);
+  }
+
+  /** Keeps the bytes aside; placing swaps them in and remembers what was there for an undo. */
+  async stage(projectId: ProjectId, filePath: FilePath, content: Buffer): Promise<StagedFile> {
+    const key = this.key(projectId, filePath);
+    return {
+      place: async () => {
+        const previous = this.storage.get(key);
+        this.storage.set(key, content);
+        return {
+          keep: async () => undefined,
+          undo: async () => {
+            if (previous === undefined) this.storage.delete(key);
+            else this.storage.set(key, previous);
+          },
+        };
+      },
+      discard: async () => undefined,
+    };
   }
 
   async createExclusive(projectId: ProjectId, filePath: FilePath, content: Buffer): Promise<Result<void, FileConflictError>> {

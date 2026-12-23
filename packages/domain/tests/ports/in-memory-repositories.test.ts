@@ -394,7 +394,7 @@ describeAssetRepositoryContract<Asset>(async () => {
     },
     record: (read, sha256) => repository.recordSha256(read, sha256),
     remove: (fileId) => repository.delete(FileNodeId.create(fileId)),
-    swap: (fileId, sizeBytes, expectedSha256, sha256, write) =>
-      repository.replaceIfSha256(new Asset(FileNodeId.create(fileId), MimeType.create('image/png'), sizeBytes, undefined, null, sha256), expectedSha256, write),
+    swap: (fileId, sizeBytes, expectedSha256, sha256, stage) =>
+      repository.replaceIfSha256(new Asset(FileNodeId.create(fileId), MimeType.create('image/png'), sizeBytes, undefined, null, sha256), expectedSha256, stage),
   };
 });

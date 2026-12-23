@@ -4,6 +4,8 @@
  * a driver that speaks only strings, sizes and dates (each side builds its own domain objects).
  */
 
+import type { StagedFile } from '../../../src/ports/storage/project-file-store';
+
 /** An asset as the contract sees it. */
 export interface AssetSnapshot {
   /** Its size in bytes. */
@@ -28,8 +30,49 @@ export interface AssetRepositoryContractDriver<Read> {
   record(read: Read, sha256: string): Promise<boolean>;
   // Calls `delete`.
   remove(fileId: string): Promise<void>;
-  // Calls `replaceIfSha256` with an asset of that size and digest, the digest the writer read, and its write of the bytes.
-  swap(fileId: string, sizeBytes: bigint, expectedSha256: string, sha256: string, write: () => Promise<void>): Promise<boolean>;
+  // Calls `replaceIfSha256` with an asset of that size and digest, the digest the writer read, and its staging of the bytes.
+  swap(fileId: string, sizeBytes: bigint, expectedSha256: string, sha256: string, stage: () => Promise<StagedFile>): Promise<boolean>;
+}
+
+/** The bytes a contract test's file holds, as a name, and what happened to them. */
+interface Disk {
+  bytes: string;
+  readonly events: string[];
+}
+
+/**
+ * Stages bytes for a contract test's file: placing them records it and keeps the bytes that were there
+ * for an undo.
+ *
+ * @param disk - The file.
+ * @param bytes - The new bytes, as a name.
+ * @param before - Runs first, while staging: a wait, or a failure.
+ * @returns The staging to hand to `swap`.
+ */
+function staging(disk: Disk, bytes: string, before: () => Promise<void> = async () => undefined): () => Promise<StagedFile> {
+  return async () => {
+    await before();
+    disk.events.push(`staged ${bytes}`);
+    return {
+      place: async () => {
+        const previous = disk.bytes;
+        disk.bytes = bytes;
+        disk.events.push(`placed ${bytes}`);
+        return {
+          keep: async () => {
+            disk.events.push(`kept ${bytes}`);
+          },
+          undo: async () => {
+            disk.bytes = previous;
+            disk.events.push(`undid ${bytes}`);
+          },
+        };
+      },
+      discard: async () => {
+        disk.events.push(`discarded ${bytes}`);
+      },
+    };
+  };
 }
 
 const OLD_DIGEST = 'a'.repeat(64);
@@ -167,82 +210,77 @@ export function describeAssetRepositoryContract<Read>(makeDriver: () => Promise<
       driver = await makeDriver();
     });
 
-    it('stores the new record and runs the write while the digest is the one the writer read', async () => {
+    it('stores the new record and places the staged bytes while the digest is the one the writer read', async () => {
       const id = await assetWithDigest(OLD_DIGEST);
-      const written: string[] = [];
+      const disk: Disk = { bytes: 'old', events: [] };
 
-      const swapped = await driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, async () => {
-        written.push('new bytes');
-      });
+      const swapped = await driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, staging(disk, 'new'));
 
       expect(swapped).toBe(true);
-      expect(written).toEqual(['new bytes']);
+      expect(disk).toEqual({ bytes: 'new', events: ['staged new', 'placed new', 'kept new'] });
       expect(await snapshotOf(id)).toEqual({ sizeBytes: 10n, sha256: NEW_DIGEST });
     });
 
-    it('stores nothing and runs no write once the digest is another', async () => {
+    it('stores nothing and stages nothing once the digest is another', async () => {
       const id = await assetWithDigest(OLD_DIGEST);
-      const written: string[] = [];
+      const disk: Disk = { bytes: 'old', events: [] };
 
-      const swapped = await driver.swap(id, 10n, NEW_DIGEST, THIRD_DIGEST, async () => {
-        written.push('new bytes');
-      });
+      const swapped = await driver.swap(id, 10n, NEW_DIGEST, THIRD_DIGEST, staging(disk, 'new'));
 
       expect(swapped).toBe(false);
-      expect(written).toEqual([]);
+      expect(disk).toEqual({ bytes: 'old', events: [] });
       expect(await snapshotOf(id)).toEqual({ sizeBytes: 9n, sha256: OLD_DIGEST });
     });
 
-    it('stores nothing when the write fails, and passes the failure on', async () => {
+    it('stores nothing when staging fails, and passes the failure on', async () => {
       const id = await assetWithDigest(OLD_DIGEST);
+      const disk: Disk = { bytes: 'old', events: [] };
 
-      await expect(driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, async () => {
-        throw new Error('disk full');
-      })).rejects.toThrow('disk full');
+      await expect(
+        driver.swap(
+          id,
+          10n,
+          OLD_DIGEST,
+          NEW_DIGEST,
+          staging(disk, 'new', async () => {
+            throw new Error('disk full');
+          }),
+        ),
+      ).rejects.toThrow('disk full');
 
+      expect(disk.bytes).toBe('old');
       expect(await snapshotOf(id)).toEqual({ sizeBytes: 9n, sha256: OLD_DIGEST });
     });
 
     it('lets exactly one of two writers who read the same digest replace it, and keeps that writer’s bytes', async () => {
       for (let round = 0; round < 20; round += 1) {
         const id = await assetWithDigest(OLD_DIGEST);
-        let bytes = 'old';
+        const disk: Disk = { bytes: 'old', events: [] };
 
         const outcomes = await Promise.all([
-          driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, async () => {
-            await pause(round % 3);
-            bytes = 'first';
-          }),
-          driver.swap(id, 11n, OLD_DIGEST, THIRD_DIGEST, async () => {
-            await pause((round + 1) % 3);
-            bytes = 'second';
-          }),
+          driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, staging(disk, 'first', () => pause(round % 3))),
+          driver.swap(id, 11n, OLD_DIGEST, THIRD_DIGEST, staging(disk, 'second', () => pause((round + 1) % 3))),
         ]);
 
         expect(outcomes.filter(Boolean)).toHaveLength(1);
         const [firstWon] = outcomes;
         expect(await snapshotOf(id)).toEqual(firstWon ? { sizeBytes: 10n, sha256: NEW_DIGEST } : { sizeBytes: 11n, sha256: THIRD_DIGEST });
-        expect(bytes).toBe(firstWon ? 'first' : 'second');
+        expect(disk.bytes).toBe(firstWon ? 'first' : 'second');
       }
     });
 
     it('never leaves an earlier writer’s bytes under the record of a writer who read its digest', async () => {
       for (let round = 0; round < 10; round += 1) {
         const id = await assetWithDigest(OLD_DIGEST);
-        let bytes = 'old';
+        const disk: Disk = { bytes: 'old', events: [] };
 
-        const first = driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, async () => {
-          await pause(20);
-          bytes = 'first';
-        });
+        const first = driver.swap(id, 10n, OLD_DIGEST, NEW_DIGEST, staging(disk, 'first', () => pause(20)));
         await pause(round);
-        const second = driver.swap(id, 11n, NEW_DIGEST, THIRD_DIGEST, async () => {
-          bytes = 'second';
-        });
+        const second = driver.swap(id, 11n, NEW_DIGEST, THIRD_DIGEST, staging(disk, 'second'));
         const [firstSwapped, secondSwapped] = await Promise.all([first, second]);
 
         expect(firstSwapped).toBe(true);
-        expect({ snapshot: await snapshotOf(id), bytes }).toEqual(
+        expect({ snapshot: await snapshotOf(id), bytes: disk.bytes }).toEqual(
           secondSwapped
             ? { snapshot: { sizeBytes: 11n, sha256: THIRD_DIGEST }, bytes: 'second' }
             : { snapshot: { sizeBytes: 10n, sha256: NEW_DIGEST }, bytes: 'first' },

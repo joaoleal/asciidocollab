@@ -1,5 +1,6 @@
 import { Asset } from '../../entities/asset';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
+import type { StagedFile } from '../storage/project-file-store';
 
 /**
  * Repository interface for managing Asset persistence.
@@ -52,18 +53,20 @@ export interface AssetRepository {
 
   /**
    * Replaces a binary file's record and bytes together, only while its stored digest is still the one the
-   * writer read: the record is matched on that digest and held while `write` puts the new bytes in place,
-   * then stored. A writer who read the same digest and comes second finds another and is refused without
-   * running its write, and one who read this writer's digest waits until its bytes are in place, so the
-   * bytes on disk always belong to the stored digest. When `write` fails nothing is stored.
+   * writer read: the record is matched on that digest and held while `stage` writes the new bytes beside the
+   * file; they are then put in place and the record stored. A writer who read the same digest and comes
+   * second finds another and is refused without staging, and one who read this writer's digest waits until
+   * its bytes are in place. When the record cannot be stored, the old bytes are put back, so the bytes on
+   * disk belong to the stored digest. An adapter states the window, if any, in which a reader may see the
+   * new bytes under the old digest.
    *
-   * @param asset - The record as it should be stored once the new bytes are written, with their digest.
+   * @param asset - The record as it should be stored once the new bytes are in place, with their digest.
    * @param expectedSha256 - The digest the writer read, which the stored one must still be.
-   * @param write - Puts the new bytes in place; run only when the digest still matches.
+   * @param stage - Writes the new bytes beside the file; run only when the digest still matches.
    * @returns True when replaced; false, with nothing written, when the digest is another or the asset is gone.
-   * @throws {Error} Whatever `write` throws, or a storage failure; the record is then unchanged.
+   * @throws {Error} Whatever `stage` throws, or a storage failure; the record and the bytes are then unchanged.
    */
-  replaceIfSha256(asset: Asset, expectedSha256: string, write: () => Promise<void>): Promise<boolean>;
+  replaceIfSha256(asset: Asset, expectedSha256: string, stage: () => Promise<StagedFile>): Promise<boolean>;
 
   /**
    * Stores the digest a reader computed for an asset whose writer left it empty, atomically and only while

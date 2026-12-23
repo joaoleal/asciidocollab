@@ -200,7 +200,7 @@ export class UploadAssetUseCase {
     const checked = await this.validation.check(mimeType.value, bytes);
     if (!checked.success) return checked;
     const swapped = await this.assetRepo.replaceIfSha256(assetOf(fileNodeId, mimeType, bytes), expectedSha256, () =>
-      this.fileStore.write(projectId, node.path, bytes),
+      this.fileStore.stage(projectId, node.path, bytes),
     );
     if (!swapped) {
       const current = await this.assetRepo.findById(fileNodeId);

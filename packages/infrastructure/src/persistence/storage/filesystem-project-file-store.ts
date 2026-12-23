@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, rm, open, stat, link, unlink } from 'node:fs/p
 import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import path from 'node:path';
-import { ProjectFileStore } from '@asciidocollab/domain';
+import type { PlacedFile, ProjectFileStore, StagedFile } from '@asciidocollab/domain';
 import { ProjectId, FilePath, FileConflictError, hasReservedMetadataSegment } from '@asciidocollab/domain';
 import { Result } from '@asciidocollab/domain';
 import { writeFileAtomically } from './write-file-atomically';
@@ -48,6 +48,33 @@ export class FilesystemProjectFileStore implements ProjectFileStore {
     const absPath = this.resolveSafe(projectId, filePath);
     await mkdir(path.dirname(absPath), { recursive: true });
     await writeFileAtomically(absPath, content);
+  }
+
+  /**
+   * Writes the bytes to a uniquely named temp file beside the target, as `write` does, without renaming it
+   * yet. Placing hard-links the current file to a uniquely named backup, then renames the temp file over
+   * it, so the target always holds whole bytes; an undo renames the backup back.
+   *
+   * @param projectId - The project that owns the file.
+   * @param filePath - The file's path within the project.
+   * @param content - The new bytes.
+   * @returns The staged bytes.
+   * @throws {Error} On a path outside the project or a storage failure; the temp file is then removed.
+   */
+  async stage(projectId: ProjectId, filePath: FilePath, content: Buffer): Promise<StagedFile> {
+    const absPath = this.resolveSafe(projectId, filePath);
+    const temporaryPath = `${absPath}.${randomUUID()}.tmp`;
+    await mkdir(path.dirname(absPath), { recursive: true });
+    try {
+      await writeFile(temporaryPath, content);
+    } catch (error) {
+      await rm(temporaryPath, { force: true });
+      throw error;
+    }
+    return {
+      place: () => placeStaged(absPath, temporaryPath),
+      discard: () => rm(temporaryPath, { force: true }),
+    };
   }
 
   /** Creates the file only if it does not yet exist, returning FileConflictError if it is already present. */
@@ -159,4 +186,35 @@ function isEnoent(error: unknown): boolean {
 
 function isEexist(error: unknown): boolean {
   return hasCode(error) && error.code === 'EEXIST';
+}
+
+/**
+ * Renames staged bytes over a file, keeping the file's previous bytes under a hard link so that an undo can
+ * rename them back in one step. A failure leaves the file as it was and removes the temp file and the link.
+ *
+ * @param absPath - The file.
+ * @param temporaryPath - The staged bytes beside it.
+ * @returns The placed bytes.
+ * @throws {Error} On a storage failure.
+ */
+async function placeStaged(absPath: string, temporaryPath: string): Promise<PlacedFile> {
+  const backupPath = `${absPath}.${randomUUID()}.old`;
+  let hadFile = true;
+  try {
+    try {
+      await link(absPath, backupPath);
+    } catch (error) {
+      if (!isEnoent(error)) throw error;
+      hadFile = false;
+    }
+    await rename(temporaryPath, absPath);
+  } catch (error) {
+    await rm(temporaryPath, { force: true });
+    await rm(backupPath, { force: true });
+    throw error;
+  }
+  return {
+    keep: () => rm(backupPath, { force: true }),
+    undo: () => (hadFile ? rename(backupPath, absPath) : rm(absPath, { force: true })),
+  };
 }
