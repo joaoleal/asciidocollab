@@ -150,7 +150,11 @@ compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 mcp node -e "
     .then(() => {}, () => {});
 " >/dev/null 2>&1 || true
 sleep 1
-line="$(compose logs --no-log-prefix api | grep "incoming request" | grep "web-forwarded-check" | head -1 || true)"
+# The api blanks the token in the logged address, so the request is found by its path; this fresh stack
+# makes no other email confirmation. The token must never reach the log.
+api_log="$(compose logs --no-log-prefix api)"
+! grep -q "web-forwarded-check" <<<"$api_log" || die "The api logged an email-confirmation token in clear."
+line="$(grep "incoming request" <<<"$api_log" | grep '"url":"/auth/email/confirm?token=' | head -1 || true)"
 [ -n "$line" ] || die "The email-confirmation page never called the api."
 grep -q "\"remoteAddress\":\"$mcp_address\"" <<<"$line" \
   || die "The api did not see the visitor's address ($mcp_address) through web's server rendering: $line"
