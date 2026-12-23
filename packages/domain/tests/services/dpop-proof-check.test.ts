@@ -122,8 +122,10 @@ describe('DpopProofCheck', () => {
           url: MCP_URL,
           accessToken: 'mcp-token',
         });
-      expect((await forwarded('jti-get', 'GET')).success).toBe(true);
-      expect((await forwarded('jti-delete', 'DELETE')).success).toBe(true);
+      const listening = await forwarded('jti-get', 'GET');
+      const ending = await forwarded('jti-delete', 'DELETE');
+      expect(listening.success).toBe(true);
+      expect(ending.success).toBe(true);
       expect(await forwarded('jti-put', 'PUT')).toEqual({ success: false, error: new InvalidDpopProofError('method') });
     });
 

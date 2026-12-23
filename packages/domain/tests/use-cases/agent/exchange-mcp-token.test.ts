@@ -242,7 +242,8 @@ describe('ExchangeMcpTokenUseCase', () => {
     const world = await oauthWorld();
     const { mcpToken } = await mcpAgent(world);
     for (const [jti, htm] of [['get-1', 'GET'], ['delete-1', 'DELETE'], ['post-1', 'POST']]) {
-      expect((await exchange(world, mcpToken, { subjectDpop: mcpProof(mcpToken, { jti, htm }) })).success).toBe(true);
+      const exchanged = await exchange(world, mcpToken, { subjectDpop: mcpProof(mcpToken, { jti, htm }) });
+      expect(exchanged.success).toBe(true);
     }
   });
 
