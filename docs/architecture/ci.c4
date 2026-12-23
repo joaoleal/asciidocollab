@@ -164,7 +164,7 @@ model {
 
 views {
   view ci {
-    title 'What CI checks, and what can block a merge'
+    title '7 CI / 7.01 What CI checks, and what can block a merge'
     description '''
       One workflow with eleven jobs. A line runs from a job to one that waits
       for it. Ten of the eleven must pass before a pull request can merge; the

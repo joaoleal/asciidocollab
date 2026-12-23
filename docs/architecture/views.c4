@@ -17,7 +17,7 @@ views {
 
   // C4 level 1.
   view index {
-    title 'Level 1 — System context'
+    title '1 Overview / 1.01 System context'
     description 'Who uses AsciiDoCollab, people and the AI agents acting for them, and which outside services it touches. No internal detail.'
 
     include
@@ -36,112 +36,11 @@ views {
     autoLayout TopBottom
   }
 
-  // C4 level 2. A container is something that runs or stores.
-  view containers of asciidocollab {
-    title 'Level 2 — Containers: what runs, and who calls whom'
-    description '''
-      Four servers, the git worker and the browser application. While a
-      document is open, its truth is in `collab`, so the API and the git worker
-      edit it there rather than on disk. An AI agent calls the API directly or
-      through `mcp`, which is only a client of the API. Where state lives is in
-      the next view.
-    '''
-
-    include
-      author,
-      admin,
-      agent,
-      gitHost,
-      smtp,
-      hibp,
-      asciidocollab,
-      asciidocollab.web.browser,
-      asciidocollab.web.server,
-      asciidocollab.api,
-      asciidocollab.collab,
-      asciidocollab.gitWorker,
-      asciidocollab.mcp
-
-    // Each of these merges several relationships, which LikeC4 labels `[...]`
-    // unless told otherwise. The component views hold the detail.
-    include asciidocollab.web.browser -> asciidocollab.api with {
-      title 'REST and events'
-    }
-    include asciidocollab.web.server -> asciidocollab.api with {
-      title 'loads first data from'
-    }
-    include asciidocollab.web.browser -> asciidocollab.collab with {
-      title 'text and presence'
-    }
-    include asciidocollab.collab -> asciidocollab.api with {
-      title 'authorises rooms, reports changes'
-    }
-    include asciidocollab.gitWorker -> asciidocollab.collab with {
-      title 'merges into live documents'
-    }
-    include asciidocollab.gitWorker -> gitHost with {
-      title 'runs git against'
-    }
-    include asciidocollab.gitWorker -> asciidocollab.api with {
-      title 'has tokens renewed by'
-    }
-    include asciidocollab.api -> gitHost with {
-      title 'gets and renews tokens at'
-    }
-    include agent -> asciidocollab.api with {
-      title 'gets tokens, reads and writes through'
-    }
-    include agent -> asciidocollab.mcp with {
-      title 'uses tools through'
-    }
-    include asciidocollab.mcp -> asciidocollab.api with {
-      title 'trades tokens, calls the agent API'
-    }
-
-    autoLayout TopBottom
-  }
-
-  view state of asciidocollab {
-    title 'Level 2 — Containers: where state lives'
-    description '''
-      The four stores, and which process uses each. Project storage is one
-      volume that three processes mount. It holds the text of a document, while
-      its live state is in `collab`.
-    '''
-
-    include
-      asciidocollab.api,
-      asciidocollab.collab,
-      asciidocollab.gitWorker,
-      asciidocollab.postgres,
-      asciidocollab.projectStorage,
-      asciidocollab.conflictStore,
-      asciidocollab.extensionFolder
-
-    // The apps reach a store through an adapter in `infrastructure`, which
-    // has a view of its own.
-    exclude asciidocollab.infrastructure
-    exclude asciidocollab.api <-> asciidocollab.collab, asciidocollab.api <-> asciidocollab.gitWorker
-    exclude asciidocollab.collab <-> asciidocollab.gitWorker
-    exclude * -> * where kind is depends or kind is devdepends
-    include asciidocollab.collab -> asciidocollab.postgres with {
-      title 'records sessions in'
-    }
-    include asciidocollab.gitWorker -> asciidocollab.postgres with {
-      title 'takes work from'
-    }
-    include asciidocollab.gitWorker -> asciidocollab.projectStorage with {
-      title 'runs git in'
-    }
-
-    autoLayout TopBottom
-  }
-
   // Not a C4 level: the source, not the processes. One band per layer,
   // outermost at the top. `shared` and `domain` are one band because neither
   // may depend on the other.
   view layers of asciidocollab {
-    title 'The thirteen workspaces, in layers'
+    title '1 Overview / 1.02 The thirteen workspaces, in layers'
     description '''
       Every workspace and every dependency between them, in layers: outermost at
       the top, the innermost ring at the bottom. A line points at the workspace
@@ -214,9 +113,110 @@ views {
     autoLayout TopBottom 90 60
   }
 
+  // C4 level 2. A container is something that runs or stores.
+  view containers of asciidocollab {
+    title '1 Overview / 1.03 Containers: what runs, and who calls whom'
+    description '''
+      Four servers, the git worker and the browser application. While a
+      document is open, its truth is in `collab`, so the API and the git worker
+      edit it there rather than on disk. An AI agent calls the API directly or
+      through `mcp`, which is only a client of the API. Where state lives is in
+      the next view.
+    '''
+
+    include
+      author,
+      admin,
+      agent,
+      gitHost,
+      smtp,
+      hibp,
+      asciidocollab,
+      asciidocollab.web.browser,
+      asciidocollab.web.server,
+      asciidocollab.api,
+      asciidocollab.collab,
+      asciidocollab.gitWorker,
+      asciidocollab.mcp
+
+    // Each of these merges several relationships, which LikeC4 labels `[...]`
+    // unless told otherwise. The component views hold the detail.
+    include asciidocollab.web.browser -> asciidocollab.api with {
+      title 'REST and events'
+    }
+    include asciidocollab.web.server -> asciidocollab.api with {
+      title 'loads first data from'
+    }
+    include asciidocollab.web.browser -> asciidocollab.collab with {
+      title 'text and presence'
+    }
+    include asciidocollab.collab -> asciidocollab.api with {
+      title 'authorises rooms, reports changes'
+    }
+    include asciidocollab.gitWorker -> asciidocollab.collab with {
+      title 'merges into live documents'
+    }
+    include asciidocollab.gitWorker -> gitHost with {
+      title 'runs git against'
+    }
+    include asciidocollab.gitWorker -> asciidocollab.api with {
+      title 'has tokens renewed by'
+    }
+    include asciidocollab.api -> gitHost with {
+      title 'gets and renews tokens at'
+    }
+    include agent -> asciidocollab.api with {
+      title 'gets tokens, reads and writes through'
+    }
+    include agent -> asciidocollab.mcp with {
+      title 'uses tools through'
+    }
+    include asciidocollab.mcp -> asciidocollab.api with {
+      title 'trades tokens, calls the agent API'
+    }
+
+    autoLayout TopBottom
+  }
+
+  view state of asciidocollab {
+    title '1 Overview / 1.04 Containers: where state lives'
+    description '''
+      The four stores, and which process uses each. Project storage is one
+      volume that three processes mount. It holds the text of a document, while
+      its live state is in `collab`.
+    '''
+
+    include
+      asciidocollab.api,
+      asciidocollab.collab,
+      asciidocollab.gitWorker,
+      asciidocollab.postgres,
+      asciidocollab.projectStorage,
+      asciidocollab.conflictStore,
+      asciidocollab.extensionFolder
+
+    // The apps reach a store through an adapter in `infrastructure`, which
+    // has a view of its own.
+    exclude asciidocollab.infrastructure
+    exclude asciidocollab.api <-> asciidocollab.collab, asciidocollab.api <-> asciidocollab.gitWorker
+    exclude asciidocollab.collab <-> asciidocollab.gitWorker
+    exclude * -> * where kind is depends or kind is devdepends
+    include asciidocollab.collab -> asciidocollab.postgres with {
+      title 'records sessions in'
+    }
+    include asciidocollab.gitWorker -> asciidocollab.postgres with {
+      title 'takes work from'
+    }
+    include asciidocollab.gitWorker -> asciidocollab.projectStorage with {
+      title 'runs git in'
+    }
+
+    autoLayout TopBottom
+  }
+
   // C4 level 3, the apps.
   view browser of asciidocollab.web.browser {
-    title 'Level 3 — The browser application: editing and rendering'
+    title '2 Apps / 2.01 The browser application: editing and rendering'
     description '''
       Rendering, PDF conversion and grammar checking each run in a worker, so
       none of them holds up typing. What these parts ask of the servers is in a
@@ -242,7 +242,7 @@ views {
   }
 
   view browserServers {
-    title 'Level 3 — The browser application: what it asks of the servers'
+    title '2 Apps / 2.02 The browser application: what it asks of the servers'
     description '''
       Every call from the browser. Two connections stay open: the WebSocket to
       collab, and one event stream per project. The page itself comes from the
@@ -292,7 +292,7 @@ views {
   }
 
   view api {
-    title 'Level 3 — The API: who calls it, and how a change is announced'
+    title '2 Apps / 2.03 The API: who calls it, and how a change is announced'
     description '''
       Whatever changes a project ends on its event stream. A pull or a branch
       switch is queued, so a watcher announces it once the git worker is done.
@@ -335,7 +335,7 @@ views {
   }
 
   view apiUseCases {
-    title 'Level 3 — The API: which use cases each route runs'
+    title '2 Apps / 2.04 The API: which use cases each route runs'
     description '''
       A route parses the request, runs a use case and maps its result; the
       decision is in the domain. The git routes are in the next view. The agent
@@ -380,7 +380,7 @@ views {
   }
 
   view apiGit {
-    title 'Level 3 — The API: git routes'
+    title '2 Apps / 2.05 The API: git routes'
     description '''
       Most git use cases run in the git worker. The API queues an operation
       when it may take long, and passes it on when it does not. It runs only a
@@ -410,7 +410,7 @@ views {
   }
 
   view collab {
-    title 'Level 3 — Components of the collaboration server'
+    title '2 Apps / 2.06 The collaboration server: its parts'
     description '''
       Everything that happens to a room hangs off the WebSocket server as an
       extension. The internal edit server is the second way in, for the API
@@ -453,7 +453,7 @@ views {
   }
 
   view gitWorker {
-    title 'Level 3 — The git worker: how work comes in'
+    title '2 Apps / 2.07 The git worker: how work comes in'
     description '''
       Two ways in: the queue in the database, for anything that takes long, and
       the internal endpoint, for anything that does not. Both run the git use
@@ -483,7 +483,7 @@ views {
   }
 
   view gitWorkerRemote {
-    title 'Level 3 — The git worker: how it reaches git and the git host'
+    title '2 Apps / 2.08 The git worker: how it reaches git and the git host'
     description '''
       A use case asks for git through a port. The command runner behind it
       merges in the object database first, so the result is known before any
@@ -513,10 +513,39 @@ views {
     autoLayout LeftRight 140 40
   }
 
+  view gitWorkerPorts {
+    title '2 Apps / 2.09 The git worker: the ports it implements'
+    description '''
+      These adapters run git or call a git host, which no other process may do,
+      so they are in the app and not in infrastructure.
+    '''
+
+    include
+      asciidocollab.gitWorker,
+      asciidocollab.gitWorker.commandRunner,
+      asciidocollab.gitWorker.conflictStageStore,
+      asciidocollab.gitWorker.heartbeatRepo,
+      asciidocollab.gitWorker.webhooks,
+      asciidocollab.domain,
+      asciidocollab.domain.gitRunner,
+      asciidocollab.domain.conflictStages,
+      asciidocollab.domain.gitOperations,
+      asciidocollab.domain.webhookRegistrar
+    exclude asciidocollab.gitWorker.* -> asciidocollab.gitWorker.*
+    exclude asciidocollab.domain.* -> asciidocollab.domain.*
+
+    // Small text, because the longest names do not fit a card otherwise.
+    style * {
+      textSize small
+    }
+
+    autoLayout LeftRight 260 24
+  }
+
   // C4 level 3, the packages. The domain has four views, because the use cases
   // share too many ports for one without crossings.
   view domainAccounts {
-    title 'Level 3 — Domain: accounts and settings'
+    title '3 Packages / 3.01 Domain: accounts and settings'
     description '''
       The use cases for people and settings, one card per directory, and the
       ports they reach through. Nearly every use case also checks a role, writes
@@ -540,7 +569,7 @@ views {
   }
 
   view domainProjects {
-    title 'Level 3 — Domain: projects, reviews and grammar'
+    title '3 Packages / 3.02 Domain: projects, reviews and grammar'
     description '''
       Cloning and deleting touch everything a project has, so the project use
       cases reach more ports than any other. The agent ports that the project
@@ -567,7 +596,7 @@ views {
   }
 
   view domainFiles {
-    title 'Level 3 — Domain: files and their content'
+    title '3 Packages / 3.03 Domain: files and their content'
     description '''
       Both directories write through the collaborative content port when a
       document may be open, and to the file store when it is not. The content
@@ -591,7 +620,7 @@ views {
   }
 
   view domainGit {
-    title 'Level 3 — Domain: git'
+    title '3 Packages / 3.04 Domain: git'
     description '''
       The git use cases and their ports. What keeps git and other writers
       apart is used by the apps, not by a use case.
@@ -617,7 +646,7 @@ views {
   }
 
   view portsDatabase {
-    title 'Level 3 — The ports infrastructure implements: database'
+    title '3 Packages / 3.05 The ports infrastructure implements: database'
     description '''
       The domain owns every port and depends on no adapter. One adapter stands
       for the classes that only store and find. The git operations have a second
@@ -653,7 +682,7 @@ views {
   }
 
   view portsServices {
-    title 'Level 3 — The ports infrastructure implements: files and services'
+    title '3 Packages / 3.06 The ports infrastructure implements: files and services'
     description '''
       The other half of the ports infrastructure implements. The webhook
       registrar has a second adapter in the git worker, which is the one that
@@ -692,37 +721,8 @@ views {
     autoLayout LeftRight 220 24
   }
 
-  view gitWorkerPorts {
-    title 'Level 3 — The ports the git worker implements'
-    description '''
-      These adapters run git or call a git host, which no other process may do,
-      so they are in the app and not in infrastructure.
-    '''
-
-    include
-      asciidocollab.gitWorker,
-      asciidocollab.gitWorker.commandRunner,
-      asciidocollab.gitWorker.conflictStageStore,
-      asciidocollab.gitWorker.heartbeatRepo,
-      asciidocollab.gitWorker.webhooks,
-      asciidocollab.domain,
-      asciidocollab.domain.gitRunner,
-      asciidocollab.domain.conflictStages,
-      asciidocollab.domain.gitOperations,
-      asciidocollab.domain.webhookRegistrar
-    exclude asciidocollab.gitWorker.* -> asciidocollab.gitWorker.*
-    exclude asciidocollab.domain.* -> asciidocollab.domain.*
-
-    // Small text, because the longest names do not fit a card otherwise.
-    style * {
-      textSize small
-    }
-
-    autoLayout LeftRight 260 24
-  }
-
   view infrastructure {
-    title 'Level 3 — What the infrastructure adapters reach'
+    title '3 Packages / 3.07 What the infrastructure adapters reach'
     description '''
       Each adapter that talks to something outside its process. The other three,
       for regular expressions, webhook signatures and the clone registry, only
@@ -765,7 +765,7 @@ views {
   }
 
   view asciidocPdf {
-    title 'Level 3 — Components of asciidoc-pdf'
+    title '3 Packages / 3.08 The PDF engine: its parts'
     description '''
       The Ruby converter runs unchanged, inside WebAssembly. The worker that
       hosts it supplies what the package leaves open, and nothing in here
@@ -793,7 +793,7 @@ views {
   // The agents. Each view is small enough for automatic layout to keep to
   // *Rules for the diagrams*, and says what it leaves out.
   view agentContainers {
-    title 'Agents: who calls whom'
+    title '4 Agents / 4.01 Who calls whom'
     description '''
       How an agent, the MCP app and a member's browser reach the API. Inside
       the MCP app, the MCP server calls the agent API through the agent API
@@ -809,7 +809,7 @@ views {
   }
 
   view agentUseCases {
-    title 'Agents: routes to use cases'
+    title '4 Agents / 4.02 Routes to use cases'
     description '''
       Which entry points run which use cases. Agent routes hand each request
       to the agent auth plugin before their use case, and register event
@@ -825,7 +825,7 @@ views {
   }
 
   view agentPortsUsed {
-    title 'Agents: what the agent use cases reach'
+    title '4 Agents / 4.03 What the agent use cases reach'
     description '''
       The ports and the domain rules the agent use cases depend on. They also
       take the clock, like every rule about time; it is drawn in
@@ -838,7 +838,7 @@ views {
   }
 
   view agentReviewPorts {
-    title 'Agents: what the review use cases reach'
+    title '4 Agents / 4.04 What the review use cases reach'
     description '''
       Review now decides what agents propose and ask for, so its use cases
       reach agent ports and rules as well as the review repositories. They also
@@ -850,7 +850,7 @@ views {
   }
 
   view agentSweeps {
-    title 'Agents: what the sweeps reach'
+    title '4 Agents / 4.05 What the sweeps reach'
     description '''
       One sweep per expiry rule, run by the API on a timer. Expiry is also
       checked on every use, so a sweep only keeps tables small and announces
@@ -862,7 +862,7 @@ views {
   }
 
   view agentPortsOther {
-    title 'Agents: what the other use cases reach'
+    title '4 Agents / 4.06 What the other use cases reach'
     description '''
       The notification centre, and the agent ports that older use cases now
       reach: uploads go through the content checks, and a project reads its
@@ -876,7 +876,7 @@ views {
   }
 
   view agentPortsImplemented {
-    title 'Agents: the adapters behind the API-side ports'
+    title '4 Agents / 4.07 The adapters behind the API-side ports'
     description '''
       The domain owns every port and depends on no adapter. The HTTP
       collaborative editors also implement the older collaborative content
@@ -890,7 +890,7 @@ views {
   }
 
   view agentAdaptersReach {
-    title 'Agents: what the agent adapters reach'
+    title '4 Agents / 4.08 What the agent adapters reach'
     description '''
       The agent adapters that talk to something outside their process. The
       others only compute, or keep their state in the memory of collab or the
@@ -904,7 +904,7 @@ views {
   }
 
   view agentLiveState {
-    title 'Agents: claims, versions and activity'
+    title '4 Agents / 4.09 Claims, versions and activity'
     description '''
       What the live use cases in collab depend on: the version journal, region
       claims, agent activity, the live document, agent presence, the text rules
@@ -918,7 +918,7 @@ views {
   }
 
   view agentLiveAdapters {
-    title 'Agents: the adapters behind the live-side ports'
+    title '4 Agents / 4.10 The adapters behind the live-side ports'
     description '''
       Today the journal, claims and activity live in collab memory and are lost
       on restart. A database adapter that passes the same contract suite
@@ -932,7 +932,7 @@ views {
   }
 
   view collabAgents {
-    title 'Agents: the parts of collab they added'
+    title '4 Agents / 4.11 The parts of collab that serve agents'
     description '''
       The WebSocket server reports every change to the revision recorder, and
       the gateway makes an agent's change through a direct connection, so the
@@ -950,7 +950,7 @@ views {
   // infrastructure adapters are folded into the step that needs them.
 
   dynamic view coEdit {
-    title 'Editing a document together'
+    title '5 Flows / 5.01 Editing a document together'
     description '''
       The API decides who may join; collab holds the text. A save over REST is
       refused while the session row exists, so nothing writes behind the room.
@@ -990,7 +990,7 @@ views {
   }
 
   dynamic view renameFile {
-    title 'Renaming a file that others include'
+    title '5 Flows / 5.02 Renaming a file that others include'
     description '''
       The file moves first, then every reference to it is rewritten. A
       reference in a collaborative document is changed through Yjs, because
@@ -1030,7 +1030,7 @@ views {
   }
 
   dynamic view pull {
-    title 'Pulling from the git host'
+    title '5 Flows / 5.03 Pulling from the git host'
     description '''
       The API only queues. The worker finishes whatever a crash interrupted,
       then fetches and merges, and changes no file until it knows the result.
@@ -1078,7 +1078,7 @@ views {
   }
 
   dynamic view remotePush {
-    title 'Noticing a push on the git host'
+    title '5 Flows / 5.04 Noticing a push on the git host'
     description '''
       The webhook only leaves a note. The worker\'s scheduler turns it into one
       fetch, so a burst of pushes costs one, and a push that arrives while the
@@ -1108,7 +1108,7 @@ views {
   }
 
   dynamic view htmlPreview {
-    title 'Refreshing the HTML preview'
+    title '5 Flows / 5.05 Refreshing the HTML preview'
     description '''
       Everything happens in the browser. Asciidoctor runs in a worker, and
       nothing it returns reaches the page before DOMPurify has cleaned it.
@@ -1132,7 +1132,7 @@ views {
   }
 
   dynamic view exportPdf {
-    title 'Exporting a PDF'
+    title '5 Flows / 5.06 Exporting a PDF'
     description '''
       The server only supplies files. Mermaid needs a page to draw in, so it
       runs before the worker starts; every other diagram, and the maths, are
@@ -1158,31 +1158,8 @@ views {
     }
   }
 
-  deployment view production {
-    title 'Deployment — the production stack'
-    description '''
-      One Docker host and one public entrance. The database sits on a network
-      with no route out. The lines are what comes in, what goes out to another
-      service, and the migration that has to finish first. How the apps call
-      each other, and which uses which store, is in the container views.
-
-      The egress proxy, with a dashed border, is optional: the compose file does
-      not start it, and the git worker then reaches the git host directly.
-    '''
-
-    include *, member.**, prod.**, internet.**
-    // Relations between the instances, which the container view draws.
-    exclude * -> * where kind is calls or kind is streams
-
-    style prod.gitNets.egressProxy {
-      border dashed
-    }
-
-    autoLayout TopBottom
-  }
-
   dynamic view agentEditFlow {
-    title 'An agent edits a file a person is typing in'
+    title '5 Flows / 5.07 An agent edits a file a person is typing in'
     description '''
       Rules run in the domain; storage and Yjs stay in adapters. Permission
       is checked twice; the write happens inside the git write guard and one
@@ -1221,7 +1198,7 @@ views {
   }
 
   dynamic view acceptSuggestionFlow {
-    title 'A person accepts an agent\'s suggestions'
+    title '5 Flows / 5.08 A person accepts an agent\'s suggestions'
     description '''
       Collab applies every accept to the live document, open in a browser or
       not. Decided suggestions are deleted; the audit record remains.
@@ -1244,5 +1221,28 @@ views {
       size xsmall
       textSize small
     }
+  }
+
+  deployment view production {
+    title '6 Deployment / 6.01 The production stack'
+    description '''
+      One Docker host and one public entrance. The database sits on a network
+      with no route out. The lines are what comes in, what goes out to another
+      service, and the migration that has to finish first. How the apps call
+      each other, and which uses which store, is in the container views.
+
+      The egress proxy, with a dashed border, is optional: the compose file does
+      not start it, and the git worker then reaches the git host directly.
+    '''
+
+    include *, member.**, prod.**, internet.**
+    // Relations between the instances, which the container view draws.
+    exclude * -> * where kind is calls or kind is streams
+
+    style prod.gitNets.egressProxy {
+      border dashed
+    }
+
+    autoLayout TopBottom
   }
 }
