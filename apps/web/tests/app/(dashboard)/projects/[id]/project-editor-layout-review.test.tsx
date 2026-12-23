@@ -1,7 +1,7 @@
 import type { SuggestionDto } from '@asciidocollab/shared';
 import { suggestionDto } from '../../../../helpers/suggestions';
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { ProjectEditorLayout } from '@/app/(dashboard)/dashboard/projects/[id]/project-editor-layout';
 
 // Coverage suite for the layout's review wiring: the editor↔rail linkage (marker clicks, hover,
@@ -584,6 +584,21 @@ describe('ProjectEditorLayout — suggested changes', () => {
     openCommentsPanel();
     fireEvent.click(screen.getByRole('button', { name: 'reattach t1' }));
     fireEvent.click(screen.getByRole('button', { name: 'suggest for selection' }));
+    expect(mockReanchor).not.toHaveBeenCalled();
+    expect(screen.getByTestId('comments-panel-view')).toHaveAttribute('data-pending-anchor', 'set');
+  });
+
+  test('ends the wait for a lost comment’s new passage once a change is suggested instead, so a later comment never moves it', async () => {
+    render(<ProjectEditorLayout {...defaultProps} />);
+    openCommentsPanel();
+    fireEvent.click(screen.getByRole('button', { name: 'reattach t1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'suggest for selection' }));
+    expect(screen.queryByText(/Select the new passage/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /comment on selection/i }));
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(mockReanchor).not.toHaveBeenCalled();
     expect(screen.getByTestId('comments-panel-view')).toHaveAttribute('data-pending-anchor', 'set');
   });

@@ -335,6 +335,9 @@ export function ProjectEditorLayout({
       setReattachItemId(null);
       return;
     }
+    // Choosing Comment is what reattaches; suggesting a change instead ends the wait, so a comment made later
+    // never moves the lost one.
+    setReattachItemId(null);
     // The new-comment composer lives in the per-file rail, so surface it even if the cross-file
     // list was showing.
     setCommentsPanelOpen(true);
