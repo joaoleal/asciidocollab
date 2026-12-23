@@ -12,6 +12,7 @@ import {
   refusedForRole,
 } from './agent-v1-server';
 import type { AgentV1Server } from './agent-v1-server';
+import { HELD_EVENTS_MAX } from '../../../../src/lib/recheck-gate';
 
 const URL = `/agent/v1/projects/${PROJECT_ID}/events`;
 const NOW = new Date('2026-12-10T10:00:00Z');
@@ -84,6 +85,35 @@ async function streamRechecking(server: AgentV1Server, outcomes: readonly ('allo
     return null;
   });
   return server.app.inject({ method: 'GET', url: URL, headers: AGENT_HEADERS });
+}
+
+/**
+ * Opens a stream whose events become file changes named after their node, and lets it settle.
+ *
+ * @param server - The server whose stubs are scripted.
+ * @returns The pending response and the close function the use case was given.
+ */
+async function openFilteringStream(server: AgentV1Server) {
+  const closeGiven = openSucceeds(server);
+  server.stubs.authorizeStreamEvent.mockImplementation(async (_access: unknown, _project: unknown, event: { fileNodeId: string }) => ({
+    name: 'file-changed',
+    fileId: FILE_ID,
+    path: event.fileNodeId,
+  }));
+  const responding = server.app.inject({ method: 'GET', url: URL, headers: AGENT_HEADERS });
+  const close = await closeGiven;
+  await new Promise((resolve) => setImmediate(resolve));
+  return { responding, close };
+}
+
+/**
+ * Publishes a change to one file of the project.
+ *
+ * @param server - The server whose bus carries it.
+ * @param fileNodeId - The file's node, which the stand-in filter turns into its path.
+ */
+function changed(server: AgentV1Server, fileNodeId: string): void {
+  server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId });
 }
 
 describe('GET /agent/v1/projects/:projectId/events', () => {
@@ -222,6 +252,72 @@ describe('GET /agent/v1/projects/:projectId/events', () => {
     server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agents-changed', narrowedGrantId: GRANT_ID });
     const response = await responding;
     expect(events(response.body)).toEqual([{ name: 'access-revoked', data: { reason: 'scope' } }]);
+  });
+
+  describe('when the re-check after a policy change cannot be made', () => {
+    it('holds what is published from then on, delivering none of it', async () => {
+      server.stubs.recheckStream.mockRejectedValue(new Error('the database is away'));
+      const { responding, close } = await openFilteringStream(server);
+      server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agent-policy-changed' });
+      changed(server, 'during-check');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      changed(server, 'after-failure');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      close('grant_state');
+      const response = await responding;
+      expect(events(response.body)).toEqual([{ name: 'access-revoked', data: { reason: 'grant_state' } }]);
+      expect(server.stubs.authorizeStreamEvent).not.toHaveBeenCalled();
+    });
+
+    it('delivers the held events in order once a later re-check confirms access', async () => {
+      server.stubs.recheckStream.mockRejectedValueOnce(new Error('the database is away')).mockResolvedValue(access());
+      const { responding, close } = await openFilteringStream(server);
+      server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agent-policy-changed' });
+      changed(server, 'during-check');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      changed(server, 'after-failure');
+      server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agent-policy-changed' });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      changed(server, 'after-confirmation');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      close('grant_state');
+      const response = await responding;
+      expect(events(response.body).map(({ data }) => data)).toEqual([
+        expect.objectContaining({ path: 'during-check' }),
+        expect.objectContaining({ path: 'after-failure' }),
+        expect.objectContaining({ path: 'after-confirmation' }),
+        { reason: 'grant_state' },
+      ]);
+    });
+
+    it('runs one re-check while another hangs and queues at most one more', async () => {
+      const hanging = Promise.withResolvers<ReturnType<typeof access>>();
+      server.stubs.recheckStream.mockReturnValueOnce(hanging.promise).mockResolvedValue(access());
+      const { responding, close } = await openFilteringStream(server);
+      for (let change = 0; change < 5; change += 1) server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agent-policy-changed' });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(server.stubs.recheckStream).toHaveBeenCalledTimes(1);
+      hanging.resolve(access());
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(server.stubs.recheckStream).toHaveBeenCalledTimes(2);
+      close('grant_state');
+      await responding;
+    });
+
+    it('ends the stream once more events wait than it holds, and leaves the registry', async () => {
+      server.stubs.recheckStream.mockReturnValue(new Promise(() => undefined));
+      const { responding } = await openFilteringStream(server);
+      server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agent-policy-changed' });
+      for (let index = 0; index <= HELD_EVENTS_MAX; index += 1) changed(server, `node-${index}`);
+      const ended = await Promise.race([
+        responding.then(() => 'ended'),
+        new Promise((resolve) => setTimeout(() => resolve('still open'), 500)),
+      ]);
+      expect(ended).toBe('ended');
+      const response = await responding;
+      expect(events(response.body)).toEqual([]);
+      expect(server.stubs.unregisterStream).toHaveBeenCalled();
+    });
   });
 
   describe('when a periodic re-check cannot be made', () => {

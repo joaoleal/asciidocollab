@@ -3,6 +3,7 @@ import { ProjectId, ProjectMember, Role, UserId } from '@asciidocollab/domain';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fileTreeEventBusPlugin } from '../../src/plugins/file-tree-event-bus';
 import { eventsRoutes } from '../../src/routes/projects/events';
+import { HELD_EVENTS_MAX } from '../../src/lib/recheck-gate';
 import { decorateApp } from '../helpers/decorate-app';
 import { waitUntil } from '../helpers/wait-until';
 
@@ -43,6 +44,15 @@ async function buildTestServer(isMember: boolean) {
   await app.register(eventsRoutes);
   await app.ready();
   return app;
+}
+
+/**
+ * Builds the membership the stand-in repository finds for the signed-in person.
+ *
+ * @returns An editor's membership of the project.
+ */
+function member(): ProjectMember {
+  return new ProjectMember(ProjectId.create(PROJECT_ID), UserId.create('550e8400-e29b-41d4-a716-446655440001'), Role.create('editor'));
 }
 
 describe('GET /projects/:projectId/events', () => {
@@ -206,6 +216,108 @@ describe('GET /projects/:projectId/events', () => {
     expect(order.every((at) => at >= 0)).toBe(true);
     expect(order.toSorted((a, b) => a - b)).toEqual(order);
     await app.close();
+  });
+
+  describe('when a membership check cannot be made', () => {
+    /**
+     * Opens a member's stream and finds its keepalive.
+     *
+     * @param app - The server the stream is opened on.
+     * @param setIntervalSpy - Watches the keepalive timer being set.
+     * @returns The pending response and a function that runs one keepalive.
+     */
+    async function openStream(app: Awaited<ReturnType<typeof buildTestServer>>, setIntervalSpy: jest.SpyInstance) {
+      const pending = app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/events` });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const keepalive = setIntervalSpy.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+      if (typeof keepalive !== 'function') throw new Error('no keepalive');
+      return { pending, keepalive: (): void => keepalive() };
+    }
+
+    let setIntervalSpy: jest.SpyInstance;
+    beforeEach(() => {
+      setIntervalSpy = jest.spyOn(globalThis, 'setInterval');
+    });
+    afterEach(() => {
+      setIntervalSpy.mockRestore();
+    });
+
+    it('keeps holding what was published meanwhile, delivering none of it', async () => {
+      const app = await buildTestServer(true);
+      const { pending } = await openStream(app, setIntervalSpy);
+      jest.mocked(app.repos.projectMember.findByCompositeKey).mockRejectedValue(new Error('the database is away'));
+      app.fileTreeEventBus.emit(PROJECT_ID, { type: 'members-changed' });
+      app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: 'node-during-check' });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: 'node-after-failure' });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      openReplies[0].end();
+      const response = await pending;
+      expect(response.body).not.toContain('members-changed');
+      expect(response.body).not.toContain('node-during-check');
+      expect(response.body).not.toContain('node-after-failure');
+      await app.close();
+    });
+
+    it('delivers the held events in order once a later check confirms the membership', async () => {
+      const app = await buildTestServer(true);
+      const { pending, keepalive } = await openStream(app, setIntervalSpy);
+      jest.mocked(app.repos.projectMember.findByCompositeKey).mockRejectedValueOnce(new Error('the database is away'));
+      app.fileTreeEventBus.emit(PROJECT_ID, { type: 'members-changed' });
+      app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: 'node-during-check' });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: 'node-after-failure' });
+      jest.mocked(app.repos.projectMember.findByCompositeKey).mockResolvedValue(member());
+      keepalive();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: 'node-after-confirmation' });
+      openReplies[0].end();
+      const response = await pending;
+      const order = ['"members-changed"', 'node-during-check', 'node-after-failure', 'node-after-confirmation'].map((text) =>
+        response.body.indexOf(text),
+      );
+      expect(order.every((at) => at >= 0)).toBe(true);
+      expect(order.toSorted((a, b) => a - b)).toEqual(order);
+      await app.close();
+    });
+
+    it('runs one check while another hangs and queues at most one more', async () => {
+      const app = await buildTestServer(true);
+      const { pending, keepalive } = await openStream(app, setIntervalSpy);
+      const lookup = jest.mocked(app.repos.projectMember.findByCompositeKey);
+      const hanging = Promise.withResolvers<ProjectMember | null>();
+      lookup.mockClear();
+      lookup.mockReturnValueOnce(hanging.promise).mockResolvedValue(member());
+      app.fileTreeEventBus.emit(PROJECT_ID, { type: 'members-changed' });
+      for (let tick = 0; tick < 5; tick += 1) keepalive();
+      app.fileTreeEventBus.emit(PROJECT_ID, { type: 'members-changed' });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(lookup).toHaveBeenCalledTimes(1);
+      hanging.resolve(member());
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(lookup).toHaveBeenCalledTimes(2);
+      openReplies[0].end();
+      await pending;
+      await app.close();
+    });
+
+    it('ends the stream once more events wait than it holds, rather than drop some', async () => {
+      const app = await buildTestServer(true);
+      const { pending } = await openStream(app, setIntervalSpy);
+      jest.mocked(app.repos.projectMember.findByCompositeKey).mockReturnValue(new Promise(() => undefined));
+      app.fileTreeEventBus.emit(PROJECT_ID, { type: 'members-changed' });
+      for (let index = 0; index < HELD_EVENTS_MAX; index += 1) {
+        app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: `node-${index}` });
+      }
+      const ended = await Promise.race([
+        pending.then(() => 'ended'),
+        new Promise((resolve) => setTimeout(() => resolve('still open'), 500)),
+      ]);
+      expect(ended).toBe('ended');
+      const response = await pending;
+      expect(response.body).not.toContain('node-');
+      await app.close();
+    });
   });
 
   it('checks the membership with every keepalive, ending the stream after three checks in a row failed', async () => {

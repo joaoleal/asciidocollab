@@ -2,14 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import type { FastifyInstance } from 'fastify';
 import { ProjectId } from '@asciidocollab/domain';
-import type { AgentStreamAccess, AgentStreamEvent } from '@asciidocollab/domain';
+import type { AgentStreamAccess, AgentStreamEvent, ProjectEvent } from '@asciidocollab/domain';
 import type { AgentRefusalReason } from '@asciidocollab/primitives';
 import type { AgentStreamEventName, AgentStreamEventPayloads } from '@asciidocollab/shared';
 import { flushFastifyHeadersToRaw } from '../../../lib/flush-fastify-headers';
-import { recheckGuard } from '../../../lib/recheck-guard';
+import { recheckGate } from '../../../lib/recheck-gate';
 import { refusalProblem, sendAgentProblem } from '../../../plugins/agent-problem-details';
 import { toDomainEvent } from '../../../plugins/project-event-publisher';
-import type { ProjectBusEvent } from '../../../plugins/project-event-publisher';
 import { PROBLEM_RESPONSES, UUID, agentReadRequest, problemResponse, sendAgentError } from './agent-http';
 
 /** How long an agent waits before reconnecting, announced with `retry:`. */
@@ -136,17 +135,37 @@ export async function agentEventsRoutes(app: FastifyInstance): Promise<void> {
       }
       const { entry, deadline } = opened.value;
       let access: AgentStreamAccess | null = opened.value.access;
-      // A check that failed is tried again at the next period. After a few in a row the stream just ends:
-      // the agent connects again and is then authorized afresh.
-      const recheck = recheckGuard({
+      const leave = (): void => {
+        agent.streams.unregister(entry.id);
+        end();
+      };
+
+      // Events are filtered one after another, so they reach the agent in publication order.
+      let queue = Promise.resolve();
+      const deliver = (event: ProjectEvent): void => {
+        queue = queue
+          .then(async () => {
+            if (access === null || ended) return;
+            const filtered = await agent.authorizeStreamEvent.execute(access, projectId, event);
+            if (filtered !== null) write(toWire(filtered));
+          })
+          .catch((error: unknown) => {
+            request.log.warn({ err: error }, 'an agent stream event could not be delivered');
+          });
+      };
+      // While a re-check is pending or has failed, nobody knows what the agent may still receive, so what is
+      // published meanwhile waits for a re-check that confirms its access. After a few failures in a row the
+      // stream just ends: the agent connects again and is then authorized afresh.
+      const gate = recheckGate<ProjectEvent>({
         check: async () => {
-          if (!ended) access = await agent.recheckStream.execute({ entry, principal, context });
+          if (ended) return false;
+          access = await agent.recheckStream.execute({ entry, principal, context });
+          return access !== null;
         },
-        failed: (error, givingUp) => {
-          request.log.warn({ err: error, givingUp }, 'an agent stream re-check failed');
-          if (!givingUp) return;
-          agent.streams.unregister(entry.id);
-          end();
+        deliver,
+        end: leave,
+        failed: (error, ending) => {
+          request.log.warn({ err: error, ending }, 'an agent stream re-check failed');
         },
       });
 
@@ -160,30 +179,19 @@ export async function agentEventsRoutes(app: FastifyInstance): Promise<void> {
       openStreams.add(raw);
       raw.write(`retry: ${AGENT_STREAM_RETRY_MS}\n\n`);
 
-      // Events are filtered one after another, so they reach the agent in publication order.
-      let queue = Promise.resolve();
-      const handle = async (published: ProjectBusEvent): Promise<void> => {
-        const event = toDomainEvent(published);
-        if (event === null || access === null || ended) return;
-        const narrowed = event.type === 'agents-changed' && event.narrowedGrantId === entry.grantId.value;
-        if (event.type === 'agent-policy-changed' || narrowed) {
-          await recheck();
-          return;
-        }
-        const filtered = await agent.authorizeStreamEvent.execute(access, projectId, event);
-        if (filtered !== null) write(toWire(filtered));
-      };
       unsubscribe = request.server.fileTreeEventBus.subscribe(projectId.value, (published) => {
-        queue = queue.then(() => handle(published)).catch((error: unknown) => {
-          request.log.warn({ err: error }, 'an agent stream event could not be delivered');
-        });
+        const event = toDomainEvent(published);
+        if (event === null) return;
+        const narrowed = event.type === 'agents-changed' && event.narrowedGrantId === entry.grantId.value;
+        if (event.type === 'agent-policy-changed' || narrowed) void gate.recheck();
+        else gate.send(event);
       });
 
       const period = request.server.config.agent.streams.recheckPeriodMs;
       const tick = (): void => {
         timers.nextCheck = setTimeout(() => {
           if (!ended) raw.write(': keepalive\n\n');
-          void recheck().then(() => {
+          void gate.recheck().then(() => {
             if (!ended) tick();
           });
         }, period).unref();
@@ -192,10 +200,7 @@ export async function agentEventsRoutes(app: FastifyInstance): Promise<void> {
       const remaining = Math.max(0, deadline.getTime() - agent.clock.now().getTime());
       timers.expiry = setTimeout(() => {
         // At the deadline a stream whose access has ended is told so; any other one just ends.
-        void recheck().then(() => {
-          agent.streams.unregister(entry.id);
-          end();
-        });
+        void gate.recheck().then(leave);
       }, remaining).unref();
 
       request.raw.on('close', () => {

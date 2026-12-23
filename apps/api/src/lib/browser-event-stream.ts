@@ -1,7 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { flushFastifyHeadersToRaw } from './flush-fastify-headers';
-import { recheckGuard } from './recheck-guard';
+import { recheckGate } from './recheck-gate';
 
 const KEEPALIVE_INTERVAL_MS = 30_000;
 
@@ -17,8 +17,9 @@ export interface BrowserEventStream<Event> {
   end(): void;
   /**
    * Asks again whether the person may listen, at once, and ends the stream when not. Every event sent
-   * until the answer comes is held back, then delivered in order, or dropped when the stream ends. Does
-   * nothing for a stream opened without `mayListen`.
+   * from then on is held back until a check confirms the person, then delivered in order; it is dropped when
+   * the stream ends, and a check that fails keeps it held. Does nothing for a stream opened without
+   * `mayListen`.
    */
   recheck(): void;
 }
@@ -71,49 +72,41 @@ export function browserEventStreams<Event>(app: FastifyInstance): ServeBrowserEv
       if (openStreams.has(raw) && !raw.writableEnded) raw.end();
     };
     const { mayListen, maxAgeMs } = options;
-    const recheck =
-      mayListen === undefined
-        ? () => undefined
-        : recheckGuard({
-            check: async () => {
-              if (!(await mayListen())) end();
-            },
-            failed: (error, givingUp) => {
-              request.log.warn({ err: error, givingUp }, "a browser event stream's re-check failed");
-              if (givingUp) end();
-            },
-          });
     const write = (event: Event): void => {
       // An event still being prepared when the stream ended has nowhere to go.
       if (openStreams.has(raw) && !raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`);
     };
-    // While a check runs, nobody knows whether the person may still listen, so what is published meanwhile
-    // waits for the answer. Checks run one after another: one asked for during another still asks afresh.
-    let checking = 0;
-    let checks = Promise.resolve();
-    let held: Event[] = [];
-    const checkNow = (): Promise<void> => {
-      checking += 1;
-      checks = checks.then(recheck).finally(() => {
-        checking -= 1;
-        if (checking > 0) return;
-        const released = held;
-        held = [];
-        for (const event of released) write(event);
-      });
-      return checks;
+    // While a check is pending or has failed, nobody knows whether the person may still listen, so what is
+    // published meanwhile waits for a check that confirms them.
+    const gate =
+      mayListen === undefined
+        ? null
+        : recheckGate<Event>({
+            check: async () => {
+              const allowed = await mayListen();
+              if (!allowed) end();
+              return allowed;
+            },
+            deliver: write,
+            end,
+            failed: (error, ending) => {
+              request.log.warn({ err: error, ending }, "a browser event stream's re-check failed");
+            },
+          });
+    const checkNow = (): void => {
+      void gate?.recheck();
     };
     const unsubscribe = subscribe({
       send: (event) => {
-        if (checking > 0) held.push(event);
-        else write(event);
+        if (gate === null) write(event);
+        else gate.send(event);
       },
       end,
-      recheck: () => void checkNow(),
+      recheck: checkNow,
     });
     const keepalive = setInterval(() => {
       if (!raw.writableEnded) raw.write(': keepalive\n\n');
-      void checkNow();
+      checkNow();
     }, KEEPALIVE_INTERVAL_MS).unref();
     const expiry = maxAgeMs === undefined ? undefined : setTimeout(end, maxAgeMs).unref();
 
