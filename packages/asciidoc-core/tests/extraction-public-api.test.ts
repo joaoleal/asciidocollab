@@ -796,3 +796,15 @@ describe('buildIncludeGraphWithInheritance tells whether the render stays within
     expect(graphOf(files).withinIncludeLimits).toBe(false);
   });
 });
+
+describe('resolveRenderedPositionsAt past the characters the render includes', () => {
+  test('applies nothing from an include the render refuses for its size, as the render does', () => {
+    const main = 'include::big.adoc[]\ninclude::big.adoc[]\ninclude::dirs.adoc[]\nimage::x.png[]\n';
+    const files = new Map([['big.adoc', 'x'.repeat(MAX_INCLUDED_CHARACTERS / 2)], ['dirs.adoc', ':imagesdir: img\n']]);
+    const [position] = resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+      includes: { fileId: 'main.adoc', readContent: (id) => files.get(id) ?? null, resolveInclude: (_from, target) => target },
+    });
+    expect(position.scope.has('imagesdir')).toBe(false);
+    expect(position.complete).toBe(true);
+  });
+});

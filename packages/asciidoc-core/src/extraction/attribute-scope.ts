@@ -14,7 +14,7 @@ import { ConditionalRegionStack } from '../conditional-regions';
 import { substitutePathAttributes } from '../attribute-substitution';
 import { buildIncludeGraphWithInheritance } from './include-graph';
 import { gatingScope } from '../render-intrinsics';
-import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, selectIncludedLines } from './include-selectors';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, selectIncludedLines } from './include-selectors';
 
 /** Options shared by the project-aware resolvers that walk the include graph from a root file. */
 interface ProjectScopeArguments {
@@ -234,7 +234,7 @@ export const MAX_INCLUDED_EVENTS = 100_000;
  * while it is in use.
  */
 export class IncludedPartsCache {
-  private readonly parts = new Map<string, WalkEvent[]>();
+  private readonly parts = new Map<string, IncludedPartEvents>();
 
   /**
    * The files whose reading the budget could not cover. Reading costs the whole file whatever part an
@@ -269,23 +269,33 @@ export class IncludedPartsCache {
    * @param fileId - Which file the include names, as `read` knows it.
    * @param attributeList - The include directive's attribute list, which may select lines or tags.
    * @param read - Returns the file's content, or null if unavailable.
-   * @returns The events, empty for a file that cannot be read; null when the budget cannot cover
-   *   reading the part.
+   * @returns The part's events and size, null for a file that cannot be read, or `refused` when the
+   *   budget cannot cover reading the part.
    */
-  eventsOf(fileId: string, attributeList: string, read: (fileId: string) => string | null): WalkEvent[] | null {
+  partOf(fileId: string, attributeList: string, read: (fileId: string) => string | null): IncludedPartEvents | null | 'refused' {
     const key = `${fileId}\n${attributeList}`;
     const known = this.parts.get(key);
     if (known !== undefined) return known;
-    if (this.refused.has(fileId)) return null;
+    if (this.refused.has(fileId)) return 'refused';
     const content = read(fileId);
-    if (content !== null && !this.spend(lineCount(content))) {
+    if (content === null) return null;
+    if (!this.spend(lineCount(content))) {
       this.refused.add(fileId);
-      return null;
+      return 'refused';
     }
-    const events = content === null ? [] : documentOrderEvents(selectIncludedLines(content, attributeList));
-    this.parts.set(key, events);
-    return events;
+    const text = selectIncludedLines(content, attributeList);
+    const part = { events: documentOrderEvents(text), characters: text.length };
+    this.parts.set(key, part);
+    return part;
   }
+}
+
+/** The part of a file an include takes, as a walk replays it. */
+export interface IncludedPartEvents {
+  /** Its document-order events. */
+  readonly events: readonly WalkEvent[];
+  /** How many characters it has, which the render's limit on included characters counts. */
+  readonly characters: number;
 }
 
 /** How many lines `content` has, counting a last line without a line break. */
@@ -344,6 +354,7 @@ function attributeFolder(
   // Expansions of includes the render expands, which share its limit, and of includes inside a region
   // it skips, which the walk follows only for positions in that region and so limits on its own.
   let renderedExpansions = 0;
+  let renderedCharacters = 0;
   let skippedExpansions = 0;
   let replayed = 0;
   // Whether an include was left out for want of budget, or one the render shows may have been dropped by
@@ -412,12 +423,12 @@ function attributeFolder(
         });
         return;
       }
-      // The depth limit and the expansion limit of rendered includes are the include assembler's own. The
-      // walk counts from the file rather than the main file, so once it reaches them the render has too:
-      // it drops the include as well, and the scope stays the one it renders with. The render may reach
-      // them first, so where the reader says it may, a shown include leaves the walk incomplete. The limit
-      // on includes in skipped regions and the work budget are the walk's own: an include they cut off
-      // leaves it incomplete.
+      // The depth limit and the limits on rendered includes' expansions and characters are the include
+      // assembler's own. The walk counts from the file rather than the main file, so once it reaches them
+      // the render has too: it drops the include as well, and the scope stays the one it renders with.
+      // The render may reach them first, so where the reader says it may, a shown include leaves the
+      // walk incomplete. The limit on includes in skipped regions and the work budget are the walk's own:
+      // an include they cut off leaves it incomplete.
       if (chain.length > MAX_INCLUDE_DEPTH) return;
       const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
       if (includedId === null || chain.includes(includedId)) return;
@@ -432,16 +443,24 @@ function attributeFolder(
         cutOff();
         return;
       }
-      const part = parsedParts.eventsOf(includedId, event.match[2], includes.readContent);
-      if (part === null || replayed + part.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.length)) {
+      const part = parsedParts.partOf(includedId, event.match[2], includes.readContent);
+      // The render expands no file it cannot read, and counts none against its limits.
+      if (part === null) return;
+      // Nor one that would take its included characters past their limit: it drops that include too.
+      if (part !== 'refused' && shown && renderedCharacters + part.characters > MAX_INCLUDED_CHARACTERS) return;
+      if (part === 'refused' || replayed + part.events.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.events.length)) {
         cutOff();
         return;
       }
-      if (shown) renderedExpansions += 1;
-      else skippedExpansions += 1;
-      replayed += part.length;
+      if (shown) {
+        renderedExpansions += 1;
+        renderedCharacters += part.characters;
+      } else {
+        skippedExpansions += 1;
+      }
+      replayed += part.events.length;
       const included = folderFor(chain, includedId, shown);
-      for (const inner of part) included.apply(inner);
+      for (const inner of part.events) included.apply(inner);
       included.finish();
     };
     return { apply, finish };
