@@ -131,6 +131,16 @@ describe('GitActivityIndicator when an operation succeeds', () => {
     expect(screen.queryByTestId('git-activity-indicator')).not.toBeInTheDocument();
   });
 
+  test('the check mark goes when the activity hook forgets the operation, however late it appeared', () => {
+    const finished = operation({ id: 'op-1', kind: 'PULL', state: 'SUCCEEDED' });
+    const { rerender } = render(<GitActivityIndicator activeOperation={null} finishedOperation={finished} />);
+    act(() => jest.advanceTimersByTime(FINISHED_SHOWN_MS - 500));
+    rerender(<GitActivityIndicator activeOperation={null} finishedOperation={null} />);
+    act(() => jest.advanceTimersByTime(FINISHED_HELD_MS));
+    expect(screen.queryByTestId('git-activity-indicator')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
   test('a new running operation takes the place of the check mark', () => {
     const finished = operation({ id: 'op-1', kind: 'PUSH', state: 'SUCCEEDED' });
     render(<GitActivityIndicator activeOperation={operation({ id: 'op-2', kind: 'PULL', state: 'RUNNING' })} finishedOperation={finished} />);

@@ -99,7 +99,11 @@ export function finishedLabel(operation: GitOperationStatusDto): string {
 function useFinishedNotice(operation: GitOperationStatusDto | null): { operation: GitOperationStatusDto; leaving: boolean } | null {
   const [notice, setNotice] = useState<{ operation: GitOperationStatusDto; leaving: boolean } | null>(null);
   useEffect(() => {
-    if (operation === null) return;
+    // Forgotten before the timers below ran, as when this appeared late: they are cancelled, so drop it here.
+    if (operation === null) {
+      setNotice(null);
+      return;
+    }
     setNotice({ operation, leaving: false });
     const fade = setTimeout(() => setNotice({ operation, leaving: true }), FINISHED_SHOWN_MS);
     const drop = setTimeout(() => setNotice(null), FINISHED_SHOWN_MS + FINISHED_EXIT_MS);

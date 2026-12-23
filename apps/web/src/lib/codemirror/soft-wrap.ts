@@ -10,13 +10,16 @@ export const WRAP_HANG_CH = 2;
  * row keeps its place (`text-indent` pulls it back by what the padding adds). Inline-block content
  * inside a line, such as a widget, resets the indent so it is not pulled left as well. A line with a tab
  * has no hang: tab stops are counted from the padding, so pulling the first row back would change how wide
- * its tabs are, and tab-indented text would stop lining up.
+ * its tabs are, and tab-indented text would stop lining up. A line inside a collaborator's selection
+ * (`cm-yLineSelection`) trades its padding for a margin, which would add to the hang, so it keeps the padding
+ * of any other line: a selection made elsewhere must not move or re-wrap the text here.
  */
 const hangingIndent = EditorView.theme({
   '.cm-content.cm-lineWrapping .cm-line': {
     paddingLeft: `calc(6px + ${WRAP_HANG_CH}ch)`,
     textIndent: `-${WRAP_HANG_CH}ch`,
   },
+  '.cm-content.cm-lineWrapping .cm-line.cm-yLineSelection': { margin: '0', paddingRight: '2px' },
   '.cm-content.cm-lineWrapping .cm-line *': { textIndent: '0' },
   '.cm-content.cm-lineWrapping .cm-line.cm-tabbed-line': { paddingLeft: '6px', textIndent: '0' },
 });
