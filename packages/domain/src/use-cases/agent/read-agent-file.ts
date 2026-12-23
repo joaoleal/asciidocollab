@@ -44,6 +44,13 @@ export interface AgentTextFile {
   readonly text: UntrustedText;
   /** Which lines were returned and how many the file has. */
   readonly lines: { readonly from: number; readonly to: number; readonly total: number };
+  /**
+   * The entity tag of exactly what was returned: the version for the whole text, the version with the lines
+   * (`<version>;lines=<from>-<to>`) for part of it, so a tag of some lines never stands for others.
+   */
+  readonly tag: string;
+  /** Whether the agent already holds this tag, so nothing needs sending; such a read is never counted as seen. */
+  readonly unchanged: boolean;
 }
 
 /** A binary file's bytes with their stored metadata. */
@@ -78,6 +85,8 @@ export interface ReadAgentFileInput {
   readonly fileNodeId: FileNodeId;
   /** The lines wanted; the whole file when omitted. */
   readonly lines?: LineRange;
+  /** Entity tags the agent says it holds, unquoted (`*` holds any), for a conditional read of text. */
+  readonly held?: readonly string[];
 }
 
 /**
@@ -173,6 +182,8 @@ export class ReadAgentFileUseCase {
       if (Buffer.byteLength(selected.value.text, 'utf8') > readMaxBytes) {
         return { success: false, error: overLimit(readMaxBytes, 'text') };
       }
+      const whole = selected.value.from === 1 && selected.value.to === selected.value.total;
+      const tag = whole ? `${live.value.version}` : `${live.value.version};lines=${selected.value.from}-${selected.value.to}`;
       result = {
         kind: 'text',
         id: file.id,
@@ -181,9 +192,12 @@ export class ReadAgentFileUseCase {
         version: live.value.version,
         text: untrusted(selected.value.text),
         lines: { from: selected.value.from, to: selected.value.to, total: selected.value.total },
+        tag,
+        unchanged: (input.held ?? []).some((held) => held === '*' || held === tag),
       };
     }
-    if (result.kind === 'text' && result.lines.from === 1 && result.lines.to === result.lines.total) {
+    // Seen means the whole text was sent; an unchanged answer sends nothing.
+    if (result.kind === 'text' && !result.unchanged && result.lines.from === 1 && result.lines.to === result.lines.total) {
       await this.dependencies.sessions.markSeen(grant.id, file.id, result.version, this.dependencies.clock.now());
     }
     await settleRead(this.dependencies, request, grant, {

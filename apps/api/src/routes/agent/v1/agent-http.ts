@@ -211,6 +211,23 @@ export function linkNextPage(request: FastifyRequest, reply: FastifyReply, next:
 }
 
 /**
+ * Reads the entity tags an `If-None-Match` names, unquoted and without the weak marker, as a conditional read
+ * compares them.
+ *
+ * @param request - The request that may carry `If-None-Match`.
+ * @returns The tags, `*` as is; empty without the header.
+ */
+export function heldTags(request: FastifyRequest): string[] {
+  const header = request.headers['if-none-match'];
+  if (header === undefined) return [];
+  return header
+    .split(',')
+    .map((tag) => tag.trim().replace(/^W\//, ''))
+    .map((tag) => (tag.length >= 2 && tag.startsWith('"') && tag.endsWith('"') ? tag.slice(1, -1) : tag))
+    .filter((tag) => tag !== '');
+}
+
+/**
  * Whether the request's `If-None-Match` names this entity tag (or `*`), so a 304 can be sent.
  *
  * @param request - The request with its conditional headers.

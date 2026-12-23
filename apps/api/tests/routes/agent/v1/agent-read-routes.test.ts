@@ -111,6 +111,8 @@ function textRead() {
       version: 1_765_360_800_123,
       text: { untrusted: true, text: 'two\nthree' },
       lines: { from: 2, to: 3, total: 3 },
+      tag: '1765360800123;lines=2-3',
+      unchanged: false,
     },
   };
 }
@@ -305,12 +307,13 @@ describe('the agent interface', () => {
       expect(response.body).toBe('two\nthree');
       expect(response.headers['content-type']).toBe('text/plain; charset=utf-8');
       expect(response.headers['agent-content-trust']).toBe('untrusted');
-      expect(response.headers.etag).toBe('"1765360800123"');
+      expect(response.headers.etag).toBe('"1765360800123;lines=2-3"');
       expect(response.headers['agent-lines']).toBe('2-3/3');
       expect(server.stubs.readFile).toHaveBeenCalledWith(expect.anything(), {
         projectId: ProjectId.create(PROJECT_ID),
         fileNodeId: FileNodeId.create(FILE_ID),
         lines: { from: 2, to: 3 },
+        held: [],
       });
     });
 
@@ -325,11 +328,21 @@ describe('the agent interface', () => {
       );
     });
 
-    it('answers 304 when the agent already holds the version', async () => {
-      server.stubs.readFile.mockResolvedValue(textRead());
-      const response = await get(server.app, FILE_URL, { 'if-none-match': '"1765360800123"' });
+    it('answers 304 when the agent already holds what the read would send', async () => {
+      const held = textRead();
+      server.stubs.readFile.mockResolvedValue({ ...held, value: { ...held.value, unchanged: true } });
+      const response = await get(server.app, `${FILE_URL}?lines=2-3`, { 'if-none-match': 'W/"1765360800123;lines=2-3", "other"' });
       expect(response.statusCode).toBe(304);
       expect(response.body).toBe('');
+      expect(response.headers.etag).toBe('"1765360800123;lines=2-3"');
+      expect(server.stubs.readFile.mock.calls[0]?.[1]).toMatchObject({ held: ['1765360800123;lines=2-3', 'other'] });
+    });
+
+    it('sends the text when the tag the agent holds is another one', async () => {
+      server.stubs.readFile.mockResolvedValue(textRead());
+      const response = await get(server.app, FILE_URL, { 'if-none-match': '"1765360800123;lines=1-1"' });
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toBe('two\nthree');
     });
 
     it('refuses a malformed line range before reading', async () => {

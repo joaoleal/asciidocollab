@@ -25,7 +25,7 @@ that document must state.
 - **Untrusted data**: every response carrying document or comment text sets `Agent-Content-Trust: untrusted` and wraps
   text in `{ "untrusted": true, "text": "…" }` objects in JSON bodies (FR-032, FR-092).
 - **People**: only `{ displayName, kind: "person" | "agent" }` (FR-033).
-- **Versions**: `ETag` on every file read (text: a time-based version that only increases, binary `"sha256:<hex>"`). `If-None-Match` → `304`.
+- **Versions**: `ETag` on every file read (text: a time-based version that only increases, binary `"sha256:<hex>"`). A text read of some lines (`?lines=`) is tagged `"<version>;lines=<from>-<to>"` with the lines actually sent, so its tag never stands for other lines or the whole file; that tag is no write precondition, and `If-Match` takes only `"<version>"`. `If-None-Match` → `304` only for the tag of exactly what the read would send; a read answered `304` does not count as the agent having seen the file.
   Writes require `If-Match` or a `baseVersion` member → missing `428`, stale `412` with the current version.
 - **Retries**: no request keys (research D8). After a lost answer the agent re-reads the file; the version shows
   whether its change landed.

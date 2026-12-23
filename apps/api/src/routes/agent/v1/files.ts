@@ -24,6 +24,7 @@ import {
   decodeCursor,
   linkNextPage,
   markUntrusted,
+  heldTags,
   notModified,
   pendingWrite,
   problemResponse,
@@ -81,20 +82,19 @@ function lineRange(lines: string | undefined): LineRange | undefined {
 }
 
 /**
- * Sends a text file's lines as the body, with its version as the entity tag.
+ * Sends a text file's lines as the body with the tag of exactly those lines, or 304 when the agent holds it.
  *
  * @param reply - The reply to send on.
- * @param file - The text and its version.
- * @param fresh - Whether the agent already holds this version.
+ * @param file - The text, its tag and whether the agent already holds it.
  * @returns The sent reply.
  */
-function sendText(reply: FastifyReply, file: AgentTextFile, fresh: boolean): FastifyReply {
+function sendText(reply: FastifyReply, file: AgentTextFile): FastifyReply {
   markUntrusted(reply)
-    .header('etag', `"${file.version}"`)
+    .header('etag', `"${file.tag}"`)
     .header('cache-control', 'no-store')
     .header('x-content-type-options', 'nosniff')
     .header('agent-lines', `${file.lines.from}-${file.lines.to}/${file.lines.total}`);
-  if (fresh) return reply.status(304).send();
+  if (file.unchanged) return reply.status(304).send();
   return reply.type('text/plain; charset=utf-8').send(file.text.text);
 }
 
@@ -168,9 +168,10 @@ export async function agentFilesRoutes(app: FastifyInstance): Promise<void> {
       schema: {
         summary: 'Read a file: text as its source lines, a binary as its bytes',
         description:
-          'Text answers `text/plain` with `ETag` (the version, which only increases), `Agent-Lines: from-to/total` and ' +
+          'Text answers `text/plain` with `ETag` (the version, which only increases, for the whole file; ' +
+          '`"<version>;lines=<from>-<to>"` for some lines, which names no version to write against), `Agent-Lines: from-to/total` and ' +
           '`Agent-Content-Trust: untrusted`. A binary answers its stored type with `ETag: "sha256:<hex>"`, `nosniff`, ' +
-          'and `attachment` for SVG and HTML. `If-None-Match` with the current tag answers 304.',
+          'and `attachment` for SVG and HTML. `If-None-Match` with the tag of exactly what the read would send answers 304.',
         params: FILE_PARAMS,
         querystring: {
           type: 'object',
@@ -192,10 +193,11 @@ export async function agentFilesRoutes(app: FastifyInstance): Promise<void> {
         projectId: ProjectId.create(request.params.projectId),
         fileNodeId: FileNodeId.create(request.params.fileId),
         ...(lines === undefined ? {} : { lines }),
+        held: heldTags(request),
       });
       if (!result.success) return sendAgentError(reply, result.error);
       const file = result.value;
-      if (file.kind === 'text') return sendText(reply, file, notModified(request, `"${file.version}"`));
+      if (file.kind === 'text') return sendText(reply, file);
       return sendBinary(reply, file, notModified(request, `"sha256:${file.sha256}"`));
     },
   );
@@ -212,7 +214,7 @@ export async function agentFilesRoutes(app: FastifyInstance): Promise<void> {
         querystring: {
           type: 'object',
           required: ['since'],
-          properties: { since: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'The version you have, as in the `ETag` of your read.' } },
+          properties: { since: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'The version you have: the `ETag` of your read, or its number before `;lines=`.' } },
         },
         response: {
           200: {

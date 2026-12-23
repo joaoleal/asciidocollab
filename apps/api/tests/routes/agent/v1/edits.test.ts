@@ -97,6 +97,14 @@ describe('POST /agent/v1/projects/:projectId/files/:fileId/edits', () => {
     expect(server.stubs.editFile.mock.calls[1]?.[1]).toMatchObject({ baseVersion: null });
   });
 
+  it('takes no version from the tag of a read of some lines, which names those lines and not a version', async () => {
+    server.stubs.editFile.mockResolvedValue({ success: false, error: new BaseVersionRequiredError() });
+    const { baseVersion, ...rest } = BATCH;
+    const response = await edit(rest, { ...AGENT_HEADERS, 'if-match': `"${baseVersion};lines=2-3"` });
+    expect(response.statusCode).toBe(428);
+    expect(server.stubs.editFile.mock.calls[0]?.[1]).toMatchObject({ baseVersion: null });
+  });
+
   it('answers 428 without a version', async () => {
     server.stubs.editFile.mockResolvedValue({ success: false, error: new BaseVersionRequiredError() });
     const { edits } = BATCH;

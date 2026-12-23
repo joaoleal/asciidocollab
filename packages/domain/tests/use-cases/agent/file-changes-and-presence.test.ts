@@ -141,4 +141,30 @@ describe('reading a file', () => {
     await read.execute(REQUEST, { projectId: PROJECT, fileNodeId: world.chapter });
     expect(await world.report.execute(REQUEST)).toMatchObject({ files: 0 });
   });
+
+  it('tags a read with its lines, and answers unchanged only to the tag of the same lines', async () => {
+    const world = await sessionWorld();
+    const read = new ReadAgentFileUseCase(world.edits);
+    const part = await read.execute(REQUEST, { projectId: PROJECT, fileNodeId: world.chapter, lines: { from: 1, to: 5 } });
+    if (!part.success || part.value.kind !== 'text') throw new Error('expected text');
+    const { version, tag } = part.value;
+    expect(tag).toBe(`${version};lines=1-5`);
+    expect(part.value.unchanged).toBe(false);
+    const whole = await read.execute(REQUEST, { projectId: PROJECT, fileNodeId: world.chapter, held: [tag] });
+    expect(whole.success && whole.value.kind === 'text' && [whole.value.tag, whole.value.unchanged]).toEqual([`${version}`, false]);
+    const again = await read.execute(REQUEST, { projectId: PROJECT, fileNodeId: world.chapter, lines: { from: 1, to: 5 }, held: [tag] });
+    expect(again.success && again.value.kind === 'text' && again.value.unchanged).toBe(true);
+    const other = await read.execute(REQUEST, { projectId: PROJECT, fileNodeId: world.chapter, lines: { from: 2, to: 5 }, held: [tag] });
+    expect(other.success && other.value.kind === 'text' && other.value.unchanged).toBe(false);
+  });
+
+  it('never counts a whole read answered unchanged as having seen the file', async () => {
+    const world = await sessionWorld();
+    await openSession(world);
+    const version = retype(world, 'First');
+    const read = new ReadAgentFileUseCase(world.edits);
+    const held = await read.execute(REQUEST, { projectId: PROJECT, fileNodeId: world.chapter, held: [`${version}`] });
+    expect(held.success && held.value.kind === 'text' && held.value.unchanged).toBe(true);
+    expect(await world.report.execute(REQUEST)).toMatchObject({ files: 1 });
+  });
 });
