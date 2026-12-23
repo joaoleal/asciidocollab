@@ -32,9 +32,6 @@ interface StorePayload {
   document: Y.Doc;
 }
 
-/** The text of a document's room. */
-const COLLAB_TEXT_NAME = 'codemirror';
-
 /** How often a waiting file is looked at again, to write it soon after git is done. */
 const HELD_WRITE_RETRY_MS = 500;
 

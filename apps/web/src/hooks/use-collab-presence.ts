@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import type { AgentAwarenessUser } from '@asciidocollab/shared';
 import type { AwarenessUser } from '@/lib/collab/awareness-user';
 
 /** A connected collaborator derived from a Yjs awareness entry. */
@@ -36,7 +37,7 @@ export interface AwarenessLike {
    *
    * @returns A map of awareness client id to its published state.
    */
-  getStates(): Map<number, { user?: AwarenessUser }>;
+  getStates(): Map<number, { user?: AwarenessUser | AgentAwarenessUser }>;
   /**
    * Subscribes to awareness changes.
    *
@@ -60,7 +61,8 @@ function collectParticipants(awareness: AwarenessLike): ParticipantPresence[] {
     // A client MUST NOT render its own overlay/entry.
     if (clientId === awareness.clientID) continue;
     const { user } = state;
-    if (!user) continue;
+    // An agent is not a person: `useAgentsAtWork` follows those.
+    if (!user || 'kind' in user) continue;
     // Dedupe the same application user across tabs to a single identity.
     if (seen.has(user.userId)) continue;
     seen.add(user.userId);

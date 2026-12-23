@@ -3,11 +3,14 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import { HocuspocusProvider } from '@hocuspocus/provider';
-import { presenceRoomName, type PresenceAwarenessState } from '@asciidocollab/shared';
+import { presenceRoomName, type AgentAwarenessUser, type PresenceAwarenessState } from '@asciidocollab/shared';
 import { COLLAB_URL } from '@/lib/editor-config';
-import { buildAwarenessUser, type AwarenessUserIdentity } from '@/lib/collab/awareness-user';
+import { buildAwarenessUser, type AwarenessUser, type AwarenessUserIdentity } from '@/lib/collab/awareness-user';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
 import { keepOwnAwarenessId, type AwarenessChanges, type AwarenessIdEvents, type MovableAwareness } from '@/lib/collab/own-awareness-id';
+
+/** What the room holds: the states people's clients publish, and those the collab server publishes for agents. */
+type PublishedPresence = Omit<PresenceAwarenessState, 'user'> & { user?: AwarenessUser | AgentAwarenessUser };
 
 /**
  * The subset of y-protocols Awareness the presence hook needs. Declared structurally so tests can
@@ -21,7 +24,7 @@ export interface PresenceAwareness extends MovableAwareness {
    *
    * @returns A map of awareness client id to its published presence state.
    */
-  getStates(): Map<number, PresenceAwarenessState>;
+  getStates(): Map<number, PublishedPresence>;
   /**
    * Publishes a single field of the local client's awareness state.
    *
@@ -99,7 +102,8 @@ function collectByFile(awareness: PresenceAwareness, localUserId: string): Map<s
   for (const [clientId, state] of awareness.getStates()) {
     if (clientId === awareness.clientID) continue;
     const { user, openFileNodeId } = state;
-    if (!user || !openFileNodeId) continue;
+    // An agent is not a person, and has marks of its own.
+    if (!user || 'kind' in user || !openFileNodeId) continue;
     if (user.userId === localUserId) continue; // the viewer's own other tab is not an "other" user
     let seen = seenPerFile.get(openFileNodeId);
     if (!seen) {
