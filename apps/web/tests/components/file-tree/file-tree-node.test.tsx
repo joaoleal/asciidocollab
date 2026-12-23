@@ -825,6 +825,8 @@ describe('FileTreeNode — Download as ZIP (root project node)', () => {
       const slot = screen.getByTestId('file-tree-actions').parentElement;
       expect(slot).toHaveClass('w-0', 'overflow-hidden', 'opacity-0');
       expect(slot).toHaveClass('group-hover:w-auto', 'group-focus-within:w-auto', 'has-[[data-state=open]]:w-auto');
+      // Where nothing can hover, such as on a tablet, it is always there to tap.
+      expect(slot).toHaveClass('[@media(hover:none)]:w-auto', '[@media(hover:none)]:overflow-visible', '[@media(hover:none)]:opacity-100');
       // Still reachable from the keyboard; focusing it is what widens it.
       expect(screen.getByTestId('file-tree-actions')).not.toHaveAttribute('tabindex', '-1');
     });

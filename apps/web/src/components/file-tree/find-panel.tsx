@@ -20,7 +20,8 @@ export function FindPanel({ query, onQueryChange, matchCount, currentMatchIndex,
   const hasMatches = matchCount > 0;
 
   useEffect(() => {
-    // setTimeout defers past Radix UI's focus-restoration on dropdown close
+    // Deferred past the closing menu's focus trap. The menu itself does not take the focus back afterwards:
+    // `FileTreeActions` stops that when "Find File" was the entry chosen.
     const id = setTimeout(() => inputReference.current?.focus(), 0);
     return () => clearTimeout(id);
   }, []);

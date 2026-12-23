@@ -87,8 +87,13 @@
   :root { --motion-scale-from: 1; }
 }
 
-/* An overlay opened from the keyboard appears at once: someone navigating by key should not wait on it. */
+/* An overlay opened from the keyboard appears at once: someone navigating by key should not wait on it.
+   Its entrance is cut to 0s, not removed: `data-input` changes while the overlay is open (type in a dialog,
+   then click its button), and an animation that comes back from `none` would play again on that click. */
 :root[data-input="keyboard"] .motion-overlay {
+  animation-duration: 0s;
+}
+:root[data-input="keyboard"] .motion-overlay[data-state="closed"] {
   animation: none;
 }
 

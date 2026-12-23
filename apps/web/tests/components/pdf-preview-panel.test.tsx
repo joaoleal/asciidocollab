@@ -1532,6 +1532,24 @@ describe('PdfPreviewPanel refreshing pages already on screen', () => {
     }
   });
 
+  test('covers the pages of another document while the open one renders, instead of passing them off as current', () => {
+    jest.useFakeTimers();
+    try {
+      const pdf = makePdf();
+      const { rerender } = render(<PdfPreviewPanel pdf={pdf} isRendering showsOtherDocument phase="converting" />);
+      const veil = screen.getByTestId('pdf-preview-pending');
+      expect(veil).toHaveClass('backdrop-blur-sm');
+      expect(within(veil).getByRole('status')).toHaveTextContent(/render/i);
+      act(() => jest.advanceTimersByTime(INDICATOR_DELAY_MS));
+      expect(screen.queryByTestId('pdf-preview-refreshing')).not.toBeInTheDocument();
+
+      rerender(<PdfPreviewPanel pdf={makePdf()} isRendering={false} />);
+      expect(screen.queryByTestId('pdf-preview-pending')).not.toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('the note sits over the pages, never over the diagnostics below them', () => {
     jest.useFakeTimers();
     try {

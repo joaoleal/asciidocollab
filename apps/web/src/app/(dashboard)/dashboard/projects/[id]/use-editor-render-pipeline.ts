@@ -555,6 +555,12 @@ export function useEditorRenderPipeline({
     isEnabled: pdfPreviewActive,
     extensions: projectExtensionBundle,
   });
+  // The last PDF is kept until the next one lands. After switching to a file that previews as a document of
+  // its own, that is another document's PDF, which the panel must not show as the open file's.
+  const previewShowsOtherDocument =
+    previewRenderedSnapshot !== undefined &&
+    exportOpenPath !== null &&
+    previewRenderedSnapshot.rootPath !== (previewSnapshotMainPath ?? exportOpenPath);
 
   // Source-line count of the live buffer, driving the PDF preview's proportional scroll-sync fallback
   // (used whenever the engine emitted no source map — the editor's line maps onto the same fraction of
@@ -817,6 +823,7 @@ export function useEditorRenderPipeline({
     previewPhase,
     previewDiagnostics,
     previewError,
+    previewShowsOtherDocument,
     previewStats,
     liveContentLineCount,
     previewContentPending,

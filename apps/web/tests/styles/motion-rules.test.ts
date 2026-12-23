@@ -17,17 +17,25 @@ function reducedMotionBlock(): string {
 }
 
 describe('global motion rules', () => {
-  test('an overlay opened from the keyboard does not animate, one opened by pointer does', () => {
+  test('an overlay takes no time from the keyboard, and pressing a pointer in it cannot replay its entrance', () => {
     // A stand-in for the Tailwind animation utility. jsdom ignores `@layer`, so it goes unlayered and
     // first; the keyboard rule must win on specificity alone, which it also does against the real layer.
     document.head.innerHTML = `<style>.motion-overlay { animation: overlay-in 1s; }\n${GLOBALS}</style>`;
-    document.body.innerHTML = '<div id="menu" class="motion-overlay"></div>';
-    const menu = document.querySelector('#menu');
+    document.body.innerHTML = '<div id="menu" class="motion-overlay" data-state="open"></div>';
+    const menu = document.querySelector<HTMLElement>('#menu');
     if (menu === null) throw new Error('menu not mounted');
 
     document.documentElement.dataset.input = 'pointer';
     expect(getComputedStyle(menu).getPropertyValue('animation')).toBe('overlay-in 1s');
+
+    // Cut to nothing, but still the same animation: one that went to `none` would start over, and the open
+    // dialog blink, the moment the user goes from typing in it to clicking its button.
     document.documentElement.dataset.input = 'keyboard';
+    expect(getComputedStyle(menu).getPropertyValue('animation-duration')).toBe('0s');
+    expect(getComputedStyle(menu).getPropertyValue('animation')).not.toBe('none');
+
+    // Closing from the keyboard has nothing to replay, so the overlay goes at once.
+    menu.dataset.state = 'closed';
     expect(getComputedStyle(menu).getPropertyValue('animation')).toBe('none');
   });
 

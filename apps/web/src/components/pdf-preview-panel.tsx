@@ -326,6 +326,11 @@ export interface PdfPreviewPanelProperties {
   pdf: Blob | null;
   /** Whether a preview render is currently in flight. */
   isRendering: boolean;
+  /**
+   * True when {@link pdf} was rendered from a different document than the one now being rendered. Its
+   * pages are then veiled until the new ones arrive, so they are not taken for the open file's.
+   */
+  showsOtherDocument?: boolean;
   /** The most recent render phase, when known, driving the progress copy. */
   phase?: RenderPhase;
   /** Non-fatal warnings gathered while producing the preview. */
@@ -426,6 +431,7 @@ export interface PdfPreviewPanelProperties {
 export function PdfPreviewPanel({
   pdf,
   isRendering,
+  showsOtherDocument = false,
   phase,
   diagnostics,
   error,
@@ -985,7 +991,7 @@ export function PdfPreviewPanel({
 
   const hasDiagnostics = diagnostics !== undefined && diagnostics.length > 0;
   const statusLabel = phase ? PHASE_LABELS[phase] : PENDING_LABEL;
-  const showRefreshNote = useDelayedFlag(isRendering && pdf !== null);
+  const showRefreshNote = useDelayedFlag(isRendering && pdf !== null && !showsOtherDocument);
   // The empty state and the failure notice are alternatives, never both: one says a preview is coming,
   // the other says this one is not. A refusal that left the invitation underneath it would read as the
   // panel still working on something.
@@ -1175,9 +1181,16 @@ export function PdfPreviewPanel({
             </div>
           ) : null}
 
-          {/* Before the first pages there is nothing to cover, so the status sits where they will be. */}
-          {isRendering && pdf === null ? (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          {/* Before the first pages there is nothing to cover, so the status sits where they will be. Pages
+              of another document are covered: left clear, they would read as the open file's. */}
+          {isRendering && (pdf === null || showsOtherDocument) ? (
+            <div
+              data-testid="pdf-preview-pending"
+              className={cn(
+                "pointer-events-none absolute inset-0 flex items-center justify-center",
+                pdf !== null && "bg-background/60 backdrop-blur-sm"
+              )}
+            >
               <div className="flex items-center gap-2">
                 <Loader2
                   className="h-4 w-4 animate-spin text-primary"
@@ -1191,7 +1204,7 @@ export function PdfPreviewPanel({
           ) : null}
         </div>
 
-        {/* A refresh keeps the pages on screen untouched until the new ones swap in, so nothing is
+        {/* A refresh of the same document keeps the pages on screen untouched until the new ones swap in, so nothing is
             veiled or blurred while the author types; a small note says a render is under way, and only
             once it has run long enough to be worth saying. */}
         {showRefreshNote ? (

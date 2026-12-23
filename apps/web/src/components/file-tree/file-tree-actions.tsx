@@ -140,6 +140,8 @@ export function FileTreeActions({
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [inputValue, setInputValue] = useState('');
   const { flash } = useTreeFlash();
+  // Whether the menu is closing because "Find File" was chosen, which moves the focus to the search field.
+  const findChosen = useRef(false);
   // Why the open name dialog's last submit was refused. It is shown in the dialog itself: while a
   // dialog is open everything behind it is hidden from screen readers, so the tree's alert would
   // never be heard.
@@ -297,10 +299,22 @@ export function FileTreeActions({
         <DropdownMenuTrigger asChild>
           <IconButton size="compact" label="actions" tooltip="File actions" opens="menu" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            // The search field has taken the focus by now; giving it back to the menu button would lose it.
+            if (findChosen.current) event.preventDefault();
+            findChosen.current = false;
+          }}
+        >
           {/* Navigation actions */}
           {onFind && (
-            <DropdownMenuItem onSelect={onFind}>
+            <DropdownMenuItem
+              onSelect={() => {
+                findChosen.current = true;
+                onFind();
+              }}
+            >
               <Search className="h-4 w-4 mr-2 shrink-0" />
               Find File
             </DropdownMenuItem>

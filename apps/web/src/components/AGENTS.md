@@ -86,6 +86,8 @@ Motion explains a change the user caused or needs to notice. Anything else stays
   `animate-fade-*` and `animate-row-flash` utilities, the `--motion-*` tokens in `globals.css`, and `MOTION_MOVE_MS`
   for Web Animations. Animate only `opacity` and `transform` (FLIP for reordering, as `use-flip-on-removal` does),
   never height or width.
+- **A closing overlay stays mounted for its exit.** What must happen after it (moving the focus) goes in
+  `onCloseAutoFocus`, never behind a timeout, and it takes no clicks meanwhile.
 - **Keyboard and Reduce Motion:** an overlay opened from the keyboard appears at once (`<html data-input>`). Under
   Reduce Motion, movement goes (scale, slide, rotation) but short fades and spinners stay. Do not add a blanket
   `animation: none`.

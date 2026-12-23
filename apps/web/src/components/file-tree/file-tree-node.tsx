@@ -58,10 +58,10 @@ interface Properties {
  * A row's hover-only control. At rest it takes no width, so a long name truncates at the panel's
  * edge instead of before an invisible button; on hover, on keyboard focus, or while its menu is open
  * it takes its width and shows. It stays in the tab order throughout, which is what lets keyboard
- * focus reveal it.
+ * focus reveal it. Where nothing can hover (a touch screen) it always shows, or there would be no way to it.
  */
 const ROW_ACTION_SLOT =
-  'shrink-0 w-0 overflow-hidden opacity-0 group-hover:w-auto group-hover:overflow-visible group-hover:opacity-100 group-focus-within:w-auto group-focus-within:overflow-visible group-focus-within:opacity-100 has-[[data-state=open]]:w-auto has-[[data-state=open]]:overflow-visible has-[[data-state=open]]:opacity-100';
+  'shrink-0 w-0 overflow-hidden opacity-0 group-hover:w-auto group-hover:overflow-visible group-hover:opacity-100 group-focus-within:w-auto group-focus-within:overflow-visible group-focus-within:opacity-100 has-[[data-state=open]]:w-auto has-[[data-state=open]]:overflow-visible has-[[data-state=open]]:opacity-100 [@media(hover:none)]:w-auto [@media(hover:none)]:overflow-visible [@media(hover:none)]:opacity-100';
 
 /** Renders a single file or folder node in the file tree, with expand/collapse and drag-drop support. */
 export function FileTreeNode({ node, depth, projectId, canEdit, selectedNodeId, onSelect, onContextMenu, onUpdate, onError, isExpanded = false, onToggle, expandedState, isProjectRoot = false, onFolderDrop, presenceByFile, statusByFileNodeId, actionRequest }: Properties) {
