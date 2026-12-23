@@ -68,10 +68,11 @@ export function dateOnly(iso: string): string {
  *
  * @param day - The chosen `yyyy-mm-dd`.
  * @param latest - The latest expiry the request allows, ISO 8601.
- * @returns The expiry to send, ISO 8601.
+ * @returns The expiry to send, ISO 8601, or null when `day` is not a date (a cleared field).
  */
-export function expiryInstant(day: string, latest: string): string {
+export function expiryInstant(day: string, latest: string): string | null {
   const endOfDay = new Date(`${day}T23:59:59.000Z`);
+  if (Number.isNaN(endOfDay.getTime())) return null;
   return endOfDay.getTime() > new Date(latest).getTime() ? latest : endOfDay.toISOString();
 }
 
@@ -152,6 +153,16 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
   async function decide(approve: boolean) {
     if (details === null) return;
     setDecisionError(null);
+    // A denial grants nothing, so it carries no expiry; an approval needs a real end day.
+    let expiresAt: string | undefined;
+    if (approve) {
+      const instant = expiryInstant(expiry, details.latestExpiry);
+      if (instant === null) {
+        setDecisionError("Choose when the access ends.");
+        return;
+      }
+      expiresAt = instant;
+    }
     setDeciding(approve ? "allow" : "deny");
     try {
       const { redirectTo } = await agentsApi.decide({
@@ -163,7 +174,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
           .split("\n")
           .map((line) => line.trim())
           .filter((line) => line !== ""),
-        expiresAt: expiryInstant(expiry, details.latestExpiry),
+        ...(expiresAt === undefined ? {} : { expiresAt }),
         allowRequestsFromEditors: allowEditors,
       });
       navigateTo(redirectTo);

@@ -36,7 +36,9 @@ The public base URL is the existing `ASCIIDOCOLLAB_API_FRONTEND_URL` setting. It
 - Otherwise renders the consent page (FR-003, FR-085).
 
 `POST /oauth/authorize/decision` — browser session + origin check (SEC-011). Body: `{ requestId, approve, scopes,
-projects, paths, expiresAt, allowRequestsFromEditors }`; may only narrow what was requested. Response `200 { redirectTo }`
+projects, paths, expiresAt, allowRequestsFromEditors }`; may only narrow what was requested. Only `requestId` and
+`approve` are required: a denial grants nothing, so the consent page sends it without `expiresAt` (the end-date field may
+be empty). An approval always carries one; the page keeps Allow disabled until a day is chosen. Response `200 { redirectTo }`
 (the page navigates by script, SEC-012) with `code`, `state` and `iss` (RFC 9207), or `error=access_denied`.
 A request is decided once: the first approval or denial to be recorded stands, and any other decision of the same
 `requestId`, from another tab or a resubmission, answers `400 { error: { code: 'invalid_request', message: 'The

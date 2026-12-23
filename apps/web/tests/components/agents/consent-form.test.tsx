@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { tooltipOf } from '../../helpers/tooltip';
 import { ConsentForm, expiryInstant } from '@/components/agents/consent-form';
 import { DeviceCodeEntry } from '@/components/agents/device-code-entry';
 import { navigateTo } from '@/lib/navigate';
@@ -63,6 +64,17 @@ function serve(overrides: Record<string, Route> = {}): jest.Mock {
   return fetchMock;
 }
 
+/**
+ * The body of the decision the form sent.
+ *
+ * @param fetchMock - The fetch mock.
+ * @returns The parsed decision.
+ */
+function decisionSent(fetchMock: jest.Mock): Record<string, unknown> {
+  const decision = fetchMock.mock.calls.find(([url]) => String(url).includes('/oauth/authorize/decision'));
+  return JSON.parse(String(decision?.[1]?.body));
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
 });
@@ -120,6 +132,30 @@ describe('ConsentForm', () => {
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     const decision = fetchMock.mock.calls.find(([url]) => String(url).includes('/oauth/authorize/decision'));
     expect(JSON.parse(String(decision?.[1]?.body)).approve).toBe(false);
+  });
+
+  it('denies even when the end date was cleared, sending no expiry', async () => {
+    const fetchMock = serve();
+    render(<ConsentForm requestId="req-1" />);
+    await screen.findByLabelText('Book');
+    fireEvent.change(screen.getByLabelText('Access ends on'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith('https://agent.example.com/cb?code=abc'));
+    const sent = decisionSent(fetchMock);
+    expect(sent.approve).toBe(false);
+    expect(sent).not.toHaveProperty('expiresAt');
+  });
+
+  it('does not allow without an end date, and says why', async () => {
+    const fetchMock = serve();
+    render(<ConsentForm requestId="req-1" />);
+    fireEvent.click(await screen.findByLabelText('Book'));
+    fireEvent.change(screen.getByLabelText('Access ends on'), { target: { value: '' } });
+    const allow = screen.getByRole('button', { name: 'Allow' });
+    expect(allow).toHaveAttribute('aria-disabled', 'true');
+    expect(tooltipOf(allow)).toBe('Choose when the access ends');
+    fireEvent.click(allow);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/oauth/authorize/decision'))).toBe(false);
   });
 
   it('searches and filters projects through the server', async () => {

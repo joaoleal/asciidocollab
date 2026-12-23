@@ -67,8 +67,8 @@ export interface ConsentDecision {
   projects: string[];
   /** The path patterns allowed; empty for whole projects. */
   paths: string[];
-  /** When the grant ends, ISO 8601. */
-  expiresAt: string;
+  /** When the grant ends, ISO 8601; sent only with an approval, since a denial grants nothing. */
+  expiresAt?: string;
   /** Whether editors of the chosen projects may send the agent requests. */
   allowRequestsFromEditors: boolean;
 }
