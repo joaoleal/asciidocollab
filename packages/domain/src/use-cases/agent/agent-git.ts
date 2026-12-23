@@ -235,33 +235,132 @@ interface DiffSection {
   readonly text: string;
 }
 
-/** Lines of a diff part that name a path, before or after the change. */
-const PATH_LINE = /^(?:--- a\/|\+\+\+ b\/|rename from |rename to |copy from |copy to )(.+)$/;
-
-/** Lines that name a path after the change. */
-const NEW_PATH_LINE = /^(?:\+\+\+ b\/|rename to |copy to )(.+)$/;
-
 /** How a part's first line starts. */
-const HEADER_START = 'diff --git a/';
+const HEADER_START = 'diff --git ';
+
+/** C escapes git writes inside a quoted path, by the letter after the backslash. */
+const C_ESCAPES: ReadonlyMap<string, number> = new Map([
+  ['a', 0x07], ['b', 0x08], ['t', 0x09], ['n', 0x0A], ['v', 0x0B], ['f', 0x0C], ['r', 0x0D], ['"', 0x22], ['\\', 0x5C],
+]);
+
+const utf8 = new TextEncoder();
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+
+/** A path read from the start of a text, and the text after it. */
+interface ReadPath {
+  /** The path, unquoted. */
+  readonly path: string;
+  /** What follows the path on the line. */
+  readonly rest: string;
+}
 
 /**
- * Reads the path of a part's first line when both paths in it are plain and the same, as `a/x b/x`.
+ * Reads a path git quoted: `"…"` with C escapes, an octal escape standing for one byte of the UTF-8 name.
+ *
+ * @param text - Text starting with the opening quote.
+ * @returns The path and what follows the closing quote, or null when the quoting or the bytes are not valid.
+ */
+function readQuotedPath(text: string): ReadPath | null {
+  const bytes: number[] = [];
+  let at = 1;
+  while (at < text.length && text[at] !== '"') {
+    if (text[at] !== '\\') {
+      const point = text.codePointAt(at) ?? 0;
+      const char = String.fromCodePoint(point);
+      bytes.push(...utf8.encode(char));
+      at += char.length;
+      continue;
+    }
+    const next = text[at + 1] ?? '';
+    const octal = /^[0-3][0-7]{2}/.exec(text.slice(at + 1, at + 4))?.[0];
+    const escaped = C_ESCAPES.get(next);
+    if (octal !== undefined) {
+      bytes.push(Number.parseInt(octal, 8));
+      at += 4;
+    } else if (escaped === undefined) {
+      return null;
+    } else {
+      bytes.push(escaped);
+      at += 2;
+    }
+  }
+  if (at >= text.length) return null;
+  try {
+    return { path: strictUtf8.decode(new Uint8Array(bytes)), rest: text.slice(at + 1) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads a path as git prints it after `---`, `+++`, `rename from` and the like: quoted with C escapes when the
+ * name has a control character, a quote, a backslash or (unless `core.quotePath` is off) a non-ASCII byte, and
+ * otherwise plain, ended by a tab when the name has a space. A plain path never holds a tab, which git would
+ * have quoted.
+ *
+ * @param value - What follows the line's marker.
+ * @param prefix - The prefix git puts before the path (`a/` or `b/`), or `''` for none.
+ * @returns The path without its prefix, `/dev/null` as given, or null when it cannot be read.
+ */
+function readLinePath(value: string, prefix: string): string | null {
+  let path: string;
+  if (value.startsWith('"')) {
+    const quoted = readQuotedPath(value);
+    if (quoted === null || !(quoted.rest === '' || quoted.rest.startsWith('\t'))) return null;
+    path = quoted.path;
+  } else {
+    path = value.split('\t', 1)[0] ?? '';
+    if (path === '/dev/null') return path;
+  }
+  return path.startsWith(prefix) && path.length > prefix.length ? path.slice(prefix.length) : null;
+}
+
+/**
+ * Reads the path of a part's first line when git quoted both of its paths, as `"a/x" "b/x"`.
+ *
+ * @param rest - The line after `diff --git `.
+ * @returns The path after the change, or null.
+ */
+function quotedHeaderPath(rest: string): string | null {
+  const before = rest.startsWith('"') ? readQuotedPath(rest) : null;
+  if (before === null || !before.rest.startsWith(' "')) return null;
+  const after = readQuotedPath(before.rest.slice(1));
+  if (after?.rest !== '' || !after.path.startsWith('b/') || !before.path.startsWith('a/')) return null;
+  return before.path.slice(2) === after.path.slice(2) ? after.path.slice(2) : null;
+}
+
+/**
+ * Reads the path of a part's first line when both paths in it are the same, as `a/x b/x` or quoted.
  *
  * @param header - The first line.
  * @returns The path, or null.
  */
-function plainHeaderPath(header: string): string | null {
+function headerPath(header: string): string | null {
   if (!header.startsWith(HEADER_START)) return null;
   const rest = header.slice(HEADER_START.length);
-  const length = (rest.length - ' b/'.length) / 2;
+  if (rest.startsWith('"')) return quotedHeaderPath(rest);
+  if (!rest.startsWith('a/')) return null;
+  const plain = rest.slice(2);
+  const length = (plain.length - ' b/'.length) / 2;
   if (!Number.isInteger(length) || length <= 0) return null;
-  const before = rest.slice(0, length);
-  return rest.slice(length, length + 3) === ' b/' && rest.slice(length + 3) === before ? before : null;
+  const before = plain.slice(0, length);
+  return plain.slice(length, length + 3) === ' b/' && plain.slice(length + 3) === before ? before : null;
 }
 
+/** The markers of lines that name a path: the prefix git puts before it, and whether it is the path after the change. */
+const PATH_MARKERS: readonly { readonly marker: string; readonly prefix: string; readonly after: boolean }[] = [
+  { marker: '--- ', prefix: 'a/', after: false },
+  { marker: '+++ ', prefix: 'b/', after: true },
+  { marker: 'rename from ', prefix: '', after: false },
+  { marker: 'rename to ', prefix: '', after: true },
+  { marker: 'copy from ', prefix: '', after: false },
+  { marker: 'copy to ', prefix: '', after: true },
+];
+
 /**
- * Reads the paths one part of a unified diff names. A path git quoted (an unusual character in it) cannot be
- * matched against the grant, so the part counts as unreadable and is left out.
+ * Reads the paths one part of a unified diff names, unquoting the ones git quoted and dropping the tab git
+ * ends a name with a space with. A path that cannot be read cannot be matched against the grant, so the part
+ * counts as unreadable and is left out.
  *
  * @param text - The part, starting with its `diff --git` line.
  * @returns The part, or null when its paths cannot be read.
@@ -272,16 +371,19 @@ function diffSection(text: string): DiffSection | null {
   let path: string | null = null;
   for (const line of lines.slice(1)) {
     if (line.startsWith('@@')) break;
-    const named = PATH_LINE.exec(line)?.[1];
-    if (named !== undefined) paths.push(named);
-    path = NEW_PATH_LINE.exec(line)?.[1] ?? path;
+    const named = PATH_MARKERS.find(({ marker }) => line.startsWith(marker));
+    if (named === undefined) continue;
+    const read = readLinePath(line.slice(named.marker.length), named.prefix);
+    if (read === null) return null;
+    if (read === '/dev/null') continue;
+    paths.push(read);
+    if (named.after) path = read;
   }
   if (paths.length === 0) {
-    const header = plainHeaderPath(lines[0] ?? '');
+    const header = headerPath(lines[0] ?? '');
     if (header === null) return null;
     paths.push(header);
   }
-  if (paths.some((named) => named.startsWith('"'))) return null;
   return { path: path ?? paths[0] ?? '', paths, text };
 }
 

@@ -48,6 +48,32 @@ function section(path: string, from = path): string {
   return `diff --git a/${from} b/${path}\n--- a/${from}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new\n`;
 }
 
+// As git prints them: a name with a space ends its ---/+++ line with a tab, and a name with a control character,
+// a quote or (unless core.quotePath is off) a non-ASCII byte is quoted with C escapes.
+function spacedSection(path: string): string {
+  return `diff --git a/${path} b/${path}\n--- a/${path}\t\n+++ b/${path}\t\n@@ -1 +1 @@\n-old\n+new\n`;
+}
+
+function addedSection(path: string): string {
+  return `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\t\n@@ -0,0 +1 @@\n+new\n`;
+}
+
+function quotedSection(escaped: string): string {
+  return `diff --git "a/${escaped}" "b/${escaped}"\n--- "a/${escaped}"\n+++ "b/${escaped}"\n@@ -1 +1 @@\n-old\n+new\n`;
+}
+
+function quotedBinarySection(escaped: string): string {
+  return `diff --git "a/${escaped}" "b/${escaped}"\nBinary files differ\n`;
+}
+
+function renameSection(from: string, to: string): string {
+  return `diff --git a/${from} b/${to}\nsimilarity index 100%\nrename from ${from}\nrename to ${to}\n`;
+}
+
+function quotedRenameSection(from: string, to: string): string {
+  return `diff --git "a/${from}" b/${to}\nsimilarity index 100%\nrename from "${from}"\nrename to ${to}\n`;
+}
+
 async function errorOf<T>(result: Promise<Result<T, DomainError>>): Promise<DomainError> {
   const settled = await result;
   if (settled.success) throw new Error('expected a refusal');
@@ -204,8 +230,62 @@ describe('ReadAgentGitDiff', () => {
 
   it('leaves out a file whose name it cannot read, rather than show what it may not', async () => {
     const world = await gitWorld();
-    world.git.connect(PROJECT, { diffs: new Map([['x', 'diff --git "a/chapters/\\303\\251.adoc" "b/chapters/\\303\\251.adoc"\nBinary files differ\n']]) });
+    world.git.connect(PROJECT, {
+      diffs: new Map([
+        ['a', 'diff --git "a/chapters/\\377.adoc" "b/chapters/\\377.adoc"\nBinary files differ\n'],
+        ['b', 'diff --git "a/chapters/open.adoc b/chapters/open.adoc\nBinary files differ\n'],
+        ['c', String.raw`diff --git "a/chapters/\q.adoc" "b/chapters/\q.adoc"` + '\nBinary files differ\n'],
+        ['d', 'diff --git a/chapters/one.adoc b/chapters/two.adoc\nBinary files differ\n'],
+      ]),
+    });
     expect(await valueOf(diff(world))).toEqual({ files: [], unified: '' });
+  });
+
+  describe('reads the paths git prints for unusual names', () => {
+    const parts = new Map([
+      ['1', spacedSection('chapters/my file.adoc')],
+      ['2', addedSection('chapters/new one.adoc')],
+      ['3', quotedSection(String.raw`chapters/\303\251t\303\251.adoc`)],
+      ['4', quotedSection(String.raw`chapters/tab\t\"q\".adoc`)],
+      ['5', quotedBinarySection(String.raw`chapters/\303\274ber.png`)],
+      ['6', renameSection('chapters/old name.adoc', 'chapters/new name.adoc')],
+      ['7', spacedSection('secret/my plan.adoc')],
+      ['8', quotedSection(String.raw`secret/\303\251t\303\251.adoc`)],
+      ['9', renameSection('secret/old name.adoc', 'chapters/moved in.adoc')],
+      ['a', quotedRenameSection(String.raw`secret/\303\251.adoc`, 'chapters/moved.adoc')],
+      ['b', 'diff --git a/chapters/a b.png b/chapters/a b.png\nBinary files differ\n'],
+    ]);
+    const inChapters = [
+      'chapters/my file.adoc',
+      'chapters/new one.adoc',
+      'chapters/été.adoc',
+      'chapters/tab\t"q".adoc',
+      'chapters/über.png',
+      'chapters/new name.adoc',
+      'chapters/a b.png',
+    ];
+
+    it('keeps each file inside a restricted grant’s paths under its real name, and leaves out the rest', async () => {
+      const world = await gitWorld();
+      world.git.connect(PROJECT, { diffs: parts });
+      const read = await valueOf(diff(world));
+      expect(read.files).toEqual(inChapters);
+      expect(read.unified).toBe(['1', '2', '3', '4', '5', '6', 'b'].map((key) => parts.get(key)).join(''));
+    });
+
+    it('names every file without a stray tab or quoting when the grant reaches the whole project', async () => {
+      const world = await gitWorld({ grant: { pathPatterns: [] } });
+      world.git.connect(PROJECT, { diffs: parts });
+      const read = await valueOf(diff(world));
+      expect(read.files).toEqual([
+        ...inChapters.slice(0, -1),
+        'secret/my plan.adoc',
+        'secret/été.adoc',
+        'chapters/moved in.adoc',
+        'chapters/moved.adoc',
+        'chapters/a b.png',
+      ]);
+    });
   });
 
   it('answers a path outside the grant as a missing one', async () => {

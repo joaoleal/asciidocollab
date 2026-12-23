@@ -136,7 +136,7 @@ connected.
 
 | Method & path | Scope | Notes |
 |---|---|---|
-| `GET /agent/v1/projects/{p}/git/status`, `/git/log`, `/git/diff` | `git:read` | |
+| `GET /agent/v1/projects/{p}/git/status`, `/git/log`, `/git/diff` | `git:read` | the diff keeps only the files whose every path (before and after a rename or copy) lies inside the grant's paths, read as git names them: quoted names are unquoted and the tab git ends a name with a space with is dropped; a file whose path cannot be read is left out |
 | `POST /agent/v1/projects/{p}/git/commits` | `git:commit` | `{ message, files[] }`; existing commit use case; switch "git commits" must be on. A named file whose pending change is a rename commits the deletion of the path it came from too, so that path must be inside the grant as well, else `404` as for any path outside it; checked again when an approved commit runs |
 | `POST /agent/v1/projects/{p}/git/push-requests` | `git:commit` | always `202 { pendingActionId }`; approval needs re-authentication; never force (FR-060). The request records the checked-out branch and the outgoing commits it lists; the push sends exactly those or nothing: approving fails (nothing queued) when the branch or the outgoing commits differ, and the git worker checks both again while it holds the project, failing the queued push with `PUSH_CHANGED_SINCE_APPROVAL` |
 
