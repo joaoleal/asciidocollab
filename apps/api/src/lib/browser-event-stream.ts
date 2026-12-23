@@ -16,8 +16,9 @@ export interface BrowserEventStream<Event> {
   /** Ends the response; a browser connects again by itself and is then answered afresh. */
   end(): void;
   /**
-   * Asks again whether the person may listen, at once, and ends the stream when not. Does nothing for a
-   * stream opened without `mayListen`.
+   * Asks again whether the person may listen, at once, and ends the stream when not. Every event sent
+   * until the answer comes is held back, then delivered in order, or dropped when the stream ends. Does
+   * nothing for a stream opened without `mayListen`.
    */
   recheck(): void;
 }
@@ -82,17 +83,37 @@ export function browserEventStreams<Event>(app: FastifyInstance): ServeBrowserEv
               if (givingUp) end();
             },
           });
+    const write = (event: Event): void => {
+      // An event still being prepared when the stream ended has nowhere to go.
+      if (openStreams.has(raw) && !raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+    // While a check runs, nobody knows whether the person may still listen, so what is published meanwhile
+    // waits for the answer. Checks run one after another: one asked for during another still asks afresh.
+    let checking = 0;
+    let checks = Promise.resolve();
+    let held: Event[] = [];
+    const checkNow = (): Promise<void> => {
+      checking += 1;
+      checks = checks.then(recheck).finally(() => {
+        checking -= 1;
+        if (checking > 0) return;
+        const released = held;
+        held = [];
+        for (const event of released) write(event);
+      });
+      return checks;
+    };
     const unsubscribe = subscribe({
       send: (event) => {
-        // An event still being prepared when the stream ended has nowhere to go.
-        if (openStreams.has(raw) && !raw.writableEnded) raw.write(`data: ${JSON.stringify(event)}\n\n`);
+        if (checking > 0) held.push(event);
+        else write(event);
       },
       end,
-      recheck: () => void recheck(),
+      recheck: () => void checkNow(),
     });
     const keepalive = setInterval(() => {
       if (!raw.writableEnded) raw.write(': keepalive\n\n');
-      void recheck();
+      void checkNow();
     }, KEEPALIVE_INTERVAL_MS).unref();
     const expiry = maxAgeMs === undefined ? undefined : setTimeout(end, maxAgeMs).unref();
 

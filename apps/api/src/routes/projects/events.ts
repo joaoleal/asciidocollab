@@ -10,7 +10,9 @@ import { browserEventStreams } from '../../lib/browser-event-stream';
 
 /**
  * Registers a project's browser event stream, for its members. A membership is checked again with every
- * keepalive and whenever the project's members change, so a removed member's stream ends.
+ * keepalive and whenever the project's members change, so a removed member's stream ends; what is published
+ * while that check runs, the members change itself included, waits for its answer, so a removed member hears
+ * none of it and the others hear it in order.
  *
  * @param app - The verified-session scope the route joins.
  */
@@ -36,6 +38,7 @@ export async function eventsRoutes(app: FastifyInstance): Promise<void> {
         reply,
         (stream) => {
           const unsubscribe = fileTreeEventBus.subscribe(projectId.value, (event) => {
+            // Asked first, so this event and every later one wait for the answer.
             if (event.type === 'members-changed') stream.recheck();
             stream.send(toBrowserEvent(event));
           });

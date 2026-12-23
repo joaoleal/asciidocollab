@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { ProjectId, ProjectMember, Role, UserId } from '@asciidocollab/domain';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fileTreeEventBusPlugin } from '../../src/plugins/file-tree-event-bus';
 import { eventsRoutes } from '../../src/routes/projects/events';
@@ -168,6 +169,42 @@ describe('GET /projects/:projectId/events', () => {
     const response = await removed;
     app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: 'node-after-removal' });
     expect(response.body).not.toContain('node-after-removal');
+    await app.close();
+  });
+
+  it('holds back events published while the membership is checked again, so a removed member hears none of them', async () => {
+    const app = await buildTestServer(true);
+    const pending = app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/events` });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const lookup = Promise.withResolvers<ProjectMember | null>();
+    jest.mocked(app.repos.projectMember.findByCompositeKey).mockReturnValue(lookup.promise);
+    app.fileTreeEventBus.emit(PROJECT_ID, { type: 'members-changed' });
+    app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: 'node-during-check' });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    lookup.resolve(null);
+    const response = await pending;
+    expect(response.body).not.toContain('node-during-check');
+    expect(response.body).not.toContain('members-changed');
+    await app.close();
+  });
+
+  it('delivers the held-back events in order once the membership is confirmed', async () => {
+    const app = await buildTestServer(true);
+    const pending = app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/events` });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const lookup = Promise.withResolvers<ProjectMember | null>();
+    jest.mocked(app.repos.projectMember.findByCompositeKey).mockReturnValue(lookup.promise);
+    app.fileTreeEventBus.emit(PROJECT_ID, { type: 'members-changed' });
+    app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: 'node-during-check' });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    lookup.resolve(new ProjectMember(ProjectId.create(PROJECT_ID), UserId.create('550e8400-e29b-41d4-a716-446655440001'), Role.create('editor')));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    app.fileTreeEventBus.emit(PROJECT_ID, { type: 'content-changed', fileNodeId: 'node-after-check' });
+    openReplies[0].end();
+    const response = await pending;
+    const order = ['"members-changed"', 'node-during-check', 'node-after-check'].map((text) => response.body.indexOf(text));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order.toSorted((a, b) => a - b)).toEqual(order);
     await app.close();
   });
 
