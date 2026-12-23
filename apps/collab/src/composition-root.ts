@@ -64,7 +64,7 @@ export async function compositionRoot() {
 
   const allowedOrigins = resolveAllowedOrigins(config.get('allowedOrigins'), config.get('siteUrl'));
   if (allowedOrigins.length === 0) {
-    logger.warn('Any website can open collaboration sockets: set ASCIIDOCOLLAB_API_FRONTEND_URL to the address of the app');
+    logger.warn('The Origin check is off, so a page on any website can try to join documents: set ASCIIDOCOLLAB_API_FRONTEND_URL to the address of the app');
   }
 
   const authHookExtension = new AuthHookExtension({

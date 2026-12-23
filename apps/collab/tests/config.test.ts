@@ -375,7 +375,7 @@ describe('createCollabConfig', () => {
     },
     {
       path: 'allowedOrigins',
-      doc: 'Comma-separated list of allowed WebSocket-handshake Origins, for a site reached under several addresses. Empty means the site address alone.',
+      doc: 'Comma-separated list of allowed WebSocket-handshake Origins, used instead of the site address. Empty means the site address alone.',
       fallback: '',
       environmentKey: 'ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS',
       raw: 'https://one.example,https://two.example',

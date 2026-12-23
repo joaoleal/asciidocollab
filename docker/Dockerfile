@@ -118,12 +118,12 @@ RUN set -eu; \
     cp -R "$d/." /artifacts/.prisma/
 
 # ─── build-web: Next.js production build (standalone output) ──────────────────
-# NEXT_PUBLIC_* is inlined into the browser bundle at build time, so the public
-# URLs must be build args. NOTHING SECRET MAY BE PASSED HERE — build args are
-# recoverable from image history.
+# NEXT_PUBLIC_* is inlined into the browser bundle at build time, so these are
+# build args. NOTHING SECRET MAY BE PASSED HERE — build args are recoverable
+# from image history.
 FROM build-backend AS build-web
-# Inlined into the browser bundle. `same-origin` makes the browser use the address of the page it has
-# open, so one image serves any domain behind the edge proxy.
+# `same-origin` makes the browser use the address of the page it has open, so one
+# image works for any domain. The api and collab decide which domain they accept.
 ARG NEXT_PUBLIC_API_URL=same-origin
 ARG NEXT_PUBLIC_COLLAB_URL=same-origin
 ARG NEXT_PUBLIC_EDITOR_AUTOSAVE_DEBOUNCE_MS=4000

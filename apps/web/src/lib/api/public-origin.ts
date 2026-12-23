@@ -3,8 +3,8 @@
  * API and the collaboration socket from one origin.
  *
  * `NEXT_PUBLIC_*` values are inlined at build time, so an image built with real addresses works for one
- * domain only. With this value the browser takes the address from the page it has open, and one image
- * serves any domain.
+ * domain only. With this value the browser takes the address from the page it has open, so one image
+ * works for any domain. The API and the collaboration server decide which domain they accept.
  */
 export const SAME_ORIGIN = 'same-origin';
 
@@ -24,7 +24,7 @@ export type PageAddress = Pick<Location, 'origin' | 'protocol' | 'host'>;
  *
  * @param configured - Build-time setting: a URL, `SAME_ORIGIN`, or nothing.
  * @param page - Address of the open page; `undefined` on the server, which has none.
- * @returns The base URL without a trailing slash.
+ * @returns The configured URL unchanged, or the origin of the open page.
  */
 export function resolveApiOrigin(configured: string | undefined, page: PageAddress | undefined): string {
   if (configured === SAME_ORIGIN) return page?.origin ?? DEVELOPMENT_API_URL;

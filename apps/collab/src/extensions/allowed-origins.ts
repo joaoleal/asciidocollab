@@ -1,10 +1,10 @@
 /**
- * Decides which web origins may open a collaboration socket.
+ * Decides which web origins may join a document.
  *
- * An instance normally has one address, so the site address is enough. A separate list is only for sites reached under
- * several. An unusable site address is refused, because an empty result turns the Origin check off.
+ * An instance has one address, because the API accepts changes from the site address alone, so that address is enough.
+ * An unusable one is refused, because an empty result turns the Origin check off.
  *
- * @param configured - Comma-separated origins; wins over the site address when it names any.
+ * @param configured - Comma-separated origins; replaces the site address when it names any.
  * @param siteUrl - Address people open the app on, or an empty string.
  * @returns The accepted origins; empty when neither argument is set, which disables the check.
  * @throws {Error} When the site address is needed and is not an http(s) URL.

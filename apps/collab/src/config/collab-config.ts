@@ -39,7 +39,7 @@ export interface CollabConfig {
   contentChangedDebounceMs: number;
   /** Orphaned-room watchdog polling interval in milliseconds. */
   watchdogIntervalMs: number;
-  /** Comma-separated list of allowed WebSocket-handshake Origins; empty means the site address alone. */
+  /** Comma-separated list of allowed WebSocket-handshake Origins, used instead of the site address; empty means that address alone. */
   allowedOrigins: string;
   /** Address people open the app on (shared with apps/api); the allowed Origin unless a list is given. */
   siteUrl: string;
@@ -146,7 +146,7 @@ export function createCollabConfig() {
       env: 'ASCIIDOCOLLAB_COLLAB_WATCHDOG_INTERVAL_MS',
     },
     allowedOrigins: {
-      doc: 'Comma-separated list of allowed WebSocket-handshake Origins, for a site reached under several addresses. Empty means the site address alone.',
+      doc: 'Comma-separated list of allowed WebSocket-handshake Origins, used instead of the site address. Empty means the site address alone.',
       format: String,
       default: '',
       env: 'ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS',

@@ -51,7 +51,8 @@ image. If you use any of these, change them yourself:
 | `INTERNAL_API_URL`               | web, at run time | The address the web server itself reaches the API on, such as `http://api:4000` |
 
 Links in emails start with `ASCIIDOCOLLAB_API_FRONTEND_URL`. The API refuses changes sent from a page on any other
-address. The collab server refuses connections from one too, unless `ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS` lists it.
+address. The collab server refuses connections from one too. `ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS` replaces that
+address for the collab server only, so leave it empty unless you need that.
 
 If `NEXT_PUBLIC_COLLAB_URL` is not set, the web app uses `ws://localhost:4002`. The production image is built with
 `same-origin`.
