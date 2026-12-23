@@ -220,6 +220,15 @@ describe('RegisterUserUseCase', () => {
     });
   });
 
+  describe('display name validation', () => {
+    test('refuses a display name that reorders text, before any user is created', async () => {
+      const result = await useCase.execute(Email.create('first@example.com'), '\u202EadA', 'Valid-Password-123');
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.name).toBe('ValidationError');
+      expect(await userRepo.hasAny()).toBe(false);
+    });
+  });
+
   describe('first-user password validation', () => {
     test('returns ValidationError when first-user password is too weak', async () => {
       const result = await useCase.execute(

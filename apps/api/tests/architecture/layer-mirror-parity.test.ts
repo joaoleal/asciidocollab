@@ -6,6 +6,8 @@ import {
   ANCHOR_STATES as DOMAIN_ANCHOR_STATES,
   DEFAULT_KEY_BINDINGS,
   gitRemoteUrlCarriesCredentials,
+  DISPLAY_NAME_MAX_CHARACTERS as DOMAIN_DISPLAY_NAME_MAX_CHARACTERS,
+  hasHiddenCharacters,
 } from '@asciidocollab/domain';
 import {
   REVIEW_BODY_MAX_LEN as SHARED_REVIEW_BODY_MAX_LEN,
@@ -14,6 +16,8 @@ import {
   ANCHOR_STATES as SHARED_ANCHOR_STATES,
   DEFAULT_EDITOR_KEY_COMBOS,
   remoteUrlCarriesCredentials,
+  DISPLAY_NAME_MAX_CHARACTERS as SHARED_DISPLAY_NAME_MAX_CHARACTERS,
+  displayNameHasHiddenCharacters,
 } from '@asciidocollab/shared';
 
 /**
@@ -29,6 +33,14 @@ import {
  * architecture guard forbids.
  */
 describe('cross-layer mirror parity', () => {
+  // The collab server relays only names the API would accept, so a drift would hide a member's caret.
+  test('the display-name rules agree between shared and domain', () => {
+    expect(SHARED_DISPLAY_NAME_MAX_CHARACTERS).toBe(DOMAIN_DISPLAY_NAME_MAX_CHARACTERS);
+    for (const name of ['Ada', 'Ada 👩‍💻', 'می‌خواهم', '\u202EadA', 'A\u200Bda', '\uFEFFAda', 'Ada\u0007', 'Ada\u2028', 'Ada\u2066']) {
+      expect(displayNameHasHiddenCharacters(name)).toBe(hasHiddenCharacters(name));
+    }
+  });
+
   test('the review body limit agrees between shared and domain', () => {
     expect(SHARED_REVIEW_BODY_MAX_LEN).toBe(DOMAIN_REVIEW_BODY_MAX_LEN);
   });

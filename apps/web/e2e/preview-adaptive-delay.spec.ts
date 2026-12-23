@@ -14,10 +14,10 @@ import { selectPreviewStyle } from './helpers/preview';
 // what the last render actually cost is meant to collapse that gap at the small end without moving the
 // large end, and this spec is the check on both halves of that claim at once.
 //
-// These are performance assertions, deliberately. They are stated against figures recorded before any
-// of this work landed (`specs/043-preview-responsiveness/baseline.md`, section 2), taken the same way
-// this spec measures — the same generated documents, the same in-page wait for the typed text to
-// appear in the preview — so the two are comparable rather than merely similar.
+// These are performance assertions, deliberately. The short document is held to a fixed target, which
+// any machine that runs the suite can meet. The very large one is held to what the fixed delay would
+// have cost in the same run on the same machine: most of its figure is the editor and the renderer
+// working through 15,000 lines, and a number recorded on another machine measures that machine.
 
 /** The preview's rendered-output container: the only surface an author actually reads. */
 const OUTPUT_SELECTOR = '[data-testid="asciidoc-output"]';
@@ -28,8 +28,8 @@ const TIMER_KEY = 'previewRefreshTiming';
 /**
  * The document sizes measured, in source lines, and what each one's refresh must come in under.
  *
- * The small document's target is the criterion this feature set itself; the large one's is the
- * recorded pre-change median, which the change must not regress. Both are per-size because they say
+ * The small document's target is the criterion this feature set itself; the large one's is what the
+ * fixed delay would have cost it, which the change must not exceed. Both are per-size because they say
  * different things: one is a promise about how live a short document feels, the other a promise that
  * buying it cost a long document nothing.
  */
@@ -50,12 +50,18 @@ const WARMUP_QUIET_MS = 3000;
 const SMALL_DOCUMENT_TARGET_MS = 200;
 
 /**
- * The recorded pre-change median for the large document, in milliseconds.
+ * The fixed trailing delay every document waited before the delay was derived, in milliseconds.
  *
- * From section 2 of `specs/043-preview-responsiveness/baseline.md`: three samples of 1,059 / 1,075 /
- * 1,031 ms on the same generated 15,000-line document. The post-change figure must be no later.
+ * Written out rather than read from `PREVIEW_DEBOUNCE_MS`: that is today's ceiling, and raising it
+ * must fail the large document's check instead of moving the figure it is compared with.
  */
-const LARGE_DOCUMENT_BASELINE_MS = 1059;
+const PREVIOUS_FIXED_DELAY_MS = 500;
+
+/** How long no render may have been requested before a large document counts as settled. */
+const RENDER_QUIET_MS = 1000;
+
+/** Where the page keeps the render requests seen since the last keystroke. */
+const REQUESTS_KEY = 'previewRenderRequests';
 
 /** The recorded pre-change median for the short document, quoted so a run reports what it improved on. */
 const SMALL_DOCUMENT_BASELINE_MS = 509;
@@ -81,8 +87,7 @@ const RENDER_VARIATION_SHARE = 0.5;
 /**
  * Assert that a document's refreshes stayed together, whatever this machine's absolute speed.
  *
- * This is the machine-independent half of the claim and it runs everywhere, including where the
- * recorded baseline does not apply. Both figures come from the same machine, the same document and
+ * Both figures come from the same machine, the same document and
  * the same run, so what it measures is the SCHEDULE rather than the hardware: a schedule that let a
  * render queue behind another, or that compounded its delay, separates its samples by more than its
  * own range of choices plus the variation of a render, on any hardware at all.
@@ -246,6 +251,158 @@ async function timeOneRefresh(page: Page, needle: string): Promise<number> {
   return readRefreshDelayMs(page);
 }
 
+/** One refresh of a large document, split into the wait the schedule chose and everything else. */
+interface SettledRefresh {
+  /** Milliseconds from the last keystroke to the text being on screen. */
+  readonly elapsedMs: number;
+  /** The delay the schedule asked for before it requested the render. */
+  readonly waitMs: number;
+}
+
+/**
+ * Record each render the page requests, with the delay of the timer that requested it.
+ *
+ * The delay is read off the `setTimeout` whose callback posts the document to the render worker, so it
+ * is the wait the schedule chose, without the time a busy machine adds before a timer fires.
+ *
+ * @param page - The page, with its preview already rendered once.
+ */
+async function recordRenderRequests(page: Page): Promise<void> {
+  await page.evaluate((key: string) => {
+    const recorded: { waits: number[]; lastAt: number } = { waits: [], lastAt: performance.now() };
+    Reflect.set(globalThis, key, recorded);
+
+    let runningTimerDelay = Number.NaN;
+    globalThis.setTimeout = new Proxy(globalThis.setTimeout, {
+      apply(target, receiver, timerArguments: unknown[]) {
+        const [callback, delay, ...rest] = timerArguments;
+        if (typeof callback !== 'function') return Reflect.apply(target, receiver, timerArguments);
+        const timed = (...callbackArguments: unknown[]): void => {
+          runningTimerDelay = Number(delay ?? 0);
+          try {
+            Reflect.apply(callback, undefined, callbackArguments);
+          } finally {
+            runningTimerDelay = Number.NaN;
+          }
+        };
+        return Reflect.apply(target, receiver, [timed, delay, ...rest]);
+      },
+    });
+    Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+      apply(target, receiver, messageArguments: unknown[]) {
+        const [message] = messageArguments;
+        if (typeof message === 'object' && message !== null && 'requestId' in message && 'content' in message) {
+          recorded.waits.push(runningTimerDelay);
+          recorded.lastAt = performance.now();
+        }
+        return Reflect.apply(target, receiver, messageArguments);
+      },
+    });
+    document.addEventListener(
+      'keydown',
+      () => {
+        recorded.waits.length = 0;
+      },
+      true,
+    );
+  }, REQUESTS_KEY);
+}
+
+/**
+ * Time the refresh after one keystroke in a large document that has nothing else in flight.
+ *
+ * Typing the whole marker cannot measure this. On a slow machine that takes longer than the
+ * maximum-wait cap, so a refresh is forced partway and the figure depends on where in the cap's
+ * interval the last keystroke happened to fall. All but the marker's last character is therefore put
+ * in beforehand, and the page is left to go quiet. Refreshes DURING typing are covered by
+ * `preview-refresh-guarantee.spec.ts`.
+ *
+ * @param page - The page, with {@link recordRenderRequests} already applied.
+ * @param marker - Text unique to this sample.
+ * @returns How long the refresh took and how much of that the schedule chose to wait.
+ */
+async function timeSettledRefresh(page: Page, marker: string): Promise<SettledRefresh> {
+  await editorContent(page).click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.insertText(marker);
+  await expect(page.locator(OUTPUT_SELECTOR)).toContainText(marker, { timeout: REFRESH_TIMEOUT_MS });
+  await expect(page.locator('[aria-label="up to date"]')).toBeVisible({ timeout: REFRESH_TIMEOUT_MS });
+  await page.waitForFunction(
+    (options: { key: string; quietMs: number }) => {
+      const recorded: unknown = Reflect.get(globalThis, options.key);
+      if (typeof recorded !== 'object' || recorded === null) return false;
+      return performance.now() - Number(Reflect.get(recorded, 'lastAt')) >= options.quietMs;
+    },
+    { key: REQUESTS_KEY, quietMs: RENDER_QUIET_MS },
+    { timeout: REFRESH_TIMEOUT_MS },
+  );
+
+  await armRefreshTimer(page, `${marker}X`);
+  await page.keyboard.press('X');
+  const elapsedMs = Math.round(await readRefreshDelayMs(page));
+
+  const waits = await page.evaluate((key: string): number[] => {
+    const recorded: unknown = Reflect.get(globalThis, key);
+    if (typeof recorded !== 'object' || recorded === null) return [];
+    const seen: unknown = Reflect.get(recorded, 'waits');
+    return Array.isArray(seen) ? seen.map(Number) : [];
+  }, REQUESTS_KEY);
+  expect(waits, 'one keystroke in a settled document must cost exactly one render').toHaveLength(1);
+  const [waitMs] = waits;
+  expect(Number.isFinite(waitMs), 'the render was not requested by a timer, so its delay is unknown').toBe(true);
+  return { elapsedMs, waitMs: Math.round(waitMs) };
+}
+
+/**
+ * Measure a large document's refresh several times over.
+ *
+ * @param page - The page, with {@link recordRenderRequests} already applied.
+ * @param label - Distinguishes this set's markers from any other's.
+ * @returns Every sample, in the order taken.
+ */
+async function settledRefreshSamples(page: Page, label: string): Promise<SettledRefresh[]> {
+  const samples: SettledRefresh[] = [];
+  for (let attempt = 1; attempt <= SAMPLES_PER_DOCUMENT; attempt += 1) {
+    samples.push(await timeSettledRefresh(page, `REFRESH-${label}-${attempt}-`));
+  }
+  return samples;
+}
+
+/** Everything in a refresh except the wait: handling the keystroke, rendering, painting. */
+function workMs(sample: SettledRefresh): number {
+  return sample.elapsedMs - sample.waitMs;
+}
+
+/**
+ * Assert that a large document's refreshes landed no later than the fixed delay would have let them.
+ *
+ * Each sample's own work plus the old fixed delay is what that refresh would have taken before, on
+ * this machine and at that moment, so the comparison holds on a runner of any speed.
+ *
+ * @param samples - The refreshes measured.
+ * @param style - The preview style, for the report and the failure message.
+ */
+function expectNoLaterThanFixedDelay(samples: readonly SettledRefresh[], style: string): void {
+  const measured = medianMs(samples.map((sample) => sample.elapsedMs));
+  const previous = medianMs(samples.map((sample) => workMs(sample) + PREVIOUS_FIXED_DELAY_MS));
+  const listed = samples.map((sample) => `${sample.elapsedMs} (waited ${sample.waitMs})`).join(', ');
+  report(
+    `refresh after last keystroke, ${LARGE_DOCUMENT_LINES} lines, ${style}: ${listed} ms → median ` +
+      `${measured} ms (the fixed ${PREVIOUS_FIXED_DELAY_MS} ms delay would have made it ${previous} ms)`,
+  );
+  expectSamplesHoldTogether(
+    samples.map((sample) => sample.elapsedMs),
+    LARGE_DOCUMENT_LINES,
+  );
+  expect(
+    measured,
+    `the median refresh landed ${measured} ms after the last keystroke in the ${style} style, against ` +
+      `${previous} ms for the same work behind the fixed ${PREVIOUS_FIXED_DELAY_MS} ms delay it replaced`,
+  ).toBeLessThanOrEqual(previous);
+}
+
 /**
  * Measure a document's refresh delay several times over.
  *
@@ -282,8 +439,7 @@ async function selectPrintStyle(page: Page): Promise<void> {
 
 test.describe('preview refresh delay after the last keystroke', () => {
   // Wide per-test budget, and serial. These are timing measurements: run beside two other browser
-  // workers they would measure contention for this machine and report it as the preview being slow,
-  // and the recorded figures they are compared against were taken serially on an idle machine.
+  // workers they would measure contention for this machine and report it as the preview being slow.
   test.describe.configure({ mode: 'serial', timeout: 300_000 });
 
   test.beforeAll(async () => {
@@ -295,8 +451,7 @@ test.describe('preview refresh delay after the last keystroke', () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
     projectId = await createProject(page, `Preview Delay ${Date.now()}`);
-    // The figures the first two measurements are held to were taken in the Asciidocollab style, so
-    // they are measured in it; the Print measurement switches style itself.
+    // Every measurement starts in the Asciidocollab style; the Print ones switch style themselves.
     await setEditorPreferences(page, { previewStyle: 'asciidocollab' });
   });
 
@@ -344,7 +499,7 @@ test.describe('preview refresh delay after the last keystroke', () => {
 
     // Enforced EVERYWHERE, deliberately. This is the criterion the feature set itself, on a 100-line
     // document whose render is tens of milliseconds on any machine that can run the suite at all — so
-    // unlike the large document's recorded median, almost none of this figure is hardware. Gating it
+    // unlike the large document's refresh, almost none of this figure is hardware. Gating it
     // on the runner once seemed reasonable and was simply wrong: it let a real regression pass on CI
     // while still reporting green.
     expect(
@@ -374,32 +529,16 @@ test.describe('preview refresh delay after the last keystroke', () => {
     });
     await expect(page.locator('[aria-label="up to date"]')).toBeVisible({ timeout: 120_000 });
 
-    const samples = await refreshSamples(page, String(LARGE_DOCUMENT_LINES));
-    const measured = medianMs(samples);
-    report(
-      `refresh after last keystroke, ${LARGE_DOCUMENT_LINES} lines: ${samples.join(', ')} ms → median ` +
-        `${measured} ms (baseline ${LARGE_DOCUMENT_BASELINE_MS} ms; the delay ceiling is ` +
-        `${PREVIEW_DEBOUNCE_MS} ms)`,
+    // A document this expensive earns a wait near the ceiling, which is the delay it always had:
+    // making a short document livelier must not have been paid for by making a long one slower.
+    await recordRenderRequests(page);
+    expectNoLaterThanFixedDelay(
+      await settledRefreshSamples(page, String(LARGE_DOCUMENT_LINES)),
+      'Asciidocollab',
     );
-
-    // The other half of the claim. A document this expensive renders for longer than half the fixed
-    // delay, so doubling its cost exceeds the ceiling and the schedule waits exactly what it always
-    // did — making a short document livelier must not have been paid for by making a long one slower.
-    expectSamplesHoldTogether(samples, LARGE_DOCUMENT_LINES);
-
-    // Enforced everywhere. Gating this on the runner was a guess that measurement disproved: the
-    // median is 471 ms against a recorded 1059 ms, and most of it is the schedule's own delay (capped
-    // at PREVIEW_DEBOUNCE_MS) rather than the render, so even a runner half this speed lands well
-    // inside the figure. The comparison was never as hardware-bound as the gate assumed.
-    expect(
-      measured,
-      `the median refresh landed ${measured} ms after the last keystroke, against a recorded ` +
-        `${LARGE_DOCUMENT_BASELINE_MS} ms. The longest delay the schedule may choose is ` +
-        `${PREVIEW_DEBOUNCE_MS} ms, the same fixed delay this document waited before`,
-    ).toBeLessThanOrEqual(LARGE_DOCUMENT_BASELINE_MS);
   });
 
-  // The Print style is held to the SAME figures, deliberately measured the same way on the same
+  // The Print style is held to the SAME limits, deliberately measured the same way on the same
   // documents with the same sample count. Its whole design rests on the preview's appearance being
   // decided by reading a theme rather than by running the renderer — no wasm VM, no PDF — and the
   // only honest way to say that is to measure it against the budget the other styles already meet.
@@ -458,22 +597,26 @@ test.describe('preview refresh delay after the last keystroke', () => {
     await expect(page.locator(OUTPUT_SELECTOR)).toContainText(`A ${LARGE_DOCUMENT_LINES}-line document.`, {
       timeout: 120_000,
     });
+    await expect(page.locator('[aria-label="up to date"]')).toBeVisible({ timeout: 120_000 });
+    await recordRenderRequests(page);
+    const otherStyle = await settledRefreshSamples(page, `plain-${LARGE_DOCUMENT_LINES}`);
+
     await selectPrintStyle(page);
     await expect(page.locator('[aria-label="up to date"]')).toBeVisible({ timeout: 120_000 });
+    const samples = await settledRefreshSamples(page, `print-${LARGE_DOCUMENT_LINES}`);
+    expectNoLaterThanFixedDelay(samples, 'Print');
 
-    const samples = await refreshSamples(page, `print-${LARGE_DOCUMENT_LINES}`);
-    const measured = medianMs(samples);
-    report(
-      `refresh after last keystroke, ${LARGE_DOCUMENT_LINES} lines, Print style: ${samples.join(', ')} ` +
-        `ms → median ${measured} ms (recorded ${LARGE_DOCUMENT_BASELINE_MS} ms for the other styles)`,
-    );
-
-    expectSamplesHoldTogether(samples, LARGE_DOCUMENT_LINES);
+    // The wait says nothing about what the style itself costs, so the rest of the refresh is held to
+    // what the same page needed in the other style a moment earlier.
+    const work = medianMs(samples.map((sample) => workMs(sample)));
+    const otherWork = medianMs(otherStyle.map((sample) => workMs(sample)));
+    const allowance = Math.round(otherWork * (1 + RENDER_VARIATION_SHARE));
+    report(`work per refresh, ${LARGE_DOCUMENT_LINES} lines: Print ${work} ms, Asciidocollab ${otherWork} ms`);
     expect(
-      measured,
-      `the median refresh landed ${measured} ms after the last keystroke under the Print style, ` +
-        `against the ${LARGE_DOCUMENT_BASELINE_MS} ms recorded for the same document in the other styles`,
-    ).toBeLessThanOrEqual(LARGE_DOCUMENT_BASELINE_MS);
+      work,
+      `a refresh cost ${work} ms besides its wait in the Print style, against ${otherWork} ms in the ` +
+        'Asciidocollab style for the same document on the same page',
+    ).toBeLessThanOrEqual(allowance);
   });
 
   test('nothing on the Print style’s path boots a render engine of its own', async ({ page }) => {

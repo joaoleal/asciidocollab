@@ -30,17 +30,9 @@ test.describe('Email verification gate (Bug #1)', () => {
 
     try {
       // Register a new user via open registration — they will be unverified.
-      // A concurrent test may have disabled open-reg between the enable and the register call;
-      // re-enable once and retry to handle that race.
-      let regResp = await page.request.post(`${API_URL}/auth/register`, {
+      const regResp = await page.request.post(`${API_URL}/auth/register`, {
         data: { email, displayName: 'Unverified Gate User', password: TEST_PASSWORD },
       });
-      if (regResp.status() === 403) {
-        await adminSetOpenRegistration(page, true);
-        regResp = await page.request.post(`${API_URL}/auth/register`, {
-          data: { email, displayName: 'Unverified Gate User', password: TEST_PASSWORD },
-        });
-      }
       expect(regResp.status()).toBe(202);
 
       // Log in as the unverified user

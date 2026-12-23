@@ -60,6 +60,13 @@ describe('UpdateDisplayNameUseCase', () => {
     }
   });
 
+  test('a name that hides characters or reorders text returns ValidationError and saves nothing', async () => {
+    const result = await useCase.execute(userId, '\u202EadA');
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.name).toBe('ValidationError');
+    expect(userRepo.saveChanges).not.toHaveBeenCalled();
+  });
+
   test('non-existent userId returns NotFoundError', async () => {
     (userRepo.findById as jest.Mock).mockResolvedValue(null);
     const result = await useCase.execute(userId, 'Valid Name');

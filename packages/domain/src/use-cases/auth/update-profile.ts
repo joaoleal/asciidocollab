@@ -1,4 +1,5 @@
 import { UserId } from '../../value-objects/ids/user-id';
+import { displayNameProblem } from '../../value-objects/identity/display-name';
 import { UserRepository } from '../../ports/user/user.repository';
 import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
@@ -41,6 +42,9 @@ export class UpdateProfileUseCase {
     if (input.appTheme !== undefined && !validThemes.includes(input.appTheme)) {
       return { success: false, error: new ValidationError(`appTheme must be one of: ${VALID_THEMES.join(', ')}`) };
     }
+
+    const problem = input.displayName === undefined ? null : displayNameProblem(input.displayName);
+    if (problem) return { success: false, error: new ValidationError(problem) };
 
     const user = await this.userRepo.findById(input.userId);
     if (!user) {

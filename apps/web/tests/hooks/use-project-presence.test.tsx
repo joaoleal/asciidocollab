@@ -1,20 +1,22 @@
 // Tests for apps/web/src/hooks/use-project-presence.ts
 import { renderHook, act } from '@testing-library/react';
 import * as Y from 'yjs';
+import { Awareness } from 'y-protocols/awareness';
+import { awarenessIdTakenMessage } from '@asciidocollab/shared';
 import {
   useProjectPresence,
   type PresenceAwareness,
   type PresenceProvider,
 } from '@/hooks/use-project-presence';
-import type { PeerAwarenessUser } from '@/lib/collab/awareness-user';
+import type { AwarenessUser } from '@/lib/collab/awareness-user';
 
-function fakeUser(userId: string, name: string, avatarKey: unknown = null): PeerAwarenessUser {
+function fakeUser(userId: string, name: string, avatarKey: string | null = null): AwarenessUser {
   return { userId, name, color: '#30bced', colorLight: '#30bced33', avatarKey };
 }
 
 interface FakeState {
-  user?: unknown;
-  openFileNodeId?: unknown;
+  user?: AwarenessUser;
+  openFileNodeId?: string | null;
   cursorLine?: number;
 }
 
@@ -28,7 +30,8 @@ function fakeAwareness(localClientId: number, states: Map<number, FakeState>) {
       states.set(localClientId, { ...self, [field]: value } as FakeState);
     }),
     setLocalState: jest.fn(),
-    on: (_event: string, handler: () => void) => { handlers.push(handler); },
+    getLocalState: () => states.get(localClientId) ?? null,
+    on: (event: string, handler: () => void) => { if (event === 'change') handlers.push(handler); },
     off: (_event: string, handler: () => void) => {
       const index = handlers.indexOf(handler);
       if (index !== -1) handlers.splice(index, 1);
@@ -45,7 +48,7 @@ function render(options: {
   capture?: (document: Y.Doc) => void;
 }) {
   const awareness = fakeAwareness(options.localClientId, options.states);
-  const provider: PresenceProvider = { awareness, destroy: jest.fn() };
+  const provider: PresenceProvider = { awareness, destroy: jest.fn(), on: jest.fn(), off: jest.fn() };
   const createProvider = ({ document }: { document: Y.Doc }) => {
     options.capture?.(document);
     return provider;
@@ -141,7 +144,7 @@ describe('useProjectPresence', () => {
   });
 
   test('tolerates a provider with no awareness and still destroys on unmount', () => {
-    const provider: PresenceProvider = { awareness: null, destroy: jest.fn() };
+    const provider: PresenceProvider = { awareness: null, destroy: jest.fn(), on: jest.fn(), off: jest.fn() };
     const { result, unmount } = renderHook(() =>
       useProjectPresence({ projectId: 'p', enabled: true, user: { userId: 'u', name: 'Me' }, openFileNodeId: null, createProvider: () => provider }),
     );
@@ -193,27 +196,6 @@ describe('useProjectPresence', () => {
     expect(result.current.get('file-a')?.[0].name).toBe('Beatrice');
   });
 
-  test('reads an avatar key a peer published as a non-string as the default style', () => {
-    const states = new Map<number, FakeState>([
-      [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
-      [2, { user: fakeUser('u-eve', 'Eve', { style: 'cats' }), openFileNodeId: 'file-a' }],
-    ]);
-    const { result } = render({ states, localClientId: 1, openFileNodeId: null });
-    expect(result.current.get('file-a')?.[0].avatarKey).toBeNull();
-  });
-
-  test('lists a peer with no string name as Anonymous, and leaves out one whose open file is not a string', () => {
-    const states = new Map<number, FakeState>([
-      [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
-      [2, { user: { userId: 'u-eve', name: ['Eve'] }, openFileNodeId: 'file-a' }],
-      [3, { user: fakeUser('u-mal', 'Mal'), openFileNodeId: { id: 'file-a' } }],
-      [4, { user: fakeUser('u-bea', 'Bea'), openFileNodeId: 'file-a' }],
-    ]);
-    const { result } = render({ states, localClientId: 1, openFileNodeId: null });
-    expect(result.current.get('file-a')?.map((participant) => participant.name)).toEqual(['Anonymous', 'Bea']);
-    expect(result.current.size).toBe(1);
-  });
-
   test('updates when a peer changes only their avatar', () => {
     const states = new Map<number, FakeState>([
       [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
@@ -242,7 +224,7 @@ describe('useProjectPresence', () => {
       const clientId = created.length + 1;
       const awareness = fakeAwareness(clientId, new Map<number, FakeState>([[clientId, {}]]));
       created.push(awareness);
-      return { awareness, destroy: jest.fn() };
+      return { awareness, destroy: jest.fn(), on: jest.fn(), off: jest.fn() };
     };
     const { rerender } = renderHook(
       (props: { user: { userId: string; name: string } }) =>
@@ -260,7 +242,7 @@ describe('useProjectPresence', () => {
   test('republishes openFileNodeId when the viewer opens a different file', () => {
     const states = new Map<number, FakeState>([[1, {}]]);
     const awareness = fakeAwareness(1, states);
-    const provider: PresenceProvider = { awareness, destroy: jest.fn() };
+    const provider: PresenceProvider = { awareness, destroy: jest.fn(), on: jest.fn(), off: jest.fn() };
     const baseProperties = { projectId: 'p', enabled: true, user: { userId: 'u-local', name: 'Me' }, createProvider: () => provider };
     const { rerender } = renderHook((props: { openFileNodeId: string | null }) => useProjectPresence({ ...baseProperties, openFileNodeId: props.openFileNodeId }), {
       initialProps: { openFileNodeId: 'file-a' as string | null },
@@ -278,7 +260,7 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
   test('publishes cursorLine to awareness after debounce when given a cursor line', async () => {
     const states = new Map<number, FakeState>([[1, {}]]);
     const awareness = fakeAwareness(1, states);
-    const provider: PresenceProvider = { awareness, destroy: jest.fn() };
+    const provider: PresenceProvider = { awareness, destroy: jest.fn(), on: jest.fn(), off: jest.fn() };
     const baseProperties = { projectId: 'p', enabled: true, user: { userId: 'u', name: 'Me' }, openFileNodeId: 'file-a', createProvider: () => provider };
 
     const { rerender } = renderHook(
@@ -306,15 +288,6 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
     expect((bea as { cursorLine?: number }).cursorLine).toBe(7);
   });
 
-  test('leaves out a cursor line a peer published that is not a finite number', () => {
-    const states = new Map<number, FakeState>([
-      [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
-      [2, { user: fakeUser('u-bea', 'Bea'), openFileNodeId: 'file-a', cursorLine: Number.POSITIVE_INFINITY }],
-    ]);
-    const { result } = render({ states, localClientId: 1, openFileNodeId: null });
-    expect(result.current.get('file-a')?.[0]).not.toHaveProperty('cursorLine');
-  });
-
   test('older client without cursorLine still aggregates at file level without crash', () => {
     const states = new Map<number, FakeState>([
       [1, { user: fakeUser('u-local', 'Me'), openFileNodeId: null }],
@@ -325,5 +298,43 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
     // cursorLine may be absent — no crash
     const bea = result.current.get('file-a')?.[0];
     expect(bea).toBeDefined();
+  });
+
+  test("moves its awareness to a fresh id when the server says the id is taken, until it unmounts", () => {
+    const handlers = new Map<string, Set<(payload?: unknown) => void>>();
+    let awareness: Awareness | null = null;
+    const provided: { document?: Y.Doc } = {};
+    const tell = (payload: string): void => { for (const handler of handlers.get('stateless') ?? []) handler({ payload }); };
+    const { unmount } = renderHook(() =>
+      useProjectPresence({
+        projectId: '550e8400-e29b-41d4-a716-446655440000',
+        enabled: true,
+        user: { userId: 'u-local', name: 'Me' },
+        openFileNodeId: null,
+        createProvider: ({ document }) => {
+          provided.document = document;
+          awareness = new Awareness(document);
+          return {
+            awareness,
+            destroy: jest.fn(),
+            on: (event, handler) => { handlers.set(event, (handlers.get(event) ?? new Set()).add(handler)); },
+            off: (event, handler) => { handlers.get(event)?.delete(handler); },
+          };
+        },
+      }),
+    );
+    if (!awareness) throw new Error('No provider was created');
+    const created: Awareness = awareness;
+    const before = created.clientID;
+
+    act(() => { tell(awarenessIdTakenMessage(before)); });
+
+    expect(created.clientID).not.toBe(before);
+    // The provider's document carries the id too: the provider syncs and says goodbye under it.
+    expect(provided.document?.clientID).toBe(created.clientID);
+    expect(created.getLocalState()).toEqual(expect.objectContaining({ user: expect.objectContaining({ userId: 'u-local' }) }));
+
+    unmount();
+    expect(handlers.get('stateless')?.size ?? 0).toBe(0);
   });
 });

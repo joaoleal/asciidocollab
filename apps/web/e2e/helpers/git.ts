@@ -610,12 +610,14 @@ export async function expectUpToDate(page: Page): Promise<void> {
 // ─── Editor content (used to simulate a collaborator's edit through their own project's UI) ──────
 
 /**
- * Selects the whole editor content and retypes it as `content` — the UI equivalent of a
+ * Selects the whole editor content and replaces it with `content` in one input — the UI equivalent of a
  * collaborator replacing a file's full text before committing. Used both for a second-context
- * "external collaborator" project and for the local edit half of a conflict scenario.
+ * "external collaborator" project and for the local edit half of a conflict scenario. The callers check
+ * what git does with the edit, not typing, so the text goes in as one paste-like input: typed
+ * character by character it took seconds on a loaded CI runner and pushed git specs past their budget.
  */
 export async function replaceEditorContentViaUi(page: Page, content: string): Promise<void> {
   await page.locator('.cm-editor .cm-content').click();
   await page.keyboard.press('Control+A');
-  await page.keyboard.type(content);
+  await page.keyboard.insertText(content);
 }

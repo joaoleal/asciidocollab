@@ -32,6 +32,7 @@ export { ProjectDictionaryTermId } from './ids/project-dictionary-term-id';
 export { IgnoredLintId } from './ids/ignored-lint-id';
 export { YjsStateId } from './ids/yjs-state-id';
 export { Email } from './identity/email';
+export { DISPLAY_NAME_MAX_CHARACTERS, displayNameProblem, hasHiddenCharacters } from './identity/display-name';
 export { FilePath } from './files/file-path';
 export { FileName } from './files/file-name';
 export { ProjectName } from './project/project-name';

@@ -1,5 +1,6 @@
 import { User } from '../../entities/user';
 import { UserId } from '../../value-objects/ids/user-id';
+import { displayNameProblem } from '../../value-objects/identity/display-name';
 import { Timestamps } from '../../value-objects/common/timestamps';
 import { UserInvitation } from '../../entities/user-invitation';
 import { AuditLog } from '../../entities/audit-log';
@@ -76,12 +77,8 @@ export class AcceptUserInvitationUseCase {
       return { success: false, error: new InvalidTokenError('Invalid or expired invitation token') };
     }
 
-    if (!displayName || displayName.trim().length === 0) {
-      return { success: false, error: new ValidationError('Display name is required') };
-    }
-    if (displayName.length > 100) {
-      return { success: false, error: new ValidationError('Display name must be 100 characters or fewer') };
-    }
+    const problem = displayNameProblem(displayName);
+    if (problem) return { success: false, error: new ValidationError(problem) };
 
     const validationError = validatePassword(password, this.passwordPolicy);
     if (validationError) {

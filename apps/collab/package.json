@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@asciidocollab/testing": "workspace:*",
+    "@hocuspocus/provider": "^4.5.0",
     "@jest/globals": "^30.5.2",
     "@stryker-mutator/core": "^9.6.1",
     "@stryker-mutator/jest-runner": "^9.6.1",
@@ -34,6 +35,7 @@
     "@types/node": "^24.13.3",
     "jest": "^30.5.2",
     "testcontainers": "^12.2.3",
-    "ts-jest": "^29.4.12"
+    "ts-jest": "^29.4.12",
+    "y-protocols": "^1.0.7"
   }
 }

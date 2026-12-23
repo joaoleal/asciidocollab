@@ -91,7 +91,7 @@ export function acquireSession(options: DocumentSessionOptions): DocumentSession
   const room = collabRoomName(options.projectId, options.yjsStateId);
   const existing = entries.get(room);
   if (existing) {
-    // Closing the editor took the user's presence back, and no field can be set on an absent one.
+    // Closing the editor emptied the user's state; start again from that, without a caret left behind.
     if (existing.users === 0) existing.session.provider.awareness?.setLocalState({});
     existing.users += 1;
     update();
@@ -112,8 +112,10 @@ export function releaseSession(session: DocumentSession): void {
   const entry = entriesByDocument.get(session.doc);
   if (!entry) return;
   entry.users -= 1;
-  // Nobody is looking at the file any more, so it must not show up as open for others.
-  if (entry.users === 0) session.provider.awareness?.setLocalState(null);
+  // Nobody is looking at the file any more, so it must not show up as open for others. The connection
+  // stays open, and the collab server relays no removal (a null state) while it does, so the state is
+  // emptied instead: peers then draw neither the caret nor the user.
+  if (entry.users === 0) session.provider.awareness?.setLocalState({});
   update();
 }
 

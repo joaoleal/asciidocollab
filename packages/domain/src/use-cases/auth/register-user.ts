@@ -1,5 +1,6 @@
 import { User } from '../../entities/user';
 import { UserId } from '../../value-objects/ids/user-id';
+import { displayNameProblem } from '../../value-objects/identity/display-name';
 import { Email } from '../../value-objects/identity/email';
 import { Timestamps } from '../../value-objects/common/timestamps';
 import { EmailVerificationToken } from '../../entities/email-verification-token';
@@ -78,6 +79,9 @@ export class RegisterUseCase {
     password: string,
     context?: RequestContext,
   ): Promise<Result<RegisterUserResult, DomainError>> {
+    const problem = displayNameProblem(displayName);
+    if (problem) return { success: false, error: new ValidationError(problem) };
+
     const hasAny = await this.userRepo.hasAny();
 
     if (!hasAny) {

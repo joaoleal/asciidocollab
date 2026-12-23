@@ -12,6 +12,7 @@ import type { Result } from '@asciidocollab/domain';
 import { PRESENCE_ROOM_PREFIX, isPresenceRoom, parseContentRoom } from '@asciidocollab/shared';
 import pino from 'pino';
 import { UnloadGuardExtension } from './extensions/unload-guard.js';
+import { AwarenessGuardExtension } from './extensions/awareness-guard.js';
 import { RoomSessions } from './room-sessions.js';
 
 const defaultLogger = pino({ redact: ['req.headers.cookie', 'req.headers.Cookie'] });
@@ -99,7 +100,7 @@ export function parseRoomName(documentName: string) {
 
 /** Creates and returns a configured Hocuspocus server instance. */
 export async function createCollabServer(
-  config: { port: number; maxPayloadBytes?: number; logger?: pino.Logger },
+  config: { port: number; maxPayloadBytes?: number; logger?: pino.Logger; now?: () => number },
   extensions: Extension[],
   systemSettingRepo: SystemSettingRepository,
   sessionCallbacks?: SessionCallbacks,
@@ -275,7 +276,9 @@ export async function createCollabServer(
     port: config.port,
     debounce: 2000,
     maxDebounce,
-    extensions: [new UnloadGuardExtension(), rememberLoading, ...extensions],
+    // Every peer draws carets, names and avatars from awareness, so only well-formed states of the
+    // signed-in user are relayed.
+    extensions: [new UnloadGuardExtension(), new AwarenessGuardExtension({ logger, ...(config.now && { now: config.now }) }), rememberLoading, ...extensions],
     ...(onConnect && { onConnect }),
     ...(onDisconnect && { onDisconnect }),
     ...(beforeHandleMessage && { beforeHandleMessage }),

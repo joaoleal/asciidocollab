@@ -254,6 +254,17 @@ model {
         summary 'Caps connections, rooms and rate per user.'
         description 'Caps the connections, rooms and connection rate of each user.'
       }
+      awarenessGuard = module 'awareness-guard' {
+        #trust-boundary
+        summary 'Relays only well-formed presence of the signed-in user.'
+        description '''
+          Drops an awareness state that does not match its room's schema, names
+          another user than the connection signed in as, or uses a client id
+          bound to another user, before any peer draws it, and tells the sender
+          to move to a fresh id. Caps the client ids one connection may show and
+          bind, and records each id against the connection now publishing it.
+        '''
+      }
       roomSessions = module 'room-sessions' {
         summary 'One session row per open document.'
         description 'Keeps one session row per open document. While it exists, REST saves and deletes of that file are refused.'
@@ -286,6 +297,7 @@ model {
 
       wsServer -> authHook 'authorises each connection with'
       wsServer -> connectionLimit 'limits each user with'
+      wsServer -> awarenessGuard 'checks presence with'
       wsServer -> roomSessions 'opens and closes sessions with'
       wsServer -> persistence 'loads and stores through'
       wsServer -> anchorHints 'stores through'

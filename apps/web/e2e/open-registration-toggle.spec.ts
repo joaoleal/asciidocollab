@@ -45,14 +45,7 @@ test.describe('Open registration toggle', () => {
     const enabledButton = page.getByRole('button', { name: /enabled — click to disable/i });
     const disabledButton = page.getByRole('button', { name: /disabled — click to enable/i });
 
-    // Wait for the toggle to render in either state (concurrent tests may have changed it).
-    await expect(enabledButton.or(disabledButton)).toBeVisible({ timeout: 10_000 });
-
-    // Normalise to disabled state so the rest of the test is deterministic.
-    if (await enabledButton.isVisible()) {
-      await enabledButton.click();
-      await expect(disabledButton).toBeVisible({ timeout: 5000 });
-    }
+    await expect(disabledButton).toBeVisible({ timeout: 10_000 });
 
     // Enable it
     await disabledButton.click();
@@ -99,7 +92,6 @@ test.describe('Open registration toggle', () => {
   });
 
   test('open registration setting persists across page reload', async ({ page }) => {
-    // Set state via API (authoritative, not subject to concurrent-UI races).
     await loginAdminViaApi(page);
     await adminSetOpenRegistration(page, true);
 
@@ -111,19 +103,7 @@ test.describe('Open registration toggle', () => {
     // We navigate fresh so the server-rendered HTML reflects the DB value.
     await page.goto('/dashboard/admin/users');
     const enabledButton = page.getByRole('button', { name: /enabled — click to disable/i });
-    const disabledButton = page.getByRole('button', { name: /disabled — click to enable/i });
-    await expect(enabledButton.or(disabledButton)).toBeVisible({ timeout: 10_000 });
-
-    // If a concurrent test changed the setting between our API set and the page
-    // load, re-set via API and reload once — this is an environment race, not a
-    // persistence bug (the API check above already confirmed persistence).
-    if (await disabledButton.isVisible()) {
-      await adminSetOpenRegistration(page, true);
-      await page.reload();
-      await expect(enabledButton.or(disabledButton)).toBeVisible({ timeout: 5000 });
-    }
-
-    await expect(enabledButton).toBeVisible({ timeout: 5000 });
+    await expect(enabledButton).toBeVisible({ timeout: 10_000 });
   });
 
   test('open-registration-status endpoint is accessible without auth', async ({ page }) => {

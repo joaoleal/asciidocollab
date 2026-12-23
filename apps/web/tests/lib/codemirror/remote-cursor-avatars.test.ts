@@ -1,5 +1,4 @@
 /* @jest-environment jsdom */
-import { colorForUser } from '@/lib/collab/color-for-user';
 import { collectRemoteCarets, RemoteCaretWidget, readableTextColor } from '@/lib/codemirror/remote-cursor-avatars';
 
 // Stub the DiceBear generator so the widget test stays in jsdom (real DiceBear needs structuredClone)
@@ -12,7 +11,7 @@ jest.mock('@/lib/avatar-svg', () => ({
 
 interface FakeState {
   cursor?: { anchor?: unknown; head?: unknown } | null;
-  user?: unknown;
+  user?: { color?: string; name?: string; avatarKey?: string | null } | null;
 }
 
 // A resolver that treats a numeric endpoint as its own index and anything else as unlocatable.
@@ -29,26 +28,6 @@ describe('collectRemoteCarets', () => {
     expect(carets[0].clientId).toBe(2);
     expect(carets[0].index).toBe(3);
     expect(carets[0].user).toEqual({ color: '#0f0', name: 'Bea', avatarKey: 'bottts:2' });
-  });
-
-  test('reads an avatar key a peer published as a non-string as the default style', () => {
-    const states = new Map<number, FakeState>([[2, { cursor: { anchor: 0, head: 1 }, user: { name: 'Eve', avatarKey: 1 } }]]);
-    expect(collectRemoteCarets(states, 1, resolveByValue)[0].user.avatarKey).toBeNull();
-  });
-
-  test('falls back to the default name and colour when a peer publishes non-strings', () => {
-    const states = new Map<number, FakeState>([[2, { cursor: { anchor: 0, head: 1 }, user: { name: { first: 'Eve' }, color: 5 } }]]);
-    expect(collectRemoteCarets(states, 1, resolveByValue)[0].user).toEqual({ color: '#30bced', name: 'Anonymous', avatarKey: null });
-  });
-
-  test('falls back to the default name and colour when a peer publishes empty or non-colour strings', () => {
-    const states = new Map<number, FakeState>([[2, { cursor: { anchor: 0, head: 1 }, user: { name: '', color: 'not-a-colour' } }]]);
-    expect(collectRemoteCarets(states, 1, resolveByValue)[0].user).toEqual({ color: '#30bced', name: 'Anonymous', avatarKey: null });
-  });
-
-  test("derives a caret colour from the peer's id, as the presence ring does, when its own is unusable", () => {
-    const states = new Map<number, FakeState>([[2, { cursor: { anchor: 0, head: 1 }, user: { userId: 'u-eve', name: 'Eve', color: 'rgb(1,2,3)' } }]]);
-    expect(collectRemoteCarets(states, 1, resolveByValue)[0].user.color).toBe(colorForUser('u-eve').color);
   });
 
   test('skips entries with no cursor or a missing endpoint', () => {

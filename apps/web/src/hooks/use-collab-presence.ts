@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { readPeerUser } from '@/lib/collab/awareness-user';
+import type { AwarenessUser } from '@/lib/collab/awareness-user';
 
 /** A connected collaborator derived from a Yjs awareness entry. */
 export interface ParticipantPresence {
@@ -34,9 +34,9 @@ export interface AwarenessLike {
   /**
    * Returns all known client states keyed by client id.
    *
-   * @returns A map of awareness client id to its published state, unchecked.
+   * @returns A map of awareness client id to its published state.
    */
-  getStates(): Map<number, { user?: unknown }>;
+  getStates(): Map<number, { user?: AwarenessUser }>;
   /**
    * Subscribes to awareness changes.
    *
@@ -59,7 +59,7 @@ function collectParticipants(awareness: AwarenessLike): ParticipantPresence[] {
   for (const [clientId, state] of awareness.getStates()) {
     // A client MUST NOT render its own overlay/entry.
     if (clientId === awareness.clientID) continue;
-    const user = readPeerUser(state.user);
+    const { user } = state;
     if (!user) continue;
     // Dedupe the same application user across tabs to a single identity.
     if (seen.has(user.userId)) continue;
