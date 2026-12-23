@@ -13,7 +13,7 @@ import { rangeOf } from './text-ranges';
 import { documentOrderEvents, applyAttributeEvent, stripReservedAttributes } from './document-order';
 import { gatingScope } from '../render-intrinsics';
 import { parseIncludeLevelOffset } from './level-offset';
-import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, includedPartLength } from './include-selectors';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, selectIncludedPart } from './include-selectors';
 
 /** The include graph plus, per file, the attributes it inherits from its ancestors. */
 export interface IncludeGraphResult {
@@ -110,6 +110,16 @@ export function buildIncludeGraphWithInheritance(
   const chain = new Set<string>();
   // Whether a file was reached again on a path its cost does not hold for, so the bound is unknown.
   let unbounded = false;
+  // The size of each part an include takes, by file and attribute list: null for a file it cannot read.
+  const partSizes = new Map<string, number | null>();
+  const partSize = (fileId: string, attributeList: string): number | null => {
+    const key = `${fileId}\n${attributeList}`;
+    if (partSizes.has(key)) return partSizes.get(key) ?? null;
+    const content = readContent(fileId);
+    const size = content === null ? null : selectIncludedPart(content, attributeList).text.length;
+    partSizes.set(key, size);
+    return size;
+  };
 
   const walk = (fileId: string): IncludeCost => {
     // A file still being walked is an ancestor: the render refuses that include as a cycle.
@@ -180,10 +190,10 @@ export function buildIncludeGraphWithInheritance(
       const below = walk(resolved);
       // The render expands only a file it can read; a missing one costs nothing. It counts the part the
       // include takes, while what that part includes is bounded by what the whole file includes.
-      const included = readContent(resolved);
-      if (included === null) continue;
+      const size = partSize(resolved, match[2]);
+      if (size === null) continue;
       expansions += 1 + below.expansions;
-      characters += includedPartLength(included, match[2]) + below.characters;
+      characters += size + below.characters;
       depth = Math.max(depth, 1 + below.depth);
       for (const ancestor of below.cutAt) cutAt.add(ancestor);
     }

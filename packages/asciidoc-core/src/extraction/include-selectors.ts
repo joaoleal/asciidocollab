@@ -182,8 +182,11 @@ export function selectIncludedLines(source: string, attributes: string): string 
 export interface IncludedPart {
   /** The selected lines, joined. */
   readonly text: string;
-  /** The 1-based line in the file of each line of {@link IncludedPart.text}. */
-  readonly lineNumbers: readonly number[];
+  /**
+   * The 1-based line in the file of each line of {@link IncludedPart.text}; undefined when the part is
+   * the whole file, whose line `i` (0-based) is line `i + 1`.
+   */
+  readonly lineNumbers: readonly number[] | undefined;
 }
 
 /**
@@ -192,26 +195,15 @@ export interface IncludedPart {
  *
  * @param source - The included file's full text.
  * @param attributes - The include directive's attribute list.
- * @returns The selected text and the file line of each of its lines.
+ * @returns The selected text and the file line of each of its lines; the file as it is, with no line
+ *   numbers, when the include selects no lines or tags.
  */
 export function selectIncludedPart(source: string, attributes: string): IncludedPart {
-  let lines: NumberedLine[] = source.split('\n').map((text, index) => ({ text, number: index + 1 }));
   const ranges = parseIncludeLines(attributes);
-  if (ranges !== null) lines = selectLineRanges(lines, ranges);
   const tags = parseIncludeTags(attributes);
+  if (ranges === null && tags === null) return { text: source, lineNumbers: undefined };
+  let lines: NumberedLine[] = source.split('\n').map((text, index) => ({ text, number: index + 1 }));
+  if (ranges !== null) lines = selectLineRanges(lines, ranges);
   if (tags !== null) lines = selectTaggedLines(lines, tags);
   return { text: lines.map((line) => line.text).join('\n'), lineNumbers: lines.map((line) => line.number) };
-}
-
-/**
- * How many characters the part of `source` an include takes has, as {@link selectIncludedPart} would
- * select it. An include with no `lines=` or `tag(s)=` takes the whole file, so it costs no split.
- *
- * @param source - The included file's full text.
- * @param attributes - The include directive's attribute list (the text between `[` and `]`).
- * @returns The selected part's length in characters.
- */
-export function includedPartLength(source: string, attributes: string): number {
-  if (parseIncludeLines(attributes) === null && parseIncludeTags(attributes) === null) return source.length;
-  return selectIncludedPart(source, attributes).text.length;
 }

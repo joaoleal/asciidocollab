@@ -786,6 +786,21 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     expect(await read(chapterPath)).toBe(chapter);
   });
 
+  it('rewrites an image in the main file itself, whose walk counts the render\'s include limits exactly', async () => {
+    await useMainFile();
+    const partPath = FilePath.create('/docs/parts/part.adoc');
+    await fileNodeRepo.save(new FileNode(
+      FileNodeId.create('ee0e8400-e29b-41d4-a716-446655440022'), projectId, rootId, 'part.adoc', FileNodeType.create('file'), partPath,
+    ));
+    await write(mainPath, `= Main\n${'include::docs/parts/part.adoc[]\n'.repeat(MAX_INCLUDE_EXPANSIONS + 1)}\nimage::x.png[]\n`);
+    await write(partPath, 'Part.\n');
+
+    const result = await rewrite([['x.png', 'y.png']]);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(await read(mainPath)).toContain('image::y.png[]');
+  });
+
   it('reads and replays about a million lines and events of included files per rename, then warns', async () => {
     await setProjectImagesdir('images');
     // Each document's two renders replay the whole chapter; reading it once costs as many lines again.

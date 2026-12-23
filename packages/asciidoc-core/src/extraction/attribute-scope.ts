@@ -433,7 +433,6 @@ function attributeFolder(
       const includedId = includes.resolveInclude(fileId, substitutePathAttributes(event.match[1].trim(), attributes));
       if (includedId === null || chain.includes(includedId)) return;
       const shown = rendered && regions.isActive();
-      if (shown && includes.renderMayDropIncludes === true) unaffordable = true;
       if (shown && renderedExpansions >= MAX_INCLUDE_EXPANSIONS) return;
       const cutOff = (): void => {
         if (shown) unaffordable = true;
@@ -446,6 +445,7 @@ function attributeFolder(
       const part = parsedParts.partOf(includedId, event.match[2], includes.readContent);
       // The render expands no file it cannot read, and counts none against its limits.
       if (part === null) return;
+      if (shown && includes.renderMayDropIncludes === true) unaffordable = true;
       // Nor one that would take its included characters past their limit: it drops that include too.
       if (part !== 'refused' && shown && renderedCharacters + part.characters > MAX_INCLUDED_CHARACTERS) return;
       if (part === 'refused' || replayed + part.events.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.events.length)) {

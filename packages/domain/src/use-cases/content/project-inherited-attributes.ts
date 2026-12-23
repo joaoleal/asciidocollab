@@ -99,12 +99,13 @@ export function projectInheritedScopes(
     return sandboxed.ok ? (byPath.get(sandboxed.path) ?? null) : null;
   };
 
+  // The walk of the file the render starts from counts its limits exactly; only another file's may not.
   const readerOf = (renderMayDropIncludes: boolean) => (fileId: string): IncludedFileReader => ({
     fileId,
     readContent,
     resolveInclude,
     seedAttributes: gating,
-    renderMayDropIncludes,
+    renderMayDropIncludes: renderMayDropIncludes && fileId !== mainFileId,
   });
   // With no main file each document renders on its own, and its walk counts the render's limits as it does.
   if (mainFileId === null || !byId.has(mainFileId)) return { attributes: new Map(), unsets: new Map(), includesOf: readerOf(false) };

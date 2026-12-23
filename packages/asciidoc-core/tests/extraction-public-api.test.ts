@@ -741,6 +741,14 @@ describe('resolveRenderedPositionsAt in a file the render may reach past its inc
     expect(position.complete).toBe(false);
   });
 
+  test('keeps a position below an include of a missing file complete, as the render expands none', () => {
+    const text = 'include::missing.adoc[]\nimage::x.png[]\n';
+    const [position] = resolveRenderedPositionsAt(text, [text.indexOf('image::')], {
+      includes: { fileId: 'ch.adoc', readContent: () => null, resolveInclude: (_from, target) => target, renderMayDropIncludes: true },
+    });
+    expect(position.complete).toBe(true);
+  });
+
   test('keeps it complete when the render keeps every include', () => {
     expect(walk(false).complete).toBe(true);
   });
