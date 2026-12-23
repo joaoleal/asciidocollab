@@ -2,6 +2,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import type { ProjectAgentPolicy as ProjectAgentPolicyRow } from '@prisma/client';
 import { AgentClientId, ProjectAgentPolicy, ProjectId, UserId } from '@asciidocollab/domain';
 import type { ProjectAgentPolicyRepository } from '@asciidocollab/domain';
+import { serializable } from '../serializable-transaction';
 
 /**
  * Reads the stored client list: null for "every approved client", otherwise an array of ids.
@@ -66,6 +67,34 @@ export class PrismaProjectAgentPolicyRepository implements ProjectAgentPolicyRep
    * @throws {Error} Only on a storage failure.
    */
   async save(policy: ProjectAgentPolicy): Promise<void> {
+    await this.store(this.prisma, policy);
+  }
+
+  /**
+   * Reads, changes and stores the policy in one serializable transaction, which runs again on what another
+   * writer stored when one got there first.
+   *
+   * @param projectId - Whose policy is changed.
+   * @param apply - Computes the changed policy from the stored one, or from null.
+   * @returns The policy before and after.
+   * @throws {DatabaseContentionError} When it keeps losing against concurrent writers.
+   * @throws {Error} What `apply` throws, or on another storage failure.
+   */
+  async change<T extends ProjectAgentPolicy | null>(
+    projectId: ProjectId,
+    apply: (stored: ProjectAgentPolicy | null) => T,
+  ): Promise<{ before: ProjectAgentPolicy | null; after: T }> {
+    return serializable(this.prisma, async (transaction) => {
+      const row = await transaction.projectAgentPolicy.findUnique({ where: { projectId: projectId.value } });
+      const before = row === null ? null : toDomain(row);
+      const after = apply(before);
+      if (after !== null && after !== before) await this.store(transaction, after);
+      return { before, after };
+    });
+  }
+
+  /** Inserts or replaces the row of a policy. */
+  private async store(client: Pick<PrismaClient, 'projectAgentPolicy'>, policy: ProjectAgentPolicy): Promise<void> {
     const clients = policy.allowedClientIds;
     const data = {
       mode: policy.mode,
@@ -79,7 +108,7 @@ export class PrismaProjectAgentPolicyRepository implements ProjectAgentPolicyRep
       allowedClientIds: clients === null ? Prisma.DbNull : clients.map((id) => id.value),
       updatedById: policy.updatedById?.value ?? null,
     };
-    await this.prisma.projectAgentPolicy.upsert({
+    await client.projectAgentPolicy.upsert({
       where: { projectId: policy.projectId.value },
       create: { projectId: policy.projectId.value, ...data },
       update: data,

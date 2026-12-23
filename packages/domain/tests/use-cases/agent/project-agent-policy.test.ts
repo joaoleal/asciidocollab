@@ -618,6 +618,21 @@ function fallback(world: PolicyWorld): AgentPolicyGitFallback {
   });
 }
 
+describe('two owners changing the policy at once', () => {
+  it('keeps agents off when one turns them off while the other changes another choice', async () => {
+    const world = await policyWorld();
+    await world.policies.save(ProjectAgentPolicy.defaultFor(PROJECT, DEFAULTS).change({ mode: 'ALLOWED' }, { gitConnected: false, by: OWNER, at: NOW }));
+    const update = new UpdateAgentPolicyUseCase(world.policy);
+
+    await Promise.all([
+      update.execute({ actorId: OWNER, projectId: PROJECT, change: { mode: 'DISABLED' } }),
+      update.execute({ actorId: OWNER, projectId: PROJECT, change: { allowNewFiles: false } }),
+    ]);
+
+    expect(await world.policies.findByProject(PROJECT)).toMatchObject({ mode: 'DISABLED', allowNewFiles: false });
+  });
+});
+
 describe('AgentPolicyGitFallback', () => {
   it('stores the reviewed equivalents, announces them and tells the members with agents', async () => {
     const world = await policyWorld();

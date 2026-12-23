@@ -48,11 +48,8 @@ export class AgentPolicyGitFallback {
    */
   async afterDisconnect(projectId: ProjectId): Promise<boolean> {
     const { policies, grants, projects, events, notifyUsers, clock, logger } = this.dependencies;
-    const stored = await policies.findByProject(projectId);
-    if (stored === null) return false;
-    const reset = stored.resetForNoGit(clock.now());
-    if (reset === stored) return false;
-    await policies.save(reset);
+    const { before, after } = await policies.change(projectId, (stored) => stored?.resetForNoGit(clock.now()) ?? null);
+    if (after === before) return false;
     events.publish(projectId, { type: 'agent-policy-changed' });
     const recipients: UserId[] = [];
     for (const grant of await grants.listLiveForProject(projectId)) {

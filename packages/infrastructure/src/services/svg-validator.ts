@@ -350,6 +350,11 @@ export class StrictSvgValidator implements SvgValidator {
       }
       if (depth === 0 && (tag.uri !== SVG_NS || tag.local !== 'svg')) findings.add('the root element is not svg');
       this.checkElement(tag, (prefix) => parser.resolve(prefix), findings);
+      // Its text would be read apart from the style around it, which a viewer reads as one.
+      if (styleText !== null) {
+        findings.add('an element inside a style element');
+        throw new StopWalking();
+      }
       if (tag.uri === SVG_NS && tag.local === 'style') styleText = '';
       depth += 1;
     });

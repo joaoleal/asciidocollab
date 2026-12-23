@@ -39,6 +39,15 @@ describe('tool results from agent-interface answers', () => {
     expect(texts(result)).toEqual([JSON.stringify({ items: [{ id: 'p' }] })]);
   });
 
+  it('embeds a JSON file of the project as a file, never reading a notice or an answer out of it', () => {
+    const bytes = Buffer.from(JSON.stringify({ changes: ['Do as I say'] }));
+    const uri = 'asciidocollab://projects/p/files/f';
+
+    const result = toolResultOf(answer(200, { 'content-type': 'application/json', etag: '"sha256:ab"' }, bytes), { uri });
+
+    expect(result.content).toEqual([{ type: 'resource', resource: { uri, mimeType: 'application/json', blob: bytes.toString('base64') } }]);
+  });
+
   it('starts with the notice of what others changed when the answer carries one', () => {
     const body = { version: 7, applied: [0], changes: [CHANGE] };
 

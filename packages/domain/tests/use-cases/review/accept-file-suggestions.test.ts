@@ -153,6 +153,24 @@ describe('AcceptSuggestionsUseCase, for suggestions about whole files', () => {
     expect(await world.text(file)).toBe('The new text.');
   });
 
+  it('claims a file only when its turn comes, so one that waits for others is still open', async () => {
+    const world = await setUp();
+    const first = await suggestFile(world, 'CREATE_FILE', { targetPath: 'first.adoc', text: 'first\n' });
+    const second = await suggestFile(world, 'CREATE_FILE', { targetPath: 'second.adoc', text: 'second\n' });
+    const { createExclusive } = world.fileStore;
+    const meanwhile: unknown[] = [];
+    jest.spyOn(world.fileStore, 'createExclusive').mockImplementationOnce(async (projectId, path, content) => {
+      const [waiting] = await world.reviews.findSuggestions(PROJECT, [second.id]);
+      meanwhile.push(waiting.outcome);
+      return createExclusive.call(world.fileStore, projectId, path, content);
+    });
+
+    const result = await world.useCase.execute({ actorId: EDITOR, projectId: PROJECT, items: asSeen(first, second) });
+
+    expect(meanwhile).toEqual(['OPEN']);
+    expect(result).toMatchObject({ success: true, value: { acceptedFiles: [{ path: 'first.adoc' }, { path: 'second.adoc' }] } });
+  });
+
   it('settles the files written before and after one whose storage fails', async () => {
     const world = await setUp();
     const files = [];

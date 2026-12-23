@@ -84,6 +84,9 @@ answers `invalid_grant` and leaves the code to the client it was issued for. Of 
 one is the use. A later exchange that passes every check is a reuse: it answers `invalid_grant` and revokes the grant
 (`CODE_REUSE`).
 
+A refresh or an exchange for a paused grant answers `503 temporarily_unavailable`: the tokens stay good and work again
+once it is resumed, so it neither spends the refresh token nor counts as a failed authentication.
+
 Success: `{ access_token, token_type: "DPoP", expires_in: 600, refresh_token, scope, authorization_details }`.
 Rate limit: `token`, and the failed-authentication limit (a wrong client, code, refresh or subject token), both per
 address. The failure count is one per address, shared with `revoke`, `introspect` and the agent interface. A request from an address in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` counts under the agent address the MCP

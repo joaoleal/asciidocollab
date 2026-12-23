@@ -90,7 +90,7 @@ export async function checkUpload(
     }
     return { success: true, value: undefined };
   }
-  return dependencies.validation.check(mediaType.value, bytes);
+  return dependencies.validation.check(mediaType.value, bytes, path);
 }
 
 /**
@@ -244,7 +244,7 @@ export class StageAgentAsset {
     if (!allowed.success) return allowed;
     const mediaType = declaredType(input.mediaType);
     if (!mediaType.success) return mediaType;
-    const checked = await this.dependencies.validation.check(mediaType.value.value, bytes);
+    const checked = await this.dependencies.validation.check(mediaType.value.value, bytes, null);
     if (!checked.success) return checked;
     const { grant } = allowed.value;
     // Every staged file takes disk for a day, so each counts against the day like a change.
@@ -326,7 +326,7 @@ export class ReplaceAgentBinary {
     if (tooLarge !== null) return { success: false, error: tooLarge };
     const mediaType = declaredType(input.mediaType);
     if (!mediaType.success) return mediaType;
-    const checked = await this.dependencies.validation.check(mediaType.value.value, bytes);
+    const checked = await this.dependencies.validation.check(mediaType.value.value, bytes, agentPath(file));
     if (!checked.success) return checked;
     const path = agentPath(file);
     const hold: HoldForApproval = (decision) =>

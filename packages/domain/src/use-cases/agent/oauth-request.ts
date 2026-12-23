@@ -86,6 +86,15 @@ export async function refuseWhileAgentsOff(settings: InstanceAgentSettings): Pro
 }
 
 /**
+ * Refuses a token request whose grant is paused: its tokens are good again once it is resumed.
+ *
+ * @returns A `temporarily_unavailable` error.
+ */
+export function refuseWhilePaused<T>(): Result<T, AgentOAuthError> {
+  return oauthFailure('temporarily_unavailable', 'This access is paused. Keep the tokens and try again later.');
+}
+
+/**
  * Parses a space-separated `scope` parameter.
  *
  * @param scope - The parameter, or undefined when absent.

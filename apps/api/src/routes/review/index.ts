@@ -578,7 +578,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       const { members, agents } = result.value;
       return {
         data: {
-          members: members.map(({ id, displayName, avatarKey }) => ({ id: id.value, displayName, avatarKey })),
+          members: members.map(({ id, displayName, avatarKey, email }) => ({ id: id.value, displayName, avatarKey, email: email.value })),
           agents: agents.map((agent) => toReviewAgentDto(agent)),
         },
       };

@@ -60,6 +60,8 @@ export function browserEventStreams<Event>(app: FastifyInstance): ServeBrowserEv
 
   return async (request, reply, subscribe, options = {}) => {
     const { raw } = reply;
+    // Someone who left while they were being signed in is past telling: their `close` came before anybody listened.
+    if (raw.destroyed) return reply;
     raw.setHeader('Content-Type', 'text/event-stream');
     raw.setHeader('Cache-Control', 'no-cache');
     raw.setHeader('Connection', 'keep-alive');

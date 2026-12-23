@@ -74,8 +74,8 @@ export interface AgentRequestStateDto {
 
 /** Whom a comment or a task in a project can be addressed to. */
 export interface MentionCandidatesDto {
-  /** Matching members, by name. */
-  members: ReviewUserDto[];
+  /** Matching members, by name; the address tells apart two of the same name. */
+  members: (ReviewUserDto & { email: string })[];
   /** Matching connected agents, by name. */
   agents: ReviewAgentDto[];
 }

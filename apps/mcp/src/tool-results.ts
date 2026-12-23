@@ -91,13 +91,15 @@ function nextCursor(link: string | null): string | null {
  *
  * @param response - The agent interface's answer.
  * @param options - Where a binary answer comes from.
- * @param options.uri - The resource URI an embedded binary file is given.
+ * @param options.uri - The resource URI an embedded binary file is given; set when the answer is a file's content.
  * @returns The content blocks to answer the tool call with, marked as an error for a 4xx or 5xx.
  */
 export function toolResultOf(response: AgentApiResponse, options: { uri?: string } = {}): ToolResult {
   const contentType = response.headers.get('content-type') ?? '';
   const error = response.status >= 400;
-  const body = isJson(contentType) ? parsed(response.body) : undefined;
+  const storedFile = options.uri !== undefined && !error && (response.headers.get('etag') ?? '').includes('sha256:');
+  // A project's own JSON file is data like any other, never an answer of the agent interface.
+  const body = isJson(contentType) && !storedFile ? parsed(response.body) : undefined;
   const content: ToolContent[] = [];
   const notice = changesNotice(body, response.headers.get('agent-changes'));
   if (notice !== null) content.push({ type: 'text', text: notice });

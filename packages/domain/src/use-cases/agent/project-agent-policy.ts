@@ -168,15 +168,21 @@ export class UpdateAgentPolicyUseCase {
       );
       return { success: false, error: new PermissionDeniedError('Permission denied', POLICY_RESOURCE, projectId.value, 'not_owner') };
     }
-    const before = await readPolicy(this.dependencies, projectId);
+    const { policy: current, gitConnected } = await readPolicy(this.dependencies, projectId);
     let policy: ProjectAgentPolicy;
+    let from = current.mode;
     try {
-      policy = before.policy.change(command.change, { gitConnected: before.gitConnected, by: actorId, at: clock.now() });
+      // Changed from what is stored at that moment: another owner may have changed another choice since the read.
+      const { after } = await policies.change(projectId, (stored) => {
+        const base = stored ?? current;
+        from = base.mode;
+        return base.change(command.change, { gitConnected, by: actorId, at: clock.now() });
+      });
+      policy = after;
     } catch (error) {
       if (error instanceof AgentPolicyNeedsGitError) return { success: false, error };
       throw error;
     }
-    await policies.save(policy);
     if (policy.mode === 'DISABLED') await this.stopAgents(projectId, actorId, context);
     this.dependencies.events.publish(projectId, { type: 'agent-policy-changed' });
     await recordAuditSuccess(
@@ -187,13 +193,13 @@ export class UpdateAgentPolicyUseCase {
         action: AUDIT_AGENT_POLICY_CHANGED,
         resourceType: POLICY_RESOURCE,
         resourceId: projectId.value,
-        metadata: { from: before.policy.mode, to: policy.mode, changed: Object.keys(command.change) },
+        metadata: { from, to: policy.mode, changed: Object.keys(command.change) },
         context,
       },
       logger,
     );
     await this.notifyMembers(projectId, project.name.value, actorId, policy);
-    return { success: true, value: { policy, gitConnected: before.gitConnected } };
+    return { success: true, value: { policy, gitConnected } };
   }
 
   /**

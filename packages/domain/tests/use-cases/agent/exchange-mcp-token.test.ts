@@ -280,7 +280,7 @@ describe('ExchangeMcpTokenUseCase', () => {
     await world.settings.setMode('off');
     const off = await exchange(world, mcpToken, { subjectDpop: mcpProof(mcpToken, { jti: 'mcp-request-2' }) });
 
-    expect(failure(paused)).toBe('invalid_grant');
+    expect(failure(paused)).toBe('temporarily_unavailable');
     expect(failure(off)).toBe('refused:instance_setting');
   });
 });

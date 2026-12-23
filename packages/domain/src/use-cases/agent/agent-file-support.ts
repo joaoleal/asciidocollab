@@ -122,6 +122,26 @@ export function namedPath(raw: string): Result<AgentNamedPath, ValidationError> 
   };
 }
 
+/** Reads the extension of a path's name in lower case, empty when it has none. */
+function extensionOf(path: string): string {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  return dot <= 0 ? '' : name.slice(dot + 1).toLowerCase();
+}
+
+/**
+ * Tells whether a new name would make a browser run a file it did not run before, as a page or a drawing:
+ * no check looked at its content for that.
+ *
+ * @param from - Its path now.
+ * @param to - Its path afterwards.
+ * @returns True for a move an agent may not make.
+ */
+export function becomesActiveFormat(from: string, to: string): boolean {
+  const extension = extensionOf(to);
+  return ACTIVE_FORMAT_EXTENSIONS.has(extension) && extension !== extensionOf(from);
+}
+
 /**
  * Tells whether an agent may create a text file at a path: not one of a binary format, which is uploaded
  * and checked as bytes, and not one a browser would run as a page.
@@ -130,10 +150,7 @@ export function namedPath(raw: string): Result<AgentNamedPath, ValidationError> 
  * @returns True for a path a text file may have.
  */
 export function isTextFilePath(path: string): boolean {
-  const name = path.slice(path.lastIndexOf('/') + 1);
-  const dot = name.lastIndexOf('.');
-  const extension = dot <= 0 ? '' : name.slice(dot + 1).toLowerCase();
-  return !isBinaryFormatPath(path) && !ACTIVE_FORMAT_EXTENSIONS.has(extension);
+  return !isBinaryFormatPath(path) && !ACTIVE_FORMAT_EXTENSIONS.has(extensionOf(path));
 }
 
 /**

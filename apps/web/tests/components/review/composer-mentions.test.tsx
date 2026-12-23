@@ -4,8 +4,8 @@ import { CommentComposer } from '@/components/review/composer';
 const anchor = { quote: { prefix: '', exact: 'x', suffix: '' }, lineHint: 1 };
 const CANDIDATES = {
   members: [
-    { id: 'u1', displayName: 'Ana', avatarKey: null },
-    { id: 'u2', displayName: 'Ana Silva', avatarKey: null },
+    { id: 'u1', displayName: 'Ana', avatarKey: null, email: 'ana@example.com' },
+    { id: 'u2', displayName: 'Ana Silva', avatarKey: null, email: 'silva@example.com' },
   ],
   agents: [{ grantId: 'g1', agentName: 'Writer', userName: 'Ana' }],
 };
@@ -96,6 +96,26 @@ describe('naming someone in a comment', () => {
     fireEvent.click(screen.getByTestId('review-composer-submit'));
     await waitFor(() => expect(written()).toHaveLength(2));
     expect(written()[1]).toEqual({ body: 'nobody' });
+  });
+
+  it('tells two people of the same name apart, and names the one picked last or both', async () => {
+    const members = ['one', 'two'].map((id) => ({ id, displayName: 'Ana Silva', avatarKey: null, email: `${id}@example.com` }));
+    fetchMock.mockImplementation(async (url: string) => answer(url.includes('/mention-candidates') ? { members, agents: [] } : {}));
+    render(<CommentComposer mode="reply" projectId="p1" rootId="r1" />);
+    const pick = async (value: string, email: string) => {
+      type(value);
+      fireEvent.click(await screen.findByRole('option', { name: `Ana Silva ${email}` }));
+    };
+    await pick('@ana', 'one@example.com');
+    await pick('@ana', 'two@example.com');
+    fireEvent.click(screen.getByTestId('review-composer-submit'));
+    await waitFor(() => expect(written()).toEqual([{ body: '@Ana Silva', mentions: [{ userId: 'two' }] }]));
+
+    await pick('@ana', 'one@example.com');
+    await pick('@Ana Silva and @ana', 'two@example.com');
+    fireEvent.click(screen.getByTestId('review-composer-submit'));
+    await waitFor(() => expect(written()).toHaveLength(2));
+    expect(written()[1]).toEqual({ body: '@Ana Silva and @Ana Silva', mentions: [{ userId: 'one' }, { userId: 'two' }] });
   });
 
   it('opens for no address: an @ inside a word names nobody', async () => {

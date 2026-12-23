@@ -27,6 +27,9 @@ export const ALLOWED_UPLOAD_MEDIA_TYPES: ReadonlySet<string> = new Set([
 /** The SVG media type, whose files are also checked against the safe subset. */
 const SVG = 'image/svg+xml';
 
+/** Names every program opens as SVG, whatever type the file was sent as. */
+const SVG_NAME = /\.svgz?$/i;
+
 /** What the checks read. */
 export interface UploadValidationDependencies {
   /** Tells whether bytes are what their type says. */
@@ -53,7 +56,7 @@ export function mediaTypeEssence(mediaType: string): string {
  * The one check every binary file passes before it is kept, whoever sends it: a person's upload, an agent's
  * upload, a staged asset, a binary replacement and an accepted binary suggestion. The size comes first, so
  * nothing larger than the limit is looked into; then the type must be accepted, the bytes must bear it out,
- * and an SVG must use only the safe subset. The file is never changed.
+ * and an SVG, by its type or its name, must use only the safe subset. The file is never changed.
  */
 export class UploadValidation {
   /**
@@ -78,11 +81,12 @@ export class UploadValidation {
    *
    * @param mediaType - The type it is declared as.
    * @param bytes - The whole file.
+   * @param path - Where it goes, or null while nobody has said; a file named as SVG is checked as one.
    * @returns Success; that it is larger than the limit; or that its type is not accepted, does not match
    *   its bytes, or is an unsafe SVG, with the reasons.
    * @throws {Error} Only on a storage failure.
    */
-  async check(mediaType: string, bytes: Uint8Array): Promise<Result<void, UnsupportedMediaTypeError | UploadTooLargeError>> {
+  async check(mediaType: string, bytes: Uint8Array, path: string | null): Promise<Result<void, UnsupportedMediaTypeError | UploadTooLargeError>> {
     const limit = await this.limitBytes();
     if (bytes.length > limit) return { success: false, error: new UploadTooLargeError(limit) };
     const essence = mediaTypeEssence(mediaType);
@@ -92,7 +96,7 @@ export class UploadValidation {
     if (!this.dependencies.sniffer.matches(essence, bytes)) {
       return { success: false, error: new UnsupportedMediaTypeError([`its content is not ${essence}`]) };
     }
-    if (essence === SVG) {
+    if (essence === SVG || (path !== null && SVG_NAME.test(path))) {
       const verdict = this.dependencies.svgValidator.validate(bytes);
       if (!verdict.safe) return { success: false, error: new UnsupportedMediaTypeError(verdict.reasons) };
     }

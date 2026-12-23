@@ -503,6 +503,8 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       api.close();
       if (error instanceof Refusal) throw error;
       if (error instanceof ExchangeRefusedError && error.status < 500) throw new Refusal(401, 'invalid_token', true);
+      // A paused grant works again later: the assistant keeps its token and may ask again.
+      if (error instanceof ExchangeRefusedError && error.code === 'temporarily_unavailable') throw new Refusal(503);
       logger.warn({ err: error instanceof Error ? error.message : 'unknown' }, 'the token exchange failed');
       throw new Refusal(502);
     }
@@ -516,7 +518,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    */
   const sessionHost = (session: Session): ResourceHost => {
     const endOnRefusal = (error: unknown): never => {
-      if (error instanceof ExchangeRefusedError) setImmediate(() => closeSession(session));
+      if (error instanceof ExchangeRefusedError && error.status < 500) setImmediate(() => closeSession(session));
       throw error;
     };
     return {

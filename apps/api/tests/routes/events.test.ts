@@ -338,6 +338,25 @@ describe('GET /projects/:projectId/events', () => {
     await app.close();
   });
 
+  it('subscribes nobody for a client that left while its membership was looked up', async () => {
+    const app = await buildTestServer(true);
+    const subscribe = jest.spyOn(app.fileTreeEventBus, 'subscribe');
+    const lookup = Promise.withResolvers<ProjectMember | null>();
+    jest.mocked(app.repos.projectMember.findByCompositeKey).mockReturnValue(lookup.promise);
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+    const leaving = new AbortController();
+    const abandoned = fetch(`${address}/projects/${PROJECT_ID}/events`, { signal: leaving.signal });
+    await waitUntil(() => jest.mocked(app.repos.projectMember.findByCompositeKey).mock.calls.length > 0);
+    leaving.abort();
+    await expect(abandoned).rejects.toThrow();
+    await waitUntil(() => openReplies[0].destroyed);
+    lookup.resolve(member());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(subscribe).not.toHaveBeenCalled();
+    await app.close();
+  });
+
   it('ends open streams so the server can close while clients are still connected', async () => {
     const app = await buildTestServer(true);
     const address = await app.listen({ port: 0, host: '127.0.0.1' });

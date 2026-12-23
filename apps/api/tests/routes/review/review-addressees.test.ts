@@ -161,7 +161,7 @@ describe('GET mention candidates', () => {
     const app = await buildServer({ agent: { candidates } });
     const response = await app.inject({ method: 'GET', url: `${candidatesUrl}?q=r` });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ data: { members: [{ id: ASSIGNEE_ID, displayName: 'Rui', avatarKey: null }], agents: [WRITER_DTO] } });
+    expect(response.json()).toEqual({ data: { members: [{ id: ASSIGNEE_ID, displayName: 'Rui', avatarKey: null, email: 'rui@example.com' }], agents: [WRITER_DTO] } });
     expect(candidates).toHaveBeenCalledWith(expect.objectContaining({ query: 'r' }));
     await app.close();
   });

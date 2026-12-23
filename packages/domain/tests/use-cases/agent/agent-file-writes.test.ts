@@ -303,6 +303,14 @@ describe('MoveAgentFile', () => {
     expect(agentEvents(world)).toEqual([{ type: 'agent-file-changed', change: 'moved', fileNodeId: file.value, grantId: GRANT.value, approved: false }]);
   });
 
+  it.each(['draft.svg', 'draft.html'])('does not turn a file into %s, whose content nobody checked for that', async (name) => {
+    const world = await fileWorld({ policy: WITHOUT });
+    const file = await world.binaryFile(PROJECT, 'draft.bin', Buffer.from('<svg/>'), 800);
+    const result = await move(world, file, name);
+    expect(result.success ? null : result.error).toBeInstanceOf(ValidationError);
+    expect(await world.nodeAt('draft.bin')).toBeDefined();
+  });
+
   it('moves and renames in one step, so a file of the old name in the new folder is no obstacle', async () => {
     const world = await fileWorld({ policy: WITHOUT });
     await world.folder('images', 700);

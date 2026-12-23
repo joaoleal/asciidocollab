@@ -12,6 +12,7 @@ import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import {
   authorizeFileWrite,
+  becomesActiveFormat,
   isTextFilePath,
   keepForApproval,
   namedPath,
@@ -231,6 +232,9 @@ export class MoveAgentFile {
     if (file === null) return notFound();
     const path = agentPath(file);
     if (named.value.relative === path) return { success: false, error: new ValidationError('The file is at that path already') };
+    if (becomesActiveFormat(path, named.value.relative)) {
+      return { success: false, error: new ValidationError('A file is not renamed into a format a browser runs') };
+    }
     const folder = await folderOf(this.dependencies, projectId, named.value);
     if (folder === null) return notFound();
     const taken = await takenAt(this.dependencies, projectId, named.value);

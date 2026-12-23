@@ -15,7 +15,7 @@ import type { RequestContext } from '../../types/request-context';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import { recordAuditSuccess } from '../audit-recording';
 import type { IssueAgentTokensUseCase, IssuedAgentTokens } from './issue-agent-tokens';
-import { authenticateClient, oauthFailure, refuseUnauthorizedClient, refuseWhileAgentsOff } from './oauth-request';
+import { authenticateClient, oauthFailure, refuseUnauthorizedClient, refuseWhileAgentsOff, refuseWhilePaused } from './oauth-request';
 import type { ClientCredentials } from './oauth-request';
 
 /** A token request with `grant_type=refresh_token`. */
@@ -56,8 +56,8 @@ export interface RefreshAgentTokenDependencies {
  * Renews an agent's tokens: the refresh token is replaced by a new one in the same family, atomically,
  * so one of two concurrent renewals wins. A refresh token presented after it was replaced means it was
  * copied, so the grant is revoked (`REFRESH_REUSE`); one presented with a key other than the one it is
- * bound to revokes the grant too (`KEY_MISMATCH`). A grant that is paused or expired keeps its refresh
- * token unspent and the request is refused.
+ * bound to revokes the grant too (`KEY_MISMATCH`). An expired grant is refused, and
+ * a paused one for as long as it is paused; both keep their refresh token unspent.
  */
 export class RefreshAgentTokenUseCase {
   /**
@@ -90,6 +90,7 @@ export class RefreshAgentTokenUseCase {
       await this.end(grant.id, 'KEY_MISMATCH', command.context);
       return invalid;
     }
+    if (grant.isPausedAt(now)) return refuseWhilePaused();
     if (!grant.isUsableAt(now)) return invalid;
     const rotation = await this.deps.tokens.rotateRefresh(hash, now);
     if (rotation.outcome === 'reused') {

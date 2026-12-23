@@ -394,6 +394,16 @@ export class AgentGrant {
   }
 
   /**
+   * Tells whether the grant is only paused, so that it can work again.
+   *
+   * @param at - The moment of the request.
+   * @returns True while `PAUSED` and before `expiresAt`.
+   */
+  isPausedAt(at: Date): boolean {
+    return this.state === 'PAUSED' && at.getTime() < this.expiresAt.getTime();
+  }
+
+  /**
    * Records that the agent used the grant, at most once a minute so a busy agent does not write the
    * grant on every request.
    *

@@ -226,7 +226,7 @@ export class BinaryReplaceExecutor implements PendingActionExecutor {
     if (!allowed.success) return allowed.error;
     const { mediaType, bytes } = staged.value;
     // The bytes are checked again: the checks or the limit may have changed in the day they waited.
-    const checked = await this.dependencies.validation.check(mediaType.value, bytes);
+    const checked = await this.dependencies.validation.check(mediaType.value, bytes, request.path);
     if (!checked.success) return failureOf(checked.error);
     const write = { file: file.value, baseSha256: request.baseSha256, mediaType, bytes, grant: allowed.value.grant, approval: approvalOf(approved), ...contextOf(approved) };
     const replaced = await replaceFile(this.dependencies, write);

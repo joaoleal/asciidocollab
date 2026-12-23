@@ -181,6 +181,15 @@ describe('AgentGrant', () => {
   });
 
   describe('pausing, resuming and revoking', () => {
+    it('is paused only until it is resumed, revoked or expired', () => {
+      const paused = build().pause('USER', later(1));
+      expect(paused.isPausedAt(later(2))).toBe(true);
+      expect(paused.isPausedAt(paused.expiresAt)).toBe(false);
+      expect(paused.resume(later(2)).isPausedAt(later(3))).toBe(false);
+      expect(paused.revoke('USER', later(2)).isPausedAt(later(3))).toBe(false);
+      expect(build().isPausedAt(later(1))).toBe(false);
+    });
+
     it('pauses an active grant with its reason and resumes it', () => {
       const paused = build().pause('QUOTA', later(1));
       expect(paused.state).toBe('PAUSED');

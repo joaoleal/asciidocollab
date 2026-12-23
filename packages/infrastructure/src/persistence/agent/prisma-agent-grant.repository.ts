@@ -364,7 +364,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
 
   /**
    * Revokes each unrevoked grant matching a filter with its own conditional update, so a grant another
-   * process revoked first is left out.
+   * process revoked first, or one that no longer matches because its agent just used it, is left out.
    *
    * @param where - Which grants.
    * @param reason - Why.
@@ -383,7 +383,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
     const revoked: string[] = [];
     for (const { id } of candidates) {
       const result = await this.prisma.agentGrant.updateMany({
-        where: { id, state: { not: 'REVOKED' } },
+        where: { ...where, id, state: { not: 'REVOKED' } },
         data: { state: 'REVOKED', pauseReason: null, pausedAt: null, revokedReason: reason, updatedAt: at },
       });
       if (result.count === 1) revoked.push(id);

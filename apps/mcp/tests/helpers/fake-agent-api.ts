@@ -129,6 +129,8 @@ export class FakeAgentApi {
   nonce = 'nonce-1';
   /** Revoked MCP tokens: their exchanged tokens are refused too. */
   private readonly revoked = new Set<string>();
+  /** Whether exchanges are refused as for a paused grant. */
+  private paused = false;
   private readonly mcpTokens = new Map<string, McpTokenRecord>();
   private readonly exchanged = new Map<string, ExchangedRecord>();
   private readonly seenJti = new Set<string>();
@@ -191,6 +193,15 @@ export class FakeAgentApi {
    */
   revokeMcpToken(token: string): void {
     this.revoked.add(token);
+  }
+
+  /**
+   * Refuses, or accepts again, every exchange as the API does for a paused grant.
+   *
+   * @param paused - Whether the grants are paused.
+   */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
   }
 
   /**
@@ -298,6 +309,7 @@ export class FakeAgentApi {
       !this.seenJti.has(`forwarded:${forwarded.jti}`);
     if (!valid || record === undefined || forwarded === null) return answer(400, { error: 'invalid_grant', error_description: 'The subject token or its DPoP proof is invalid.' });
     this.seenJti.add(`forwarded:${forwarded.jti}`);
+    if (this.paused) return answer(503, { error: 'temporarily_unavailable' });
     const token = `exchanged-${randomUUID()}`;
     this.exchanged.set(token, {
       grantId: record.grantId,

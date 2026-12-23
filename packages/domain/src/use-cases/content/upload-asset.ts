@@ -114,7 +114,7 @@ export class UploadAssetUseCase {
       const limit = await this.validation.limitBytes();
       if (bytes.length > limit) return { success: false, error: new UploadTooLargeError(limit) };
     } else {
-      const checked = await this.validation.check(mimeType.value, bytes);
+      const checked = await this.validation.check(mimeType.value, bytes, filename);
       if (!checked.success) return checked;
     }
 
@@ -197,7 +197,7 @@ export class UploadAssetUseCase {
     if ((await this.assetRepo.findById(fileNodeId)) === null) {
       return { success: false, error: new ValidationError('Only a binary file can be replaced; change a text file with edits') };
     }
-    const checked = await this.validation.check(mimeType.value, bytes);
+    const checked = await this.validation.check(mimeType.value, bytes, node.path.value);
     if (!checked.success) return checked;
     const swapped = await this.assetRepo.replaceIfSha256(assetOf(fileNodeId, mimeType, bytes), expectedSha256, () =>
       this.fileStore.stage(projectId, node.path, bytes),

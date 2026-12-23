@@ -36,6 +36,7 @@
   larger than the limit is refused before any of it is read. At most 8 bodies are read at once, 2 from one client
   address (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`): past them `503` or `429` with `Retry-After: 1`.
 - Each tool result starts with the `changes` notice when the agent API returned one (US7 scenario 3).
+- A paused grant whose token needs a new exchange answers `503`, never `401`, and its sessions stay.
 - Errors: the agent API's Problem Details become tool errors with `isError: true`, keeping `refusal.reason`.
 
 ## Tools

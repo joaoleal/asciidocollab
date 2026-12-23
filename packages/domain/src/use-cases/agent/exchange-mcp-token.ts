@@ -17,7 +17,7 @@ import type { RequestContext } from '../../types/request-context';
 import { recordAuditSuccess } from '../audit-recording';
 import { grantAuthorizationDetails } from './issue-agent-tokens';
 import type { IssuedAgentTokens } from './issue-agent-tokens';
-import { oauthFailure, refuseWhileAgentsOff } from './oauth-request';
+import { oauthFailure, refuseWhileAgentsOff, refuseWhilePaused } from './oauth-request';
 import type { AgentServerAddresses } from './oauth-request';
 
 /** The token-exchange grant's URN (RFC 8693). */
@@ -127,6 +127,7 @@ export class ExchangeMcpTokenUseCase {
       return invalid;
     }
     const grant = await this.deps.grants.findById(subject.grantId);
+    if (grant?.isPausedAt(now) === true) return refuseWhilePaused();
     if (grant === null || !grant.isUsableAt(now)) return invalid;
     const client = await this.deps.clients.findById(grant.agentClientId);
     if (client === null || !client.isUsable()) return invalid;

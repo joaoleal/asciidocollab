@@ -655,6 +655,32 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(h.mcp.sessionCount()).toBe(0);
   });
 
+  it('opens no session for a paused grant, without telling the assistant to sign in again', async () => {
+    const agent = h.agent(GRANT);
+    h.api.setPaused(true);
+
+    const refused = await post(h, h.authHeaders(agent));
+    h.api.setPaused(false);
+    const resumed = await post(h, h.authHeaders(agent));
+
+    expect(refused.status).toBe(503);
+    expect(refused.headers.get('www-authenticate')).toBeNull();
+    expect(resumed.status).toBe(200);
+  });
+
+  it('keeps the session of a grant that is paused, so it works again once resumed', async () => {
+    h.api.exchangedLifetimeSeconds = 1;
+    const { client } = await h.connect(h.agent(GRANT));
+    h.api.setPaused(true);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    const whilePaused = await client.callTool({ name: 'list_projects', arguments: {} });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(whilePaused.isError).toBe(true);
+    expect(h.mcp.sessionCount()).toBe(1);
+  });
+
   it('counts failed authentications by the forwarded address when it sits behind the edge proxy', async () => {
     await h.stop();
     h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], failedAuthentication: { max: 1, windowMs: 60_000 } });

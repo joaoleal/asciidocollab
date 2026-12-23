@@ -395,6 +395,50 @@ describe('Prisma agent repositories', () => {
     };
   });
 
+  it('leaves a grant alone that its agent uses while the idle sweep is about to revoke it', async () => {
+    await reset();
+    await prisma.agentGrant.deleteMany();
+    await new PrismaAgentClientRepository(prisma).save(client(POLICY_CLIENTS.a, 'policy-agent-a', SEEDED));
+    const repository = new PrismaAgentGrantRepository(prisma);
+    const id = AgentGrantId.create(randomUUID());
+    const issued = new Date('2026-12-01T10:00:00Z');
+    await repository.save(
+      AgentGrant.create(
+        {
+          id,
+          userId: USERS.alice,
+          agentClientId: POLICY_CLIENTS.a,
+          scopes: ['files:read'],
+          pathPatterns: [],
+          allowRequestsFromEditors: false,
+          expiresAt: new Date('2027-02-01T10:00:00Z'),
+          lastUsedAt: issued,
+          state: 'ACTIVE',
+          pauseReason: null,
+          pausedAt: null,
+          revokedReason: null,
+          quotas: { editsPerDay: 2000, openSuggestionsPerProject: 500, suggestionsPerProposal: 200 },
+          projects: [{ projectId: PROJECTS.first, removedAt: null, removedReason: null }],
+        },
+        new Timestamps(issued, issued),
+      ),
+    );
+    const used = new Date('2026-12-20T10:00:00Z');
+    const sweeping = await prisma.$transaction(async (transaction) => {
+      // The use holds the row, so the sweep has read the grant as idle and waits to revoke it.
+      await transaction.agentGrant.update({ where: { id: id.value }, data: { lastUsedAt: used } });
+      const sweep = repository.idleBefore(new Date('2026-12-10T10:00:00Z'), used);
+      for (;;) {
+        const waiting = await transaction.$queryRaw<unknown[]>`SELECT 1 FROM pg_locks WHERE NOT granted`;
+        if (waiting.length > 0) return { sweep };
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    });
+
+    expect(await sweeping.sweep).toEqual([]);
+    expect(await repository.findById(id)).toMatchObject({ state: 'ACTIVE', lastUsedAt: used });
+  });
+
   describeProjectAgentPolicyRepositoryContract(async () => {
     await reset();
     const clients = new PrismaAgentClientRepository(prisma);
@@ -413,6 +457,31 @@ describe('Prisma agent repositories', () => {
             updatedAt: new Date('2026-12-01T10:00:00Z'),
           }),
         );
+      },
+      changeAtomically: (project, changes) =>
+        Promise.all(
+          changes.map(async (change) => {
+            try {
+              await repository.change(PROJECTS[project], (stored) => {
+                if (stored === null) throw new Error('the project has no stored policy');
+                if (change === 'throw') throw new Error('refused');
+                if (change === 'none') return stored;
+                return stored.change(change === 'disable' ? { mode: 'DISABLED' } : { allowNewFiles: false }, {
+                  gitConnected: true,
+                  by: USERS.alice,
+                  at: new Date('2026-12-02T10:00:00Z'),
+                });
+              });
+              return 'changed';
+            } catch (error) {
+              if (error instanceof Error && error.message === 'refused') return 'refused';
+              throw error;
+            }
+          }),
+        ),
+      async changeNothing(project) {
+        const { before, after } = await repository.change(PROJECTS[project], () => null);
+        return before === null && after === null;
       },
       async find(project) {
         const policy = await repository.findByProject(PROJECTS[project]);

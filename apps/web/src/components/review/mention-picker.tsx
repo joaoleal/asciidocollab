@@ -17,6 +17,8 @@ interface Candidate {
   id: string;
   /** What is shown and written after the `@`. */
   label: string;
+  /** The address of a person, shown beside a name another one has too. */
+  email?: string;
   /** Whom to send with the comment. */
   target: MentionTargetInput;
 }
@@ -42,7 +44,7 @@ const NOBODY: Candidates = { people: [], agents: [] };
 /** Turns the answer of the server into list entries. */
 function toCandidates({ members, agents }: MentionCandidatesDto): Candidates {
   return {
-    people: members.map(({ id, displayName }) => ({ id, label: displayName, target: { userId: id } })),
+    people: members.map(({ id, displayName, email }) => ({ id, label: displayName, email, target: { userId: id } })),
     agents: agents.map(({ grantId, agentName, userName }) => ({
       id: grantId,
       label: `${agentName} for ${userName}`,
@@ -51,15 +53,21 @@ function toCandidates({ members, agents }: MentionCandidatesDto): Candidates {
   };
 }
 
-/** Whom the text still names, of everybody picked while it was written. */
+/**
+ * Whom the text still names, of everybody picked while it was written. People of the same name read the
+ * same in it: as many of them as it says the name are named, the last picked ones, since a wrong pick is
+ * taken out again before the right one is made.
+ */
 function namedIn(text: string, picked: readonly Candidate[]): MentionTargetInput[] {
   let rest = text;
   const named: MentionTargetInput[] = [];
   // Longest first, so that "@Ana Silva" does not also count as "@Ana".
-  for (const { label, target } of [...picked].toSorted((a, b) => b.label.length - a.label.length)) {
-    if (!rest.includes(`@${label}`)) continue;
-    named.push(target);
-    rest = rest.replaceAll(`@${label}`, '');
+  const labels = [...new Set(picked.map(({ label }) => label))].toSorted((a, b) => b.length - a.length);
+  for (const label of labels) {
+    const parts = rest.split(`@${label}`);
+    if (parts.length === 1) continue;
+    named.push(...picked.filter((candidate) => candidate.label === label).slice(1 - parts.length).map(({ target }) => target));
+    rest = parts.join('');
   }
   return named;
 }
@@ -184,7 +192,7 @@ export function useMentionPicker({ projectId, field, text, onText }: MentionPick
     const before = `${text.slice(0, typed.start)}@${candidate.label} `;
     caretAfter.current = before.length;
     onText(before + text.slice(typed.start + 1 + typed.query.length));
-    if (!picked.current.some(({ id }) => id === candidate.id)) picked.current.push(candidate);
+    picked.current = [...picked.current.filter(({ id }) => id !== candidate.id), candidate];
     close();
   };
 
@@ -236,6 +244,9 @@ export function useMentionPicker({ projectId, field, text, onText }: MentionPick
             className={cn('cursor-pointer truncate px-3 py-1.5', offset + index === activeIndex && 'bg-secondary')}
           >
             {candidate.label}
+            {candidate.email !== undefined && candidates.some(({ id, label }) => id !== candidate.id && label === candidate.label) && (
+              <span className="text-muted-foreground"> {candidate.email}</span>
+            )}
           </div>
         ))}
       </li>

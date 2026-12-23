@@ -78,7 +78,7 @@ export function clientCredentialsOf(request: FastifyRequest, form: OAuthForm): C
 
 /**
  * Answers an OAuth use case's error result on a JSON endpoint: `invalid_client` as 401 with a Basic
- * challenge, the instance refusal as 403 `access_denied`, every other OAuth error as 400.
+ * challenge, the instance refusal as 403 `access_denied`, a paused grant as 503, every other OAuth error as 400.
  *
  * @param reply - Fastify reply the answer is sent on.
  * @param error - The use case's error.
@@ -91,6 +91,7 @@ export function sendOAuthFailure(reply: FastifyReply, error: DomainError): Fasti
     reply.header('www-authenticate', 'Basic realm="asciidocollab"');
     return sendOAuthError(reply, 401, 'invalid_client', error.description);
   }
+  if (error.code === 'temporarily_unavailable') return sendOAuthError(reply, 503, error.code, error.description);
   // `invalid_code` belongs to the device page, which never reaches here.
   const code: OAuthErrorCode = error.code === 'invalid_code' ? 'invalid_request' : error.code;
   return sendOAuthError(reply, 400, code, error.description);

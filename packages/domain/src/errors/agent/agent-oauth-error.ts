@@ -20,6 +20,8 @@ export type AgentOAuthErrorCode =
   | 'authorization_pending'
   | 'slow_down'
   | 'expired_token'
+  // Not a token endpoint code of RFC 6749: `invalid_grant` would tell the client to throw its tokens away.
+  | 'temporarily_unavailable'
   // Not an RFC code: the device page's answer to a user code that matches nothing waiting.
   | 'invalid_code';
 

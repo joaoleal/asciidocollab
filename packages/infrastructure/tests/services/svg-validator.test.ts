@@ -46,6 +46,7 @@ describe('StrictSvgValidator', () => {
     ['external-url.svg', /url\(\) that leaves the file/],
     ['external-css-url.svg', /url\(\) that leaves the file/],
     ['css-import.svg', /@import/],
+    ['nested-style.svg', /element inside a style element/],
     ['external-use.svg', /link that leaves the file/],
     ['encoded-javascript-link.svg', /link that leaves the file \(javascript:alert\(1\)\)/],
     ['link-changing-animation.svg', /animation that changes a link/],

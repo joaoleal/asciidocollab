@@ -217,8 +217,7 @@ export class AcceptSuggestionsUseCase {
   }
 
   /**
-   * Claims the listed suggestions about whole files and writes each one that still fits, one after the
-   * other: each is a whole file, at most as large as an upload may be.
+   * Writes the file of each listed suggestion that still fits, one after the other: each is a whole file, at most as large as an upload may be.
    */
   private async acceptFiles(
     input: AcceptSuggestionsInput,
@@ -226,13 +225,14 @@ export class AcceptSuggestionsUseCase {
   ): Promise<{ accepted: AcceptedFileSuggestion[]; outdated: OutdatedSuggestion[] }> {
     const { reviews, clock, events } = this.dependencies;
     const { actorId, projectId, context } = input;
-    if (versions.length === 0) return { accepted: [], outdated: [] };
-    const claimed = await reviews.claimForAccept(projectId, versions, clock.now());
     const decision = { actorId, projectId, ...(context === undefined ? {} : { context }) };
     const accepted: AcceptedFileSuggestion[] = [];
     const outdated: OutdatedSuggestion[] = [];
-    // Each one is settled before the next is written: what failed later must not leave a file nobody accepted.
-    for (const suggestion of claimed) {
+    // Each one is claimed right before it is written, so a claim never waits for the files before it, and settled
+    // right after: what failed later must not leave a file nobody accepted.
+    for (const version of versions) {
+      const [suggestion] = await reviews.claimForAccept(projectId, [version], clock.now());
+      if (suggestion === undefined) continue;
       const written = await this.writeFile(decision, suggestion);
       if (written === null) {
         await reviews.markAcceptOutdated(projectId, [suggestion.id], clock.now());

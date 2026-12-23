@@ -262,6 +262,31 @@ describeProjectAgentPolicyRepositoryContract(async () => {
         }),
       );
     },
+    changeAtomically: (project, changes) =>
+      Promise.all(
+        changes.map(async (change) => {
+          try {
+            await repository.change(PROJECTS[project], (stored) => {
+              if (stored === null) throw new Error('the project has no stored policy');
+              if (change === 'throw') throw new Error('refused');
+              if (change === 'none') return stored;
+              return stored.change(change === 'disable' ? { mode: 'DISABLED' } : { allowNewFiles: false }, {
+                gitConnected: true,
+                by: USERS.alice,
+                at: new Date('2026-12-02T10:00:00Z'),
+              });
+            });
+            return 'changed';
+          } catch (error) {
+            if (error instanceof Error && error.message === 'refused') return 'refused';
+            throw error;
+          }
+        }),
+      ),
+    async changeNothing(project) {
+      const { before, after } = await repository.change(PROJECTS[project], () => null);
+      return before === null && after === null;
+    },
     async find(project) {
       const policy = await repository.findByProject(PROJECTS[project]);
       if (policy === null) return null;

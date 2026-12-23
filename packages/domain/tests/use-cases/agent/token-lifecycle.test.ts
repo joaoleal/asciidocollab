@@ -143,7 +143,7 @@ describe('renewing tokens', () => {
     const world = await oauthWorld();
     const { tokens, grant } = await connectedAgent(world);
     await world.endAgentGrant.pause(grant.id, 'USER', { actorId: USER });
-    expect(failure(await refresh(world, tokens.refreshToken ?? ''))).toBe('invalid_grant');
+    expect(failure(await refresh(world, tokens.refreshToken ?? ''))).toBe('temporarily_unavailable');
     const paused = await world.grants.findById(grant.id);
     if (paused === null) throw new Error('missing grant');
     await world.grants.save(paused.resume(NOW));

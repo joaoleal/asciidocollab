@@ -160,6 +160,17 @@ describe('POST /oauth/token failed-authentication accounting', () => {
     await app.close();
   });
 
+  it('answers 503 temporarily_unavailable for a paused grant, without counting a failure', async () => {
+    const { app, failedAuthentication } = await tokenEndpoint(oauth('temporarily_unavailable'));
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const response = await send(app, 'refresh_token');
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toMatchObject({ error: 'temporarily_unavailable' });
+    }
+    expect(failedAuthentication.retryAfterSeconds('127.0.0.1')).toBeNull();
+    await app.close();
+  });
+
   it('gives a client the nonce for its next request with every answer to a good proof', async () => {
     const { app } = await tokenEndpoint(oauth('authorization_pending'));
     const response = await send(app, DEVICE_CODE_GRANT);

@@ -20,6 +20,9 @@ export interface PolicySnapshot {
 /** One of the two projects a driver prepares. */
 export type PolicyContractProject = 'first' | 'second';
 
+/** A change the contract asks a driver to make. */
+export type PolicyContractChange = 'disable' | 'noNewFiles' | 'none' | 'throw';
+
 /** Drives one adapter instance on behalf of the contract. */
 export interface ProjectAgentPolicyContractDriver {
   /**
@@ -37,6 +40,22 @@ export interface ProjectAgentPolicyContractDriver {
    * @returns The snapshot, with clients mapped back to `'a'`/`'b'`, or null.
    */
   find(project: PolicyContractProject): Promise<PolicySnapshot | null>;
+  /**
+   * Calls `change` once per name, all at the same time, on a project with a stored policy.
+   *
+   * @param project - The project.
+   * @param changes - `disable` (mode DISABLED), `noNewFiles` (new files refused), `none` (the stored policy itself)
+   *   or `throw` (a refusal).
+   * @returns For each, `changed` or `refused`.
+   */
+  changeAtomically(project: PolicyContractProject, changes: readonly PolicyContractChange[]): Promise<string[]>;
+  /**
+   * Calls `change` with a function that answers null, on a project with no stored policy.
+   *
+   * @param project - The project.
+   * @returns Whether both the policy before and after were null.
+   */
+  changeNothing(project: PolicyContractProject): Promise<boolean>;
 }
 
 const BASE: PolicySnapshot = {
@@ -81,6 +100,20 @@ export function describeProjectAgentPolicyRepositoryContract(
       const next: PolicySnapshot = { ...BASE, mode: 'SUGGEST_ONLY', allowedClients: null, deleteMove: 'NEVER' };
       await driver.save('first', next);
       expect(await driver.find('first')).toEqual(next);
+    });
+
+    it('keeps both of two changes made at once', async () => {
+      await driver.save('first', { ...BASE, allowNewFiles: true });
+      expect(await driver.changeAtomically('first', ['disable', 'noNewFiles'])).toEqual(['changed', 'changed']);
+      expect(await driver.find('first')).toEqual({ ...BASE, mode: 'DISABLED', allowNewFiles: false });
+    });
+
+    it('stores nothing when a change is refused, keeps the policy or answers null', async () => {
+      await driver.save('first', BASE);
+      expect(await driver.changeAtomically('first', ['throw', 'none'])).toEqual(['refused', 'changed']);
+      expect(await driver.find('first')).toEqual(BASE);
+      expect(await driver.changeNothing('second')).toBe(true);
+      expect(await driver.find('second')).toBeNull();
     });
 
     it('keeps an empty client list apart from no list', async () => {
