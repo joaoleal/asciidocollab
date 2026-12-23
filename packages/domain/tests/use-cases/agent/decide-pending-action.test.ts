@@ -63,6 +63,7 @@ async function waitingWorld(setup: Parameters<typeof editWorld>[0] = {}, more: A
   const approve = new ApprovePendingAction({
     ...world.approvals,
     gitWriteGuard: world.decide.gitWriteGuard,
+    consumeQuota: world.quota,
     executors: { OVERSIZE_EDIT: executor, DIRECT_WRITE: executor },
   });
   const reject = new RejectPendingAction(world.approvals);
@@ -114,6 +115,24 @@ describe('ApprovePendingAction', () => {
     expect(await entryOf(world, AUDIT_AGENT_EDITED)).toMatchObject({ metadata: {
       via: 'agent', pendingActionId: world.actionId.value, approvedById: USER.value, outcome: 'applied',
     } });
+  });
+
+  it('counts the held change against the agent’s day only once it is approved and applied', async () => {
+    const day = '2026-12-10';
+    const applied = await waitingWorld();
+    expect(await applied.usage.usedOn(GRANT, day)).toBe(0);
+    await applied.approve();
+    expect(await applied.usage.usedOn(GRANT, day)).toBe(1);
+
+    const failed = await waitingWorld();
+    const { live } = await key(failed);
+    failed.collaboration.type(live, HUMAN, [{ from: 12, to: 15, insert: 'own' }]);
+    expect(await failed.approve()).toMatchObject({ value: { state: 'FAILED' } });
+    expect(await failed.usage.usedOn(GRANT, day)).toBe(0);
+
+    const rejected = await waitingWorld();
+    await rejected.reject();
+    expect(await rejected.usage.usedOn(GRANT, day)).toBe(0);
   });
 
   it('works long after the document’s recent changes were forgotten', async () => {

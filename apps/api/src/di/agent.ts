@@ -757,12 +757,13 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   };
   const markers = new PrismaAgentChangeMarkerRepository(prisma);
   const intents = new PrismaAgentEditIntentRepository(prisma);
+  const quota = new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock);
   const directEdits: AgentEditDependencies = {
     ...reads,
     clients,
     markers,
     intents,
-    consumeQuota: new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock),
+    consumeQuota: quota,
     createPendingAction: new CreatePendingAction({ pendingActions, projects: input.projects, notifyUsers, events: input.events, auditLog: auditLogs, clock, logger }),
     gitWriteGuard: decisions.gitWriteGuard,
     collabDeadlineMs: decisions.collabDeadlineMs,
@@ -944,7 +945,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     commitForAgent: new CommitForAgent(git),
     requestPush: new RequestPushForAgent(git),
     getPendingAction: new GetAgentPendingAction({ ...reads, pendingActions }),
-    approvePendingAction: new ApprovePendingAction({ ...approvals, gitWriteGuard: decisions.gitWriteGuard, executors }),
+    approvePendingAction: new ApprovePendingAction({ ...approvals, gitWriteGuard: decisions.gitWriteGuard, executors, consumeQuota: quota }),
     rejectPendingAction: new RejectPendingAction(approvals),
     sweepEdits: new SweepAgentEditsUseCase({ intents, clock, collabDeadlineMs: decisions.collabDeadlineMs }),
     sweepPendingActions: new SweepPendingActionsUseCase({ ...approvals, collabDeadlineMs: decisions.collabDeadlineMs }),

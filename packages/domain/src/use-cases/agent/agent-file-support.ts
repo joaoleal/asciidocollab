@@ -52,8 +52,8 @@ export interface AgentFileTreeOperations {
 export interface AgentFileDependencies extends AgentReadDependencies {
   /** The agent's name, for the audit and the notice. */
   readonly clients: Pick<AgentClientRepository, 'findById'>;
-  /** Counts each request against the day. */
-  readonly consumeQuota: Pick<ConsumeAgentQuotaUseCase, 'execute'>;
+  /** Counts each write that applied against the day. */
+  readonly consumeQuota: Pick<ConsumeAgentQuotaUseCase, 'charge'>;
   /** Keeps a request a person must approve. */
   readonly createPendingAction: Pick<CreatePendingAction, 'execute'>;
   /** Keeps the write and git's own changes to the files apart. */
@@ -276,9 +276,10 @@ export async function settleFileWrite(
 }
 
 /**
- * Charges a request to the agent's day and keeps it for a person's approval.
+ * Keeps a request for a person's approval. It is not counted against the agent's day now: the day counts
+ * applied writes, so the approval counts it once it applies.
  *
- * @param dependencies - The quota and the pending actions.
+ * @param dependencies - The pending actions and the agent's name.
  * @param request - The request origin.
  * @param allowed - The decision that said approval is needed.
  * @param action - What is kept: its kind, how it runs and what it does in words.
@@ -286,19 +287,17 @@ export async function settleFileWrite(
  * @param action.kind - The kind of action.
  * @param action.payload - How it runs once approved.
  * @param action.effects - What it does, for the person deciding.
- * @returns The action's id, or a refusal: the day's quota is used up or too much waits.
+ * @returns The action's id, or a refusal when too much waits.
  * @throws {Error} Only on a storage failure.
  */
 export async function keepForApproval(
-  dependencies: Pick<AgentFileDependencies, 'consumeQuota' | 'createPendingAction' | 'clients'>,
+  dependencies: Pick<AgentFileDependencies, 'createPendingAction' | 'clients'>,
   request: AgentReadRequest,
   allowed: AgentAuthorizationAllowed,
   action: Pick<Parameters<CreatePendingAction['execute']>[0], 'projectId' | 'kind' | 'payload' | 'effects'>,
 ): Promise<Result<Extract<AgentFileWriteResult<never>, { readonly kind: 'pending' }>, AgentRefusedError>> {
   const { grant } = allowed;
   const context = request.context === undefined ? {} : { context: request.context };
-  const quota = await dependencies.consumeQuota.execute({ grant, ...context });
-  if (!quota.success) return quota;
   const kept = await dependencies.createPendingAction.execute({
     grant,
     agentName: await agentNameOf(dependencies.clients, grant),
@@ -312,7 +311,8 @@ export async function keepForApproval(
 
 /**
  * Runs an allowed write the agent makes itself: inside git's guard, the day's quota is charged, the agent
- * is asked about once more right before the write, and only then is it handed over.
+ * is asked about once more right before the write, and only then is it handed over. A write that is
+ * refused or fails gives its charge back.
  *
  * @param dependencies - The guard, the quota and the authorizer.
  * @param request - The grant and request origin.
@@ -331,12 +331,18 @@ export async function writeGuarded<T>(
   write: (allowed: AgentAuthorizationAllowed) => Promise<Result<T, DomainError>>,
 ): Promise<Result<T, DomainError>> {
   const guarded = await dependencies.gitWriteGuard.during(projectId, async (): Promise<Result<T, DomainError>> => {
-    const quota = await dependencies.consumeQuota.execute({ grant: charged, ...(request.context === undefined ? {} : { context: request.context }) });
-    if (!quota.success) return quota;
-    // Nothing is awaited between this answer and the write: access that ended until now stops it.
-    const again = await authorizeFileWrite(dependencies, request, projectId, question);
-    if (!again.success) return again;
-    return write(again.value);
+    const command = { grant: charged, ...(request.context === undefined ? {} : { context: request.context }) };
+    const outcome = await dependencies.consumeQuota.charge(
+      command,
+      async (): Promise<Result<T, DomainError>> => {
+        // Nothing is awaited between this answer and the write: access that ended until now stops it.
+        const again = await authorizeFileWrite(dependencies, request, projectId, question);
+        if (!again.success) return again;
+        return write(again.value);
+      },
+      (written) => written.success,
+    );
+    return outcome.success ? outcome.value : outcome;
   });
   return guarded.success ? guarded.value : guarded;
 }

@@ -248,9 +248,13 @@ export class StageAgentAsset {
     if (!checked.success) return checked;
     const { grant } = allowed.value;
     // Every staged file takes disk for a day, so each counts against the day like a change.
-    const quota = await this.dependencies.consumeQuota.execute({ grant, ...contextOf(request) });
-    if (!quota.success) return quota;
-    const staged = await stageBytes(this.dependencies, { projectId, grantId: grant.id }, mediaType.value.value, bytes);
+    const charged = await this.dependencies.consumeQuota.charge(
+      { grant, ...contextOf(request) },
+      () => stageBytes(this.dependencies, { projectId, grantId: grant.id }, mediaType.value.value, bytes),
+      () => true,
+    );
+    if (!charged.success) return charged;
+    const staged = charged.value;
     await recordAuditSuccess(
       this.dependencies.auditLog,
       {

@@ -461,16 +461,21 @@ export class CommitForAgent {
         effects: [`Commits ${count}: ${subjectOf(message)}`, ...files],
       });
     }
-    const quota = await this.dependencies.consumeQuota.execute({ grant: allowed.value.grant, ...originOf(request) });
-    if (!quota.success) return quota;
-    // No guard around it: a commit writes none of the files, and git's commit waits for every write announced there.
-    const again = await authorizeFileWrite(this.dependencies, request, projectId, question);
-    if (!again.success) return again;
-    const { grant } = again.value;
-    const made = await this.dependencies.git.commit(projectId, grant.userId, { message, paths: files });
-    if (!made.success) return made;
-    await settleCommit(this.dependencies, grant, { projectId, made: made.value, files }, null, request.context);
-    return { success: true, value: { kind: 'applied', value: made.value } };
+    const committed = await this.dependencies.consumeQuota.charge(
+      { grant: allowed.value.grant, ...originOf(request) },
+      async (): Promise<Result<AgentFileWriteResult<ProjectGitCommit>, DomainError>> => {
+        // No guard around it: a commit writes none of the files, and git's commit waits for every write announced there.
+        const again = await authorizeFileWrite(this.dependencies, request, projectId, question);
+        if (!again.success) return again;
+        const { grant } = again.value;
+        const made = await this.dependencies.git.commit(projectId, grant.userId, { message, paths: files });
+        if (!made.success) return made;
+        await settleCommit(this.dependencies, grant, { projectId, made: made.value, files }, null, request.context);
+        return { success: true, value: { kind: 'applied', value: made.value } };
+      },
+      (outcome) => outcome.success,
+    );
+    return committed.success ? committed.value : committed;
   }
 }
 

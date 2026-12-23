@@ -483,6 +483,7 @@ describe('Prisma agent repositories', () => {
     return {
       consume: (which, day, limit) => repository.consume(GRANTS[which], day, limit),
       usedOn: (which, day) => repository.usedOn(GRANTS[which], day),
+      release: (which, day) => repository.release(GRANTS[which], day),
     };
   });
 

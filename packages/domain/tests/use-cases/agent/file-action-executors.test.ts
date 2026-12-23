@@ -73,6 +73,7 @@ async function executorWorld(setup: Parameters<typeof fileWorld>[0] = {}): Promi
   const staged = { assets: world.stagedAssets, store: world.stagedStore };
   const approve = new ApprovePendingAction({
     ...world.approvals,
+    consumeQuota: world.quota,
     gitWriteGuard: world.decide.gitWriteGuard,
     executors: {
       DELETE: new DeleteFileExecutor(world.files),

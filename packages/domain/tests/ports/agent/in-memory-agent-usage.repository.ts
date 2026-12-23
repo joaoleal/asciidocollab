@@ -16,6 +16,12 @@ export class InMemoryAgentUsageRepository implements AgentUsageRepository {
     return { consumed: true, used: used + 1 };
   }
 
+  async release(grantId: AgentGrantId, day: string): Promise<void> {
+    const key = `${grantId.value}::${day}`;
+    const used = this.counts.get(key) ?? 0;
+    if (used > 0) this.counts.set(key, used - 1);
+  }
+
   async usedOn(grantId: AgentGrantId, day: string): Promise<number> {
     return this.counts.get(`${grantId.value}::${day}`) ?? 0;
   }

@@ -35,6 +35,12 @@ that document must state.
   counts too; size limits checked before work
   (FR-071) → `413` / `422` with the limit; an edit batch over 100 changes or 256 KiB is refused before any work. A
   grant paused by its quota resumes when the UTC day ends. Quota reached → `403 refusal.reason=quota` and the grant is paused.
+  `edits` counts applied writes (edits, creations, uploads, staged files, deletes, moves, commits): each write is
+  counted before it runs, so the limit holds for writes made at once, and the count is given back when it applied
+  nothing (`412`, `409`, `400` for overlapping changes, a refusal on the second authorization, git busy, a live side
+  that did not answer). A batch whose outcome the live side could not report keeps its count. A write held for
+  approval is not counted when it is held; it counts once a person approves it and it applies, without being refused
+  or pausing the grant at the limit.
 - **Change notices**: when the agent has an open edit session, every response except the event stream and a `429`
   carries `Agent-Changes: files=<n>; overlapping=<n>` (files others changed since the agent last saw them, and those of
   them with a change inside a claimed region), and JSON object bodies, problems included, carry `changes: [{ projectId,

@@ -26,6 +26,14 @@ export interface AgentUsageContractDriver {
    * @returns The day's count.
    */
   usedOn(grant: ContractGrant, day: string): Promise<number>;
+  /**
+   * Calls `release`.
+   *
+   * @param grant - The grant.
+   * @param day - The UTC day.
+   * @returns Resolves once released.
+   */
+  release(grant: ContractGrant, day: string): Promise<void>;
 }
 
 /**
@@ -62,6 +70,34 @@ export function describeAgentUsageRepositoryContract(makeDriver: () => Promise<A
       await driver.consume('first', '2026-12-01', 1);
       expect(await driver.consume('first', '2026-12-01', 1)).toEqual({ consumed: false, used: 1 });
       expect(await driver.consume('first', '2026-12-01', 3)).toEqual({ consumed: true, used: 2 });
+    });
+
+    it('gives one counted write back, never going below zero, and leaves other days and grants alone', async () => {
+      await driver.consume('first', '2026-12-01', 3);
+      await driver.consume('first', '2026-12-01', 3);
+      await driver.consume('first', '2026-12-02', 3);
+      await driver.consume('second', '2026-12-01', 3);
+      await driver.release('first', '2026-12-01');
+      expect(await driver.usedOn('first', '2026-12-01')).toBe(1);
+      await driver.release('first', '2026-12-01');
+      await driver.release('first', '2026-12-01');
+      await driver.release('first', '2026-12-03');
+      expect(await driver.usedOn('first', '2026-12-01')).toBe(0);
+      expect(await driver.usedOn('first', '2026-12-03')).toBe(0);
+      expect(await driver.usedOn('first', '2026-12-02')).toBe(1);
+      expect(await driver.usedOn('second', '2026-12-01')).toBe(1);
+      expect(await driver.consume('first', '2026-12-01', 1)).toEqual({ consumed: true, used: 1 });
+    });
+
+    it('keeps the count exact when writes are counted and given back at once', async () => {
+      for (let index = 0; index < 5; index += 1) await driver.consume('first', '2026-12-01', 5);
+      const [counted] = await Promise.all([
+        Promise.all(Array.from({ length: 8 }, () => driver.consume('first', '2026-12-01', 5))),
+        Promise.all(Array.from({ length: 5 }, () => driver.release('first', '2026-12-01'))),
+      ]);
+      const allowed = counted.filter((result) => result.consumed).length;
+      expect(allowed).toBeLessThanOrEqual(5);
+      expect(await driver.usedOn('first', '2026-12-01')).toBe(allowed);
     });
 
     it('never passes the limit under a race, and counts exactly the writes it allowed', async () => {

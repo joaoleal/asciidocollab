@@ -20,7 +20,7 @@ function toDateColumn(day: string): Date {
 /**
  * Counts applied agent writes per grant and UTC day in `agent_usage_days`. The increment is one
  * conditional `UPDATE … SET edits = edits + 1 WHERE edits < limit`, which Postgres serialises on the
- * row, so racing processes never take the count past the limit.
+ * row, so racing processes never take the count past the limit; a release lowers it the same way.
  */
 export class PrismaAgentUsageRepository implements AgentUsageRepository {
   /** Wraps the shared Prisma client. */
@@ -46,6 +46,22 @@ export class PrismaAgentUsageRepository implements AgentUsageRepository {
     });
     if (counted !== undefined) return { consumed: true, used: counted.edits };
     return { consumed: false, used: await this.usedOn(grantId, day) };
+  }
+
+  /**
+   * Lowers the count in one conditional `UPDATE … SET edits = edits - 1 WHERE edits > 0`, serialised on
+   * the row like the increment, so a release racing other writes keeps the count exact.
+   *
+   * @param grantId - The grant the write was counted for.
+   * @param day - The UTC day it was counted on.
+   * @returns Resolves once lowered, or when there was nothing to lower.
+   * @throws {Error} Only on a storage failure or a malformed day.
+   */
+  async release(grantId: AgentGrantId, day: string): Promise<void> {
+    await this.prisma.agentUsageDay.updateMany({
+      where: { grantId: grantId.value, day: toDateColumn(day), edits: { gt: 0 } },
+      data: { edits: { decrement: 1 } },
+    });
   }
 
   /**

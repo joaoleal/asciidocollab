@@ -347,6 +347,7 @@ describeAgentUsageRepositoryContract(async () => {
   return {
     consume: (grant, day, limit) => repository.consume(GRANTS[grant], day, limit),
     usedOn: (grant, day) => repository.usedOn(GRANTS[grant], day),
+    release: (grant, day) => repository.release(GRANTS[grant], day),
   };
 });
 

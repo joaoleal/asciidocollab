@@ -27,6 +27,7 @@ import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
 import { discardStagedAsset, type DiscardStagedAssetDependencies } from '../sweeps/sweep-staged-assets';
 import { StagedAssetId } from '../../value-objects/ids/staged-asset-id';
+import type { ConsumeAgentQuotaUseCase } from './consume-agent-quota';
 import { announcePendingAction } from './pending-action-events';
 
 /** The resource type recorded on the audit entries about an action. */
@@ -111,6 +112,8 @@ export interface ApprovePendingActionDependencies extends PendingActionDecisionD
   readonly gitWriteGuard: Pick<GitWriteGuard, 'during'>;
   /** What each kind of action does. */
   readonly executors: Partial<Readonly<Record<PendingActionKind, PendingActionExecutor>>>;
+  /** Counts an action that applied against its agent's day. */
+  readonly consumeQuota: Pick<ConsumeAgentQuotaUseCase, 'countApproved'>;
 }
 
 /** Why a decision was not recorded. */
@@ -227,7 +230,8 @@ export async function releaseStaged(staged: DiscardStagedAssetDependencies | und
 /**
  * Lets the agent's user or a project owner approve what an agent asked for, and does it. Approval is no
  * bypass: the agent's access and the request's conditions are checked again as it runs, and an action that
- * no longer holds fails with the reason. Of several people deciding at once exactly one takes effect.
+ * no longer holds fails with the reason. Of several people deciding at once exactly one takes effect. An
+ * action that applied counts against its agent's day.
  */
 export class ApprovePendingAction {
   /**
@@ -275,7 +279,13 @@ export class ApprovePendingAction {
       await this.finish(input, claimed.markFailed('Something went wrong; check whether the change was made.'));
       throw error;
     }
-    return { success: true, value: await this.finish(input, failure === null ? claimed.markApplied() : claimed.markFailed(failure)) };
+    const finished = await this.finish(input, failure === null ? claimed.markApplied() : claimed.markFailed(failure));
+    if (failure === null) {
+      // The agent's day counts applied writes, so a held one counts once it applies, and only then.
+      const grant = await this.dependencies.grants.findById(claimed.grantId);
+      if (grant !== null) await this.dependencies.consumeQuota.countApproved(grant);
+    }
+    return { success: true, value: finished };
   }
 
   /** Stores, announces and records how the action ended. */

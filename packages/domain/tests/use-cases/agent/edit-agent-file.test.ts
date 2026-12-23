@@ -102,6 +102,9 @@ const sweep = ({ intents, clock, direct }: ChapterWorld): Promise<number> =>
 
 const policy = (change: Partial<ProjectAgentPolicyChange>) => ({ policy: { ...DIRECT_EDITS, ...change } });
 
+/** Reads how many writes the agent's day has counted. */
+const used = (world: EditWorld): Promise<number> => world.usage.usedOn(GRANT, '2026-12-10');
+
 describe('EditAgentFile', () => {
   it('applies the changes, keeps what people typed meanwhile and says the new version', async () => {
     const world = await chapterWorld();
@@ -380,6 +383,52 @@ describe('EditAgentFile', () => {
       expect(await world.edit([OLD])).toMatchObject({ success: true });
       expect(await reasonOf(world.edit([LAST]))).toBe('quota');
       expect(await world.text(world.file)).toContain('The last line.');
+    });
+  });
+
+  describe('the day’s quota', () => {
+    const BIG = line(7, 'More of it, which is quite a long line of words.', '');
+
+    it('is not used by a batch that applied nothing', async () => {
+      const world = await chapterWorld({ grant: { quotas: { editsPerDay: 1, openSuggestionsPerProject: 10, suggestionsPerProposal: 10 } } });
+      expect(await errorOf(world.edit([OLD], { baseVersion: 1 }))).toBeInstanceOf(StaleVersionError);
+      expect(await errorOf(world.edit([OLD, OLD]))).toBeInstanceOf(ValidationError);
+      world.collaboration.failNext('unavailable');
+      expect(await errorOf(world.edit([OLD]))).toBeInstanceOf(CollaborativeDocumentUnavailableError);
+      await personRewrites(world, 'The old text.', 'My text.');
+      expect(await errorOf(world.edit([OLD]))).toBeInstanceOf(EditConflictError);
+      expect(await used(world)).toBe(0);
+      expect(await world.grants.findById(GRANT)).toMatchObject({ state: 'ACTIVE' });
+      expect(await world.edit([LAST])).toMatchObject({ success: true });
+      expect(await used(world)).toBe(1);
+    });
+
+    it('is not used by a batch refused when asked again right before it lands', async () => {
+      const world = await chapterWorld();
+      const consume = world.usage.consume.bind(world.usage);
+      world.usage.consume = async (...arguments_) => {
+        await world.members.addMember(new ProjectMember(PROJECT, USER, Role.create('viewer')));
+        return consume(...arguments_);
+      };
+      expect(await reasonOf(world.edit([OLD]))).toBe('role');
+      expect(await used(world)).toBe(0);
+    });
+
+    it('is not used by a batch held for a person, until it is approved', async () => {
+      const world = await chapterWorld();
+      const result = await world.edit([BIG]);
+      expect(result.success && result.value.kind).toBe('pending');
+      expect(await used(world)).toBe(0);
+    });
+
+    it('is used once by a batch that applied in part, and by one that may have applied', async () => {
+      const world = await chapterWorld();
+      await personRewrites(world, 'The last line.', 'A person wrote this.');
+      expect(await world.edit([OLD, LAST], { mode: 'partial' })).toMatchObject({ success: true, value: { kind: 'applied' } });
+      expect(await used(world)).toBe(1);
+      world.collaboration.failNext('outcome_unknown_after_apply');
+      expect(await errorOf(world.edit([line(1, '= Book', '= A Book')]))).toBeInstanceOf(ApplyOutcomeUnknownError);
+      expect(await used(world)).toBe(2);
     });
   });
 

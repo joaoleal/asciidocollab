@@ -101,6 +101,7 @@ function requestPush(world: GitWorld) {
   function approver(world: GitWorld) {
     return new ApprovePendingAction({
       ...world.approvals,
+      consumeQuota: world.quota,
       gitWriteGuard: world.decide.gitWriteGuard,
       executors: { DIRECT_WRITE: new DirectWriteExecutor(world.files, new HeldEditExecutor(world.direct), new CommitExecutor(world.dependencies)) },
     });
@@ -239,6 +240,14 @@ describe('CommitForAgent', () => {
     expect(await world.usage.usedOn(GRANT, DAY)).toBe(1);
   });
 
+  it('does not use up the day when git makes no commit', async () => {
+    const world = await gitWorld();
+    world.git.connect(PROJECT);
+    world.git.commit = async () => ({ success: false, error: new GitCommandFailedError('Nothing to commit.') });
+    expect(await errorOf(commitFiles(world, ['chapters/one.adoc']))).toBeInstanceOf(GitCommandFailedError);
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
+  });
+
   it('answers a file outside the grant as a missing one, committing nothing', async () => {
     const world = await gitWorld();
     const repository = world.git.connect(PROJECT);
@@ -283,27 +292,28 @@ describe('CommitForAgent', () => {
     expect(world.git.calls).toEqual([]);
   });
 
-  it('is refused when the switch goes off between the two authorizations', async () => {
+  it('is refused when the switch goes off between the two authorizations, without using up the day', async () => {
     const world = await gitWorld();
     const repository = world.git.connect(PROJECT);
     const charging = world.dependencies.consumeQuota;
     const dependencies: AgentGitDependencies = {
       ...world.dependencies,
       consumeQuota: {
-        async execute(input) {
+        async charge(input, write, applied) {
           await world.setPolicy({ allowGitCommits: false });
-          return charging.execute(input);
+          return charging.charge(input, write, applied);
         },
       },
     };
     const refused = await new CommitForAgent(dependencies).execute(REQUEST, { projectId: PROJECT, message: 'm', files: ['chapters/one.adoc'] });
     expect(refused.success ? null : refused.error).toBeInstanceOf(AgentRefusedError);
     expect(repository.commits).toEqual([]);
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
   });
 
   describe('while the instance requires approval', () => {
 
-    it('keeps the commit for a person, listing the files, and commits it once approved', async () => {
+    it('keeps the commit for a person, listing the files, and commits and counts it once approved', async () => {
       const world = await gitWorld();
       await world.settings.setMode('approval_required');
       const repository = world.git.connect(PROJECT);
@@ -312,10 +322,12 @@ describe('CommitForAgent', () => {
       const action = await world.pendingActions.findById(PROJECT, actionId);
       expect(action?.kind).toBe('DIRECT_WRITE');
       expect(action?.effects).toEqual(['Commits 2 files: Rewrite the first chapter', 'chapters/one.adoc', 'chapters/two.adoc']);
+      expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
 
       const approved = await approver(world).execute({ actorId: USER, projectId: PROJECT, actionId });
       expect(approved).toMatchObject({ success: true, value: { state: 'APPLIED' } });
       expect(repository.commits[0]?.files.map(({ path }) => path)).toEqual(['chapters/one.adoc', 'chapters/two.adoc']);
+      expect(await world.usage.usedOn(GRANT, DAY)).toBe(1);
       expect(await metadataOf(world, AUDIT_AGENT_COMMITTED)).toMatchObject({ pendingActionId: actionId.value, approvedById: USER.value });
     });
 
@@ -330,6 +342,7 @@ describe('CommitForAgent', () => {
         (await writes.areFinished(projectId)) ? committing(projectId, actorId, input) : { success: false, error: new GitCommandFailedError('Files of the project are still being written.') };
       const approve = new ApprovePendingAction({
         ...world.approvals,
+        consumeQuota: world.quota,
         gitWriteGuard: new GitWriteGuard(writes, world.gitOperations),
         executors: { DIRECT_WRITE: new DirectWriteExecutor(world.files, new HeldEditExecutor(world.direct), new CommitExecutor(world.dependencies)) },
       });

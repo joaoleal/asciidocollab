@@ -23,7 +23,8 @@ export function utcDay(at: Date): string {
  * The daily counter of applied agent writes (edits, creations, uploads, deletes, moves, commits) per
  * grant. `consume` is an atomic check-and-increment by contract: however many API processes race on
  * one grant and day, the counter never passes the limit and every counted write was answered
- * `consumed: true`.
+ * `consumed: true`. A write is counted before it runs, so that the limit holds for writes running at
+ * once, and `release` gives the count back when the write applied nothing.
  */
 export interface AgentUsageRepository {
   /**
@@ -36,6 +37,17 @@ export interface AgentUsageRepository {
    * @throws {Error} Only on a storage failure.
    */
   consume(grantId: AgentGrantId, day: string, limit: number): Promise<AgentUsageConsumption>;
+
+  /**
+   * Gives back one write counted on the day, for a write that applied nothing. Atomic like `consume`,
+   * and never takes the count below zero.
+   *
+   * @param grantId - The grant the write was counted for.
+   * @param day - The UTC day the write was counted on, as {@link utcDay} formats it.
+   * @returns Resolves once the count is lowered, or at once when it is already zero.
+   * @throws {Error} Only on a storage failure.
+   */
+  release(grantId: AgentGrantId, day: string): Promise<void>;
 
   /**
    * Reads the day's count without changing it, for the remaining-allowance header.

@@ -45,8 +45,8 @@ import { heldEditPayload } from './held-edit-payload';
 export interface AgentEditDependencies extends AgentReadDependencies, Pick<AgentEditSettlement, 'markers'> {
   /** The agent's name, for the document's history, the mark and the audit. */
   readonly clients: Pick<AgentClientRepository, 'findById'>;
-  /** Counts each batch against the day. */
-  readonly consumeQuota: Pick<ConsumeAgentQuotaUseCase, 'execute'>;
+  /** Counts each batch that applied against the day. */
+  readonly consumeQuota: Pick<ConsumeAgentQuotaUseCase, 'charge'>;
   /** Keeps a batch a person must approve. */
   readonly createPendingAction: Pick<CreatePendingAction, 'execute'>;
   /** Keeps what to record of an edit that nobody comes back to settle. */
@@ -127,6 +127,18 @@ interface Attempt {
   readonly answer: Result<ApplyAnchoredEditsResult, CollaborativeWriteError>;
 }
 
+/**
+ * Tells whether a batch may have changed the document, so that it keeps its charge against the day: one
+ * that applied, and one whose outcome the live side could not report.
+ *
+ * @param result - What the edit answered.
+ * @returns False for a batch that changed nothing, including one held for a person.
+ */
+function mayHaveApplied(result: Result<AgentEditResult, AgentEditError>): boolean {
+  if (!result.success) return result.error instanceof ApplyOutcomeUnknownError;
+  return result.value.kind === 'applied';
+}
+
 /** Bytes of every text a batch carries. */
 function textBytes(edits: readonly AgentFileChange[]): number {
   let bytes = 0;
@@ -167,7 +179,17 @@ export class EditAgentFile {
     const problem = await this.problemOf(input);
     if (problem !== null) return { success: false, error: problem };
 
-    const guarded = await this.dependencies.gitWriteGuard.during(input.projectId, () => this.attempt(request, input, target, allowed.value.grant));
+    const charged = await this.dependencies.consumeQuota.charge(
+      { grant: allowed.value.grant, ...(request.context === undefined ? {} : { context: request.context }) },
+      () => this.write(request, input, target, allowed.value.grant),
+      mayHaveApplied,
+    );
+    return charged.success ? charged.value : charged;
+  }
+
+  /** Inside git's guard, hands the batch to the live side, then records and answers what it did. */
+  private async write(request: AgentReadRequest, input: AgentEditInput, target: TextFile, charged: AgentGrant): Promise<Result<AgentEditResult, AgentEditError>> {
+    const guarded = await this.dependencies.gitWriteGuard.during(input.projectId, () => this.attempt(request, input, target, charged));
     if (!guarded.success) return guarded;
     if (!guarded.value.success) return guarded.value;
     const attempt = guarded.value.value;
@@ -210,16 +232,14 @@ export class EditAgentFile {
     return edits.length === 0 ? new ValidationError('A batch holds at least one change') : null;
   }
 
-  /** Charges the batch, asks once more and hands it to the live side. */
+  /** Asks once more and hands the charged batch to the live side. */
   private async attempt(
     request: AgentReadRequest,
     input: AgentEditInput,
     target: TextFile,
     charged: AgentGrant,
   ): Promise<Result<Attempt, AgentRefusedError>> {
-    const { consumeQuota, clients, collaboration, clock, collabDeadlineMs } = this.dependencies;
-    const quota = await consumeQuota.execute({ grant: charged, ...(request.context === undefined ? {} : { context: request.context }) });
-    if (!quota.success) return quota;
+    const { clients, collaboration, clock, collabDeadlineMs } = this.dependencies;
     const agentName = await agentNameOf(clients, charged);
     // Kept before the document changes, so that an edit is on record even when this process never hears its outcome.
     const kept = auditEntryOf(agentEditRecord({ ...target, grant: charged, agentName, landed: null, approval: null, context: request.context }), clock.now());

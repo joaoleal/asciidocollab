@@ -25,6 +25,8 @@ export const DIRECT_EDITS: ProjectAgentPolicyChange = {
 /** The decision world with everything an agent's direct edits and their approval touch. */
 export interface EditWorld extends DecisionWorld {
   readonly usage: InMemoryAgentUsageRepository;
+  /** The daily quota every agent write is charged through. */
+  readonly quota: ConsumeAgentQuotaUseCase;
   readonly pendingActions: InMemoryPendingActionRepository;
   readonly markers: InMemoryAgentChangeMarkerRepository;
   readonly intents: InMemoryAgentEditIntentRepository;
@@ -59,12 +61,13 @@ export async function editWorld(setup: ReadWorldSetup = {}): Promise<EditWorld> 
     auditLogs: audit,
     clock,
   });
+  const quota = new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock);
   const direct: AgentEditDependencies = {
     ...world.dependencies,
     clients,
     markers,
     intents,
-    consumeQuota: new ConsumeAgentQuotaUseCase(usage, endAgentGrant, clock),
+    consumeQuota: quota,
     createPendingAction,
     gitWriteGuard: world.decide.gitWriteGuard,
     collabDeadlineMs: 5000,
@@ -77,5 +80,5 @@ export async function editWorld(setup: ReadWorldSetup = {}): Promise<EditWorld> 
     auditLog: audit,
     clock,
   };
-  return { ...world, usage, pendingActions, markers, intents, createPendingAction, direct, approvals };
+  return { ...world, usage, quota, pendingActions, markers, intents, createPendingAction, direct, approvals };
 }

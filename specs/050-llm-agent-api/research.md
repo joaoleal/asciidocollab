@@ -178,7 +178,8 @@ reader can check them.
   inside the same exclusive step as the apply (D23); the API then creates the pending action. No dry run. The answer
   carries an anchor for each change that fits, and approval replays the changes by those anchors: the journal that
   `baseVersion` needs is gone after ten idle minutes, an approval may come a day later. Quotas are
-  consumed through `AgentUsageRepository.consume` before dispatch.
+  consumed through `AgentUsageRepository.consume` before dispatch and given back through `release` when the
+  write applied nothing; a held write is counted when it is approved and applies.
 - **Alternatives considered**: Reusing `apply-structured-replacement` (it skips mismatches silently and is keyed by
   match ordinal over the whole document: no base version, no atomicity, no conflict report). Reusing
   `apply-full-content` (a whole-file replace, banned by FR-050).

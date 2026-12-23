@@ -92,6 +92,16 @@ async function world(editsPerDay = 2) {
   return { useCase, grant, grants, usage, notifications, closed, clock };
 }
 
+/**
+ * Reads whether a write in these tests changed anything.
+ *
+ * @param outcome - What the write answered.
+ * @returns True for `applied`.
+ */
+function applied(outcome: string): boolean {
+  return outcome === 'applied';
+}
+
 describe('ConsumeAgentQuotaUseCase', () => {
   it('counts each applied write and reports what is left today', async () => {
     const { useCase, grant, usage } = await world();
@@ -127,5 +137,106 @@ describe('ConsumeAgentQuotaUseCase', () => {
     const again = await useCase.execute({ grant });
     expect(again.success).toBe(false);
     expect(notifications.all()).toHaveLength(1);
+  });
+
+  describe('charging a write', () => {
+    it('keeps the charge of a write that applied and gives it back when the write applied nothing', async () => {
+      const { useCase, grant, usage } = await world(2);
+      expect(await useCase.charge({ grant }, async () => 'applied', applied)).toEqual({ success: true, value: 'applied' });
+      expect(await useCase.charge({ grant }, async () => 'conflict', applied)).toEqual({ success: true, value: 'conflict' });
+      expect(await usage.usedOn(GRANT, utcDay(NOW))).toBe(1);
+    });
+
+    it('does not run the write once the day is used up, refuses it with the quota reason and pauses the grant', async () => {
+      const { useCase, grant, grants } = await world(1);
+      await useCase.charge({ grant }, async () => 'applied', applied);
+      let ran = false;
+      const refused = await useCase.charge(
+        { grant },
+        async () => {
+          ran = true;
+          return 'applied';
+        },
+        applied,
+      );
+      expect(ran).toBe(false);
+      expect(refused.success ? null : refused.error.refusal.reason).toBe('quota');
+      expect(await grants.findById(GRANT)).toMatchObject({ state: 'PAUSED', pauseReason: 'QUOTA' });
+    });
+
+    it('lets writes that applied nothing leave the day untouched, so they never pause the grant', async () => {
+      const { useCase, grant, grants, usage } = await world(1);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect(await useCase.charge({ grant }, async () => 'conflict', applied)).toEqual({ success: true, value: 'conflict' });
+      }
+      expect(await usage.usedOn(GRANT, utcDay(NOW))).toBe(0);
+      expect(await grants.findById(GRANT)).toMatchObject({ state: 'ACTIVE' });
+      expect(await useCase.charge({ grant }, async () => 'applied', applied)).toEqual({ success: true, value: 'applied' });
+    });
+
+    it('holds the limit for writes running at once', async () => {
+      const { useCase, grant, usage } = await world(3);
+      const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+      const running = Array.from({ length: 6 }, () =>
+        useCase.charge(
+          { grant },
+          async () => {
+            await gate;
+            return 'applied';
+          },
+          applied,
+        ),
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      release();
+      const results = await Promise.all(running);
+      expect(results.filter((result) => result.success)).toHaveLength(3);
+      expect(await usage.usedOn(GRANT, utcDay(NOW))).toBe(3);
+    });
+
+    it('gives the charge back to the day it was taken from, when the write ends after midnight', async () => {
+      const { useCase, grant, usage, clock } = await world(2);
+      await useCase.charge(
+        { grant },
+        async () => {
+          clock.set(new Date('2026-12-11T00:00:05Z'));
+          return 'conflict';
+        },
+        applied,
+      );
+      expect(await usage.usedOn(GRANT, '2026-12-10')).toBe(0);
+      expect(await usage.usedOn(GRANT, '2026-12-11')).toBe(0);
+    });
+
+    it('keeps the charge of a write that threw, since it may have applied', async () => {
+      const { useCase, grant, usage } = await world(2);
+      await expect(
+        useCase.charge(
+          { grant },
+          async () => {
+            throw new Error('database away');
+          },
+          applied,
+        ),
+      ).rejects.toThrow('database away');
+      expect(await usage.usedOn(GRANT, utcDay(NOW))).toBe(1);
+    });
+  });
+
+  describe('counting a write a person approved', () => {
+    it('counts it against the agent’s day', async () => {
+      const { useCase, grant, usage } = await world(2);
+      await useCase.countApproved(grant);
+      expect(await usage.usedOn(GRANT, utcDay(NOW))).toBe(1);
+    });
+
+    it('neither refuses nor pauses at the limit, since a person decided', async () => {
+      const { useCase, grant, grants, usage, notifications } = await world(1);
+      await useCase.countApproved(grant);
+      await useCase.countApproved(grant);
+      expect(await usage.usedOn(GRANT, utcDay(NOW))).toBe(1);
+      expect(await grants.findById(GRANT)).toMatchObject({ state: 'ACTIVE' });
+      expect(notifications.all()).toEqual([]);
+    });
   });
 });

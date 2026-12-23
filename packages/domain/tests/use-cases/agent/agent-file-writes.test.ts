@@ -60,11 +60,15 @@ function revokeWhileCharging(world: FileWorld, change: Parameters<FileWorld['set
   return {
     ...world.files,
     consumeQuota: {
-      execute: async (command) => {
-        const charged = await world.files.consumeQuota.execute(command);
-        await world.setPolicy(change);
-        return charged;
-      },
+      charge: (command, write, applied) =>
+        world.files.consumeQuota.charge(
+          command,
+          async () => {
+            await world.setPolicy(change);
+            return write();
+          },
+          applied,
+        ),
     },
   };
 }
@@ -154,7 +158,7 @@ describe('CreateAgentFile', () => {
     expect(await reasonOf(create(world, 'new.adoc'))).toBe('project_switch');
   });
 
-  it('keeps the file for approval while the instance requires it, creating nothing', async () => {
+  it('keeps the file for approval while the instance requires it, creating nothing and leaving the day’s quota alone', async () => {
     const world = await fileWorld();
     await world.settings.setMode('approval_required');
     const result = await valueOf(create(world, 'new.adoc', '= Kept\n'));
@@ -164,7 +168,7 @@ describe('CreateAgentFile', () => {
     expect(action?.payload).toEqual({ form: 'create', path: 'new.adoc', content: '= Kept\n' });
     expect(action?.effects[0]).toContain('new.adoc');
     expect(await world.nodeAt('new.adoc')).toBeUndefined();
-    expect(await world.usage.usedOn(GRANT, DAY)).toBe(1);
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
   });
 
   it('refuses while git changes the project’s files, without using up the day', async () => {
@@ -174,16 +178,17 @@ describe('CreateAgentFile', () => {
     expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
   });
 
-  it('asks again right before writing, and writes nothing when access ended in between', async () => {
+  it('asks again right before writing, and writes nothing nor uses up the day when access ended in between', async () => {
     const world = await fileWorld();
     const files = revokeWhileCharging(world, { allowNewFiles: false });
     expect(await reasonOf(create(world, 'new.adoc', '= New\n', files))).toBe('project_switch');
     expect(await world.nodeAt('new.adoc')).toBeUndefined();
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
   });
 });
 
 describe('DeleteAgentFile', () => {
-  it('keeps the delete for approval when the project wants one, changing nothing', async () => {
+  it('keeps the delete for approval when the project wants one, changing nothing and leaving the day’s quota alone', async () => {
     const world = await fileWorld();
     const file = await world.textFile(PROJECT, 'old.adoc', 'text', 800);
     const result = await valueOf(remove(world, file));
@@ -193,7 +198,7 @@ describe('DeleteAgentFile', () => {
     expect(action?.payload).toEqual({ fileNodeId: file.value, path: 'old.adoc' });
     expect(action?.effects[0]).toContain('old.adoc');
     expect(await world.nodeAt('old.adoc')).toBeDefined();
-    expect(await world.usage.usedOn(GRANT, DAY)).toBe(1);
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
   });
 
   it('deletes at once through the people’s delete when the project lets agents, telling who has it open', async () => {
