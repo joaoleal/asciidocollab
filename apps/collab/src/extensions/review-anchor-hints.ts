@@ -6,14 +6,8 @@ import type {
   ProjectId,
   ReviewCommentRepository,
 } from '@asciidocollab/domain';
-import { isPresenceRoom, unpackRelativePositionPair } from '@asciidocollab/shared';
+import { isPresenceRoom, unpackRelativePositionPair, COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 import { parseRoomName, type DocumentByYjsStateLookup } from '../server.js';
-
-/**
- * The `Y.Text` name the CodeMirror binding (and persistence) uses for document content. Duplicated
- * from the persistence extension rather than shared, so this extension has no reason to import it.
- */
-const CODEMIRROR_TEXT = 'codemirror';
 
 /**
  * Returns the 1-based number of the line containing `offset`, matching CodeMirror's
@@ -145,7 +139,7 @@ export class ReviewAnchorHintExtension implements Extension {
     const items = await this.reviewCommentRepo.listByDocument(projectId, documentId, {
       includeResolved: true,
     });
-    const text = ydoc.getText(CODEMIRROR_TEXT).toString();
+    const text = ydoc.getText(COLLAB_TEXT_NAME).toString();
     let updated = 0;
     for (const item of items) {
       // Replies carry no anchor; a root without a relative-position pair has nothing to resolve.

@@ -1,8 +1,6 @@
 import type * as Y from 'yjs';
 import { usualLineEnding, withUnixLineEndings, type LineEnding } from '@asciidocollab/domain';
-
-/** The Y.Text name the CodeMirror binding uses for document content. */
-const CODEMIRROR_TEXT = 'codemirror';
+import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 
 /** The Y.Map, next to the text, for what a document has to know about its file. */
 const FILE_PROPERTIES = 'file';
@@ -45,7 +43,7 @@ export function rememberLineEnding(document: Y.Doc, fileText: string): void {
  */
 export function seedFromFile(document: Y.Doc, fileText: string): void {
   document.transact(() => {
-    document.getText(CODEMIRROR_TEXT).insert(0, withUnixLineEndings(fileText));
+    document.getText(COLLAB_TEXT_NAME).insert(0, withUnixLineEndings(fileText));
     rememberLineEnding(document, fileText);
   });
 }

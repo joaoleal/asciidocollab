@@ -1,0 +1,93 @@
+/**
+ * The awareness state a collaboration client may publish, one schema per room shape. The collab server
+ * relays a state only when it matches, so every client can read its peers' states as these types; the
+ * web client builds its own state from the same types.
+ */
+import { z } from 'zod';
+import { isPresenceRoom } from './room-names';
+
+/** The root `Y.Text` of a content room that the editor binds to, and the only one a cursor may name. */
+export const COLLAB_TEXT_NAME = 'codemirror';
+
+/** The longest display name the API accepts, in characters. */
+const NAME_MAX_CHARACTERS = 100;
+
+/** The longest avatar key the API accepts. */
+const AVATAR_KEY_MAX_LENGTH = 50;
+
+const nonNegativeInteger = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+/** A Yjs item id, as `Y.RelativePosition` serialises it. */
+const yjsIdSchema = z.strictObject({ client: nonNegativeInteger, clock: nonNegativeInteger });
+
+/**
+ * One end of a selection, as y-codemirror publishes it: a `Y.RelativePosition` on the editor's root text.
+ * A position naming any other type, or none, is refused: y-codemirror resolves it against the document
+ * without checking, and a bad one throws inside every peer's editor update.
+ */
+const relativePositionSchema = z.strictObject({
+  type: z.null(),
+  tname: z.literal(COLLAB_TEXT_NAME),
+  item: yjsIdSchema.nullable(),
+  assoc: z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+});
+
+/** Hex colours only: y-codemirror writes these straight into an inline style. */
+const colorSchema = z.string().regex(/^#[\da-f]{6}$/i);
+const tintSchema = z.string().regex(/^#[\da-f]{8}$/i);
+
+/** The identity every client publishes under the `user` field. */
+export const awarenessUserSchema = z.strictObject({
+  /** The publishing user's id; the server relays the state only from a connection signed in as this user. */
+  userId: z.string().min(1),
+  /** Display name, shown on the caret flag and in the presence lists. */
+  name: z.string().min(1).refine((name) => [...name].length <= NAME_MAX_CHARACTERS),
+  /** Caret colour. */
+  color: colorSchema,
+  /** Selection tint: the caret colour with an alpha channel. */
+  colorLight: tintSchema,
+  /** DiceBear avatar key ("style" or "style:variant"); null for the default style. */
+  avatarKey: z.string().max(AVATAR_KEY_MAX_LENGTH).nullable(),
+});
+
+/** The identity every client publishes under the `user` field of its awareness state. */
+export type AwarenessUser = z.infer<typeof awarenessUserSchema>;
+
+/** The selection y-codemirror publishes under the `cursor` field. */
+const cursorSchema = z.strictObject({ anchor: relativePositionSchema, head: relativePositionSchema });
+
+const documentStateSchema = z.strictObject({
+  user: awarenessUserSchema.optional(),
+  cursor: cursorSchema.nullable().optional(),
+});
+
+const presenceStateSchema = z.strictObject({
+  user: awarenessUserSchema.optional(),
+  openFileNodeId: z.string().min(1).nullable().optional(),
+  cursorLine: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+});
+
+/** The awareness state of a client in a content room: its identity and its selection in the editor. */
+export type DocumentAwarenessState = z.infer<typeof documentStateSchema>;
+
+/** The awareness state of a client in a project's presence room: its identity and where it is working. */
+export type PresenceAwarenessState = z.infer<typeof presenceStateSchema>;
+
+/**
+ * Reads an awareness state published in a room, refusing one with an unknown field or a field of the
+ * wrong shape. A state that carries anything at all must carry `user`, so every state the server
+ * relays names the user who published it; the empty state a client starts from, or clears to, is kept.
+ *
+ * @param roomName - The room the state was published in; picks the presence or the content-room schema.
+ * @param state - The state as decoded from the awareness update.
+ * @returns The state, typed, or null when it does not match.
+ */
+export function parseAwarenessState(
+  roomName: string,
+  state: unknown,
+): DocumentAwarenessState | PresenceAwarenessState | null {
+  const parsed = isPresenceRoom(roomName) ? presenceStateSchema.safeParse(state) : documentStateSchema.safeParse(state);
+  if (!parsed.success) return null;
+  if (parsed.data.user === undefined && Object.keys(parsed.data).length > 0) return null;
+  return parsed.data;
+}

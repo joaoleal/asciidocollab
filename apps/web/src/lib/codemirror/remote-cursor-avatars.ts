@@ -4,11 +4,10 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { ySyncFacet } from 'y-codemirror.next';
 import { buildAvatarSvg } from '@/lib/avatar-svg';
-import { colorForUser } from '@/lib/collab/color-for-user';
-import { cleanPeerColors, peerAvatarKey, peerColor, peerName, type PeerAwarenessUser } from '@/lib/collab/awareness-user';
 
 /** Fallbacks matching the stock plugin, used when a peer publishes no colour/name. */
 const DEFAULT_CARET_COLOR = '#30bced';
+const DEFAULT_CARET_NAME = 'Anonymous';
 
 /** Parses a `#rgb` or `#rrggbb` colour to 0–255 channels, or null if it isn't a plain hex colour. */
 function parseHexColor(color: string): { r: number; g: number; b: number } | null {
@@ -59,7 +58,7 @@ export interface RemoteCaret {
 /** The awareness state shape this plugin reads (a subset; other fields are ignored). */
 interface RemoteAwarenessState {
   cursor?: { anchor?: unknown; head?: unknown } | null;
-  user?: unknown;
+  user?: { color?: string; name?: string; avatarKey?: string | null } | null;
 }
 
 /**
@@ -86,21 +85,16 @@ export function collectRemoteCarets(
     const headIndex = resolveIndex(cursor.head);
     const anchorIndex = resolveIndex(cursor.anchor);
     if (headIndex === null || anchorIndex === null) continue;
-    // Unchecked peer data: a caret needs no id, so each field falls back on its own.
-    const user: PeerAwarenessUser = typeof state.user === 'object' && state.user !== null ? state.user : {};
+    const user = state.user ?? {};
     carets.push({
       clientId,
       index: headIndex,
       // The caret sits outside its selection: after the anchor when the head trails it, before otherwise.
       side: headIndex - anchorIndex > 0 ? -1 : 1,
       user: {
-        // A peer with an id gets the colour its presence ring has; one without, the stock default.
-        color: peerColor(
-          user.color,
-          typeof user.userId === 'string' && user.userId !== '' ? colorForUser(user.userId).color : DEFAULT_CARET_COLOR,
-        ),
-        name: peerName(user.name),
-        avatarKey: peerAvatarKey(user.avatarKey),
+        color: user.color ?? DEFAULT_CARET_COLOR,
+        name: user.name ?? DEFAULT_CARET_NAME,
+        avatarKey: user.avatarKey ?? null,
       },
     });
   }
@@ -187,39 +181,6 @@ export class RemoteCaretWidget extends WidgetType {
   }
 }
 
-/** Tells whether a value is a Yjs id: a client and a clock, both whole numbers. */
-function isYjsId(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null) return false;
-  const id: { client?: unknown; clock?: unknown } = value;
-  return [id.client, id.clock].every((part) => typeof part === 'number' && Number.isSafeInteger(part) && part >= 0);
-}
-
-/**
- * Tells whether a cursor endpoint a peer published is one this editor's text can resolve, read the way
- * y-codemirror reads it: raw, without normalising. Either it names an item (an id), or it carries an
- * explicit null item and names this editor's own text, the end-of-text form. Anything else would make
- * Yjs throw, which crashes the stock remote selections and the carets, or, naming another type, make it
- * create that type in this client's document.
- */
-function isSafeEndpoint(endpoint: unknown, ytext: Y.Text): boolean {
-  if (typeof endpoint !== 'object' || endpoint === null) return false;
-  const position: { item?: unknown; type?: unknown; tname?: unknown; assoc?: unknown } = endpoint;
-  // Yjs only compares `assoc` with zero, which nothing can make throw; it need not be checked.
-  if (position.item !== null) return isYjsId(position.item);
-  if (position.type !== null && position.type !== undefined) return false;
-  if (typeof position.tname !== 'string') return false;
-  // Looked up without `doc.get`, which would create a missing type.
-  const named: unknown = ytext.doc?.share.get(position.tname);
-  return named === ytext;
-}
-
-/** Resolves a peer's cursor endpoint to an index in this editor's text, or null when it does not locate. */
-function resolveEndpoint(endpoint: unknown, ytext: Y.Text): number | null {
-  if (ytext.doc === null || !isSafeEndpoint(endpoint, ytext)) return null;
-  const absolute = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(endpoint), ytext.doc);
-  return absolute && absolute.type === ytext ? absolute.index : null;
-}
-
 /**
  * Rebuilds the remote carets from awareness. Resolving each peer's relative-position cursor against the
  * live doc happens here; the pure {@link collectRemoteCarets} does the rest.
@@ -229,9 +190,13 @@ function buildRemoteCaretDecorations(view: EditorView): DecorationSet {
   const ytext = facet.ytext;
   const ydoc = ytext.doc;
   if (ydoc === null) return Decoration.none;
-  // Peers publish their cursor as a relative-position JSON, resolved against the live doc. A position
-  // from stale or foreign text, or a malformed one, resolves to null and is dropped.
-  const resolveIndex = (endpoint: unknown): number | null => resolveEndpoint(endpoint, ytext);
+  const resolveIndex = (endpoint: unknown): number | null => {
+    // Peers publish their cursor as a relative-position JSON; rebuild it, then resolve to an absolute
+    // index against the live doc. A position from stale or foreign text resolves to null and is dropped.
+    const relative = Y.createRelativePositionFromJSON(endpoint);
+    const absolute = Y.createAbsolutePositionFromRelativePosition(relative, ydoc);
+    return absolute && absolute.type === ytext ? absolute.index : null;
+  };
   const carets = collectRemoteCarets(facet.awareness.getStates(), facet.awareness.doc.clientID, resolveIndex);
   const ranges = carets.map((caret) =>
     Decoration.widget({ widget: new RemoteCaretWidget(caret.user, caret.clientId), side: caret.side }).range(caret.index),
@@ -352,71 +317,4 @@ const remoteCursorsTheme = EditorView.baseTheme({
  */
 export function remoteCursorAvatars(): Extension {
   return [remoteCursorsTheme, remoteCursorsPlugin];
-}
-
-/** The part of a y-protocols `Awareness` the peer awareness guard cleans and listens to. */
-interface GuardedAwareness {
-  /** This client's own awareness id. */
-  readonly clientID: number;
-  /**
-   * Returns every known client's state, keyed by client id.
-   *
-   * @returns The live map the awareness holds, so a change made to an entry is what every reader sees.
-   */
-  getStates(): Map<number, Record<string, unknown>>;
-  /**
-   * Subscribes to awareness events.
-   *
-   * @param event - `change` or `update`.
-   * @param handler - Called on each such event.
-   */
-  on(event: 'change' | 'update', handler: () => void): void;
-  /**
-   * Unsubscribes a handler.
-   *
-   * @param event - The event it was subscribed to.
-   * @param handler - The handler to remove.
-   */
-  off(event: 'change' | 'update', handler: () => void): void;
-}
-
-/**
- * Keeps what peers publish safe for the stock y-codemirror remote selections, for as long as the editor
- * is open: colours are kept to hex colours (see {@link cleanPeerColors}), since they go straight into
- * inline styles, and a cursor whose endpoints make Yjs throw is dropped, since that would crash the
- * stock plugin and this one. Only this client's copy of a peer's state changes. It must come before
- * `yCollab` in the extensions: plugins are built in order, so its listeners run before the stock
- * plugin's on every awareness event.
- *
- * @param awareness - The provider's awareness instance.
- * @returns The CodeMirror extension.
- */
-export function peerAwarenessGuard(awareness: GuardedAwareness): Extension {
-  return ViewPlugin.define((view) => {
-    const { ytext } = view.state.facet(ySyncFacet);
-    const clean = () => {
-      const states = awareness.getStates();
-      cleanPeerColors(states, awareness.clientID);
-      for (const [clientId, state] of states) {
-        if (clientId === awareness.clientID || state.cursor == null) continue;
-        const cursor: { anchor?: unknown; head?: unknown } = typeof state.cursor === 'object' ? state.cursor : {};
-        // The stock plugin skips a cursor with a missing endpoint, so only a present, unsafe one goes.
-        const unsafe = [cursor.anchor, cursor.head].some((endpoint) => endpoint != null && !isSafeEndpoint(endpoint, ytext));
-        if (typeof state.cursor !== 'object' || unsafe) state.cursor = null;
-      }
-    };
-    clean();
-    // `update` fires for every received state, `change` only when one differs; both replace the
-    // state object, so both are cleaned. A peer whose state gets cleaned no longer matches what it
-    // re-sends, so its heartbeats count as changes: a few extra redraws, for a malformed peer only,
-    // since a well-formed state is never rewritten.
-    awareness.on('change', clean);
-    awareness.on('update', clean);
-    return {
-      destroy() {
-        awareness.off('change', clean);
-        awareness.off('update', clean);
-      },
-    };
-  });
 }

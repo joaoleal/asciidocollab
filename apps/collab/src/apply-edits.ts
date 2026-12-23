@@ -16,9 +16,7 @@ import {
 } from '@asciidocollab/domain';
 import { carryOver, holdsChange } from './carry-over.js';
 import { rememberLineEnding } from './line-endings.js';
-
-/** The Y.Text name the CodeMirror binding (and persistence) uses for document content. */
-const CODEMIRROR_TEXT = 'codemirror';
+import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 
 /**
  * In-transaction match budget for the structured apply. RE2 is linear-time, so
@@ -148,7 +146,7 @@ export async function applyEditsToDocument(
   let applied = 0;
   try {
     await connection.transact((document) => {
-      applied = applyReplacementsToYText(document.getText(CODEMIRROR_TEXT), request.replacements);
+      applied = applyReplacementsToYText(document.getText(COLLAB_TEXT_NAME), request.replacements);
     });
   } finally {
     await connection.disconnect();
@@ -241,7 +239,7 @@ export async function replaceDocumentContent(
   const connection = await hocuspocus.openDirectConnection(roomName);
   try {
     await connection.transact((document) => {
-      const text = document.getText(CODEMIRROR_TEXT);
+      const text = document.getText(COLLAB_TEXT_NAME);
       const live = text.toString();
       rememberLineEnding(document, request.content);
       if (base === undefined || !mayHoldEdits) {
@@ -301,7 +299,7 @@ export async function applyStructuredReplacementToDocument(
   let applied = 0;
   try {
     await connection.transact((document) => {
-      const ytext = document.getText(CODEMIRROR_TEXT);
+      const ytext = document.getText(COLLAB_TEXT_NAME);
       const content = ytext.toString();
       const budget: MatchBudget = {
         maxMatches: STRUCTURED_APPLY_MAX_MATCHES,

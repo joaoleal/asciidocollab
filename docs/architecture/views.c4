@@ -405,6 +405,7 @@ views {
       asciidocollab.collab.authHook,
       asciidocollab.collab.changeNotifier,
       asciidocollab.collab.connectionLimit,
+      asciidocollab.collab.awarenessGuard,
       asciidocollab.collab.unloadGuard,
       asciidocollab.collab.editServer,
       asciidocollab.collab.persistence,

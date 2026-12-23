@@ -15,7 +15,7 @@ import {
 import type { FileTexts, HeldWritebacks } from '../apply-edits.js';
 import { rememberedLineEnding, seedFromFile } from '../line-endings.js';
 import { parseRoomName } from '../server.js';
-import { isPresenceRoom } from '@asciidocollab/shared';
+import { isPresenceRoom, COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 
 // Hocuspocus delivers a `Y.Doc` (its `Document` extends `Y.Doc`) to the load/store hooks. A single
 // resolved yjs version guarantees this is the same Y instance, so a normal ESM import
@@ -106,7 +106,7 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
   /** The document's text as it goes into the file at that path, or went into one that is gone. */
   private async textFor(projectId: ProjectId, filePath: FilePath | null, document: Y.Doc): Promise<string> {
     const inFile = filePath && (await this.projectFileStore.read(projectId, filePath));
-    const text = document.getText('codemirror').toString();
+    const text = document.getText(COLLAB_TEXT_NAME).toString();
     return restoreLineEndings(text, inFile?.toString('utf8') ?? '', rememberedLineEnding(document));
   }
 

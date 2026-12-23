@@ -147,12 +147,10 @@ export function collabRoomName(projectId: string, yjsStateId: string): string {
 
 /**
  * Key of the shared `Y.Text` the editor binds its document to. The collaboration server seeds this
- * same field from stored file content on first load and writes it back on persist
- * (`CODEMIRROR_TEXT` in apps/collab). It lives here — a zero-(browser-)dependency module — so every
- * reader (the editor binding, the outline's live-document observers) shares ONE source of truth
- * instead of re-declaring the literal `'codemirror'`.
+ * same field from stored file content on first load, writes it back on persist, and relays only
+ * cursors that name it, so both sides read it from `@asciidocollab/shared`.
  */
-export const COLLAB_YTEXT_KEY = 'codemirror';
+export { COLLAB_TEXT_NAME as COLLAB_YTEXT_KEY } from '@asciidocollab/shared';
 
 
 /**
