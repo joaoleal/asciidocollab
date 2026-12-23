@@ -39,8 +39,10 @@ export interface CollabConfig {
   contentChangedDebounceMs: number;
   /** Orphaned-room watchdog polling interval in milliseconds. */
   watchdogIntervalMs: number;
-  /** Comma-separated list of allowed WebSocket-handshake Origins; empty disables the check. */
+  /** Comma-separated list of allowed WebSocket-handshake Origins; empty means the site address alone. */
   allowedOrigins: string;
+  /** Address people open the app on (shared with apps/api); the allowed Origin unless a list is given. */
+  siteUrl: string;
   /** Maximum size in bytes of a single inbound collaboration message. */
   maxPayloadBytes: number;
   /** Maximum concurrent WebSocket connections per authenticated user. */
@@ -144,10 +146,16 @@ export function createCollabConfig() {
       env: 'ASCIIDOCOLLAB_COLLAB_WATCHDOG_INTERVAL_MS',
     },
     allowedOrigins: {
-      doc: 'Comma-separated list of allowed WebSocket-handshake Origins. Empty disables the Origin check (development only — set this in production).',
+      doc: 'Comma-separated list of allowed WebSocket-handshake Origins, for a site reached under several addresses. Empty means the site address alone.',
       format: String,
       default: '',
       env: 'ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS',
+    },
+    siteUrl: {
+      doc: 'Address people open the app on (shared with apps/api). With this and allowedOrigins both empty, the Origin check is off.',
+      format: String,
+      default: '',
+      env: 'ASCIIDOCOLLAB_API_FRONTEND_URL',
     },
     maxPayloadBytes: {
       doc: 'Maximum size in bytes of a single inbound collaboration message.',

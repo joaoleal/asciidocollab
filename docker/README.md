@@ -364,7 +364,7 @@ cannot verify accounts or reset passwords.
 DNS before retrying repeatedly. The `caddy_data` volume must persist across
 redeploys or every deploy re-issues.
 
-**WebSocket connections are rejected.** `ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS`
+**WebSocket connections are rejected.** `ASCIIDOCOLLAB_API_FRONTEND_URL`
 must match the origin the browser actually uses. It is derived from `ADC_DOMAIN`,
 so a mismatch usually means the domain changed in `docker/.env` without
 recreating the containers (`up -d`).

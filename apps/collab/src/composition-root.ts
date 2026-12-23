@@ -16,6 +16,7 @@ import {
 } from '@asciidocollab/infrastructure';
 import { OpenCollaborationSessionUseCase, CloseCollaborationSessionUseCase } from '@asciidocollab/domain';
 import { PersistenceExtension } from './extensions/persistence.js';
+import { resolveAllowedOrigins } from './extensions/allowed-origins.js';
 import { AuthHookExtension } from './extensions/auth-hook.js';
 import { ConnectionLimitExtension } from './extensions/connection-limit.js';
 import { ChangeNotifierExtension } from './extensions/change-notifier.js';
@@ -61,11 +62,10 @@ export async function compositionRoot() {
     ? createMtlsFetch(readFileSync(tlsCert), readFileSync(tlsKey), readFileSync(tlsCa))
     : undefined;
 
-  const allowedOrigins = config
-    .get('allowedOrigins')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter((origin) => origin.length > 0);
+  const allowedOrigins = resolveAllowedOrigins(config.get('allowedOrigins'), config.get('siteUrl'));
+  if (allowedOrigins.length === 0) {
+    logger.warn('Any website can open collaboration sockets: set ASCIIDOCOLLAB_API_FRONTEND_URL to the address of the app');
+  }
 
   const authHookExtension = new AuthHookExtension({
     apiInternalUrl: config.get('apiInternalUrl'),

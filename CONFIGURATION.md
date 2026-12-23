@@ -17,7 +17,7 @@ secrets and the compose file derives the URLs from your domain.
 | `ASCIIDOCOLLAB_DATABASE_URL`                | PostgreSQL connection string                                           |
 | `ASCIIDOCOLLAB_AUTH_SESSION_SECRET`         | Cookie signing secret (`openssl rand -base64 32`)                      |
 | `ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY` | Session encryption key (`openssl rand -base64 32`)                     |
-| `ASCIIDOCOLLAB_API_FRONTEND_URL`            | Public frontend URL — embedded in password-reset and invitation emails |
+| `ASCIIDOCOLLAB_API_FRONTEND_URL`            | Address people open the app on. Used in email links, and the only address the API and the collab server accept browsers from |
 | `ASCIIDOCOLLAB_AUTH_EMAIL_FROM`             | From address for outbound email; the API refuses to start without it   |
 | `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` | Encrypts stored git tokens (`openssl rand -base64 32`). The API refuses to start without it, even if nobody uses git sync; the git worker needs the same value. See [Git repository sync](#git-repository-sync) |
 
@@ -42,8 +42,7 @@ image. If you use any of these, change them yourself:
 
 | Variable                                | Read by           | Value for `https://docs.example.com`                                                      |
 |-----------------------------------------|-------------------|-------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_API_FRONTEND_URL`        | api               | `https://docs.example.com`                                                                |
-| `ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS`  | collab            | `https://docs.example.com`                                                                |
+| `ASCIIDOCOLLAB_API_FRONTEND_URL`        | api and collab    | `https://docs.example.com`                                                                |
 | `NEXT_PUBLIC_API_URL`                   | web, at build     | `same-origin`, or the API's own URL when it has one                                       |
 | `NEXT_PUBLIC_COLLAB_URL`                | web, at build     | `same-origin`, or the collab server's own `wss://` URL when it has one                    |
 | `INTERNAL_API_URL`                      | web, at run time  | The address the web server itself reaches the API on, such as `http://api:4000`           |
@@ -63,7 +62,7 @@ The web client connects directly to the collaboration WebSocket server.
 | Variable                                        | Purpose                                                                                                           |
 |-------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
 | `NEXT_PUBLIC_COLLAB_URL`                        | WebSocket URL of the collab server, set at build time (default `ws://localhost:4002`). `same-origin`, which the production image uses, means `/collab` on the address of the open page |
-| `ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS`          | Comma-separated allowlist of handshake Origins. **Must** be set in production — an empty value disables the check |
+| `ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS`          | Comma-separated Origins that may connect, for an app reached under several addresses. Empty: only `ASCIIDOCOLLAB_API_FRONTEND_URL` |
 | `ASCIIDOCOLLAB_COLLAB_MAX_PAYLOAD_BYTES`        | Maximum size of a single inbound collaboration message                                                            |
 | `ASCIIDOCOLLAB_COLLAB_MAX_CONNECTIONS_PER_USER` | Concurrent WebSocket connections allowed per user                                                                 |
 | `ASCIIDOCOLLAB_COLLAB_MAX_ROOMS_PER_USER`       | Distinct documents a user may have open at once                                                                   |

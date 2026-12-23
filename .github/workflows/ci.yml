@@ -369,8 +369,8 @@ jobs:
           ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_HOST: 127.0.0.1
           ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT: 4003
           ASCIIDOCOLLAB_STORAGE_PATH: ${{ github.workspace }}/.local/e2e/storage
-          # Empty allowlist disables the Origin check for the CI stack.
-          ASCIIDOCOLLAB_COLLAB_ALLOWED_ORIGINS: ''
+          # The only address collaboration sockets are accepted from.
+          ASCIIDOCOLLAB_API_FRONTEND_URL: http://localhost:3000
           # Raise the per-USER connect rate limit (default 120/min). The limits above are per-IP;
           # this one is keyed on the authenticated user, and the suite drives all 12 workers through
           # effectively one account — each editor open costs a document room plus a presence room.
