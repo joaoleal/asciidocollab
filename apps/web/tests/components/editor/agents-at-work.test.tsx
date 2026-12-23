@@ -3,7 +3,7 @@ import { AgentAnnouncements } from '@/components/editor/agent-announcements';
 import { CollabPresenceBar } from '@/components/editor/collab-presence-bar';
 
 // Real avatars need `structuredClone`, which jsdom has not.
-jest.mock('@/lib/avatar-svg', () => ({ buildAvatarSvg: () => '<svg></svg>' }));
+jest.mock('@/lib/avatar-svg', () => ({ buildAvatarSvg: () => '<svg></svg>', isAvatarStyleAnimated: () => false }));
 
 const place = { yjsStateId: 'document-1', relPos: 'AAEC' };
 
