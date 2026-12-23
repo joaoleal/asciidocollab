@@ -37,6 +37,22 @@ function meRoute(h: McpHarness): void {
 }
 
 /**
+ * Makes `/me` answer only after a pause, so that opens running at once all wait on their exchange together.
+ *
+ * @param h - The harness.
+ */
+function slowMe(h: McpHarness): void {
+  h.api.route('GET', '/me', async (call) => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return {
+      status: 200,
+      headers: { 'agent-limits': 'read=1048576; batch=100,262144; upload=1048576' },
+      json: { grant: { id: call.grantId, scopes: ['projects:read'] }, client: { name: 'Agent' } },
+    };
+  });
+}
+
+/**
  * Posts one raw MCP message.
  *
  * @param h - The harness.
@@ -337,6 +353,59 @@ describe('the MCP server over Streamable HTTP', () => {
     const otherGrant = await post(h, h.authHeaders(h.agent(OTHER_GRANT)));
 
     expect([sameGrant.status, otherGrant.status]).toEqual([503, 200]);
+  });
+
+  it('opens no more sessions for one grant than it allows when many open at once', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxSessionsPerGrant: 2, maxBodyReads: { total: 40, perAddress: 40 } });
+    meRoute(h);
+    slowMe(h);
+
+    const statuses = await Promise.all(
+      Array.from({ length: 20 }, async () => {
+        const response = await post(h, h.authHeaders(h.agent(GRANT)));
+        await response.arrayBuffer();
+        return response.status;
+      }),
+    );
+
+    expect(statuses.filter((status) => status === 200)).toHaveLength(2);
+    expect(statuses.filter((status) => status === 503)).toHaveLength(18);
+    expect(h.mcp.sessionCount()).toBe(2);
+  });
+
+  it('opens no more sessions in all than it allows when many open at once', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxSessions: 2, maxBodyReads: { total: 40, perAddress: 40 } });
+    meRoute(h);
+    slowMe(h);
+
+    const statuses = await Promise.all(
+      Array.from({ length: 20 }, async (_, index) => {
+        const response = await post(h, h.authHeaders(h.agent(`550e8400-e29b-41d4-a716-4466554402${String(index).padStart(2, '0')}`)));
+        await response.arrayBuffer();
+        return response.status;
+      }),
+    );
+
+    expect(statuses.filter((status) => status === 200)).toHaveLength(2);
+    expect(h.mcp.sessionCount()).toBe(2);
+  });
+
+  it('gives back the place of an open that failed or a session that ended', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxSessions: 1, maxSessionsPerGrant: 1 });
+    meRoute(h);
+    const revoked = h.agent(GRANT);
+    h.api.revokeMcpToken(revoked.token);
+
+    const refusedExchange = await post(h, h.authHeaders(revoked));
+    const refusedByTransport = await post(h, { ...h.authHeaders(h.agent(GRANT)), accept: 'application/json' });
+    const { transport } = await h.connect(h.agent(GRANT));
+    await transport.terminateSession();
+    const afterClose = await post(h, h.authHeaders(h.agent(GRANT)));
+
+    expect([refusedExchange.status, refusedByTransport.status, afterClose.status]).toEqual([401, 406, 200]);
   });
 
   it('refuses the session token presented with a proof of another key', async () => {
