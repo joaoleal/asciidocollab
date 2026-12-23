@@ -370,7 +370,7 @@ Data Center connection always uses an HTTP access token. For the setup, see
 | Variable                                       | Read by | Default      | Purpose                                                                               |
 |------------------------------------------------|---------|--------------|---------------------------------------------------------------------------------------|
 | `ASCIIDOCOLLAB_GIT_OAUTH_STATE_ENCRYPTION_KEY` | api     | empty        | Encrypts the sign-in `state` (`openssl rand -base64 32`). Required with any client id |
-| `ASCIIDOCOLLAB_GIT_OAUTH_<P>_CLIENT_ID`        | api     | empty        | Turns on "Connect with <provider>". Empty hides the button                            |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<P>_CLIENT_ID`        | api     | empty        | Turns on "Connect with `<provider>`". Empty hides the button                          |
 | `ASCIIDOCOLLAB_GIT_OAUTH_<P>_CLIENT_SECRET`    | api     | empty        | Exchanges the code and renews tokens. Never logged or sent to a browser               |
 | `ASCIIDOCOLLAB_GIT_OAUTH_<P>_REDIRECT_URI`     | api     | empty        | Must equal the redirect URI registered with the provider                              |
 | `ASCIIDOCOLLAB_GIT_OAUTH_<P>_SCOPES`           | api     | per provider | Permissions asked for, separated by spaces. Setting it **replaces** the default       |
@@ -830,7 +830,7 @@ A registered webhook is not taken on trust. The settings show:
 | Shown                                                                                                             | When                                                                        |
 |-------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------|
 | Webhook registered — waiting for its first delivery. Until one arrives, remote changes are checked periodically.  | The provider accepted the webhook, but no verified delivery has arrived yet |
-| Remote changes arrive instantly through a provider webhook. Last delivery: <time>.                                | Verified deliveries arrive. The worker records the time of each one         |
+| Remote changes arrive instantly through a provider webhook. Last delivery: `<time>`.                              | Verified deliveries arrive. The worker records the time of each one         |
 | Webhook registered, but a recent remote change arrived without its delivery, so updates arrive by periodic check. | A fetch found a change that no delivery had announced (see below)           |
 
 "Without its delivery" appears when a fetch found the remote branch moved, no verified delivery had arrived since the
@@ -850,7 +850,7 @@ waits on the provider), and the worker deletes it on its next sweep, retrying wi
 
 ### OAuth (guided connect)
 
-To turn on "Connect with <provider>":
+To turn on "Connect with `<provider>`":
 
 1. Register an OAuth application with the provider. Its callback (redirect) URL is
    `https://<your domain>/api/git/oauth/<github|gitlab|bitbucket>/callback`. The Docker stack sets
