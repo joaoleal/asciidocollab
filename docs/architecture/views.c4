@@ -893,8 +893,8 @@ views {
   view agentPortsImplemented {
     title '4 Agents / 4.07 The adapters behind the API-side ports'
     description '''
-      The domain owns every port and depends on no adapter. The HTTP
-      collaborative editors also implement the older collaborative content
+      The domain owns every port and depends on no adapter. The collab
+      clients also implement the older collaborative content
       port, in portsServices; they call collab's internal edit server, and
       agentLiveState shows what that server runs.
     '''
@@ -1176,8 +1176,54 @@ views {
     }
   }
 
+  dynamic view agentSignInFlow {
+    title '5 Flows / 5.07 A person connects an agent through the browser'
+    description '''
+      The only way to connect: an authorization code with PKCE. The agent never
+      sees the person's password, and its token works only at `/mcp`. Reading
+      the ID page again concerns only a program that has one, when the stored
+      copy is over a day old. A person who has not confirmed their email
+      address is asked to before the consent page opens. Refusals are left out.
+    '''
+    variant sequence
+
+    author -> agent 'connect to AsciiDoCollab'
+    agent -> asciidocollab.mcp.mcpServer 'POST /mcp, with no token'
+    agent <- asciidocollab.mcp.mcpServer '401, WWW-Authenticate: resource_metadata'
+    agent -> asciidocollab.api.oauthRoutes 'GET /.well-known/oauth-protected-resource/mcp'
+    agent -> asciidocollab.api.oauthRoutes 'GET /.well-known/oauth-authorization-server'
+    agent -> asciidocollab.api.oauthRoutes 'opens the browser at /oauth/authorize (S256)'
+    asciidocollab.api.oauthRoutes -> asciidocollab.web.browser.account 'to /login, unless signed in'
+    author -> asciidocollab.web.browser.account 'signs in'
+    asciidocollab.web.browser.account -> asciidocollab.api.oauthRoutes 'back to /oauth/authorize'
+    asciidocollab.api.oauthRoutes -> asciidocollab.domain.ucAgent 'StartAuthorization'
+    asciidocollab.domain.ucAgent -> asciidocollab.domain.clientMetadata 'RefreshClientMetadata, if old'
+    asciidocollab.domain.ucAgent -> asciidocollab.domain.consentRequests 'hold the request for this person'
+    asciidocollab.api.oauthRoutes -> asciidocollab.web.browser.agentUi 'to /agent-consent?requestId'
+    author -> asciidocollab.web.browser.agentUi 'chooses, then Allow'
+    asciidocollab.web.browser.agentUi -> asciidocollab.api.oauthRoutes 'POST /oauth/authorize/decision'
+    asciidocollab.api.oauthRoutes -> asciidocollab.domain.ucAgent 'DecideConsent'
+    asciidocollab.web.browser.agentUi -> agent 'to its return address (code, state, iss)'
+    agent -> asciidocollab.api.oauthRoutes 'POST /oauth/token (code, code_verifier)'
+    asciidocollab.api.oauthRoutes -> asciidocollab.domain.ucAgent 'ExchangeAuthorizationCode'
+    agent <- asciidocollab.api.oauthRoutes 'access token (10 minutes), refresh token'
+    agent -> asciidocollab.mcp.mcpServer 'POST /mcp: initialize, Bearer token'
+    asciidocollab.mcp.mcpServer -> asciidocollab.mcp.agentApiClient 'exchange'
+    asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentExchange 'POST /internal/agent/exchange'
+    asciidocollab.api.agentExchange -> asciidocollab.domain.ucAgent 'ExchangeMcpToken'
+    asciidocollab.mcp.agentApiClient <- asciidocollab.api.agentExchange 'agent API token'
+    asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentRoutes 'GET /agent/v1/me'
+    asciidocollab.api.agentRoutes -> asciidocollab.domain.ucAgent 'AuthenticateAgentRequest'
+    agent <- asciidocollab.mcp.mcpServer 'session opened'
+
+    style * {
+      size xsmall
+      textSize small
+    }
+  }
+
   dynamic view agentEditFlow {
-    title '5 Flows / 5.07 An agent edits a file a person is typing in'
+    title '5 Flows / 5.08 An agent edits a file a person is typing in'
     description '''
       Rules run in the domain; storage and Yjs stay in adapters. Permission
       is checked twice; the write happens inside the git write guard and one
@@ -1216,7 +1262,7 @@ views {
   }
 
   dynamic view acceptSuggestionFlow {
-    title '5 Flows / 5.08 A person accepts an agent\'s suggestions'
+    title '5 Flows / 5.09 A person accepts an agent\'s suggestions'
     description '''
       Collab applies every accept to the live document, open in a browser or
       not. Decided suggestions are deleted; the audit record remains.

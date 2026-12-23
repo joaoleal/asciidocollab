@@ -63,7 +63,7 @@ In the order LikeC4 lists them, from overview to detail. The numbers are part of
 - **`agentLiveState`** and **`agentLiveAdapters`**: the live-side ports collab runs, and their adapters.
 - **`collabAgents`**: the parts of collab agents added.
 
-**5 Flows**, step by step as sequences: **`coEdit`**, **`renameFile`**, **`pull`**, **`remotePush`**, **`htmlPreview`**, **`exportPdf`**, **`agentEditFlow`** and **`acceptSuggestionFlow`**.
+**5 Flows**, step by step as sequences: **`coEdit`**, **`renameFile`**, **`pull`**, **`remotePush`**, **`htmlPreview`**, **`exportPdf`**, **`agentSignInFlow`**, **`agentEditFlow`** and **`acceptSuggestionFlow`**.
 
 **6 Deployment**: **`production`**, the same processes as containers on one Docker host.
 

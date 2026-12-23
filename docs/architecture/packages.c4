@@ -145,7 +145,8 @@ model {
         summary 'Clients, grants, tokens, policy, sessions.'
         description 'Clients, grants, tokens, codes, policy, edit sessions, direct edits being made, pending actions, requests from comments, staged assets, change markers, notifications.'
       }
-      consentRequests = port 'AgentConsentRequests' {
+      consentRequests = port 'Consent requests' {
+        technology 'AgentConsentRequests'
         summary 'What a consent page is deciding on.'
         description 'Holds an authorization request under an opaque id bound to the signed-in user, between the consent page opening and the decision. With it, AgentConsentDecisions records each authorization request decided (atomic, shared by every API process), so it is decided once.'
       }
@@ -365,15 +366,15 @@ model {
       ucProject -> agentRepos 'reads the agent policy, ends grants through'
 
       ucAgent -> agentAuthorizer 'checks permission with'
-      ucAgent -> gitWriteGuard 'writes inside'
+      ucAgent -> gitWriteGuard
       ucAgent -> agentRepos
       ucAgent -> consentRequests 'holds consent requests in'
       ucAgent -> usageCounters 'consumes quota through'
-      ucAgent -> collabDocService 'reaches live documents through'
+      ucAgent -> collabDocService 'edits through'
       ucAgent -> clientMetadata 'reads ID pages through'
       ucAgent -> eventPorts
       ucAgent -> contentChecks
-      ucAgent -> stagedStore 'keeps binary requests in'
+      ucAgent -> stagedStore
       ucAgent -> projectGit 'reads and commits through'
       ucAgent -> carryOver
       ucAgent -> clock
@@ -461,7 +462,7 @@ model {
       filesystemExtensions = adapter 'FilesystemPdfExtensionSource' {
         description 'Scans the extension folder, within limits set in the configuration.'
       }
-      collabClients = adapter 'HTTP collaborative editors' {
+      collabClients = adapter 'Collab clients' {
         summary 'Clients of collab\'s internal edit server.'
         description 'HttpCollaborativeContentEditor and HttpStructuredCollaborativeEditor. The first is also the CollaborativeDocumentService of the agent and review use cases, with a deadline on every write.'
       }
@@ -518,7 +519,8 @@ model {
         summary 'Reads a page only from a public address.'
         description 'Reads one JSON page over HTTPS: no redirect, no credential, at most 5 seconds and 64 KiB. Every address the name resolves to must be public, and the connection goes to the address that was checked, so a second lookup cannot change it.'
       }
-      signedConsentRequests = adapter 'SignedAgentConsentRequests' {
+      signedConsentRequests = adapter 'Signed requests' {
+        technology 'SignedAgentConsentRequests'
         summary 'Consent requests as signed ids, no row.'
         description 'Keeps a consent request in its id: the payload and an HMAC over it, so any API process finds a request another opened, and a forged, expired or other user\'s id is never found.'
       }
@@ -528,9 +530,9 @@ model {
         description 'Sniffs the media type from the first bytes, and checks an SVG as strict XML against an allowlist.'
       }
       stagedAssetAdapters = adapter 'Staged assets' {
-        technology 'PrismaStagedAssetRepository, FilesystemStagedAssetStore'
+        technology 'Prisma, filesystem'
         summary 'Rows in PostgreSQL, bytes beside the projects.'
-        description 'Records in PostgreSQL, bytes under .staged-assets in the storage root, outside every project directory.'
+        description 'PrismaStagedAssetRepository keeps the records in PostgreSQL, FilesystemStagedAssetStore the bytes under .staged-assets in the storage root, outside every project directory.'
       }
       gitWorkerProjectGit = adapter 'Project git over the git worker' {
         technology 'GitWorkerProjectGitAccess'
