@@ -22,6 +22,7 @@ import {
   type AgentFileWriteResult,
   type AgentNamedPath,
   type FileWriteQuestion,
+  type HoldForApproval,
 } from './agent-file-support';
 import { createPayload, deletePayload, movePayload } from './agent-file-payload';
 import { agentPath, notFound, projectFile, type AgentReadRequest } from './agent-read-support';
@@ -104,15 +105,14 @@ export class CreateAgentFile {
     const taken = await takenAt(this.dependencies, projectId, named.value);
     if (taken !== null) return { success: false, error: taken };
     const { relative } = named.value;
-    if (allowed.value.needsApproval) {
-      return keepForApproval(this.dependencies, request, allowed.value, {
+    const hold: HoldForApproval = (decision) =>
+      keepForApproval(this.dependencies, request, decision, {
         projectId,
         kind: 'DIRECT_WRITE',
         payload: createPayload({ form: 'create', path: relative, content }),
         effects: [`Creates ${relative} (${Buffer.byteLength(content, 'utf8')} bytes)`, content],
       });
-    }
-    return writeGuarded(this.dependencies, request, projectId, question, allowed.value.grant, (again) => this.create(request, input, named.value, folder, again));
+    return writeGuarded(this.dependencies, request, projectId, question, allowed.value, hold, (again) => this.create(request, input, named.value, folder, again));
   }
 
   /** Refuses a name of a format that is no text, and text over the upload limit. */
@@ -174,15 +174,14 @@ export class DeleteAgentFile {
     if (!allowed.success) return allowed;
     if (file === null) return notFound();
     const path = agentPath(file);
-    if (allowed.value.needsApproval) {
-      return keepForApproval(this.dependencies, request, allowed.value, {
+    const hold: HoldForApproval = (decision) =>
+      keepForApproval(this.dependencies, request, decision, {
         projectId,
         kind: 'DELETE',
         payload: deletePayload({ fileNodeId: file.id, path }),
         effects: [`Deletes ${path}`],
       });
-    }
-    return writeGuarded(this.dependencies, request, projectId, question, allowed.value.grant, async ({ grant }) => {
+    return writeGuarded(this.dependencies, request, projectId, question, allowed.value, hold, async ({ grant }) => {
       const deleted = await this.dependencies.fileTree.delete.execute(grant.userId, file.id, projectId, request.context);
       if (!deleted.success) return deleted;
       const record = { action: AUDIT_AGENT_FILE_DELETED, grant, projectId, fileNodeId: file.id, change: 'deleted' as const, details: { path }, approval: null, ...contextOf(request) };
@@ -237,15 +236,14 @@ export class MoveAgentFile {
     const taken = await takenAt(this.dependencies, projectId, named.value);
     if (taken !== null) return { success: false, error: taken };
     const newPath = named.value.relative;
-    if (allowed.value.needsApproval) {
-      return keepForApproval(this.dependencies, request, allowed.value, {
+    const hold: HoldForApproval = (decision) =>
+      keepForApproval(this.dependencies, request, decision, {
         projectId,
         kind: 'MOVE',
         payload: movePayload({ fileNodeId: file.id, path, newPath }),
         effects: [`Moves ${path} to ${newPath}`],
       });
-    }
-    return writeGuarded(this.dependencies, request, projectId, question, allowed.value.grant, async ({ grant }) => {
+    return writeGuarded(this.dependencies, request, projectId, question, allowed.value, hold, async ({ grant }) => {
       const moved = await moveFile(this.dependencies, { grant, file, folder, named: named.value, context: request.context });
       if (!moved.success) return moved;
       const record = { action: AUDIT_AGENT_FILE_MOVED, grant, projectId, fileNodeId: file.id, change: 'moved' as const, details: { path, newPath }, approval: null, ...contextOf(request) };

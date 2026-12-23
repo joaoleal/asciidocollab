@@ -46,7 +46,9 @@ that document must state.
   approval is not counted when it is held; it counts once a person approves it and it applies, without being refused
   or pausing the grant at the limit. A write the instance setting holds for approval is never counted before it runs,
   so at the limit it is held rather than refused; an edit batch held only because it removes too much is counted
-  before it runs, since that is known only once the live side has it, and the count is given back.
+  before it runs, since that is known only once the live side has it, and the count is given back. Every write is
+  asked about again right before it runs; when approval became required since the first answer, it is held for a
+  person (`202` pending) instead of applied, and its count is given back.
 - **Change notices**: when the agent has an open edit session, every response except the event stream and a `429`
   carries `Agent-Changes: files=<n>; overlapping=<n>` (files others changed since the agent last saw them, and those of
   them with a change inside a claimed region), and JSON object bodies, problems included, carry `changes: [{ projectId,

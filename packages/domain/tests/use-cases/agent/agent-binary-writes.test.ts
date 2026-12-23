@@ -56,14 +56,32 @@ async function actions(world: FileWorld): Promise<string[]> {
   return entries.map(({ action }) => action);
 }
 
-const upload = (world: FileWorld, path: string, bytes = PNG, mediaType = 'image/png') =>
-  new AgentUploadAsset(world.files).execute(REQUEST, { projectId: PROJECT, path, mediaType, bytes });
+/** Makes the instance require approval while the request is charged, between the two authorizations. */
+function requireApprovalWhileCharging(world: FileWorld): FileWorld['files'] {
+  return {
+    ...world.files,
+    consumeQuota: {
+      charge: (command, write, applied) =>
+        world.files.consumeQuota.charge(
+          command,
+          async () => {
+            await world.settings.setMode('approval_required');
+            return write();
+          },
+          applied,
+        ),
+    },
+  };
+}
+
+const upload = (world: FileWorld, path: string, bytes = PNG, mediaType = 'image/png', files = world.files) =>
+  new AgentUploadAsset(files).execute(REQUEST, { projectId: PROJECT, path, mediaType, bytes });
 
 const stage = (world: FileWorld, bytes = PNG, mediaType = 'image/png') =>
   new StageAgentAsset(world.files).execute(REQUEST, { projectId: PROJECT, mediaType, bytes });
 
-const replace = (world: FileWorld, fileNodeId: FileNodeId, ifMatch: string | null, bytes = NEW_PNG, mediaType = 'image/png') =>
-  new ReplaceAgentBinary(world.files).execute(REQUEST, { projectId: PROJECT, fileNodeId, ifMatch, mediaType, bytes });
+const replace = (world: FileWorld, fileNodeId: FileNodeId, ifMatch: string | null, bytes = NEW_PNG, mediaType = 'image/png', files = world.files) =>
+  new ReplaceAgentBinary(files).execute(REQUEST, { projectId: PROJECT, fileNodeId, ifMatch, mediaType, bytes });
 
 describe('AgentUploadAsset', () => {
   it('uploads through the people’s upload, with its checks, recorded as the agent’s', async () => {
@@ -146,6 +164,15 @@ describe('AgentUploadAsset', () => {
     expect(await world.nodeAt('cover.png')).toBeUndefined();
   });
 
+  it('keeps the bytes aside for approval, uploading nothing, when approval became required right before writing', async () => {
+    const world = await fileWorld();
+    const result = await valueOf(upload(world, 'cover.png', PNG, 'image/png', requireApprovalWhileCharging(world)));
+    if (result.kind !== 'pending') throw new Error('expected a pending action');
+    expect(await world.pendingActions.findById(PROJECT, result.pendingActionId)).toMatchObject({ kind: 'DIRECT_WRITE' });
+    expect(await world.nodeAt('cover.png')).toBeUndefined();
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
+  });
+
   it('refuses while git changes the project’s files', async () => {
     const world = await fileWorld();
     await world.gitOperations.begin({ projectId: PROJECT, kind: 'PULL', triggeredByUserId: USER });
@@ -203,6 +230,16 @@ describe('ReplaceAgentBinary', () => {
     expect(action?.kind).toBe('BINARY_REPLACE');
     expect(action?.payload).toMatchObject({ fileNodeId: file.value, path: 'cover.png', baseSha256: digest(PNG) });
     expect(await world.stored('cover.png')).toEqual(PNG);
+  });
+
+  it('keeps the new bytes aside for approval, replacing nothing, when approval became required right before writing', async () => {
+    const world = await fileWorld({ policy: WITHOUT });
+    const file = await world.binaryFile(PROJECT, 'cover.png', PNG, 800, digest(PNG));
+    const result = await valueOf(replace(world, file, `sha256:${digest(PNG)}`, NEW_PNG, 'image/png', requireApprovalWhileCharging(world)));
+    if (result.kind !== 'pending') throw new Error('expected a pending action');
+    expect(await world.pendingActions.findById(PROJECT, result.pendingActionId)).toMatchObject({ kind: 'BINARY_REPLACE' });
+    expect(await world.stored('cover.png')).toEqual(PNG);
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
   });
 
   it('refuses when the project never lets agents delete', async () => {

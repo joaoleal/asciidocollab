@@ -73,6 +73,24 @@ function revokeWhileCharging(world: FileWorld, change: Parameters<FileWorld['set
   };
 }
 
+/** Makes the instance require approval while the request is charged, between the two authorizations. */
+function requireApprovalWhileCharging(world: FileWorld): FileWorld['files'] {
+  return {
+    ...world.files,
+    consumeQuota: {
+      charge: (command, write, applied) =>
+        world.files.consumeQuota.charge(
+          command,
+          async () => {
+            await world.settings.setMode('approval_required');
+            return write();
+          },
+          applied,
+        ),
+    },
+  };
+}
+
 const create = (world: FileWorld, path: string, content = '= New\n', files = world.files) =>
   new CreateAgentFile(files).execute(REQUEST, { projectId: PROJECT, path, content });
 
@@ -178,6 +196,15 @@ describe('CreateAgentFile', () => {
     expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
   });
 
+  it('keeps the file for approval, creating nothing, when approval became required right before writing', async () => {
+    const world = await fileWorld();
+    const result = await valueOf(create(world, 'new.adoc', '= Kept\n', requireApprovalWhileCharging(world)));
+    if (result.kind !== 'pending') throw new Error('expected a pending action');
+    expect(await world.pendingActions.findById(PROJECT, result.pendingActionId)).toMatchObject({ kind: 'DIRECT_WRITE' });
+    expect(await world.nodeAt('new.adoc')).toBeUndefined();
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
+  });
+
   it('asks again right before writing, and writes nothing nor uses up the day when access ended in between', async () => {
     const world = await fileWorld();
     const files = revokeWhileCharging(world, { allowNewFiles: false });
@@ -235,6 +262,16 @@ describe('DeleteAgentFile', () => {
     expect(await world.nodeAt('old.adoc')).toBeDefined();
   });
 
+  it('keeps the delete for approval, deleting nothing, when approval became required right before deleting', async () => {
+    const world = await fileWorld({ policy: { mode: 'ALLOWED', allowDirectEdits: true, allowNewFiles: true, allowGitCommits: false, allowPushRequests: false, deleteMove: 'WITHOUT_APPROVAL' } });
+    const file = await world.textFile(PROJECT, 'old.adoc', 'text', 800);
+    const result = await valueOf(remove(world, file, requireApprovalWhileCharging(world)));
+    if (result.kind !== 'pending') throw new Error('expected a pending action');
+    expect(await world.pendingActions.findById(PROJECT, result.pendingActionId)).toMatchObject({ kind: 'DELETE' });
+    expect(await world.nodeAt('old.adoc')).toBeDefined();
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
+  });
+
   it('asks again right before deleting', async () => {
     const world = await fileWorld({ policy: { mode: 'ALLOWED', allowDirectEdits: true, allowNewFiles: true, allowGitCommits: false, allowPushRequests: false, deleteMove: 'WITHOUT_APPROVAL' } });
     const file = await world.textFile(PROJECT, 'old.adoc', 'text', 800);
@@ -256,6 +293,16 @@ describe('MoveAgentFile', () => {
     const entry = await entryOf(world, AUDIT_AGENT_FILE_MOVED);
     expect(entry?.metadata).toMatchObject({ via: 'agent', path: 'draft.adoc', newPath: 'chapters/one.adoc' });
     expect(agentEvents(world)).toEqual([{ type: 'agent-file-changed', change: 'moved', fileNodeId: file.value, grantId: GRANT.value, approved: false }]);
+  });
+
+  it('keeps the move for approval, moving nothing, when approval became required right before moving', async () => {
+    const world = await fileWorld({ policy: WITHOUT });
+    const file = await world.textFile(PROJECT, 'draft.adoc', 'text', 800);
+    const result = await valueOf(move(world, file, 'final.adoc', requireApprovalWhileCharging(world)));
+    if (result.kind !== 'pending') throw new Error('expected a pending action');
+    expect(await world.pendingActions.findById(PROJECT, result.pendingActionId)).toMatchObject({ kind: 'MOVE' });
+    expect(await world.nodeAt('draft.adoc')).toBeDefined();
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
   });
 
   it('renames in place', async () => {

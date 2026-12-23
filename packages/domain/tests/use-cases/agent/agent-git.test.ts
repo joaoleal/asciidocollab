@@ -240,6 +240,26 @@ describe('CommitForAgent', () => {
     expect(await world.usage.usedOn(GRANT, DAY)).toBe(1);
   });
 
+  it('keeps the commit for a person, committing nothing, when approval became required right before committing', async () => {
+    const world = await gitWorld();
+    const repository = world.git.connect(PROJECT, { changes: [{ path: 'chapters/one.adoc', previousPath: null, changeType: 'modified', state: 'unstaged' }] });
+    const charging = world.dependencies.consumeQuota;
+    const dependencies: AgentGitDependencies = {
+      ...world.dependencies,
+      consumeQuota: {
+        async charge(input, write, applied) {
+          await world.settings.setMode('approval_required');
+          return charging.charge(input, write, applied);
+        },
+      },
+    };
+    const result = await valueOf(new CommitForAgent(dependencies).execute(REQUEST, { projectId: PROJECT, message: 'm', files: ['chapters/one.adoc'] }));
+    if (result.kind !== 'pending') throw new Error('expected a pending action');
+    expect(await world.pendingActions.findById(PROJECT, result.pendingActionId)).toMatchObject({ kind: 'DIRECT_WRITE' });
+    expect(repository.commits).toEqual([]);
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
+  });
+
   it('does not use up the day when git makes no commit', async () => {
     const world = await gitWorld();
     world.git.connect(PROJECT);

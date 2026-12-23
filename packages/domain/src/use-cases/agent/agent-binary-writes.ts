@@ -35,6 +35,7 @@ import {
   type AgentFileWriteResult,
   type AgentNamedPath,
   type FileWriteQuestion,
+  type HoldForApproval,
 } from './agent-file-support';
 import { createPayload, replacePayload } from './agent-file-payload';
 import { agentPath, notFound, projectFile, reportActivity, type AgentReadRequest } from './agent-read-support';
@@ -193,8 +194,8 @@ export class AgentUploadAsset {
     const taken = await nodeAt(this.dependencies, projectId, named.value.path.value);
     if (taken !== null) return { success: false, error: new FileConflictError('A file already exists at that path', taken.id.value) };
     const { relative } = named.value;
-    if (allowed.value.needsApproval) {
-      return stageForApproval(this.dependencies, request, allowed.value, {
+    const hold: HoldForApproval = (decision) =>
+      stageForApproval(this.dependencies, request, decision, {
         projectId,
         mediaType: mediaType.value.value,
         bytes,
@@ -205,8 +206,7 @@ export class AgentUploadAsset {
           effects: [`Uploads ${relative} (${mediaType.value.value}, ${bytes.length} bytes)`],
         }),
       });
-    }
-    return writeGuarded(this.dependencies, request, projectId, question, allowed.value.grant, (again) =>
+    return writeGuarded(this.dependencies, request, projectId, question, allowed.value, hold, (again) =>
       uploadFile(this.dependencies, { ...input, mediaType: mediaType.value, named: named.value, folder, grant: again.grant, approval: null, ...contextOf(request) }),
     );
   }
@@ -329,8 +329,8 @@ export class ReplaceAgentBinary {
     const checked = await this.dependencies.validation.check(mediaType.value.value, bytes);
     if (!checked.success) return checked;
     const path = agentPath(file);
-    if (allowed.value.needsApproval) {
-      return stageForApproval(this.dependencies, request, allowed.value, {
+    const hold: HoldForApproval = (decision) =>
+      stageForApproval(this.dependencies, request, decision, {
         projectId,
         mediaType: mediaType.value.value,
         bytes,
@@ -341,8 +341,7 @@ export class ReplaceAgentBinary {
           effects: [`Replaces ${path} with new ${mediaType.value.value} bytes (${bytes.length} bytes)`],
         }),
       });
-    }
-    return writeGuarded(this.dependencies, request, projectId, question, allowed.value.grant, (again) =>
+    return writeGuarded(this.dependencies, request, projectId, question, allowed.value, hold, (again) =>
       replaceFile(this.dependencies, { file, baseSha256: current, mediaType: mediaType.value, bytes, grant: again.grant, approval: null, ...contextOf(request) }),
     );
   }

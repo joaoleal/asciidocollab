@@ -309,17 +309,61 @@ export async function keepForApproval(
   return { success: true, value: { kind: 'pending', pendingActionId: kept.value.id } };
 }
 
+/** Keeps a write for a person's approval, given the decision that said approval is needed. */
+export type HoldForApproval = (allowed: AgentAuthorizationAllowed) => Promise<Result<AgentFileWriteResult<never>, DomainError>>;
+
 /**
- * Runs an allowed write the agent makes itself: inside git's guard, the day's quota is charged, the agent
- * is asked about once more right before the write, and only then is it handed over. A write that is
- * refused or fails gives its charge back.
+ * Charges a write to the day, asks about the agent once more right before it, and runs it. When the second
+ * answer requires approval, which the first did not, the write is held for a person instead and its charge
+ * is given back, so no write skips an approval that became required in between. A write that is refused,
+ * held or fails gives its charge back.
+ *
+ * @param dependencies - The quota and the authorizer.
+ * @param request - The grant and request origin.
+ * @param projectId - Where the request is made.
+ * @param question - The same question as the first authorization.
+ * @param charged - The grant as the first authorization read it.
+ * @param hold - Keeps the write for approval.
+ * @param write - The write, given the grant as the second authorization read it.
+ * @returns What the write returned, or that it is held; a refusal, also when the quota is used up.
+ * @throws {Error} Only on a storage failure.
+ */
+export async function chargedWrite<T>(
+  dependencies: Pick<AgentFileDependencies, 'consumeQuota' | 'authorizer' | 'auditLog' | 'logger'>,
+  request: AgentReadRequest,
+  projectId: ProjectId,
+  question: FileWriteQuestion,
+  charged: AgentGrant,
+  hold: HoldForApproval,
+  write: (allowed: AgentAuthorizationAllowed) => Promise<Result<AgentFileWriteResult<T>, DomainError>>,
+): Promise<Result<AgentFileWriteResult<T>, DomainError>> {
+  const command = { grant: charged, ...(request.context === undefined ? {} : { context: request.context }) };
+  const outcome = await dependencies.consumeQuota.charge(
+    command,
+    async (): Promise<Result<AgentFileWriteResult<T>, DomainError>> => {
+      // Nothing is awaited between this answer and the write: access that ended until now stops it.
+      const again = await authorizeFileWrite(dependencies, request, projectId, question);
+      if (!again.success) return again;
+      if (again.value.needsApproval) return hold(again.value);
+      return write(again.value);
+    },
+    (written) => written.success && written.value.kind === 'applied',
+  );
+  return outcome.success ? outcome.value : outcome;
+}
+
+/**
+ * Runs an allowed write the agent makes itself, or holds it for a person when approval is needed: inside
+ * git's guard, it goes through {@link chargedWrite}, so approval is asked about again right before it.
  *
  * @param dependencies - The guard, the quota and the authorizer.
  * @param request - The grant and request origin.
  * @param projectId - Where the request is made.
  * @param question - The same question as the first authorization.
+ * @param allowed - The first authorization's answer.
+ * @param hold - Keeps the write for approval.
  * @param write - The write, given the grant as the second authorization read it.
- * @returns What the write returned; a refusal, also when the quota is used up; or that git holds the project.
+ * @returns What the write returned, or that it is held; a refusal, also when the quota is used up; or that git holds the project.
  * @throws {Error} Only on a storage failure.
  */
 export async function writeGuarded<T>(
@@ -327,23 +371,14 @@ export async function writeGuarded<T>(
   request: AgentReadRequest,
   projectId: ProjectId,
   question: FileWriteQuestion,
-  charged: AgentGrant,
-  write: (allowed: AgentAuthorizationAllowed) => Promise<Result<T, DomainError>>,
-): Promise<Result<T, DomainError>> {
-  const guarded = await dependencies.gitWriteGuard.during(projectId, async (): Promise<Result<T, DomainError>> => {
-    const command = { grant: charged, ...(request.context === undefined ? {} : { context: request.context }) };
-    const outcome = await dependencies.consumeQuota.charge(
-      command,
-      async (): Promise<Result<T, DomainError>> => {
-        // Nothing is awaited between this answer and the write: access that ended until now stops it.
-        const again = await authorizeFileWrite(dependencies, request, projectId, question);
-        if (!again.success) return again;
-        return write(again.value);
-      },
-      (written) => written.success,
-    );
-    return outcome.success ? outcome.value : outcome;
-  });
+  allowed: AgentAuthorizationAllowed,
+  hold: HoldForApproval,
+  write: (allowed: AgentAuthorizationAllowed) => Promise<Result<AgentFileWriteResult<T>, DomainError>>,
+): Promise<Result<AgentFileWriteResult<T>, DomainError>> {
+  if (allowed.needsApproval) return hold(allowed);
+  const guarded = await dependencies.gitWriteGuard.during(projectId, () =>
+    chargedWrite(dependencies, request, projectId, question, allowed.grant, hold, write),
+  );
   return guarded.success ? guarded.value : guarded;
 }
 

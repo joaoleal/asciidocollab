@@ -15,7 +15,16 @@ import { AUDIT_AGENT_COMMITTED, AUDIT_AGENT_PUSH_REQUESTED } from '../../audit-a
 import { recordAuditSuccess } from '../audit-recording';
 import { agentNameOf } from './agent-edit-support';
 import { commitPayload, readCommitRequest } from './agent-file-payload';
-import { authorizeFileWrite, keepForApproval, namedPath, type AgentFileDependencies, type AgentFileWriteResult, type FileWriteQuestion } from './agent-file-support';
+import {
+  authorizeFileWrite,
+  chargedWrite,
+  keepForApproval,
+  namedPath,
+  type AgentFileDependencies,
+  type AgentFileWriteResult,
+  type FileWriteQuestion,
+  type HoldForApproval,
+} from './agent-file-support';
 import { reportActivity, settleRead, type AgentReadRequest } from './agent-read-support';
 import { agentAuditOrigin } from './agent-review-support';
 import type { ApprovedAction, ExecutionFailure, PendingActionExecutor } from './decide-pending-action';
@@ -452,30 +461,22 @@ export class CommitForAgent {
     const question: FileWriteQuestion = { ...named, paths: touched.value };
     const allowed = touched.value.length === files.length ? allowedNamed : await authorizeFileWrite(this.dependencies, request, projectId, question);
     if (!allowed.success) return allowed;
-    if (allowed.value.needsApproval) {
-      const count = files.length === 1 ? '1 file' : `${files.length} files`;
-      return keepForApproval(this.dependencies, request, allowed.value, {
+    const count = files.length === 1 ? '1 file' : `${files.length} files`;
+    const hold: HoldForApproval = (decision) =>
+      keepForApproval(this.dependencies, request, decision, {
         projectId,
         kind: 'DIRECT_WRITE',
         payload: commitPayload({ message, files }),
         effects: [`Commits ${count}: ${subjectOf(message)}`, ...files],
       });
-    }
-    const committed = await this.dependencies.consumeQuota.charge(
-      { grant: allowed.value.grant, ...originOf(request) },
-      async (): Promise<Result<AgentFileWriteResult<ProjectGitCommit>, DomainError>> => {
-        // No guard around it: a commit writes none of the files, and git's commit waits for every write announced there.
-        const again = await authorizeFileWrite(this.dependencies, request, projectId, question);
-        if (!again.success) return again;
-        const { grant } = again.value;
-        const made = await this.dependencies.git.commit(projectId, grant.userId, { message, paths: files });
-        if (!made.success) return made;
-        await settleCommit(this.dependencies, grant, { projectId, made: made.value, files }, null, request.context);
-        return { success: true, value: { kind: 'applied', value: made.value } };
-      },
-      (outcome) => outcome.success,
-    );
-    return committed.success ? committed.value : committed;
+    if (allowed.value.needsApproval) return hold(allowed.value);
+    // No guard around it: a commit writes none of the files, and git's commit waits for every write announced there.
+    return chargedWrite(this.dependencies, request, projectId, question, allowed.value.grant, hold, async ({ grant }) => {
+      const made = await this.dependencies.git.commit(projectId, grant.userId, { message, paths: files });
+      if (!made.success) return made;
+      await settleCommit(this.dependencies, grant, { projectId, made: made.value, files }, null, request.context);
+      return { success: true, value: { kind: 'applied', value: made.value } };
+    });
   }
 }
 
