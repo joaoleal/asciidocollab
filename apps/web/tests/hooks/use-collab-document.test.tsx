@@ -1,5 +1,6 @@
 import { renderHook, act } from '@testing-library/react';
 import * as Y from 'yjs';
+import { COLLAB_PROJECT_DELETED } from '@asciidocollab/shared';
 import {
   useCollabDocument,
   type CollabProvider,
@@ -31,6 +32,7 @@ class FakeProvider implements CollabProvider {
   awareness = { clientID: 1, setLocalState: jest.fn(), setLocalStateField: jest.fn(), getLocalState: jest.fn(() => null), on: jest.fn(), off: jest.fn() } as unknown as CollabProvider['awareness'];
   destroy = jest.fn();
   askAgain = jest.fn();
+  disconnect = jest.fn();
   unsyncedChanges = 0;
   document: Y.Doc;
   name: string;
@@ -387,6 +389,18 @@ function leavingIsStopped(): boolean {
   globalThis.dispatchEvent(event);
   return event.defaultPrevented;
 }
+
+describe('useCollabDocument — a project that is deleted', () => {
+  test('names the project whose session ended, and none once another document is open', () => {
+    const { view, getProvider } = setup();
+    expect(view.result.current.deletedProjectId).toBeNull();
+    act(() => getProvider().emit('close', { event: { code: 1000, reason: COLLAB_PROJECT_DELETED } }));
+    expect(view.result.current).toMatchObject({ refusal: 'project-deleted', deletedProjectId: 'p1' });
+
+    view.rerender({ projectId: 'p2', yjsStateId: 'y2', enabled: true });
+    expect(view.result.current).toMatchObject({ refusal: null, deletedProjectId: null });
+  });
+});
 
 describe('useCollabDocument — text the server has not acknowledged', () => {
   const FILE_A = { projectId: 'p1', yjsStateId: 'y1', enabled: true };

@@ -53,6 +53,17 @@ with a `baseVersion` (the domain's `textVersion` of the text the editor loaded) 
 that version or already holds the save; otherwise it changes nothing and answers `{ changed: true, version }`. A digest
 change made by a store uses `SAVED_BY_CALLER`, so it schedules no second store that would keep the room loaded.
 
+**Deleted files and projects:** the API deletes the records first and what is on disk after. Every write in
+`persistence.ts` therefore looks at the records once it is made; send a new write through `writeUnlessGone`. When its
+document is gone it counts as not made, and nothing is removed at once: 30 seconds later the records are read afresh and
+only what that write left goes, if it is still unrecorded (`removeIfGone`; never a whole folder with its contents), because creating a file puts its bytes in place before its record,
+and the demo project is rebuilt under the same ids. A removal that keeps failing is given up after a fixed number of
+tries, with one error; waiting for git is no try. A removal is announced to git as a write is, but unlike a write it does not
+go ahead when git's state can not be read. A lookup that fails counts as "still there". After deleting a project the API calls
+`POST /internal/collab/close-project`, best-effort: `extensions/deleted-projects.ts` ends every session of its rooms
+with the shared reason `project_deleted`. The demo rebuild does not, as its project comes back. A connection refused
+because its document is gone is logged at info.
+
 **Line endings:** the shared `Y.Text` holds `\n` only, because CodeMirror counts a line break as one character; a `\r`
 in it shifts every offset behind it. Text that enters a document goes through `seedFromFile` or
 `withUnixLineEndings`, and text that leaves it for a file or the API through `PersistenceExtension.fileText`. That puts

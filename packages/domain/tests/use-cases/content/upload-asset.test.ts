@@ -83,6 +83,17 @@ describe('UploadAssetUseCase', () => {
     await projectMemberRepo.addMember(member);
   });
 
+  it('reports why the file could not be recorded also when its bytes can not be removed', async () => {
+    const logger = { warn: jest.fn() };
+    fileNodeRepo.save = async () => { throw new Error('the database is away'); };
+    fileStore.remove = async () => { throw new Error('read-only file system'); };
+    const uploading = new UploadAssetUseCase(projectMemberRepo, fileNodeRepo, assetRepo, documentRepo, fileStore, systemSettingRepo, DEFAULT_MAX, auditLogRepo, checks, logger);
+
+    await expect(uploading.execute(actorId, projectId, rootFolderId, 'photo.png', MimeType.create('image/png'), smallBytes)).rejects.toThrow('the database is away');
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ path: '/photo.png', error: 'read-only file system' }));
+  });
+
   it('creates FileNode + Image for any MIME type (image)', async () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'photo.png', MimeType.create('image/png'), smallBytes);
     expect(result.success).toBe(true);

@@ -17,6 +17,7 @@ import { Logger } from '../../ports/observability/logger';
 import { RequestContext } from '../../types/request-context';
 import { recordAuthorizationDenial, recordAuditSuccess } from '../audit-recording';
 import { ProjectRepository } from '../../ports/project/project.repository';
+import { removeUnrecordedFile } from '../remove-unrecorded-file';
 
 /**
  * Deletes a file or folder (and its descendants) from a project.
@@ -112,7 +113,7 @@ export class DeleteFileUseCase {
       await this.fileNodeRepo.delete(fileNodeId);
       // Filesystem cleanup after DB deletions (RT-5 ordering)
       if (this.fileStore) {
-        await this.fileStore.remove(projectId, fileNode.path);
+        await removeUnrecordedFile(this.fileStore, projectId, fileNode.path, this.logger);
       }
       if (document && this.yjsStateStore) {
         try {

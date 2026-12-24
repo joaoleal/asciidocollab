@@ -41,6 +41,7 @@ import { AgentPresenceExtension, AwarenessAgentPresencePublisher } from './agent
 import { PersistenceExtension } from './extensions/persistence.js';
 import { resolveAllowedOrigins } from './extensions/allowed-origins.js';
 import { AuthHookExtension } from './extensions/auth-hook.js';
+import { DeletedProjectsExtension } from './extensions/deleted-projects.js';
 import { ConnectionLimitExtension } from './extensions/connection-limit.js';
 import { ChangeNotifierExtension } from './extensions/change-notifier.js';
 import { ReviewAnchorHintExtension } from './extensions/review-anchor-hints.js';
@@ -145,6 +146,7 @@ export async function compositionRoot() {
   const agentFileActivity = new InMemoryAgentFileActivityStore();
   const regionClaims = new InMemoryRegionClaimStore();
   const agentPresence = new AwarenessAgentPresencePublisher(() => server.hocuspocus);
+  const deletedProjects = new DeletedProjectsExtension(() => server.hocuspocus, agentPresence, fileNodeRepository);
   const revisionRecorder = new RevisionRecorderExtension({ recordRevision: new RecordRevisionUseCase(revisionJournal, clock), logger });
 
   const server = await createCollabServer(
@@ -157,6 +159,7 @@ export async function compositionRoot() {
       changeNotifierExtension,
       revisionRecorder,
       new AgentPresenceExtension(agentPresence),
+      deletedProjects,
     ],
     systemSettingRepo,
     {
@@ -209,6 +212,8 @@ export async function compositionRoot() {
     yjsStateStore,
     // Exposed so landing a git result also writes the file that waited for git.
     persistenceExtension,
+    // Exposed so the internal endpoint can disconnect people from a deleted project.
+    deletedProjects,
     // Exposed so the internal structured-apply endpoint re-matches with the same engine as search.
     regexEngine,
     openCollaborationSessionUseCase,

@@ -59,7 +59,7 @@ function update(): void {
   for (const [room, entry] of entries) {
     const { session } = entry;
     if (entry.users > 0) continue;
-    const gone = session.view.refusal === 'file-deleted';
+    const gone = session.view.refusal === 'file-deleted' || session.view.refusal === 'project-deleted';
     if (session.unsent && !entry.abandoned && !gone) continue;
     if (session.unsent && !entry.abandoned) {
       undeliverable.set(`deleted-${nextUndeliverableId}`, {

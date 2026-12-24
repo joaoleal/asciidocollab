@@ -87,11 +87,12 @@ export interface ProjectFileStore {
   createExclusive(projectId: ProjectId, filePath: FilePath, content: Buffer): Promise<Result<void, FileConflictError>>;
 
   /**
-   * Deletes the file. No-op if the file does not exist.
+   * Deletes the file. No-op if the file does not exist, or a folder has its name.
    *
    * @param projectId - The project that owns the file.
    * @param filePath - The absolute path of the file within the project.
    * @returns A promise that resolves when the removal is complete.
+   * @throws {Error} On a path outside the project's content or a storage failure; the file may still be there.
    */
   remove(projectId: ProjectId, filePath: FilePath): Promise<void>;
 
@@ -122,6 +123,18 @@ export interface ProjectFileStore {
    * @returns A promise that resolves when the directory has been removed.
    */
   removeDirectory(projectId: ProjectId, directoryPath: FilePath): Promise<void>;
+
+  /**
+   * Removes the directory only if there is nothing in it, in one step, so that a file put into it at the same
+   * moment is never taken along. For `/` that is the project's own directory; an empty folder of saved
+   * document states does not count as something in it.
+   *
+   * @param projectId - The project that owns the directory.
+   * @param directoryPath - The absolute path of the directory within the project.
+   * @returns True when there is no such directory any more; false when something is in it.
+   * @throws {Error} On a path outside the project's content or a storage failure.
+   */
+  removeEmptyDirectory(projectId: ProjectId, directoryPath: FilePath): Promise<boolean>;
 
   /**
    * Removes the entire project directory tree (called on project deletion).

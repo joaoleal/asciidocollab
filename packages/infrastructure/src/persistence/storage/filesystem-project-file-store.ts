@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, open, stat, link, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, rmdir, open, stat, link, unlink, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import path from 'node:path';
 import type { PlacedFile, ProjectFileStore, StagedFile } from '@asciidocollab/domain';
 import { ProjectId, FilePath, FileConflictError, hasReservedMetadataSegment } from '@asciidocollab/domain';
 import { Result } from '@asciidocollab/domain';
+import { COLLAB_DIRECTORY } from './filesystem-yjs-state-store';
 import { removeTree } from './remove-tree';
 import { writeFileAtomically } from './write-file-atomically';
 
@@ -40,7 +41,7 @@ export class FilesystemProjectFileStore implements ProjectFileStore {
     try {
       return await readFile(absPath);
     } catch (error: unknown) {
-      if (isEnoent(error)) return null;
+      if (isNoSuchFile(error)) return null;
       throw error;
     }
   }
@@ -98,13 +99,16 @@ export class FilesystemProjectFileStore implements ProjectFileStore {
     }
   }
 
-  /** Deletes the file, performing a no-op if the file is already absent. */
+  /**
+   * Deletes the file. Nothing happens when there is none, also when a folder has its name: a git change can
+   * put one there before the file's removal is taken over.
+   */
   async remove(projectId: ProjectId, filePath: FilePath): Promise<void> {
     const absPath = this.resolveSafe(projectId, filePath);
     try {
       await rm(absPath, { force: true });
-    } catch {
-      // no-op if missing
+    } catch (error: unknown) {
+      if (!isNoSuchFile(error) && !isDirectory(error)) throw error;
     }
   }
 
@@ -159,6 +163,21 @@ export class FilesystemProjectFileStore implements ProjectFileStore {
     await removeTree(absPath);
   }
 
+  /**
+   * Removes the directory with a plain `rmdir`, which the system refuses for one that holds anything. The
+   * project's own takes its state folder along, when that is empty too.
+   *
+   * @param projectId - The project that owns the directory.
+   * @param directoryPath - The directory's path within the project.
+   * @returns True when it is gone; false when it is not empty or not a directory.
+   * @throws {Error} On a path outside the project's content or a storage failure.
+   */
+  async removeEmptyDirectory(projectId: ProjectId, directoryPath: FilePath): Promise<boolean> {
+    const absPath = this.resolveSafe(projectId, directoryPath);
+    if (absPath === this.projectDirectory(projectId)) await removeIfEmpty(path.join(absPath, COLLAB_DIRECTORY));
+    return removeIfEmpty(absPath);
+  }
+
   /** Removes the entire project directory tree, called on project deletion. */
   async removeProject(projectId: ProjectId): Promise<void> {
     const projectDirectory = this.projectDirectory(projectId);
@@ -172,7 +191,7 @@ export class FilesystemProjectFileStore implements ProjectFileStore {
       await stat(absPath);
       return createReadStream(absPath);
     } catch (error: unknown) {
-      if (isEnoent(error)) return null;
+      if (isNoSuchFile(error)) return null;
       throw error;
     }
   }
@@ -186,8 +205,36 @@ function isEnoent(error: unknown): boolean {
   return hasCode(error) && error.code === 'ENOENT';
 }
 
+/** Whether there is nothing at a path, also because a folder on the way to it is a file. */
+function isNoSuchFile(error: unknown): boolean {
+  return isEnoent(error) || (hasCode(error) && error.code === 'ENOTDIR');
+}
+
+/** Whether `rm` was refused because a directory is at the path of a file. */
+function isDirectory(error: unknown): boolean {
+  return hasCode(error) && error.code === 'ERR_FS_EISDIR';
+}
+
+/** Removes a directory unless it holds anything; false when it stays. */
+async function removeIfEmpty(directory: string): Promise<boolean> {
+  try {
+    await rmdir(directory);
+    return true;
+  } catch (error: unknown) {
+    if (isEnoent(error)) return true;
+    if (isNotEmpty(error)) return false;
+    throw error;
+  }
+}
+
 function isEexist(error: unknown): boolean {
   return hasCode(error) && error.code === 'EEXIST';
+}
+
+/** Whether `rmdir` was refused because of what is there: a directory with entries, or a file. */
+function isNotEmpty(error: unknown): boolean {
+  // POSIX lets a system say EEXIST for ENOTEMPTY.
+  return hasCode(error) && ['ENOTEMPTY', 'EEXIST', 'ENOTDIR'].includes(error.code);
 }
 
 /**

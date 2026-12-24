@@ -70,6 +70,7 @@ async function suggestionWorld(text: string) {
     hocuspocus: collab.hocuspocus,
     yjsStateStore,
     fileTexts: { toFileText: unused, toSharedText: unused } as never,
+    projectRooms: { closeProject: async () => 0 },
     regexEngine: new Re2RegexEngine(),
     live: {
       readVersioned: new ReadVersionedDocumentUseCase(live),

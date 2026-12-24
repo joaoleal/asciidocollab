@@ -3,6 +3,7 @@ import { InMemoryProjectRepository } from '../../ports/project/in-memory-project
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
 import { InMemoryProjectFileStore } from '../../ports/storage/in-memory-project-file-store';
+import { InMemoryCollaborativeRoomCloser } from '../../ports/storage/in-memory-collaborative-room-closer';
 import { InMemoryYjsStateStore } from '../../ports/storage/in-memory-yjs-state-store';
 import { FilePath } from '../../../src/value-objects/files/file-path';
 import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
@@ -191,7 +192,7 @@ async function projectWithWebhookCleanup(pending: InMemoryPendingWebhookDeregist
   await projectMemberRepo.addMember(new ProjectMember(CLEANUP_PROJECT_ID, CLEANUP_EDITOR_ID, Role.create('editor')));
   const { endAgentGrant } = await agentRevocationWorld();
   const useCase = new DeleteProjectUseCase(
-    projectRepo, projectMemberRepo, new InMemoryAuditLogRepository(), endAgentGrant, undefined, undefined, undefined, pending, () => now,
+    projectRepo, projectMemberRepo, new InMemoryAuditLogRepository(), endAgentGrant, undefined, undefined, undefined, pending, undefined, () => now,
   );
   return { useCase, projectRepo };
 }
@@ -234,5 +235,74 @@ describe('DeleteProjectUseCase provider webhook cleanup', () => {
     await useCase.execute(CLEANUP_EDITOR_ID, CLEANUP_PROJECT_ID);
 
     expect(pending.recordedProjects).toEqual([]);
+  });
+});
+
+async function deleteWith(roomCloser: InMemoryCollaborativeRoomCloser, actorId = CLEANUP_OWNER_ID) {
+  const projectRepo = new InMemoryProjectRepository();
+  const projectMemberRepo = new InMemoryProjectMemberRepository();
+  await projectRepo.save(new Project(CLEANUP_PROJECT_ID, ProjectName.create('Open'), null, [], null));
+  await projectMemberRepo.addMember(new ProjectMember(CLEANUP_PROJECT_ID, CLEANUP_OWNER_ID, Role.create('owner')));
+  await projectMemberRepo.addMember(new ProjectMember(CLEANUP_PROJECT_ID, CLEANUP_EDITOR_ID, Role.create('editor')));
+  const { endAgentGrant } = await agentRevocationWorld();
+  const fileStore = new InMemoryProjectFileStore();
+  const removeProject = jest.spyOn(fileStore, 'removeProject');
+  const logger = { warn: jest.fn() };
+  const useCase = new DeleteProjectUseCase(
+    projectRepo, projectMemberRepo, new InMemoryAuditLogRepository(), endAgentGrant, fileStore, undefined, logger as never, undefined, roomCloser,
+  );
+  const result = await useCase.execute(actorId, CLEANUP_PROJECT_ID);
+  return { result, projectRepo, removeProject, logger };
+}
+
+describe('DeleteProjectUseCase with people in the project', () => {
+  test('disconnects them once the project is gone', async () => {
+    let foundAtClosing: Project | null | undefined;
+    const world = new InMemoryProjectRepository();
+    await world.save(new Project(CLEANUP_PROJECT_ID, ProjectName.create('Open'), null, [], null));
+    const members = new InMemoryProjectMemberRepository();
+    await members.addMember(new ProjectMember(CLEANUP_PROJECT_ID, CLEANUP_OWNER_ID, Role.create('owner')));
+    const { endAgentGrant } = await agentRevocationWorld();
+    const observing = new InMemoryCollaborativeRoomCloser(async () => {
+      foundAtClosing = await world.findById(CLEANUP_PROJECT_ID);
+      return { success: true, value: undefined };
+    });
+
+    await new DeleteProjectUseCase(
+      world, members, new InMemoryAuditLogRepository(), endAgentGrant, undefined, undefined, undefined, undefined, observing,
+    ).execute(CLEANUP_OWNER_ID, CLEANUP_PROJECT_ID);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(observing.closedProjects).toEqual([CLEANUP_PROJECT_ID]);
+    expect(foundAtClosing).toBeNull();
+  });
+
+  test('disconnects nobody when the deletion is refused', async () => {
+    const roomCloser = new InMemoryCollaborativeRoomCloser();
+    const { result } = await deleteWith(roomCloser, CLEANUP_EDITOR_ID);
+    expect(result.success).toBe(false);
+    expect(roomCloser.closedProjects).toEqual([]);
+  });
+
+  test.each([
+    ['answers with an error', async () => ({ success: false as const, error: new Error('unreachable') })],
+    ['throws', async () => { throw new Error('unreachable'); }],
+  ])('is deleted all the same when the collaboration server %s', async (_name, answer) => {
+    const { result, projectRepo, removeProject, logger } = await deleteWith(new InMemoryCollaborativeRoomCloser(answer));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(result.success).toBe(true);
+    expect(await projectRepo.findById(CLEANUP_PROJECT_ID)).toBeNull();
+    expect(removeProject).toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith('Could not disconnect people from the deleted project', {
+      projectId: CLEANUP_PROJECT_ID.value,
+      error: 'unreachable',
+    });
+  });
+
+  test('does not wait for a collaboration server that never answers', async () => {
+    const { result, removeProject } = await deleteWith(new InMemoryCollaborativeRoomCloser(() => new Promise(() => {})));
+    expect(result.success).toBe(true);
+    expect(removeProject).toHaveBeenCalled();
   });
 });

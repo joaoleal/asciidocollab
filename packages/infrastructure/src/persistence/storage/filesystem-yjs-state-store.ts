@@ -5,13 +5,16 @@ import { ProjectId, YjsStateId } from '@asciidocollab/domain';
 import { removeTree } from './remove-tree';
 import { writeFileAtomically } from './write-file-atomically';
 
+/** The folder within a project's own that holds its states. */
+export const COLLAB_DIRECTORY = '.collab';
+
 /** Filesystem implementation of YjsStateStore. States stored under storageRoot/<projectId>/.collab/<yjsStateId>. */
 export class FilesystemYjsStateStore implements YjsStateStore {
   /** Initializes the store with the root directory under which project state directories are created. */
   constructor(private readonly storageRoot: string) {}
 
   private collabDirectory(projectId: ProjectId): string {
-    return path.join(this.storageRoot, projectId.value, '.collab');
+    return path.join(this.storageRoot, projectId.value, COLLAB_DIRECTORY);
   }
 
   private statePath(projectId: ProjectId, yjsStateId: YjsStateId): string {

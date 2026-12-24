@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import type { GitOperationKind } from '@asciidocollab/shared';
 import { Button } from '@/components/ui/button';
 import { CopyTextButton } from '@/components/editor/copy-text-button';
@@ -40,6 +41,7 @@ function operationName(kind: GitOperationKind | null): string {
 
 function explain({ refusal, operationKind, awaitsDecision, onOpenConflicts }: SessionRefusedNoticeProperties): string {
   if (refusal === 'file-deleted') return 'This file was deleted.';
+  if (refusal === 'project-deleted') return 'This project was deleted. Nothing in it can be edited or saved any more.';
   if (refusal === 'not-accepted') {
     return 'The collaboration server is not accepting this editing session. This file is read-only; the page keeps trying, and editing returns by itself.';
   }
@@ -53,11 +55,12 @@ function explain({ refusal, operationKind, awaitsDecision, onOpenConflicts }: Se
 
 /**
  * Tells somebody who opened a file why they cannot type in it right now and what ends that. Nothing
- * here needs a reload: the page asks for the editing session again until it gets one.
+ * here needs a reload: the page asks for the editing session again until it gets one. A deletion is
+ * final: a file's text can still be copied, and a project's page leads back to the other projects.
  */
 export function SessionRefusedNotice(properties: SessionRefusedNoticeProperties) {
   const { refusal, awaitsDecision, keepsTyping, getText, onOpenConflicts } = properties;
-  const willBeSaved = refusal !== 'file-deleted';
+  const willBeSaved = refusal !== 'file-deleted' && refusal !== 'project-deleted';
   return (
     <>
       <span>
@@ -66,6 +69,11 @@ export function SessionRefusedNotice(properties: SessionRefusedNoticeProperties)
         {keepsTyping && !willBeSaved && ' What you typed last was not saved. Copy the text if you still need it.'}
       </span>
       {keepsTyping && getText && refusal !== 'git-operation' && <CopyTextButton getText={getText} />}
+      {refusal === 'project-deleted' && (
+        <Button asChild size="compact" variant="outline">
+          <Link href="/dashboard">Back to projects</Link>
+        </Button>
+      )}
       {awaitsDecision && onOpenConflicts && (
         <Button size="compact" variant="outline" opens="dialog" onClick={onOpenConflicts}>Open conflicts</Button>
       )}

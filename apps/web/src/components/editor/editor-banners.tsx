@@ -9,7 +9,7 @@ import type { ConnectionState } from '@/hooks/use-collab-document';
 interface EditorBannersProperties {
   /** Collaboration connection state, when on the collab path; drives the status banner. */
   connectionState?: ConnectionState;
-  /** What the banner of a `refused` connection says: why, and when editing returns. */
+  /** What the banner of a `refused` connection says: why, and when editing returns. Null when the page says it. */
   refusalNotice?: ReactNode;
   /** True when the editor is read-only because the user is an observer. */
   readOnly?: boolean;
@@ -63,6 +63,7 @@ export function ConnectionBanner({
     );
   }
   if (connectionState === 'refused') {
+    if (refusalNotice === null) return null;
     return (
       <div role="status" data-testid="collab-banner-refused" className={WARNING_CLASS}>
         {refusalNotice ?? <span>This file is read-only for now. Editing returns by itself.</span>}

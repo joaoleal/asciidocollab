@@ -35,7 +35,30 @@ interface StorePayload {
 /** How often a waiting file is looked at again, to write it soon after git is done. */
 const HELD_WRITE_RETRY_MS = 500;
 
+/**
+ * How long a write stays whose document was deleted, before what it left is removed; also the pause between
+ * two attempts at that. Creating, uploading or renaming a file puts its bytes in place first and records it
+ * after, so a path without a record may be a file that is just being created, and its bytes may be the very
+ * same. By then its record is there: one insert for a new file, one save per file inside for a folder that
+ * moved. So are those of the demo project, which is deleted and built again under the same ids.
+ */
+const LOOK_AGAIN_MS = 30_000;
+
+/** How often a removal that fails is tried, ten minutes in all, before what was left stays for good. */
+const LOOKS = 20;
+
+/** Why a save fails whose document or file was deleted. */
+const SAVED_DOCUMENT_GONE = 'The saved document has no file';
+
 const logger = pino();
+
+/** What a write may have left on disk of a document that was deleted. */
+interface LeftBehind {
+  projectId: ProjectId;
+  yjsStateId: YjsStateId;
+  /** What it wrote where, when it wrote the file. */
+  file?: { path: FilePath; content: Buffer };
+}
 
 /**
  * Hocuspocus extension that persists Yjs state and syncs file content.
@@ -54,6 +77,11 @@ const logger = pino();
  * state its file has moved on from takes the file's text in, as a change nobody made, which tells agents
  * to read again; and a write-back that finds the file moved on takes it in first and writes both. Neither
  * side is ever dropped (see `takeInFile`).
+ *
+ * A file or project can be deleted while its text is being written. The deletion removes the records first
+ * and what is on disk after, so every write looks at the records once it is made. When they are gone it
+ * counts as not made, and what it left is removed a while later, if the records are still gone then. Only
+ * records that are truly gone count: a database that does not answer never costs anyone their text.
  */
 export class PersistenceExtension implements HeldWritebacks, FileTexts {
   private readonly held = new Set<string>();
@@ -62,6 +90,9 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
   private readonly movedOn = new WeakMap<Y.Doc, Buffer>();
   /** What a waiting write put into a room's file from its saved state, for the room to remember next. */
   private readonly writtenFromSavedState = new Map<string, Buffer>();
+  /** The looks still to come at what writes of deleted documents left. */
+  private readonly looks = new Set<NodeJS.Timeout>();
+  private isStopped = false;
   private retry: NodeJS.Timeout | undefined;
 
   /**
@@ -88,6 +119,103 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     if (!document) return null;
     const fileNode = await this.fileNodeRepo.findById(document.fileNodeId);
     return fileNode?.path ?? null;
+  }
+
+  /** Whether a document or its file was deleted; null when the database does not answer. */
+  private async isGone(yjsStateId: YjsStateId): Promise<boolean | null> {
+    try {
+      return (await this.resolveFilePath(yjsStateId)) === null;
+    } catch (error) {
+      logger.warn({ err: error, yjsStateId: yjsStateId.value }, 'Could not see whether a document still exists; its text is kept');
+      return null;
+    }
+  }
+
+  /**
+   * Makes a write and looks whether its document is still there. If not, what it left is removed later, and
+   * a write that failed is no failure: its folder may have gone with the document.
+   *
+   * @returns False when the document is gone.
+   */
+  private async writeUnlessGone(written: LeftBehind, write: () => Promise<void>): Promise<boolean> {
+    const failure = await write().then(
+      () => null,
+      (error: unknown) => ({ error }),
+    );
+    const isGone = await this.isGone(written.yjsStateId);
+    if (isGone !== false) this.lookAgainLater(written, LOOKS);
+    if (isGone) return false;
+    if (failure) throw failure.error;
+    return true;
+  }
+
+  private lookAgainLater(left: LeftBehind, looks: number): void {
+    if (this.isStopped) return;
+    const timer = setTimeout(() => {
+      this.looks.delete(timer);
+      void this.lookAgain(left, looks);
+    }, LOOK_AGAIN_MS);
+    timer.unref();
+    this.looks.add(timer);
+  }
+
+  /** Removes what a write left, or tries again later as long as there are looks left. */
+  private async lookAgain(left: LeftBehind, looks: number): Promise<void> {
+    const { projectId } = left;
+    const look = async (): Promise<boolean> => {
+      // Unlike a save, a removal has to be sure: git may be putting a file there that has no record yet.
+      if (await this.gitActivity?.isChangingContent(projectId)) return false;
+      await this.removeIfGone(left);
+      return true;
+    };
+    try {
+      // Git waits for a removal as it does for a write. A deleted project can not be told of one, and git
+      // has nothing left there.
+      const recorded = await this.recordedPaths(projectId);
+      const isDone = await (recorded.size > 0 && this.contentWrites ? this.contentWrites.during(projectId, look) : look());
+      // Waiting for git uses up no look.
+      if (!isDone) this.lookAgainLater(left, looks);
+    } catch (error) {
+      if (looks > 1) {
+        this.lookAgainLater(left, looks - 1);
+        return;
+      }
+      logger.error(
+        { err: error, projectId: projectId.value, yjsStateId: left.yjsStateId.value, path: left.file?.path.value },
+        'Could not remove what a write left of a deleted document; it stays on disk',
+      );
+    }
+  }
+
+  /** The paths of a project's files and folders; none, not even `/`, once it is deleted. */
+  private async recordedPaths(projectId: ProjectId): Promise<ReadonlySet<string>> {
+    const nodes = await this.fileNodeRepo.findByProjectId(projectId);
+    return new Set(nodes.map((node) => node.path.value));
+  }
+
+  /**
+   * Removes what a write left of a document that has no record now: its state, its file unless the path or the
+   * bytes are another's by now, and the folders around it that are empty. Nothing else goes, also when the
+   * project is deleted: it may be about to be rebuilt, and every late write removes its own part.
+   */
+  private async removeIfGone({ projectId, yjsStateId, file }: LeftBehind): Promise<void> {
+    if ((await this.resolveFilePath(yjsStateId)) !== null) return;
+    await this.yjsStateStore.delete(projectId, yjsStateId);
+    let recorded = await this.recordedPaths(projectId);
+    if (file && !recorded.has(file.path.value)) {
+      const inFile = await this.projectFileStore.read(projectId, file.path);
+      if (inFile?.equals(file.content)) await this.projectFileStore.remove(projectId, file.path);
+    }
+    // From the inside out, up to the first that is in the project or holds anything. The last is the
+    // project's own, which is in every project there is. A folder is made before its record, so the records
+    // are read again for each.
+    const folders = file?.path.value.split('/').slice(1, -1) ?? [];
+    for (let depth = folders.length; depth >= 0; depth -= 1) {
+      const folder = `/${folders.slice(0, depth).join('/')}`;
+      recorded = await this.recordedPaths(projectId);
+      if (recorded.has(folder) || !(await this.projectFileStore.removeEmptyDirectory(projectId, FilePath.create(folder)))) break;
+    }
+    logger.info({ projectId: projectId.value, yjsStateId: yjsStateId.value }, 'Removed what a write left of a deleted document');
   }
 
   /** Loads existing Yjs state or bootstraps from file content on first open. */
@@ -160,8 +288,20 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     return (await this.gitIsAtWorkIn(projectId)) ? null : inFile;
   }
 
-  private async saveState(projectId: ProjectId, yjsStateId: YjsStateId, document: Y.Doc): Promise<void> {
-    await this.yjsStateStore.save(projectId, yjsStateId, Buffer.from(Y.encodeStateAsUpdate(document)));
+  /** Saves a document's state. Returns false when the document is gone. */
+  private async saveState(projectId: ProjectId, yjsStateId: YjsStateId, document: Y.Doc): Promise<boolean> {
+    return this.writeUnlessGone({ projectId, yjsStateId }, () =>
+      this.yjsStateStore.save(projectId, yjsStateId, Buffer.from(Y.encodeStateAsUpdate(document))),
+    );
+  }
+
+  /** Writes a document's file. Returns false when the document is gone. */
+  private async writeFile(projectId: ProjectId, yjsStateId: YjsStateId, filePath: FilePath, content: Buffer): Promise<boolean> {
+    // Asked again right before the write, which could land on a new file created at the path since.
+    if (await this.isGone(yjsStateId)) return false;
+    return this.writeUnlessGone({ projectId, yjsStateId, file: { path: filePath, content } }, () =>
+      this.projectFileStore.write(projectId, filePath, content),
+    );
   }
 
   /** The document's text as it goes into the file at that path, or went into one that is gone. */
@@ -184,11 +324,11 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
    * A write that waited for git is git's own: git changed the file in the meantime, and its landing brings
    * that into the document.
    *
-   * @returns The bytes the file holds from the document, or null when the file was kept.
+   * @returns The bytes the file holds from the document, or null when the file was kept or is deleted.
    */
   private async writeUnlessFileMovedOn(
     documentName: string,
-    projectId: ProjectId,
+    { projectId, yjsStateId }: { projectId: ProjectId; yjsStateId: YjsStateId },
     filePath: FilePath,
     document: Y.Doc,
     waitedForGit: boolean,
@@ -202,8 +342,8 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
       return null;
     }
     const content = Buffer.from(this.textOver(inFile, document), 'utf8');
-    if (inFile === null || !inFile.equals(content)) await this.projectFileStore.write(projectId, filePath, content);
-    return content;
+    if (inFile?.equals(content)) return content;
+    return (await this.writeFile(projectId, yjsStateId, filePath, content)) ? content : null;
   }
 
   /**
@@ -273,14 +413,14 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     if (!filePath) return;
 
     await this.inOrder(documentName, async () => {
-      await this.saveState(projectId, yjsStateId, document);
+      if (!(await this.saveState(projectId, yjsStateId, document))) return;
 
       let remembersOtherBytes = false;
-      const isWritten = await this.unlessGitIsAtWork(projectId, async () => {
+      const isWritten = await this.unlessGitIsAtWork(projectId, [documentName], async () => {
         const waitedForGit = this.held.delete(documentName);
         remembersOtherBytes = this.rememberWriteFromSavedState(documentName, document);
         if (!waitedForGit && (await this.tookInMovedOnFile(documentName, projectId, filePath, document))) remembersOtherBytes = true;
-        const written = await this.writeUnlessFileMovedOn(documentName, projectId, filePath, document, waitedForGit);
+        const written = await this.writeUnlessFileMovedOn(documentName, { projectId, yjsStateId }, filePath, document, waitedForGit);
         if (written !== null && rememberFileBytes(document, written, SAVED_BY_CALLER)) remembersOtherBytes = true;
       });
       if (!isWritten) this.hold(documentName);
@@ -314,23 +454,29 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
   async writeSaved(documentName: string, document: Y.Doc, bytes: Buffer): Promise<void> {
     const { projectId, yjsStateId } = parseRoomName(documentName);
     const filePath = await this.resolveFilePath(yjsStateId);
-    if (!filePath) throw new Error('The saved document has no file');
+    if (!filePath) throw new Error(SAVED_DOCUMENT_GONE);
     await this.inOrder(documentName, async () => {
-      const isWritten = await this.unlessGitIsAtWork(projectId, async () => {
+      const isWritten = await this.unlessGitIsAtWork(projectId, [documentName], async () => {
         this.held.delete(documentName);
-        await this.projectFileStore.write(projectId, filePath, bytes);
+        if (!(await this.writeFile(projectId, yjsStateId, filePath, bytes))) throw new Error(SAVED_DOCUMENT_GONE);
         // The file holds these bytes now, so those an earlier waiting write left to remember are out of date.
         this.writtenFromSavedState.delete(documentName);
         rememberFileBytes(document, bytes, SAVED_BY_CALLER);
       });
       if (!isWritten) this.hold(documentName);
-      await this.saveState(projectId, yjsStateId, document);
+      if (!(await this.saveState(projectId, yjsStateId, document))) throw new Error(SAVED_DOCUMENT_GONE);
     });
   }
 
-  /** Stops looking after waiting files. Their text is safe in the saved live state. */
+  /**
+   * Stops looking after waiting files. Their text is safe in the saved live state. What a deleted file left
+   * behind stays then: removing it early could take a new file's bytes.
+   */
   async onDestroy(): Promise<void> {
+    this.isStopped = true;
     clearTimeout(this.retry);
+    for (const look of this.looks) clearTimeout(look);
+    this.looks.clear();
   }
 
   /**
@@ -368,7 +514,7 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
         Y.applyUpdate(saved, state);
         // The bytes it writes are remembered by the room's next store or load, not saved here: a room that
         // is loaded holds a newer state than this one, which must not be saved over it.
-        const written = await this.writeUnlessFileMovedOn(documentName, projectId, filePath, saved, true);
+        const written = await this.writeUnlessFileMovedOn(documentName, { projectId, yjsStateId }, filePath, saved, true);
         if (written !== null) this.writtenFromSavedState.set(documentName, written);
       } finally {
         saved.destroy();
@@ -389,8 +535,12 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     }
   }
 
-  /** Writes files unless git is at work in them. Returns whether it did. */
-  private async unlessGitIsAtWork(projectId: ProjectId, write: () => Promise<void>): Promise<boolean> {
+  /**
+   * Writes the files of some rooms unless git is at work in them.
+   *
+   * @returns False when they have to wait for git.
+   */
+  private async unlessGitIsAtWork(projectId: ProjectId, rooms: readonly string[], write: () => Promise<void>): Promise<boolean> {
     let hasLooked = false;
     const lookAndWrite = async (): Promise<boolean> => {
       hasLooked = true;
@@ -403,6 +553,12 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
       return await this.contentWrites.during(projectId, lookAndWrite);
     } catch (error) {
       if (hasLooked) throw error;
+      // A deleted project can not be told of a write, and there is nothing left to write.
+      const gone = await Promise.all(rooms.map((room) => this.isGone(parseRoomName(room).yjsStateId)));
+      if (gone.every(Boolean)) {
+        for (const room of rooms) this.held.delete(room);
+        return true;
+      }
       // As below: that git can not be told is no reason to lose the text.
       logger.warn({ err: error, projectId: projectId.value }, 'Could not announce a write; saving the file');
       return lookAndWrite();
@@ -437,9 +593,11 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
   }
 
   private async writeWhatMayBeWritten(): Promise<void> {
-    const projects = new Set([...this.held].map((room) => parseRoomName(room).projectId.value));
+    const rooms = [...this.held];
+    const projects = new Set(rooms.map((room) => parseRoomName(room).projectId.value));
     for (const projectId of projects) {
-      await this.unlessGitIsAtWork(ProjectId.create(projectId), () => this.writeHeld(projectId));
+      const waiting = rooms.filter((room) => room.startsWith(`${projectId}/`));
+      await this.unlessGitIsAtWork(ProjectId.create(projectId), waiting, () => this.writeHeld(projectId));
     }
   }
 }

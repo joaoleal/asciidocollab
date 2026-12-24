@@ -62,6 +62,12 @@ const SOCKET_CLOSING = 2;
  */
 const CLIENT_LEFT = { code: 1001, reason: 'Going Away' };
 
+/**
+ * Refuses a connection to a document that was deleted, as when its project goes while somebody opens it.
+ * Not an `Error` either, for the same reason.
+ */
+const DOCUMENT_GONE = { code: 1008, reason: 'Policy Violation' };
+
 /** WebSocket close code for an over-limit message (RFC 6455 "Message Too Big"). */
 const MESSAGE_TOO_BIG = { code: 1009, reason: 'Message Too Big' };
 
@@ -129,13 +135,13 @@ export async function createCollabServer(
     const { documentName } = payload;
     const { projectId, yjsStateId } = parseRoomName(documentName);
     const document = await documents.findByYjsStateId(yjsStateId);
-    if (!document) {
-      logger.warn({ documentName }, 'Document not found for room; rejecting connection');
-      throw new Error('Document not found');
-    }
+    if (!document) throw DOCUMENT_GONE;
     if (hasLeft(payload.request)) throw CLIENT_LEFT;
     const result = await sessions.open(documentName, () => callbacks.onRoomOpen(projectId, document.id));
     if (!result.success) {
+      // A row of a document deleted since the lookup above can not be written.
+      const isGone = await documents.findByYjsStateId(yjsStateId).then((found) => found === null, () => false);
+      if (isGone) throw DOCUMENT_GONE;
       logger.error({ err: result.error, documentName }, 'Failed to open collaboration session; rejecting connection to preserve the edit lock');
       throw result.error;
     }
@@ -183,7 +189,9 @@ export async function createCollabServer(
           await openSession(payload, sessionCallbacks, documentRepository);
         } catch (error) {
           sessionCallbacks.onConnectionRejected?.(payload.socketId);
-          if (error !== CLIENT_LEFT) {
+          if (error === DOCUMENT_GONE) {
+            logger.info({ documentName: payload.documentName }, 'The document of this room no longer exists; rejecting connection');
+          } else if (error !== CLIENT_LEFT) {
             logger.error({ err: error, documentName: payload.documentName }, 'Error in onConnect; rejecting connection');
           }
           throw error;

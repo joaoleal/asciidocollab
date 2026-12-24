@@ -356,6 +356,9 @@ async function rollbackDemoProject(deps: DemoProjectDeps, projectId: ProjectId):
  * collaborative Yjs state (the `.collab` directory), so a reopened document is
  * re-seeded from the new bytes instead of a stale cached copy.
  *
+ * The collaboration server is not told of a deletion: people who have the demo open would read that it is
+ * gone, while it is back under the same ids a moment later.
+ *
  * Errors propagate to the caller (the top-level `provisionDemoProject` catch),
  * which logs and continues — a failed refresh must not block the API from booting.
  *

@@ -7,6 +7,7 @@ import { presenceRoomName, type AgentAwarenessUser, type PresenceAwarenessState 
 import { COLLAB_URL } from '@/lib/editor-config';
 import { buildAwarenessUser, type AwarenessUser, type AwarenessUserIdentity } from '@/lib/collab/awareness-user';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
+import { endedByProjectDeletion, isProjectDeleted } from '@/lib/collab/deleted-project';
 import { keepOwnAwarenessId, type AwarenessChanges, type AwarenessIdEvents, type MovableAwareness } from '@/lib/collab/own-awareness-id';
 
 /** What the room holds: the states people's clients publish, and those the collab server publishes for agents. */
@@ -54,10 +55,29 @@ export interface PresenceAwareness extends MovableAwareness {
   off(event: 'change' | 'update', handler: (changes: AwarenessChanges, origin: unknown) => void): void;
 }
 
+/** The provider events the presence hook listens to, those of its awareness id among them. */
+type PresenceEvent = 'stateless' | 'synced' | 'close' | 'authenticationFailed';
+
 /** The subset of the provider the presence hook needs. */
 export interface PresenceProvider extends AwarenessIdEvents {
   /** Awareness instance carrying presence; null if disabled. */
   awareness: PresenceAwareness | null;
+  /**
+   * Subscribes to a provider event.
+   *
+   * @param event - The event name.
+   * @param handler - Called with the event payload.
+   * @returns Anything; ignored.
+   */
+  on(event: PresenceEvent, handler: (payload?: unknown) => void): unknown;
+  /**
+   * Unsubscribes a handler.
+   *
+   * @param event - The event it was subscribed to.
+   * @param handler - The handler to remove.
+   * @returns Anything; ignored.
+   */
+  off(event: PresenceEvent, handler: (payload?: unknown) => void): unknown;
   /** Closes the connection and releases resources. */
   destroy(): void;
 }
@@ -84,6 +104,8 @@ export interface UseProjectPresenceOptions {
    * Absent or null ⇒ no cursor-line entry published.
    */
   cursorLine?: number | null;
+  /** Called when the project turns out to be deleted; the caller then sets `enabled` to false. */
+  onProjectDeleted?: () => void;
   /** Overrides the provider factory in tests. */
   createProvider?: CreatePresenceProvider;
 }
@@ -155,7 +177,7 @@ function byFileEqual(a: Map<string, ParticipantPresence[]>, b: Map<string, Parti
  * content.
  */
 export function useProjectPresence(options: UseProjectPresenceOptions): ReadonlyMap<string, ParticipantPresence[]> {
-  const { projectId, enabled, user, openFileNodeId, cursorLine, createProvider } = options;
+  const { projectId, enabled, user, openFileNodeId, cursorLine, onProjectDeleted, createProvider } = options;
   const userId = user?.userId;
   const name = user?.name;
   const avatarKey = user?.avatarKey ?? null;
@@ -164,6 +186,8 @@ export function useProjectPresence(options: UseProjectPresenceOptions): Readonly
   // Updated every render (mirrors use-collab-document) so a factory swapped after mount is honoured.
   const createProviderReference = useRef<CreatePresenceProvider>(defaultCreatePresenceProvider);
   createProviderReference.current = createProvider ?? defaultCreatePresenceProvider;
+  const onProjectDeletedReference = useRef(onProjectDeleted);
+  onProjectDeletedReference.current = onProjectDeleted;
   const awarenessReference = useRef<PresenceAwareness | null>(null);
   // The latest open file, read by the connect effect so a reconnect republishes it without waiting
   // for the next file switch.
@@ -201,7 +225,22 @@ export function useProjectPresence(options: UseProjectPresenceOptions): Readonly
     update();
     awareness.on('change', update);
     const stopKeepingId = keepOwnAwarenessId(document, awareness, provider);
+    let hasLeft = false;
+    const handleClose = (payload?: unknown): void => {
+      if (endedByProjectDeletion(payload)) onProjectDeletedReference.current?.();
+    };
+    // Somebody who was offline during the deletion is only refused when they are back.
+    const handleRefused = (): void => {
+      void isProjectDeleted(projectId).then((isDeleted) => {
+        if (isDeleted && !hasLeft) onProjectDeletedReference.current?.();
+      });
+    };
+    provider.on('close', handleClose);
+    provider.on('authenticationFailed', handleRefused);
     return () => {
+      hasLeft = true;
+      provider.off('close', handleClose);
+      provider.off('authenticationFailed', handleRefused);
       stopKeepingId();
       awareness.off('change', update);
       awareness.setLocalState(null);

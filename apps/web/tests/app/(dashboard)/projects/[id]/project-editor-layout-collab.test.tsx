@@ -12,6 +12,8 @@ import type { CollabAuthRole, GitOperationStatusDto } from '@asciidocollab/share
 let mockConnectionState: ConnectionState = 'synced';
 let mockCollabRole: CollabAuthRole = 'editor';
 let mockRefusal: SessionRefusal | null = null;
+/** The project whose deletion ended the editing session. */
+let mockDeletedProjectId: string | null = null;
 let mockHasSynced = true;
 let mockRetrySignal: string | null | undefined;
 const mockContentChangedHandlers = new Set<(event: { fileNodeId: string }) => void>();
@@ -66,6 +68,7 @@ jest.mock('@/hooks/use-collab-document', () => ({
     mockRetrySignal = retrySignal;
     return {
       doc: {}, awareness: {}, connectionState: mockConnectionState, refusal: mockRefusal, hasSynced: mockHasSynced,
+      deletedProjectId: mockDeletedProjectId,
     };
   },
 }));
@@ -83,6 +86,14 @@ jest.mock('@/app/(dashboard)/dashboard/projects/[id]/use-project-git', () => {
 jest.mock('@/hooks/use-file-tree-events', () => ({
   useFileTreeEvents: (_projectId: string, handlers: { onContentChanged?: (event: { fileNodeId: string }) => void }) => {
     if (handlers.onContentChanged) mockContentChangedHandlers.add(handlers.onContentChanged);
+  },
+}));
+
+let mockPresence: { enabled: boolean; onProjectDeleted?: () => void } = { enabled: false };
+jest.mock('@/hooks/use-project-presence', () => ({
+  useProjectPresence: (options: { enabled: boolean; onProjectDeleted?: () => void }) => {
+    mockPresence = options;
+    return new Map();
   },
 }));
 
@@ -153,6 +164,7 @@ jest.mock('@/components/editor/asciidoc-editor', () => ({
       data-can-edit={String(canEdit)}
       data-collab-role={collab?.role ?? 'none'}
       data-connection={connectionState ?? 'none'}
+      data-has-notice={String(refusalNotice !== null)}
     >
       {refusalNotice}
       {content}
@@ -177,6 +189,7 @@ beforeEach(() => {
   mockConnectionState = 'synced';
   mockCollabRole = 'editor';
   mockRefusal = null;
+  mockDeletedProjectId = null;
   mockHasSynced = true;
   mockUnsent = null;
   mockContentChangedHandlers.clear();
@@ -385,5 +398,91 @@ describe('ProjectEditorLayout — a file whose editing session is turned away', 
     mockRefusal = null;
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.queryByTestId('editor')).not.toBeInTheDocument();
+  });
+});
+
+const strips = () => screen.queryAllByText(/This project was deleted/);
+
+describe('ProjectEditorLayout — a project that is deleted while it is open', () => {
+  test('says so once, leads back to the projects and takes no more typing', () => {
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(strips()).toHaveLength(0);
+    expect(mockPresence.enabled).toBe(true);
+
+    act(() => { mockPresence.onProjectDeleted?.(); });
+
+    expect(strips()).toHaveLength(1);
+    const strip = within(screen.getByTestId('collab-banner-refused'));
+    expect(strip.getByRole('link', { name: 'Back to projects' })).toHaveAttribute('href', '/dashboard');
+    expect(screen.getByTestId('editor')).toHaveAttribute('data-can-edit', 'false');
+    // Presence leaves its room and does not come back.
+    expect(mockPresence.enabled).toBe(false);
+  });
+
+  test('says so once when the editing session is what ended', () => {
+    mockConnectionState = 'refused';
+    mockRefusal = 'project-deleted';
+    mockDeletedProjectId = 'p1';
+    mockUnsent = 'waiting';
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(strips()).toHaveLength(1);
+    expect(strips()[0]).toHaveTextContent(/What you typed last was not saved/);
+    // The page says it, so the editor's own banner has nothing to say.
+    expect(screen.getByTestId('editor')).toHaveAttribute('data-connection', 'refused');
+    expect(screen.getByTestId('editor')).toHaveAttribute('data-has-notice', 'false');
+    // The text stays there to be read.
+    expect(screen.getByTestId('editor')).toHaveAttribute('data-collab-role', 'editor');
+    expect(mockPresence.enabled).toBe(false);
+  });
+
+  test('stays said when another file is opened, whichever connection heard of it', () => {
+    mockConnectionState = 'refused';
+    mockRefusal = 'project-deleted';
+    mockDeletedProjectId = 'p1';
+    const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
+    // The next file has a session of its own, which knows nothing yet.
+    mockConnectionState = 'connecting';
+    mockRefusal = null;
+    mockDeletedProjectId = null;
+    rerender(<ProjectEditorLayout {...defaultProps} />);
+    expect(strips()).toHaveLength(1);
+    expect(mockPresence.enabled).toBe(false);
+  });
+
+  test('is not said of another project while the ended session is still there', () => {
+    mockConnectionState = 'refused';
+    mockRefusal = 'project-deleted';
+    mockDeletedProjectId = 'p1';
+    const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
+    rerender(<ProjectEditorLayout {...defaultProps} projectId="p2" />);
+    expect(strips()).toHaveLength(0);
+    expect(mockPresence.enabled).toBe(true);
+  });
+
+  test('is not said of another project opened next', () => {
+    const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
+    act(() => { mockPresence.onProjectDeleted?.(); });
+    rerender(<ProjectEditorLayout {...defaultProps} projectId="p2" />);
+    expect(strips()).toHaveLength(0);
+  });
+
+  test('stops reading the saved text, and does not promise to keep trying', async () => {
+    jest.useFakeTimers();
+    try {
+      mockConnectionState = 'refused';
+      mockRefusal = 'project-deleted';
+      mockDeletedProjectId = 'p1';
+      mockHasSynced = false;
+      mockGetDocumentContent.mockRejectedValue(new Error('Forbidden'));
+      render(<ProjectEditorLayout {...defaultProps} />);
+      await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+      const reads = mockGetDocumentContent.mock.calls.length;
+      await act(async () => { await jest.advanceTimersByTimeAsync(20_000); });
+      expect(mockGetDocumentContent.mock.calls.length).toBe(reads);
+      expect(screen.getByText('The text of this file could not be loaded.')).toBeInTheDocument();
+      expect(screen.queryByText(/keeps trying/)).not.toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

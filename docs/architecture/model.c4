@@ -338,7 +338,7 @@ model {
         description '''
           Loads a document, and saves it as Yjs state and as plain text. While
           git is changing the project, only the Yjs state is saved and the text
-          waits.
+          waits. Removes later what a write left of a document deleted meanwhile.
         '''
       }
       anchorHints = module 'review-anchor-hints' {
@@ -356,7 +356,7 @@ model {
         #trust-boundary
         technology 'HTTP, port 4003, mutual TLS'
         summary 'Reads and edits documents through Yjs.'
-        description 'Lets the API and the git worker read and edit a document through Yjs instead of behind its back. For agents: versioned reads, anchored edits, anchoring and applying suggestions and undoing an accept, the changes since a version, agent presence and activity.'
+        description 'Lets the API and the git worker read and edit a document through Yjs instead of behind its back. For agents: versioned reads, anchored edits, anchoring and applying suggestions and undoing an accept, the changes since a version, agent presence and activity. Disconnects everyone from a project the API has deleted.'
       }
 
       liveDocGateway = module 'yjs-live-document-gateway' {

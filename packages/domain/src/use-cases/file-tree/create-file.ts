@@ -27,6 +27,7 @@ import { RequestContext } from '../../types/request-context';
 import { recordAuthorizationDenial, recordAuditSuccess } from '../audit-recording';
 import { AUDIT_FILE_CREATED } from '../../audit-actions';
 import { randomUUID } from 'crypto';
+import { removeUnrecordedFile } from '../remove-unrecorded-file';
 
 /**
  * Creates a file in the tree and its content on disk. What it is follows the rule every path that stores a
@@ -117,7 +118,7 @@ export class CreateFileUseCase {
 
       return { success: true, value: { fileNodeId, path: newPath } };
     } catch (error) {
-      await this.fileStore.remove(projectId, newPath);
+      await removeUnrecordedFile(this.fileStore, projectId, newPath, this.logger);
       throw error;
     }
   }

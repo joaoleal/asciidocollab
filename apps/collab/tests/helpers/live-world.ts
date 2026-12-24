@@ -101,6 +101,7 @@ export async function liveServer(text: string) {
     hocuspocus: collab.hocuspocus,
     yjsStateStore,
     fileTexts: { fileText: async (_room, live) => live.getText('codemirror').toString(), matchesFile: async () => true },
+    projectRooms: { closeProject: async () => 0 },
     regexEngine: new Re2RegexEngine(),
     live: {
       readVersioned: new ReadVersionedDocumentUseCase(deps),

@@ -381,6 +381,19 @@ describe('DeleteFileUseCase with ProjectFileStore + YjsStateStore', () => {
     expect(content).toBeNull();
   });
 
+  test('deletes the file also when its bytes can not be removed, and says so', async () => {
+    const logger = { warn: jest.fn() };
+    fileStore.remove = async () => { throw new Error('read-only file system'); };
+    const deleting = new DeleteFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, auditLogRepo, fileStore, yjsStateStore, logger);
+
+    const result = await deleting.execute(actorId, fileNodeId, projectId);
+
+    expect(result.success).toBe(true);
+    expect(await fileNodeRepo.findById(fileNodeId)).toBeNull();
+    expect(await yjsStateStore.load(projectId, yjsId)).toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ path: '/test-file.txt', error: 'read-only file system' }));
+  });
+
   test('yjsStateStore.delete called when document exists', async () => {
     await useCase.execute(actorId, fileNodeId, projectId);
     const state = await yjsStateStore.load(projectId, yjsId);

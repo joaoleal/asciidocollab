@@ -81,6 +81,12 @@ export class InMemoryProjectFileStore implements ProjectFileStore {
     }
   }
 
+  async removeEmptyDirectory(projectId: ProjectId, directoryPath: FilePath): Promise<boolean> {
+    // Directories are implicit: one with nothing in it does not exist.
+    const own = `${projectId.value}:${directoryPath.value}`;
+    return ![...this.storage.keys()].some((key) => key === own || key.startsWith(own.endsWith('/') ? own : `${own}/`));
+  }
+
   async removeProject(projectId: ProjectId): Promise<void> {
     const prefix = `${projectId.value}:`;
     for (const key of this.storage.keys()) {

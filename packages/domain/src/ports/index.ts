@@ -160,6 +160,7 @@ export type { CollaborativeContentEditor, ContentReplacement } from './storage/c
 export type { CollaborativeContentReader } from './storage/collaborative-content-reader';
 export type { CollaborativeContentWriter } from './storage/collaborative-content-writer';
 export type { CollaborativeContentSaver, SaveHandOffError } from './storage/collaborative-content-saver';
+export type { CollaborativeRoomCloser } from './storage/collaborative-room-closer';
 export type { CollaborativeWritebackFlusher, FlushWritebacksOptions } from './storage/collaborative-writeback-flusher';
 export type { StructuredCollaborativeEditor, StructuredReplacementSpec } from './storage/structured-collaborative-editor';
 export { MAX_PLACES_TO_FOLLOW } from './storage/collaborative-document-service';

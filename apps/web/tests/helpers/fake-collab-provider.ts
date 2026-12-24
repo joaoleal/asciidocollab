@@ -7,6 +7,7 @@ export class FakeCollabProvider implements CollabProvider {
   readonly awareness: Awareness;
   unsyncedChanges = 0;
   destroyed = false;
+  disconnected = false;
   timesAsked = 0;
   private readonly handlers = new Map<string, Set<(payload?: unknown) => void>>();
 
@@ -25,6 +26,11 @@ export class FakeCollabProvider implements CollabProvider {
 
   askAgain(): void {
     this.timesAsked += 1;
+  }
+
+  disconnect(): void {
+    this.disconnected = true;
+    this.drop();
   }
 
   destroy(): void {
@@ -53,6 +59,11 @@ export class FakeCollabProvider implements CollabProvider {
 
   refuse(reason = 'Policy Violation'): void {
     this.emit('authenticationFailed', { reason });
+  }
+
+  /** The server ends the session, but leaves the connection open. */
+  end(reason: string): void {
+    this.emit('close', { event: { code: 1000, reason } });
   }
 
   /** The server sends a stateless message. */

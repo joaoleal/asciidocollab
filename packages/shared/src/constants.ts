@@ -15,6 +15,12 @@ export const COLLAB_AUTH_PRESENCE_PATH = '/internal/collab/auth/presence';
 export const COLLAB_REFUSED_DURING_GIT_OPERATION = 'git_operation_in_progress';
 
 /**
+ * Reason the collaboration server gives for ending the sessions of a project that was deleted. The browser
+ * tells it apart from every other end: there is nothing to come back to.
+ */
+export const COLLAB_PROJECT_DELETED = 'project_deleted';
+
+/**
  * Path of the internal content-changed notify endpoint (apps/api internal server). The collab server
  * POSTs here on a debounced live edit so the API can broadcast a content-changed event to the
  * project's SSE subscribers. Shared so the collab notifier and the API route reference one source.

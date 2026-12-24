@@ -4,6 +4,7 @@ import type { Awareness } from 'y-protocols/awareness';
 import { COLLAB_REFUSED_DURING_GIT_OPERATION, type CollabDocumentInfo } from '@asciidocollab/shared';
 import { COLLAB_URL, COLLAB_SYNC_TIMEOUT_MS, COLLAB_YTEXT_KEY, collabRoomName } from '@/lib/editor-config';
 import { keepOwnAwarenessId } from '@/lib/collab/own-awareness-id';
+import { endedByProjectDeletion, isProjectDeleted } from '@/lib/collab/deleted-project';
 import { getCollabDocumentInfo } from '@/lib/api/collab';
 
 /**
@@ -12,8 +13,11 @@ import { getCollabDocumentInfo } from '@/lib/api/collab';
  */
 export type ConnectionState = 'connecting' | 'synced' | 'reconnecting' | 'offline' | 'refused';
 
-/** Why there is no editing session: git is changing the project, the file is gone, or the server did not say. */
-export type SessionRefusal = 'git-operation' | 'file-deleted' | 'not-accepted';
+/** What a session can not come back from: there is nothing left to edit. */
+type Deletion = 'file-deleted' | 'project-deleted';
+
+/** Why there is no editing session: git is changing the project, something was deleted, or the server did not say. */
+export type SessionRefusal = 'git-operation' | 'not-accepted' | Deletion;
 
 /** Waits between attempts to get a refused session accepted; the last one repeats. */
 const ASK_AGAIN_DELAYS_MS = [2000, 5000, 10_000, 15_000];
@@ -46,6 +50,8 @@ export interface CollabProvider {
   readonly unsyncedChanges: number;
   /** Asks the server for this session again, over a new connection. */
   askAgain(): void;
+  /** Closes the connection and opens no other; the document stays. */
+  disconnect(): void;
   /** Closes the connection and releases resources. */
   destroy(): void;
 }
@@ -128,6 +134,17 @@ function readRefusal(payload: unknown): SessionRefusal {
   return byGit ? 'git-operation' : 'not-accepted';
 }
 
+/** Finds out what was deleted, or null when nothing was or nobody can tell. */
+async function findDeletion(projectId: string, yjsStateId: string, nodeId: string): Promise<Deletion | null> {
+  try {
+    const found = await getCollabDocumentInfo(projectId, nodeId);
+    return found?.yjsStateId === yjsStateId ? null : 'file-deleted';
+  } catch {
+    // A deleted project has no members, so the API refuses to say anything about its files.
+    return (await isProjectDeleted(projectId)) ? 'project-deleted' : null;
+  }
+}
+
 function readSyncedState(payload: unknown): boolean {
   if (typeof payload === 'object' && payload !== null && 'state' in payload) {
     const { state } = payload;
@@ -184,6 +201,7 @@ export class DocumentSession {
       ['synced', (payload) => this.handleSynced(payload)],
       ['status', (payload) => this.handleStatus(payload)],
       ['authenticationFailed', (payload) => this.handleRefused(payload)],
+      ['close', (payload) => { if (endedByProjectDeletion(payload)) this.end('project-deleted'); }],
       ['authenticated', (payload) => this.handleAuthenticated(payload)],
       ['open', () => { this.inHandshake = true; }],
       ['unsyncedChanges', () => this.handleUnsyncedChanges()],
@@ -237,7 +255,7 @@ export class DocumentSession {
   }
 
   private handleStatus(payload: unknown): void {
-    if (readStatus(payload) !== 'disconnected' || this.view.refusal === 'file-deleted') return;
+    if (readStatus(payload) !== 'disconnected' || this.hasEnded()) return;
     // The provider asks by itself when the connection is back; until then there is nobody to ask.
     this.stopAsking();
     this.startOfflineTimer();
@@ -245,7 +263,7 @@ export class DocumentSession {
   }
 
   private handleRefused(payload: unknown): void {
-    if (this.view.refusal === 'file-deleted') return;
+    if (this.hasEnded()) return;
     this.stopOfflineTimer();
     this.stopAsking();
     const delay = ASK_AGAIN_DELAYS_MS[Math.min(this.refusals, ASK_AGAIN_DELAYS_MS.length - 1)];
@@ -253,22 +271,32 @@ export class DocumentSession {
     this.refusals += 1;
     const refusal = readRefusal(payload);
     this.show({ connectionState: 'refused', refusal });
-    if (refusal === 'not-accepted') void this.checkFileExists();
+    if (refusal === 'not-accepted') void this.checkStillExists();
   }
 
-  /** The server does not say why it refuses, but a file that is gone will never be accepted again. */
-  private async checkFileExists(): Promise<void> {
+  private hasEnded(): boolean {
+    return this.view.refusal === 'file-deleted' || this.view.refusal === 'project-deleted';
+  }
+
+  /** Stops for good: the text stays on the page to be read and copied, and nothing connects any more. */
+  private end(deletion: Deletion): void {
+    if (this.hasEnded()) return;
+    this.stopOfflineTimer();
+    this.stopAsking();
+    this.show({ connectionState: 'refused', refusal: deletion });
+    this.provider.disconnect();
+  }
+
+  /** The server does not say why it refuses, but what is gone will never be accepted again. */
+  private async checkStillExists(): Promise<void> {
     const { projectId, yjsStateId, file } = this.options;
     if (!file || this.checkingFile) return;
     this.checkingFile = true;
     try {
-      const found = await getCollabDocumentInfo(projectId, file.nodeId);
-      const gone = found === null || found.yjsStateId !== yjsStateId;
-      if (!gone || this.disposed || this.view.connectionState !== 'refused') return;
-      this.stopAsking();
-      this.show({ refusal: 'file-deleted' });
-    } catch {
-      // Not allowed to know, or not reachable: the next refusal asks again.
+      const deletion = await findDeletion(projectId, yjsStateId, file.nodeId);
+      // Unless something was deleted, the next refusal asks again.
+      if (deletion === null || this.disposed || this.view.connectionState !== 'refused') return;
+      this.end(deletion);
     } finally {
       this.checkingFile = false;
     }

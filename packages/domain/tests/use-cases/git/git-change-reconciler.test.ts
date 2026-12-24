@@ -483,6 +483,18 @@ describe('GitChangeReconciler', () => {
       expect(await h.fileStore.read(PROJECT_ID, node.path)).toBeNull();
     });
 
+    it('lands also when the bytes can not be removed, and says so', async () => {
+      const h = await makeHarness();
+      const { node } = await seedDocument(h, 'intro.adoc', '= Old\n');
+      h.fileStore.remove = async () => { throw new Error('read-only file system'); };
+
+      const result = await h.reconciler.apply(PROJECT_ID, [removed('intro.adoc')]);
+
+      expect(result.success).toBe(true);
+      expect(await h.fileNodeRepo.findById(node.id)).toBeNull();
+      expect(h.logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ path: '/intro.adoc', error: 'read-only file system' }));
+    });
+
     it('deletes an asset-backed file', async () => {
       const h = await makeHarness();
       const node = await seedAsset(h, 'logo.png', Buffer.from([1, 2, 3]));

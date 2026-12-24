@@ -47,6 +47,11 @@ export interface UseCollabDocumentResult {
   connectionState: ConnectionState;
   /** Why the session was turned away, while `connectionState` is `refused`; otherwise null. */
   refusal: SessionRefusal | null;
+  /**
+   * The project of a session that ended because its project was deleted; otherwise null. After a change of
+   * project the old session is still here for one render, so this is not always the project asked for.
+   */
+  deletedProjectId: string | null;
   /** Whether `doc` has held the file's text since it was opened; before that it is an empty document. */
   hasSynced: boolean;
 }
@@ -93,5 +98,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
     awareness?.setLocalStateField('user', buildAwarenessUser(user));
   }, [awareness, user?.userId, user?.name, user?.avatarKey]);
 
-  return { doc: session?.doc ?? null, provider: session?.provider ?? null, awareness, ...view };
+  const deletedProjectId = session && view.refusal === 'project-deleted' ? session.options.projectId : null;
+
+  return { doc: session?.doc ?? null, deletedProjectId, provider: session?.provider ?? null, awareness, ...view };
 }

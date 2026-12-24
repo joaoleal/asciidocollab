@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -41,6 +41,12 @@ describe('FilesystemProjectFileStore', () => {
     it('returns null when file does not exist', async () => {
       const result = await store.read(projectId, filePath);
       expect(result).toBeNull();
+    });
+
+    it('returns null when a folder on the way is a file', async () => {
+      await store.write(projectId, FilePath.create('/drafts'), content);
+      expect(await store.read(projectId, FilePath.create('/drafts/old/a.adoc'))).toBeNull();
+      expect(await store.readStream(projectId, FilePath.create('/drafts/old/a.adoc'))).toBeNull();
     });
   });
 
@@ -377,6 +383,23 @@ describe('FilesystemProjectFileStore', () => {
     it('is a no-op when the file is already absent', async () => {
       await expect(store.remove(projectId, FilePath.create('/never.txt'))).resolves.not.toThrow();
     });
+
+    it('leaves a folder that has the name, and what is in it', async () => {
+      await store.write(projectId, FilePath.create('/notes/a.adoc'), content);
+      await store.remove(projectId, FilePath.create('/notes'));
+      expect(await store.read(projectId, FilePath.create('/notes/a.adoc'))).toEqual(content);
+    });
+
+    it('is a no-op when a folder on the way is a file', async () => {
+      await store.write(projectId, FilePath.create('/notes'), content);
+      await expect(store.remove(projectId, FilePath.create('/notes/a.adoc'))).resolves.toBeUndefined();
+    });
+
+    it('says when the file system refuses the removal', async () => {
+      await store.createDirectory(projectId, FilePath.create('/notes'));
+      await symlink('loop', path.join(storageRoot, projectId.value, 'loop'));
+      await expect(store.remove(projectId, FilePath.create('/loop/a.adoc'))).rejects.toMatchObject({ code: 'ELOOP' });
+    });
   });
 
   describe('removeDirectory', () => {
@@ -384,6 +407,53 @@ describe('FilesystemProjectFileStore', () => {
       await store.write(projectId, FilePath.create('/dir/inner.txt'), content);
       await store.removeDirectory(projectId, FilePath.create('/dir'));
       expect(await store.read(projectId, FilePath.create('/dir/inner.txt'))).toBeNull();
+    });
+  });
+
+  describe('removeEmptyDirectory', () => {
+    const drafts = FilePath.create('/drafts');
+
+    it('removes a directory with nothing in it, and only that one', async () => {
+      await store.createDirectory(projectId, FilePath.create('/drafts/old'));
+      expect(await store.removeEmptyDirectory(projectId, FilePath.create('/drafts/old'))).toBe(true);
+      // The name is free again, which a move there needs.
+      await store.createDirectory(projectId, FilePath.create('/new'));
+      const moved = await store.move(projectId, FilePath.create('/new'), FilePath.create('/drafts/old'));
+      expect(moved.success).toBe(true);
+    });
+
+    it('keeps a directory that holds anything, with everything in it', async () => {
+      await store.write(projectId, FilePath.create('/drafts/a.adoc'), content);
+      expect(await store.removeEmptyDirectory(projectId, drafts)).toBe(false);
+      expect(await store.read(projectId, FilePath.create('/drafts/a.adoc'))).toEqual(content);
+    });
+
+    it('takes a directory that is not there for removed', async () => {
+      expect(await store.removeEmptyDirectory(projectId, drafts)).toBe(true);
+    });
+
+    it('keeps a file at that path', async () => {
+      await store.write(projectId, drafts, content);
+      expect(await store.removeEmptyDirectory(projectId, drafts)).toBe(false);
+      expect(await store.read(projectId, drafts)).toEqual(content);
+    });
+
+    it("removes the project's own directory when only an empty state folder is in it", async () => {
+      await mkdir(path.join(storageRoot, projectId.value, '.collab'), { recursive: true });
+      expect(await store.removeEmptyDirectory(projectId, FilePath.create('/'))).toBe(true);
+      expect(await readdir(storageRoot)).toEqual([]);
+    });
+
+    it.each(['.collab/state', 'a.adoc', '.git/HEAD'])("keeps the project's own directory while it holds %s", async (held) => {
+      const file = path.join(storageRoot, projectId.value, held);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, content);
+      expect(await store.removeEmptyDirectory(projectId, FilePath.create('/'))).toBe(false);
+      expect(await readFile(file)).toEqual(content);
+    });
+
+    it('refuses the metadata directories', async () => {
+      await expect(store.removeEmptyDirectory(projectId, FilePath.create('/.collab'))).rejects.toThrow('Path traversal detected');
     });
   });
 

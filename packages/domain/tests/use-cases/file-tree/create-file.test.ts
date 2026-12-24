@@ -208,6 +208,17 @@ describe('CreateFileUseCase', () => {
     }
   });
 
+  test('reports why the file could not be recorded also when its bytes can not be removed', async () => {
+    const logger = { warn: jest.fn() };
+    fileNodeRepo.save = async () => { throw new Error('the database is away'); };
+    fileStore.remove = async () => { throw new Error('read-only file system'); };
+    const creating = new CreateFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, assetRepo, fileStore, auditLogRepo, logger);
+
+    await expect(creating.execute(actorId, projectId, rootFolderId, 'newfile.adoc', mimeType, initialContent)).rejects.toThrow('the database is away');
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ path: '/newfile.adoc', error: 'read-only file system' }));
+  });
+
   test('a failed audit write does NOT fail the operation and is logged', async () => {
     const throwingAudit = { save: jest.fn().mockRejectedValue(new Error('audit db down')) } as never;
     const logger = { warn: jest.fn() };

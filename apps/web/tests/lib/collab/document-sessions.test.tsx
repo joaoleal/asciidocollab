@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { awarenessIdTakenMessage, type CollabDocumentInfo } from '@asciidocollab/shared';
+import { awarenessIdTakenMessage, COLLAB_PROJECT_DELETED, type CollabDocumentInfo } from '@asciidocollab/shared';
 import {
   abandonAllSessions,
   acquireSession,
@@ -11,6 +11,7 @@ import {
   unsentStateOf,
 } from '@/lib/collab/document-sessions';
 import type { DocumentSession } from '@/lib/collab/document-session';
+import { ApiError } from '@/lib/api/transport';
 import { HeldTextNotice } from '@/components/held-text-notice';
 import { EditorStatusBar } from '@/components/editor/editor-status-bar';
 import { UserMenu } from '@/components/user-menu';
@@ -20,6 +21,8 @@ const mockGetCollabInfo = jest.fn();
 jest.mock('@/lib/api/collab', () => ({
   getCollabDocumentInfo: (...parameters: unknown[]) => mockGetCollabInfo(...parameters),
 }));
+const mockGetProject = jest.fn();
+jest.mock('@/lib/api/projects', () => ({ projectsApi: { get: (id: string) => mockGetProject(id) } }));
 const mockLogout = jest.fn();
 jest.mock('@/lib/api', () => ({ authApi: { logout: () => mockLogout() } }));
 const mockPush = jest.fn();
@@ -53,6 +56,7 @@ const notice = () => screen.queryByTestId('held-text-notice');
 
 beforeEach(() => {
   mockGetCollabInfo.mockReset().mockResolvedValue(COLLAB);
+  mockGetProject.mockReset().mockResolvedValue({ data: {} });
   mockLogout.mockReset().mockResolvedValue({ message: 'ok' });
   mockPush.mockReset();
 });
@@ -157,6 +161,79 @@ describe('text typed in a file that is closed before the server has it', () => {
     expect(first.provider.destroyed).toBe(true);
     expect(second.session.text()).toBe('');
     releaseSession(second.session);
+  });
+});
+
+describe('a project that is deleted while a file of it is open', () => {
+  beforeEach(() => { jest.useFakeTimers(); });
+  afterEach(() => { jest.useRealTimers(); });
+
+  const ENDED = { connectionState: 'refused', refusal: 'project-deleted' };
+
+  test('ends the session for good and disconnects', async () => {
+    const { session, provider } = open();
+    provider.connect();
+    provider.accept();
+
+    provider.end(COLLAB_PROJECT_DELETED);
+    provider.refuse();
+    provider.drop();
+    await jest.advanceTimersByTimeAsync(120_000);
+
+    expect(session.view).toMatchObject(ENDED);
+    expect(provider.disconnected).toBe(true);
+    expect(provider.timesAsked).toBe(0);
+    releaseSession(session);
+  });
+
+  test('keeps what was typed last, to be copied', () => {
+    const { session, provider } = open();
+    provider.connect();
+    provider.accept();
+    provider.type('typed last');
+    provider.end(COLLAB_PROJECT_DELETED);
+    expect(session.text()).toBe('typed last');
+
+    releaseSession(session);
+
+    expect(getHeldTexts()).toMatchObject([{ fileName: 'guide.adoc', state: 'deleted' }]);
+    expect(provider.destroyed).toBe(true);
+  });
+
+  test('goes on when the server ends a session for another reason', () => {
+    const { session, provider } = open();
+    provider.connect();
+    provider.accept();
+    provider.end('Reset Connection');
+    expect(session.view.refusal).toBeNull();
+    expect(provider.disconnected).toBe(false);
+    releaseSession(session);
+  });
+
+  test('is noticed by somebody who was offline when it happened', async () => {
+    mockGetCollabInfo.mockRejectedValue(new Error('Forbidden'));
+    mockGetProject.mockRejectedValue(new ApiError(404, 'NOT_FOUND', 'Project not found'));
+    const { session, provider } = open();
+    provider.refuse();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(session.view).toMatchObject(ENDED);
+    expect(provider.disconnected).toBe(true);
+    releaseSession(session);
+  });
+
+  test.each([
+    ['the project can not be asked for', () => mockGetProject.mockRejectedValue(new TypeError('Failed to fetch'))],
+    ['the user was taken out of the project', () => mockGetProject.mockRejectedValue(new ApiError(403, 'FORBIDDEN', 'No'))],
+    ['the project is there', () => mockGetProject.mockResolvedValue({ data: {} })],
+  ])('is not claimed when %s', async (_name, answer) => {
+    mockGetCollabInfo.mockRejectedValue(new Error('Forbidden'));
+    answer();
+    const { session, provider } = open();
+    provider.refuse();
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(session.view.refusal).toBe('not-accepted');
+    expect(provider.timesAsked).toBe(1);
+    releaseSession(session);
   });
 });
 

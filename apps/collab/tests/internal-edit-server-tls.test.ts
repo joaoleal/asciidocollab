@@ -51,6 +51,7 @@ function startOptions(logger: { info: jest.Mock; error: jest.Mock }) {
     yjsStateStore: {} as never,
     live: {} as never,
     fileTexts: { fileText: async () => '', matchesFile: async () => true },
+    projectRooms: { closeProject: async () => 0 },
     regexEngine: {} as never,
     host: '127.0.0.1',
     port: 4321,

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Server, type Extension } from '@hocuspocus/server';
@@ -45,6 +45,15 @@ export async function persistedDocumentFixture(
   const nodeAt = (filePath: string) =>
     new FileNode(fileNodeId, projectId, rootFolderId, filePath.split('/').at(-1)!, FileNodeType.create('file'), FilePath.create(filePath));
   let fileNode = nodeAt('/intro.adoc');
+  const rootFolder = new FileNode(rootFolderId, projectId, null, 'root', FileNodeType.create('folder'), FilePath.create('/'));
+  let isDeleted = false;
+  let isProjectDeleted = false;
+  let otherNodes: FileNode[] = [];
+  let databaseError: Error | null = null;
+  const answer = <T>(value: T): T => {
+    if (databaseError) throw databaseError;
+    return value;
+  };
 
   const documentRepository: DocumentRepository = {
     findById: async () => document,
@@ -56,12 +65,12 @@ export async function persistedDocumentFixture(
     },
     delete: async () => undefined,
     deleteMany: async () => undefined,
-    findByYjsStateId: async (id) => (id.equals(yjsStateId) ? document : null),
+    findByYjsStateId: async (id) => answer(id.equals(yjsStateId) && !isDeleted ? document : null),
   };
   const fileNodeRepository: FileNodeRepository = {
-    findById: async (id) => (id.equals(fileNodeId) ? fileNode : null),
+    findById: async (id) => answer(id.equals(fileNodeId) && !isDeleted ? fileNode : null),
     findByParentId: async () => [],
-    findByProjectId: async () => [fileNode],
+    findByProjectId: async () => answer(isProjectDeleted ? [] : [rootFolder, ...(isDeleted ? [] : [fileNode]), ...otherNodes]),
     save: async () => undefined,
     move: async () => undefined,
     delete: async () => undefined,
@@ -76,6 +85,8 @@ export async function persistedDocumentFixture(
   return {
     server,
     persistence,
+    documentRepository,
+    fileNodeRepository,
     yjsStateStore,
     projectId,
     yjsStateId,
@@ -84,6 +95,51 @@ export async function persistedDocumentFixture(
     /** Re-points the document's file node, as a landed rename does. */
     moveTo(filePath: string) {
       fileNode = nodeAt(filePath);
+    },
+    /** Deletes the file as the API does: its records first, then what is on disk. */
+    async deleteDocument() {
+      isDeleted = true;
+      await fileStore.remove(projectId, fileNode.path);
+      await yjsStateStore.delete(projectId, yjsStateId);
+    },
+    /** Deletes the whole project in the same order. */
+    async deleteProject() {
+      isDeleted = true;
+      isProjectDeleted = true;
+      await fileStore.removeProject(projectId);
+      await yjsStateStore.deleteAllForProject(projectId);
+    },
+    /** Builds the deleted project again under the same ids, as the demo is; null leaves the document out of it. */
+    async rebuildProject(content: string | null) {
+      isProjectDeleted = false;
+      if (content === null) return;
+      await fileStore.write(projectId, fileNode.path, Buffer.from(content, 'utf8'));
+      isDeleted = false;
+    },
+    /** Puts a new file's bytes at a path that is free, the first half of creating one. */
+    async createBytes(filePath: string, content: string) {
+      const created = await fileStore.createExclusive(projectId, FilePath.create(filePath), Buffer.from(content, 'utf8'));
+      if (!created.success) throw created.error;
+    },
+    /** Records a new file or folder at a path, the second half of creating one. */
+    recordOther(filePath: string, type: 'file' | 'folder' = 'file') {
+      const other = FileNodeId.create('66666666-e29b-41d4-a716-446655440666');
+      const name = filePath.split('/').at(-1)!;
+      otherNodes = [new FileNode(other, projectId, rootFolderId, name, FileNodeType.create(type), FilePath.create(filePath))];
+    },
+    /** Has every lookup fail from now on, as while the database is away; null brings it back. */
+    failLookups(error: Error | null) {
+      databaseError = error;
+    },
+    /** Everything on disk under the storage root, folders included. */
+    async onDisk() {
+      const entries = await readdir(storageRoot, { recursive: true });
+      return entries.toSorted();
+    },
+    /** What is on disk of one folder of the project, itself included, as paths within the project. */
+    async folderOnDisk(name: string) {
+      const entries = await this.onDisk();
+      return entries.map((entry) => entry.slice(projectId.value.length + 1)).filter((entry) => entry === name || entry.startsWith(`${name}/`));
     },
     async fileText(filePath: string) {
       const bytes = await fileStore.read(projectId, FilePath.create(filePath));

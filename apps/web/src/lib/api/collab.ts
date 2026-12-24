@@ -9,9 +9,9 @@ export function collabDocumentInfoUrl(projectId: string, fileNodeId: string): st
 /**
  * Fetches the collaboration room id and the current user's role for a file.
  *
- * Returns `null` on 404, meaning the file has no backing collaborative document
+ * Returns `null` when the API answers that there is none, meaning the file has no backing collaborative document
  * such as a binary asset, so the caller reads the file's stored content instead.
- * Throws on any other non-ok status (401/403/5xx) so the caller can surface it
+ * Throws on any other non-ok status (401/403/5xx, or a 404 that a proxy sent) so the caller can surface it
  * rather than silently treating an auth failure as a file without a document.
  */
 export async function getCollabDocumentInfo(
@@ -22,12 +22,9 @@ export async function getCollabDocumentInfo(
     credentials: 'include',
   });
 
-  if (response.status === 404) {
-    return null;
-  }
-
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
+    if (response.status === 404 && body?.error?.code === 'NOT_FOUND') return null;
     throw new Error(body?.error?.message ?? `Failed to fetch collaboration info: ${response.status}`);
   }
 

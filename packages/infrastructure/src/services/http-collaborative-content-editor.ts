@@ -22,6 +22,7 @@ import type {
   CollaborativeContentSaver,
   CollaborativeDocumentService,
   CollaborativeReadError,
+  CollaborativeRoomCloser,
   CollaborativeWritebackFlusher,
   CollaborativeWriteError,
   ContentReplacement,
@@ -69,6 +70,9 @@ export const COLLAB_APPLY_FULL_CONTENT_PATH = '/internal/collab/apply-full-conte
 
 /** Path of the internal flush-writebacks endpoint on the collaboration server. */
 export const COLLAB_FLUSH_WRITEBACKS_PATH = '/internal/collab/flush-writebacks';
+
+/** Path of the internal close-project endpoint on the collaboration server. */
+export const COLLAB_CLOSE_PROJECT_PATH = '/internal/collab/close-project';
 
 /** Path of the internal versioned-read endpoint on the collaboration server. */
 export const COLLAB_READ_VERSIONED_PATH = '/internal/collab/read-versioned';
@@ -170,7 +174,7 @@ export interface HttpCollaborativeContentEditorConfig {
 /**
  * {@link CollaborativeContentEditor} + {@link CollaborativeContentReader} +
  * {@link CollaborativeContentWriter} + {@link CollaborativeContentSaver} +
- * {@link CollaborativeWritebackFlusher} implementation that
+ * {@link CollaborativeWritebackFlusher} + {@link CollaborativeRoomCloser} implementation that
  * delegates to the collaboration server over an internal HTTP call. The collab server owns the live
  * Yjs documents, so it is the only process that can apply an edit to — read the current text of, or
  * force the write-back of — the source of truth; this adapter is the client that asks it to.
@@ -183,6 +187,7 @@ export class HttpCollaborativeContentEditor
     CollaborativeContentWriter,
     CollaborativeContentSaver,
     CollaborativeWritebackFlusher,
+    CollaborativeRoomCloser,
     CollaborativeDocumentService
 {
   private readonly fetchImpl: typeof globalThis.fetch;
@@ -328,6 +333,18 @@ export class HttpCollaborativeContentEditor
     if (!posted.success) return posted;
 
     return { success: true, value: undefined };
+  }
+
+  /**
+   * Asks the collab server to disconnect everyone from a deleted project.
+   *
+   * @param projectId - The deleted project.
+   * @returns Success once they are disconnected, or why the request failed.
+   * @throws {Error} Never.
+   */
+  async closeProject(projectId: ProjectId): Promise<Result<void, Error>> {
+    const posted = await this.post(COLLAB_CLOSE_PROJECT_PATH, { projectId: projectId.value }, 'close-project');
+    return posted.success ? { success: true, value: undefined } : posted;
   }
 
   /**

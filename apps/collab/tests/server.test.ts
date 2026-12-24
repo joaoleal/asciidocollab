@@ -205,7 +205,7 @@ describe('createCollabServer', () => {
     const context: Record<string, unknown> = {};
     await expect(
       cfg.onConnect({ documentName: `${projectId}/${yjsStateId}`, context }),
-    ).rejects.toThrow('Document not found');
+    ).rejects.toEqual({ code: 1008, reason: 'Policy Violation' });
     expect(sessionCallbacks.onRoomOpen).not.toHaveBeenCalled();
     expect(context.documentId).toBeUndefined();
   });
@@ -805,25 +805,58 @@ describe('session hooks are installed only when BOTH collaborators are supplied'
 });
 
 describe('onConnect logs exactly what it rejects on', () => {
-  it('warns with the room name, then errors, when the document has vanished', async () => {
+  it('says once, quietly, that the document has vanished', async () => {
     const logger = makeRecordingLogger();
     const sessionCallbacks = makeSessionCallbacks();
 
     const hooks = await hooksOf({ logger, sessionCallbacks, documentRepository: makeDocumentLookup(null) });
-    await expect(hooks.onConnect!({ documentName: hookRoomName, context: {} })).rejects.toThrow(
-      new Error('Document not found'),
-    );
+    await expect(hooks.onConnect!({ documentName: hookRoomName, context: {} })).rejects.toEqual({
+      code: 1008,
+      reason: 'Policy Violation',
+    });
 
-    expect(logger.warn.mock.calls).toEqual([
-      [{ documentName: hookRoomName }, 'Document not found for room; rejecting connection'],
+    expect(logger.info.mock.calls).toEqual([
+      [{ documentName: hookRoomName }, 'The document of this room no longer exists; rejecting connection'],
     ]);
-    expect(logger.error.mock.calls).toEqual([
-      [
-        { err: new Error('Document not found'), documentName: hookRoomName },
-        'Error in onConnect; rejecting connection',
-      ],
-    ]);
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.error).not.toHaveBeenCalled();
     expect(sessionCallbacks.onRoomOpen).not.toHaveBeenCalled();
+  });
+
+  it('is as quiet when the document vanishes while its session is being opened', async () => {
+    const logger = makeRecordingLogger();
+    const documentRepository = makeDocumentLookup(null);
+    lookupCalls(documentRepository).mockResolvedValueOnce({ id: hookDocumentId });
+    const sessionCallbacks = makeSessionCallbacks({
+      onRoomOpen: jest.fn().mockResolvedValue({ success: false, error: new Error('Foreign key constraint violated') }),
+    });
+
+    const hooks = await hooksOf({ logger, sessionCallbacks, documentRepository });
+    await expect(hooks.onConnect!({ documentName: hookRoomName, context: {} })).rejects.toEqual({
+      code: 1008,
+      reason: 'Policy Violation',
+    });
+
+    expect(logger.info.mock.calls).toEqual([
+      [{ documentName: hookRoomName }, 'The document of this room no longer exists; rejecting connection'],
+    ]);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('reports the open failure when the database can not say whether the document vanished', async () => {
+    const logger = makeRecordingLogger();
+    const openError = new Error('DB unavailable');
+    const documentRepository = makeDocumentLookup(null);
+    lookupCalls(documentRepository).mockResolvedValueOnce({ id: hookDocumentId }).mockRejectedValueOnce(new Error('still away'));
+    const sessionCallbacks = makeSessionCallbacks({
+      onRoomOpen: jest.fn().mockResolvedValue({ success: false, error: openError }),
+    });
+
+    const hooks = await hooksOf({ logger, sessionCallbacks, documentRepository });
+    await expect(hooks.onConnect!({ documentName: hookRoomName, context: {} })).rejects.toThrow(openError);
+
+    expect(logger.error).toHaveBeenCalledTimes(2);
+    expect(logger.info).not.toHaveBeenCalled();
   });
 
   it('errors with the open failure and then with the rejection, when onRoomOpen fails', async () => {

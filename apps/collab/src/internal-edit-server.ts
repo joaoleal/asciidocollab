@@ -33,6 +33,7 @@ import { answerApplyAnchoredEdits, APPLY_ANCHORED_EDITS_PATH, type AnchoredEditU
 import type { EndpointAnswer } from './endpoint-body.js';
 import { PRESENCE_ENDPOINTS, type PresenceUseCases } from './presence-endpoints.js';
 import { SUGGESTION_ENDPOINTS, type SuggestionUseCases } from './suggestion-endpoints.js';
+import type { ProjectRooms } from './extensions/deleted-projects.js';
 import { flushProjectWritebacks, type FlushWritebacksRequest } from './flush-writebacks.js';
 
 /** Path of the internal endpoint the API calls to rewrite references in live documents. */
@@ -52,6 +53,9 @@ export const READ_CONTENT_PATH = '/internal/collab/read-content';
  * write-backs reach the working tree before it is read.
  */
 export const FLUSH_WRITEBACKS_PATH = '/internal/collab/flush-writebacks';
+
+/** Path of the internal endpoint the API calls to disconnect everyone from a project it has deleted. */
+export const CLOSE_PROJECT_PATH = '/internal/collab/close-project';
 
 /** Path of the internal endpoint the API calls to read a live document with the version covering it. */
 export const READ_VERSIONED_PATH = '/internal/collab/read-versioned';
@@ -79,6 +83,7 @@ const KNOWN_PATHS: ReadonlySet<string> = new Set([
   APPLY_FULL_CONTENT_PATH,
   READ_CONTENT_PATH,
   FLUSH_WRITEBACKS_PATH,
+  CLOSE_PROJECT_PATH,
   READ_VERSIONED_PATH,
   AGENT_ACTIVITY_PATH,
   ...LIVE_EDIT_ENDPOINTS.keys(),
@@ -357,6 +362,13 @@ export interface ApplyEditsHandlerDeps {
    */
   flushWritebacks: (request: FlushWritebacksRequest) => Promise<number>;
   /**
+   * Disconnects everyone from the rooms of a deleted project.
+   *
+   * @param projectId - The deleted project.
+   * @returns How many connections were ended.
+   */
+  closeProject: (projectId: string) => Promise<number>;
+  /**
    * Reads a live document with the version that covers its text.
    *
    * @param request - The validated read request.
@@ -494,6 +506,22 @@ export function createApplyEditsRequestHandler(
       return;
     }
 
+    if (path === CLOSE_PROJECT_PATH) {
+      const parsed = parseAgentActivityBody(raw);
+      if (!parsed) {
+        response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Invalid body' }));
+        return;
+      }
+      try {
+        const closed = await deps.closeProject(parsed.projectId);
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ closed }));
+      } catch (error) {
+        deps.logger.error({ err: error }, 'close-project failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'close-project failed' }));
+      }
+      return;
+    }
+
     if (path === APPLY_FULL_CONTENT_PATH) {
       const parsed = parseApplyFullContentBody(raw);
       if (!parsed) {
@@ -554,6 +582,8 @@ export interface InternalEditServerOptions {
   yjsStateStore: YjsStateStore;
   /** The file writes that wait while git is at work, which a landing and git's own flush make at once. */
   heldWritebacks?: HeldWritebacks;
+  /** Ends the sessions of a project the API has deleted. */
+  projectRooms: ProjectRooms;
   /** Gives the text the read endpoint answers with the line endings of its file. */
   fileTexts: FileTexts;
   /** Linear-time (RE2) engine used by the structured-apply endpoint to re-match a regex query. */
@@ -593,6 +623,7 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
     applyFullContent: (request) => replaceDocumentContent(options.hocuspocus, request, options.heldWritebacks),
     readContent: (request) => readDocumentContent(options.hocuspocus, options.yjsStateStore, request, options.fileTexts),
     flushWritebacks: (request) => flushProjectWritebacks(options.hocuspocus, request, options.heldWritebacks),
+    closeProject: (projectId) => options.projectRooms.closeProject(projectId),
     readVersioned: (request) =>
       options.live.readVersioned.execute({ projectId: ProjectId.create(request.projectId), yjsStateId: YjsStateId.create(request.yjsStateId) }),
     listActiveAgents: async (request) => {

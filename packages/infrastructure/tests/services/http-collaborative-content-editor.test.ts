@@ -4,6 +4,7 @@ import {
   COLLAB_APPLY_EDITS_PATH,
   COLLAB_READ_CONTENT_PATH,
   COLLAB_APPLY_FULL_CONTENT_PATH,
+  COLLAB_CLOSE_PROJECT_PATH,
   COLLAB_FLUSH_WRITEBACKS_PATH,
   COLLAB_FLUSH_WRITEBACKS_TIMEOUT_MS,
 } from '../../src/services/http-collaborative-content-editor';
@@ -304,6 +305,29 @@ describe('HttpCollaborativeContentEditor', () => {
       const result = await editor.saveContent(projectId, yjsStateId, saved);
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error).toBeInstanceOf(ApplyOutcomeUnknownError);
+    });
+  });
+
+  describe('closeProject', () => {
+    it('POSTs the project id to the close-project endpoint with the secret', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ closed: 2 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003/', secret: 's3cret', fetch: fetchMock });
+
+      expect(await editor.closeProject(projectId)).toEqual({ success: true, value: undefined });
+
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(`http://127.0.0.1:4003${COLLAB_CLOSE_PROJECT_PATH}`);
+      expect(init.method).toBe('POST');
+      expect(init.headers['x-collab-internal-secret']).toBe('s3cret');
+      expect(JSON.parse(init.body)).toEqual({ projectId: projectId.value });
+    });
+
+    it.each([
+      ['refuses', () => jest.fn().mockResolvedValue(new Response(null, { status: 401 })), 'close-project failed with status 401'],
+      ['is down', () => jest.fn().mockRejectedValue(new Error('ECONNREFUSED')), 'ECONNREFUSED'],
+    ])('answers with an error when the collaboration server %s', async (_name, fetchMock, message) => {
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock() });
+      expect(await editor.closeProject(projectId)).toEqual({ success: false, error: new Error(message) });
     });
   });
 

@@ -24,6 +24,7 @@ import { GitMergeFileChange } from '../../ports/git/git-command-runner';
 import { DomainError } from '../../errors/domain-error';
 import { GitCommandFailedError } from '../../errors/git/git-command-failed';
 import { Result } from '../../types/result';
+import { removeUnrecordedFile } from '../remove-unrecorded-file';
 
 /**
  * How the reconciler responded to a merge change that did not line up with the project's `FileNode`
@@ -927,7 +928,8 @@ export class GitChangeReconciler {
     // Safe when the node was never an asset — a delete of a missing row is a no-op.
     await this.assetRepo.delete(node.id);
     await this.fileNodeRepo.delete(node.id);
-    await this.fileStore.remove(projectId, node.path);
+    // Git owns the working tree and has deleted the file by now, so there is rarely anything left to remove.
+    await removeUnrecordedFile(this.fileStore, projectId, node.path, this.logger);
     nodesByPath.delete(node.path.value);
     return { success: true, value: true };
   }

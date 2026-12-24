@@ -98,6 +98,7 @@ function bookOnlyWorld() {
       return { success: true, value: undefined };
     },
     createDirectory: notReached,
+    removeEmptyDirectory: notReached,
     removeDirectory: notReached,
     removeProject: notReached,
     readStream: notReached,

@@ -13,6 +13,7 @@ import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
 import { recordAuthorizationDenial, recordAuditSuccess } from '../audit-recording';
 import { Logger } from '../../ports/observability/logger';
+import type { CollaborativeRoomCloser } from '../../ports/storage/collaborative-room-closer';
 import type { PendingWebhookDeregistrationRepository } from '../../ports/git/pending-webhook-deregistration-repository';
 
 /**
@@ -30,6 +31,7 @@ export class DeleteProjectUseCase {
    * @param logger - Receives the non-fatal failures deletion carries on past.
    * @param webhookCleanup - Records a connected repository's provider webhook for the git worker to
    *   delete, before the deletion cascades away the rows it needs; omitted, no hook is cleaned up.
+   * @param roomCloser - Disconnects the people who have the project open, when wired.
    * @param now - Reads the current time; overridden only by tests.
    */
   constructor(
@@ -41,6 +43,7 @@ export class DeleteProjectUseCase {
     private readonly yjsStateStore?: YjsStateStore,
     private readonly logger?: Logger,
     private readonly webhookCleanup?: Pick<PendingWebhookDeregistrationRepository, 'recordForProject'>,
+    private readonly roomCloser?: CollaborativeRoomCloser,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -80,6 +83,7 @@ export class DeleteProjectUseCase {
     await this.recordWebhookCleanup(projectId);
     await this.endAgentGrant.removeProject(projectId, { actorId, ...(context === undefined ? {} : { context }) });
     await this.projectRepo.delete(projectId);
+    void this.disconnectEveryone(projectId);
 
     if (this.fileStore) {
       await this.fileStore.removeProject(projectId);
@@ -89,6 +93,23 @@ export class DeleteProjectUseCase {
     }
 
     return { success: true, value: undefined };
+  }
+
+  /**
+   * Best-effort and not waited for: a collaboration server that is down or slow must not hold up the
+   * deletion. Nothing anyone still types can come back, because their documents no longer exist.
+   */
+  private async disconnectEveryone(projectId: ProjectId): Promise<void> {
+    if (this.roomCloser === undefined) return;
+    const failure = await this.roomCloser.closeProject(projectId).then(
+      (closed) => (closed.success ? null : closed.error),
+      (error: unknown) => error,
+    );
+    if (failure === null) return;
+    this.logger?.warn('Could not disconnect people from the deleted project', {
+      projectId: projectId.value,
+      error: failure instanceof Error ? failure.message : 'unknown',
+    });
   }
 
   /**

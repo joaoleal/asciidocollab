@@ -63,6 +63,7 @@ async function main() {
     yjsStateStore: root.yjsStateStore,
     heldWritebacks: root.persistenceExtension,
     fileTexts: root.persistenceExtension,
+    projectRooms: root.deletedProjects,
     regexEngine: root.regexEngine,
     live: root.live,
     host: config.get('internalEditHost'),

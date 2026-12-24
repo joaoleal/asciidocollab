@@ -2,13 +2,17 @@
 import { renderHook, act } from '@testing-library/react';
 import * as Y from 'yjs';
 import { Awareness } from 'y-protocols/awareness';
-import { awarenessIdTakenMessage, type AgentAwarenessUser } from '@asciidocollab/shared';
+import { awarenessIdTakenMessage, COLLAB_PROJECT_DELETED, type AgentAwarenessUser } from '@asciidocollab/shared';
 import {
   useProjectPresence,
   type PresenceAwareness,
   type PresenceProvider,
 } from '@/hooks/use-project-presence';
+import { ApiError } from '@/lib/api/transport';
 import type { AwarenessUser } from '@/lib/collab/awareness-user';
+
+const mockGetProject = jest.fn();
+jest.mock('@/lib/api/projects', () => ({ projectsApi: { get: (id: string) => mockGetProject(id) } }));
 
 function fakeUser(userId: string, name: string, avatarKey: string | null = null): AwarenessUser {
   return { userId, name, color: '#30bced', colorLight: '#30bced33', avatarKey };
@@ -343,5 +347,48 @@ describe('useProjectPresence — cursorLine (feature 032)', () => {
     const states = new Map<number, FakeState>([[2, agent], [3, { user: fakeUser('u-bea', 'Bea'), openFileNodeId: 'file-a' }]]);
     const { result } = render({ states, localClientId: 1, openFileNodeId: null });
     expect(result.current.get('file-a')?.map(({ name }) => name)).toEqual(['Bea']);
+  });
+});
+
+function join() {
+  const handlers = new Map<string, (payload?: unknown) => void>();
+  const onProjectDeleted = jest.fn();
+  const provider: PresenceProvider = {
+    awareness: fakeAwareness(1, new Map<number, FakeState>()),
+    destroy: jest.fn(),
+    on: (event, handler) => { handlers.set(event, handler); },
+    off: jest.fn(),
+  };
+  renderHook(() =>
+    useProjectPresence({
+      projectId: 'p', enabled: true, user: { userId: 'u', name: 'Me' }, openFileNodeId: null, createProvider: () => provider, onProjectDeleted,
+    }),
+  );
+  const receive = (event: string, payload: unknown) => act(async () => { handlers.get(event)?.(payload); });
+  return { onProjectDeleted, receive };
+}
+
+describe('useProjectPresence in a project that is deleted', () => {
+  test('says so when the server ends the session with that reason, and only then', async () => {
+    const { onProjectDeleted, receive } = join();
+    await receive('close', { event: { code: 1006, reason: '' } });
+    expect(onProjectDeleted).not.toHaveBeenCalled();
+    await receive('close', { event: { code: 1000, reason: COLLAB_PROJECT_DELETED } });
+    expect(onProjectDeleted).toHaveBeenCalledTimes(1);
+  });
+
+  test('finds out when it is refused after coming back', async () => {
+    mockGetProject.mockRejectedValue(new ApiError(404, 'NOT_FOUND', 'Project not found'));
+    const { onProjectDeleted, receive } = join();
+    await receive('authenticationFailed', { reason: 'Policy Violation' });
+    expect(mockGetProject).toHaveBeenCalledWith('p');
+    expect(onProjectDeleted).toHaveBeenCalledTimes(1);
+  });
+
+  test('says nothing when it is refused for another reason', async () => {
+    mockGetProject.mockRejectedValue(new ApiError(403, 'FORBIDDEN', 'No'));
+    const { onProjectDeleted, receive } = join();
+    await receive('authenticationFailed', { reason: 'Policy Violation' });
+    expect(onProjectDeleted).not.toHaveBeenCalled();
   });
 });

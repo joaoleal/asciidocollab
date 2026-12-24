@@ -54,6 +54,8 @@ const mockUser = {
 
 const summarizeProjectAgents = jest.fn().mockResolvedValue({ policyMode: 'DISABLED', activeUntil: [] });
 
+const closeProject = jest.fn().mockResolvedValue({ success: true, value: undefined });
+
 function buildTestServer(recordForProject?: jest.Mock) {
   const app = Fastify();
   decorateApp(app, 'agent', {
@@ -75,6 +77,7 @@ function buildTestServer(recordForProject?: jest.Mock) {
   decorateApp(app, 'stores', {
     fileStore: { removeDirectory: jest.fn(), remove: jest.fn(), removeProject: jest.fn() },
     yjsStateStore: { delete: jest.fn(), deleteAllForProject: jest.fn() },
+    collaborativeContentEditor: { closeProject },
   });
   app.register(projectRoutes);
   return app;
@@ -535,5 +538,19 @@ describe('DELETE /api/projects/:id', () => {
 
     expect(response.statusCode).toBe(200);
     expect(order).toEqual([`record ${PROJECT_ID}`, 'agents', 'delete']);
+  });
+
+  it('disconnects the people who have the project open, and deletes it also when that fails', async () => {
+    jest.spyOn(DeleteProjectUseCase.prototype, 'execute').mockRestore();
+    closeProject.mockClear();
+    closeProject.mockResolvedValueOnce({ success: false, error: new Error('unreachable') });
+    const app = buildTestServer();
+    await app.ready();
+
+    const response = await app.inject({ method: 'DELETE', url: `/api/projects/${PROJECT_ID}` });
+
+    expect(response.statusCode).toBe(200);
+    expect(closeProject.mock.calls.map(([projectId]) => projectId.value)).toEqual([PROJECT_ID]);
+    expect(app.repos.project.delete).toHaveBeenCalledTimes(1);
   });
 });

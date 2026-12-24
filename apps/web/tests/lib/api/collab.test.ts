@@ -41,6 +41,11 @@ describe('getCollabDocumentInfo', () => {
     expect(info).toBeNull();
   });
 
+  test('throws on a 404 that a proxy sent, which says nothing about the file', async () => {
+    mockFetch.mockResolvedValueOnce(new Response('<h1>404 page not found</h1>', { status: 404 }));
+    await expect(getCollabDocumentInfo('proj-1', 'file-1')).rejects.toThrow('404');
+  });
+
   test('throws on 401 unauthorized', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: false,

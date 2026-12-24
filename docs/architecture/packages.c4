@@ -259,7 +259,8 @@ model {
           CollaborativeContentReader, Editor, Writer, Saver, WritebackFlusher
           and StructuredCollaborativeEditor: how a use case reads or changes a
           document somebody may have open. The Saver hands a person's save to
-          the collaboration server, which writes the file itself.
+          the collaboration server, which writes the file itself. The
+          RoomCloser disconnects everyone from a project that was deleted.
         '''
       }
       extensionSource = port 'PdfExtensionSourcePort' {

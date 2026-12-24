@@ -122,6 +122,24 @@ describe('SessionRefusedNotice', () => {
     expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument();
   });
 
+  test('is left to the page when the page says it', () => {
+    render(<EditorBanners connectionState="refused" refusalNotice={null} />);
+    expect(screen.queryByTestId('collab-banner-refused')).not.toBeInTheDocument();
+  });
+
+  test('a deleted project leads back to the projects, and lets the text be copied', () => {
+    render(<SessionRefusedNotice refusal="project-deleted" operationKind={null} awaitsDecision={false} keepsTyping getText={() => 'typed'} />);
+    expect(shown()).toMatch(/This project was deleted\. Nothing in it can be edited or saved any more\. What you typed last was not saved/);
+    expect(shown()).not.toMatch(/keep this page open|by itself/);
+    expect(screen.getByRole('button', { name: 'Copy text' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to projects' })).toHaveAttribute('href', '/dashboard');
+  });
+
+  test('only a deleted project leads back to the projects', () => {
+    render(<SessionRefusedNotice refusal="file-deleted" operationKind={null} awaitsDecision={false} keepsTyping={false} />);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
   test('any other refusal says that it keeps trying', () => {
     render(<SessionRefusedNotice refusal="not-accepted" operationKind={null} awaitsDecision={false} keepsTyping={false} />);
     expect(shown()).toMatch(/not accepting/);
