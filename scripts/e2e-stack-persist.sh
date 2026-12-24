@@ -84,6 +84,7 @@ export ASCIIDOCOLLAB_AGENT_OAUTH_DECISION_RATE_LIMIT_MAX=10000
 export ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX=10000
 # The MCP spec registers a client per test, as an assistant does; production allows 5 an hour per address.
 export ASCIIDOCOLLAB_AGENT_OAUTH_REGISTER_RATE_LIMIT_MAX=10000
+export ASCIIDOCOLLAB_AGENT_BROWSER_ADMIN_CLIENT_REGISTER_RATE_LIMIT_MAX=10000
 
 # PDF converter-extension drop folder. The default (/data/pdf-extensions) is a production bind mount
 # that does not exist here, and a missing folder is deliberately the "no extensions offered" case —

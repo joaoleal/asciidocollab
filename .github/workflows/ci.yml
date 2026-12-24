@@ -356,6 +356,7 @@ jobs:
           ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX: 10000
           # The MCP spec registers a client per test, as an assistant does; production allows 5 an hour.
           ASCIIDOCOLLAB_AGENT_OAUTH_REGISTER_RATE_LIMIT_MAX: 10000
+          ASCIIDOCOLLAB_AGENT_BROWSER_ADMIN_CLIENT_REGISTER_RATE_LIMIT_MAX: 10000
 
       - name: Wait for API to be ready
         run: |
