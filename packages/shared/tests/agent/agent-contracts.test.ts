@@ -8,6 +8,7 @@ import {
   AGENT_TOKEN_EXCHANGE_MAX_LENGTH,
   agentTokenExchangeSchema,
   approveAgentClientSchema,
+  requestAgentClientSchema,
   agentProposalSchema,
   proposedTextChangeSchema,
   decideSuggestionsSchema,
@@ -106,6 +107,16 @@ describe('deciding on a program people want to connect', () => {
     expect(removeAgentClientSchema.safeParse({ updatedAt, grantCount: 0 }).success).toBe(true);
     expect(removeAgentClientSchema.safeParse({ updatedAt }).success).toBe(false);
     expect(removeAgentClientSchema.safeParse({ updatedAt, grantCount: -1 }).success).toBe(false);
+  });
+});
+
+describe('asking for a program', () => {
+  it('takes one address of at most 512 characters and nothing else', () => {
+    expect(requestAgentClientSchema.safeParse({ clientId: 'https://a.example/id' }).success).toBe(true);
+    expect(requestAgentClientSchema.safeParse({ clientId: 'x'.repeat(512) }).success).toBe(true);
+    for (const body of [{}, { clientId: '' }, { clientId: 'x'.repeat(513) }, { clientId: 'x', name: 'y' }]) {
+      expect(requestAgentClientSchema.safeParse(body).success).toBe(false);
+    }
   });
 });
 

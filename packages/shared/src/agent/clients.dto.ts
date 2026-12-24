@@ -61,9 +61,9 @@ export interface AgentClientPageDto {
 
 const isoTimeSchema = z.iso.datetime({ offset: true });
 
-/** Body of `POST /admin/agents/clients/:id/approve`: the version the administrator was shown. */
+/** Body of `POST /admin/agents/clients/:id/approve` and `reinstate`: the version the administrator was shown. */
 export const approveAgentClientSchema = z.object({ updatedAt: isoTimeSchema }).strict();
-/** A parsed approval. */
+/** A parsed approval or reinstatement. */
 export type ApproveAgentClientInput = z.infer<typeof approveAgentClientSchema>;
 
 /** Body of `POST /admin/agents/clients/:id/remove`: the version and the number of connections that end with it. */
@@ -137,6 +137,31 @@ export interface AgentConsentDto {
   /** What the resulting access is valid for. */
   audience: AgentTokenAudience;
 }
+
+/** Where a program stands for a person who tried to connect it: never asked for, or what an administrator decided. */
+export const AGENT_REQUEST_STATUSES = ['unknown', 'waiting', 'suspended', 'removed', 'approved'] as const;
+/** One of {@link AGENT_REQUEST_STATUSES}. */
+export type AgentRequestStatus = (typeof AGENT_REQUEST_STATUSES)[number];
+
+/** A program a person tried to connect and cannot, or not yet: the body's `data` of `GET` and `POST /auth/me/agent-request`. */
+export interface AgentRequestDto {
+  /** What the program sent as `client_id`; for a program with an ID page, the page's address. */
+  clientId: string;
+  /** Host that publishes the ID page, or null for a program without one. */
+  host: string | null;
+  /** Name to show, or null while no administrator has read the ID page it would come from. */
+  name: string | null;
+  /** Where the program stands. */
+  status: AgentRequestStatus;
+}
+
+/** Body of `POST /auth/me/agent-request`: the ID page's address. */
+export const requestAgentClientSchema = z.object({ clientId: z.string().min(1).max(512) }).strict();
+/** A parsed request for a program. */
+export type RequestAgentClientInput = z.infer<typeof requestAgentClientSchema>;
+
+/** Error code when too many requested programs wait for an administrator. */
+export const AGENT_REQUESTS_FULL_CODE = 'agent_requests_full';
 
 /** Header that proves a call to the internal agent routes comes from the MCP server. */
 export const AGENT_INTERNAL_SECRET_HEADER = 'x-agent-internal-secret';
