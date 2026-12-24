@@ -5,7 +5,7 @@ import {
   hashCredential,
   InvalidAgentTokenError,
 } from '../../../src';
-import { ADDRESSES, connectedAgent, EXCHANGED_TOKEN_TTL_MS, NOW, oauthWorld } from './oauth-world';
+import { ADDRESSES, connectedAgent, EXCHANGED_TOKEN_TTL_MS, NOW, oauthWorld, USER } from './oauth-world';
 import type { OAuthWorld } from './oauth-world';
 
 /**
@@ -66,7 +66,8 @@ describe('ExchangeMcpTokenUseCase', () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.value.expiresIn).toBe(EXCHANGED_TOKEN_TTL_MS / 1000);
-    expect(Object.keys(result.value).toSorted()).toEqual(['accessToken', 'expiresIn']);
+    expect(Object.keys(result.value).toSorted()).toEqual(['accessToken', 'expiresIn', 'personId']);
+    expect(result.value.personId).toEqual(USER);
     const stored = await world.tokens.findByHash(hashCredential(result.value.accessToken));
     const subject = await world.tokens.findByHash(hashCredential(mcpToken));
     expect(stored).toEqual(

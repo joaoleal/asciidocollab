@@ -596,7 +596,7 @@ describe('agent authorization server', () => {
     const traded = await exchange(tokens.access_token);
     expect(traded.statusCode).toBe(200);
     const { accessToken, expiresIn } = traded.json<{ accessToken: string; expiresIn: number }>();
-    expect(Object.keys(traded.json())).toEqual(['accessToken', 'expiresIn']);
+    expect(Object.keys(traded.json())).toEqual(['accessToken', 'expiresIn', 'personId']);
     expect(expiresIn).toBeGreaterThan(0);
     expect(expiresIn).toBeLessThanOrEqual(300);
 

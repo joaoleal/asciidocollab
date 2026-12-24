@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
-import { AgentOAuthError, AgentRefusal, AgentRefusedError, InvalidAgentTokenError } from '@asciidocollab/domain';
+import { AgentOAuthError, AgentRefusal, AgentRefusedError, InvalidAgentTokenError, UserId } from '@asciidocollab/domain';
 import { notFoundHandler } from '../../../src/plugins/error-handler';
 import { FailedAuthenticationLimiter } from '../../../src/plugins/agent-rate-limit';
 import { agentExchangeRoute } from '../../../src/routes/internal/agent-exchange';
@@ -10,6 +10,7 @@ const URL_PATH = '/internal/agent/exchange';
 const SECRET = 's'.repeat(40);
 const MCP_SERVER = '172.16.103.3';
 const ASSISTANT = '203.0.113.1';
+const PERSON = '550e8400-e29b-41d4-a716-446655440001';
 const exchange = jest.fn();
 
 /**
@@ -75,7 +76,7 @@ let app: Server;
 
 beforeEach(async () => {
   exchange.mockReset();
-  exchange.mockResolvedValue({ success: true, value: { accessToken: 'internal-token', expiresIn: 300 } });
+  exchange.mockResolvedValue({ success: true, value: { accessToken: 'internal-token', expiresIn: 300, personId: UserId.create(PERSON) } });
   app = await buildTestServer();
 });
 
@@ -88,7 +89,7 @@ describe('POST /internal/agent/exchange', () => {
     const response = await send(app);
     expect(response.statusCode).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
-    expect(response.json()).toEqual({ accessToken: 'internal-token', expiresIn: 300 });
+    expect(response.json()).toEqual({ accessToken: 'internal-token', expiresIn: 300, personId: PERSON });
     expect(exchange).toHaveBeenCalledWith({ token: 'mcp-token', context: expect.objectContaining({ ipAddress: ASSISTANT }) });
   });
 

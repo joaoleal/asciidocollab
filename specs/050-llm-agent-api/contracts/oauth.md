@@ -164,9 +164,11 @@ There is no introspection endpoint and no device authorization.
   constant time, redacted from logs). It is checked before anything else, the body included. A missing or wrong secret,
   or an API with none configured, answers `404` with the body of an unknown route. In production both programs refuse to
   start without it.
-- `200 { accessToken, expiresIn }`: an `AGENT_API` token for the same grant, user and permissions; lives at most 5
+- `200 { accessToken, expiresIn, personId }`: an `AGENT_API` token for the same grant, user and permissions; lives at most 5
   minutes and never past the MCP token or the grant; no refresh token; revoked with the MCP token
-  (`AgentToken.subjectTokenId`). Audit records carry `via: 'mcp'`.
+  (`AgentToken.subjectTokenId`). Audit records carry `via: 'mcp'`. `personId` is the
+  grant's user, for the MCP server's own per-person limits; it never reaches the assistant, `/agent/v1/me` or a tool
+  result.
 - `401 { error: "invalid_token" }`: unknown, expired, revoked or wrong-audience token, or an ended grant or unusable client;
   counts as a failed authentication of the address in `X-Forwarded-For`, believed only from
   `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` ([mcp.md](./mcp.md)). A locked-out address answers `429` with `Retry-After`.

@@ -13,6 +13,7 @@ import { hashCredential, newCredential } from '../../services/agent-credentials'
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { Result } from '../../types/result';
 import type { RequestContext } from '../../types/request-context';
+import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
 import { refuseWhileAgentsOff, refuseWhilePaused } from './oauth-request';
 import type { AgentServerAddresses } from './oauth-request';
@@ -31,6 +32,8 @@ export interface ExchangedAgentToken {
   readonly accessToken: string;
   /** Seconds until it expires. */
   readonly expiresIn: number;
+  /** The person whose grant it acts under, so the MCP server can limit what one person holds open. */
+  readonly personId: UserId;
 }
 
 /** The stores and services an exchange reads and writes. */
@@ -128,7 +131,7 @@ export class ExchangeMcpTokenUseCase {
     );
     return {
       success: true,
-      value: { accessToken, expiresIn: Math.max(0, Math.floor((expiry - now.getTime()) / 1000)) },
+      value: { accessToken, expiresIn: Math.max(0, Math.floor((expiry - now.getTime()) / 1000)), personId: grant.userId },
     };
   }
 }

@@ -48,8 +48,8 @@ export async function agentExchangeRoute(app: FastifyInstance): Promise<void> {
         context: { ipAddress: address, userAgent: request.headers['user-agent'] },
       });
       if (result.success) {
-        const { accessToken, expiresIn } = result.value;
-        const answer: AgentTokenExchangeDto = { accessToken, expiresIn };
+        const { accessToken, expiresIn, personId } = result.value;
+        const answer: AgentTokenExchangeDto = { accessToken, expiresIn, personId: personId.value };
         return reply.header('cache-control', 'no-store').send(answer);
       }
       if (!(result.error instanceof InvalidAgentTokenError)) return sendOAuthFailure(reply, result.error);

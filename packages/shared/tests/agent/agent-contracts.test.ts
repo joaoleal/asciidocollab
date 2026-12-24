@@ -5,6 +5,7 @@ import {
   REVIEW_MENTIONS_MAX,
   agentProblemType,
   agentReplySchema,
+  AGENT_TOKEN_EXCHANGE_MAX_LENGTH,
   agentTokenExchangeSchema,
   approveAgentClientSchema,
   agentProposalSchema,
@@ -112,7 +113,8 @@ describe('the MCP server’s token exchange', () => {
   it('takes the token and nothing else', () => {
     expect(agentTokenExchangeSchema.safeParse({ token: 'abc' }).success).toBe(true);
     expect(agentTokenExchangeSchema.safeParse({ token: '' }).success).toBe(false);
-    expect(agentTokenExchangeSchema.safeParse({ token: 'x'.repeat(513) }).success).toBe(false);
+    expect(agentTokenExchangeSchema.safeParse({ token: 'x'.repeat(AGENT_TOKEN_EXCHANGE_MAX_LENGTH) }).success).toBe(true);
+    expect(agentTokenExchangeSchema.safeParse({ token: 'x'.repeat(AGENT_TOKEN_EXCHANGE_MAX_LENGTH + 1) }).success).toBe(false);
     expect(agentTokenExchangeSchema.safeParse({ token: 'abc', audience: 'MCP' }).success).toBe(false);
   });
 });

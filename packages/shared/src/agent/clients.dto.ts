@@ -141,8 +141,11 @@ export interface AgentConsentDto {
 /** Header that proves a call to the internal agent routes comes from the MCP server. */
 export const AGENT_INTERNAL_SECRET_HEADER = 'x-agent-internal-secret';
 
+/** Longest token an exchange accepts, in characters; far longer than any this server issues. */
+export const AGENT_TOKEN_EXCHANGE_MAX_LENGTH = 512;
+
 /** Body of `POST /internal/agent/exchange`. */
-export const agentTokenExchangeSchema = z.object({ token: z.string().min(1).max(512) }).strict();
+export const agentTokenExchangeSchema = z.object({ token: z.string().min(1).max(AGENT_TOKEN_EXCHANGE_MAX_LENGTH) }).strict();
 /** A parsed exchange request. */
 export type AgentTokenExchangeInput = z.infer<typeof agentTokenExchangeSchema>;
 
@@ -152,4 +155,6 @@ export interface AgentTokenExchangeDto {
   accessToken: string;
   /** Seconds the token stays good. */
   expiresIn: number;
+  /** Id of the person the assistant acts for; for the MCP server's own limits, never shown to the assistant. */
+  personId: string;
 }
