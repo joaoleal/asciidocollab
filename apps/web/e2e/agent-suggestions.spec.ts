@@ -110,6 +110,12 @@ test('an agent’s suggestions show while the file is open, and people accept, r
       expect(await textOf(installId)).toContain(MEMORY);
     });
 
+    await test.step('the agent can read what was decided, and why one was rejected', async () => {
+      const read = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/suggestion-decisions?limit=1`, { accessToken });
+      expect(read.status).toBe(200);
+      expect(read.body).toMatchObject({ items: [{ decision: 'rejected', reason: { untrusted: true, text: 'It depends on the project.' } }] });
+    });
+
     await test.step('accepting all applies what still fits and keeps the one a co-editor changed as outdated', async () => {
       const editor = await addMemberToProject(page, bookId, 'editor');
       const editorContext = await browser.newContext();

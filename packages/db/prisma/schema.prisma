@@ -655,7 +655,8 @@ model AuditLog {
   user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   project Project? @relation(fields: [projectId], references: [id])
 
-  @@index([projectId])
+  // Also serves a lookup by project alone. An agent asks for the decisions among a project's many reads.
+  @@index([projectId, action, timestamp(sort: Desc)])
   @@index([userId])
   @@index([timestamp(sort: Desc), userId, action])
 }

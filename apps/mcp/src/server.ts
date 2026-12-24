@@ -149,6 +149,8 @@ const LISTENING_IDLE_MS = 300_000;
 const BEGIN_MS = 10_000;
 /** Longest a request waits for a place, to have its body read or to be served, before it is told to come back. */
 const BODY_WAIT_MS = 5000;
+/** What a request may take beyond the arrival of its body at the slowest pace: its headers and waiting for places. */
+const REQUEST_MARGIN_MS = 60_000;
 /** A client on a poor connection keeps to this; one that stops reading soon does not. */
 const ANSWER_PACE: AnswerPace = { stallMs: 30_000, minBytesPerSecond: 32_768 };
 /**
@@ -919,6 +921,10 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       sendJson(response, error.status, rpcError(REFUSAL_TEXT[error.status] ?? `Refused (${error.status})`), headers);
     });
   });
+
+  // Node ends a request that takes 5 minutes to arrive, however steadily; the largest one may take longer.
+  const { minBytesPerSecond } = settings.sessionBodyPace ?? SESSION_BODY_PACE;
+  server.requestTimeout = Math.max(server.requestTimeout, Math.ceil((bodyLimit / minBytesPerSecond) * 1000) + REQUEST_MARGIN_MS);
 
   const sweep = setInterval(
     () => {

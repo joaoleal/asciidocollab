@@ -882,7 +882,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "GitOperation_one_active_per_project"
 CREATE INDEX "GitConflict_operationId_idx" ON "GitConflict"("operationId");
 
 -- CreateIndex
-CREATE INDEX "AuditLog_projectId_idx" ON "AuditLog"("projectId");
+CREATE INDEX "AuditLog_projectId_action_timestamp_idx" ON "AuditLog"("projectId", "action", "timestamp" DESC);
 
 -- CreateIndex
 CREATE INDEX "AuditLog_userId_idx" ON "AuditLog"("userId");

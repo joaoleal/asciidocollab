@@ -62,3 +62,15 @@ export interface AgentReviewItemDto extends AgentReviewEntryDto {
   /** The replies, oldest first. */
   replies: AgentReviewEntryDto[];
 }
+
+/** What a person decided about one of the reading agent's suggestions. */
+export interface AgentSuggestionDecisionDto {
+  /** The id its proposal was answered with; the suggestion itself is gone. */
+  id: string;
+  /** What was decided. */
+  decision: 'accepted' | 'rejected';
+  /** Why it was rejected, when the person said so. */
+  reason: UntrustedTextDto | null;
+  /** ISO time of the decision. */
+  decidedAt: string;
+}

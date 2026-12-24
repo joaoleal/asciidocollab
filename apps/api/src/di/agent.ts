@@ -81,6 +81,7 @@ import {
   describeAddressees,
   describeSuggestions,
   ListAgentReviewItemsUseCase,
+  ListSuggestionDecisionsUseCase,
   ListMentionCandidatesUseCase,
   ReplyAsAgentUseCase,
   GitWriteGuard,
@@ -341,6 +342,8 @@ export interface AgentContainer {
   readonly withdrawSuggestions: WithdrawSuggestionsUseCase;
   /** Lists a project's review items within the grant's paths. */
   readonly listReviewItems: ListAgentReviewItemsUseCase;
+  /** Tells an agent what people decided about its suggestions. */
+  readonly listSuggestionDecisions: ListSuggestionDecisionsUseCase;
   /** Stores an agent's reply in a thread. */
   readonly replyAsAgent: ReplyAsAgentUseCase;
   /** Keeps whom a comment names, notifies people and asks agents. */
@@ -893,6 +896,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     replaceSuggestion: new ReplaceSuggestionUseCase(agentReview),
     withdrawSuggestions: new WithdrawSuggestionsUseCase(agentReview),
     listReviewItems: new ListAgentReviewItemsUseCase({ ...agentReview, users: input.users, members }),
+    listSuggestionDecisions: new ListSuggestionDecisionsUseCase(agentReview),
     replyAsAgent: new ReplyAsAgentUseCase({ ...agentReview, grants, users: input.users, members, addressees }),
     addressees,
     describeAddressees: (items) => describeAddressees({ ...names, mentions, requests }, items),

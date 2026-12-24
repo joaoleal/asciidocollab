@@ -47,6 +47,7 @@ export * from './create-proposal';
 export * from './withdraw-suggestions';
 export * from './replace-suggestion';
 export * from './list-agent-review-items';
+export * from './list-suggestion-decisions';
 export * from './reply-as-agent';
 export * from './create-pending-action';
 export * from './edit-agent-file';

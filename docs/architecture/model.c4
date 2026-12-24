@@ -268,7 +268,7 @@ model {
       agentRoutes = module 'Agent routes' {
         technology '/agent/v1, OpenAPI 3.1, Problem Details'
         summary 'Read, search, propose, edit, files, git, sessions, events.'
-        description 'Internal: they answer only the MCP server, and the edge has no route to them. Who the agent is and which projects it may use, read, outline, search, review items and replies, propose, edit, create, upload (raw body; 411 without Content-Length, 413 by length before the body is read, 415 with the reasons), replace binary content (If-Match on the sha256), stage assets, delete, move, git status, log and diff filtered to the grant, commit, push requests, edit sessions and the agent event stream.'
+        description 'Internal: they answer only the MCP server, and the edge has no route to them. Who the agent is and which projects it may use, read, outline, search, review items and replies, what people decided about its suggestions, propose, edit, create, upload (raw body; 411 without Content-Length, 413 by length before the body is read, 415 with the reasons), replace binary content (If-Match on the sha256), stage assets, delete, move, git status, log and diff filtered to the grant, commit, push requests, edit sessions and the agent event stream.'
       }
       agentAccountRoutes = module 'Agent account routes' {
         summary 'Connected agents, notifications, consent, policy, review queue.'
@@ -480,7 +480,7 @@ model {
         description 'Requests that show the same token join the exchange under way and share an accepted one for 30 seconds, so one member cannot use up the exchanges of their address. Nothing refused is kept. The API still checks every call, so a revoked grant gains nothing.'
       }
       requestLimits = module 'Request limits' {
-        summary 'Places, turns, and 8 MiB a message.'
+        summary 'Places, turns, and the size of a message.'
         description 'What a request may hold, given back in one place however it ends: places for bodies and requests in progress, counted in all, per address and per person, with people taking turns; bodies that must keep up a pace; messages no larger than an upload needs, and answers of at most 8 MiB; and closing the connection of a client that does not read its answer.'
       }
       agentApiClient = module 'Agent API client' {

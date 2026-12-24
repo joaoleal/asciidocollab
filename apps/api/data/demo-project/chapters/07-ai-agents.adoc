@@ -170,7 +170,7 @@ Accept or reject several:: The bar above the cards decides on all the suggestion
 shown, or on one proposal. It covers only what is on your screen; a suggestion
 that arrives while you read is left alone.
 Undo:: After you accept, a notice offers *Undo* for 20 seconds. It puts the old
-text back and opens the suggestion again.
+text back; the suggestion stays closed.
 
 If somebody edits the passage before you decide, the suggestion is marked
 *Outdated* and cannot be accepted. The card shows the text as it is now, so that

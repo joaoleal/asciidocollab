@@ -56,6 +56,7 @@ const CASES: readonly ToolCase[] = [
     method: 'GET',
     url: `/projects/${P}/review-items?file=${F}&kind=comment&state=open&limit=5`,
   },
+  { tool: 'suggestion_decisions', arguments: { projectId: P, limit: 5 }, method: 'GET', url: `/projects/${P}/suggestion-decisions?limit=5` },
   {
     tool: 'reply',
     arguments: { projectId: P, itemId: ITEM, body: 'Done.', mentions: [{ displayName: 'Ana', kind: 'person' }] },

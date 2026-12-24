@@ -357,6 +357,39 @@ describe('GET /agent/v1/projects/:projectId/review-items', () => {
   });
 });
 
+describe('GET /agent/v1/projects/:projectId/suggestion-decisions', () => {
+  const url = `${BASE}/suggestion-decisions`;
+
+  it("lists the decisions with a person's reason as untrusted data", async () => {
+    server.stubs.listSuggestionDecisions.mockResolvedValue({
+      success: true,
+      value: [
+        { id: SUGGESTION_ID, decision: 'rejected', reason: { untrusted: true, text: 'It depends' }, decidedAt: AT },
+        { id: THREAD_ID, decision: 'accepted', reason: null, decidedAt: AT },
+      ],
+    });
+    const response = await server.app.inject({ url: `${url}?limit=2`, headers: AGENT_HEADERS });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['agent-content-trust']).toBe('untrusted');
+    expect(response.json()).toEqual({
+      items: [
+        { id: SUGGESTION_ID, decision: 'rejected', reason: { untrusted: true, text: 'It depends' }, decidedAt: AT.toISOString() },
+        { id: THREAD_ID, decision: 'accepted', reason: null, decidedAt: AT.toISOString() },
+      ],
+    });
+    expect(server.stubs.listSuggestionDecisions.mock.calls[0]?.[1]).toMatchObject({ limit: 2 });
+  });
+
+  it('answers 401, 403, 404 and 400', async () => {
+    const anonymous = await server.app.inject({ url, headers: MCP_SERVER_HEADERS });
+    server.stubs.listSuggestionDecisions.mockResolvedValueOnce(refusedForRole()).mockResolvedValueOnce(notInGrant());
+    const refused = await server.app.inject({ url, headers: AGENT_HEADERS });
+    const missing = await server.app.inject({ url, headers: AGENT_HEADERS });
+    const malformed = await server.app.inject({ url: `${url}?limit=none`, headers: AGENT_HEADERS });
+    expect([anonymous, refused, missing, malformed].map(({ statusCode }) => statusCode)).toEqual([401, 403, 404, 400]);
+  });
+});
+
 describe('POST /agent/v1/projects/:projectId/review-items/:itemId/replies', () => {
   const url = `${BASE}/review-items/${THREAD_ID}/replies`;
 

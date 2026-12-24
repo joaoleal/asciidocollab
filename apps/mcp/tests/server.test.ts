@@ -2228,6 +2228,12 @@ describe('the MCP server over Streamable HTTP', () => {
       expect(await refused.text()).toContain('upload limit');
     });
 
+    it('gives the largest message the time it needs at the slowest pace allowed', () => {
+      const slowestMs = (BODY_LIMIT / 32_768) * 1000;
+
+      expect(h.mcp.server.requestTimeout).toBeGreaterThan(slowestMs);
+    });
+
     it('takes a file as large as people may upload', async () => {
       const largest = 20 * 1_048_576;
       await h.stop();

@@ -47,6 +47,13 @@ export class InMemoryAuditLogRepository implements AuditLogRepository {
     if (filters.actionType) {
       items = items.filter((log) => log.action === filters.actionType);
     }
+    const { actionTypes, projectId } = filters;
+    if (actionTypes) {
+      items = items.filter((log) => actionTypes.includes(log.action));
+    }
+    if (projectId) {
+      items = items.filter((log) => log.projectId?.value === projectId);
+    }
     if (filters.agentGrantId) {
       items = items.filter(
         (log) =>

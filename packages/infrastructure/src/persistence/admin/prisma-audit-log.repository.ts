@@ -58,6 +58,8 @@ export class PrismaAuditLogRepository implements AuditLogRepository {
     const timestampRange = dateRangeFilter(filters.fromDate, filters.toDate);
     if (timestampRange) where.timestamp = timestampRange;
     if (filters.actionType) where.action = filters.actionType;
+    if (filters.actionTypes) conditions.push({ action: { in: [...filters.actionTypes] } });
+    if (filters.projectId) where.projectId = filters.projectId;
 
     if (filters.agentGrantId) {
       conditions.push({

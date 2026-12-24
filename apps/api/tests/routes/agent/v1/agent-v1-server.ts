@@ -56,6 +56,7 @@ export interface ReadStubs {
   replaceSuggestion: jest.Mock;
   withdrawSuggestions: jest.Mock;
   listReviewItems: jest.Mock;
+  listSuggestionDecisions: jest.Mock;
   replyAsAgent: jest.Mock;
   editFile: jest.Mock;
   getPendingAction: jest.Mock;
@@ -197,6 +198,7 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     replaceSuggestion: jest.fn(),
     withdrawSuggestions: jest.fn(),
     listReviewItems: jest.fn(),
+    listSuggestionDecisions: jest.fn(),
     replyAsAgent: jest.fn(),
     editFile: jest.fn(),
     getPendingAction: jest.fn(),
@@ -271,6 +273,7 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     replaceSuggestion: { execute: stubs.replaceSuggestion },
     withdrawSuggestions: { execute: stubs.withdrawSuggestions },
     listReviewItems: { execute: stubs.listReviewItems },
+    listSuggestionDecisions: { execute: stubs.listSuggestionDecisions },
     replyAsAgent: { execute: stubs.replyAsAgent },
     editFile: { execute: stubs.editFile },
     getPendingAction: { execute: stubs.getPendingAction },

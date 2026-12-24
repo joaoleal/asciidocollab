@@ -272,6 +272,14 @@ export function registerTools(server: McpServer, host: ToolHost): void {
       path: withQuery(projectPath(projectId, 'review-items'), { file, kind, state, limit, cursor }),
     }),
   });
+  define(server, host, 'suggestion_decisions', {
+    description:
+      'Tells which of your suggestions people accepted or rejected, newest first, and why when they said so. Look here ' +
+      'before you propose again. An accepted text may have changed since: read the file.',
+    effect: 'read',
+    input: { ...PROJECT, limit: PAGING.limit },
+    request: ({ projectId, limit }) => ({ method: 'GET', path: withQuery(projectPath(projectId, 'suggestion-decisions'), { limit }) }),
+  });
   define(server, host, 'reply', {
     description: 'Replies in the thread of a comment, task or suggestion; name mentioned people by the display names you read.',
     effect: 'write',

@@ -105,6 +105,7 @@
 | `changes_since` | `GET …/changes` | readOnly |
 | `who_is_here` | `GET …/presence` | readOnly |
 | `list_review_items` | `GET …/review-items` | readOnly |
+| `suggestion_decisions` | `GET …/suggestion-decisions` | readOnly |
 | `reply` | `POST …/replies` | — |
 | `propose_changes` | `POST …/proposals` | text changes, new text files, new binary files and new bytes for one (binary ones name a staged asset from `stage_asset`) |
 | `withdraw_suggestions` | `POST …/suggestions/withdraw` | — |

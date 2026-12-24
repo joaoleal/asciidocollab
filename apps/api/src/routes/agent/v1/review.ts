@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { SUGGESTION_OPERATIONS } from '@asciidocollab/primitives';
-import { AGENT_REVIEW_ITEM_STATES, AnchorsChangedError, FileNodeId, ProjectId, ReviewCommentId, StagedAssetId, ValidationError } from '@asciidocollab/domain';
+import { AGENT_REVIEW_ITEM_STATES, AnchorsChangedError, FileNodeId, ProjectId, ReviewCommentId, StagedAssetId, SUGGESTION_DECISIONS, ValidationError } from '@asciidocollab/domain';
 import type {
   AgentReviewEntry,
   AgentReviewItem,
@@ -26,6 +26,7 @@ import type {
   ProposedTextChangeInput,
   AgentReviewEntryDto,
   AgentReviewItemDto,
+  AgentSuggestionDecisionDto,
   StoredSuggestionDto,
   WithdrawSuggestionsResultDto,
 } from '@asciidocollab/shared';
@@ -102,6 +103,17 @@ const REVIEW_ITEM_SCHEMA = {
     answersThreadId: { type: ['string', 'null'], description: 'The comment or task a suggestion answers.' },
     updatedAt: { type: 'string', format: 'date-time' },
     replies: { type: 'array', items: { type: 'object', properties: ENTRY_PROPERTIES } },
+  },
+} as const;
+
+const SUGGESTION_DECISION_SCHEMA = {
+  type: 'object',
+  required: ['id', 'decision', 'reason', 'decidedAt'],
+  properties: {
+    id: { ...UUID, description: 'The id your proposal was answered with; the suggestion itself is gone.' },
+    decision: { type: 'string', enum: SUGGESTION_DECISIONS },
+    reason: { ...NULLABLE_TEXT, description: 'Why it was rejected, when the person said so.' },
+    decidedAt: { type: 'string', format: 'date-time' },
   },
 } as const;
 
@@ -231,6 +243,34 @@ export async function agentReviewRoutes(app: FastifyInstance): Promise<void> {
       markUntrusted(reply);
       linkNextPage(request, reply, result.value.next);
       return { items: result.value.items.map((item) => itemDto(item)) };
+    },
+  );
+
+  app.get<{ Params: { projectId: string }; Querystring: { limit: number } }>(
+    '/projects/:projectId/suggestion-decisions',
+    {
+      schema: {
+        summary: 'List what people decided about the suggestions you made, newest first',
+        description:
+          'A decided suggestion is gone from the review items; its outcome and the reason for a rejection stay readable ' +
+          'here. An accepted text may have been changed or taken back since: read the file for what it says now.',
+        params: PROJECT_PARAMS,
+        querystring: { type: 'object', properties: { limit: PAGING_QUERY.limit } },
+        response: {
+          200: { type: 'object', required: ['items'], properties: { items: { type: 'array', items: SUGGESTION_DECISION_SCHEMA } } },
+          ...PROBLEM_RESPONSES,
+          400: problemResponse('A malformed limit.'),
+        },
+      },
+    },
+    async (request, reply): Promise<{ items: AgentSuggestionDecisionDto[] } | FastifyReply> => {
+      const result = await request.server.agent.listSuggestionDecisions.execute(agentReadRequest(request), {
+        projectId: ProjectId.create(request.params.projectId),
+        limit: request.query.limit,
+      });
+      if (!result.success) return sendAgentError(reply, result.error);
+      markUntrusted(reply);
+      return { items: result.value.map(({ decidedAt, ...decided }) => ({ ...decided, decidedAt: decidedAt.toISOString() })) };
     },
   );
 

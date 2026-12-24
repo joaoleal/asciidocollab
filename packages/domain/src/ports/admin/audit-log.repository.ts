@@ -14,6 +14,10 @@ export interface AuditLogFilters {
   includeSystem?: boolean;
   /** Filter by action type string. */
   actionType?: string;
+  /** Filter by several action type strings. */
+  actionTypes?: readonly string[];
+  /** Filter by the project the action was in. */
+  projectId?: string;
   /** Only what one agent did or had done to it: entries recorded on this grant, or naming it as their origin. */
   agentGrantId?: string;
 }
