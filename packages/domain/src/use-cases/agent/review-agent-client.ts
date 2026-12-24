@@ -3,21 +3,23 @@ import type { AgentClient } from '../../entities/agent/agent-client';
 import { AgentClientNotFoundError } from '../../errors/agent/agent-client-not-found';
 import { AgentStateTransitionError } from '../../errors/agent/agent-state-transition';
 import type { ClientPageRefusedError } from '../../errors/agent/client-page-refused';
+import type { PermissionDeniedError } from '../../errors/common/permission-denied';
 import type { ClientMetadataFetcher } from '../../ports/agent/client-metadata-fetcher';
 import { announceAgentsChanged } from '../../services/announce-agents-changed';
 import type { Result } from '../../types/result';
 import { recordAuditSuccess } from '../audit-recording';
+import { requireAdministrator } from './require-administrator';
 import type { AgentClientAction, ManageAgentClientsDependencies } from './manage-agent-clients';
 
 /** The stores and services a review touches. */
 export interface ReviewAgentClientDependencies
-  extends Pick<ManageAgentClientsDependencies, 'clients' | 'grants' | 'work' | 'events' | 'auditLogs' | 'clock' | 'logger'> {
+  extends Pick<ManageAgentClientsDependencies, 'users' | 'clients' | 'grants' | 'work' | 'events' | 'auditLogs' | 'clock' | 'logger'> {
   /** Reads the program's ID page. */
   readonly pages: ClientMetadataFetcher;
 }
 
 /** Every way a review ends without the page's values stored. */
-export type ReviewAgentClientError = AgentClientNotFoundError | AgentStateTransitionError | ClientPageRefusedError;
+export type ReviewAgentClientError = PermissionDeniedError | AgentClientNotFoundError | AgentStateTransitionError | ClientPageRefusedError;
 
 /**
  * Reads a program's ID page because an administrator asked, and stores the name and return addresses it gives. The
@@ -26,7 +28,7 @@ export type ReviewAgentClientError = AgentClientNotFoundError | AgentStateTransi
  */
 export class ReviewAgentClientUseCase {
   /**
-   * @param deps - Clients, the page reader, grants, open work, events, audit and clock.
+   * @param deps - Users, clients, the page reader, grants, open work, events, audit and clock.
    */
   constructor(private readonly deps: ReviewAgentClientDependencies) {}
 
@@ -34,11 +36,13 @@ export class ReviewAgentClientUseCase {
    * Reviews the client.
    *
    * @param action - Who reviews which client.
-   * @returns The client as now stored, "not found", a transition error for a client that was removed or has no ID page,
+   * @returns The client as now stored, a refusal for anyone but an administrator, "not found", a transition error for a client that was removed or has no ID page,
    *   or why the page cannot be used, which leaves the client as it was.
    * @throws {Error} Only on a storage failure.
    */
   async execute(action: AgentClientAction): Promise<Result<AgentClient, ReviewAgentClientError>> {
+    const denied = await requireAdministrator(this.deps, action, { type: 'AgentClient', id: action.agentClientId.value });
+    if (denied !== null) return { success: false, error: denied };
     const client = await this.deps.clients.findById(action.agentClientId);
     if (client === null) return { success: false, error: new AgentClientNotFoundError() };
     if (client.state === 'REMOVED') return { success: false, error: new AgentStateTransitionError('A removed agent client cannot be reviewed') };

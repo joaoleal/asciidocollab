@@ -581,7 +581,7 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     requestClient: new RequestAgentClientUseCase({ clients, auditLogs, clock, logger }),
     refreshMetadata: new RefreshClientMetadataUseCase({ clients, pages, auditLogs, clock, logger }),
   });
-  const manage = { clients, grants, endAgentGrant, work, events: input.events, auditLogs, clock, logger };
+  const manage = { users: input.users, clients, grants, endAgentGrant, work, events: input.events, auditLogs, clock, logger };
   const decideConsent = new DecideConsentUseCase({
     startAuthorization,
     consentRequests,
@@ -825,14 +825,14 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     }),
     revoke: new RevokeAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, streams, auditLogs, logger }),
     authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, settings, clock }),
-    registerClient: new RegisterAgentClientUseCase({ clients, settings, auditLogs, clock, logger }),
+    registerClient: new RegisterAgentClientUseCase({ clients, users: input.users, settings, auditLogs, clock, logger }),
     seedClients: new SeedPreconfiguredAgentClientsUseCase({ clients, auditLogs, clock, logger }),
     reviewClient: new ReviewAgentClientUseCase({ ...manage, pages }),
     approveClient: new ApproveAgentClientUseCase(manage),
     reinstateClient: new ReinstateAgentClientUseCase(manage),
     suspendClient: new SuspendAgentClientUseCase(manage),
     removeClient: new RemoveAgentClientUseCase(manage),
-    listClients: new ListAgentClientsUseCase(clients, grants, input.users),
+    listClients: new ListAgentClientsUseCase({ clients, grants, users: input.users, auditLogs, logger }),
     listConnectableClients: new ListConnectableAgentClientsUseCase(clients, settings),
     sweepCredentials: new SweepAgentCredentialsUseCase({ codes, tokens, consentDecisions, clock }),
     sweepGrants: new SweepAgentGrantsUseCase({ grants, endAgentGrant, events: input.events, settings, auditLogs, clock, logger }),

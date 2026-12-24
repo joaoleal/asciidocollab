@@ -577,7 +577,7 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
   assistant's address, as Caddy gave it, in `X-Forwarded-For`. The api believes that header from `mcp`'s fixed
   address (`ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES`) and for two limits only: the failed-authentication limit
   (`ASCIIDOCOLLAB_AGENT_FAILED_AUTHENTICATION_RATE_LIMIT_MAX`, 30 a minute), which a token the api refuses to
-  exchange spends, and the token endpoint's limit (`ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX`, 60 a minute),
+  exchange spends, and the exchange's own limit (`ASCIIDOCOLLAB_AGENT_OAUTH_EXCHANGE_RATE_LIMIT_MAX`, 600 a minute),
   which every new MCP session and every renewed token spends. So one assistant whose tokens fail locks out only
   itself. Everything else, the audit log included, still knows MCP traffic by `mcp`'s own address; the agent
   interface itself is limited per grant and per client. Whoever controls the `mcp` container can name any address

@@ -10,22 +10,25 @@ import {
   AUDIT_AGENT_CLIENT_REGISTERED,
   AUDIT_AGENT_CLIENT_REINSTATED,
   AUDIT_AGENT_CLIENT_SUSPENDED,
+  AUDIT_AUTHZ_DENIED,
   ClientIdPage,
   Email,
   ListAgentClientsUseCase,
+  PermissionDeniedError,
   RegisterAgentClientUseCase,
   ReinstateAgentClientUseCase,
   RemoveAgentClientUseCase,
+  ReviewAgentClientUseCase,
   secretMatches,
   SuspendAgentClientUseCase,
   User,
+  UserId,
 } from '../../../src';
-import type { RegisterAgentClientCommand } from '../../../src';
+import type { AgentClient, ListAgentClientsQuery, RegisterAgentClientCommand } from '../../../src';
 import { AgentClientId } from '../../../src/value-objects/ids/agent-client-id';
-import { CONFIDENTIAL_CLIENT, connectedAgent, NOW, oauthWorld, PENDING_CLIENT, PROJECT, PUBLIC_CLIENT, USER } from './oauth-world';
+import { ADMIN, CONFIDENTIAL_CLIENT, connectedAgent, NOW, oauthWorld, PENDING_CLIENT, PROJECT, PUBLIC_CLIENT, USER } from './oauth-world';
 import type { OAuthWorld } from './oauth-world';
 
-const ADMIN = USER;
 const MISSING = AgentClientId.create('550e8400-e29b-41d4-a716-446655440029');
 
 /**
@@ -36,6 +39,7 @@ const MISSING = AgentClientId.create('550e8400-e29b-41d4-a716-446655440029');
  */
 function administration(world: OAuthWorld) {
   const deps = {
+    users: world.users,
     clients: world.clients,
     grants: world.grants,
     endAgentGrant: world.endAgentGrant,
@@ -45,13 +49,21 @@ function administration(world: OAuthWorld) {
     clock: world.clock,
   };
   return {
-    register: new RegisterAgentClientUseCase({ clients: world.clients, settings: world.settings, auditLogs: world.auditLogs, clock: world.clock }),
+    register: new RegisterAgentClientUseCase({ ...deps, settings: world.settings }),
     approve: new ApproveAgentClientUseCase(deps),
     reinstate: new ReinstateAgentClientUseCase(deps),
     suspend: new SuspendAgentClientUseCase(deps),
     remove: new RemoveAgentClientUseCase(deps),
-    list: new ListAgentClientsUseCase(world.clients, world.grants, world.users),
+    review: new ReviewAgentClientUseCase({ ...deps, pages: world.pages }),
+    list: new ListAgentClientsUseCase(deps),
   };
+}
+
+/** The administrator's page of the client list. */
+async function listed(world: OAuthWorld, query: ListAgentClientsQuery) {
+  const page = await administration(world).list.execute(ADMIN, query);
+  if (!page.success) throw page.error;
+  return page.value;
 }
 
 /**
@@ -235,17 +247,16 @@ describe('listing clients', () => {
   it('searches by name or client id, filters by state, pages, and counts live grants', async () => {
     const world = await oauthWorld();
     await connectedAgent(world);
-    const { list } = administration(world);
-    const pending = await list.execute({ state: 'PENDING' });
+    const pending = await listed(world, { state: 'PENDING' });
     expect(pending.items.map((item) => item.client.id)).toEqual([PENDING_CLIENT]);
-    const searched = await list.execute({ q: 'CONFIDENTIAL' });
+    const searched = await listed(world, { q: 'CONFIDENTIAL' });
     expect(searched.items.map((item) => item.client.id)).toEqual([CONFIDENTIAL_CLIENT]);
-    const first = await list.execute({ limit: 2 });
+    const first = await listed(world, { limit: 2 });
     expect(first.items).toHaveLength(2);
     expect(first.total).toBe(3);
     expect(first.items[0]?.client.id).toEqual(PENDING_CLIENT);
     expect(first.nextCursor).not.toBeNull();
-    const second = await list.execute({ limit: 2, cursor: first.nextCursor ?? '' });
+    const second = await listed(world, { limit: 2, cursor: first.nextCursor ?? '' });
     expect(second.items).toHaveLength(1);
     expect(second.nextCursor).toBeNull();
     const all = [...first.items, ...second.items];
@@ -254,11 +265,10 @@ describe('listing clients', () => {
 
   it('continues after a client that left the list since the previous page, repeating none', async () => {
     const world = await oauthWorld();
-    const { list } = administration(world);
-    const whole = await list.execute({});
+    const whole = await listed(world, {});
     const everyone = whole.items.map((item) => item.client.id.value);
     expect(everyone).toHaveLength(3);
-    const first = await list.execute({ limit: 2 });
+    const first = await listed(world, { limit: 2 });
     expect(first.items.map((item) => item.client.id.value)).toEqual(everyone.slice(0, 2));
 
     const listAll = world.clients.listAll.bind(world.clients);
@@ -266,7 +276,7 @@ describe('listing clients', () => {
       const clients = await listAll();
       return clients.filter((client) => client.id.value !== everyone[1]);
     };
-    const second = await list.execute({ limit: 2, cursor: first.nextCursor ?? '' });
+    const second = await listed(world, { limit: 2, cursor: first.nextCursor ?? '' });
 
     expect(second.items.map((item) => item.client.id.value)).toEqual([everyone[2]]);
     expect(second.nextCursor).toBeNull();
@@ -275,26 +285,82 @@ describe('listing clients', () => {
   it('puts clients waiting for approval first, however old they are', async () => {
     const world = await oauthWorld();
     world.clock.advance(1000);
-    const { list, register } = administration(world);
+    const { register } = administration(world);
     await world.settings.setClientSelfRegistration(true);
     const registered = await register.execute(registration());
     if (!registered.success) throw registered.error;
-    const page = await list.execute({});
+    const page = await listed(world, {});
     expect(page.items.map((item) => item.client.state)).toEqual(['PENDING', 'PENDING', 'APPROVED', 'APPROVED']);
     expect(page.items[0]?.client.id).toEqual(registered.value.client.id);
   });
 
   it('names the person who asked for a program, until their account is gone', async () => {
     const world = await oauthWorld();
-    const { list } = administration(world);
     await world.users.save(new User(USER, Email.create('ada@example.com'), 'Ada', 'password-hash', [], null, null));
     await world.requestClient.execute({ page: ClientIdPage.create('https://agent.example.com/id.json'), userId: USER });
-    const asked = await list.execute({ q: 'agent.example.com' });
+    const asked = await listed(world, { q: 'agent.example.com' });
     expect(asked.items[0]?.requestedBy).toEqual({ id: USER, displayName: 'Ada' });
     await world.users.delete(USER);
-    const orphan = await list.execute({ q: 'agent.example.com' });
+    const orphan = await listed(world, { q: 'agent.example.com' });
     expect(orphan.items[0]?.requestedBy).toBeNull();
-    const added = await list.execute({ q: 'confidential' });
+    const added = await listed(world, { q: 'confidential' });
     expect(added.items[0]?.requestedBy).toBeNull();
+  });
+});
+
+describe('client administration by someone who is not an administrator', () => {
+  const action = { agentClientId: PENDING_CLIENT, updatedAt: NOW, grantCount: 0 };
+  type Attempt = (use: ReturnType<typeof administration>, actorId: typeof USER, shown: AgentClient) => Promise<{ success: boolean; error?: unknown }>;
+  const attempts: [string, Attempt][] = [
+    ['list', (use, actorId) => use.list.execute(actorId, {})],
+    ['describe', (use, actorId, shown) => use.list.describe(actorId, shown)],
+    ['add by hand', (use, actorId) => use.register.execute(registration({ via: 'ADMIN', actorId }))],
+    ['review', (use, actorId) => use.review.execute({ ...action, actorId })],
+    ['approve', (use, actorId) => use.approve.execute({ ...action, actorId })],
+    ['suspend', (use, actorId) => use.suspend.execute({ ...action, agentClientId: PUBLIC_CLIENT, actorId })],
+    ['reinstate', (use, actorId) => use.reinstate.execute({ ...action, actorId })],
+    ['remove', (use, actorId) => use.remove.execute({ ...action, actorId })],
+  ];
+
+  it.each(attempts)('refuses to %s, touching no client, grant or page, and records the refusal', async (_name, attempt) => {
+    const world = await oauthWorld();
+    await world.users.save(new User(USER, Email.create('ada@example.com'), 'Ada', 'password-hash', [], null, null));
+    const before = await world.clients.listAll();
+    const shown = before.find((client) => client.id.equals(PENDING_CLIENT));
+    if (shown === undefined) throw new Error('missing client');
+    const touched: string[] = [];
+    const watched = <T extends object>(name: string, store: T): T =>
+      new Proxy(store, {
+        get(target, key) {
+          touched.push(`${name}.${String(key)}`);
+          return Reflect.get(target, key);
+        },
+      });
+    const use = administration({ ...world, clients: watched('clients', world.clients), grants: watched('grants', world.grants) });
+    for (const actorId of [USER, UserId.create('550e8400-e29b-41d4-a716-446655440099')]) {
+      const refused = await attempt(use, actorId, shown);
+      expect(refused.success ? null : refused.error).toBeInstanceOf(PermissionDeniedError);
+    }
+    expect(touched).toEqual([]);
+    expect(world.pages.fetched).toEqual([]);
+    expect(await world.clients.listAll()).toEqual(before);
+    const entries = await world.auditLogs.findAll();
+    expect(entries.map((entry) => entry.action)).toEqual([AUDIT_AUTHZ_DENIED, AUDIT_AUTHZ_DENIED]);
+  });
+
+  it('refuses a client added by hand by nobody', async () => {
+    const world = await oauthWorld();
+    await world.settings.setClientSelfRegistration(true);
+    const refused = await administration(world).register.execute(registration({ via: 'ADMIN', actorId: null }));
+    expect(refused.success ? null : refused.error).toBeInstanceOf(PermissionDeniedError);
+    expect(await world.clients.listAll()).toHaveLength(3);
+  });
+
+  it('describes a client to an administrator as the list does', async () => {
+    const world = await oauthWorld();
+    const page = await listed(world, { state: 'PENDING' });
+    const [item] = page.items;
+    if (item === undefined) throw new Error('missing client');
+    expect(await administration(world).list.describe(ADMIN, item.client)).toEqual({ success: true, value: item });
   });
 });

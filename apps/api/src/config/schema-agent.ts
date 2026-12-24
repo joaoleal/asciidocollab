@@ -203,7 +203,8 @@ const OAUTH_DEFAULTS: Record<AgentOAuthEndpoint, AgentRateLimit> = {
   authorize: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
   decision: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
   token: { rateLimitMax: 60, rateLimitWindow: MINUTE_MS },
-  exchange: { rateLimitMax: 60, rateLimitWindow: MINUTE_MS },
+  // Every assistant of an office may share one address and exchange at once after a restart; failures have their own lockout.
+  exchange: { rateLimitMax: 600, rateLimitWindow: MINUTE_MS },
   revoke: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
   register: { rateLimitMax: 5, rateLimitWindow: HOUR_MS },
 };

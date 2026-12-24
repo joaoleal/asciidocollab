@@ -18,7 +18,7 @@ import {
 } from '../../../src';
 import type { AgentClient, AuditLog, ClientMetadata } from '../../../src';
 import { AgentClientId } from '../../../src/value-objects/ids/agent-client-id';
-import { authorizeQuery, connectedAgent, DAY_MS, NOW, oauthWorld, OTHER_USER, PUBLIC_CLIENT, REDIRECT_URI, USER } from './oauth-world';
+import { ADMIN, authorizeQuery, connectedAgent, DAY_MS, NOW, oauthWorld, OTHER_USER, PUBLIC_CLIENT, REDIRECT_URI, USER } from './oauth-world';
 import type { OAuthWorld } from './oauth-world';
 
 const PAGE = 'https://agent.example.com/id.json';
@@ -30,8 +30,8 @@ const SHIPPED = [
 
 /** The use cases an administrator and the start of the server use. */
 function administration(world: OAuthWorld) {
-  const { clients, grants, endAgentGrant, work, events, auditLogs, clock, pages } = world;
-  const deps = { clients, grants, endAgentGrant, work, events, auditLogs, clock, pages };
+  const { users, clients, grants, endAgentGrant, work, events, auditLogs, clock, pages } = world;
+  const deps = { users, clients, grants, endAgentGrant, work, events, auditLogs, clock, pages };
   return {
     approve: new ApproveAgentClientUseCase(deps),
     review: new ReviewAgentClientUseCase(deps),
@@ -67,9 +67,9 @@ async function approveProgram(world: OAuthWorld): Promise<AgentClient> {
   await authorize(world);
   const { approve, review } = administration(world);
   const requested = await stored(world);
-  const reviewed = await review.execute({ actorId: USER, agentClientId: requested.id });
+  const reviewed = await review.execute({ actorId: ADMIN, agentClientId: requested.id });
   if (!reviewed.success) throw reviewed.error;
-  const approved = await approve.execute({ actorId: USER, agentClientId: requested.id, updatedAt: reviewed.value.updatedAt });
+  const approved = await approve.execute({ actorId: ADMIN, agentClientId: requested.id, updatedAt: reviewed.value.updatedAt });
   if (!approved.success) throw approved.error;
   world.pages.fetched.length = 0;
   return approved.value;
@@ -161,7 +161,7 @@ describe('reviewing a program', () => {
     const world = await oauthWorld();
     await authorize(world);
     const client = await stored(world);
-    const refused = await administration(world).approve.execute({ actorId: USER, agentClientId: client.id, updatedAt: client.updatedAt });
+    const refused = await administration(world).approve.execute({ actorId: ADMIN, agentClientId: client.id, updatedAt: client.updatedAt });
     expect(refused.success ? null : refused.error).toBeInstanceOf(AgentStateTransitionError);
   });
 
@@ -170,7 +170,7 @@ describe('reviewing a program', () => {
     await authorize(world);
     const before = await stored(world);
     world.pages.publish(PAGE, 'needs_secret');
-    const refused = await administration(world).review.execute({ actorId: USER, agentClientId: before.id });
+    const refused = await administration(world).review.execute({ actorId: ADMIN, agentClientId: before.id });
     expect(refused.success ? null : refused.error).toBeInstanceOf(ClientPageRefusedError);
     expect(await stored(world)).toBe(before);
     const [entry] = await audited(world, AUDIT_AGENT_CLIENT_REVIEWED);
@@ -183,10 +183,10 @@ describe('reviewing a program', () => {
     const requested = await stored(world);
     await world.clients.change(requested.id, (client) => client.remove(NOW));
     const { review } = administration(world);
-    const missing = await review.execute({ actorId: USER, agentClientId: AgentClientId.create('550e8400-e29b-41d4-a716-446655440029') });
+    const missing = await review.execute({ actorId: ADMIN, agentClientId: AgentClientId.create('550e8400-e29b-41d4-a716-446655440029') });
     expect(missing.success ? null : missing.error).toBeInstanceOf(AgentClientNotFoundError);
     for (const agentClientId of [PUBLIC_CLIENT, requested.id]) {
-      const refused = await review.execute({ actorId: USER, agentClientId });
+      const refused = await review.execute({ actorId: ADMIN, agentClientId });
       expect(refused.success ? null : refused.error).toBeInstanceOf(AgentStateTransitionError);
     }
     expect(world.pages.fetched).toEqual([]);
@@ -197,7 +197,7 @@ describe('reviewing a program', () => {
     await authorize(world);
     world.pages.publish(PAGE, CONTENT);
     const { id } = await stored(world);
-    const reviewing = administration(world).review.execute({ actorId: USER, agentClientId: id });
+    const reviewing = administration(world).review.execute({ actorId: ADMIN, agentClientId: id });
     await world.clients.change(id, (client) => client.remove(NOW));
     const refused = await reviewing;
     expect(refused.success ? null : refused.error).toBeInstanceOf(AgentStateTransitionError);
@@ -216,12 +216,12 @@ describe('reviewing a program', () => {
     world.events.published.length = 0;
     world.pages.publish(PAGE, { ...CONTENT, redirectUris: ['https://other.example.com/cb'] });
     const { approve, review } = administration(world);
-    const reviewed = await review.execute({ actorId: USER, agentClientId: id });
+    const reviewed = await review.execute({ actorId: ADMIN, agentClientId: id });
     if (!reviewed.success) throw reviewed.error;
     expect(reviewed.value.state).toBe('PENDING');
     expect(await check()).toBe(false);
     expect(world.events.published.length).toBeGreaterThan(0);
-    await approve.execute({ actorId: USER, agentClientId: id, updatedAt: reviewed.value.updatedAt });
+    await approve.execute({ actorId: ADMIN, agentClientId: id, updatedAt: reviewed.value.updatedAt });
     expect(await check()).toBe(true);
   });
 });

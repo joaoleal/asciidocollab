@@ -6,6 +6,7 @@ import {
   AgentOAuthError,
   AgentStateTransitionError,
   ClientPageRefusedError,
+  PermissionDeniedError,
   UserId,
   ValidationError,
 } from '@asciidocollab/domain';
@@ -45,6 +46,9 @@ function clientDto({ client, grantCount, requestedBy }: AgentClientListItem): Ag
   };
 }
 
+/** The refusal sent to anyone but an instance administrator. */
+const NOT_ADMIN = { error: { code: 'FORBIDDEN', message: 'Administrator access required' } } as const;
+
 /**
  * Answers a client administration error.
  *
@@ -53,12 +57,24 @@ function clientDto({ client, grantCount, requestedBy }: AgentClientListItem): Ag
  * @returns The sent reply.
  */
 function sendClientError(reply: FastifyReply, error: DomainError): FastifyReply {
+  if (error instanceof PermissionDeniedError) return reply.status(403).send(NOT_ADMIN);
   if (error instanceof AgentClientNotFoundError) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: error.message } });
   if (error instanceof AgentClientChangedError) return reply.status(409).send({ error: { code: 'CLIENT_CHANGED', message: error.message } });
   if (error instanceof AgentStateTransitionError) return reply.status(409).send({ error: { code: 'INVALID_STATE', message: error.message } });
   if (error instanceof ClientPageRefusedError) return reply.status(422).send({ error: { code: CLIENT_PAGE_REFUSED_CODE, message: error.message } });
   if (error instanceof AgentOAuthError) return reply.status(400).send({ error: { code: 'INVALID_CLIENT_METADATA', message: error.description } });
   return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: error.message } });
+}
+
+/**
+ * Reads what the list shows of one client.
+ *
+ * @param request - The administrator's request.
+ * @param client - The client an action stored.
+ * @returns The client with its live grant count and requester, or the refusal for anyone but an administrator.
+ */
+function describeClient(request: FastifyRequest, client: AgentClient): Promise<Result<AgentClientListItem, DomainError>> {
+  return request.server.agent.listClients.describe(UserId.create(getAuthenticatedUserId(request)), client, requestContextFrom(request));
 }
 
 /**
@@ -71,7 +87,8 @@ function sendClientError(reply: FastifyReply, error: DomainError): FastifyReply 
  */
 async function sendChanged(request: FastifyRequest, reply: FastifyReply, result: Result<AgentClient, DomainError>): Promise<FastifyReply> {
   if (!result.success) return sendClientError(reply, result.error);
-  return reply.send({ client: clientDto(await request.server.agent.listClients.describe(result.value)) });
+  const described = await describeClient(request, result.value);
+  return described.success ? reply.send({ client: clientDto(described.value) }) : sendClientError(reply, described.error);
 }
 
 /**
@@ -103,9 +120,6 @@ const idParameters = {
 function settingsDto(view: InstanceAgentSettingsView): InstanceAgentSettingsDto {
   return { mode: view.mode, clientSelfRegistration: view.clientSelfRegistration, defaults: { ...view.defaults } };
 }
-
-/** The refusal sent to anyone but an instance administrator. */
-const NOT_ADMIN = { error: { code: 'FORBIDDEN', message: 'Administrator access required' } } as const;
 
 /**
  * Registers the instance administrators' agent routes: the instance settings (mode, client
@@ -171,12 +185,15 @@ export async function adminAgentsRoute(app: FastifyInstance): Promise<void> {
     },
     async (request, reply) => {
       const { q, state, cursor, limit } = request.query;
-      const page = await request.server.agent.listClients.execute({
+      const wanted = {
         ...(q === undefined ? {} : { q }),
         ...(state !== undefined && isAgentClientState(state) ? { state } : {}),
         ...(cursor === undefined ? {} : { cursor }),
         ...(limit === undefined ? {} : { limit }),
-      });
+      };
+      const listed = await request.server.agent.listClients.execute(UserId.create(getAuthenticatedUserId(request)), wanted, requestContextFrom(request));
+      if (!listed.success) return sendClientError(reply, listed.error);
+      const page = listed.value;
       const body: AgentClientPageDto = { data: page.items.map((item) => clientDto(item)), total: page.total, nextCursor: page.nextCursor };
       return reply.header('cache-control', 'no-store').send(body);
     },
@@ -209,11 +226,12 @@ export async function adminAgentsRoute(app: FastifyInstance): Promise<void> {
         context: requestContextFrom(request),
       });
       if (!result.success) return sendClientError(reply, result.error);
-      const client = clientDto(await request.server.agent.listClients.describe(result.value.client));
+      const described = await describeClient(request, result.value.client);
+      if (!described.success) return sendClientError(reply, described.error);
       return reply
         .status(201)
         .header('cache-control', 'no-store')
-        .send({ client, clientSecret: result.value.clientSecret });
+        .send({ client: clientDto(described.value), clientSecret: result.value.clientSecret });
     },
   );
 

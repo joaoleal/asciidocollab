@@ -3,12 +3,14 @@ import type { AgentClient } from '../../entities/agent/agent-client';
 import { AgentClientChangedError } from '../../errors/agent/agent-client-changed';
 import { AgentClientNotFoundError } from '../../errors/agent/agent-client-not-found';
 import { AgentStateTransitionError } from '../../errors/agent/agent-state-transition';
+import type { PermissionDeniedError } from '../../errors/common/permission-denied';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
 import type { Logger } from '../../ports/observability/logger';
 import type { Clock } from '../../ports/time/clock';
+import type { UserRepository } from '../../ports/user/user.repository';
 import { announceAgentsChanged } from '../../services/announce-agents-changed';
 import type { EndAgentGrant } from '../../services/end-agent-grant';
 import type { Result } from '../../types/result';
@@ -17,11 +19,14 @@ import type { StopAgentWork } from '../../services/stop-agent-work';
 import type { AgentClientId } from '../../value-objects/ids/agent-client-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
+import { requireAdministrator } from './require-administrator';
 
 /** The stores and services client administration touches. */
 export interface ManageAgentClientsDependencies {
   /** Registered clients. */
   readonly clients: AgentClientRepository;
+  /** Users, for the administrator flag. */
+  readonly users: Pick<UserRepository, 'findById'>;
   /** Grants, counted and revoked on removal. */
   readonly grants: AgentGrantRepository;
   /** Ends every grant of a removed client. */
@@ -40,7 +45,7 @@ export interface ManageAgentClientsDependencies {
 
 /** Who acts on a client, from where. */
 export interface AgentClientAction {
-  /** The instance administrator. */
+  /** The signed-in user, who must be an instance administrator. */
   readonly actorId: UserId;
   /** The client's record id. */
   readonly agentClientId: AgentClientId;
@@ -60,17 +65,17 @@ export interface RemoveAgentClientCommand extends ApproveAgentClientCommand {
   readonly grantCount: number;
 }
 
-type ClientChangeError = AgentClientNotFoundError | AgentStateTransitionError | AgentClientChangedError;
+type ClientChangeError = PermissionDeniedError | AgentClientNotFoundError | AgentStateTransitionError | AgentClientChangedError;
 
 /**
- * Loads a client, applies a state change and audits it; a change the state does not allow is an error
- * result, not an exception.
+ * Checks that the actor administers the instance, then loads a client, applies a state change and audits it; a
+ * change the state does not allow is an error result, not an exception.
  *
- * @param deps - Clients, audit and clock.
+ * @param deps - Users, clients, audit and clock.
  * @param action - Who acts on which client.
  * @param change - The entity transition.
  * @param auditAction - The audit action to record.
- * @returns The changed client.
+ * @returns The changed client, or why nothing changed.
  */
 async function changeClient(
   deps: ManageAgentClientsDependencies,
@@ -78,6 +83,8 @@ async function changeClient(
   change: (client: AgentClient, at: Date) => AgentClient,
   auditAction: string,
 ): Promise<Result<AgentClient, ClientChangeError>> {
+  const denied = await requireAdministrator(deps, action, { type: 'AgentClient', id: action.agentClientId.value });
+  if (denied !== null) return { success: false, error: denied };
   let done: { before: AgentClient; after: AgentClient } | null;
   try {
     done = await deps.clients.change(action.agentClientId, (stored) => {
@@ -136,7 +143,7 @@ export class ApproveAgentClientUseCase {
    * Approves the client.
    *
    * @param command - Who approves which client, and the version they were shown.
-   * @returns The approved client, "not found", "changed since shown", or a transition error for a client that is not
+   * @returns The approved client, a refusal for anyone but an administrator, "not found", "changed since shown", or a transition error for a client that is not
    *   waiting or whose ID page was never read.
    * @throws {Error} Only on a storage failure.
    */
@@ -160,7 +167,7 @@ export class ReinstateAgentClientUseCase {
    * Reinstates the client.
    *
    * @param action - Who reinstates which client.
-   * @returns The approved client, "not found", or a transition error for a client not suspended.
+   * @returns The approved client, a refusal for anyone but an administrator, "not found", or a transition error for a client not suspended.
    * @throws {Error} Only on a storage failure.
    */
   async execute(action: AgentClientAction): Promise<Result<AgentClient, ClientChangeError>> {
@@ -184,7 +191,7 @@ export class SuspendAgentClientUseCase {
    * Suspends the client.
    *
    * @param action - Who suspends which client.
-   * @returns The suspended client, "not found", or a transition error for a client not approved.
+   * @returns The suspended client, a refusal for anyone but an administrator, "not found", or a transition error for a client not approved.
    * @throws {Error} Only on a storage failure.
    */
   async execute(action: AgentClientAction): Promise<Result<AgentClient, ClientChangeError>> {
@@ -211,10 +218,12 @@ export class RemoveAgentClientUseCase {
    * Removes the client.
    *
    * @param command - Who removes which client, and what they were shown.
-   * @returns The removed client, "not found", or "changed since shown".
+   * @returns The removed client, a refusal for anyone but an administrator, "not found", or "changed since shown".
    * @throws {Error} Only on a storage failure.
    */
   async execute(command: RemoveAgentClientCommand): Promise<Result<AgentClient, ClientChangeError>> {
+    const denied = await requireAdministrator(this.deps, command, { type: 'AgentClient', id: command.agentClientId.value });
+    if (denied !== null) return { success: false, error: denied };
     const client = await this.deps.clients.findById(command.agentClientId);
     if (client === null || client.state === 'REMOVED') return { success: false, error: new AgentClientNotFoundError() };
     const grants = await this.deps.grants.listForClient(client.id);

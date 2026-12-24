@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { AgentRefusedError, isRegistrableReturnAddress } from '@asciidocollab/domain';
+import { AgentOAuthError, isRegistrableReturnAddress } from '@asciidocollab/domain';
 import { AGENT_CLIENT_GRANT_TYPES } from '@asciidocollab/primitives';
 import { sendOAuthError } from '../../plugins/agent-problem-details';
 import { requestContextFrom } from '../../lib/request-context';
@@ -53,7 +53,7 @@ export async function oauthRegisterRoute(app: FastifyInstance): Promise<void> {
         context: requestContextFrom(request),
       });
       if (!result.success) {
-        if (result.error instanceof AgentRefusedError) {
+        if (!(result.error instanceof AgentOAuthError)) {
           return sendOAuthError(reply, 404, 'access_denied', 'Client registration is closed on this instance.');
         }
         return sendOAuthFailure(reply, result.error);

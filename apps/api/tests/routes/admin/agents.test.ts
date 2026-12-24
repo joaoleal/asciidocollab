@@ -55,7 +55,7 @@ const getInstanceSettings = jest.fn();
 const updateInstanceSettings = jest.fn();
 const listClients = jest.fn();
 const registerClient = jest.fn();
-const describeClient = jest.fn(async (changed: AgentClient) => ({ client: changed, grantCount: 3, requestedBy: null }));
+const describeClient = jest.fn();
 const reviewClient = jest.fn();
 const approveClient = jest.fn();
 const reinstateClient = jest.fn();
@@ -135,6 +135,10 @@ const NAMED_CURSOR = Buffer.from(JSON.stringify([0, 'A project with a long name 
 beforeEach(() => {
   jest.clearAllMocks();
   mockAdministrator.allowed = true;
+  describeClient.mockImplementation(async (_actor: UserId, changed: AgentClient) => ({
+    success: true,
+    value: { client: changed, grantCount: 3, requestedBy: null },
+  }));
 });
 
 describe('GET /admin/agents/settings', () => {
@@ -210,18 +214,18 @@ describe('PATCH /admin/agents/settings', () => {
 
 describe('GET /admin/agents/clients', () => {
   it('hands a page’s cursor to the list as it came, and refuses one that is no cursor', async () => {
-    listClients.mockResolvedValue({ items: [], total: 0, nextCursor: null });
+    listClients.mockResolvedValue({ success: true, value: { items: [], total: 0, nextCursor: null } });
     const app = await buildTestServer();
     const accepted = await app.inject({ method: 'GET', url: `/admin/agents/clients?cursor=${NAMED_CURSOR}` });
     expect(accepted.statusCode).toBe(200);
-    expect(listClients).toHaveBeenCalledWith(expect.objectContaining({ cursor: NAMED_CURSOR }));
+    expect(listClients).toHaveBeenCalledWith(expect.objectContaining({ value: ADMIN_ID }), expect.objectContaining({ cursor: NAMED_CURSOR }), expect.anything());
     const refused = await app.inject({ method: 'GET', url: '/admin/agents/clients?cursor=not%20a%20cursor' });
     expect(refused.statusCode).toBe(400);
     await app.close();
   });
 
   it('lists the clients with their live grant counts and the next cursor, never a secret hash', async () => {
-    listClients.mockResolvedValue({ items: [{ client: client(), grantCount: 3, requestedBy: null }], total: 12, nextCursor: null });
+    listClients.mockResolvedValue({ success: true, value: { items: [{ client: client(), grantCount: 3, requestedBy: null }], total: 12, nextCursor: null } });
     const app = await buildTestServer();
     const response = await app.inject({ method: 'GET', url: '/admin/agents/clients?q=writer&state=APPROVED&limit=10' });
     expect(response.statusCode).toBe(200);
@@ -247,7 +251,7 @@ describe('GET /admin/agents/clients', () => {
       total: 12,
       nextCursor: null,
     });
-    expect(listClients).toHaveBeenCalledWith({ q: 'writer', state: 'APPROVED', limit: 10 });
+    expect(listClients).toHaveBeenCalledWith(expect.objectContaining({ value: ADMIN_ID }), { q: 'writer', state: 'APPROVED', limit: 10 }, expect.anything());
     await app.close();
   });
 
@@ -260,7 +264,7 @@ describe('GET /admin/agents/clients', () => {
       reviewedAt: new Date(SHOWN_AT),
       changedSinceReview: true,
     });
-    listClients.mockResolvedValue({ items: [{ client: asked, grantCount: 0, requestedBy: requester }], total: 1, nextCursor: null });
+    listClients.mockResolvedValue({ success: true, value: { items: [{ client: asked, grantCount: 0, requestedBy: requester }], total: 1, nextCursor: null } });
     const app = await buildTestServer();
     const response = await app.inject({ method: 'GET', url: '/admin/agents/clients' });
     expect(response.json().data[0]).toMatchObject({
@@ -280,6 +284,21 @@ describe('GET /admin/agents/clients', () => {
     const response = await app.inject({ method: 'GET', url: '/admin/agents/clients' });
     expect(response.statusCode).toBe(403);
     expect(listClients).not.toHaveBeenCalled();
+    await app.close();
+  });
+});
+
+describe('the clients, when the use case refuses', () => {
+  it.each([
+    ['GET', '/admin/agents/clients', listClients, undefined],
+    ['POST', '/admin/agents/clients', registerClient, { name: 'Writer', redirectUris: ['https://agent.example.com/cb'], confidential: false }],
+    ['POST', `/admin/agents/clients/${CLIENT_ID}/remove`, removeClient, { updatedAt: SHOWN_AT, grantCount: 0 }],
+  ] as const)('answers 403 to %s %s', async (method, url, useCase, payload) => {
+    useCase.mockResolvedValue({ success: false, error: new PermissionDeniedError('Permission denied') });
+    const app = await buildTestServer();
+    const response = await app.inject({ method, url, payload });
+    expect(response.statusCode).toBe(403);
+    expect(response.json().error.code).toBe('FORBIDDEN');
     await app.close();
   });
 });
@@ -353,6 +372,19 @@ describe.each([
     const response = await send();
     expect(response.statusCode).toBe(403);
     expect(useCase).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 when the use case refuses, or the rights end before the answer', async () => {
+    const denied = { success: false, error: new PermissionDeniedError('Permission denied') };
+    useCase.mockResolvedValue(denied);
+    const refused = await send();
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error.code).toBe('FORBIDDEN');
+    useCase.mockResolvedValue({ success: true, value: client(state) });
+    describeClient.mockResolvedValue(denied);
+    const late = await send();
+    expect(late.statusCode).toBe(403);
+    expect(late.json()).not.toHaveProperty('client');
   });
 
   it('answers 404 for an unknown client', async () => {

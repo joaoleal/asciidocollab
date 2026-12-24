@@ -1,6 +1,6 @@
 import type { AgentInstanceMode } from '@asciidocollab/primitives';
 import { AUDIT_AGENT_INSTANCE_SETTING_CHANGED } from '../../audit-actions';
-import { PermissionDeniedError } from '../../errors/common/permission-denied';
+import type { PermissionDeniedError } from '../../errors/common/permission-denied';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { Logger } from '../../ports/observability/logger';
 import type { UserRepository } from '../../ports/user/user.repository';
@@ -9,10 +9,14 @@ import type { RequestContext } from '../../types/request-context';
 import type { Result } from '../../types/result';
 import type { StopAgentWork } from '../../services/stop-agent-work';
 import type { UserId } from '../../value-objects/ids/user-id';
-import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
+import { recordAuditSuccess } from '../audit-recording';
+import { requireAdministrator } from './require-administrator';
 
 /** The resource type recorded on the instance setting's audit entries. */
 const RESOURCE = 'SystemSetting';
+
+/** What a refusal names as the resource. */
+const REFUSED = { type: RESOURCE, id: 'agents' } as const;
 
 /** The instance's agent settings as administrators see and change them. */
 export interface InstanceAgentSettingsView {
@@ -49,29 +53,6 @@ export interface InstanceAgentSettingsDependencies {
 }
 
 /**
- * Refuses anyone who is not an instance administrator, recording the refusal.
- *
- * @param dependencies - Users and the audit log.
- * @param actorId - The signed-in user.
- * @param context - Request origin, recorded with a refusal.
- * @returns Null for an administrator, or the refusal.
- */
-async function requireAdministrator(
-  dependencies: Pick<InstanceAgentSettingsDependencies, 'users' | 'auditLogs' | 'logger'>,
-  actorId: UserId,
-  context: RequestContext | undefined,
-): Promise<PermissionDeniedError | null> {
-  const actor = await dependencies.users.findById(actorId);
-  if (actor?.isAdmin === true) return null;
-  await recordAuthorizationDenial(
-    dependencies.auditLogs,
-    { actorId, projectId: null, resourceType: RESOURCE, resourceId: 'agents', reason: 'not_an_administrator', context },
-    dependencies.logger,
-  );
-  return new PermissionDeniedError('Permission denied', RESOURCE, 'agents', 'not_admin');
-}
-
-/**
  * Reads the current settings.
  *
  * @param settings - Source of the stored mode, switch and limits.
@@ -101,7 +82,7 @@ export class GetInstanceAgentSettingsUseCase {
    * @throws {Error} Only on a storage failure.
    */
   async execute(actorId: UserId, context?: RequestContext): Promise<Result<InstanceAgentSettingsView, PermissionDeniedError>> {
-    const denied = await requireAdministrator(this.dependencies, actorId, context);
+    const denied = await requireAdministrator(this.dependencies, { actorId, context }, REFUSED);
     if (denied !== null) return { success: false, error: denied };
     return { success: true, value: await view(this.dependencies.settings) };
   }
@@ -133,7 +114,7 @@ export class UpdateInstanceAgentSettingsUseCase {
     context?: RequestContext,
   ): Promise<Result<InstanceAgentSettingsView, PermissionDeniedError>> {
     const { settings, work, auditLogs, logger } = this.dependencies;
-    const denied = await requireAdministrator(this.dependencies, actorId, context);
+    const denied = await requireAdministrator(this.dependencies, { actorId, context }, REFUSED);
     if (denied !== null) return { success: false, error: denied };
     const before = await settings.mode();
     // Limits first: they are the only part that can be refused, so a refusal changes nothing.

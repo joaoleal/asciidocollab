@@ -4,11 +4,13 @@ import { AUDIT_AGENT_CLIENT_REGISTERED } from '../../audit-actions';
 import { AgentClient } from '../../entities/agent/agent-client';
 import { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AgentOAuthError } from '../../errors/agent/agent-oauth-error';
+import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ValidationError } from '../../errors/common/validation-error';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
 import type { Logger } from '../../ports/observability/logger';
 import type { Clock } from '../../ports/time/clock';
+import type { UserRepository } from '../../ports/user/user.repository';
 import { hashCredential, newCredential } from '../../services/agent-credentials';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { Result } from '../../types/result';
@@ -19,6 +21,7 @@ import { AgentClientId } from '../../value-objects/ids/agent-client-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
 import { oauthFailure } from './oauth-request';
+import { requireAdministrator } from './require-administrator';
 
 /** A client registration, from an administrator or from the client itself (RFC 7591). */
 export interface RegisterAgentClientCommand {
@@ -46,10 +49,15 @@ export interface RegisteredAgentClient {
   readonly clientSecret: string | null;
 }
 
+/** Every way a registration is refused. */
+export type RegisterAgentClientError = AgentOAuthError | AgentRefusedError | PermissionDeniedError;
+
 /** The stores and settings a registration touches. */
 export interface RegisterAgentClientDependencies {
   /** Registered clients. */
   readonly clients: AgentClientRepository;
+  /** Users, for the administrator flag. */
+  readonly users: Pick<UserRepository, 'findById'>;
   /** Instance mode and whether clients may register themselves. */
   readonly settings: InstanceAgentSettings;
   /** The audit log. */
@@ -62,13 +70,13 @@ export interface RegisterAgentClientDependencies {
 
 /**
  * Registers an agent client. Every new client starts `PENDING` and cannot be granted anything until an
- * administrator approves it. A dynamic registration is refused while agents are off or self-registration
+ * administrator approves it. Only an administrator adds one by hand. A dynamic registration is refused while agents are off or self-registration
  * is closed. Redirect URIs must be exact (no wildcards or fragments) and the name plain text; a
  * confidential client's secret is returned once and kept only as a hash.
  */
 export class RegisterAgentClientUseCase {
   /**
-   * @param deps - Clients, settings, audit and clock.
+   * @param deps - Clients, users, settings, audit and clock.
    */
   constructor(private readonly deps: RegisterAgentClientDependencies) {}
 
@@ -76,13 +84,17 @@ export class RegisterAgentClientUseCase {
    * Registers the client.
    *
    * @param command - The registration.
-   * @returns The client and its one-time secret, `invalid_client_metadata`, or the instance refusal.
+   * @returns The client and its one-time secret, `invalid_client_metadata`, the instance refusal, or a refusal for
+   *   anyone but an administrator who adds one by hand.
    * @throws {Error} Only on a storage failure.
    */
-  async execute(command: RegisterAgentClientCommand): Promise<Result<RegisteredAgentClient, AgentOAuthError | AgentRefusedError>> {
+  async execute(command: RegisterAgentClientCommand): Promise<Result<RegisteredAgentClient, RegisterAgentClientError>> {
     if (command.via === 'DYNAMIC_REGISTRATION') {
       const open = (await this.deps.settings.mode()) !== 'off' && (await this.deps.settings.clientSelfRegistration());
       if (!open) return { success: false, error: new AgentRefusedError(AgentRefusal.create('instance_setting')) };
+    } else {
+      const denied = await this.refuseByHand(command);
+      if (denied !== null) return { success: false, error: denied };
     }
     const clientSecret = command.confidential ? newCredential() : null;
     const now = this.deps.clock.now();
@@ -121,5 +133,12 @@ export class RegisterAgentClientUseCase {
       this.deps.logger,
     );
     return { success: true, value: { client, clientSecret } };
+  }
+
+  /** Refuses a client added by hand by nobody, or by anyone but an instance administrator. */
+  private async refuseByHand({ actorId, context }: RegisterAgentClientCommand): Promise<PermissionDeniedError | null> {
+    const resource = { type: 'AgentClient', id: 'new' } as const;
+    if (actorId === null) return new PermissionDeniedError('Permission denied', resource.type, resource.id, 'not_admin');
+    return requireAdministrator(this.deps, { actorId, context }, resource);
   }
 }

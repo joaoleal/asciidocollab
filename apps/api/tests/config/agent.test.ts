@@ -78,6 +78,7 @@ describe('agent config', () => {
     });
     expect(agent.streams).toEqual({ perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 });
     expect(agent.browserStreams).toEqual({ perUserCap: 10, maxAgeMs: 7_200_000 });
+    expect(agent.oauth.exchange).toEqual({ rateLimitMax: 600, rateLimitWindow: 60_000 });
     expect(agent.collabCallDeadlineMs).toBe(5000);
     expect(agent.internalSecret).toBe('');
   });

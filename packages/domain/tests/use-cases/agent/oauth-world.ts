@@ -9,6 +9,7 @@ import {
   AgentClientId,
   AuthenticateAgentRequestUseCase,
   DecideConsentUseCase,
+  Email,
   EndAgentGrant,
   ExchangeAuthorizationCodeUseCase,
   ExchangeMcpTokenUseCase,
@@ -26,6 +27,7 @@ import {
   Role,
   StartAuthorizationUseCase,
   Timestamps,
+  User,
   UserId,
 } from '../../../src';
 import type { AgentInstanceDefaults, AgentServerAddresses, AuthorizationQuery } from '../../../src';
@@ -50,6 +52,8 @@ import { agentWorkWorld } from '../../services/agent-work-world';
 export const NOW = new Date('2026-12-20T12:00:00.000Z');
 export const USER = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 export const OTHER_USER = UserId.create('550e8400-e29b-41d4-a716-446655440002');
+/** The instance administrator, a member of no project. */
+export const ADMIN = UserId.create('550e8400-e29b-41d4-a716-446655440003');
 export const PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440011');
 export const SECOND_PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440012');
 export const DISABLED_PROJECT = ProjectId.create('550e8400-e29b-41d4-a716-446655440013');
@@ -154,6 +158,7 @@ export async function oauthWorld() {
   const clients = new InMemoryAgentClientRepository();
   const pages = new InMemoryClientMetadataFetcher();
   const users = new InMemoryUserRepository();
+  await users.save(new User(ADMIN, Email.create('admin@example.com'), 'Admin', 'password-hash', [], null, null, true));
   const grants = new InMemoryAgentGrantRepository();
   const tokens = new InMemoryAgentTokenRepository();
   const codes = new InMemoryAgentAuthorizationCodeRepository();
