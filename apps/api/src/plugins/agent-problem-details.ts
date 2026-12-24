@@ -172,7 +172,7 @@ function uploadProblem(error: DomainError): ProblemDetailsDto | null {
   if (error instanceof TextTooLargeToEditError) {
     const detail =
       `Text of this format can be edited up to ${error.limitBytes} bytes. ` +
-      'Upload the file instead: it is stored as a plain file that nobody can edit here.';
+      'Upload the file as text/plain instead: it is stored as a plain file that nobody can edit here.';
     return refusalProblem(AgentRefusal.create('limit', detail), 413);
   }
   return null;

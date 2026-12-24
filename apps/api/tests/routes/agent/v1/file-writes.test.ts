@@ -161,7 +161,7 @@ describe('POST /agent/v1/projects/:projectId/files', () => {
     expect(response.statusCode).toBe(413);
     expect(response.json().refusal).toEqual({
       reason: 'limit',
-      detail: 'Text of this format can be edited up to 4194304 bytes. Upload the file instead: it is stored as a plain file that nobody can edit here.',
+      detail: 'Text of this format can be edited up to 4194304 bytes. Upload the file as text/plain instead: it is stored as a plain file that nobody can edit here.',
     });
   });
 
