@@ -47,6 +47,45 @@ const accepted = (id: string) => ({ accepted: [{ id, fileId: 'f1', range: id, te
 /** Stands where a promise's own resolver goes. */
 function unset(): void {}
 
+/**
+ * Has the server take 20 undo requests a minute, after an accept of 5000 changes, and answer 429 with the time left.
+ *
+ * @returns The hook, and the ranges each request that was taken carried.
+ */
+async function startLimitedUndo() {
+  const ids = Array.from({ length: 5000 }, (_, index) => `s${index}`);
+  const taken: string[][] = [];
+  let windowEnds = 0;
+  let used = 0;
+  fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (url.endsWith('/accept')) {
+      const items: SeenSuggestion[] = body.items;
+      return answer({ ...accepted('a'), accepted: items.flatMap(({ id }) => accepted(id).accepted) });
+    }
+    if (Date.now() >= windowEnds) {
+      windowEnds = Date.now() + 60_000;
+      used = 0;
+    }
+    used += 1;
+    if (used > 20) {
+      const retryAfter = Math.ceil((windowEnds - Date.now()) / 1000);
+      return { ok: false, status: 429, json: async () => ({ error: { code: 'RATE_LIMITED', message: 'Too many requests', retryAfter } }) };
+    }
+    const changes: { range: string }[] = body.changes;
+    taken.push(changes.map(({ range }) => range));
+    return answer({ undone: changes.length, left: [] });
+  });
+  const hook = renderHook(() => useSuggestionAccept('p1', onDecided));
+  await act(() => hook.result.current.accept(seen(...ids)));
+  let undoing: Promise<void> = Promise.resolve();
+  await act(async () => {
+    undoing = hook.result.current.undo();
+    await jest.advanceTimersByTimeAsync(0);
+  });
+  return { ...hook, ids, taken, undoing };
+}
+
 describe('accepting', () => {
   it('sends exactly the versions shown, says what came of each and keeps the texts now there', async () => {
     fetchMock.mockResolvedValue(answer(ACCEPTED));
@@ -133,6 +172,43 @@ describe('accepting', () => {
     expect(sent.toReversed().flatMap(({ ranges }) => ranges)).toEqual(ids);
     expect(sent).toHaveLength(requests);
     expect(result.current.notice).toEqual({ kind: 'undone', undone: ids.length, left: 0, error: null });
+  });
+
+  it('waits as long as the server asks and goes on with an undo by itself', async () => {
+    const { result, ids, taken, undoing } = await startLimitedUndo();
+    expect(taken).toHaveLength(20);
+    expect(result.current.notice).toEqual({ kind: 'undoing', undone: 4000, total: 5000, error: null });
+    expect(result.current.busy).toBe(true);
+    const calls = fetchMock.mock.calls.length;
+    await act(() => jest.advanceTimersByTimeAsync(59_000));
+    expect(fetchMock).toHaveBeenCalledTimes(calls);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1000);
+      await undoing;
+    });
+    expect(taken.toReversed().flat()).toEqual(ids);
+    expect(result.current.notice).toEqual({ kind: 'undone', undone: 5000, left: 0, error: null });
+    expect(result.current.busy).toBe(false);
+  });
+
+  it('gives up after a wait on another error, saying how many were undone and offering the rest', async () => {
+    const { result, undoing } = await startLimitedUndo();
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+      await undoing;
+    });
+    expect(result.current.notice).toEqual({ kind: 'undone', undone: 4000, left: 0, error: 'offline' });
+    expect(result.current.canUndo).toBe(true);
+  });
+
+  it('sends nothing more once the person has left during the wait', async () => {
+    const { unmount, undoing } = await startLimitedUndo();
+    const calls = fetchMock.mock.calls.length;
+    unmount();
+    await undoing;
+    expect(jest.getTimerCount()).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(calls);
   });
 
   it('sends an undo that takes exactly what the server allows in one request, and one byte more in two', async () => {

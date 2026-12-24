@@ -31,6 +31,9 @@ function describe(notice: DecisionNotice): string {
       const skipped = notice.skipped > 0 ? `, ${notice.skipped} skipped because they changed or are gone` : '';
       return `${plural(notice.rejected, 'suggestion')} rejected${skipped}.`;
     }
+    case 'undoing': {
+      return `Undoing: ${notice.undone} of ${plural(notice.total, 'change')} taken back. The rest follow as soon as the server allows.`;
+    }
     case 'undone': {
       const left = notice.left > 0 ? `, ${notice.left} left because the text changed since` : '';
       return `${plural(notice.undone, 'change')} taken back${left}.`;
@@ -48,7 +51,7 @@ function NoticeContent({ decisions }: { decisions: SuggestionDecisions }) {
         {describe(notice)}
         {notice.error !== null && <span className="text-destructive"> Not everything was sent: {notice.error}</span>}
       </span>
-      {canUndo && (
+      {(canUndo || notice.kind === 'undoing') && (
         <Button size="compact" variant="outline" icon={<Undo2 />} busy={busy} data-testid="suggestion-undo" onClick={() => void undo()}>
           Undo
         </Button>

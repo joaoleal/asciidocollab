@@ -250,6 +250,16 @@ describe('the notice of a decision', () => {
     expect(screen.getByRole('button', { name: 'Accept suggestion' })).toBeEnabled();
   });
 
+  it('says the undo is still running while the server asks to wait', async () => {
+    const limited = { ok: false, status: 429, json: async () => ({ error: { code: 'RATE_LIMITED', message: 'Too many requests', retryAfter: 60 } }) };
+    fetchMock.mockResolvedValueOnce(answer(APPLIED)).mockResolvedValueOnce(limited);
+    show(suggestionDto());
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Accept suggestion' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Undo' })));
+    expect(screen.getByTestId('suggestion-notice')).toHaveTextContent('Undoing: 0 of 1 change taken back. The rest follow as soon as the server allows.');
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-busy', 'true');
+  });
+
   it('stands in the dialog that hosts it, and only there', async () => {
     fetchMock.mockResolvedValueOnce(answer(APPLIED));
     render(

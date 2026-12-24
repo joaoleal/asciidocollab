@@ -9,9 +9,13 @@ import {
   type UndoAcceptSuggestionsInput,
 } from '@asciidocollab/shared';
 import { suggestionsApi } from '@/lib/api/suggestions';
+import { ApiError } from '@/lib/api/transport';
 
 /** How long the accept notice offers Undo, in ms. */
 export const UNDO_OFFER_MS = 20_000;
+
+/** How long to wait when the server refuses for now without saying for how long, in seconds. */
+const RETRY_AFTER_DEFAULT_S = 60;
 
 /** A suggestion as the person deciding saw it. */
 export type SeenSuggestion = Pick<SuggestionDto, 'id' | 'updatedAt'>;
@@ -20,6 +24,7 @@ export type SeenSuggestion = Pick<SuggestionDto, 'id' | 'updatedAt'>;
 export type DecisionNotice =
   | { kind: 'accepted'; applied: number; outdated: number; skipped: number; unreached: number; error: string | null }
   | { kind: 'rejected'; rejected: number; skipped: number; error: string | null }
+  | { kind: 'undoing'; undone: number; total: number; error: null }
   | { kind: 'undone'; undone: number; left: number; error: string | null };
 
 /** What a person can do with suggestions, and what came of it. */
@@ -107,6 +112,23 @@ async function sendBatches<T, R>(batches: readonly T[][], send: (batch: T[]) => 
   }
 }
 
+/**
+ * Waits, but no longer than the person stays.
+ *
+ * @param ms - How long.
+ * @param signal - Aborts when the person leaves.
+ * @returns Once the time is over or the person has left.
+ */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+}
+
 function sum(counts: readonly number[]): number {
   return counts.reduce((total, count) => total + count, 0);
 }
@@ -144,13 +166,16 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
     undoable.current = [];
     setCanUndo(false);
   }, []);
-  useEffect(
-    () => () => {
+  const leaving = useRef(new AbortController());
+  useEffect(() => {
+    const controller = new AbortController();
+    leaving.current = controller;
+    return () => {
+      controller.abort();
       if (timer.current !== null) clearTimeout(timer.current);
       undoable.current = [];
-    },
-    [],
-  );
+    };
+  }, []);
 
   const dismiss = useCallback(() => {
     endOffer();
@@ -173,7 +198,7 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
 
   /** Shows a notice, for as long as Undo is offered when it has nothing the person has to read. */
   const announce = useCallback(
-    (next: DecisionNotice, changes: UndoChange[]) => {
+    (next: Exclude<DecisionNotice, { kind: 'undoing' }>, changes: UndoChange[]) => {
       endOffer();
       undoable.current = changes;
       setCanUndo(changes.length > 0);
@@ -224,7 +249,25 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
         endOffer();
         // The last ones go first, as the server does within a request, so neighbouring changes come apart in order.
         const batches = inUndoBatches(changes).toReversed();
-        const { answers, error } = await sendBatches(batches, (batch) => suggestionsApi.undoAccept(projectId, { changes: batch }));
+        const { signal } = leaving.current;
+        let done = 0;
+        // Too many requests is not a failure: the rest goes on when the server says, so nothing stays half undone.
+        const undoBatch = async (batch: UndoChange[]) => {
+          for (;;) {
+            try {
+              const result = await suggestionsApi.undoAccept(projectId, { changes: batch });
+              done += result.undone;
+              return result;
+            } catch (error_) {
+              if (!(error_ instanceof ApiError) || error_.status !== 429 || signal.aborted) throw error_;
+              setNotice({ kind: 'undoing', undone: done, total: changes.length, error: null });
+              await pause((error_.retryAfter ?? RETRY_AFTER_DEFAULT_S) * 1000, signal);
+              if (signal.aborted) throw error_;
+            }
+          }
+        };
+        const { answers, error } = await sendBatches(batches, undoBatch);
+        if (signal.aborted) return;
         // What got no answer can be undone again: the server leaves alone whatever is no longer as it was accepted.
         const unanswered = batches.slice(answers.length).toReversed().flat();
         announce({ kind: 'undone', undone: sum(answers.map(({ undone }) => undone)), left: sum(answers.map(({ left }) => left.length)), error }, unanswered);
