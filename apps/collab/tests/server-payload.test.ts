@@ -81,7 +81,7 @@ describe('the collab server default logger', () => {
     const { logger, lines } = mockPinoInstances[0];
     const before = lines.length;
 
-    logger.info({ req: { headers: { authorization: 'DPoP super-secret', dpop: 'super-secret' } } }, 'probe');
+    logger.info({ req: { headers: { authorization: 'Bearer super-secret', 'x-agent-internal-secret': 'super-secret' } } }, 'probe');
     logger.info({ req: { body: { refresh_token: 'super-secret', client_secret: 'super-secret' } } }, 'probe');
 
     expect(lines.slice(before).join('')).not.toContain('super-secret');

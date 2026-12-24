@@ -1,3 +1,5 @@
+import { AGENT_INTERNAL_SECRET_HEADER } from '@asciidocollab/shared';
+
 /**
  * Request fields every collab logger blanks before anything is written: the session cookie in both
  * header spellings, and every agent credential, should a request carrying one ever be logged here.
@@ -16,6 +18,7 @@ export const COLLAB_LOG_REDACT_PATHS: readonly string[] = [
   'req.headers.Cookie',
   'req.headers.authorization',
   'req.headers.Authorization',
+  `req.headers["${AGENT_INTERNAL_SECRET_HEADER}"]`,
   ...AGENT_CREDENTIAL_FIELDS.map((field) => `req.body.${field}`),
   ...AGENT_CREDENTIAL_FIELDS.map((field) => `req.query.${field}`),
 ];
