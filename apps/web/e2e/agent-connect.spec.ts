@@ -1,5 +1,6 @@
+import { createServer } from 'node:http';
 import { test, expect, request as playwrightRequest } from '@playwright/test';
-import type { APIRequestContext, Page } from '@playwright/test';
+import type { APIRequestContext, Page, Request } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
@@ -18,7 +19,8 @@ import {
   tokenRequest,
 } from './helpers/agent';
 import { callTool, edgeFetch } from './helpers/mcp';
-import { ensureTestUser, loginAdminViaApi } from './helpers/test-user';
+import { addMemberToProject } from './helpers/review';
+import { TEST_USER, adminDeleteUserByEmail, ensureTestUser, loginAdminViaApi } from './helpers/test-user';
 import { cleanupProject, createProject, createTestFile } from './helpers/test-project';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
@@ -56,10 +58,12 @@ interface ListedClient {
   readonly redirectUris: string[];
   /** When its ID page was last reviewed. */
   readonly reviewedAt: string | null;
+  /** The version an administrator decides on. */
+  readonly updatedAt: string;
 }
 
 /**
- * Lists the programs an administrator sees.
+ * Lists the programs an administrator sees; removed ones are left out.
  *
  * @param page - Holds the administrator session.
  * @param query - Text in the name or client id; empty for the first hundred.
@@ -299,8 +303,9 @@ test('the common programs are there from the start, and one an administrator tak
     const shipped = listed.filter((client) => client.createdVia === 'PRECONFIGURED');
     expect(shipped.map((client) => client.clientId).toSorted()).toEqual(PRECONFIGURED.toSorted());
     expect(shipped.map((client) => client.state)).toEqual(shipped.map(() => 'APPROVED'));
-    const junieId = shipped.find((client) => client.clientId === 'asciidocollab-junie')?.id;
-    if (junieId === undefined) throw new Error('JetBrains Junie is not listed');
+    const shippedJunie = shipped.find((client) => client.clientId === 'asciidocollab-junie');
+    if (shippedJunie === undefined) throw new Error('JetBrains Junie is not listed');
+    const { id: junieId, updatedAt: shownBefore } = shippedJunie;
 
     try {
       await addClient(page, ownName);
@@ -313,19 +318,24 @@ test('the common programs are there from the start, and one an administrator tak
 
       await removeClient(page, ownName);
       // Removing is final, so the shipped entry is suspended instead, which leaves the list the same way.
-      await required('suspend', await page.request.post(`${API_URL}/admin/agents/clients/${junieId}/suspend`));
+      const suspended = await required('suspend', await page.request.post(`${API_URL}/admin/agents/clients/${junieId}/suspend`));
       await page.reload();
       await expect(programs.getByRole('button', { name: 'Cursor' })).toBeVisible();
       await expect(programs.getByRole('button', { name: ownName })).toHaveCount(0);
       await expect(junie).toHaveCount(0);
 
-      await required('reinstate', await page.request.post(`${API_URL}/admin/agents/clients/${junieId}/reinstate`));
+      const reinstate = (updatedAt: string) => page.request.post(`${API_URL}/admin/agents/clients/${junieId}/reinstate`, { data: { updatedAt } });
+      const stale = await reinstate(shownBefore);
+      expect(stale.status()).toBe(409);
+      await required('reinstate', await reinstate(stringAt(suspended, 'client', 'updatedAt')));
       await page.reload();
       await expect(junie).toBeVisible();
     } finally {
       await removeClient(page, ownName);
       const [current] = await listedClients(page, 'asciidocollab-junie');
-      if (current?.state === 'SUSPENDED') await page.request.post(`${API_URL}/admin/agents/clients/${junieId}/reinstate`);
+      if (current?.state === 'SUSPENDED') {
+        await page.request.post(`${API_URL}/admin/agents/clients/${junieId}/reinstate`, { data: { updatedAt: current.updatedAt } });
+      }
     }
   });
 });
@@ -345,37 +355,155 @@ test('the page shows the exact settings for Cursor, with this server’s address
   });
 });
 
-test('a program nobody knows waits for an administrator, and its ID page is not read for the asking', async ({ page }) => {
+/**
+ * Serves one page of another program on this computer, which loads an address as an image and in a frame.
+ *
+ * @param address - What it loads.
+ * @returns The page's address, and how to stop serving it.
+ */
+async function serveEmbeddingPage(address: string): Promise<{ readonly url: string; close: () => void }> {
+  const source = address.replaceAll('&', '&amp;');
+  const server = createServer((_request, response) => {
+    response
+      .writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      .end(`<!doctype html><title>Elsewhere</title><img alt="" src="${source}"><iframe title="Frame" src="${source}"></iframe>`);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, 'localhost', resolve);
+  });
+  const bound = server.address();
+  if (bound === null || typeof bound === 'string') throw new Error('the embedding page has no port');
+  return {
+    url: `http://localhost:${bound.port}/`,
+    close: () => {
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}
+
+test('a program nobody knows is asked for only by the person’s own button, and its ID page is not read for the asking', async ({ page }) => {
+  test.setTimeout(90_000);
   await withAgentsOn(page, async ({ stamp }) => {
     const host = `assistant-${stamp}.example.com`;
     const clientId = `https://${host}/oauth/client.json`;
+    const ask = authorizeUrl({ clientId, redirectUri: LOOPBACK_CALLBACK, scope: 'projects:read', challenge: pkcePair().challenge });
+    const askButton = page.getByRole('button', { name: 'Ask an administrator' });
     try {
-      const ask = authorizeUrl({ clientId, redirectUri: LOOPBACK_CALLBACK, scope: 'projects:read', challenge: pkcePair().challenge });
-      // Asking twice makes one request.
-      for (let time = 0; time < 2; time += 1) {
+      await test.step('opening it, even twice, stores nothing', async () => {
+        for (let time = 0; time < 2; time += 1) {
+          await page.goto(ask);
+          await expect(page).toHaveURL(`/agent-request?client_id=${encodeURIComponent(clientId)}`);
+          await expect(page.getByText('This program is not allowed yet')).toBeVisible();
+          await expect(page.getByText(clientId, { exact: true })).toBeVisible();
+          await expect(askButton).toBeEnabled();
+        }
+        expect(await listedClients(page, clientId)).toEqual([]);
+      });
+
+      await test.step('an image or a frame on another page is refused and stores nothing', async () => {
+        const elsewhere = await serveEmbeddingPage(ask);
+        try {
+          const isAsk = (request: Request, type: string) => request.url() === ask && request.resourceType() === type;
+          const image = page.waitForEvent('requestfailed', (request) => isAsk(request, 'image'));
+          const frame = page.waitForResponse((response) => isAsk(response.request(), 'document'));
+          await page.goto(elsewhere.url);
+          const inFrame = await frame;
+          expect(inFrame.status()).toBe(403);
+          // The browser hides the answer to an image that is no picture, so its status is asked for below.
+          await image;
+        } finally {
+          elsewhere.close();
+        }
+        for (const destination of ['image', 'iframe', 'script', 'empty']) {
+          const refused = await page.request.get(ask, { headers: { 'sec-fetch-dest': destination }, maxRedirects: 0 });
+          expect(refused.status(), destination).toBe(403);
+        }
+        expect(await listedClients(page, clientId)).toEqual([]);
+      });
+
+      await test.step('the button asks, and the page then says that the program waits', async () => {
         await page.goto(ask);
-        await expect(page.getByRole('heading', { name: 'An administrator must approve this program' })).toBeVisible();
-        expect(page.url()).toBe(ask);
-      }
+        await askButton.click();
+        await expect(page.getByText('Waiting for an administrator', { exact: true })).toBeVisible();
+        await expect(page.getByRole('status').filter({ hasText: 'Your request is waiting for an administrator.' })).toBeVisible();
+        await expect(askButton).toHaveCount(0);
+        // Everything a read of its page would have filled in is missing.
+        expect(await listedClients(page, clientId)).toMatchObject([
+          { clientId, name: host, state: 'PENDING', createdVia: 'METADATA_DOCUMENT', redirectUris: [], reviewedAt: null },
+        ]);
+        await page.goto(ask);
+        await expect(page.getByText('An administrator has not decided about this program yet.')).toBeVisible();
+        await expect(askButton).toHaveCount(0);
+      });
 
-      // Everything a read would have filled in is missing, and nothing says that one was tried.
-      const requests = await listedClients(page, clientId);
-      expect(requests).toMatchObject([
-        { clientId, name: host, state: 'PENDING', createdVia: 'METADATA_DOCUMENT', redirectUris: [], reviewedAt: null },
-      ]);
+      await test.step('an administrator sees who asked, and must review it first', async () => {
+        await page.goto('/dashboard/admin/agents');
+        const row = page.getByRole('list', { name: 'Waiting for approval' }).getByRole('listitem', { name: host });
+        await expect(row).toContainText(`Its ID page on ${host} has not been read yet.`);
+        await expect(row).toContainText(`Requested by${TEST_USER.displayName}`);
+        await expect(row.getByRole('button', { name: 'Review' })).toBeEnabled();
+        await expect(row.getByRole('button', { name: 'Approve' })).toBeDisabled();
 
-      await page.goto('/dashboard/admin/agents');
-      const row = page.getByRole('list', { name: 'Waiting for approval' }).getByRole('listitem', { name: host });
-      await expect(row).toContainText(`Its ID page on ${host} has not been read yet.`);
-      await expect(row).toContainText('Requested by');
-      await expect(row.getByRole('button', { name: 'Review' })).toBeEnabled();
-      await expect(row.getByRole('button', { name: 'Approve' })).toBeDisabled();
+        await page.goto(CONNECT_PAGE);
+        await expect(page.getByRole('button', { name: 'Another assistant' })).toBeVisible();
+        await expect(page.getByRole('button', { name: host })).toHaveCount(0);
+      });
 
-      await page.goto(CONNECT_PAGE);
-      await expect(page.getByRole('button', { name: 'Another assistant' })).toBeVisible();
-      await expect(page.getByRole('button', { name: host })).toHaveCount(0);
+      await test.step('once removed it is listed only among the removed programs', async () => {
+        await removeClient(page, host);
+        await page.goto('/dashboard/admin/agents');
+        await page.getByLabel('Search programs').fill(host);
+        await expect(page.getByText('No program matches.')).toBeVisible();
+        await page.getByRole('combobox', { name: 'State' }).click();
+        await page.getByRole('option', { name: 'Removed' }).click();
+        await expect(page.getByRole('list', { name: 'Removed' }).getByRole('listitem', { name: host })).toBeVisible();
+      });
     } finally {
       await removeClient(page, host);
+    }
+  });
+});
+
+test('a person none of whose projects allows agents is told so, and can show all of them', async ({ page, browser }) => {
+  test.setTimeout(90_000);
+  await withAgentsOn(page, async ({ stamp }) => {
+    const bookName = `Closed Book ${stamp}`;
+    const bookId = await createProject(page, bookName);
+    let email: string | undefined;
+    // The shared account has other projects, so this is someone whose only project keeps agents off.
+    const memberContext = await browser.newContext();
+    try {
+      const member = await addMemberToProject(page, bookId, 'editor');
+      email = member.email;
+      const memberPage = await memberContext.newPage();
+      await required(
+        'sign the member in',
+        await memberPage.request.post(`${API_URL}/auth/login`, { data: { email: member.email, password: member.password } }),
+      );
+      await openConsent(memberPage, 'https://claude.ai/oauth/claude-code-client-metadata', 'http://localhost:51234/callback');
+      await expect(memberPage.getByText('None of your projects allows Claude Code yet.')).toBeVisible();
+      // A name nobody verified is not repeated here.
+      await openConsent(memberPage, 'asciidocollab-junie', 'http://localhost:51234/callback');
+      await expect(memberPage.getByText('None of your projects allows this program yet.')).toBeVisible();
+      await expect(
+        memberPage.getByText(
+          "In a project's settings, under AI Agents, its owner can turn agents on, or add this program if the project allows only some. Show all your projects to see what each one needs.",
+        ),
+      ).toBeVisible();
+      await expect(memberPage.getByLabel(bookName, { exact: true })).toHaveCount(0);
+
+      await memberPage.getByRole('button', { name: 'Show all projects' }).click();
+      const book = memberPage.getByRole('listitem').filter({ hasText: bookName });
+      await expect(book).toContainText('The owner has turned agents off');
+      await expect(book.getByRole('checkbox')).toBeDisabled();
+      await expect(memberPage.getByText('None of your projects allows this program yet.')).toHaveCount(0);
+      await expect(memberPage.getByRole('button', { name: 'Allow', exact: true })).toBeDisabled();
+    } finally {
+      await memberContext.close();
+      await cleanupProject(page, bookId);
+      if (email !== undefined) await adminDeleteUserByEmail(page, email);
     }
   });
 });
