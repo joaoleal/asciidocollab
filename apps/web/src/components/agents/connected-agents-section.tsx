@@ -58,16 +58,6 @@ function when(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/**
- * Formats the day of an ISO instant for a person in their own locale.
- *
- * @param iso - The instant.
- * @returns The date alone.
- */
-function day(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
-}
-
 /** One short fact about a grant: its name small above its value. */
 function Fact({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -234,7 +224,7 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
             <Fact name="Paths">
               {grant.pathPatterns.length === 0 ? "Whole projects" : <span className="break-all font-mono text-xs">{grant.pathPatterns.join(", ")}</span>}
             </Fact>
-            <Fact name="Access ends">{day(grant.expiresAt)}</Fact>
+            <Fact name="Access ends">{when(grant.expiresAt)}</Fact>
             <Fact name="Edits today">{`${grant.editsToday} of ${grant.quotas.editsPerDay}`}</Fact>
             <Fact name="Requests from other editors">{grant.allowRequestsFromEditors ? "Allowed" : "Only from you"}</Fact>
           </>
@@ -284,16 +274,16 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
                 More
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                hint={
-                  grant.allowRequestsFromEditors
-                    ? "Then only you can ask it for work in comments and tasks"
-                    : "Then other editors of its projects can ask it for work in comments and tasks; what it may do stays the same"
-                }
-                onSelect={() => void switchRequests()}
-              >
-                {grant.allowRequestsFromEditors ? "Stop requests from others" : "Allow requests from others"}
+            <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-2rem)]">
+              <DropdownMenuItem onSelect={() => void switchRequests()}>
+                <div>
+                  <p>{grant.allowRequestsFromEditors ? "Stop requests from others" : "Allow requests from others"}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {grant.allowRequestsFromEditors
+                      ? "Then only you can ask it for work in comments and tasks."
+                      : "Then other editors of its projects can ask it for work in comments and tasks. What it may do stays the same."}
+                  </p>
+                </div>
               </DropdownMenuItem>
               <DropdownMenuItem opens="dialog" onSelect={() => setDialog("decline-all")}>
                 Decline all it proposed

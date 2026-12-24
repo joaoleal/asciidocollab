@@ -75,6 +75,18 @@ const RISK_COLOURS = {
 } as const;
 
 /**
+ * The element to give the focus back to. An entry of a menu is gone once its menu closes, so the button
+ * that opened the menu stands in for it.
+ */
+function lastingFocus(focused: Element | null): Element | null {
+  let element = focused;
+  for (let menu = element?.closest("[role=menu]"); menu; menu = element?.closest("[role=menu]")) {
+    element = document.querySelector(`[id="${menu.getAttribute("aria-labelledby") ?? ""}"]`);
+  }
+  return element;
+}
+
+/**
  * The shell of every dialog: icon and title, description, a body that scrolls inside the window, the
  * dialog's one error, and buttons that never leave the screen.
  *
@@ -143,7 +155,7 @@ export function AppDialog(properties: AppDialogProperties) {
             WIDTHS[size]
           )}
           onOpenAutoFocus={(event) => {
-            returnFocusTo.current = document.activeElement;
+            returnFocusTo.current = lastingFocus(document.activeElement);
             onOpenAutoFocus?.(event);
           }}
           onCloseAutoFocus={(event) => {

@@ -555,6 +555,16 @@ describe('who may ask an agent for work', () => {
 });
 
 describe('declining everything an agent proposed', () => {
+  it('gives the focus back to the menu button once its dialog closes', async () => {
+    serve({ '/auth/me/agents/g1/waiting': async () => json({ agentName: 'Writer', userName: 'Ada', data: [], total: 0 }) });
+    const dialog = await openDeclining();
+    await within(dialog).findByText('Nothing it proposed waits for a decision.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const card = screen.getByRole('listitem', { name: 'Writer' });
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'More' })).toHaveFocus());
+  });
+
   const WAITING = '/auth/me/agents/g1/waiting';
   const DECLINE = '/auth/me/agents/g1/decline-all';
   const ITEM = { id: 's1', kind: 'suggestion', updatedAt: '2027-01-02T10:00:00.000Z', projectName: 'Book', filePath: 'docs/intro.adoc', line: 4, operation: 'REPLACE', before: 'old', after: 'new' };

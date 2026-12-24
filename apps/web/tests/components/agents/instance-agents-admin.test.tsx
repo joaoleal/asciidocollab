@@ -264,6 +264,7 @@ describe('InstanceAgentsAdmin', () => {
     expect(within(writer).getByText('http://localhost/callback')).toBeInTheDocument();
     fireEvent.click(within(writer).getByRole('button', { name: 'Review again' }));
     await waitFor(() => expect(within(writer).queryByText(/Changed since its last review/)).not.toBeInTheDocument());
+    expect(within(writer).getByText('http://localhost/callback')).toBeInTheDocument();
   });
 
   it('shows removed programs in their own group when asked for, and offers nothing on them', async () => {

@@ -124,7 +124,12 @@ function ClientRow({ client, onChanged, onRemoved }: ClientRowProperties) {
     }
   }
 
-  const change = (action: "review" | "suspend") => void run(action, () => agentPolicyApi.changeClient(client.id, action), onChanged);
+  const change = (action: "review" | "suspend") =>
+    void run(action, () => agentPolicyApi.changeClient(client.id, action), (changed) => {
+      // A review is asked for to see what the ID page says.
+      if (action === "review") setDetailed(true);
+      onChanged(changed);
+    });
   const waitFor = (action: ClientAction): string | null => (busy !== null && busy !== action ? "Wait until it is done" : null);
 
   return (
