@@ -160,7 +160,7 @@ model {
 
   siteChange = trigger 'Website change on main' {
     style { icon bootstrap:pencil-square }
-    summary 'A push that touches the site folder.'
+    summary 'A push that touches the site or this model.'
     description 'It can also be started by hand, which is how a replaced video gets published.'
   }
   siteMedia = trigger 'site-media release' {
@@ -173,7 +173,7 @@ model {
 
     siteBuild = helperJob 'Build the site' {
       style { icon bootstrap:hammer }
-      summary 'Antora, then the videos.'
+      summary 'Antora, these diagrams, then the videos.'
     }
     siteDeploy = helperJob 'Publish to GitHub Pages' {
       style { icon bootstrap:github }
@@ -217,10 +217,10 @@ views {
   }
 
   view website {
-    title 'How the website is published'
+    title '7 CI / 7.02 How the website is published'
     description '''
       A workflow of two jobs, neither of which can block a merge. The checks on
-      a pull request are in "What CI checks, and what can block a merge".
+      a pull request are in `ci`.
     '''
 
     include siteChange, siteMedia, siteWorkflow, siteWorkflow.*

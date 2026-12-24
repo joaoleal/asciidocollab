@@ -9,8 +9,10 @@ AsciiDoCollab has not reached 1.0. This page says what you can use today and wha
 * xref:writing.adoc[Writing] with a live preview.
 * xref:collaboration.adoc[Editing together], with invitations and roles.
 * xref:review.adoc[Review] comments and tasks.
-* xref:export.adoc[Export] to PDF and HTML, with a PDF preview and themes.
+* xref:export.adoc[Export] to PDF and HTML, with a PDF preview.
+* xref:themes.adoc[PDF themes], edited beside a sample document.
 * xref:git.adoc[Git] sync with GitHub, GitLab and Bitbucket.
+* xref:assistants.adoc[AI assistants] that read your project and suggest changes.
 * xref:self-host.adoc[Self-hosting] with Docker.
 
 == Not available yet

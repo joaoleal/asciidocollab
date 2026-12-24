@@ -30,11 +30,7 @@ Switch the preview to PDF and it shows the real pages while you write, so you ca
 
 image::export-preview.webp["The source of a chapter on the left and its PDF pages on the right.",1280,800]
 
-== Give the PDF your own look
-
-Colours, fonts, margins, headers and footers come from a theme file in your project. Edit it beside a sample document and each change shows as you make it. The editor suggests the settings and explains what each one does.
-
-image::export-theme.webp["A PDF theme open in the editor, with a sample document drawn beside it.",1280,800]
+The colours, fonts and margins come from a theme. xref:themes.adoc[Make your own] in the editor.
 
 == Add what your documents need
 

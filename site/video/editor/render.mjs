@@ -40,7 +40,7 @@ function toWebm(from, to) {
 
 const wanted = process.argv.slice(2);
 // A clip whose recording was rejected has no timeline, and its old project must not be rendered again.
-const clips = (wanted.length > 0 ? wanted : ['hero', 'writing', 'collaboration', 'review', 'export', 'git']).filter((clip) =>
+const clips = (wanted.length > 0 ? wanted : ['hero', 'writing', 'collaboration', 'review', 'export', 'themes', 'git', 'assistants']).filter((clip) =>
   existsSync(path.join(BUILD, 'public', clip, 'timeline.json')) && existsSync(path.join(BUILD, 'hf', clip, 'index.html')),
 );
 for (const clip of clips) {

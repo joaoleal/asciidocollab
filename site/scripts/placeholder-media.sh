@@ -9,7 +9,7 @@ set -euo pipefail
 out="${1:?usage: placeholder-media.sh <output-dir>}"
 mkdir -p "$out"
 
-for clip in hero writing collaboration review export git; do
+for clip in hero writing collaboration review export themes git assistants; do
   [[ -f "$out/$clip.mp4" ]] && continue
   ffmpeg -loglevel error -y -f lavfi -i "color=c=0x0a1519:s=1280x800:d=3" \
     -vf "drawtext=text='${clip} video':fontcolor=0x45c3d3:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2" \

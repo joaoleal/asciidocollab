@@ -128,15 +128,38 @@
         },
         {
           "id": "s4",
-          "onScreen": "In the theme editor, change a colour and a font; the sample updates",
-          "narration": "The theme sets the colours and fonts. Change one and the sample updates.",
-          "caption": "Style it with your own theme"
-        },
-        {
-          "id": "s5",
           "onScreen": "Turn on numbered paragraphs; the numbers appear in the PDF",
           "narration": "Extensions add things like numbered paragraphs.",
           "caption": "Turn on numbered paragraphs"
+        }
+      ]
+    },
+    "themes": {
+      "title": "PDF themes",
+      "steps": [
+        {
+          "id": "s1",
+          "onScreen": "Open the theme file; the sample document is drawn beside it",
+          "narration": "A theme sets how your PDFs look. Open it, and a sample document appears beside it.",
+          "caption": "A theme beside a sample document"
+        },
+        {
+          "id": "s2",
+          "onScreen": "Change the colour of the headings; the sample redraws",
+          "narration": "Change the colour of the headings, and the sample follows.",
+          "caption": "Change a colour and see it"
+        },
+        {
+          "id": "s3",
+          "onScreen": "On an empty line, open the list of settings, read a description and pick one",
+          "narration": "Not sure what a setting is called? The editor lists them, and says what each one does.",
+          "caption": "Pick a setting from the list"
+        },
+        {
+          "id": "s4",
+          "onScreen": "Open a chapter with the PDF preview; its pages have the new look",
+          "narration": "Every PDF from this project now has the new look.",
+          "caption": "One look for the whole project"
         }
       ]
     },
@@ -172,6 +195,41 @@
           "onScreen": "A file's history, then blame showing who wrote each line",
           "narration": "The history shows who changed each line, and when.",
           "caption": "History and blame"
+        }
+      ]
+    },
+    "assistants": {
+      "title": "AI assistants",
+      "steps": [
+        {
+          "id": "s1",
+          "onScreen": "On the account page, choose Claude Code and copy the command",
+          "narration": "Choose the assistant you use, and copy the command that connects it.",
+          "caption": "Connect the assistant you use"
+        },
+        {
+          "id": "s2",
+          "onScreen": "The consent page: select the guide and its permissions, then Allow",
+          "narration": "Then say which projects it may open, and what it may do there.",
+          "caption": "Choose what it may do"
+        },
+        {
+          "id": "s3",
+          "onScreen": "Two suggestions appear in a chapter, marked in the text, with a card for each",
+          "narration": "Its suggestions appear in the text, with the reason beside them.",
+          "caption": "Suggestions appear in the text"
+        },
+        {
+          "id": "s4",
+          "onScreen": "Accept the first; reject the second and write why",
+          "narration": "Ana Rita accepts one, and rejects the other with a reason.",
+          "caption": "Accept or reject each one"
+        },
+        {
+          "id": "s5",
+          "onScreen": "The connected agents list: open Claude Code, then pause it",
+          "narration": "You can pause an assistant, or end its access, whenever you like.",
+          "caption": "Pause it or end its access"
         }
       ]
     }

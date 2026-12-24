@@ -1,12 +1,13 @@
 name: Website
 
-# Builds the project website with Antora and publishes it to GitHub Pages. The videos are downloaded
-# from the `site-media` release, so replacing one there needs a run started by hand.
+# Builds the project website with Antora, adds the architecture diagrams and publishes it to GitHub
+# Pages. The videos are downloaded from the `site-media` release, so replacing one there needs a run started by hand.
 on:
   push:
     branches: [main]
     paths:
       - 'site/**'
+      - 'docs/architecture/**'
       - '.github/workflows/site.yml'
   workflow_dispatch:
 
@@ -53,6 +54,9 @@ jobs:
         run: pnpm --filter @asciidocollab/site site:build --url "$SITE_URL"
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
+
+      - name: Build the architecture diagrams
+        run: pnpm --filter @asciidocollab/site architecture:build
 
       - name: Download the videos
         working-directory: site

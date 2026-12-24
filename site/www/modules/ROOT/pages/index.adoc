@@ -34,8 +34,12 @@ Several people in one document at the same time
 Comments on passages, replies and tasks
 * xref:export.adoc[Export] +
 PDF and HTML from the same source
+* xref:themes.adoc[PDF themes] +
+Your own colours, fonts and margins
 * xref:git.adoc[Git] +
 Pull, commit and push without leaving the editor
+* xref:assistants.adoc[AI assistants] +
+Suggestions from your assistant, for you to accept or reject
 * xref:self-host.adoc[Running it] +
 Docker Compose on a server you control
 

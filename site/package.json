@@ -5,9 +5,10 @@
   "description": "The project website, built with Antora and published to GitHub Pages.",
   "scripts": {
     "site:build": "antora antora-playbook.yml",
+    "architecture:build": "./scripts/build-architecture.sh build/site/architecture",
     "media:placeholders": "./scripts/placeholder-media.sh build/site/_images/video",
     "media:fetch": "./scripts/fetch-media.sh build/site/_images/video",
-    "preview": "pnpm site:build && pnpm media:placeholders && python3 -m http.server 8090 --directory build/site"
+    "preview": "pnpm site:build && pnpm architecture:build && pnpm media:placeholders && python3 -m http.server 8090 --directory build/site"
   },
   "devDependencies": {
     "@antora/cli": "3.2.3",

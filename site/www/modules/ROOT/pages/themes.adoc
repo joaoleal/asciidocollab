@@ -1,0 +1,35 @@
+= PDF themes
+:description: Give your PDFs your own colours, fonts and margins, and see each change on a sample document as you make it.
+
+[.lead]
+A theme gives your PDFs their colours, fonts, margins, headers and footers. You edit it in AsciiDoCollab, beside a sample document that shows each change.
+
+video::{media}/themes.mp4[poster={media}/themes.jpg,width=1280,height=800]
+
+== See the change on a page
+
+The sample document has headings, lists, tables, code and notes, so you can see how a change looks on all of them. Change a colour or a size and the sample is drawn again.
+
+image::themes-editor.webp["A PDF theme open in the editor, with a page of the sample document beside it.",1280,800]
+
+== Start from a theme that works
+
+A new theme begins as a copy of the default one, so you change what you want and leave the rest. If you already have an Asciidoctor PDF theme, add it to the project with the fonts it uses.
+
+A theme is a text file in your project, with a name that ends in `-theme.yml`. You can edit it together, and it goes to Git with your documents.
+
+== Find the setting you need
+
+Press kbd:[Ctrl+Space] and the editor lists the settings that fit where you are, with the default value and a short description of each. Point at a setting in the file to read what it does. Most colours have a swatch beside them.
+
+image::themes-completion.webp["The list of settings for code blocks, with their default values and a description of the selected one.",1023,480]
+
+== Use it for the whole project
+
+Choose the theme in the project's settings. Everyone who exports a PDF from the project then gets the same look.
+
+.Limits today
+****
+* A project uses one theme at a time.
+* Themes are for PDF. An HTML export has its own styles to choose from, on the xref:export.adoc[Export] page.
+****

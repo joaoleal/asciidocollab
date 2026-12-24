@@ -41,6 +41,7 @@ image::start-dashboard.webp["The dashboard with a project and the Guided Tour, a
 
 * {repo-url}/blob/main/docker/README.md[Deployment guide]: deploying without a domain, backups, upgrades, and the security measures in the stack.
 * {repo-url}/blob/main/CONFIGURATION.md[Configuration reference]: every setting, with its default.
+* link:architecture/index.html[Architecture diagrams]: the parts of the system, how they talk to each other, and what runs in each container.
 
 .Before you rely on it
 ****

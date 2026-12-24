@@ -7,7 +7,8 @@ import type { Browser, Locator, Page } from '@playwright/test';
 import { clickGitAction, openConflictPanel } from '../../helpers/git';
 import { commentOnPassage, ensureCommentsPanelOpen } from '../../helpers/review';
 import { pushChangesTo } from '../teammate';
-import { CAST, PROJECT_NAME, addMember, backstage, clearProjects, prepareCast, publishSampleProject, remoteFor, settleProject, stageProject, type Person } from './cast';
+import { ASSISTANT, allowAssistantsOnServer, allowSuggestions, assistantAsking, showPublicAddress } from './assistant';
+import { CAST, PROJECT_NAME, addMember, backstage, clearProjects, fileIdOf, prepareCast, publishSampleProject, remoteFor, settleProject, stageProject, type Person } from './cast';
 import { VIDEO_ROOT } from './recorder';
 import { around, publish, shot, windowOf } from './screens';
 import { dressPreview, edgeOf, lineWith, openFile } from './stage';
@@ -271,14 +272,6 @@ test('export', async ({ browser }) => {
   await turnTo(21);
   await shot(page, 'export-preview');
 
-  await page.getByTestId('tree-node-guide-theme.yml').click();
-  await expect(lineWith(page, 'PDF theme for')).toBeVisible();
-  await page.waitForTimeout(8000);
-  await caretAtEnd(page, 'font-family: IBM Plex Sans', 200);
-  await page.waitForTimeout(3000);
-  await turnTo(4);
-  await shot(page, 'export-theme');
-
   await page.goto(`${url}/settings?section=html`);
   await expect(page.getByLabel('Export format')).toBeVisible();
   await page.getByLabel('Export format').click();
@@ -286,6 +279,87 @@ test('export', async ({ browser }) => {
   await page.goto(`${url}/settings?section=extensions`);
   await expect(page.getByRole('checkbox', { name: /Paragraph numbering/ })).toBeVisible();
   await shot(page, 'export-extensions', { x: 170, y: 72, width: 940, height: 700 });
+});
+
+test('themes', async ({ browser }) => {
+  const url = await staged(browser);
+  const page = await windowOf(browser, CAST.anaRita);
+  await page.goto(url);
+  await page.getByTestId('tree-node-guide-theme.yml').click();
+  await expect(lineWith(page, 'PDF theme for')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'PDF preview' }).locator('canvas').first()).toBeVisible({ timeout: 90_000 });
+  await page.waitForTimeout(4000);
+  await caretAtEnd(page, 'font-family: IBM Plex Sans', 200);
+  await page.getByTestId('pdf-page-jump').fill('4');
+  await page.getByTestId('pdf-page-jump').press('Enter');
+  await page.getByTestId('pdf-page-jump').blur();
+  await page.waitForTimeout(2500);
+  await shot(page, 'themes-editor');
+
+  // Asked for on a line of its own: a half-typed setting is not a theme that can be read.
+  await caretAtEnd(page, 'border-radius: 3', 200);
+  await page.keyboard.press('Enter');
+  // Off the text, where a resting pointer opens a description of its own.
+  await page.mouse.move(5, 5);
+  await page.keyboard.press('Control+Space');
+  await expect(page.getByRole('option').first()).toBeVisible();
+  // The list takes no key in its first moment; one sent then would move the caret and close it.
+  await page.waitForTimeout(500);
+  await page.keyboard.press('ArrowDown');
+  const panes = await around([page.locator('.cm-editor').first()], 0);
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await shot(page, 'themes-completion', { ...panes, width: 1280 - panes.x, height: 480 });
+});
+
+/** What the assistant suggests in the chapter about the first document. */
+const REWORDINGS = [
+  { line: 53, from: 'Do not skip a level.', to: 'Do not skip a level: go from two signs to three, not to four.' },
+  { line: 57, from: 'You never write it by hand.', to: 'It changes by itself when you change a heading.' },
+];
+
+test('assistants', async ({ browser }) => {
+  await allowAssistantsOnServer(browser);
+  const url = await staged(browser);
+  const projectId = url.split('/').at(-1) ?? '';
+  const page = await windowOf(browser, CAST.anaRita);
+  await page.goto(`${url}/settings?section=agents`);
+  await expect(page.getByRole('radiogroup', { name: 'What agents may do' }).or(page.getByLabel('What agents may do')).first()).toBeVisible();
+  await allowSuggestions(page, projectId);
+  await page.reload();
+  await expect(page.getByText('Suggest only').first()).toBeVisible();
+
+  await showPublicAddress(page);
+  await page.goto('/dashboard/account/agents/connect');
+  await page.getByRole('list', { name: 'Programs' }).getByRole('button', { name: ASSISTANT.name }).click();
+  await shot(page, 'assistants-connect', { x: 170, y: 72, width: 940, height: 680 });
+
+  const asking = await assistantAsking();
+  const consent = await windowOf(browser, CAST.anaRita, { width: 1000, height: 1300 });
+  await consent.goto(asking.consentUrl);
+  await consent.getByLabel(PROJECT_NAME, { exact: true }).check();
+  await shot(consent, 'assistants-consent', { x: 100, y: 0, width: 800, height: 930 });
+  await consent.getByRole('button', { name: 'Allow', exact: true }).click();
+  const assistant = await asking.connect(consent);
+  await asking.close();
+  await consent.context().close();
+
+  await page.goto(url);
+  await openFile(page, '02-first-document.adoc', 'Your first document');
+  await dressPreview(page);
+  await ensureCommentsPanelOpen(page);
+  await bring(page, 'Do not skip a level.', 160);
+  await assistant.suggest(projectId, await fileIdOf(page, projectId, '02-first-document.adoc'), 'Clearer advice on sections', 'Says what to do as well as what to avoid.', REWORDINGS);
+  await expect(page.getByTestId('comment-rail').getByTestId('suggestion-card')).toHaveCount(REWORDINGS.length);
+  await shot(page, 'assistants-suggestions');
+  await page.getByTestId('review-queue-count').first().click();
+  await expect(page.getByRole('dialog', { name: 'Waiting for review' })).toBeVisible();
+  await page.waitForTimeout(1000);
+  await shot(page, 'assistants-review', await around([page.getByRole('dialog', { name: 'Waiting for review' })], 0));
+
+  await page.goto('/dashboard/account?section=agents');
+  await page.getByRole('listitem', { name: ASSISTANT.name }).first().getByRole('button', { expanded: false }).first().click();
+  await page.waitForTimeout(1000);
+  await shot(page, 'assistants-connected', { x: 170, y: 72, width: 940, height: 728 });
 });
 
 test('git', async ({ browser }) => {

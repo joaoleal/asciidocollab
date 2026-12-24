@@ -5,12 +5,11 @@ import type { Page } from '@playwright/test';
 import { CAST, PROJECT_NAME, backstage, prepareCast, sessionOf, stageProject } from './cast';
 import { readerFor } from './pdf-reader';
 import { Clip, VIDEO_ROOT, type Area, type Layout } from './recorder';
-import { dressPreview, lineWith, openFile, scrollToLine, select, selectOn } from './stage';
+import { dressPreview, openFile, select } from './stage';
 
 const CHAPTER = '05-formulas.adoc';
 const HEADING = 'Writing formulas';
 const NEW_HEADING = 'Formulas in your text';
-const THEME = 'guide-theme.yml';
 
 /** Waits until the PDF preview has drawn the current text. */
 async function previewSettled(page: Page): Promise<void> {
@@ -131,25 +130,6 @@ test('export', async ({ browser }) => {
     await ana.focusOn(await pdfArea(page), () => page.waitForTimeout(1500));
   });
 
-  await clip.step('s4', only, async () => {
-    await ana.click(page.getByTestId(`tree-node-${THEME}`));
-    await clip.cut(async () => {
-      await expect(lineWith(page, 'PDF theme for')).toBeVisible({ timeout: 30_000 });
-      await previewSettled(page);
-      await turnTo(page, 4);
-    });
-    const family = lineWith(page, 'font-family: IBM Plex Sans');
-    await scrollToLine(ana, 'font-family: IBM Plex Sans');
-    await selectOn(ana, family, 'IBM Plex Sans');
-    // Set whole, as if pasted: the theme is not valid while a value is half typed.
-    await page.keyboard.insertText('Noto Serif');
-    await page.waitForTimeout(600);
-    const colour = page.locator('.cm-line').filter({ hasText: 'font-family: Noto Serif' }).first().locator('xpath=following-sibling::*[1]');
-    await selectOn(ana, colour, '0E5A6B');
-    await page.keyboard.insertText('8A2F4E');
-    await clip.cut(() => previewSettled(page));
-    await ana.focusOn(await pdfArea(page), () => page.waitForTimeout(1500));
-  });
   await clip.cut(async () => {
     await page.goto(`${url}/settings?section=extensions`);
     const option = page.getByRole('checkbox', { name: /Paragraph numbering/ });
@@ -157,7 +137,7 @@ test('export', async ({ browser }) => {
     await page.waitForTimeout(800);
   });
 
-  await clip.step('s5', only, async () => {
+  await clip.step('s4', only, async () => {
     const option = page.getByRole('checkbox', { name: /Paragraph numbering/ });
     await ana.click(option);
     await expect(option).toBeChecked();

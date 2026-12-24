@@ -20,8 +20,8 @@ Each has a chosen avatar, never the default initials.
 | Person | Role in the story | Project role | Avatar |
 |---|---|---|---|
 | Ana Rita | Writer, owns the guide | Owner | `fun-emoji:2` |
-| Peter | Co-author | Editor | `lorelei:9` |
-| Wendy | Reviewer | Editor | `adventurer-neutral:1` |
+| Peter | Co-author | Editor | `cats:10` |
+| Wendy | Reviewer | Editor | `cats:20` |
 | João | Reader | Viewer | `bottts-neutral:23` |
 
 ## The sample project
@@ -66,17 +66,25 @@ a diagram, and both previews update. No narration, no captions.
 | 4 | Wendy turns another comment into a task, assigned to Peter with a due date | Another comment becomes a task for Peter, with a due date. | Turn a comment into a task |
 | 5 | The list of comments and tasks across every file; click one to jump to it | All comments and tasks across the guide are in one list. | All comments and tasks in one list |
 
-## 5. Export (about 60 s)
+## 5. Export (about 50 s)
 
 | Step | On screen | Narration | Caption |
 |---|---|---|---|
 | 1 | Click Export PDF; the PDF opens and scrolls past diagrams and formulas | Export the guide to PDF. It's made in your browser, so nothing is sent to a server, and diagrams and formulas look as they do in the preview. | Export to PDF in your browser |
 | 2 | Click Export to HTML; the web page opens and scrolls past a diagram | You can also export it as a web page: one HTML file, with the images, diagrams and formulas inside. | Or export one HTML file |
 | 3 | Open the PDF preview beside the editor; rename a chapter; the preview follows | Keep a PDF preview open while you write. It follows your edits. | The preview follows your edits |
-| 4 | In the theme editor, change a colour and a font; the sample updates | The theme sets the colours and fonts. Change one and the sample updates. | Style it with your own theme |
-| 5 | Turn on numbered paragraphs; the numbers appear in the PDF | Extensions add things like numbered paragraphs. | Turn on numbered paragraphs |
+| 4 | Turn on numbered paragraphs; the numbers appear in the PDF | Extensions add things like numbered paragraphs. | Turn on numbered paragraphs |
 
-## 6. Git (about 60 s)
+## 6. PDF themes (about 45 s)
+
+| Step | On screen | Narration | Caption |
+|---|---|---|---|
+| 1 | Open the theme file; the sample document is drawn beside it | A theme sets how your PDFs look. Open it, and a sample document appears beside it. | A theme beside a sample document |
+| 2 | Change the colour of the headings; the sample redraws | Change the colour of the headings, and the sample follows. | Change a colour and see it |
+| 3 | On an empty line, open the list of settings, read a description and pick one | Not sure what a setting is called? The editor lists them, and says what each one does. | Pick a setting from the list |
+| 4 | Open a chapter with the PDF preview; its pages have the new look | Every PDF from this project now has the new look. | One look for the whole project |
+
+## 7. Git (about 60 s)
 
 | Step | On screen | Narration | Caption |
 |---|---|---|---|
@@ -85,3 +93,16 @@ a diagram, and both previews update. No narration, no captions.
 | 3 | The toolbar shows Peter's new commits; Ana Rita pulls | Peter pushed changes from another computer. Ana Rita pulls them in. | Pull a teammate's changes |
 | 4 | Ana Rita undoes the pull with one click; the files return to how they were | If a pull brings in something unexpected, one click undoes it. | Undo a pull |
 | 5 | A file's history, then blame showing who wrote each line | The history shows who changed each line, and when. | History and blame |
+
+## 8. AI assistants (about 45 s)
+
+The assistant is a script that connects as Claude Code does and sends suggestions we wrote, so the recording needs no AI
+account and comes out the same every time. The page says that we wrote them.
+
+| Step | On screen | Narration | Caption |
+|---|---|---|---|
+| 1 | On the account page, choose Claude Code and copy the command | Choose the assistant you use, and copy the command that connects it. | Connect the assistant you use |
+| 2 | The consent page: select the guide and its permissions, then Allow | Then say which projects it may open, and what it may do there. | Choose what it may do |
+| 3 | Two suggestions appear in a chapter, marked in the text, with a card for each | Its suggestions appear in the text, with the reason beside them. | Suggestions appear in the text |
+| 4 | Accept the first; reject the second and write why | Ana Rita accepts one, and rejects the other with a reason. | Accept or reject each one |
+| 5 | The connected agents list: open Claude Code, then pause it | You can pause an assistant, or end its access, whenever you like. | Pause it or end its access |

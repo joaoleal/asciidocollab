@@ -4,6 +4,8 @@
 ** xref:collaboration.adoc[Working together]
 ** xref:review.adoc[Review]
 ** xref:export.adoc[Export]
+** xref:themes.adoc[PDF themes]
 ** xref:git.adoc[Git]
+** xref:assistants.adoc[AI assistants]
 * xref:self-host.adoc[Self-host]
 * xref:status.adoc[Status]
