@@ -99,7 +99,8 @@ Planned:
 
 - opening pull requests from the editor;
 - single sign-on with SAML 2.0, including Microsoft Entra ID;
-- two-factor authentication and IP-based access rules.
+- two-factor authentication and IP-based access rules;
+- replacing Asciidoctor PDF with [adocpdf](https://github.com/joaoleal/adocpdf), a PDF converter written in Rust.
 
 ## Help and contributing
 
