@@ -46,6 +46,7 @@ In the order LikeC4 lists them, from overview to detail. The numbers are part of
 - **`api`**, **`apiUseCases`** and **`apiGit`**: who calls the API and how a change is announced, the use cases each route runs, and the git routes.
 - **`collab`**: the collaboration server.
 - **`gitWorker`**, **`gitWorkerRemote`** and **`gitWorkerPorts`**: how work comes in, how git and a git host are reached, and the ports implemented there.
+- **`mcp`**: the MCP server, which agents talk to.
 
 **3 Packages**, C4 level 3
 
@@ -108,7 +109,7 @@ Nothing checks these rules for you. After an edit:
 
 ## Saved layouts
 
-Automatic layout cannot always avoid a crossing, so most views have their positions and connectors saved in `.likec4/<view>.likec4.snap`. Titles, descriptions and colours still come from the sources. `index`, `gitWorkerPorts`, the agent views and the sequences are laid out automatically.
+Automatic layout cannot always avoid a crossing, so most views have their positions and connectors saved in `.likec4/<view>.likec4.snap`. Titles, descriptions and colours still come from the sources. `index`, `gitWorkerPorts`, `mcp`, the agent views and the sequences are laid out automatically.
 
 When an element or a relationship in a saved view changes:
 

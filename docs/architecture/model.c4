@@ -176,7 +176,7 @@ model {
         symbolIndex -> eventsWorker 'refreshes on'
         agentUi = module 'Agent features' {
           summary 'Consent, connected agents, suggestions, notifications.'
-          description 'The consent page, connected agents, project agent settings, suggestion cards (the path of a new file, or the current and new image) and bulk actions, pending-action cards with the current and new image, the re-authentication dialog, the editor notice of a file an agent deleted or moved without approval, agent presence and markers, the notification centre.'
+          description 'The consent page, the page where a person asks an administrator for a program that is not approved, connected agents, project agent settings, suggestion cards (the path of a new file, or the current and new image) and bulk actions, pending-action cards with the current and new image, the re-authentication dialog, the editor notice of a file an agent deleted or moved without approval, agent presence and markers, the notification centre.'
         }
       }
     }
@@ -208,7 +208,7 @@ model {
       }
       adminRoutes = module 'Admin routes' {
         summary 'Users, invitations, settings, audit log, agents.'
-        description 'Users, invitations, system settings, audit log, failed sign-ins, whether agents are allowed on this instance, and the agent clients: review what an ID page says, approve, suspend, remove, add by hand.'
+        description 'Users, invitations, system settings, audit log, failed sign-ins, whether agents are allowed on this instance, and the agent clients: review what an ID page says, approve, suspend, remove, reinstate, add by hand.'
       }
       projectRoutes = module 'Project routes' {
         summary 'Projects, members, files, assets, search.'
@@ -252,13 +252,13 @@ model {
         #trust-boundary
         technology 'OAuth 2.1, PKCE, Bearer tokens'
         summary 'Grants, tokens, revocation, discovery.'
-        description 'Authorize and the consent decision, token (authorization code and refresh), client registration (off by default), revoke, and the discovery metadata of the authorization server and the MCP server. The only way for an agent to connect.'
+        description 'Authorize (a program no administrator has approved leads to the page /agent-request, and nothing is stored) and the consent decision, token (authorization code and refresh), client registration (off by default), revoke, and the discovery metadata of the authorization server and the MCP server. The only way for an agent to connect.'
       }
       agentExchange = module 'Agent token exchange' {
         #trust-boundary
         technology '/internal/agent/exchange'
         summary 'For the MCP server only, proven by a secret.'
-        description 'Trades a token of the MCP server for one the agent routes accept, for the same grant, for at most five minutes. Answers only a caller that proves the service secret, and looks like an unknown route to any other. The edge has no route to it.'
+        description 'Trades a token of the MCP server for one the agent routes accept, for the same grant, for at most five minutes, and names the person, whom the MCP server only counts by. Answers only a caller that proves the service secret, and looks like an unknown route to any other. The edge has no route to it.'
       }
       agentAuth = module 'Agent auth plugin' {
         #trust-boundary
@@ -272,7 +272,7 @@ model {
       }
       agentAccountRoutes = module 'Agent account routes' {
         summary 'Connected agents, notifications, consent, policy, review queue.'
-        description 'Under /auth/me and /projects: connected agents, their activity and narrowing, notifications, the consent picker, the project agent policy, suggestions and pending actions (each with the new image a binary suggestion or request would write, served sandboxed) and decline-all; POST /auth/reauthenticate, which a push approval needs within five minutes.'
+        description 'Under /auth/me and /projects: connected agents, their activity and narrowing, notifications, the consent picker, asking an administrator for a program (GET tells where it stands, only POST stores a request), the project agent policy, suggestions and pending actions (each with the new image a binary suggestion or request would write, served sandboxed) and decline-all; POST /auth/reauthenticate, which a push approval needs within five minutes.'
       }
       streamRegistry = module 'Stream registry' {
         summary 'Open agent streams, closed on revocation.'
@@ -473,7 +473,15 @@ model {
       mcpServer = module 'MCP server' {
         #trust-boundary
         summary 'Tools and resources, one per agent route.'
-        description 'Tools and resources, one per agent route, with read-only and destructive hints.'
+        description 'Tools and resources, one per agent route, with read-only and destructive hints. Every request shows a live token; a session id is never enough.'
+      }
+      sharedExchanges = module 'Shared exchanges' {
+        summary 'One exchange per token, shared for 30 seconds.'
+        description 'Requests that show the same token join the exchange under way and share an accepted one for 30 seconds, so one member cannot use up the exchanges of their address. Nothing refused is kept. The API still checks every call, so a revoked grant gains nothing.'
+      }
+      requestLimits = module 'Request limits' {
+        summary 'Places, turns, and 8 MiB a message.'
+        description 'What a request may hold, given back in one place however it ends: places for bodies and requests in progress, counted in all, per address and per person, with people taking turns; bodies that must keep up a pace; messages and answers of at most 8 MiB; and closing the connection of a client that does not read its answer.'
       }
       agentApiClient = module 'Agent API client' {
         summary 'Trades the MCP token, calls /agent/v1.'
@@ -481,6 +489,9 @@ model {
       }
 
       mcpServer -> agentApiClient 'calls the agent API through'
+      mcpServer -> sharedExchanges 'checks tokens in'
+      mcpServer -> requestLimits 'takes places from'
+      sharedExchanges -> agentApiClient 'exchanges through'
     }
 
     // -------------------------------------------------------------- stores --

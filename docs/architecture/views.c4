@@ -552,6 +552,36 @@ views {
     autoLayout LeftRight 260 24
   }
 
+  view mcp {
+    title '2 Apps / 2.10 The MCP server: its parts'
+    description '''
+      A client of the API and nothing more: no database and no use case. An
+      agent also gets its tokens from the API; that is in agentContainers. What
+      the API does with a call is in agentUseCases.
+    '''
+
+    include
+      agent,
+      asciidocollab.mcp,
+      asciidocollab.mcp.mcpServer,
+      asciidocollab.mcp.requestLimits,
+      asciidocollab.mcp.sharedExchanges,
+      asciidocollab.mcp.agentApiClient,
+      asciidocollab.api,
+      asciidocollab.api.agentExchange,
+      asciidocollab.api.agentRoutes
+    include asciidocollab with {
+      navigateTo containers
+    }
+    exclude agent -> asciidocollab.api
+    exclude * -> * where kind is depends or kind is devdepends
+    include asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentRoutes with {
+      title 'calls'
+    }
+
+    autoLayout LeftRight 160 50
+  }
+
   // C4 level 3, the packages. The domain has four views, because the use cases
   // share too many ports for one without crossings.
   view domainAccounts {
@@ -809,8 +839,8 @@ views {
       gets its tokens from the authorization server and uses them at the MCP
       server; the token exchange and the agent routes answer only that. Inside
       the MCP app, the MCP server calls the agent API through the agent API
-      client; that call is not drawn. The use cases behind each route are in
-      agentUseCases.
+      client; that call is not drawn, and the other parts of the app are in the
+      mcp view. The use cases behind each route are in agentUseCases.
     '''
     include agent, author
     include asciidocollab.mcp.mcpServer, asciidocollab.mcp.agentApiClient
@@ -1183,7 +1213,9 @@ views {
       sees the person's password, and its token works only at `/mcp`. Reading
       the ID page again concerns only a program that has one, when the stored
       copy is over a day old. A person who has not confirmed their email
-      address is asked to before the consent page opens. Refusals are left out.
+      address is asked to before the consent page opens. For a program no
+      administrator has approved, the flow ends with the person's request.
+      Other refusals are left out.
     '''
     variant sequence
 
@@ -1197,9 +1229,20 @@ views {
     author -> asciidocollab.web.browser.account 'signs in'
     asciidocollab.web.browser.account -> asciidocollab.api.oauthRoutes 'back to /oauth/authorize'
     asciidocollab.api.oauthRoutes -> asciidocollab.domain.ucAgent 'StartAuthorization'
-    asciidocollab.domain.ucAgent -> asciidocollab.domain.clientMetadata 'RefreshClientMetadata, if old'
-    asciidocollab.domain.ucAgent -> asciidocollab.domain.consentRequests 'hold the request for this person'
-    asciidocollab.api.oauthRoutes -> asciidocollab.web.browser.agentUi 'to /agent-consent?requestId'
+    alt {
+      when 'not approved: nothing is stored until the person asks, and it ends here' {
+        asciidocollab.api.oauthRoutes -> asciidocollab.web.browser.agentUi 'to /agent-request?client_id'
+        asciidocollab.web.browser.agentUi -> asciidocollab.api.agentAccountRoutes 'GET /auth/me/agent-request'
+        author -> asciidocollab.web.browser.agentUi 'Ask an administrator'
+        asciidocollab.web.browser.agentUi -> asciidocollab.api.agentAccountRoutes 'POST /auth/me/agent-request'
+        asciidocollab.api.agentAccountRoutes -> asciidocollab.domain.ucAgent 'RequestAgentClient'
+      }
+      else 'approved: it goes on' {
+        asciidocollab.domain.ucAgent -> asciidocollab.domain.clientMetadata 'RefreshClientMetadata, if old'
+        asciidocollab.domain.ucAgent -> asciidocollab.domain.consentRequests 'hold the request for this person'
+        asciidocollab.api.oauthRoutes -> asciidocollab.web.browser.agentUi 'to /agent-consent?requestId'
+      }
+    }
     author -> asciidocollab.web.browser.agentUi 'chooses, then Allow'
     asciidocollab.web.browser.agentUi -> asciidocollab.api.oauthRoutes 'POST /oauth/authorize/decision'
     asciidocollab.api.oauthRoutes -> asciidocollab.domain.ucAgent 'DecideConsent'
@@ -1208,10 +1251,11 @@ views {
     asciidocollab.api.oauthRoutes -> asciidocollab.domain.ucAgent 'ExchangeAuthorizationCode'
     agent <- asciidocollab.api.oauthRoutes 'access token (10 minutes), refresh token'
     agent -> asciidocollab.mcp.mcpServer 'POST /mcp: initialize, Bearer token'
-    asciidocollab.mcp.mcpServer -> asciidocollab.mcp.agentApiClient 'exchange'
+    asciidocollab.mcp.mcpServer -> asciidocollab.mcp.sharedExchanges 'take'
+    asciidocollab.mcp.sharedExchanges -> asciidocollab.mcp.agentApiClient 'exchange, unless one is kept (30 s)'
     asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentExchange 'POST /internal/agent/exchange'
     asciidocollab.api.agentExchange -> asciidocollab.domain.ucAgent 'ExchangeMcpToken'
-    asciidocollab.mcp.agentApiClient <- asciidocollab.api.agentExchange 'agent API token'
+    asciidocollab.mcp.agentApiClient <- asciidocollab.api.agentExchange 'agent API token, person id'
     asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentRoutes 'GET /agent/v1/me'
     asciidocollab.api.agentRoutes -> asciidocollab.domain.ucAgent 'AuthenticateAgentRequest'
     agent <- asciidocollab.mcp.mcpServer 'session opened'
@@ -1233,7 +1277,7 @@ views {
 
     agent -> asciidocollab.mcp.mcpServer 'edit_file (Bearer token for the MCP server)'
     asciidocollab.mcp.mcpServer -> asciidocollab.mcp.agentApiClient 'edit'
-    asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentExchange 'trade the token (with the service secret)'
+    asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentExchange 'trade the token, if none is held'
     asciidocollab.mcp.agentApiClient <- asciidocollab.api.agentExchange 'agent API token, at most 5 minutes'
     asciidocollab.mcp.agentApiClient -> asciidocollab.api.agentRoutes 'POST /edits (that token, the service secret, the edit)'
     asciidocollab.api.agentRoutes -> asciidocollab.api.agentAuth 'check the secret, then the token'
