@@ -152,7 +152,7 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
     maxConcurrentRequestsPerPerson: {
       doc: 'Requests in progress for one person, over all their sessions; each may hold a whole answer in memory.',
       format: positive,
-      default: 16,
+      default: 6,
       env: 'ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON',
     },
     maxSubscriptionsPerSession: {
@@ -186,19 +186,19 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       env: 'ASCIIDOCOLLAB_MCP_TRUST_PROXY',
     },
     maxBodyReads: {
-      doc: 'Request bodies over 64 KiB read at once; each is held in memory whole while it is read.',
+      doc: 'Places for request bodies over 64 KiB, each held in memory whole while it is read; one takes a place for every 10 MiB.',
       format: positive,
       default: 8,
       env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS',
     },
     maxBodyReadsPerAddress: {
-      doc: 'Request bodies over 64 KiB read at once from one client address.',
+      doc: 'Those places one client address may take.',
       format: positive,
       default: 6,
       env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS',
     },
     maxBodyReadsPerPerson: {
-      doc: 'Request bodies over 64 KiB read at once for one person, over all their grants and sessions.',
+      doc: 'Those places one person may take, over all their grants and sessions; a larger body takes them all.',
       format: positive,
       default: 3,
       env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON',

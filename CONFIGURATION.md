@@ -1064,18 +1064,19 @@ Assistants learn the public address from both the API and the MCP server, so the
 from an address in `ASCIIDOCOLLAB_MCP_TRUST_PROXY` have the first entry of their `X-Forwarded-For` believed; `true` is
 refused. `docker/` sets it to Caddy's fixed address, and the API's address to `http://api:4000`.
 
-The largest message it takes is 8 MiB, so an assistant can send files up to about 5.9 MiB, or the upload limit when that
-is less. Larger files are added in the browser.
+An assistant can send files up to the upload limit, the same as a person in the browser. A message without a file holds
+at most 8 MiB, or more when the upload limit needs it. If you raise the upload limit, raise the `/mcp` limit in
+`docker/Caddyfile` too: a file grows by a third on its way.
 
 It checks the token before it reads any of a body, and reads at most 1 MiB of a request that opens a session. A body is
-held in memory whole while it is read, so these settings limit how many over 64 KiB it reads at once. Smaller ones, which
-nearly all calls are, have fixed places of their own (512 in all, 64 per address, 8 per person):
+held in memory whole while it is read, so bodies over 64 KiB take turns for a number of places, one for every 10 MiB.
+Smaller ones, which nearly all calls are, have fixed places of their own (512 in all, 64 per address, 8 per person):
 
 | Variable                                       | Default | Purpose                                                              |
 |------------------------------------------------|---------|----------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS`             | `8`     | Bodies read at once, in all                                          |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS`             | `8`     | Places in all                                                        |
 | `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS` | `6`     | From one client address (for IPv6, one /64)                          |
-| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON`  | `3`     | For one person, over all their connections; less than one address    |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON`  | `3`     | For one person; a file of 20 MiB takes all three                     |
 | `ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_PERSON`    | `50`    | Sessions one person holds open, over all their connections           |
 
 Past a body limit a request waits up to 5 seconds, then gets `503` or `429` with `Retry-After`. Requests that open a
@@ -1083,7 +1084,7 @@ session have places of their own, as many again. A body over 64 KiB keeps its pl
 body on a session must bring at least 32 KiB a second, or it gets `408`. The defaults suit the 1 GB container of
 `docker/`; raise them together with its memory.
 
-It serves 16 requests at once for one person (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`), over all their
+It serves 6 requests at once for one person (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`), over all their
 assistants, each request of a batch counted; past that a request waits up to 5 seconds, then gets `429`. Each holds its
 answer in memory until the assistant has read it, so raise this with the container's memory in mind. The connection of
 an assistant that stops reading for 30 seconds is closed.

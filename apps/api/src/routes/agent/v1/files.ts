@@ -387,7 +387,7 @@ export async function agentFileWritesRoutes(app: FastifyInstance): Promise<void>
           ...PROBLEM_RESPONSES,
           400: problemResponse('A path that is no text file, or a malformed body.'),
           409: problemResponse('`file_conflict`: a file is already there; or `git_operation_in_progress`.'),
-          413: problemResponse('More than the instance upload limit (`Agent-Limits: upload=`), or more than 4 MiB of text that is neither AsciiDoc nor a theme; upload that to keep it as a plain file.'),
+          413: problemResponse('More than the instance upload limit (`Agent-Limits: upload=`).'),
         },
       },
     },

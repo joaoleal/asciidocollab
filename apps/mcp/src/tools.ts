@@ -63,7 +63,7 @@ const PAGING = {
 };
 const BINARY = {
   mimeType: z.string().min(1).max(255).describe('The media type of the bytes.'),
-  base64: z.string().describe('The bytes, base64-encoded; at most about 5.9 MiB once decoded, or the upload limit when that is less. Larger files are added in the browser.'),
+  base64: z.string().describe('The bytes, base64-encoded; within the server’s upload limit once decoded.'),
 };
 const BASE64 = /^[\d+/A-Za-z]*={0,2}$/;
 
@@ -117,7 +117,7 @@ export function decodedUpload(base64: string, limit: number): Buffer<ArrayBuffer
   let padding = 0;
   if (compact.endsWith('=')) padding = compact.endsWith('==') ? 2 : 1;
   if ((compact.length / 4) * 3 - padding > limit) {
-    return localError(413, `The file is larger than the ${limit} bytes that can be sent this way. Larger files are added in the browser.`);
+    return localError(413, `The file is larger than the upload limit of ${limit} bytes.`);
   }
   return Buffer.from(compact, 'base64');
 }
@@ -321,7 +321,7 @@ export function registerTools(server: McpServer, host: ToolHost): void {
     request: ({ projectId, fileId, ...body }) => ({ method: 'POST', path: projectPath(projectId, 'files', fileId, 'edits'), json: body }),
   });
   define(server, host, 'create_file', {
-    description: 'Creates a text file inside the grant’s paths. A message holds at most 8 MiB; larger files are added in the browser.',
+    description: 'Creates a text file inside the grant’s paths.',
     effect: 'write',
     input: { ...PROJECT, path: z.string().min(1).max(4096), content: z.string() },
     request: ({ projectId, path, content }) => ({ method: 'POST', path: projectPath(projectId, 'files'), json: { path, content } }),

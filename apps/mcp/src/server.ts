@@ -52,7 +52,7 @@ export interface McpServerSettings {
   readonly streamMaxAgeMs: number;
   /** Failed authentications allowed per address and window. */
   readonly failedAuthentication: { readonly max: number; readonly windowMs: number };
-  /** The instance upload limit, in bytes; what fits in one message is less by default. */
+  /** The instance upload limit, in bytes, for assistants as for people. */
   readonly maxUploadBytes: number;
   /**
    * The edge proxy's addresses and CIDR ranges: the first `X-Forwarded-For` entry is believed from a peer
@@ -116,10 +116,21 @@ export interface McpHttpServer {
   listeningCount(): number;
 }
 
-/** Largest message read, in bytes: what an assistant writes is far smaller, and each is held several times over. */
-export const BODY_LIMIT = 8 * 1_048_576;
-/** Largest file that fits in one, a third larger as base64, with room for the JSON around it. */
-export const MAX_FILE_BYTES = ((BODY_LIMIT - 65_536) / 4) * 3;
+/** Largest message read, in bytes, unless a file at the upload limit needs a larger one. */
+const LEAST_BODY_LIMIT = 8 * 1_048_576;
+/** Room for the JSON around a file, in bytes. */
+const AROUND_FILE = 65_536;
+
+/**
+ * Tells how large a message may be: large enough for any file a person may upload, a third larger as base64.
+ *
+ * @param maxUploadBytes - The instance upload limit.
+ * @returns The most bytes read of a message.
+ */
+export function bodyLimitFor(maxUploadBytes: number): number {
+  return Math.max(LEAST_BODY_LIMIT, Math.ceil(maxUploadBytes / 3) * 4 + AROUND_FILE);
+}
+
 /**
  * The most read of a body on no session yet: an `initialize` message is small.
  */
@@ -287,7 +298,7 @@ function grantOf(response: AgentApiResponse, fallbackUploadLimit: number): Grant
   const listed = member(grant, 'projects');
   const projects = Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string') : [];
   const announced = announcedUploadLimit(response.headers.get('agent-limits'));
-  return { grantId, projects, uploadLimit: Math.min(announced ?? fallbackUploadLimit, fallbackUploadLimit, MAX_FILE_BYTES) };
+  return { grantId, projects, uploadLimit: Math.min(announced ?? fallbackUploadLimit, fallbackUploadLimit) };
 }
 
 /**
@@ -354,7 +365,7 @@ function refusalOf(error: unknown): Refusal {
 /** What a refusal says where its status alone says too little. */
 const REFUSAL_TEXT: Readonly<Record<number, string>> = {
   401: 'Unauthorized',
-  413: 'The message is too large: at most 8 MiB. Add larger files in the browser.',
+  413: 'The message is too large: it may bring one file up to the upload limit, which is the same in the browser.',
 };
 
 /** What the server tells every client about itself. */
@@ -373,6 +384,7 @@ const INSTRUCTIONS =
  */
 export function createMcpHttpServer(settings: McpServerSettings, deps: { client: AgentApiClient }): McpHttpServer {
   const metadataUrl = `${settings.publicUrl}/.well-known/oauth-protected-resource/mcp`;
+  const bodyLimit = bodyLimitFor(settings.maxUploadBytes);
   const sessions = new Map<string, Session>();
   const failures = new WindowCounts(settings.failedAuthentication.max, settings.failedAuthentication.windowMs);
   const tokenExchanges = new WindowCounts(MAX_EXCHANGES_PER_TOKEN, TOKEN_EXCHANGE_WINDOW_MS);
@@ -797,9 +809,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     named.begun = true;
     let parsed: unknown;
     if (request.method === 'POST') {
-      refuseAnnounced(request, BODY_LIMIT);
+      refuseAnnounced(request, bodyLimit);
       const read = async (limit: number): Promise<Buffer> => readBodyAtPace(request, limit, settings.sessionBodyPace ?? SESSION_BODY_PACE);
-      parsed = await sessionBodies.read(request, response, { owner, hold }, read, BODY_LIMIT);
+      parsed = await sessionBodies.read(request, response, { owner, hold }, read, bodyLimit);
       if (parsed === undefined) {
         sendJson(response, 400, PARSE_ERROR);
         return null;

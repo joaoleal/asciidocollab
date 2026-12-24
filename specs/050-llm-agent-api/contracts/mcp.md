@@ -40,25 +40,27 @@
   the session holds or an exchange the API accepted; on none, once the exchange its new session will use is accepted. So
   a bad token costs one counted exchange, and never a place. A token longer than any the API issues (512 characters) is
   refused here, `401 invalid_token`, and counted. An address with too many failures gets `429` only for a token that is
-  malformed or needs an exchange: one its session holds, or whose exchange is shared, goes on. A body on a session is read up to 8 MiB and must bring at least 32 KiB a second in every 10 seconds; on none, where only a small `initialize`
+  malformed or needs an exchange: one its session holds, or whose exchange is shared, goes on. A body on a session is read up to the message limit below and must bring at least 32 KiB a second in every 10 seconds; on none, where only a small `initialize`
   belongs, up to 1 MiB within 10 seconds (`413` past the size, `408` past the time). A body announced larger than its
   limit is refused before any of it is read.
 - A live token never counts as a failed authentication, whatever its request. On no session, one that sends anything but
   an `initialize` gets `400` with a JSON-RPC error of code `-32000`. Current assistants do that on every connect: they
   first send `server/discover`, which asks whether the server speaks the MCP revision without sessions (2026-07-28),
   and go on with `initialize` when the `400` body holds none of that revision's own error codes (`-32020` to `-32022`).
-- A message holds at most 8 MiB; past that, `413`, whose text names the browser as the way for larger files. A body
+- A message holds at most 8 MiB, or what a file at the instance upload limit needs as base64 when that is more (26.7 MiB
+  for the default 20 MiB); past that, `413`. A body
   whose `Content-Length` announces 64 KiB or less is small and has places of its own: 512 in all, 64 from one address, 8
   for one person. No more than 64 KiB of it is read. So people sending large bodies slowly hold up nobody's small calls.
-  Of the others, which include a body that announces no length, at most 8 are read at once, 6 from one client address
+  Of the others, which include a body that announces no length, there are 8 places, 6 for one client address
   and 3 for one person over all their grants (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`, `…_PER_PERSON`),
-  counted apart for requests on a session and on none, as the small ones are. A small body gives its place back once
+  counted apart for requests on a session and on none, as the small ones are. A body takes one place for every 10 MiB, at
+  most all its person may have. A small body gives its place back once
   read, a larger one when its request is over, since its message stays in memory until then. A message of more than
   100,000 JSON values, the API's own limit, is refused `400` before it is parsed. Past the places a request waits its
   turn, its body unread, for up to 5 seconds, people taking turns; when none comes, or 32 of its person, 128 of its
   address or 512 in all already wait, it answers `429` (its address or person is at its bound) or `503`, with
   `Retry-After: 1`.
-- At most 16 requests are in progress for one person over all their sessions
+- At most 6 requests are in progress for one person over all their sessions
   (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`); past that a request waits its turn as above, then `429`.
   Only messages that need an answer count: a busy person can always cancel, answer and end a session. The server speaks
   revisions 2024-10-07 to 2025-11-25, and 2025-03-26 has servers take JSON-RPC batches, so a batch is served and each
@@ -107,10 +109,10 @@
 | `propose_changes` | `POST …/proposals` | text changes, new text files, new binary files and new bytes for one (binary ones name a staged asset from `stage_asset`) |
 | `withdraw_suggestions` | `POST …/suggestions/withdraw` | — |
 | `replace_suggestion` | `POST …/suggestions/{id}/replace` | — |
-| `stage_asset` | `POST …/staged-assets` | `{ mimeType, base64 }`, decoded size ≤ 5.9 MiB and the instance limit; for binary suggestions (FR-101) |
+| `stage_asset` | `POST …/staged-assets` | `{ mimeType, base64 }`, decoded size ≤ the instance limit; for binary suggestions (FR-101) |
 | `edit_file` | `POST …/edits` | — |
-| `create_file` | `POST …/files` | what fits in a message of 8 MiB |
-| `upload_file` | `POST …/uploads` | `{ path, mimeType, base64 }`, decoded size ≤ 5.9 MiB and the instance limit (FR-102); larger files are added in the browser |
+| `create_file` | `POST …/files` | what fits in a message |
+| `upload_file` | `POST …/uploads` | `{ path, mimeType, base64 }`, decoded size ≤ the instance limit (FR-102) |
 | `replace_binary` | `PUT …/content` | destructive |
 | `delete_file` | `DELETE …/files/{f}` | destructive |
 | `move_file` | `POST …/move` | destructive |
@@ -123,5 +125,6 @@
 ## Resources
 
 - `asciidocollab://projects/{p}/files/{f}`: text files as `text` content with `mimeType: text/asciidoc`; binary files
-  as `blob` (base64) with the stored media type, within the instance upload limit (FR-102) and 5.9 MiB.
+  as `blob` (base64) with the stored media type, within the instance upload limit (FR-102); past about 5.9 MiB
+  one no longer fits in an answer.
 - Resource templates are listed per granted project; subscriptions map to the agent event stream.

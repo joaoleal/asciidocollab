@@ -5,8 +5,8 @@ import { runInNewContext } from 'node:vm';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { TEST_INTERNAL_SECRET } from './helpers/fake-agent-api.js';
 import { AGENT_TOKEN_EXCHANGE_MAX_LENGTH } from '@asciidocollab/shared';
-import { BODY_LIMIT } from '../src/server.js';
-import { startMcpHarness } from './helpers/mcp-harness.js';
+import { bodyLimitFor } from '../src/server.js';
+import { startMcpHarness, TEST_SETTINGS } from './helpers/mcp-harness.js';
 import type { McpHarness, MeGate, TestAgent } from './helpers/mcp-harness.js';
 
 const GRANT = '550e8400-e29b-41d4-a716-446655440101';
@@ -15,6 +15,9 @@ const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440201';
 const FILE_ID = '550e8400-e29b-41d4-a716-446655440202';
 const FILE_ROUTE = `/projects/${PROJECT_ID}/files/${FILE_ID}`;
 const RESOURCE_METADATA = 'https://docs.example.test/.well-known/oauth-protected-resource/mcp';
+
+/** The most bytes the server reads of one message in these tests. */
+const BODY_LIMIT = bodyLimitFor(TEST_SETTINGS.maxUploadBytes);
 
 /** The body of an MCP `initialize` request. */
 const INITIALIZE = {
@@ -2211,7 +2214,7 @@ describe('the MCP server over Streamable HTTP', () => {
       expect(heap() - before).toBeLessThan(16 * 1_048_576);
     });
 
-    it('refuses a message over 8 MiB, naming the browser, and takes an upload to a path in another script', async () => {
+    it('refuses a message larger than any it reads, and takes an upload to a path in another script', async () => {
       h.api.route('POST', `/projects/${PROJECT_ID}/uploads`, () => ({ status: 201, json: { fileId: FILE_ID } }));
       const agent = h.agent(GRANT);
       const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
@@ -2222,7 +2225,47 @@ describe('the MCP server over Streamable HTTP', () => {
       expect(taken.status).toBe(200);
       expect(await taken.text()).toContain(FILE_ID);
       expect(refused.status).toBe(413);
-      expect(await refused.text()).toContain('in the browser');
+      expect(await refused.text()).toContain('upload limit');
+    });
+
+    it('takes a file as large as people may upload', async () => {
+      const largest = 20 * 1_048_576;
+      await h.stop();
+      h = await startMcpHarness({ maxUploadBytes: largest });
+      h.api.route('GET', '/me', (call) => ({ status: 200, headers: { 'agent-limits': `upload=${largest}` }, json: { grant: { id: call.grantId } } }));
+      h.api.route('POST', `/projects/${PROJECT_ID}/uploads`, () => ({ status: 201, json: { fileId: FILE_ID } }));
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const upload = async (size: number): Promise<string> => {
+        const base64 = Buffer.alloc(size, 7).toString('base64');
+        const response = await post(h, headers, callOf('upload_file', { projectId: PROJECT_ID, path: 'a.png', mimeType: 'image/png', base64 }));
+        return response.text();
+      };
+
+      expect(await upload(largest)).toContain(FILE_ID);
+      expect(await upload(largest + 1)).toContain('413');
+      expect(h.api.calls.filter((call) => call.method === 'POST').map((call) => call.body.length)).toEqual([largest]);
+    });
+
+    it.each([
+      [1_000_000, 200],
+      [15_000_000, 429],
+    ])('while one body of %d bytes arrives, answers a second one of the same person with %d', async (size, status) => {
+      await h.stop();
+      h = await startMcpHarness({ maxUploadBytes: 20 * 1_048_576, maxBodyReads: { total: 8, perAddress: 8, perPerson: 2 }, bodyWaitMs: 100 });
+      meRoute(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const arriving = request(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers, 'content-length': String(size) } });
+      arriving.on('error', () => undefined);
+      arriving.write('{');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      const second = await fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers }, body: padded(TOOLS_LIST) });
+      await second.arrayBuffer();
+      arriving.destroy();
+
+      expect(second.status).toBe(status);
     });
 
     it('serves on after a message of the greatest size that is no valid UTF-8', async () => {

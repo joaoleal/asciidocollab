@@ -21,6 +21,11 @@ export interface BodyPace {
 const SMALL_BODY_LIMIT = 65_536;
 /** Small bodies read at once: many, since all of them together hold no more than 32 MiB. */
 const MAX_SMALL_BODY_READS = { total: 512, perAddress: 64, perPerson: 8 };
+/**
+ * A large body takes one place for every such stretch of it. So a person sends one of the largest at a time, or
+ * several smaller ones, and what all of them hold in memory stays bounded whatever their sizes.
+ */
+const BYTES_PER_PLACE = 10 * 1_048_576;
 /** Most values one message may hold; the API takes no more on the routes the tools call. */
 const MAX_VALUES = 100_000;
 const QUOTE = 34;
@@ -42,14 +47,15 @@ export function refuseAnnounced(request: IncomingMessage, limit: number): void {
 }
 
 /**
- * Tells whether a request body is read from the places of small ones.
+ * Tells how large a request body may turn out.
  *
  * @param request - The incoming request, its body unread.
- * @returns True only for a body whose announced length is small.
+ * @param limit - The most bytes read of it.
+ * @returns The length it announces, or the limit when it announces none.
  */
-function isSmall(request: IncomingMessage): boolean {
+function largestSize(request: IncomingMessage, limit: number): number {
   const declared = request.headers['content-length'];
-  return declared !== undefined && Number(declared) <= SMALL_BODY_LIMIT;
+  return declared === undefined ? limit : Number(declared);
 }
 
 /**
@@ -188,10 +194,10 @@ export class BodyPlaces {
   private readonly large: Turns;
 
   /**
-   * @param limits - Most large bodies held at once.
+   * @param limits - Most places large bodies take at once.
    * @param waitMs - Longest a request waits for a place, in ms.
    */
-  constructor(limits: PlaceLimits, waitMs: number) {
+  constructor(private readonly limits: PlaceLimits, waitMs: number) {
     this.small = new Turns(MAX_SMALL_BODY_READS, waitMs);
     this.large = new Turns(limits, waitMs);
   }
@@ -206,8 +212,9 @@ export class BodyPlaces {
   }
 
   /**
-   * Reads a request's body from a place for it. A small one gives its place back once read. A large one stays
-   * in memory for as long as its request is served, however that ends, so it keeps its place until then.
+   * Reads a request's body from a place for it, or from several when it is very large. A small one gives its
+   * place back once read. A large one stays in memory for as long as its request is served, however that ends,
+   * so it keeps its places until then.
    *
    * @param request - The request, its body unread.
    * @param response - The answer whose end gives up a wait for a place.
@@ -226,8 +233,10 @@ export class BodyPlaces {
     read: (limit: number) => Promise<Buffer>,
     limit: number,
   ): Promise<unknown> {
-    const small = isSmall(request);
-    const release = by.hold.hold(await (small ? this.small : this.large).take(by.owner, response));
+    const size = largestSize(request, limit);
+    const small = request.headers['content-length'] !== undefined && size <= SMALL_BODY_LIMIT;
+    const count = small ? 1 : Math.min(Math.max(Math.ceil(size / BYTES_PER_PLACE), 1), this.limits.perPerson);
+    const release = by.hold.hold(await (small ? this.small : this.large).take(by.owner, response, count));
     const body = await read(small ? SMALL_BODY_LIMIT : limit);
     if (mayHoldMoreValuesThan(body, MAX_VALUES)) throw new Refusal(400);
     const message = parsedJson(body);

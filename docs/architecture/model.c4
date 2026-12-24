@@ -481,7 +481,7 @@ model {
       }
       requestLimits = module 'Request limits' {
         summary 'Places, turns, and 8 MiB a message.'
-        description 'What a request may hold, given back in one place however it ends: places for bodies and requests in progress, counted in all, per address and per person, with people taking turns; bodies that must keep up a pace; messages and answers of at most 8 MiB; and closing the connection of a client that does not read its answer.'
+        description 'What a request may hold, given back in one place however it ends: places for bodies and requests in progress, counted in all, per address and per person, with people taking turns; bodies that must keep up a pace; messages no larger than an upload needs, and answers of at most 8 MiB; and closing the connection of a client that does not read its answer.'
       }
       agentApiClient = module 'Agent API client' {
         summary 'Trades the MCP token, calls /agent/v1.'

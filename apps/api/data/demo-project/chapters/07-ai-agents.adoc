@@ -254,7 +254,7 @@ open, the editor tells you which agent deleted or moved it.
 [#ai-binary]
 === Images and other binary files
 
-An agent can upload files of up to about 6 MB; upload larger ones yourself.
+An agent can upload files as large as you can.
 Every file an agent uploads passes the same checks as yours. Its content must be
 what its name and type say, so an HTML page named `photo.png` is refused. An SVG
 must stick to drawing: one with a script, an event handler or a link that leaves

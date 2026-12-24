@@ -17,7 +17,7 @@ describe('the MCP server configuration', () => {
       maxSessions: 1000,
       maxSessionsPerGrant: 10,
       maxSessionsPerPerson: 50,
-      maxConcurrentRequestsPerPerson: 16,
+      maxConcurrentRequestsPerPerson: 6,
       maxSubscriptionsPerSession: 20,
       sessionIdleMs: 1_800_000,
       streamMaxAgeMs: 7_200_000,

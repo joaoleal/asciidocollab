@@ -40,17 +40,17 @@ learns that from the agent event stream (`accessEnded` in `src/server.ts`).
 
 **Bounded.** Sessions in total, per grant and per person, requests in progress per person, subscriptions per session,
 idle time, stream age (two hours at most), failed authentications per address (only a token refused, never a live one),
-bodies read at once (in all, per address and per person) are all limits in `src/config.ts`; a message holds at
-most 8 MiB (`BODY_LIMIT`). An open that has not registered its session yet holds its place in
+places for bodies (in all, per address and per person) are all limits in `src/config.ts`; a message holds at
+most 8 MiB, or what a file at the upload limit needs (`bodyLimitFor`). An open that has not registered its session yet holds its place in
 the session limits (in total, for its grant and for its person) until it registers, fails or closes, so opens running at
 once cannot pass them. No body is read, and no place for one given, before the token is shown live: a request on a
 session is admitted first, and the token of one on no session is exchanged first, an exchange its session then uses;
 that body, an `initialize`, is read to 1 MiB and 10 seconds at most, from places of its own. A body on a session must
 bring 32 KiB a second in every 10 seconds, or gets `408`. Bodies announced at 64 KiB or less have places apart (512, 64
-per address, 8 per person), so slow large ones never hold up small calls. A large one keeps its place until its request
+per address, 8 per person), so slow large ones never hold up small calls. A large one takes a place for every 10 MiB, and keeps it until its request
 is over, since its message stays in memory until then. A request with no place free for its body waits up to 5 seconds
 (32 per person, 128 per address, 512 in all, people taking turns; `src/turns.ts`), then gets `429` or `503`; so does a
-request past the 16 its person may have in progress. The person is the
+request past those its person may have in progress (6 by default). The person is the
 `personId` of the exchange answer: only to count by, never shown to an assistant or logged. Addresses are counted by
 `addressKey` (`src/client-address.ts`): an IPv6 one by its /64. A bad token costs one exchange, and an address has no
 more exchanges under way than the failures it has left; the rest wait their turn. Its failures refuse only what needs an
@@ -75,8 +75,8 @@ leave their stream open and keep their message. `tests/held-places.test.ts` mixe
 the one of theirs idle longest (`closeIdlest`), a listening one last and only 5 minutes after its client's last request;
 `503` only when all are in use, or at the limit in all. Never close another person's session to make room.
 
-**Memory.** The container has 1 GB, of which V8 takes 560 MB for its heap. No bookkeeping of memory: messages and
-answers are at most 8 MiB each and their number is bounded. Reads are refused, before the API is asked, once too many
+**Memory.** The container has 1 GB, of which V8 takes 560 MB for its heap. No bookkeeping of memory: answers
+are at most 8 MiB each, large messages take a place for every 10 MiB, and the number of both is bounded. Reads are refused, before the API is asked, once too many
 bytes of answers wait (`MAX_WAITING_BYTES`); an answer the API gave is dropped only for being over 8 MiB. The numbers
 were set by loading the real server in 1 GB: one person doing their worst took about 600 MiB, two about 900. Measure
 again before raising one, and tune the numbers rather than add a rule. Many small values take some thirty times their

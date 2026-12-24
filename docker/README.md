@@ -261,8 +261,8 @@ interface answers 404. For each assistant session it exchanges the assistant's t
 memory; a restart ends every session, and assistants reconnect. Its protected resource metadata,
 `/.well-known/oauth-protected-resource/mcp`, is served by the api.
 
-A message to `mcp` holds at most 8 MiB, so an assistant can send files up to about 5.9 MiB, whatever the upload limit;
-larger ones are added in the browser. The edge allows `/mcp` bodies of 9 MiB, so that `mcp` itself says so.
+An assistant can send files up to the upload limit, as people can. They travel as base64, a third larger, so the edge
+allows `/mcp` bodies of 28 MiB; raise that with the upload limit.
 
 ### What the api fetches for assistants
 
@@ -544,9 +544,9 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
   audit log bound and record what an agent does.
 - **Restarting `mcp` ends every MCP session.** The tokens it exchanged live only in its memory, so
   each assistant has to reconnect, and opens a new session with its own token, after a restart or an upgrade.
-- **Several approved people can slow `mcp` down on purpose, together.** It reads at most 8 messages over 64 KiB at once,
-  3 for one person, and lets each arrive as slowly as 32 KiB a second, so one of 8 MiB may hold its place for about 4
-  minutes. While three people do that, everybody else's messages over 64 KiB wait 5 seconds and get a `503`. Two or more
+- **Several approved people can slow `mcp` down on purpose, together.** It has 8 places for messages over 64 KiB,
+  3 for one person, and a message takes one for every 10 MiB. Each may arrive as slowly as 32 KiB a second, so a file of
+  20 MiB may hold three places for about 14 minutes. While three people do that, everybody else's messages over 64 KiB wait 5 seconds and get a `503`. Two or more
   who also leave large answers unread can have everybody's reads refused until their connections are cut, and three or
   more doing their worst may use up the container's 1 GB, which restarts `mcp`. Caddy's log shows such uploads as `/mcp`
   requests that take minutes, with the address they come from. A project's administrator ends it by disconnecting the
