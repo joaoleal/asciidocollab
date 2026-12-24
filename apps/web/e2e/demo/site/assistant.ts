@@ -134,6 +134,16 @@ export async function allowSuggestions(page: Page, projectId: string): Promise<v
 }
 
 /**
+ * Lets assistants change files themselves in a project, as its owner.
+ *
+ * @param page - The owner's page.
+ * @param projectId - The project.
+ */
+export async function allowDirectEdits(page: Page, projectId: string): Promise<void> {
+  await required('allow direct edits', await page.request.put(`${API_URL}/projects/${projectId}/agent-policy`, { data: { mode: 'ALLOWED', allowDirectEdits: true } }));
+}
+
+/**
  * Starts an assistant that wants to connect, as the program does on a person's computer.
  *
  * @returns The assistant, waiting for the person's answer.

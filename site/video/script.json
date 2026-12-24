@@ -2,8 +2,16 @@
   "voice": "bm_fable",
   "lang": "en-gb",
   "pronunciations": [
-    { "name": "Ana Rita", "read": "ˈɑːnə ɹˈiːtəɹ?", "say": "ˈanə ɹˈiːtə" },
-    { "name": "João", "read": "dʒˈəʊəʊ", "say": "ʒuˈaʊn" }
+    {
+      "name": "Ana Rita",
+      "read": "ˈɑːnə ɹˈiːtəɹ?",
+      "say": "ˈanə ɹˈiːtə"
+    },
+    {
+      "name": "João",
+      "read": "dʒˈəʊəʊ",
+      "say": "ʒuˈaʊn"
+    }
   ],
   "clips": {
     "hero": {
@@ -204,6 +212,7 @@
     },
     "assistants": {
       "title": "AI assistants",
+      "poster": "s5",
       "steps": [
         {
           "id": "s1",
@@ -213,24 +222,48 @@
         },
         {
           "id": "s2",
-          "onScreen": "The consent page: select the guide and its permissions, then Allow",
-          "narration": "Then say which projects it may open, and what it may do there.",
-          "caption": "Choose what it may do"
+          "onScreen": "A terminal: paste the command, start Claude Code, type /mcp and choose Authenticate",
+          "narration": "Paste it into a terminal, start the assistant, and sign in from there.",
+          "caption": "Sign in from the assistant"
         },
         {
           "id": "s3",
+          "onScreen": "The consent page: select the guide and Edit files directly, then Allow",
+          "narration": "Your browser opens. Say which projects it may open, and what it may do there.",
+          "caption": "Choose what it may do"
+        },
+        {
+          "id": "s4",
+          "onScreen": "The terminal: Claude Code says it is connected; ask it for clearer wording",
+          "narration": "Now it's connected. Ask for what you need in your own words.",
+          "caption": "Ask in your own words"
+        },
+        {
+          "id": "s5",
           "onScreen": "Two suggestions appear in a chapter, marked in the text, with a card for each",
           "narration": "Its suggestions appear in the text, with the reason beside them.",
           "caption": "Suggestions appear in the text"
         },
         {
-          "id": "s4",
+          "id": "s6",
           "onScreen": "Accept the first; reject the second and write why",
           "narration": "Ana Rita accepts one, and rejects the other with a reason.",
           "caption": "Accept or reject each one"
         },
         {
-          "id": "s5",
+          "id": "s7",
+          "onScreen": "The terminal: ask for a table of the heading levels",
+          "narration": "You can also ask it to make a change itself.",
+          "caption": "Or let it make the change"
+        },
+        {
+          "id": "s8",
+          "onScreen": "The chapter: the lines it works on are marked, then the table appears in the text and the preview",
+          "narration": "If the project's owners allow that, it edits the document while you watch.",
+          "caption": "It edits the document"
+        },
+        {
+          "id": "s9",
           "onScreen": "The connected agents list: open Claude Code, pause it, then point at Revoke",
           "narration": "You can pause an assistant, or end its access, whenever you like.",
           "caption": "Pause it or end its access"

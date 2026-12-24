@@ -96,15 +96,20 @@ a diagram, and both previews update. No narration, no captions.
 | 4 | Ana Rita undoes the pull with one click; the files return to how they were | If a pull brings in something unexpected, one click undoes it. | Undo a pull |
 | 5 | A file's history, then blame showing who wrote each line | The history shows who changed each line, and when. | History and blame |
 
-## 8. AI assistants (about 45 s)
+## 8. AI assistants (about 80 s)
 
-The assistant is a script that connects as Claude Code does and sends suggestions we wrote, so the recording needs no AI
-account and comes out the same every time. The page says that we wrote them.
+Claude Code is the real program, in an empty profile without an account. It adds the server, signs in and calls the tools
+as it does for anyone. We wrote what the model answers, so the recording needs no AI account and comes out the same every
+time. The page says so.
 
 | Step | On screen | Narration | Caption |
 |---|---|---|---|
 | 1 | On the account page, choose Claude Code and copy the command | Choose the assistant you use, and copy the command that connects it. | Connect the assistant you use |
-| 2 | The consent page: select the guide and its permissions, then Allow | Then say which projects it may open, and what it may do there. | Choose what it may do |
-| 3 | Two suggestions appear in a chapter, marked in the text, with a card for each | Its suggestions appear in the text, with the reason beside them. | Suggestions appear in the text |
-| 4 | Accept the first; reject the second and write why | Ana Rita accepts one, and rejects the other with a reason. | Accept or reject each one |
-| 5 | The connected agents list: open Claude Code, pause it, then point at Revoke | You can pause an assistant, or end its access, whenever you like. | Pause it or end its access |
+| 2 | A terminal: paste the command, start Claude Code, type /mcp and choose Authenticate | Paste it into a terminal, start the assistant, and sign in from there. | Sign in from the assistant |
+| 3 | The consent page: select the guide and Edit files directly, then Allow | Your browser opens. Say which projects it may open, and what it may do there. | Choose what it may do |
+| 4 | The terminal: Claude Code says it is connected; ask it for clearer wording | Now it's connected. Ask for what you need in your own words. | Ask in your own words |
+| 5 | Two suggestions appear in a chapter, marked in the text, with a card for each | Its suggestions appear in the text, with the reason beside them. | Suggestions appear in the text |
+| 6 | Accept the first; reject the second and write why | Ana Rita accepts one, and rejects the other with a reason. | Accept or reject each one |
+| 7 | The terminal: ask for a table of the heading levels | You can also ask it to make a change itself. | Or let it make the change |
+| 8 | The chapter: the lines it works on are marked, then the table appears in the text and the preview | If the project's owners allow that, it edits the document while you watch. | It edits the document |
+| 9 | The connected agents list: open Claude Code, pause it, then point at Revoke | You can pause an assistant, or end its access, whenever you like. | Pause it or end its access |

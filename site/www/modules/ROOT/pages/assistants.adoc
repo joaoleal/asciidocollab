@@ -53,5 +53,5 @@ image::assistants-connect.webp["The Connect an assistant page, with a list of pr
 * AsciiDoCollab doesn't come with an assistant. You bring your own, with its own account if it needs one.
 * What an assistant reads leaves your server for the company that provides it.
 * Text in your files can mislead an assistant. Read a suggestion before you accept it.
-* We wrote the suggestions in the video and the pictures ourselves.
+* We wrote the assistant's answers, suggestions and changes in the video and the pictures ourselves.
 ****

@@ -5,7 +5,7 @@
 //   pnpm --filter @asciidocollab/site-video render writing    one clip
 //
 // Each clip comes out as ../build/out/<clip>.mp4 and <clip>.webm plus a poster, <clip>.jpg, taken from the middle of
-// its second step. HyperFrames telemetry and update checks are off for every command run from here.
+// its second step, or of the one script.json names as its poster. HyperFrames telemetry and update checks are off for every command run from here.
 // HyperFrames refuses a cache directory that another account could write to, so it gets its own
 // (HYPERFRAMES_CACHE_DIR, default ~/.hyperframes-cache), created private.
 
@@ -43,6 +43,7 @@ const wanted = process.argv.slice(2);
 const clips = (wanted.length > 0 ? wanted : ['hero', 'writing', 'collaboration', 'review', 'export', 'themes', 'git', 'assistants']).filter((clip) =>
   existsSync(path.join(BUILD, 'public', clip, 'timeline.json')) && existsSync(path.join(BUILD, 'hf', clip, 'index.html')),
 );
+const script = JSON.parse(readFileSync(path.join(HERE, '../script.json'), 'utf8'));
 for (const clip of clips) {
   const project = path.join(BUILD, 'hf', clip);
   const video = path.join(OUT, `${clip}.mp4`);
@@ -56,7 +57,7 @@ for (const clip of clips) {
   toWebm(video, path.join(OUT, `${clip}.webm`));
   rmSync(master);
   const timeline = JSON.parse(readFileSync(path.join(BUILD, 'public', clip, 'timeline.json'), 'utf8'));
-  const posterStep = timeline.steps[1] ?? timeline.steps[0];
+  const posterStep = timeline.steps.find((step) => step.id === script.clips[clip]?.poster) ?? timeline.steps[1] ?? timeline.steps[0];
   const at = posterStep ? (posterStep.startMs + posterStep.endMs) / 2000 : 1;
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-ss', String(at), '-i', video, '-frames:v', '1', '-q:v', '3', path.join(OUT, `${clip}.jpg`)], { stdio: 'inherit' });
   console.log(`${clip}: ${video}`);
