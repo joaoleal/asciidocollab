@@ -20,8 +20,8 @@ Each has a chosen avatar, never the default initials.
 | Person | Role in the story | Project role | Avatar |
 |---|---|---|---|
 | Ana Rita | Writer, owns the guide | Owner | `fun-emoji:2` |
-| Peter | Co-author | Editor | `cats:10` |
-| Wendy | Reviewer | Editor | `cats:20` |
+| Peter | Co-author | Editor | `cats:3` |
+| Wendy | Reviewer | Editor | `cats:29` |
 | João | Reader | Viewer | `bottts-neutral:23` |
 
 ## The sample project

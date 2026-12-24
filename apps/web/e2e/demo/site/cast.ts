@@ -29,8 +29,8 @@ export interface Person {
 /** The cast, with the avatars chosen for the videos. */
 export const CAST = {
   anaRita: { name: 'Ana Rita', email: 'ana.rita@example.com', avatarKey: 'fun-emoji:2' },
-  peter: { name: 'Peter', email: 'peter@example.com', avatarKey: 'cats:10' },
-  wendy: { name: 'Wendy', email: 'wendy@example.com', avatarKey: 'cats:20' },
+  peter: { name: 'Peter', email: 'peter@example.com', avatarKey: 'cats:3' },
+  wendy: { name: 'Wendy', email: 'wendy@example.com', avatarKey: 'cats:29' },
   joao: { name: 'João', email: 'joao@example.com', avatarKey: 'bottts-neutral:23' },
 } satisfies Record<string, Person>;
 
