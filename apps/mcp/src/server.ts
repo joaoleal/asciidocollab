@@ -12,7 +12,7 @@ import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { CancelledNotificationSchema, isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { AGENT_TOKEN_EXCHANGE_MAX_LENGTH } from '@asciidocollab/shared';
 import { BEARER_TOKEN, ExchangeRefusedError, secondsIn, tokenHash } from './agent-api-client.js';
-import type { AgentApiClient, AgentApiRequest, AgentApiResponse, AgentApiSession, SubjectCredentials } from './agent-api-client.js';
+import type { AgentApiClient, AnswerClaim, AgentApiRequest, AgentApiResponse, AgentApiSession, SubjectCredentials } from './agent-api-client.js';
 import { AnswersFullError, watchAnswer } from './answers.js';
 import type { AnswerPace } from './answers.js';
 import { BodyPlaces, readBodyAtPace, readBodyWithin, refuseAnnounced } from './bodies.js';
@@ -20,6 +20,7 @@ import type { BodyLimits, BodyPace } from './bodies.js';
 import { addressKey } from './client-address.js';
 import { logger } from './logger.js';
 import { RequestHold, Tally, once } from './places.js';
+import type { Release } from './places.js';
 import { Refusal } from './refusal.js';
 import { registerResources } from './resources.js';
 import type { ResourceController, ResourceHost } from './resources.js';
@@ -135,16 +136,19 @@ const SESSION_BODY_PACE: BodyPace = { windowMs: 10_000, minBytesPerSecond: 32_76
  * between can keep that open for long. A live one starts a new session when it finds its own gone.
  */
 const LISTENING_IDLE_MS = 300_000;
+/** How long a client that opened a session has to go on with it before the session may be closed for a new one. */
+const BEGIN_MS = 10_000;
 /** Longest a request waits for a place to have its body read, before it is told to come back. */
 const BODY_WAIT_MS = 5000;
 /** A client on a poor connection keeps to this; one that stops reading soon does not. */
 const ANSWER_PACE: AnswerPace = { stallMs: 30_000, minBytesPerSecond: 32_768 };
 /**
- * Most bytes of answers in memory for one person, before their encoding, so that many large reads left unread
- * stay well within the container's 1 GB. One answer is always taken, whatever its size, and so are small ones.
+ * Most bytes of answers in memory, before their encoding: for one person, and over everybody. Past either a
+ * large read is refused for now, so that reads left unread stay within the container's 1 GB. The first answer
+ * is always taken, whatever its size, and so are small ones and those that tell what a change did.
  */
-const MAX_ANSWER_BYTES_PER_PERSON = 64 * 1_048_576;
-/** An answer up to this size is never refused: it may tell what a change did. */
+const MAX_ANSWER_BYTES = { perPerson: 64 * 1_048_576, total: 192 * 1_048_576 };
+/** An answer up to this size is small. */
 const SMALL_ANSWER_BYTES = 65_536;
 /** Most exchanges one token may cost in a window. Accepted ones are shared; this bounds those refused for now. */
 const MAX_EXCHANGES_PER_TOKEN = 20;
@@ -207,6 +211,8 @@ interface Session {
   readonly personId: string;
   /** Tokens being shown live to be admitted, by hash, so requests arriving together share one exchange. */
   readonly admissions: Map<string, Promise<void>>;
+  /** Whether its client has sent anything on it since it was opened. */
+  begun: boolean;
   uploadLimit: number;
   projects: readonly string[];
   resources: ResourceController | null;
@@ -532,16 +538,25 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   };
 
   /**
-   * Words the claim an answer makes on its person's memory as it is read.
+   * Words the claim an answer makes on memory as it is read.
    *
    * @param personId - Whose answer it is.
+   * @param reads - Whether its call only reads. A change is made by the time its answer comes: refusing that
+   *   would have the assistant make it twice.
    * @param hold - The request it is held for, until its end.
    * @returns Takes the bytes about to be read, or throws when too many are held.
    */
-  const answerClaim = (personId: string, hold: RequestHold) => (bytes: number): void => {
-    const held = answerBytes.of(personId);
-    if (held > 0 && bytes > SMALL_ANSWER_BYTES && held + bytes > MAX_ANSWER_BYTES_PER_PERSON) throw new AnswersFullError();
-    hold.hold(answerBytes.take(personId, bytes));
+  const answerClaim = (personId: string, reads: boolean, hold: RequestHold): AnswerClaim => {
+    const claimed: Release[] = [];
+    return (more, total) => {
+      const full = (held: number, most: number): boolean => held > 0 && held + more > most;
+      if (reads && total > SMALL_ANSWER_BYTES && (full(answerBytes.of(personId), MAX_ANSWER_BYTES.perPerson) || full(answerBytes.total, MAX_ANSWER_BYTES.total))) {
+        // What was read of it is dropped.
+        for (const release of claimed) release();
+        throw new AnswersFullError();
+      }
+      claimed.push(hold.hold(answerBytes.take(personId, more)));
+    };
   };
 
   /**
@@ -557,7 +572,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     };
     return {
       call: async (request: AgentApiRequest, auth: AuthInfo | undefined) =>
-        working(auth, async (hold) => session.api.call(request, subjectOf(auth), hold && answerClaim(session.personId, hold)).catch(endOnRefusal)),
+        working(auth, async (hold) => session.api.call(request, subjectOf(auth), hold && answerClaim(session.personId, request.method === 'GET', hold)).catch(endOnRefusal)),
       stream: async (path: string, auth: AuthInfo | undefined, signal: AbortSignal) =>
         working(auth, async () => session.api.stream(path, subjectOf(auth), signal)),
       uploadLimit: () => session.uploadLimit,
@@ -584,9 +599,11 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * @returns False when all are in use, and none was closed.
    */
   const closeIdlest = (theirs: readonly Session[]): boolean => {
-    const idleBefore = Date.now() - (settings.listeningIdleMs ?? LISTENING_IDLE_MS);
+    const now = Date.now();
+    const idleBefore = now - (settings.listeningIdleMs ?? LISTENING_IDLE_MS);
     const [idlest] = theirs
-      .filter((session) => inUse.of(session) === 0 && (listening.of(session) === 0 || session.lastUsed <= idleBefore))
+      .filter((session) => inUse.of(session) === 0 && (session.begun || session.lastUsed <= now - BEGIN_MS))
+      .filter((session) => listening.of(session) === 0 || session.lastUsed <= idleBefore)
       .toSorted((a, b) => Math.min(listening.of(a), 1) - Math.min(listening.of(b), 1) || a.lastUsed - b.lastUsed);
     if (idlest === undefined) return false;
     closeSession(idlest);
@@ -648,6 +665,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
         grantId: grant.grantId,
         personId,
         admissions: new Map(),
+        begun: false,
         uploadLimit: grant.uploadLimit,
         projects: grant.projects,
         resources: null,
@@ -780,7 +798,11 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       // Before the session: opening it may close an idle one, which a refused request must not.
       if (hold.isOver || !takeProgress(parsed, { personId }, hold, response)) return null;
       used = true;
-      return { session: await openSession(shown, hold), parsed };
+      const session = await openSession(shown, hold);
+      // It is registered before its answer is out: until then another start must not take its place.
+      hold.hold(inUse.take(session));
+      hold.hold(inProgress.take(session));
+      return { session, parsed };
     } finally {
       if (!used) shown.api.close();
     }
@@ -800,6 +822,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const arriveOn = async (request: IncomingMessage, response: ServerResponse, caller: Caller, named: Session, hold: RequestHold): Promise<Arrived | null> => {
     const arrived = hold.hold(inUse.take(named));
     await admit(named, caller);
+    named.begun = true;
     let parsed: unknown;
     if (request.method === 'POST') {
       refuseAnnounced(request, bodyLimit);
@@ -863,6 +886,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     const hold = new RequestHold();
     watchAnswer(request, response, {
       pace: settings.answerPace ?? ANSWER_PACE,
+      listens: request.method === 'GET',
       mayBeQuiet: () => hold.isWorking || request.method === 'GET',
       ended: () => hold.end(),
     });

@@ -1,5 +1,6 @@
 /** @file Keeps an answer nobody reads from being held in memory. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 
 /** The slowest an answer may be read. */
 export interface AnswerPace {
@@ -9,10 +10,15 @@ export interface AnswerPace {
   readonly minBytesPerSecond: number;
 }
 
+/** The answers open on each connection, in the order they go out: HTTP sends the next only once one has ended. */
+const openOn = new WeakMap<Socket, AnswerWatch[]>();
+
 /** What an answer is watched by. */
 export interface AnswerWatch {
   /** The slowest it may be read. */
   readonly pace: AnswerPace;
+  /** Whether it is a listening stream, which ends by itself only at its greatest age. */
+  readonly listens: boolean;
   /**
    * Tells whether an answer with nothing waiting to be read may stay so.
    *
@@ -46,13 +52,18 @@ export class AnswersFullError extends Error {
 export function watchAnswer(request: IncomingMessage, response: ServerResponse, watch: AnswerWatch): void {
   const { socket } = request;
   const { stallMs, minBytesPerSecond } = watch.pace;
+  const open = openOn.get(socket) ?? [];
+  openOn.set(socket, open);
+  open.push(watch);
   let taken = 0;
   let stuckSince: number | null = null;
   const look = (): void => {
     const waiting = response.writableLength;
-    // An answer behind another on its connection has no socket yet: what that one's client reads is not of this.
-    const takenNow = response.socket === null ? 0 : socket.bytesWritten - socket.writableLength;
-    const stuck = waiting === 0 ? !watch.mayBeQuiet() : takenNow === taken;
+    const takenNow = socket.bytesWritten - socket.writableLength;
+    let stuck = takenNow === taken;
+    if (waiting === 0) stuck = !watch.mayBeQuiet();
+    // Behind another answer it has no socket yet. That one is watched itself, and ends, unless it only listens.
+    else if (response.socket === null) stuck = open.slice(0, open.indexOf(watch)).some((before) => before.listens);
     taken = takenNow;
     if (!stuck) stuckSince = null;
     else if (stuckSince === null) stuckSince = Date.now();
@@ -65,6 +76,7 @@ export function watchAnswer(request: IncomingMessage, response: ServerResponse, 
     if (over) return;
     over = true;
     clearInterval(timer);
+    open.splice(open.indexOf(watch), 1);
     response.off('close', end);
     socket.off('close', end);
     watch.ended();

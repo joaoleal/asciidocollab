@@ -223,11 +223,13 @@ function holdBodies(h: McpHarness, addresses: readonly string[] = ['203.0.113.1'
   return { held, answered };
 }
 
-/** The session headers of a session opened for an agent with one raw `initialize`. */
+/** The session headers of a session opened for an agent with raw messages, as a client begins one. */
 async function openSession(h: McpHarness, agent: TestAgent): Promise<Record<string, string>> {
   const opened = await post(h, h.authHeaders(agent));
   await opened.text();
-  return onSession(opened.headers.get('mcp-session-id') ?? undefined);
+  const session = onSession(opened.headers.get('mcp-session-id') ?? undefined);
+  await post(h, { ...h.authHeaders(agent), ...session }, { jsonrpc: '2.0', method: 'notifications/initialized' });
+  return session;
 }
 
 /** The notification that a call is cancelled. */
@@ -2093,6 +2095,43 @@ describe('the MCP server over Streamable HTTP', () => {
       expect(heap() - before).toBeLessThan(16 * 1_048_576);
     });
 
+    it('gives the answer of a call that changed something, however many bytes are waiting, and refuses only reads', async () => {
+      const large = Buffer.alloc(20 * 1_048_576);
+      h.api.route('GET', FILE_ROUTE, () => ({ status: 200, headers: { 'content-type': 'image/png', etag: '"sha256:00"', 'content-length': String(large.length) }, bytes: large }));
+      h.api.route('DELETE', `/projects/${PROJECT_ID}/edit-sessions/${FILE_ID}`, () => ({ status: 200, json: { done: 'x'.repeat(200_000) } }));
+      const { hostname, port } = new URL(h.localUrl);
+      const unread = async (grant: string, person: string) => {
+        const agent = h.agent(grant, undefined, person);
+        const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+        const socket = connect(Number(port), hostname);
+        socket.on('error', () => undefined);
+        socket.pause();
+        socket.write(wire('POST', headers, batchOf(4)));
+        return { headers, socket };
+      };
+      const people = await Promise.all(Array.from({ length: 4 }, async (_, index) => unread(`550e8400-e29b-41d4-a716-44665544080${index}`, `person-${index}`)));
+      await until(() => h.api.calls.filter((call) => call.url.includes('/files/')).length === 16);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
+      const other = h.agent(OTHER_GRANT, undefined, 'person-other');
+      const others = { ...h.authHeaders(other), ...(await openSession(h, other)) };
+      const read = await post(h, others, readFile(1));
+      const told = await read.text();
+      const small = await statusOn(h, others);
+      const change = { projectId: PROJECT_ID, sessionId: FILE_ID };
+      const written = await Promise.all(
+        [others, people[0]?.headers ?? {}].map(async (headers) => {
+          const response = await post(h, headers, { jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'close_edit_session', arguments: change } });
+          return response.text();
+        }),
+      );
+      for (const { socket } of people) socket.destroy();
+
+      expect(told.slice(0, 500)).toContain('waiting to be read');
+      expect(small).toBe(200);
+      for (const text of written) expect(text.slice(0, 500)).toContain('xxxx');
+    });
+
     it('holds only so many bytes of one person’s answers, telling the assistant to read first, while others are served', async () => {
       const large = Buffer.alloc(20 * 1_048_576);
       h.api.route('GET', FILE_ROUTE, () => ({ status: 200, headers: { 'content-type': 'image/png', etag: '"sha256:00"', 'content-length': String(large.length) }, bytes: large }));
@@ -2119,13 +2158,36 @@ describe('the MCP server over Streamable HTTP', () => {
         return text.length > large.length;
       });
 
-      expect(told).toContain('waiting to be read');
+      expect(told.slice(0, 500)).toContain('waiting to be read');
       expect(small).toBe(200);
       expect(served.length).toBeGreaterThan(large.length);
     });
   });
 
   describe('at the most sessions a grant or person may hold', () => {
+    it('gives neither of two starts at once a session the other took, with all but one of the grant’s in use', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxSessionsPerPerson: 60, maxConcurrentRequestsPerPerson: 60 });
+      meRoute(h);
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const calls: Promise<Response>[] = [];
+      for (let used = 0; used < 9; used += 1) calls.push(post(h, { ...h.authHeaders(agent), ...(await openSession(h, agent)) }, readFile(used)));
+      await until(() => reads.begun === 9);
+
+      const starts = await Promise.all([post(h, h.authHeaders(agent)), post(h, h.authHeaders(agent))]);
+      const afterwards = await post(h, h.authHeaders(agent));
+      const works = await Promise.all(
+        starts.filter((start) => start.status === 200).map(async (start) => statusOn(h, { ...h.authHeaders(agent), ...onSession(start.headers.get('mcp-session-id') ?? undefined) })),
+      );
+      reads.release();
+      await Promise.all(calls);
+
+      expect(starts.map((start) => start.status).toSorted((a, b) => a - b)).toEqual([200, 503]);
+      expect(afterwards.status).toBe(503);
+      expect(works).toEqual([200]);
+    });
+
     it('starts thirty times in a row without ending a session, closing the grant’s own idle ones and nobody else’s', async () => {
       const other = h.agent(OTHER_GRANT, undefined, 'person-other');
       const others = { ...h.authHeaders(other), ...(await openSession(h, other)) };

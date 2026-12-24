@@ -21,7 +21,7 @@ describe('the watch on an answer', () => {
     ended = [];
     server = createServer((request, response) => {
       let quiet = false;
-      watchAnswer(request, response, { pace: PACE, mayBeQuiet: () => quiet, ended: () => ended.push(request.url ?? '') });
+      watchAnswer(request, response, { pace: PACE, listens: request.url === '/stream', mayBeQuiet: () => quiet, ended: () => ended.push(request.url ?? '') });
       quiet = answer(request, response);
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -61,6 +61,32 @@ describe('the watch on an answer', () => {
     await pause(600);
 
     expect(ended).toEqual(['/orphan']);
+  });
+
+  it('leaves one alone that waits behind an answer still going out, until that has ended', async () => {
+    await serve(['/long', '/behind'], (request, response) => {
+      if (request.url === '/behind') {
+        response.end('x'.repeat(100_000));
+        return true;
+      }
+      const more = setInterval(() => response.write('part of an answer'), 40);
+      setTimeout(() => {
+        clearInterval(more);
+        response.end();
+      }, 700);
+      return true;
+    });
+    let received = 0;
+    client.on('data', (bytes: Buffer) => {
+      received += bytes.length;
+    });
+    await pause(600);
+    const before = [...ended];
+    await pause(300);
+
+    expect(before).toEqual([]);
+    expect(received).toBeGreaterThan(100_000);
+    expect(ended).toEqual(['/long', '/behind']);
   });
 
   it('closes one waiting behind a stream that goes on, whatever is read of that stream', async () => {

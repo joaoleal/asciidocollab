@@ -124,8 +124,11 @@ export function tokenHash(token: string): Buffer {
   return createHash('sha256').update(token).digest();
 }
 
-/** Takes the bytes of an answer about to be read into memory, or throws to have it left unread. */
-export type AnswerClaim = (bytes: number) => void;
+/**
+ * Takes the bytes of an answer about to be read into memory, or throws to have the rest left unread. It is
+ * told how many more there are, and how many that makes for this answer.
+ */
+export type AnswerClaim = (more: number, total: number) => void;
 
 /**
  * Reads a body up to a limit, refusing a larger one as soon as it is known to be larger.
@@ -145,7 +148,7 @@ async function boundedBody(response: Response, limit: number, claim: AnswerClaim
   const admit = (total: number): void => {
     if (total > limit) throw new Error('The agent interface answer is too large');
     if (total <= claimed) return;
-    claim(total - claimed);
+    claim(total - claimed, total);
     claimed = total;
   };
   try {
