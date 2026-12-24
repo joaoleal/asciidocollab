@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
+import { AGENT_CHANGE_TEXT_MAX_LEN, DECIDED_SUGGESTIONS_MAX, UNDO_ACCEPT_BODY_MAX_BYTES, undoAcceptSuggestionsSchema } from '@asciidocollab/shared';
 import { UNDO_OFFER_MS, useSuggestionAccept, type SeenSuggestion } from '@/hooks/use-suggestion-accept';
 
 const AT = '2026-12-20T12:00:00.000Z';
@@ -106,6 +107,53 @@ describe('accepting', () => {
     expect(bodyOf(3)).toMatchObject({ changes: { length: 200, 0: { range: 's0' } } });
     expect(result.current.notice).toEqual({ kind: 'undone', undone: 200, left: 1, error: null });
     expect(result.current.canUndo).toBe(false);
+  });
+
+  it.each([
+    ['plain letters', 'a', 14],
+    ['letters of three bytes', '語', 40],
+    ['characters JSON writes with six', '\u0001', 100],
+  ])('splits an undo of the longest texts of %s to fit what the server takes, losing none', async (_what, character, requests) => {
+    const long = character.repeat(AGENT_CHANGE_TEXT_MAX_LEN);
+    const ids = Array.from({ length: DECIDED_SUGGESTIONS_MAX }, (_, index) => `s${index}`);
+    const landed = ids.map((id) => ({ id, fileId: 'f1', range: id, text: long, replaced: long }));
+    // Read as they are sent: together these bodies are too large to keep.
+    const sent: { bytes: number; ranges: string[] }[] = [];
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/accept')) return answer({ accepted: landed, acceptedFiles: [], outdated: [], skipped: [] });
+      const body = String(init.body);
+      sent.push({ bytes: Buffer.byteLength(body, 'utf8'), ranges: [...body.matchAll(/"range":"(s\d+)"/g)].map(([, range]) => range) });
+      return answer({ undone: sent.at(-1)?.ranges.length, left: [] });
+    });
+    const result = start();
+    await act(() => result.current.accept(seen(...ids)));
+    await act(() => result.current.undo());
+    fetchMock.mockReset();
+    expect(Math.max(...sent.map(({ bytes }) => bytes))).toBeLessThanOrEqual(UNDO_ACCEPT_BODY_MAX_BYTES);
+    expect(sent.toReversed().flatMap(({ ranges }) => ranges)).toEqual(ids);
+    expect(sent).toHaveLength(requests);
+    expect(result.current.notice).toEqual({ kind: 'undone', undone: ids.length, left: 0, error: null });
+  });
+
+  it('sends an undo that takes exactly what the server allows in one request, and one byte more in two', async () => {
+    const id = '550e8400-e29b-41d4-a716-446655440005';
+    const undoOf = async (extra: number) => {
+      const changes = Array.from({ length: 40 }, () => ({ fileId: id, range: 'AAEC', expected: 'x'.repeat(200_000), replacement: '' }));
+      const rest = UNDO_ACCEPT_BODY_MAX_BYTES - Buffer.byteLength(JSON.stringify({ changes }), 'utf8') + extra;
+      changes[0].replacement = 'y'.repeat(rest / 2);
+      changes[1].replacement = 'y'.repeat(rest - Math.floor(rest / 2));
+      expect(undoAcceptSuggestionsSchema.safeParse({ changes }).success).toBe(true);
+      const landed = changes.map(({ fileId, range, expected, replacement }) => ({ id, fileId, range, text: expected, replaced: replacement }));
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValueOnce(answer({ accepted: landed, acceptedFiles: [], outdated: [], skipped: [] }));
+      fetchMock.mockResolvedValue(answer({ undone: 1, left: [] }));
+      const result = start();
+      await act(() => result.current.accept(seen('s1')));
+      await act(() => result.current.undo());
+      return fetchMock.mock.calls.length - 1;
+    };
+    expect(await undoOf(0)).toBe(1);
+    expect(await undoOf(1)).toBe(2);
   });
 
   it.each([

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DECIDED_SUGGESTIONS_MAX,
+  UNDO_ACCEPT_BODY_MAX_BYTES,
   type AcceptSuggestionsResultDto,
   type SuggestionDto,
   type UndoAcceptSuggestionsInput,
@@ -57,6 +58,35 @@ type UndoChange = UndoAcceptSuggestionsInput['changes'][number];
 function inBatches<T>(items: readonly T[]): T[][] {
   const batches: T[][] = [];
   for (let start = 0; start < items.length; start += DECIDED_SUGGESTIONS_MAX) batches.push(items.slice(start, start + DECIDED_SUGGESTIONS_MAX));
+  return batches;
+}
+
+/** Counts the bytes a value takes in a request body: JSON escapes some characters, and UTF-8 needs several bytes for others. */
+function bodyBytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length;
+}
+
+/**
+ * Splits an undo into requests the server takes, by number of changes and by the bytes their texts need.
+ *
+ * @param changes - The accepted changes, in order.
+ * @returns The batches, in order.
+ */
+function inUndoBatches(changes: readonly UndoChange[]): UndoChange[][] {
+  const envelope = bodyBytes({ changes: [] });
+  const batches: UndoChange[][] = [];
+  let taken = 0;
+  for (const change of changes) {
+    const size = bodyBytes(change);
+    const batch = batches.at(-1);
+    if (batch !== undefined && batch.length < DECIDED_SUGGESTIONS_MAX && taken + ','.length + size <= UNDO_ACCEPT_BODY_MAX_BYTES) {
+      batch.push(change);
+      taken += ','.length + size;
+    } else {
+      batches.push([change]);
+      taken = envelope + size;
+    }
+  }
   return batches;
 }
 
@@ -193,7 +223,7 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
         if (changes.length === 0) return;
         endOffer();
         // The last ones go first, as the server does within a request, so neighbouring changes come apart in order.
-        const batches = inBatches(changes).toReversed();
+        const batches = inUndoBatches(changes).toReversed();
         const { answers, error } = await sendBatches(batches, (batch) => suggestionsApi.undoAccept(projectId, { changes: batch }));
         // What got no answer can be undone again: the server leaves alone whatever is no longer as it was accepted.
         const unanswered = batches.slice(answers.length).toReversed().flat();

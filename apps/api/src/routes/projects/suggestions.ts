@@ -14,6 +14,7 @@ import {
 } from '@asciidocollab/domain';
 import type { DomainError, ReviewQueueItem, SkippedSuggestion, SuggestionVersion } from '@asciidocollab/domain';
 import {
+  UNDO_ACCEPT_BODY_MAX_BYTES,
   createSuggestionSchema,
   decideSuggestionsSchema,
   rejectSuggestionsSchema,
@@ -47,9 +48,6 @@ const CURSOR = String.raw`^\d{15}_[\da-f-]{36}$`;
 
 /** Most bytes a person's suggestion may take: the passage and its new text, 256 KiB each, as JSON. */
 const SUGGESTION_BODY_MAX_BYTES = 2 * 1024 * 1024;
-
-/** Most bytes an undo may take; it carries the texts of every change the accept made. */
-const UNDO_BODY_MAX_BYTES = 8 * 1024 * 1024;
 
 /** Most values a body may hold: an undo of 200 changes has about a thousand. */
 const BODY_MAX_VALUES = 5000;
@@ -284,7 +282,7 @@ export async function suggestionRoutes(app: FastifyInstance): Promise<void> {
 
   app.post<{ Params: { projectId: string }; Body: unknown }>(
     '/projects/:projectId/suggestions/undo-accept',
-    { onRequest: requireAuth, schema, bodyLimit: UNDO_BODY_MAX_BYTES, config: { rateLimit: routeRateLimit(limits.suggestionUndoAccept) } },
+    { onRequest: requireAuth, schema, bodyLimit: UNDO_ACCEPT_BODY_MAX_BYTES, config: { rateLimit: routeRateLimit(limits.suggestionUndoAccept) } },
     async (request, reply): Promise<UndoAcceptSuggestionsResultDto | FastifyReply> => {
       const parsed = undoAcceptSuggestionsSchema.safeParse(request.body);
       if (!parsed.success || !parsed.data.changes.every(({ fileId }) => UUID_V4.test(fileId))) {

@@ -254,6 +254,12 @@ export const rejectSuggestionsSchema = z
 /** A parsed reject request. */
 export type RejectSuggestionsInput = z.infer<typeof rejectSuggestionsSchema>;
 
+/**
+ * Most UTF-8 bytes one undo request may take as JSON. The API refuses more, and the browser splits an undo to fit; a
+ * single change, two texts of the longest length in any characters, always fits.
+ */
+export const UNDO_ACCEPT_BODY_MAX_BYTES = 8 * 1024 * 1024;
+
 /** Body of `POST /projects/:projectId/suggestions/undo-accept`: the changes the accept notice reported. */
 export const undoAcceptSuggestionsSchema = z
   .object({
