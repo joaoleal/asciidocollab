@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select } from "@/components/ui/select";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { AgentActivityPanel } from "@/components/agents/agent-activity-panel";
@@ -129,16 +130,20 @@ function GrantProjects({ grantId }: { grantId: string }) {
           {error}
         </p>
       )}
-      <ul className="space-y-1 text-sm" aria-label="Its projects">
-        {projects.map((project) => (
-          <li key={project.id} className="flex items-center gap-2">
-            <span className={project.removedAt === null ? "" : "text-muted-foreground line-through"}>{project.name}</span>
-            {project.removedAt !== null && (
-              <span className="text-xs text-muted-foreground">removed {when(project.removedAt)}</span>
-            )}
-          </li>
-        ))}
-      </ul>
+      {projects.length > 0 && (
+        <ScrollArea className="max-h-64 rounded-md border">
+          <ul className="divide-y text-sm" aria-label="Its projects">
+            {projects.map((project) => (
+              <li key={project.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                <span className={project.removedAt === null ? "" : "text-muted-foreground line-through"}>{project.name}</span>
+                {project.removedAt !== null && (
+                  <span className="text-xs text-muted-foreground">removed {when(project.removedAt)}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </ScrollArea>
+      )}
       {loading && <p className="text-sm text-muted-foreground">Loading its projects…</p>}
       {!loading && projects.length === 0 && error === null && (
         <p className="text-sm text-muted-foreground">No project matches.</p>

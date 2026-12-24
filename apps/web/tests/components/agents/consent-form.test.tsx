@@ -214,7 +214,7 @@ describe('ConsentForm', () => {
     expect(await screen.findByLabelText('Book')).toBeEnabled();
     expect(screen.getByLabelText('Diary')).toBeDisabled();
     expect(screen.getByLabelText('Diary').closest('li')).toHaveTextContent('Diaryowner · Agents are off · Settings');
-    expect(screen.getByText('0 of 2 selected')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Selected (0)' })).toBeInTheDocument();
   });
 
   it('adds the projects shown to the ones chosen in another search', async () => {
@@ -227,7 +227,55 @@ describe('ConsentForm', () => {
     fireEvent.change(screen.getByLabelText('Search projects'), { target: { value: 'guides' } });
     await screen.findByLabelText('Guide');
     fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }));
-    expect(screen.getByText('2 of 2 selected')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Selected (2)' })).toBeInTheDocument();
+  });
+
+  it('shows the chosen projects by themselves, whatever was searched since, and clears them', async () => {
+    serve({
+      '/auth/me/agent-consent/projects': async (url) => {
+        const q = new URL(url, 'http://localhost').searchParams.get('q');
+        return json(q === 'gui' ? { data: [project('p9', 'Guides')], total: 1, nextCursor: null } : PROJECTS);
+      },
+    });
+    render(<ConsentForm requestId="req-1" />);
+    fireEvent.click(await screen.findByLabelText('Book'));
+    fireEvent.change(screen.getByLabelText('Search projects'), { target: { value: 'gui' } });
+    await screen.findByLabelText('Guides');
+    expect(screen.queryByLabelText('Book')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Search projects'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Selected (1)' }));
+    const list = screen.getByRole('list', { name: 'Your projects' });
+    expect(within(list).getAllByRole('checkbox')).toEqual([screen.getByLabelText('Book')]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(screen.getByText('No project is selected yet.')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Selected (0)' })).toBeInTheDocument();
+  });
+
+  it('says how many of a hundred projects are shown, and adds the rest on request', async () => {
+    const hundred = Array.from({ length: 100 }, (_, index) => project(`p${index}`, `Project ${index}`));
+    serve({
+      '/auth/me/agent-consent/projects': async (url) => {
+        const next = new URL(url, 'http://localhost').searchParams.get('cursor') !== null;
+        return json({ data: next ? hundred.slice(50) : hundred.slice(0, 50), total: 100, nextCursor: next ? null : 'c1' });
+      },
+    });
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByText('50 of 100 projects shown')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show more projects' }));
+    expect(await screen.findByText('100 projects')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }));
+    expect(screen.getByRole('radio', { name: 'Selected (100)' })).toBeInTheDocument();
+  });
+
+  it('asks the server once for a search typed without a pause', async () => {
+    const fetchMock = serve();
+    render(<ConsentForm requestId="req-1" />);
+    const search = await screen.findByLabelText('Search projects');
+    for (const typed of ['g', 'gu', 'gui']) fireEvent.change(search, { target: { value: typed } });
+    const searches = () => fetchMock.mock.calls.map(([url]) => new URL(String(url), 'http://localhost').searchParams.get('q')).filter(Boolean);
+    await waitFor(() => expect(searches()).toEqual(['gui']));
   });
 
   it('keeps Allow disabled until a project is chosen, then sends the narrowed decision and follows the redirect', async () => {
@@ -238,7 +286,7 @@ describe('ConsentForm', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/oauth/authorize/decision'))).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }));
-    expect(screen.getByText('1 of 2 selected')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Selected (1)' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
 
     await waitFor(() => expect(navigateTo).toHaveBeenCalledWith('https://agent.example.com/cb?code=abc'));
@@ -305,7 +353,7 @@ describe('ConsentForm', () => {
     await act(async () => answers.b.settle(json({ data: [project('p3', 'Bible')], total: 7, nextCursor: 'p3' })));
     expect(screen.getByLabelText('Book')).toBeInTheDocument();
     expect(screen.queryByLabelText('Bible')).not.toBeInTheDocument();
-    expect(screen.getByText('0 of 1 selected')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Selected (0)' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Show more projects' })).not.toBeInTheDocument();
   });
 
@@ -325,7 +373,7 @@ describe('ConsentForm', () => {
     expect(await screen.findByLabelText('Xylophone')).toBeInTheDocument();
     await act(async () => more.settle(json({ data: [project('p2', 'Atlas')], total: 2, nextCursor: null })));
     expect(screen.queryByLabelText('Atlas')).not.toBeInTheDocument();
-    expect(screen.getByText('0 of 1 selected')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Selected (0)' })).toBeInTheDocument();
   });
 
   it('shows no error from a search that was replaced before it failed', async () => {

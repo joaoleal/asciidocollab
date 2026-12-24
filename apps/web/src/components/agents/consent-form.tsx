@@ -1,33 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Bot, ShieldAlert, TriangleAlert } from "lucide-react";
 import type { AgentConsentDto } from "@asciidocollab/shared";
 import { PermissionChoices } from "@/components/agents/agent-permissions";
+import { ConsentProjectPicker, type ChosenProjects } from "@/components/agents/consent-project-picker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SegmentedControl } from "@/components/ui/segmented-control";
-import { settingsSection } from "@/components/settings/sections";
 import { agentsApi } from "@/lib/api/agents";
-import type { ConsentableProject } from "@/lib/api/agents";
 import { navigateTo } from "@/lib/navigate";
-import { usePagedList } from "@/hooks/use-paged-list";
 
 /** The scopes ticked before the user chooses: reading and suggesting only. */
 const PRESELECTED_SCOPES: ReadonlySet<string> = new Set(["projects:read", "files:read", "review:read", "review:write"]);
-
-/** Why a project cannot be chosen, in words. */
-const UNAVAILABLE_WORDS: Readonly<Record<string, string>> = {
-  project_policy: "Agents are off",
-  client_not_allowed: "Allows only other agents",
-};
-
-/** The project settings section that turns agents on, by the name its navigation shows. */
-const AGENTS_SECTION_NAME = settingsSection("agents").label;
-
-type PolicyFilter = "allowing" | "all";
 
 /** Props of the consent form. */
 interface ConsentFormProperties {
@@ -44,16 +30,6 @@ interface ConsentFormProperties {
  */
 function failureMessage(error: unknown, what: string): string {
   return error instanceof Error && error.message !== "" ? `Could not load ${what}: ${error.message}` : `Could not load ${what}.`;
-}
-
-/**
- * Says the project list failed to load.
- *
- * @param error - What the request threw.
- * @returns The sentence shown above the list.
- */
-function describeProjectsFailure(error: unknown): string {
-  return failureMessage(error, "your projects");
 }
 
 /**
@@ -158,9 +134,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
   const [details, setDetails] = useState<AgentConsentDto | null>(null);
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const [scopes, setScopes] = useState<Set<string>>(new Set());
-  const [query, setQuery] = useState("");
-  const [policy, setPolicy] = useState<PolicyFilter>("allowing");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<ChosenProjects>(new Map());
   const [paths, setPaths] = useState("");
   const [expiry, setExpiry] = useState("");
   const [allowEditors, setAllowEditors] = useState(false);
@@ -186,28 +160,6 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
     };
   }, [requestId]);
 
-  const fetchProjects = useCallback(
-    (cursor: string | null) => agentsApi.consentableProjects(requestId, query, policy, cursor),
-    [requestId, query, policy],
-  );
-  const {
-    items: projects,
-    total,
-    hasMore,
-    loading: projectsLoading,
-    error: projectsError,
-    showMore,
-  } = usePagedList<ConsentableProject>(fetchProjects, describeProjectsFailure);
-
-  const choosable = useMemo(() => projects.filter((project) => project.unavailable === null), [projects]);
-
-  function toggle(set: Set<string>, value: string, on: boolean): Set<string> {
-    const next = new Set(set);
-    if (on) next.add(value);
-    else next.delete(value);
-    return next;
-  }
-
   async function decide(approve: boolean) {
     if (details === null) return;
     setDecisionError(null);
@@ -227,7 +179,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
         requestId,
         approve,
         scopes: details.scopes.filter((scope) => scopes.has(scope)),
-        projects: [...selected],
+        projects: [...selected.keys()],
         paths: paths
           .split("\n")
           .map((line) => line.trim())
@@ -265,7 +217,6 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
     );
   }
 
-  const noneAllowing = policy === "allowing" && query.trim() === "";
   const nameClaimed = details.agent.identity === "claimed";
   let allowReason: string | null = null;
   if (scopes.size === 0) allowReason = "Choose at least one permission";
@@ -297,113 +248,22 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
         <PermissionChoices
           offered={details.scopes}
           chosen={scopes}
-          onToggle={(scope, on) => setScopes((current) => toggle(current, scope, on))}
+          onToggle={(scope, on) =>
+            setScopes((current) => {
+              const next = new Set(current);
+              if (on) next.add(scope);
+              else next.delete(scope);
+              return next;
+            })
+          }
         />
 
-        <fieldset className="space-y-2">
-          <legend className="mb-2 text-sm font-medium">Projects</legend>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="min-w-48 flex-1">
-              <Input
-                className="h-9"
-                aria-label="Search projects"
-                placeholder="Search projects"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
-            <SegmentedControl<PolicyFilter>
-              label="Which projects"
-              size="form"
-              kind="radio"
-              value={policy}
-              onChange={setPolicy}
-              options={[
-                { value: "allowing", label: "Allowing agents" },
-                { value: "all", label: "All" },
-              ]}
-            />
-          </div>
-          <div className="flex items-center justify-between text-sm text-muted-foreground">
-            <span>
-              {selected.size} of {total} selected
-            </span>
-            <Button
-              size="toolbar"
-              variant="ghost"
-              disabledReason={choosable.length === 0 ? "No project here can be chosen" : null}
-              onClick={() => setSelected((current) => new Set([...current, ...choosable.map((project) => project.id)]))}
-            >
-              Select all shown
-            </Button>
-          </div>
-          {projectsError !== null && (
-            <p role="alert" className="text-sm text-destructive">
-              {projectsError}
-            </p>
-          )}
-          <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2" aria-label="Your projects">
-            {projects.map((project) => (
-              <li key={project.id} className="flex items-start gap-3">
-                <input
-                  type="checkbox"
-                  id={`project-${project.id}`}
-                  checked={selected.has(project.id)}
-                  disabled={project.unavailable !== null}
-                  onChange={(event) => setSelected((current) => toggle(current, project.id, event.target.checked))}
-                  className="mt-0.5 h-4 w-4 shrink-0 rounded border"
-                />
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <Label htmlFor={`project-${project.id}`} className="block leading-5">
-                    {project.name}
-                  </Label>
-                  <p className="text-sm text-muted-foreground">
-                    {project.role} ·{" "}
-                    {project.unavailable === null
-                      ? project.policyMode.toLowerCase().replaceAll("_", " ")
-                      : (UNAVAILABLE_WORDS[project.unavailable] ?? project.unavailable.replaceAll("_", " "))}
-                    {project.unavailable !== null && project.role === "owner" && (
-                      <>
-                        {" · "}
-                        <a
-                          href={`/dashboard/projects/${encodeURIComponent(project.id)}/settings?section=agents`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`Settings of ${project.name}, opens in a new tab`}
-                          className="underline underline-offset-2"
-                        >
-                          Settings
-                        </a>
-                      </>
-                    )}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-          {projectsLoading && <p className="text-sm text-muted-foreground">Loading projects…</p>}
-          {!projectsLoading && projects.length === 0 && projectsError === null && (
-            noneAllowing ? (
-              <div className="space-y-2 text-sm">
-                <p className="font-medium">None of your projects allows {nameClaimed ? "this program" : details.agent.name} yet.</p>
-                <p>
-                  In a project&apos;s settings, under {AGENTS_SECTION_NAME}, its owner can turn agents on, or add this program if the project
-                  allows only some. Show all your projects to see what each one needs.
-                </p>
-                <Button size="compact" variant="outline" onClick={() => setPolicy("all")}>
-                  Show all projects
-                </Button>
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">No project matches.</p>
-            )
-          )}
-          {hasMore && (
-            <Button size="compact" variant="outline" busy={projectsLoading} onClick={showMore}>
-              Show more projects
-            </Button>
-          )}
-        </fieldset>
+        <ConsentProjectPicker
+          requestId={requestId}
+          agentWords={nameClaimed ? "this program" : details.agent.name}
+          chosen={selected}
+          onChange={setSelected}
+        />
 
         <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
           <div className="space-y-1">

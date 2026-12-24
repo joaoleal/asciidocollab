@@ -11,6 +11,7 @@ import { AppDialog } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { agentsApi, type ChangedGrant, type OwnAgentGrant, type OwnGrantProject } from "@/lib/api/agents";
 
 /** Reads every project the grant still covers, page after page. */
@@ -33,8 +34,6 @@ interface KeepListProperties {
   options: readonly { value: string; label: string }[];
   /** What it loses. */
   removed: ReadonlySet<string>;
-  /** How many columns they take where there is room. */
-  columns: 1 | 2;
   /**
    * Called after a tick changed.
    *
@@ -44,14 +43,14 @@ interface KeepListProperties {
 }
 
 /** A tick per thing the agent has; clearing one takes it away. */
-function KeepList({ legend, options, removed, columns, onChange }: KeepListProperties) {
+function KeepList({ legend, options, removed, onChange }: KeepListProperties) {
   const prefix = useId();
   return (
     <fieldset>
       <legend className="mb-2 text-sm font-medium">{legend}</legend>
-      <div className={columns === 2 ? "grid gap-x-6 gap-y-2 sm:grid-cols-2" : "space-y-2"}>
+      <ScrollArea className="max-h-64 divide-y rounded-md border">
         {options.map(({ value, label }) => (
-          <div key={value} className="flex items-center gap-2">
+          <div key={value} className="flex items-center gap-3 px-3 py-2">
             <input
               type="checkbox"
               id={`${prefix}-${value}`}
@@ -69,7 +68,7 @@ function KeepList({ legend, options, removed, columns, onChange }: KeepListPrope
             </Label>
           </div>
         ))}
-      </div>
+      </ScrollArea>
     </fieldset>
   );
 }
@@ -187,7 +186,7 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
       />
       <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
         {limited ? (
-          <KeepList legend="Paths" options={grant.pathPatterns.map((path) => ({ value: path, label: path }))} removed={removedPaths} columns={1} onChange={setRemovedPaths} />
+          <KeepList legend="Paths" options={grant.pathPatterns.map((path) => ({ value: path, label: path }))} removed={removedPaths} onChange={setRemovedPaths} />
         ) : (
           <div className="space-y-1">
             <Label htmlFor={`${id}-paths`}>Only these paths</Label>
@@ -215,7 +214,6 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
           legend="Projects"
           options={projects.map((project) => ({ value: project.id, label: project.name }))}
           removed={removedProjects}
-          columns={2}
           onChange={setRemovedProjects}
         />
       )}
