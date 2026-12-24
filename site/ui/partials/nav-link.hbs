@@ -1,0 +1,2 @@
+{{!-- nosemgrep: generic.html-templates.security.var-in-href.var-in-href -- the address is a page of this site, written by Antora at build time --}}
+<a href="{{{relativize ./url}}}" aria-current="{{#if (eq ./url @root.page.url)}}page{{else}}false{{/if}}">{{{./content}}}</a>

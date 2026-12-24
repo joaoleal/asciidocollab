@@ -12,6 +12,7 @@
   </article>
   {{#if page.next}}
   <nav class="pager" aria-label="Next page">
+    {{!-- nosemgrep: generic.html-templates.security.var-in-href.var-in-href -- the address is a page of this site, written by Antora at build time --}}
     <a href="{{{relativize page.next.url}}}">Next: {{{page.next.content}}}</a>
   </nav>
   {{/if}}

@@ -8,20 +8,20 @@
       <ul>
         {{#each page.navigation}}
         {{#each ./items}}
-        <li{{#if ./items}} class="has-menu"{{/if}}>
-          {{#if ./items}}
+        {{#if ./items}}
+        <li class="has-menu">
           <details>
             <summary>{{{./content}}}</summary>
             <ul class="menu">
               {{#each ./items}}
-              <li><a href="{{{relativize ./url}}}"{{#if (eq ./url @root.page.url)}} aria-current="page"{{/if}}>{{{./content}}}</a></li>
+              <li>{{> nav-link}}</li>
               {{/each}}
             </ul>
           </details>
-          {{else}}
-          <a href="{{{relativize ./url}}}"{{#if (eq ./url @root.page.url)}} aria-current="page"{{/if}}>{{{./content}}}</a>
-          {{/if}}
         </li>
+        {{else}}
+        <li>{{> nav-link}}</li>
+        {{/if}}
         {{/each}}
         {{/each}}
         <li><a href="https://github.com/asciidocollab/asciidocollab">GitHub</a></li>
