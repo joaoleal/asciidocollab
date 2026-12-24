@@ -29,10 +29,10 @@ const NO_FILTERS: OwnAgentGrantFilters = { query: "", state: "CONNECTED", policy
 const ENDS_SOON_MS = 7 * 86_400_000;
 
 const POLICY_OPTIONS = [
-  { value: "", label: "Any project policy" },
-  { value: "ALLOWED", label: "Projects allowing agents" },
-  { value: "SUGGEST_ONLY", label: "Projects allowing suggestions only" },
-  { value: "DISABLED", label: "Projects with agents off" },
+  { value: "", label: "Any policy" },
+  { value: "ALLOWED", label: "Agents allowed" },
+  { value: "SUGGEST_ONLY", label: "Suggestions only" },
+  { value: "DISABLED", label: "Agents off" },
 ] as const;
 
 const COVERAGE_OPTIONS = [
@@ -166,15 +166,17 @@ function GrantProjects({ grantId, coveredCount }: { grantId: string; coveredCoun
       {!loading && projects.length === 0 && error === null && (
         <p className="text-sm text-muted-foreground">No project matches.</p>
       )}
-      {!loading && projects.length > 0 && (
-        <p className="text-sm text-muted-foreground">
-          {complete ? `${coveredCount} covered, ${Math.max(0, total - coveredCount)} removed` : `${projectWords(total)} found`}
-        </p>
-      )}
-      {hasMore && (
-        <Button size="compact" variant="outline" busy={loading} onClick={showMore}>
-          Show more of its projects
-        </Button>
+      {projects.length > 0 && (
+        <div className="flex min-h-6 flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground">
+            {complete ? `${coveredCount} covered, ${Math.max(0, total - coveredCount)} removed` : `${projectWords(total)} found`}
+          </p>
+          {hasMore && (
+            <Button size="compact" variant="outline" busy={loading} onClick={showMore}>
+              Show more of its projects
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );
