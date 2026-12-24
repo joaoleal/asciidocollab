@@ -4,7 +4,8 @@
 #
 # Multi-stage, with one runtime image per service. The build-only stages are
 # shared, so the workspace compiles once. A runtime image must not contain another
-# service, the monorepo source, dev dependencies or a compiler toolchain.
+# service, the monorepo source or a compiler toolchain. Only migrate has dev
+# dependencies, because it needs the Prisma CLI.
 #
 #   target: migrate     → one-shot job: applies the Prisma schema, then exits
 #   target: api         → apps/api         (Fastify REST + internal auth server)
@@ -131,9 +132,9 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
 RUN pnpm --filter @asciidocollab/web build
 
 # ─── Production dependency trees, one per service ─────────────────────────────
-# Each is a production-only install filtered to one service and its workspace
-# dependencies, so dev dependencies are never present. `deploy` with the hoisted
-# linker then writes a flat, self-contained node_modules without links into .pnpm.
+# Each is an install filtered to one service and its workspace dependencies, without
+# dev dependencies except in prod-db. `deploy` with the hoisted linker then writes a
+# flat, self-contained node_modules without links into .pnpm.
 #
 # The deploys set `inject-workspace-packages` because without it pnpm only offers
 # `--legacy`, which ignores pnpm-lock.yaml and installs the newest version every
@@ -200,7 +201,8 @@ RUN pnpm --filter @asciidocollab/db --config.inject-workspace-packages=true --no
 # ─── Runtime base: no toolchain, non-root ─────────────────────────────────────
 FROM base AS runtime
 ENV NODE_ENV=production
-# openssl for Prisma's schema engine; ca-certificates for outbound TLS.
+# openssl for Prisma's schema engine; ca-certificates for outbound TLS
+# (SMTP, breach checks).
 # tini runs as PID 1: it forwards signals to Node and reaps zombie processes.
 RUN apk add --no-cache openssl ca-certificates tini libc6-compat
 # Non-root by default, so a stage without a USER line of its own is not a root

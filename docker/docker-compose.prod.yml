@@ -120,10 +120,11 @@ services:
       ASCIIDOCOLLAB_API_FRONTEND_URL: https://${ADC_DOMAIN:?run ./docker/generate-secrets.sh first}
       ASCIIDOCOLLAB_API_CORS_ORIGINS: https://${ADC_DOMAIN}
 
-      # Must stay off: Caddy terminates TLS and redirects public HTTP traffic to
-      # HTTPS. With the api's own redirect on, web's server rendering calls
-      # http://api:4000, is sent to https://api:4000 and fails the TLS handshake,
-      # because that port speaks plain HTTP.
+      # Must stay set and off: apps/api/config/production.yaml turns it on, while
+      # Caddy already terminates TLS and redirects public HTTP traffic to HTTPS. With
+      # the api's own redirect on, web's server rendering calls http://api:4000, is
+      # sent to https://api:4000 and fails the TLS handshake, because that port speaks
+      # plain HTTP.
       ASCIIDOCOLLAB_API_HTTPS_REDIRECT: "false"
 
       # Whose X-Forwarded-For and X-Forwarded-Proto the api believes: only Caddy's and
@@ -339,9 +340,9 @@ services:
     stop_grace_period: 60s
 
   # ─── Git worker ─────────────────────────────────────────────────────────────
-  # The only service that runs git and talks to GitHub, GitLab or Bitbucket. It has its own outbound
-  # network and is not on `edge`, so nothing reaches it from outside. The worker refuses every host that
-  # is not allowed; git-worker-egress-policy.md adds the same rule at the network layer.
+  # The only service that runs git and calls the repository APIs of GitHub, GitLab or Bitbucket; the api
+  # calls those providers only for OAuth sign-in. It has its own outbound network and is not on `edge`,
+  # so nothing reaches it from outside. The worker refuses every host that is not allowed; git-worker-egress-policy.md adds the same rule at the network layer.
   # Never scale this service with --scale: the copies would share one worker identity. CONFIGURATION.md,
   # "Several git workers", explains how to run a second one.
   git-worker:
@@ -640,8 +641,8 @@ networks:
   backend:
     internal: true
   # Traffic between the proxy and the applications, plus outbound access for SMTP,
-  # ACME, breach-check lookups and the page an assistant's program identifies itself
-  # with (HTTPS, only to public addresses). The /24 is fixed because the api and mcp
+  # ACME, breach-check lookups, the git providers' OAuth token endpoints and the page
+  # an assistant's program identifies itself with (HTTPS, only to public addresses). The /24 is fixed because the api and mcp
   # trust the addresses of Caddy (.2), mcp (.3) and web (.4). Docker hands out only
   # the upper half, so no other container gets one of them.
   # If it collides with a network of the host, set ADC_EDGE_PREFIX in docker/.env to

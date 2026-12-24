@@ -37,9 +37,9 @@
 	}
 }
 
-# The client address that every service behind this proxy sees. The api believes the
-# first entry of X-Forwarded-For, so the header must hold only the address Caddy
-# worked out, never a list that a client could have started.
+# The client address that every service behind this proxy sees. The header must hold
+# only the address Caddy worked out, never a list that a client could have started:
+# mcp believes the first entry, and web passes the address on only when it is alone.
 (client_address) {
 	header_up X-Forwarded-For {client_ip}
 }
