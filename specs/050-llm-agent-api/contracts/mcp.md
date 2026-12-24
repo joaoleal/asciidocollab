@@ -70,7 +70,8 @@
   stream), and so has one that nothing is being done for any more. A listening stream with nothing to say is not
   touched.
 - An answer over 8 MiB, as the agent interface gives it or as it is sent (escaped, or base64), is not passed on for a
-  read: a tool error of status `422` asks for a range or a narrower search. Ordinary documents of 1 MiB take 1 to 3 MiB.
+  read: a tool error of status `422` asks for a range or a narrower search. Ordinary documents of 1 MiB take 1 to 3 MiB. After a
+  change it is a `502` that says the change may have been made, and to read the file again before repeating it.
 - Once more than 16 MiB of a person's answers, or 160 MiB of everybody's, wait to be sent, further reads of text and
   files get a tool error of status `429` before the agent interface is asked, which counts what it answered as seen.
   Lists and changes are never refused for this, and no call waits for memory.

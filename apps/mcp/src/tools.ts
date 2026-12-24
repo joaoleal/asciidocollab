@@ -171,7 +171,10 @@ function define<S extends z.ZodRawShape>(server: McpServer, host: ToolHost, name
         return toolResultOf(response, uri === undefined ? {} : { uri });
       } catch (error) {
         if (error instanceof AnswersFullError) return localError(429, error.message);
-        if (error instanceof AnswerTooLargeError) return localError(422, error.message);
+        if (error instanceof AnswerTooLargeError) {
+          if (request.method === 'GET') return localError(422, error.message);
+          return localError(502, 'The change may have been made: its answer was too large to pass on. Read the file again before you repeat it.');
+        }
         return localError(502, 'The agent interface could not be reached; nothing was sent, or its answer was lost.');
       }
     },

@@ -2280,6 +2280,18 @@ describe('the MCP server over Streamable HTTP', () => {
       }
     });
 
+    it('says that a change may have been made when its answer is too large to pass on', async () => {
+      h.api.route('POST', `${FILE_ROUTE}/edits`, () => ({ status: 200, json: { conflicts: 'x'.repeat(9_000_000) } }));
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const edit = { projectId: PROJECT_ID, fileId: FILE_ID, baseVersion: 3, edits: [{ anchor: { lines: [1, 1] }, expected: 'a', replacement: 'b' }] };
+      const response = await post(h, headers, callOf('edit_file', edit));
+      const text = await response.text();
+
+      expect(text).toContain('may have been made');
+      expect(text).not.toContain('Ask for less');
+    });
+
     it('refuses one person’s further reads before asking the API, but no change, no list and nobody else', async () => {
       longestFiles(h);
       h.api.route('POST', `${FILE_ROUTE}/edits`, () => ({ status: 200, json: { version: 2 } }));
