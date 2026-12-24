@@ -2,10 +2,14 @@ import { Prisma } from '@prisma/client';
 import { asContention } from './database-contention';
 
 /**
- * The row whose lock serialises the writes against one limit: the agent grant the limit belongs to,
- * or the project when it covers every suggestion there.
+ * What is locked to serialise the writes against one limit: the row of the agent grant the limit belongs to, or of
+ * the project when it covers every suggestion there. The limit on programs people asked for belongs to no row, so
+ * those requests take turns on a lock of the clients' table.
  */
-export type LimitOwner = { readonly kind: 'grant'; readonly id: string } | { readonly kind: 'project'; readonly id: string };
+export type LimitOwner =
+  | { readonly kind: 'grant'; readonly id: string }
+  | { readonly kind: 'project'; readonly id: string }
+  | { readonly kind: 'client-requests' };
 
 /** How long a transaction may wait for a connection, in ms; the creations of one owner queue up behind each other. */
 const MAX_WAIT_MS = 10_000;
@@ -16,13 +20,15 @@ const TIMEOUT_MS = 10_000;
 /**
  * Builds the statement that takes the owner's lock. `FOR NO KEY UPDATE` conflicts with itself, so two
  * writers against the same limit take turns, but not with the key-share lock a foreign key check takes,
- * so inserting rows that point at the owner is never held up by it.
+ * so inserting rows that point at the owner is never held up by it. The table lock conflicts with itself
+ * and with no read or row write, so only other requests wait for it.
  *
- * @param owner - The grant or project whose limit the caller checks.
- * @returns A `SELECT … FOR NO KEY UPDATE` of that one row.
+ * @param owner - Whose limit the caller checks.
+ * @returns A `SELECT … FOR NO KEY UPDATE` of that one row, or the table's lock.
  */
 function lockStatement(owner: LimitOwner): Prisma.Sql {
   if (owner.kind === 'grant') return Prisma.sql`SELECT 1 FROM "agent_grants" WHERE "id" = ${owner.id}::uuid FOR NO KEY UPDATE`;
+  if (owner.kind === 'client-requests') return Prisma.sql`LOCK TABLE "agent_clients" IN SHARE UPDATE EXCLUSIVE MODE`;
   return Prisma.sql`SELECT 1 FROM "Project" WHERE "id" = ${owner.id}::uuid FOR NO KEY UPDATE`;
 }
 

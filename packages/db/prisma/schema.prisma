@@ -119,13 +119,13 @@ enum AgentClientState {
 enum AgentClientCreatedVia {
   ADMIN
   DYNAMIC_REGISTRATION
+  PRECONFIGURED
+  METADATA_DOCUMENT
 }
 
 enum AgentClientGrantType {
   authorization_code
-  device_code
   refresh_token
-  token_exchange
 }
 
 enum AgentScope {
@@ -159,7 +159,6 @@ enum AgentGrantRevokedReason {
   ACCOUNT_DELETED
   REFRESH_REUSE
   CODE_REUSE
-  KEY_MISMATCH
   TOKEN_REVOKED
   NO_PROJECTS
   IDLE
@@ -181,13 +180,6 @@ enum AgentTokenKind {
 enum AgentTokenAudience {
   AGENT_API
   MCP
-}
-
-enum AgentDeviceAuthorizationState {
-  PENDING
-  APPROVED
-  DENIED
-  EXPIRED
 }
 
 enum ProjectAgentPolicyMode {
@@ -293,6 +285,7 @@ model User {
   resolvedReviewItems     ReviewComment[]          @relation("ReviewResolver")
   reviewReactions         ReviewReaction[]
   ownedAgentClients       AgentClient[]            @relation("AgentClientOwner")
+  requestedAgentClients   AgentClient[]            @relation("AgentClientRequester")
   agentGrants             AgentGrant[]
   agentAuthorizationCodes AgentAuthorizationCode[]
   updatedAgentPolicies    ProjectAgentPolicy[]     @relation("ProjectAgentPolicyUpdatedBy")
@@ -937,26 +930,37 @@ model ReviewReaction {
 // ─── Delegated agents ────────────────────────────────────────────────────────
 // Every token, code and secret is stored as its sha256 only: no table holds a usable credential.
 
-// An agent application the instance allows. Only an administrator moves its state.
+// An agent application the instance knows. Only an administrator moves its state, apart from the programs that
+// come with the installation, which start approved.
 model AgentClient {
-  id           String                 @id @default(uuid()) @db.Uuid
-  clientId     String                 @unique
-  name         String
-  ownerUserId  String?                @db.Uuid
-  redirectUris String[]
-  grantTypes   AgentClientGrantType[]
-  secretHash   String?
-  state        AgentClientState       @default(PENDING)
-  createdVia   AgentClientCreatedVia
-  createdAt    DateTime               @default(now())
-  updatedAt    DateTime               @updatedAt
+  id                 String                 @id @default(uuid()) @db.Uuid
+  // A plain id, or the https address of the program's ID page (Client ID Metadata Document).
+  clientId           String                 @unique
+  name               String
+  ownerUserId        String?                @db.Uuid
+  redirectUris       String[]
+  grantTypes         AgentClientGrantType[]
+  secretHash         String?
+  state              AgentClientState       @default(PENDING)
+  createdVia         AgentClientCreatedVia
+  // The person whose attempt to connect asked for the program.
+  requestedByUserId  String?                @db.Uuid
+  // When an administrator last read the ID page, when it was last read at all, and when an automatic read last started.
+  reviewedAt         DateTime?
+  fetchedAt          DateTime?
+  fetchTriedAt       DateTime?
+  // The ID page names the program or its return places differently from what an administrator reviewed.
+  changedSinceReview Boolean                @default(false)
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
 
-  owner                User?                      @relation("AgentClientOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
-  grants               AgentGrant[]
-  authorizationCodes   AgentAuthorizationCode[]
-  deviceAuthorizations AgentDeviceAuthorization[]
+  requestedBy        User?                    @relation("AgentClientRequester", fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  owner              User?                    @relation("AgentClientOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  grants             AgentGrant[]
+  authorizationCodes AgentAuthorizationCode[]
 
   @@index([state])
+  @@index([requestedByUserId])
   @@map("agent_clients")
 }
 
@@ -980,22 +984,21 @@ model AgentGrant {
   createdAt                DateTime                 @default(now())
   updatedAt                DateTime                 @updatedAt
 
-  user                 User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  agentClient          AgentClient                @relation(fields: [agentClientId], references: [id], onDelete: Cascade)
-  projects             AgentGrantProject[]
-  tokens               AgentToken[]
-  authorizationCodes   AgentAuthorizationCode[]
-  deviceAuthorizations AgentDeviceAuthorization[]
-  proposals            Proposal[]
-  originatedReviews    ReviewComment[]            @relation("ReviewOriginGrant")
-  assignedTasks        ReviewComment[]            @relation("ReviewAssigneeGrant")
-  mentions             ReviewMention[]
-  requests             AgentRequest[]
-  pendingActions       PendingAction[]
-  stagedAssets         StagedAsset[]
-  editSessions         AgentEditSession[]
-  changeMarkers        AgentChangeMarker[]
-  usageDays            AgentUsageDay[]
+  user               User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentClient        AgentClient              @relation(fields: [agentClientId], references: [id], onDelete: Cascade)
+  projects           AgentGrantProject[]
+  tokens             AgentToken[]
+  authorizationCodes AgentAuthorizationCode[]
+  proposals          Proposal[]
+  originatedReviews  ReviewComment[]          @relation("ReviewOriginGrant")
+  assignedTasks      ReviewComment[]          @relation("ReviewAssigneeGrant")
+  mentions           ReviewMention[]
+  requests           AgentRequest[]
+  pendingActions     PendingAction[]
+  stagedAssets       StagedAsset[]
+  editSessions       AgentEditSession[]
+  changeMarkers      AgentChangeMarker[]
+  usageDays          AgentUsageDay[]
 
   @@index([userId, state])
   @@index([agentClientId])
@@ -1032,7 +1035,6 @@ model AgentAuthorizationCode {
   requested     Json
   redirectUri   String
   codeChallenge String
-  dpopJkt       String?
   resource      AgentTokenAudience
   expiresAt     DateTime
   usedAt        DateTime?
@@ -1046,51 +1048,13 @@ model AgentAuthorizationCode {
   @@map("agent_authorization_codes")
 }
 
-// A device-code authorization request (RFC 8628).
-model AgentDeviceAuthorization {
-  id              String                        @id @default(uuid()) @db.Uuid
-  deviceCodeHash  String                        @unique
-  userCodeHash    String                        @unique
-  agentClientId   String                        @db.Uuid
-  // { scopes, projects, paths, expiresAt, resource } as requested.
-  requested       Json
-  state           AgentDeviceAuthorizationState @default(PENDING)
-  approvedGrantId String?                       @db.Uuid
-  expiresAt       DateTime
-  lastPolledAt    DateTime?
-  interval        Int
-  createdAt       DateTime                      @default(now())
-
-  agentClient   AgentClient @relation(fields: [agentClientId], references: [id], onDelete: Cascade)
-  approvedGrant AgentGrant? @relation(fields: [approvedGrantId], references: [id], onDelete: Cascade)
-
-  @@index([expiresAt])
-  @@map("agent_device_authorizations")
-}
-
-// Device-code entry attempts per browser session or per hashed address, with a temporary lockout.
-model DeviceCodeAttempt {
-  id          String    @id @default(uuid()) @db.Uuid
-  // `session:<id>` or `address:<sha256>`.
-  key         String
-  windowStart DateTime
-  count       Int       @default(0)
-  lockedUntil DateTime?
-  expiresAt   DateTime
-
-  @@unique([key, windowStart])
-  @@index([expiresAt])
-  @@map("device_code_attempts")
-}
-
-// An access or refresh token, bound to the DPoP key thumbprint `jkt`.
+// An access or refresh token; whoever holds it may use it, so an access token lives minutes and a refresh token works once.
 model AgentToken {
   id             String             @id @default(uuid()) @db.Uuid
   tokenHash      String             @unique
   grantId        String             @db.Uuid
   kind           AgentTokenKind
   audience       AgentTokenAudience
-  jkt            String
   familyId       String             @db.Uuid
   expiresAt      DateTime
   usedAt         DateTime?
@@ -1107,17 +1071,6 @@ model AgentToken {
   @@index([expiresAt])
   @@index([subjectTokenId])
   @@map("agent_tokens")
-}
-
-// A DPoP proof seen once; any API process refuses it again until it expires.
-model DpopProofReplay {
-  jti       String
-  jkt       String
-  expiresAt DateTime
-
-  @@id([jti, jkt])
-  @@index([expiresAt])
-  @@map("dpop_proof_replays")
 }
 
 // The consent requests already decided (by the SHA-256 of their id), so each is decided once: the

@@ -1,8 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { ProjectId } from '@asciidocollab/domain';
-import type { AgentConsentedAccess, AgentDeviceRequest } from '@asciidocollab/domain';
-import { isAgentScope, isAgentTokenAudience } from '@asciidocollab/primitives';
-import type { AgentScope, AgentTokenAudience } from '@asciidocollab/primitives';
+import type { AgentConsentedAccess } from '@asciidocollab/domain';
+import { isAgentScope } from '@asciidocollab/primitives';
+import type { AgentScope } from '@asciidocollab/primitives';
 
 /**
  * Reads the column as an object.
@@ -77,46 +77,5 @@ export function consentedAccessFromJson(value: Prisma.JsonValue): AgentConsented
     projectIds: strings(object.projectIds, 'projectIds').map((id) => ProjectId.create(id)),
     pathPatterns: strings(object.pathPatterns, 'pathPatterns'),
     expiresAt: new Date(expiresAt),
-  };
-}
-
-/**
- * Writes what a headless agent asked for.
- *
- * @param request - Scopes, projects, patterns, lifetime and audience the agent asked for.
- * @returns A plain object with project ids as strings.
- */
-export function deviceRequestToJson(request: AgentDeviceRequest): Prisma.InputJsonObject {
-  return {
-    scopes: [...request.scopes],
-    projectIds: request.projectIds.map((projectId) => projectId.value),
-    pathPatterns: [...request.pathPatterns],
-    expiresInSeconds: request.expiresInSeconds,
-    resource: request.resource,
-  };
-}
-
-/**
- * Reads what a headless agent asked for.
- *
- * @param value - The stored column.
- * @returns The scopes, projects, patterns, lifetime and audience, each validated.
- * @throws {Error} When the column is malformed.
- */
-export function deviceRequestFromJson(value: Prisma.JsonValue): AgentDeviceRequest {
-  const object = objectOf(value, 'requested');
-  const expiresInSeconds = object.expiresInSeconds;
-  if (expiresInSeconds !== null && typeof expiresInSeconds !== 'number') {
-    throw new Error('requested.expiresInSeconds must be a number or null');
-  }
-  const resource: unknown = object.resource;
-  if (!isAgentTokenAudience(resource)) throw new Error('requested.resource must be an audience');
-  const audience: AgentTokenAudience = resource;
-  return {
-    scopes: scopes(object.scopes),
-    projectIds: strings(object.projectIds, 'projectIds').map((id) => ProjectId.create(id)),
-    pathPatterns: strings(object.pathPatterns, 'pathPatterns'),
-    expiresInSeconds: expiresInSeconds ?? null,
-    resource: audience,
   };
 }

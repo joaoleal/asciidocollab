@@ -2,11 +2,8 @@ import { PrismaClient } from '@prisma/client';
 import { AgentClient, AgentClientId, AgentGrant, AgentGrantId, ProjectId, Timestamps, UserId } from '@asciidocollab/domain';
 import { PrismaAgentAuthorizationCodeRepository } from '../../../src/persistence/agent/prisma-agent-authorization-code.repository';
 import { PrismaAgentClientRepository } from '../../../src/persistence/agent/prisma-agent-client.repository';
-import { PrismaAgentDeviceAuthorizationRepository } from '../../../src/persistence/agent/prisma-agent-device-authorization.repository';
 import { PrismaAgentGrantRepository } from '../../../src/persistence/agent/prisma-agent-grant.repository';
 import { PrismaAgentTokenRepository } from '../../../src/persistence/agent/prisma-agent-token.repository';
-import { PrismaDeviceCodeAttemptRepository } from '../../../src/persistence/agent/prisma-device-code-attempt.repository';
-import { PrismaDpopReplayCache } from '../../../src/persistence/agent/prisma-dpop-replay-cache';
 import { PrismaAgentConsentDecisions } from '../../../src/persistence/agent/prisma-agent-consent-decisions';
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
@@ -14,10 +11,7 @@ import { startTestContainer, stopTestContainer, TestContainer } from '../../help
 import { createTestProject, createTestUser } from '../../helpers/test-data';
 import { describeAgentAuthorizationCodeRepositoryContract } from '../../../../domain/tests/ports/agent/agent-authorization-code-repository.contract';
 import type { AgentCredentialFixtures } from '../../../../domain/tests/ports/agent/agent-credential-contract-fixtures';
-import { describeAgentDeviceAuthorizationRepositoryContract } from '../../../../domain/tests/ports/agent/agent-device-authorization-repository.contract';
 import { describeAgentTokenRepositoryContract } from '../../../../domain/tests/ports/agent/agent-token-repository.contract';
-import { describeDeviceCodeAttemptRepositoryContract } from '../../../../domain/tests/ports/agent/device-code-attempt-repository.contract';
-import { describeDpopReplayCacheContract } from '../../../../domain/tests/ports/agent/dpop-replay-cache.contract';
 import { describeAgentConsentDecisionsContract } from '../../../../domain/tests/ports/agent/agent-consent-decisions.contract';
 import { closeApiInstances, openApiInstances } from '../../helpers/api-instances';
 
@@ -82,12 +76,9 @@ function grant(id: AgentGrantId): AgentGrant {
 
 /** Empties the credential tables and seeds the user, project, client and two grants the contracts reference. */
 async function reset(): Promise<void> {
-  await prisma.dpopProofReplay.deleteMany();
   await prisma.agentConsentDecision.deleteMany();
-  await prisma.deviceCodeAttempt.deleteMany();
   await prisma.agentToken.deleteMany();
   await prisma.agentAuthorizationCode.deleteMany();
-  await prisma.agentDeviceAuthorization.deleteMany();
   await prisma.agentGrantProject.deleteMany();
   await prisma.agentGrant.deleteMany();
   await prisma.agentClient.deleteMany();
@@ -103,7 +94,7 @@ async function reset(): Promise<void> {
         name: 'Contract agent',
         ownerUserId: null,
         redirectUris: ['https://agent.example.com/callback'],
-        grantTypes: ['authorization_code', 'device_code', 'refresh_token'],
+        grantTypes: ['authorization_code', 'refresh_token'],
         secretHash: null,
         state: 'APPROVED',
         createdVia: 'ADMIN',
@@ -127,21 +118,6 @@ describe('Prisma agent credential repositories', () => {
     return { repository: new PrismaAgentAuthorizationCodeRepository(prisma), fixtures: FIXTURES };
   });
 
-  describeAgentDeviceAuthorizationRepositoryContract(async () => {
-    await reset();
-    return { repository: new PrismaAgentDeviceAuthorizationRepository(prisma), fixtures: FIXTURES };
-  });
-
-  describeDeviceCodeAttemptRepositoryContract(async () => {
-    await reset();
-    return new PrismaDeviceCodeAttemptRepository(prisma);
-  });
-
-  describeDpopReplayCacheContract(async () => {
-    await reset();
-    return new PrismaDpopReplayCache(prisma);
-  });
-
   describe('across API processes', () => {
     let instances: PrismaClient[];
     beforeAll(() => {
@@ -157,7 +133,7 @@ describe('Prisma agent credential repositories', () => {
     });
   });
 
-  it('stores only hashes: no column of a token, code or device row holds the presented secret', async () => {
+  it('stores only hashes: no column of a token row holds the presented secret', async () => {
     await reset();
     const tokens = new PrismaAgentTokenRepository(prisma);
     await tokens.save({
@@ -166,7 +142,6 @@ describe('Prisma agent credential repositories', () => {
       grantId: FIXTURES.grants.first,
       kind: 'ACCESS',
       audience: 'AGENT_API',
-      jkt: 'thumbprint',
       familyId: '550e8400-e29b-41d4-a716-446655440152',
       expiresAt: new Date('2027-01-01T00:00:00Z'),
       usedAt: null,

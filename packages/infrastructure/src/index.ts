@@ -84,9 +84,6 @@ export { PrismaAgentRequestRepository } from './persistence/agent/prisma-agent-r
 export { PrismaAgentUsageRepository } from './persistence/agent/prisma-agent-usage.repository';
 export { PrismaAgentTokenRepository } from './persistence/agent/prisma-agent-token.repository';
 export { PrismaAgentAuthorizationCodeRepository } from './persistence/agent/prisma-agent-authorization-code.repository';
-export { PrismaAgentDeviceAuthorizationRepository } from './persistence/agent/prisma-agent-device-authorization.repository';
-export { PrismaDeviceCodeAttemptRepository } from './persistence/agent/prisma-device-code-attempt.repository';
-export { PrismaDpopReplayCache } from './persistence/agent/prisma-dpop-replay-cache';
 export { PrismaAgentConsentDecisions } from './persistence/agent/prisma-agent-consent-decisions';
 
 // persistence/notification/

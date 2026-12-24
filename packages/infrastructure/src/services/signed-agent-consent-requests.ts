@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { AgentConsentRequests, AuthorizationQuery, PendingConsent, UserId } from '@asciidocollab/domain';
+import type { AgentConsentRequests, AuthorizationQuery, UserId } from '@asciidocollab/domain';
 
 /** Shortest secret accepted, in bytes. */
 const MIN_SECRET_BYTES = 32;
@@ -15,20 +15,19 @@ const QUERY_KEYS: ReadonlySet<string> = new Set([
   'codeChallengeMethod',
   'resource',
   'authorizationDetails',
-  'dpopJkt',
 ]);
 
 /** The signed payload: who may decide, what, and until when. */
 interface SignedConsent {
   readonly u: string;
   readonly e: number;
-  readonly c: PendingConsent;
+  readonly q: AuthorizationQuery;
 }
 
 /**
  * Reads an authorization query back from parsed JSON, keeping only known string members.
  *
- * @param value - The parsed `query` member.
+ * @param value - The parsed `q` member.
  * @returns The query, or null when it is not an object of strings.
  */
 function readQuery(value: unknown): AuthorizationQuery | null {
@@ -42,25 +41,7 @@ function readQuery(value: unknown): AuthorizationQuery | null {
 }
 
 /**
- * Reads the pending consent back from parsed JSON.
- *
- * @param value - The parsed `c` member.
- * @returns The consent, or null when it has neither known shape.
- */
-function readConsent(value: unknown): PendingConsent | null {
-  if (value === null || typeof value !== 'object') return null;
-  const kind: unknown = Reflect.get(value, 'kind');
-  if (kind === 'device') {
-    const id: unknown = Reflect.get(value, 'deviceAuthorizationId');
-    return typeof id === 'string' ? { kind, deviceAuthorizationId: id } : null;
-  }
-  if (kind !== 'authorize') return null;
-  const query = readQuery(Reflect.get(value, 'query'));
-  return query === null ? null : { kind, query };
-}
-
-/**
- * Keeps consent requests in the request id itself: the payload (user, expiry, what is decided) in
+ * Keeps consent requests in the request id itself: the payload (user, expiry, the authorization request) in
  * base64url JSON, followed by an HMAC-SHA256 over it under a key derived from the instance secret. No
  * row is stored, so any API process finds a request another one opened; a forged, altered, expired or
  * other user's id is never found. The payload is readable by its holder, who sent its content anyway.
@@ -75,18 +56,18 @@ export class SignedAgentConsentRequests implements AgentConsentRequests {
   constructor(secret: string | Buffer) {
     const bytes = Buffer.from(secret);
     if (bytes.length < MIN_SECRET_BYTES) throw new Error('The consent request secret must be at least 32 bytes');
-    // A key of its own, so a consent request id can never be mistaken for a nonce or the reverse.
+    // A key of its own, so nothing else signed with the instance secret passes for a consent request id.
     this.key = createHmac('sha256', bytes).update('agent-consent-request').digest();
   }
 
   /**
    * @param userId - The signed-in user the page is shown to.
-   * @param consent - What is being decided.
+   * @param query - The authorization request being decided.
    * @param expiresAt - When the request stops being found.
    * @returns The signed request id.
    */
-  async open(userId: UserId, consent: PendingConsent, expiresAt: Date): Promise<string> {
-    const signed: SignedConsent = { u: userId.value, e: expiresAt.getTime(), c: consent };
+  async open(userId: UserId, query: AuthorizationQuery, expiresAt: Date): Promise<string> {
+    const signed: SignedConsent = { u: userId.value, e: expiresAt.getTime(), q: query };
     const payload = Buffer.from(JSON.stringify(signed)).toString('base64url');
     return `${payload}.${this.mac(payload).toString('base64url')}`;
   }
@@ -95,9 +76,9 @@ export class SignedAgentConsentRequests implements AgentConsentRequests {
    * @param requestId - The id the page sent.
    * @param userId - The signed-in user deciding.
    * @param at - The time of the lookup.
-   * @returns What is decided, or null for a forged, altered, expired or other user's id.
+   * @returns The authorization request, or null for a forged, altered, expired or other user's id.
    */
-  async find(requestId: string, userId: UserId, at: Date): Promise<PendingConsent | null> {
+  async find(requestId: string, userId: UserId, at: Date): Promise<AuthorizationQuery | null> {
     const [payload, mac, ...rest] = requestId.split('.');
     if (payload === undefined || mac === undefined || rest.length > 0) return null;
     const presented = Buffer.from(mac, 'base64url');
@@ -113,7 +94,7 @@ export class SignedAgentConsentRequests implements AgentConsentRequests {
     const user: unknown = Reflect.get(parsed, 'u');
     const expiry: unknown = Reflect.get(parsed, 'e');
     if (user !== userId.value || typeof expiry !== 'number' || expiry <= at.getTime()) return null;
-    return readConsent(Reflect.get(parsed, 'c'));
+    return readQuery(Reflect.get(parsed, 'q'));
   }
 
   /**

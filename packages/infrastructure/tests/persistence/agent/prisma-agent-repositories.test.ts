@@ -22,6 +22,7 @@ import {
   Timestamps,
   UserId,
 } from '@asciidocollab/domain';
+import type { AgentClientData } from '@asciidocollab/domain';
 import { serializable } from '../../../src/persistence/serializable-transaction';
 import { PrismaAgentChangeMarkerRepository } from '../../../src/persistence/agent/prisma-agent-change-marker.repository';
 import { PrismaAgentClientRepository } from '../../../src/persistence/agent/prisma-agent-client.repository';
@@ -44,7 +45,7 @@ import { describeAgentChangeMarkerRepositoryContract } from '../../../../domain/
 import { agentEditSessionDriver } from '../../helpers/agent-edit-session-driver';
 import { describeAgentEditSessionRepositoryContract } from '../../../../domain/tests/ports/agent/agent-edit-session-repository.contract';
 import { describeAgentClientRepositoryContract } from '../../../../domain/tests/ports/agent/agent-client-repository.contract';
-import type { ClientSnapshot } from '../../../../domain/tests/ports/agent/agent-client-repository.contract';
+import type { ClientSnapshot, PageSnapshot } from '../../../../domain/tests/ports/agent/agent-client-repository.contract';
 import { describeAgentGrantRepositoryContract } from '../../../../domain/tests/ports/agent/agent-grant-repository.contract';
 import type {
   GrantContractProject,
@@ -229,6 +230,42 @@ function clientSnapshot(stored: AgentClient | null): ClientSnapshot | null {
 }
 
 /**
+ * Builds a client with an ID page, by default one that somebody asked for and nobody reviewed.
+ *
+ * @param address - The page's address.
+ * @param overrides - Fields to replace.
+ * @returns The client.
+ */
+function pageClient(address: string, overrides: Partial<AgentClientData>): AgentClient {
+  const createdAt = new Date('2026-11-01T00:00:00Z');
+  return AgentClient.create({
+    id: AgentClientId.create(randomUUID()),
+    clientId: address,
+    name: 'agent.example.com',
+    ownerUserId: null,
+    redirectUris: [],
+    grantTypes: ['authorization_code', 'refresh_token'],
+    secretHash: null,
+    state: 'PENDING',
+    createdVia: 'METADATA_DOCUMENT',
+    ...overrides,
+  }, new Timestamps(createdAt, createdAt));
+}
+
+/**
+ * Snapshots what an ID page adds to a client.
+ *
+ * @param stored - The stored client, or null.
+ * @returns Its fields in contract form.
+ */
+function pageSnapshot(stored: AgentClient | null): PageSnapshot | null {
+  if (stored === null) return null;
+  const { state, createdVia, redirectUris, requestedByUserId, reviewedAt, fetchedAt, fetchTriedAt, changedSinceReview } = stored;
+  const requestedBy = Object.entries(USERS).find(([, id]) => id.equals(requestedByUserId))?.[0] ?? null;
+  return { state, createdVia, redirectUris, requestedBy, reviewedAt, fetchedAt, fetchTriedAt, changedSinceReview };
+}
+
+/**
  * Snapshots a grant for the contract.
  *
  * @param stored - The stored grant, or null.
@@ -279,6 +316,7 @@ describe('Prisma agent repositories', () => {
   describeAgentClientRepositoryContract(async () => {
     await reset(false);
     const repository = new PrismaAgentClientRepository(prisma);
+    const inTurnRepository = inTurn(instances.map((instance) => new PrismaAgentClientRepository(instance)));
     return {
       async register(input) {
         const registered = AgentClient.create(
@@ -318,6 +356,19 @@ describe('Prisma agent repositories', () => {
       findById: async (id) => clientSnapshot(await repository.findById(AgentClientId.create(id))),
       findByClientId: async (clientId) => clientSnapshot(await repository.findByClientId(clientId)),
       listAll: async () => clientIds(await repository.listAll()),
+      addPreconfigured: (address, names) =>
+        Promise.all(names.map((name) => inTurnRepository().add(pageClient(address, { name, state: 'APPROVED', createdVia: 'PRECONFIGURED', redirectUris: ['http://127.0.0.1/cb'] })))),
+      request: (requests, limits) =>
+        Promise.all(requests.map(({ address, user }) => inTurnRepository().addRequest(pageClient(address, { requestedByUserId: USERS[user] }), limits))),
+      async readTwice(address, times) {
+        const stored = await repository.findByClientId(address);
+        if (stored === null) throw new Error('missing client');
+        const redirectUris = ['http://127.0.0.1/cb'];
+        await repository.change(stored.id, (client) => client.review({ name: 'Agent', redirectUris }, times.reviewed).approve(times.reviewed));
+        await repository.change(stored.id, (client) => client.claimPageRead(times.readAgain) ?? client);
+        await repository.change(stored.id, (client) => client.refresh({ name: 'Renamed', redirectUris }, times.readAgain));
+      },
+      findPage: async (address) => pageSnapshot(await repository.findByClientId(address)),
     };
   });
 

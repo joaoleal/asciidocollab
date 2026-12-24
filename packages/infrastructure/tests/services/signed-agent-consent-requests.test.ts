@@ -6,15 +6,13 @@ const USER = UserId.create('550e8400-e29b-41d4-a716-446655440001');
 const OTHER = UserId.create('550e8400-e29b-41d4-a716-446655440002');
 const NOW = new Date('2026-12-20T12:00:00.000Z');
 const LATER = new Date(NOW.getTime() + 600_000);
-const AUTHORIZE = { kind: 'authorize', query: { clientId: 'agent', scope: 'files:read', state: 'x' } } as const;
+const AUTHORIZE = { clientId: 'agent', scope: 'files:read', state: 'x' };
 
 describe('SignedAgentConsentRequests', () => {
-  it('finds an authorization request and a device request for the user who opened them, until they expire', async () => {
+  it('finds an authorization request for the user who opened it, until it expires', async () => {
     const requests = new SignedAgentConsentRequests(SECRET);
     const authorize = await requests.open(USER, AUTHORIZE, LATER);
-    const device = await requests.open(USER, { kind: 'device', deviceAuthorizationId: 'device-1' }, LATER);
     expect(await requests.find(authorize, USER, NOW)).toEqual(AUTHORIZE);
-    expect(await requests.find(device, USER, NOW)).toEqual({ kind: 'device', deviceAuthorizationId: 'device-1' });
     expect(await requests.find(authorize, USER, LATER)).toBeNull();
   });
 

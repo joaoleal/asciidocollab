@@ -41,10 +41,10 @@ CREATE TYPE "AnchorState" AS ENUM ('LOCATED', 'SECTION', 'DETACHED');
 CREATE TYPE "AgentClientState" AS ENUM ('PENDING', 'APPROVED', 'SUSPENDED', 'REMOVED');
 
 -- CreateEnum
-CREATE TYPE "AgentClientCreatedVia" AS ENUM ('ADMIN', 'DYNAMIC_REGISTRATION');
+CREATE TYPE "AgentClientCreatedVia" AS ENUM ('ADMIN', 'DYNAMIC_REGISTRATION', 'PRECONFIGURED', 'METADATA_DOCUMENT');
 
 -- CreateEnum
-CREATE TYPE "AgentClientGrantType" AS ENUM ('authorization_code', 'device_code', 'refresh_token', 'token_exchange');
+CREATE TYPE "AgentClientGrantType" AS ENUM ('authorization_code', 'refresh_token');
 
 -- CreateEnum
 CREATE TYPE "AgentScope" AS ENUM ('projects:read', 'files:read', 'review:read', 'review:write', 'files:write', 'files:create', 'files:delete', 'git:read', 'git:commit');
@@ -56,7 +56,7 @@ CREATE TYPE "AgentGrantState" AS ENUM ('ACTIVE', 'PAUSED', 'REVOKED');
 CREATE TYPE "AgentGrantPauseReason" AS ENUM ('USER', 'QUOTA');
 
 -- CreateEnum
-CREATE TYPE "AgentGrantRevokedReason" AS ENUM ('USER', 'REVOKE_ALL', 'PASSWORD_CHANGED', 'PASSWORD_RESET', 'ACCOUNT_DELETED', 'REFRESH_REUSE', 'CODE_REUSE', 'KEY_MISMATCH', 'TOKEN_REVOKED', 'NO_PROJECTS', 'IDLE', 'EXPIRED', 'CLIENT_REMOVED');
+CREATE TYPE "AgentGrantRevokedReason" AS ENUM ('USER', 'REVOKE_ALL', 'PASSWORD_CHANGED', 'PASSWORD_RESET', 'ACCOUNT_DELETED', 'REFRESH_REUSE', 'CODE_REUSE', 'TOKEN_REVOKED', 'NO_PROJECTS', 'IDLE', 'EXPIRED', 'CLIENT_REMOVED');
 
 -- CreateEnum
 CREATE TYPE "AgentGrantProjectRemovedReason" AS ENUM ('MEMBER_REMOVED', 'OWNER_DISCONNECTED', 'USER_NARROWED');
@@ -66,9 +66,6 @@ CREATE TYPE "AgentTokenKind" AS ENUM ('ACCESS', 'REFRESH');
 
 -- CreateEnum
 CREATE TYPE "AgentTokenAudience" AS ENUM ('AGENT_API', 'MCP');
-
--- CreateEnum
-CREATE TYPE "AgentDeviceAuthorizationState" AS ENUM ('PENDING', 'APPROVED', 'DENIED', 'EXPIRED');
 
 -- CreateEnum
 CREATE TYPE "ProjectAgentPolicyMode" AS ENUM ('DISABLED', 'SUGGEST_ONLY', 'ALLOWED');
@@ -574,6 +571,11 @@ CREATE TABLE "agent_clients" (
     "secretHash" TEXT,
     "state" "AgentClientState" NOT NULL DEFAULT 'PENDING',
     "createdVia" "AgentClientCreatedVia" NOT NULL,
+    "requestedByUserId" UUID,
+    "reviewedAt" TIMESTAMP(3),
+    "fetchedAt" TIMESTAMP(3),
+    "fetchTriedAt" TIMESTAMP(3),
+    "changedSinceReview" BOOLEAN NOT NULL DEFAULT false,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -622,7 +624,6 @@ CREATE TABLE "agent_authorization_codes" (
     "requested" JSONB NOT NULL,
     "redirectUri" TEXT NOT NULL,
     "codeChallenge" TEXT NOT NULL,
-    "dpopJkt" TEXT,
     "resource" "AgentTokenAudience" NOT NULL,
     "expiresAt" TIMESTAMP(3) NOT NULL,
     "usedAt" TIMESTAMP(3),
@@ -632,42 +633,12 @@ CREATE TABLE "agent_authorization_codes" (
 );
 
 -- CreateTable
-CREATE TABLE "agent_device_authorizations" (
-    "id" UUID NOT NULL,
-    "deviceCodeHash" TEXT NOT NULL,
-    "userCodeHash" TEXT NOT NULL,
-    "agentClientId" UUID NOT NULL,
-    "requested" JSONB NOT NULL,
-    "state" "AgentDeviceAuthorizationState" NOT NULL DEFAULT 'PENDING',
-    "approvedGrantId" UUID,
-    "expiresAt" TIMESTAMP(3) NOT NULL,
-    "lastPolledAt" TIMESTAMP(3),
-    "interval" INTEGER NOT NULL,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    CONSTRAINT "agent_device_authorizations_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
-CREATE TABLE "device_code_attempts" (
-    "id" UUID NOT NULL,
-    "key" TEXT NOT NULL,
-    "windowStart" TIMESTAMP(3) NOT NULL,
-    "count" INTEGER NOT NULL DEFAULT 0,
-    "lockedUntil" TIMESTAMP(3),
-    "expiresAt" TIMESTAMP(3) NOT NULL,
-
-    CONSTRAINT "device_code_attempts_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
 CREATE TABLE "agent_tokens" (
     "id" UUID NOT NULL,
     "tokenHash" TEXT NOT NULL,
     "grantId" UUID NOT NULL,
     "kind" "AgentTokenKind" NOT NULL,
     "audience" "AgentTokenAudience" NOT NULL,
-    "jkt" TEXT NOT NULL,
     "familyId" UUID NOT NULL,
     "expiresAt" TIMESTAMP(3) NOT NULL,
     "usedAt" TIMESTAMP(3),
@@ -675,15 +646,6 @@ CREATE TABLE "agent_tokens" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "agent_tokens_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
-CREATE TABLE "dpop_proof_replays" (
-    "jti" TEXT NOT NULL,
-    "jkt" TEXT NOT NULL,
-    "expiresAt" TIMESTAMP(3) NOT NULL,
-
-    CONSTRAINT "dpop_proof_replays_pkey" PRIMARY KEY ("jti","jkt")
 );
 
 -- CreateTable
@@ -1043,6 +1005,9 @@ CREATE UNIQUE INDEX "agent_clients_clientId_key" ON "agent_clients"("clientId");
 CREATE INDEX "agent_clients_state_idx" ON "agent_clients"("state");
 
 -- CreateIndex
+CREATE INDEX "agent_clients_requestedByUserId_idx" ON "agent_clients"("requestedByUserId");
+
+-- CreateIndex
 CREATE INDEX "agent_grants_userId_state_idx" ON "agent_grants"("userId", "state");
 
 -- CreateIndex
@@ -1064,21 +1029,6 @@ CREATE UNIQUE INDEX "agent_authorization_codes_codeHash_key" ON "agent_authoriza
 CREATE INDEX "agent_authorization_codes_expiresAt_idx" ON "agent_authorization_codes"("expiresAt");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "agent_device_authorizations_deviceCodeHash_key" ON "agent_device_authorizations"("deviceCodeHash");
-
--- CreateIndex
-CREATE UNIQUE INDEX "agent_device_authorizations_userCodeHash_key" ON "agent_device_authorizations"("userCodeHash");
-
--- CreateIndex
-CREATE INDEX "agent_device_authorizations_expiresAt_idx" ON "agent_device_authorizations"("expiresAt");
-
--- CreateIndex
-CREATE INDEX "device_code_attempts_expiresAt_idx" ON "device_code_attempts"("expiresAt");
-
--- CreateIndex
-CREATE UNIQUE INDEX "device_code_attempts_key_windowStart_key" ON "device_code_attempts"("key", "windowStart");
-
--- CreateIndex
 CREATE UNIQUE INDEX "agent_tokens_tokenHash_key" ON "agent_tokens"("tokenHash");
 
 -- CreateIndex
@@ -1092,9 +1042,6 @@ CREATE INDEX "agent_tokens_expiresAt_idx" ON "agent_tokens"("expiresAt");
 
 -- CreateIndex
 CREATE INDEX "agent_tokens_subjectTokenId_idx" ON "agent_tokens"("subjectTokenId");
-
--- CreateIndex
-CREATE INDEX "dpop_proof_replays_expiresAt_idx" ON "dpop_proof_replays"("expiresAt");
 
 -- CreateIndex
 CREATE INDEX "agent_consent_decisions_expiresAt_idx" ON "agent_consent_decisions"("expiresAt");
@@ -1298,6 +1245,9 @@ ALTER TABLE "review_comments" ADD CONSTRAINT "review_comments_answersThreadId_fk
 ALTER TABLE "review_comments" ADD CONSTRAINT "review_comments_requestedById_fkey" FOREIGN KEY ("requestedById") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "agent_clients" ADD CONSTRAINT "agent_clients_requestedByUserId_fkey" FOREIGN KEY ("requestedByUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "agent_clients" ADD CONSTRAINT "agent_clients_ownerUserId_fkey" FOREIGN KEY ("ownerUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -1320,12 +1270,6 @@ ALTER TABLE "agent_authorization_codes" ADD CONSTRAINT "agent_authorization_code
 
 -- AddForeignKey
 ALTER TABLE "agent_authorization_codes" ADD CONSTRAINT "agent_authorization_codes_grantId_fkey" FOREIGN KEY ("grantId") REFERENCES "agent_grants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "agent_device_authorizations" ADD CONSTRAINT "agent_device_authorizations_agentClientId_fkey" FOREIGN KEY ("agentClientId") REFERENCES "agent_clients"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "agent_device_authorizations" ADD CONSTRAINT "agent_device_authorizations_approvedGrantId_fkey" FOREIGN KEY ("approvedGrantId") REFERENCES "agent_grants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "agent_tokens" ADD CONSTRAINT "agent_tokens_grantId_fkey" FOREIGN KEY ("grantId") REFERENCES "agent_grants"("id") ON DELETE CASCADE ON UPDATE CASCADE;
