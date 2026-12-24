@@ -6,13 +6,21 @@
 import { EditorView, showTooltip, ViewPlugin, type Command, type Rect, type Tooltip, type TooltipView } from '@codemirror/view';
 import { StateEffect, StateField, type EditorState, type Extension, type Transaction } from '@codemirror/state';
 import { appendVisibleText } from '@/lib/codemirror/invisible-char-marks';
-import { createDecisionButtons, sameControls, type SuggestionControls, type SuggestionDeciderAccessor } from '@/lib/codemirror/suggestion-widgets';
+import { createButton, createDecisionButtons, sameControls, setBlockViewEffect, type BlockView, type SuggestionControls, type SuggestionDeciderAccessor } from '@/lib/codemirror/suggestion-widgets';
 
 /** How long the pointer rests on a change before its bar shows, so crossing the text shows nothing. */
 export const BAR_OPEN_DELAY_MS = 150;
 
 /** How long the bar stays after the pointer left, enough to cross from the change to the bar. */
 export const BAR_CLOSE_DELAY_MS = 300;
+
+/** The new text of a long change, which the bar can hide or show beside the old one. */
+export interface BarBlock {
+  /** How it is shown now. */
+  view: BlockView;
+  /** Whether there is an old text to put beside it. */
+  comparable: boolean;
+}
 
 /** A change the bar can answer. */
 export interface BarTarget {
@@ -22,6 +30,8 @@ export interface BarTarget {
   to: number;
   /** What its buttons allow. */
   controls: SuggestionControls;
+  /** Its block of new text; null for a change shown in its line. */
+  block: BarBlock | null;
 }
 
 /** Where the bar finds the changes of the document. */
@@ -46,6 +56,7 @@ export interface BarSource {
 
 interface ShownBar {
   controls: SuggestionControls;
+  block: BarBlock | null;
   tooltip: Tooltip;
 }
 
@@ -61,16 +72,22 @@ interface BarState {
 
 const updateBarEffect = StateEffect.define<Partial<Pick<BarState, 'pointed' | 'focused' | 'dismissed'>>>();
 
+/** The room kept for the bar at the bottom of the visible text. */
+const BAR_ROOM_PX = 48;
+
 const BAR_SELECTOR = '.cm-suggestion-bar';
 const TARGET_SELECTOR = '[data-suggestion-id]';
 
 /** The place of a whole change on screen, with the left edge of its last row. */
 function placeOf(view: EditorView, id: string): Rect | null {
+  const visible = view.scrollDOM.getBoundingClientRect();
   const parts = [...view.contentDOM.querySelectorAll(`[data-suggestion-id="${CSS.escape(id)}"]`)];
   const rows = parts.flatMap((part) => [...part.getClientRects()]);
   if (rows.length === 0) return null;
-  const bottom = Math.max(...rows.map((row) => row.bottom));
-  const last = rows.filter((row) => row.bottom > bottom - row.height / 2);
+  const end = Math.max(...rows.map((row) => row.bottom));
+  const last = rows.filter((row) => row.bottom > end - row.height / 2);
+  // Below a change that goes on past the visible text, the bar would be out of sight.
+  const bottom = Math.min(end, Math.max(visible.top, visible.bottom - BAR_ROOM_PX));
   return {
     top: Math.min(...rows.map((row) => row.top)),
     bottom,
@@ -79,7 +96,35 @@ function placeOf(view: EditorView, id: string): Rect | null {
   };
 }
 
-function createBar(view: EditorView, controls: SuggestionControls, getDecider: SuggestionDeciderAccessor): TooltipView {
+/** Creates the buttons that change how the new text of a long change is shown, and what keeps them current. */
+function createBlockButtons(view: EditorView, id: string, read: () => BarBlock | null): { buttons: HTMLElement[]; refresh: () => void } {
+  const set = (change: (shown: BlockView) => Partial<BlockView>) => {
+    const block = read();
+    if (block !== null) view.dispatch({ effects: setBlockViewEffect.of({ id, view: { ...block.view, ...change(block.view) } }) });
+  };
+  const collapse = createButton('Hide', 'Hide the suggested text', () => set(({ collapsed }) => ({ collapsed: !collapsed })));
+  const compare = createButton('Side by side', 'Show the old text beside the new one', () => set(({ sideBySide }) => ({ sideBySide: !sideBySide })));
+  const refresh = () => {
+    const block = read();
+    if (block === null) return;
+    const { collapsed, sideBySide } = block.view;
+    const label = collapsed ? 'Show the suggested text' : 'Hide the suggested text';
+    collapse.textContent = collapsed ? 'Show' : 'Hide';
+    collapse.title = label;
+    collapse.setAttribute('aria-label', label);
+    compare.setAttribute('aria-pressed', String(sideBySide));
+    compare.hidden = collapsed || !block.comparable;
+  };
+  refresh();
+  return { buttons: [collapse, compare], refresh };
+}
+
+function createBar(
+  view: EditorView,
+  controls: SuggestionControls,
+  getDecider: SuggestionDeciderAccessor,
+  readBlock: (state: EditorState) => BarBlock | null,
+): TooltipView {
   const dom = document.createElement('div');
   dom.className = 'cm-suggestion-bar';
   dom.dataset.testid = 'suggestion-bar';
@@ -89,7 +134,8 @@ function createBar(view: EditorView, controls: SuggestionControls, getDecider: S
   const author = document.createElement('span');
   author.className = 'cm-suggestion-author';
   appendVisibleText(author, controls.author);
-  dom.append(...createDecisionButtons(controls, view, getDecider, { accept: '✓ Accept', reject: '✕ Reject' }), author);
+  const ofBlock = readBlock(view.state) === null ? null : createBlockButtons(view, controls.id, () => readBlock(view.state));
+  dom.append(...createDecisionButtons(controls, view, getDecider), ...(ofBlock?.buttons ?? []), author);
 
   let hadFocus = false;
   dom.addEventListener('focusin', () => (hadFocus = true));
@@ -103,6 +149,7 @@ function createBar(view: EditorView, controls: SuggestionControls, getDecider: S
   };
   return {
     dom,
+    update: () => ofBlock?.refresh(),
     offset: { x: 0, y: 2 },
     getCoords: (position) => placeOf(view, controls.id) ?? view.coordsAtPos(position) ?? view.dom.getBoundingClientRect(),
     // On the document: the bar shown by the pointer has to close wherever the keyboard focus is.
@@ -114,19 +161,20 @@ function createBar(view: EditorView, controls: SuggestionControls, getDecider: S
   };
 }
 
-function show(target: BarTarget | null, before: ShownBar | null, getDecider: SuggestionDeciderAccessor): ShownBar | null {
+function show(target: BarTarget | null, before: ShownBar | null, create: (view: EditorView, controls: SuggestionControls) => TooltipView): ShownBar | null {
   if (target === null) return null;
-  const { controls, from, to } = target;
-  if (before !== null && sameControls(before.controls, controls)) {
-    if (before.tooltip.pos === from && before.tooltip.end === to) return before;
+  const { controls, block, from, to } = target;
+  if (before !== null && sameControls(before.controls, controls) && (before.block === null) === (block === null)) {
+    const { pos, end } = before.tooltip;
+    if (pos === from && end === to && before.block?.view === block?.view) return before;
     // The same `create` keeps the drawn bar, and with it the keyboard focus, while the text around it changes.
-    return { controls: before.controls, tooltip: { ...before.tooltip, pos: from, end: to } };
+    return { controls: before.controls, block, tooltip: { ...before.tooltip, pos: from, end: to } };
   }
-  return { controls, tooltip: { pos: from, end: to, above: false, create: (view) => createBar(view, controls, getDecider) } };
+  return { controls, block, tooltip: { pos: from, end: to, above: false, create: (view) => create(view, controls) } };
 }
 
 function createField(source: BarSource, getDecider: SuggestionDeciderAccessor): StateField<BarState> {
-  return StateField.define<BarState>({
+  const field: StateField<BarState> = StateField.define<BarState>({
     create: () => ({ pointed: null, focused: false, dismissed: null, shown: null }),
     update(value, transaction: Transaction) {
       const { state } = transaction;
@@ -138,12 +186,15 @@ function createField(source: BarSource, getDecider: SuggestionDeciderAccessor): 
       const underPointer = pointed === null ? null : source.byId(state, pointed);
       const target = underPointer ?? (focused && main.empty ? source.at(state, main.head) : null);
       if (dismissed !== target?.controls.id) dismissed = null;
-      const shown = show(dismissed === null ? target : null, value.shown, getDecider);
+      const shown = show(dismissed === null ? target : null, value.shown, create);
       const same = pointed === value.pointed && focused === value.focused && dismissed === value.dismissed && shown === value.shown;
       return same ? value : { pointed, focused, dismissed, shown };
     },
-    provide: (field) => showTooltip.from(field, ({ shown }) => shown?.tooltip ?? null),
+    provide: (self) => showTooltip.from(self, ({ shown }) => shown?.tooltip ?? null),
   });
+  const create = (view: EditorView, controls: SuggestionControls) =>
+    createBar(view, controls, getDecider, (state) => state.field(field).shown?.block ?? null);
+  return field;
 }
 
 function suggestionAt(target: EventTarget | null): string | null {
@@ -228,6 +279,7 @@ const color = (token: string) => `hsl(var(${token}))`;
 const theme = EditorView.theme({
   '.cm-tooltip.cm-suggestion-bar': {
     display: 'flex',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: '4px',
     padding: '3px',
@@ -237,6 +289,7 @@ const theme = EditorView.theme({
     fontSize: '12px',
   },
   '.cm-suggestion-bar .cm-suggestion-button': { fontSize: '12px', minHeight: '24px', padding: '0 8px', whiteSpace: 'nowrap', flexShrink: '0' },
+  '.cm-suggestion-bar .cm-suggestion-button[hidden]': { display: 'none' },
   '.cm-suggestion-author': { padding: '0 6px', color: color('--muted-foreground'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   '@media (pointer: coarse)': { '.cm-suggestion-bar .cm-suggestion-button': { minHeight: '36px', padding: '0 12px' } },
 });

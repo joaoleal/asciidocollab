@@ -35,6 +35,18 @@ function answers(): (string | null)[] {
   return [...(bar()?.querySelectorAll('button:not(:disabled)') ?? [])].map((button) => button.textContent);
 }
 
+/** The bar's button with an accessible name. */
+function button(name: string): HTMLButtonElement {
+  const found = [...(bar()?.querySelectorAll('button') ?? [])].find((element) => element.getAttribute('aria-label') === name);
+  if (found === undefined) throw new Error(`no button “${name}”`);
+  return found;
+}
+
+/** The texts of the elements with a class. */
+function texts(className: string): (string | null)[] {
+  return [...view.dom.querySelectorAll(`.${className}`)].map((element) => element.textContent);
+}
+
 /** Sends a pointer event of one kind of pointer. */
 function pointer(type: string, target: Element, pointerType = 'mouse'): void {
   const event = new MouseEvent(type, { bubbles: type !== 'pointerleave' });
@@ -218,10 +230,30 @@ describe('what the bar offers', () => {
     expect(decided).toEqual([['s1', 'reject']]);
   });
 
-  it('leaves a long change to the buttons of its block', () => {
+  it('hides the new text of a long change and shows it again, keeping the focus on the button', () => {
     show([suggest('old', '1\n2\n3\n4')]);
     moveCursor(5);
-    expect(bar()).toBeNull();
+    const hide = button('Hide the suggested text');
+    hide.focus();
+    hide.click();
+    expect(texts('cm-suggestion-text')).toEqual([]);
+    expect(texts('cm-suggestion-size')).toEqual(['Replaces 1 line with 4']);
+    expect(document.activeElement).toBe(button('Show the suggested text'));
+    expect(button('Show the old text beside the new one').hidden).toBe(true);
+    button('Show the suggested text').click();
+    expect(texts('cm-suggestion-text')).toEqual(['1\n2\n3\n4']);
+  });
+
+  it('shows the old text of a long change beside the new one', () => {
+    show([suggest('old', '1\n2\n3\n4')]);
+    const block = view.dom.querySelector('.cm-suggestion-block');
+    if (block === null) throw new Error('no block is drawn');
+    rest(block);
+    button('Show the old text beside the new one').click();
+    expect(texts('cm-suggestion-column')).toEqual(['old', '1\n2\n3\n4']);
+    expect(button('Show the old text beside the new one').getAttribute('aria-pressed')).toBe('true');
+    button('Accept suggestion of Writer').click();
+    expect(decided).toEqual([['s1', 'accept']]);
   });
 
   it('takes the change that starts at the cursor where two touch', () => {

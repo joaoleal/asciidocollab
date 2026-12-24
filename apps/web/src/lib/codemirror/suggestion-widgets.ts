@@ -1,6 +1,6 @@
 /**
- * What a suggestion draws inside the editor: the added words of a small change in its line, and a block
- * with its own accept and reject under the changed lines for a long one. Suggested text comes from
+ * What a suggestion draws inside the editor: the added words of a small change in its line, and the new
+ * text of a long one under the lines it replaces, with nothing around it that takes further room. Suggested text comes from
  * agents, so it is only ever set as text, with invisible characters named.
  */
 import { WidgetType, type EditorView } from '@codemirror/view';
@@ -59,7 +59,11 @@ export function sameControls(a: SuggestionControls, b: SuggestionControls): bool
 }
 
 /** Everything the block of a long suggestion shows. */
-export interface SuggestionBlock extends SuggestionControls {
+export interface SuggestionBlock {
+  /** The suggestion. */
+  id: string;
+  /** Who made it, for the block's name. */
+  author: string;
   /** The change. */
   change: TextChange;
   /** How it is shown. */
@@ -77,7 +81,7 @@ const BLOCK_MAX_HEIGHT_PX = 384;
  * @param onPress - What pressing does.
  * @returns An element that never takes the focus from the editor by itself.
  */
-function createButton(text: string, label: string, onPress: () => void): HTMLButtonElement {
+export function createButton(text: string, label: string, onPress: () => void): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'cm-suggestion-button';
@@ -99,14 +103,12 @@ function createButton(text: string, label: string, onPress: () => void): HTMLBut
  * @param controls - Whose buttons, and what they allow.
  * @param view - The editor, which keeps the keyboard focus after an answer.
  * @param getDecider - Reads who handles an answer.
- * @param texts - What each button shows.
  * @returns Accept and reject, reject alone for an outdated one, or none for someone who may only read.
  */
 export function createDecisionButtons(
   controls: SuggestionControls,
   view: EditorView,
   getDecider: SuggestionDeciderAccessor,
-  texts: Readonly<Record<SuggestionDecision, string>>,
 ): HTMLElement[] {
   if (!controls.canDecide) return [];
   const decide = (decision: SuggestionDecision) => {
@@ -114,11 +116,11 @@ export function createDecisionButtons(
     // The pressed button goes away with the suggestion; the caret takes the focus back, if it was here at all.
     if (view.dom.contains(document.activeElement)) view.focus();
   };
-  const reject = createButton(texts.reject, `Reject suggestion of ${controls.author}`, () => decide('reject'));
+  const reject = createButton('✕ Reject', `Reject suggestion of ${controls.author}`, () => decide('reject'));
   reject.dataset.testid = 'suggestion-inline-reject';
   reject.disabled = controls.busy;
   if (!controls.acceptable && !controls.busy) return [reject];
-  const accept = createButton(texts.accept, `Accept suggestion of ${controls.author}`, () => decide('accept'));
+  const accept = createButton('✓ Accept', `Accept suggestion of ${controls.author}`, () => decide('accept'));
   accept.dataset.testid = 'suggestion-inline-accept';
   accept.disabled = controls.busy;
   return [accept, reject];
@@ -234,19 +236,15 @@ export class SuggestionBlockWidget extends WidgetType {
    * Shows a long change under the lines it replaces.
    *
    * @param block - The change and how it is shown.
-   * @param getDecider - Reads who handles a decision.
    */
-  constructor(
-    private readonly block: SuggestionBlock,
-    private readonly getDecider: SuggestionDeciderAccessor,
-  ) {
+  constructor(private readonly block: SuggestionBlock) {
     super();
   }
 
   /** How tall the block roughly is, so scrolling past an unseen one does not jump. */
   get estimatedHeight(): number {
-    if (this.block.view.collapsed) return ROW_HEIGHT_PX * 2;
-    return Math.min(BLOCK_MAX_HEIGHT_PX, (countLines(this.block.change.after) + 2) * ROW_HEIGHT_PX);
+    if (this.block.view.collapsed) return ROW_HEIGHT_PX;
+    return Math.min(BLOCK_MAX_HEIGHT_PX, countLines(this.block.change.after) * ROW_HEIGHT_PX);
   }
 
   /**
@@ -258,7 +256,8 @@ export class SuggestionBlockWidget extends WidgetType {
   eq(other: SuggestionBlockWidget): boolean {
     const [mine, theirs] = [this.block, other.block];
     return (
-      sameControls(mine, theirs) &&
+      mine.id === theirs.id &&
+      mine.author === theirs.author &&
       mine.change.before === theirs.change.before &&
       mine.change.after === theirs.change.after &&
       mine.view.collapsed === theirs.view.collapsed &&
@@ -267,12 +266,11 @@ export class SuggestionBlockWidget extends WidgetType {
   }
 
   /**
-   * Draws the block: its size and buttons, then the text.
+   * Draws the new text, or how big the change is while that text is hidden.
    *
-   * @param view - The editor it stands in.
    * @returns An element to place below the changed lines.
    */
-  toDOM(view: EditorView): HTMLElement {
+  toDOM(): HTMLElement {
     const { id, change, view: shown, author } = this.block;
     const element = document.createElement('div');
     element.className = 'cm-suggestion-block';
@@ -280,34 +278,14 @@ export class SuggestionBlockWidget extends WidgetType {
     element.dataset.suggestionId = id;
     element.setAttribute('role', 'group');
     element.setAttribute('aria-label', `Suggestion of ${author}`);
-
-    const header = document.createElement('div');
-    header.className = 'cm-suggestion-header';
-    const size = document.createElement('span');
-    size.className = 'cm-suggestion-size';
-    size.textContent = describeSize(change);
-    const show = (next: Partial<BlockView>) => view.dispatch({ effects: setBlockViewEffect.of({ id, view: { ...shown, ...next } }) });
-    const collapse = createButton(shown.collapsed ? 'Show' : 'Hide', shown.collapsed ? 'Show the suggested text' : 'Hide the suggested text', () =>
-      show({ collapsed: !shown.collapsed }),
-    );
-    collapse.setAttribute('aria-expanded', String(!shown.collapsed));
-    header.append(size, collapse);
-    if (!shown.collapsed && change.before !== '' && change.after !== '') {
-      const compare = createButton('Side by side', 'Show the old text beside the new one', () => show({ sideBySide: !shown.sideBySide }));
-      compare.setAttribute('aria-pressed', String(shown.sideBySide));
-      header.append(compare);
+    if (shown.collapsed) {
+      const size = document.createElement('span');
+      size.className = 'cm-suggestion-size';
+      size.textContent = describeSize(change);
+      element.append(size);
+    } else {
+      this.appendText(element);
     }
-    // Kept in one piece, so a narrow editor never puts the two answers on different rows.
-    const decisions = document.createElement('span');
-    decisions.className = 'cm-suggestion-controls';
-    decisions.append(...createDecisionButtons(this.block, view, this.getDecider, { accept: '✓', reject: '✕' }));
-    header.append(decisions);
-    // The editor measures the block without its margin, so the space around the frame is the block's padding.
-    const frame = document.createElement('div');
-    frame.className = 'cm-suggestion-frame';
-    frame.append(header);
-    element.append(frame);
-    if (!shown.collapsed) this.appendText(element, frame);
     return element;
   }
 
@@ -330,7 +308,7 @@ export class SuggestionBlockWidget extends WidgetType {
     return true;
   }
 
-  private appendText(element: HTMLElement, frame: HTMLElement): void {
+  private appendText(element: HTMLElement): void {
     const { change, view } = this.block;
     const diff = createBlockDiff(change);
     const scroller = document.createElement('div');
@@ -341,7 +319,7 @@ export class SuggestionBlockWidget extends WidgetType {
     const pending = new Map<Element, () => void>();
     const sides = view.sideBySide ? (['before', 'after'] as const) : (['after'] as const);
     for (const side of sides) scroller.append(createColumn(diff, side, pending));
-    frame.append(scroller);
+    element.append(scroller);
 
     // Words are compared for a block when it comes into view, so a very long change costs nothing up front.
     if (typeof IntersectionObserver === 'undefined') {

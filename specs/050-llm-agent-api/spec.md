@@ -77,7 +77,7 @@ unanswered.
 - Q: Where do connected agents live in the account? → A: In their own section: the account page gains the same
   section navigation as the project options (FR-084).
 - Q: How are suggestions that change a lot of text shown? → A: In the editor, the replaced lines are marked in place
-  and the new text appears as one block below them, with word-level highlights, its size, and a side-by-side view;
+  and the new text appears as one block below them, with word-level highlights and a side-by-side view;
   the rail shows it collapsed to its size and first lines. Changes to separate regions are split into one suggestion
   per region, so each can be accepted alone (FR-038a, FR-038b).
 - Q: Who sees the project options' AI agents section? → A: Owners. Project settings are owner-only, so other members
@@ -634,9 +634,8 @@ the task, and that every comment it reads carries its author and is marked untru
 - **FR-038**: Suggestions MUST appear in real time to everyone with the document open: in the comment rail, and inline
   in the editor with deleted text struck through and new text highlighted, each with accept and reject controls.
 - **FR-038a**: A suggestion that replaces more than 3 lines MUST show in the editor as the replaced lines marked in
-  place and the new text as one block below them, with word-level highlighting of what changed, its size (lines removed
-  and added, words changed), accept and reject, a side-by-side view and a collapse control. In the comment rail and
-  the project review list it MUST show collapsed to its size and first lines, expandable on request; no suggestion,
+  place and the new text as one block below them, with word-level highlighting of what changed and nothing else that
+  takes room: accept, reject, side by side and hide are in the floating bar. In the comment rail and the project review list it MUST show collapsed to its size and first lines, expandable on request; no suggestion,
   however large, makes the rail render its whole diff by default.
 - **FR-038b**: When an agent's change touches separate regions of a file, the system MUST store one suggestion per
   region, grouped in the proposal, so that each can be accepted or rejected on its own while "accept all" stays one

@@ -1,27 +1,19 @@
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { setSuggestionsEffect, suggestionDecorations, type EditorSuggestion } from '@/lib/codemirror/suggestion-decorations';
-import type { SuggestionDecision } from '@/lib/codemirror/suggestion-widgets';
 import * as wordDiff from '@/lib/git/word-diff';
 
 const RLO = String.fromCodePoint(0x20_2E);
 const ZWSP = String.fromCodePoint(0x20_0B);
 
 let view: EditorView;
-let decided: [string, SuggestionDecision][];
-
-/** Notes a decision made in the editor. */
-function decide(id: string, decision: SuggestionDecision): void {
-  decided.push([id, decision]);
-}
 
 /** Stands where the observer's callback goes. */
 function unset(): void {}
 
 /** Opens an editor on a text with the suggestion layer. */
 function open(doc: string): void {
-  decided = [];
-  const extension = suggestionDecorations(() => decide);
+  const extension = suggestionDecorations(() => null);
   view = new EditorView({ state: EditorState.create({ doc, extensions: [extension] }), parent: document.body });
 }
 
@@ -39,13 +31,6 @@ function show(suggestions: EditorSuggestion[], canDecide = true): void {
 /** The texts of the elements with a class. */
 function texts(className: string): (string | null)[] {
   return [...view.dom.querySelectorAll(`.${className}`)].map((element) => element.textContent);
-}
-
-/** The button with an accessible name. */
-function button(name: string): HTMLButtonElement {
-  const found = [...view.dom.querySelectorAll('button')].find((element) => element.getAttribute('aria-label') === name);
-  if (found === undefined) throw new Error(`no button “${name}”`);
-  return found;
 }
 
 afterEach(() => view.destroy());
@@ -136,42 +121,27 @@ describe('a long suggestion', () => {
   const OLD = 'one\ntwo\nthree\nfour';
   const NEW = 'one\n2\nthree\nfour\nfive';
 
-  it('marks the lines and shows the new text below them with its size', () => {
+  it('marks the lines and shows the new text below them, with no buttons in the text', () => {
     open(`Before\n${OLD}\nAfter`);
     show([suggest(OLD, NEW)]);
     expect(texts('cm-suggestion-removed-lines').join('|')).toBe('one|two|three|four');
-    expect(texts('cm-suggestion-size')).toEqual(['Replaces 4 lines with 5']);
     expect(texts('cm-suggestion-text')).toEqual([NEW]);
     expect(texts('cm-suggestion-added')).toEqual(['2', '\nfive']);
     const block = view.dom.querySelector('.cm-suggestion-block');
     expect(block?.previousElementSibling?.textContent).toBe('four');
-    button('Accept suggestion of Writer').click();
-    expect(decided).toEqual([['s1', 'accept']]);
+    expect(view.contentDOM.querySelectorAll('button')).toHaveLength(0);
   });
 
-  it('collapses to its size and opens again', () => {
-    open(OLD);
-    show([suggest(OLD, NEW)]);
-    button('Hide the suggested text').click();
-    expect(texts('cm-suggestion-text')).toEqual([]);
-    expect(texts('cm-suggestion-size')).toEqual(['Replaces 4 lines with 5']);
-    button('Show the suggested text').click();
-    expect(texts('cm-suggestion-text')).toEqual([NEW]);
-  });
-
-  it('shows the old text beside the new one', () => {
-    open(OLD);
-    show([suggest(OLD, NEW)]);
-    button('Show the old text beside the new one').click();
-    expect(texts('cm-suggestion-column')).toEqual([OLD, NEW]);
-    expect(button('Show the old text beside the new one').getAttribute('aria-pressed')).toBe('true');
-    button('Show the old text beside the new one').click();
-    expect(texts('cm-suggestion-column')).toEqual([NEW]);
+  it('strikes lines that are only taken away, with nothing below them', () => {
+    open(`${OLD}\nAfter`);
+    show([suggest(OLD, '')]);
+    expect(texts('cm-suggestion-removed-lines').join('|')).toBe('one|two|three|four');
+    expect(view.dom.querySelector('.cm-suggestion-block')).toBeNull();
   });
 
   it('stays below a stretch that ends with a line break', () => {
     open(`${OLD}\nAfter`);
-    show([suggest(`${OLD}\n`, '')]);
+    show([suggest(`${OLD}\n`, `${NEW}\n`)]);
     expect(view.dom.querySelector('.cm-suggestion-block')?.nextElementSibling?.textContent).toBe('After');
   });
 

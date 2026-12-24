@@ -1,7 +1,7 @@
 /**
  * Shows the suggestions of a document in the editor. A small change reads in its own line: removed words
- * struck through, added words beside them, and a floating bar to accept or reject. A longer one marks the
- * lines it replaces and shows the new text as one block below them.
+ * struck through, added words beside them. A longer one marks the lines it replaces and shows the new text
+ * as one block below them. A floating bar accepts or rejects either.
  *
  * Suggestions arrive from outside through {@link setSuggestionsEffect}. Between those updates the ranges
  * follow the text, and only a suggestion whose own text was edited is compared again, so typing costs
@@ -68,7 +68,6 @@ interface SuggestionState {
 }
 
 const OPEN_BLOCK: BlockView = { collapsed: false, sideBySide: false };
-const REMOVED_LINES = Decoration.mark({ class: 'cm-suggestion-removed-lines' });
 
 function fitsAt(document: Text, { from, to, change }: EditorSuggestion): boolean {
   return to - from === change.before.length && document.sliceString(from, to) === change.before;
@@ -122,24 +121,27 @@ function drawInLine({ suggestion }: PlacedSuggestion, pieces: readonly DiffPiece
   return drawn;
 }
 
-function draw(document: Text, item: PlacedSuggestion, state: Omit<SuggestionState, 'decorations'>, getDecider: SuggestionDeciderAccessor): Range<Decoration>[] {
+function draw(document: Text, item: PlacedSuggestion, state: Omit<SuggestionState, 'decorations'>): Range<Decoration>[] {
   const { suggestion, pieces } = item;
-  const { id, from, to, change } = suggestion;
+  const { id, author, from, to, change } = suggestion;
   if (isOutdated(item)) {
     const mark = from < to ? [markText(id, 'cm-suggestion-outdated').range(from, to)] : [];
     return [...mark, Decoration.widget({ widget: new OutdatedNoteWidget(id), side: 2 }).range(to)];
   }
   if (pieces !== null) return drawInLine(item, pieces);
-  const widget = new SuggestionBlockWidget({ ...controlsOf(item, state.canDecide), change, view: state.views.get(id) ?? OPEN_BLOCK }, getDecider);
+  const removed = from < to ? [markText(id, 'cm-suggestion-removed-lines').range(from, to)] : [];
+  // Lines only taken away are struck in place; there is nothing to show below them.
+  if (change.after === '') return removed;
+  const widget = new SuggestionBlockWidget({ id, author, change, view: state.views.get(id) ?? OPEN_BLOCK });
   // A range that ends with a line break ends at the start of the next line; the block goes above that one.
   const lastLine = document.lineAt(Math.max(from, to - 1));
   const block = Decoration.widget({ widget, side: 1, block: true }).range(lastLine.to);
-  return from < to ? [REMOVED_LINES.range(from, to), block] : [block];
+  return [...removed, block];
 }
 
-function drawAll(document: Text, state: Omit<SuggestionState, 'decorations'>, getDecider: SuggestionDeciderAccessor): DecorationSet {
+function drawAll(document: Text, state: Omit<SuggestionState, 'decorations'>): DecorationSet {
   return Decoration.set(
-    state.placed.flatMap((item) => draw(document, item, state, getDecider)),
+    state.placed.flatMap((item) => draw(document, item, state)),
     true,
   );
 }
@@ -161,7 +163,7 @@ function follow(placed: readonly PlacedSuggestion[], changes: ChangeDesc, docume
   return { placed: moved, redraw };
 }
 
-function createField(getDecider: SuggestionDeciderAccessor): StateField<SuggestionState> {
+function createField(): StateField<SuggestionState> {
   return StateField.define<SuggestionState>({
     create: () => ({ placed: [], canDecide: false, views: new Map(), decorations: Decoration.none }),
     update(value, transaction) {
@@ -187,18 +189,22 @@ function createField(getDecider: SuggestionDeciderAccessor): StateField<Suggesti
       }
       if (placed === value.placed && !redraw) return value;
       const next = { placed, canDecide, views };
-      return { ...next, decorations: redraw ? drawAll(document, next, getDecider) : decorations };
+      return { ...next, decorations: redraw ? drawAll(document, next) : decorations };
     },
     provide: (field) => EditorView.decorations.from(field, ({ decorations }) => decorations),
   });
 }
 
-/** Finds the changes the floating bar answers: all but the long ones, whose block has its own buttons. */
+/** Finds the changes the floating bar answers, with how the new text of a long one is shown. */
 function createBarSource(field: StateField<SuggestionState>): BarSource {
   const first = (state: EditorState, matches: (suggestion: EditorSuggestion) => boolean): BarTarget | null => {
-    const { placed, canDecide } = state.field(field);
-    const item = placed.find((each) => matches(each.suggestion) && (each.pieces !== null || isOutdated(each)));
-    return item === undefined ? null : { from: item.suggestion.from, to: item.suggestion.to, controls: controlsOf(item, canDecide) };
+    const { placed, canDecide, views } = state.field(field);
+    const item = placed.find((each) => matches(each.suggestion));
+    if (item === undefined) return null;
+    const { id, from, to, change } = item.suggestion;
+    const hasBlock = item.pieces === null && change.after !== '' && !isOutdated(item);
+    const block = hasBlock ? { view: views.get(id) ?? OPEN_BLOCK, comparable: change.before !== '' } : null;
+    return { from, to, controls: controlsOf(item, canDecide), block };
   };
   return {
     byId: (state, id) => first(state, (suggestion) => suggestion.id === id),
@@ -257,7 +263,6 @@ const theme = EditorView.theme({
     textDecoration: 'none',
     whiteSpace: 'pre-wrap',
   },
-  '.cm-suggestion-controls': { display: 'inline-flex', alignItems: 'center', gap: '2px', margin: '0 4px', verticalAlign: 'baseline' },
   '.cm-suggestion-replacing': { marginLeft: '3px' },
   '.cm-suggestion-note': { marginLeft: '4px', fontSize: '11px', color: color('--warning'), fontFamily: 'var(--font-sans, sans-serif)' },
   '.cm-suggestion-button': {
@@ -276,16 +281,9 @@ const theme = EditorView.theme({
   '.cm-suggestion-button:focus-visible': { outline: `2px solid ${color('--ring')}`, outlineOffset: '1px' },
   '.cm-suggestion-button:disabled': { opacity: '0.5', cursor: 'not-allowed' },
   '.cm-suggestion-button[aria-pressed="true"]': { backgroundColor: color('--accent') },
-  '.cm-suggestion-block': { padding: '4px 8px' },
-  '.cm-suggestion-frame': {
-    border: `1px solid ${color('--border')}`,
-    borderLeft: `3px solid ${color('--diff-added')}`,
-    borderRadius: '4px',
-    backgroundColor: color('--diff-added', 0.05),
-  },
-  '.cm-suggestion-header': { display: 'flex', alignItems: 'center', gap: '4px', padding: '2px 6px', flexWrap: 'wrap' },
-  '.cm-suggestion-size': { marginRight: 'auto', fontSize: '11px', color: color('--muted-foreground'), fontFamily: 'var(--font-sans, sans-serif)' },
-  '.cm-suggestion-scroller': { maxHeight: '22rem', overflow: 'auto', padding: '2px 8px', borderTop: `1px solid ${color('--border')}` },
+  '.cm-suggestion-block': { borderLeft: `3px solid ${color('--diff-added')}`, backgroundColor: color('--diff-added', 0.05) },
+  '.cm-suggestion-size': { padding: '0 6px', fontSize: '11px', color: color('--muted-foreground'), fontFamily: 'var(--font-sans, sans-serif)' },
+  '.cm-suggestion-scroller': { maxHeight: '22rem', overflow: 'auto', padding: '0 6px' },
   '.cm-suggestion-columns': { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' },
   '.cm-suggestion-column': { minWidth: '0' },
   '.cm-suggestion-text': { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
@@ -298,6 +296,6 @@ const theme = EditorView.theme({
  * @returns The extension.
  */
 export function suggestionDecorations(getDecider: SuggestionDeciderAccessor): Extension {
-  const field = createField(getDecider);
+  const field = createField();
   return [field, nameInvisibleChars(field), suggestionBar(createBarSource(field), getDecider), theme];
 }
