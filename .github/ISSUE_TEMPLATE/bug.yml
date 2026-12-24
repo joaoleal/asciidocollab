@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in AsciiDoCollab does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If this is a security problem, do not report it here. [Report it privately](https://github.com/asciidocollab/asciidocollab/security/advisories/new) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Say what you expected as well.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      description: List the steps. If it depends on a document, paste the smallest piece of AsciiDoc that shows it.
+      placeholder: |
+        1. Open a project
+        2. Select a file
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Please add a screenshot or a short recording if you can see the problem on the screen. Paste it here or drag the file in. Hide private text first.
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How do you run AsciiDoCollab?
+      options:
+        - Docker on a server (docker-compose.prod.yml)
+        - From source (scripts/dev.sh)
+        - Someone else runs it for me
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit you run, from `git rev-parse --short HEAD`, if you know it.
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and operating system
+      placeholder: Firefox 146 on Ubuntu 24.04
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Errors from the browser console or the server. Remove passwords, tokens and private text first.
+      render: text

@@ -1,10 +1,20 @@
-<svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg width="100" height="100" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#1e7d8b"/>
-      <stop offset="1" stop-color="#0c3a42"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22899F"/>
+      <stop offset="1" stop-color="#15606E"/>
     </linearGradient>
   </defs>
-  <rect width="40" height="40" rx="11" fill="url(#tile)"/>
-  <path d="M11 14h11M11 21h18M11 28h8" stroke="#8ef0fb" stroke-width="2.6" stroke-linecap="round"/>
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#tile)"/>
+  <rect x="2" y="2" width="96" height="96" rx="22" stroke="#fff" stroke-opacity="0.1" stroke-width="1.5"/>
+  <path d="M24 3H76Q97 3 97 24" stroke="#fff" stroke-opacity="0.16" stroke-width="2" stroke-linecap="round"/>
+  <g fill="#fff">
+    <rect x="23.5" y="29" width="26" height="9" rx="4.5"/>
+    <rect x="23.5" y="45" width="26" height="9" rx="4.5" opacity="0.78"/>
+    <rect x="23.5" y="61" width="40" height="9" rx="4.5" opacity="0.78"/>
+    <circle cx="58" cy="33.5" r="4.5"/>
+    <rect x="53.5" y="40" width="9" height="15" rx="4.5"/>
+    <circle cx="72" cy="49.5" r="4.5"/>
+    <rect x="67.5" y="56" width="9" height="15" rx="4.5"/>
+  </g>
 </svg>

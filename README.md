@@ -103,9 +103,10 @@ Planned:
 
 ## Help and contributing
 
-Report bugs and ask for features in the [issues](https://github.com/asciidocollab/asciidocollab/issues). Pull requests
-are not accepted yet; [CONTRIBUTING.md](CONTRIBUTING.md) explains why and how to explore the code. The
-[architecture model](docs/architecture/README.md) shows how the parts fit together.
+Report bugs and suggest ideas in the [issues](https://github.com/asciidocollab/asciidocollab/issues/new/choose), and
+security problems [privately](SECURITY.md).
+
+Pull requests are not accepted yet. [CONTRIBUTING.md](CONTRIBUTING.md) says how to run and explore the code.
 
 ## License
 
