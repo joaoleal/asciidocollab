@@ -58,6 +58,20 @@ describe('diffPieces', () => {
     expect(pieces.filter(({ kind }) => kind !== 'removed').map(({ text }) => text).join('')).toBe(after);
   });
 
+  it('shows a text mostly rewritten as the whole old one, then the whole new one', () => {
+    const before = 'You can install the package with the old command.';
+    const after = 'Run the installer and follow the steps on the screen.';
+    expect(diffPieces({ before, after })).toEqual([
+      { kind: 'removed', text: before },
+      { kind: 'added', text: after },
+    ]);
+  });
+
+  it('keeps showing single words where text is only added or only taken out', () => {
+    expect(diffPieces({ before: 'one', after: 'one two three four' }).at(-1)).toEqual({ kind: 'added', text: ' two three four' });
+    expect(diffPieces({ before: '', after: 'new' })).toEqual([{ kind: 'added', text: 'new' }]);
+  });
+
   it('shows a change too long to compare as one text for another', () => {
     const before = 'a '.repeat(15_000);
     expect(diffPieces({ before, after: 'b' }).map(({ kind }) => kind)).toEqual(['removed', 'added']);

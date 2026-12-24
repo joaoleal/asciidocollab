@@ -140,6 +140,7 @@ jest.mock('@codemirror/view', () => {
   };
 });
 
+jest.mock('@/lib/codemirror/suggestion-bar', () => ({ answerSuggestionCommand: () => false }));
 jest.mock('@/lib/codemirror/suggestion-decorations', () => ({ suggestionDecorations: () => ({}), setSuggestionsEffect: { of: () => ({}) } }));
 const mockShowAgentChanges = jest.fn((_changes: unknown) => ({}));
 jest.mock('@/lib/codemirror/agent-change-markers', () => ({ agentChangeMarkers: () => ({}), setAgentChangesEffect: { of: (changes: unknown) => mockShowAgentChanges(changes) } }));

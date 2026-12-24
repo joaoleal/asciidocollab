@@ -28,4 +28,5 @@ export const DEFAULT_EDITOR_KEY_COMBOS: Readonly<Record<string, string>> = {
   'editor:fold-level-2': 'Mod+Alt+2',
   'editor:review-comment': 'Mod+Shift+M',
   'editor:suggest-change': 'Mod+Alt+M',
+  'editor:answer-suggestion': 'Mod+Alt+Enter',
 };

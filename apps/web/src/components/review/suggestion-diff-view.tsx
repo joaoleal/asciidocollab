@@ -28,7 +28,7 @@ function ShortChange({ change }: { change: TextChange }) {
     <p className={TEXT} data-testid="suggestion-diff">
       {pieces.map(({ kind, text }, index) => {
         if (kind === 'removed') return <del key={index} className={REMOVED}><VisibleText text={text} /></del>;
-        if (kind === 'added') return <ins key={index} className={ADDED}><VisibleText text={text} /></ins>;
+        if (kind === 'added') return <ins key={index} className={cn(ADDED, pieces[index - 1]?.kind === 'removed' && 'ml-1')}><VisibleText text={text} /></ins>;
         return <VisibleText key={index} text={text} />;
       })}
     </p>

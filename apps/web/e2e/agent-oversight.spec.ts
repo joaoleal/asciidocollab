@@ -89,7 +89,7 @@ test('an agent past its limit is paused, everything it proposed is declined at o
     await test.step('resumed, it works again; narrowed, it no longer may', async () => {
       await page.goto('/dashboard/account?section=agents');
       await card.getByRole('button', { name: 'Resume' }).click();
-      await expect(card.getByRole('button', { name: 'Pause' })).toBeVisible();
+      await expect(card.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
       const file = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
       expect(file.text).toBe(SOURCE);
       const again = await propose([3]);

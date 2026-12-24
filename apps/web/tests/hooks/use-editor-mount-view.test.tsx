@@ -8,6 +8,7 @@ import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { useEditorMount } from '@/hooks/use-editor-mount';
 import { collabExtensions } from '@/components/editor/editor-collab-extensions';
+import { answerSuggestionCommand } from '@/lib/codemirror/suggestion-bar';
 import { setSuggestionsEffect } from '@/lib/codemirror/suggestion-decorations';
 
 // The generated lezer parser (`asciidoc-parser.js`) ships as ESM and is not loadable under the
@@ -1422,6 +1423,10 @@ describe('useEditorMount suggested changes', () => {
       view.dispatch({
         effects: setSuggestionsEffect.of({ canDecide: true, suggestions: [{ id: 's1', version: 'v1', from: 5, to: 8, change, author: 'Writer', state: 'open' }] }),
       });
+    });
+    act(() => {
+      view.dispatch({ selection: { anchor: 6 } });
+      expect(answerSuggestionCommand(view)).toBe(true);
     });
     view.dom.querySelector<HTMLButtonElement>('[data-testid="suggestion-inline-accept"]')?.click();
     expect(first).not.toHaveBeenCalled();

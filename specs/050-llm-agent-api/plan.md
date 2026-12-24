@@ -333,7 +333,7 @@ apps/
     ├── app/agent-consent/                       # consent page (a web route, outside /oauth)
     ├── app/(dashboard)/dashboard/admin/agents/  # instance AI agents section
     ├── components/settings/sections.ts          # + 'agents' (ownerOnly)
-    ├── components/agents/                       # header list, badges, policy chip, consent picker, connected list
+    ├── components/agents/                       # header button and panel, badges, consent picker, connected list
     ├── components/review/                       # + suggestion card, block diff, side-by-side, bulk bar, mention picker
     ├── components/notifications/                # notification centre
     ├── lib/codemirror/                          # + suggestion-decorations, agent-change-markers, agent-claims

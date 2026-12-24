@@ -1,4 +1,4 @@
-import { test, expect, request as playwrightRequest } from '@playwright/test';
+import { test, expect, request as playwrightRequest, type Page } from '@playwright/test';
 import { agentRequest, connectAgent, removeClient, required, stringAt } from './helpers/agent';
 import { COLLAB_EDIT_TEST_TIMEOUT, createAdocFile, editorContent, liveReplaceLine, openFile, openProject, waitCollabSynced } from './helpers/editor';
 import { addMemberToProject, ensureCommentsPanelOpen, selectLineWithText } from './helpers/review';
@@ -21,6 +21,14 @@ const USAGE = 'Run it on the command line.';
 /** One replacement of a whole line, as an agent sends it. */
 function replaceLine(fileId: string, line: number, expected: string, text: string) {
   return { fileId, anchor: { lines: [line, line] }, expected, op: 'REPLACE', text };
+}
+
+/** How many suggestions are drawn in the open text; one change can be drawn in several parts. */
+async function changesInText(page: Page): Promise<number> {
+  const ids = await editorContent(page)
+    .locator('[data-suggestion-id]')
+    .evaluateAll((parts) => parts.map((part) => part.dataset.suggestionId));
+  return new Set(ids).size;
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -84,7 +92,7 @@ test('an agent’s suggestions show while the file is open, and people accept, r
       expect(proposed.status, proposed.text).toBe(201);
       await Promise.all([
         expect(cards).toHaveCount(4, { timeout: SHOWS_WITHIN_MS }),
-        expect(page.locator('[data-testid="suggestion-inline"], [data-testid="suggestion-block"]')).toHaveCount(4, { timeout: SHOWS_WITHIN_MS }),
+        expect.poll(() => changesInText(page), { timeout: SHOWS_WITHIN_MS }).toBe(4),
         expect(waiting).toHaveAccessibleName('Waiting for review: 5', { timeout: SHOWS_WITHIN_MS }),
       ]);
       await expect(cardFor('The server needs')).toContainText(clientName);
@@ -93,7 +101,20 @@ test('an agent’s suggestions show while the file is open, and people accept, r
     });
 
     await test.step('accepting one in the editor changes the live text', async () => {
-      await page.getByTestId('suggestion-inline').first().getByTestId('suggestion-inline-accept').click();
+      const bar = page.getByTestId('suggestion-bar');
+      await expect(bar).toHaveCount(0);
+      const lineBelow = editorContent(page).locator('.cm-line', { hasText: 'The server needs' });
+      const place = await lineBelow.boundingBox();
+      await editorContent(page).locator('.cm-suggestion-removed', { hasText: 'old' }).hover();
+      await expect(bar).toContainText(clientName);
+      expect(await lineBelow.boundingBox()).toEqual(place);
+      await page.keyboard.press('Escape');
+      await expect(bar).toHaveCount(0);
+      // From the keyboard: the cursor on the change, the shortcut into the bar, Enter on Accept.
+      await editorContent(page).locator('.cm-suggestion-removed', { hasText: 'old' }).click();
+      await page.keyboard.press('Control+Alt+Enter');
+      await expect(bar.getByTestId('suggestion-inline-accept')).toBeFocused();
+      await page.keyboard.press('Enter');
       await expect(notice).toContainText('1 suggestion applied.');
       await expect(cards).toHaveCount(3);
       await expect(editorContent(page)).toContainText('Use the new command to install it.');

@@ -6,7 +6,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { InputModalityTracker } from "@/components/input-modality-tracker";
 import "@/styles/globals.css";
 
-const inter = Inter({ subsets: ["latin"] });
+// The variable is for text the editor styles itself, inside its monospace surface.
+const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 const urbanist = Urbanist({ subsets: ["latin"], weight: ["800"], variable: "--font-urbanist" });
 
 // Fonts for the Asciidoctor preview style. The vendored stylesheet expects Open Sans,
@@ -39,7 +40,7 @@ export default async function RootLayout({
 
   return (
     <html lang="en" className={isDark ? 'dark' : ''}>
-      <body className={`${inter.className} ${urbanist.variable} ${openSans.variable} ${notoSerif.variable} ${ubuntuMono.variable}`}>
+      <body className={`${inter.className} ${inter.variable} ${urbanist.variable} ${openSans.variable} ${notoSerif.variable} ${ubuntuMono.variable}`}>
         <InputModalityTracker />
         <ThemeProvider>
           <TooltipProvider>{children}</TooltipProvider>

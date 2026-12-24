@@ -1,18 +1,19 @@
 /**
  * Shows the suggestions of a document in the editor. A small change reads in its own line: removed words
- * struck through, added words beside them, then accept and reject. A longer one marks the lines it
- * replaces and shows the new text as one block below them.
+ * struck through, added words beside them, and a floating bar to accept or reject. A longer one marks the
+ * lines it replaces and shows the new text as one block below them.
  *
  * Suggestions arrive from outside through {@link setSuggestionsEffect}. Between those updates the ranges
  * follow the text, and only a suggestion whose own text was edited is compared again, so typing costs
  * the same with two hundred suggestions as with none.
  */
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { RangeSetBuilder, StateEffect, StateField, type ChangeDesc, type Extension, type Range, type Text } from '@codemirror/state';
+import { RangeSetBuilder, StateEffect, StateField, type ChangeDesc, type EditorState, type Extension, type Range, type Text } from '@codemirror/state';
 import { invisibleCharDecorations } from '@/lib/codemirror/invisible-char-marks';
+import { suggestionBar, type BarSource, type BarTarget } from '@/lib/codemirror/suggestion-bar';
 import {
   AddedTextWidget,
-  InlineControlsWidget,
+  OutdatedNoteWidget,
   setBlockViewEffect,
   SuggestionBlockWidget,
   type BlockView,
@@ -67,9 +68,7 @@ interface SuggestionState {
 }
 
 const OPEN_BLOCK: BlockView = { collapsed: false, sideBySide: false };
-const REMOVED = Decoration.mark({ class: 'cm-suggestion-removed' });
 const REMOVED_LINES = Decoration.mark({ class: 'cm-suggestion-removed-lines' });
-const OUTDATED = Decoration.mark({ class: 'cm-suggestion-outdated' });
 
 function fitsAt(document: Text, { from, to, change }: EditorSuggestion): boolean {
   return to - from === change.before.length && document.sliceString(from, to) === change.before;
@@ -87,6 +86,10 @@ function place(document: Text, suggestion: EditorSuggestion, known: PlacedSugges
   };
 }
 
+function isOutdated({ suggestion, fits }: PlacedSuggestion): boolean {
+  return suggestion.state === 'outdated' || !fits;
+}
+
 function controlsOf({ suggestion, fits }: PlacedSuggestion, canDecide: boolean): SuggestionControls {
   return {
     id: suggestion.id,
@@ -97,33 +100,37 @@ function controlsOf({ suggestion, fits }: PlacedSuggestion, canDecide: boolean):
   };
 }
 
-/** The decorations of a small change: struck words in place, added words between them, then the buttons. */
-function drawInLine(item: PlacedSuggestion, pieces: readonly DiffPiece[], controls: InlineControlsWidget): Range<Decoration>[] {
-  const { id, from, to } = item.suggestion;
+/** Marks text of a small change, naming its suggestion for the pointer to find. */
+function markText(id: string, className: string): Decoration {
+  return Decoration.mark({ class: className, attributes: { 'data-suggestion-id': id } });
+}
+
+/** The decorations of a small change: struck words in place, added words between them. */
+function drawInLine({ suggestion }: PlacedSuggestion, pieces: readonly DiffPiece[]): Range<Decoration>[] {
+  const { id, from } = suggestion;
   const drawn: Range<Decoration>[] = [];
   let position = from;
-  for (const piece of pieces) {
+  for (const [index, piece] of pieces.entries()) {
     if (piece.kind === 'added') {
-      drawn.push(Decoration.widget({ widget: new AddedTextWidget(id, piece.text), side: 1 }).range(position));
+      drawn.push(Decoration.widget({ widget: new AddedTextWidget(id, piece.text, pieces[index - 1]?.kind === 'removed'), side: 1 }).range(position));
       continue;
     }
-    if (piece.kind === 'removed') drawn.push(REMOVED.range(position, position + piece.text.length));
+    const mark = markText(id, piece.kind === 'removed' ? 'cm-suggestion-removed' : 'cm-suggestion-kept');
+    drawn.push(mark.range(position, position + piece.text.length));
     position += piece.text.length;
   }
-  drawn.push(Decoration.widget({ widget: controls, side: 2 }).range(to));
   return drawn;
 }
 
 function draw(document: Text, item: PlacedSuggestion, state: Omit<SuggestionState, 'decorations'>, getDecider: SuggestionDeciderAccessor): Range<Decoration>[] {
-  const { suggestion, fits, pieces } = item;
+  const { suggestion, pieces } = item;
   const { id, from, to, change } = suggestion;
-  const controls = controlsOf(item, state.canDecide);
-  if (suggestion.state === 'outdated' || !fits) {
-    const mark = from < to ? [OUTDATED.range(from, to)] : [];
-    return [...mark, Decoration.widget({ widget: new InlineControlsWidget(controls, getDecider), side: 2 }).range(to)];
+  if (isOutdated(item)) {
+    const mark = from < to ? [markText(id, 'cm-suggestion-outdated').range(from, to)] : [];
+    return [...mark, Decoration.widget({ widget: new OutdatedNoteWidget(id), side: 2 }).range(to)];
   }
-  if (pieces !== null) return drawInLine(item, pieces, new InlineControlsWidget(controls, getDecider));
-  const widget = new SuggestionBlockWidget({ ...controls, change, view: state.views.get(id) ?? OPEN_BLOCK }, getDecider);
+  if (pieces !== null) return drawInLine(item, pieces);
+  const widget = new SuggestionBlockWidget({ ...controlsOf(item, state.canDecide), change, view: state.views.get(id) ?? OPEN_BLOCK }, getDecider);
   // A range that ends with a line break ends at the start of the next line; the block goes above that one.
   const lastLine = document.lineAt(Math.max(from, to - 1));
   const block = Decoration.widget({ widget, side: 1, block: true }).range(lastLine.to);
@@ -186,6 +193,21 @@ function createField(getDecider: SuggestionDeciderAccessor): StateField<Suggesti
   });
 }
 
+/** Finds the changes the floating bar answers: all but the long ones, whose block has its own buttons. */
+function createBarSource(field: StateField<SuggestionState>): BarSource {
+  const first = (state: EditorState, matches: (suggestion: EditorSuggestion) => boolean): BarTarget | null => {
+    const { placed, canDecide } = state.field(field);
+    const item = placed.find((each) => matches(each.suggestion) && (each.pieces !== null || isOutdated(each)));
+    return item === undefined ? null : { from: item.suggestion.from, to: item.suggestion.to, controls: controlsOf(item, canDecide) };
+  };
+  return {
+    byId: (state, id) => first(state, (suggestion) => suggestion.id === id),
+    // Between two changes that touch, the one that starts there.
+    at: (state, position) =>
+      first(state, ({ from, to }) => from <= position && position < to) ?? first(state, ({ from, to }) => from <= position && position <= to),
+  };
+}
+
 /** Names the invisible characters in the text a suggestion replaces, for the part on screen. */
 function nameInvisibleChars(field: StateField<SuggestionState>): Extension {
   const find = (view: EditorView): DecorationSet => {
@@ -236,7 +258,8 @@ const theme = EditorView.theme({
     whiteSpace: 'pre-wrap',
   },
   '.cm-suggestion-controls': { display: 'inline-flex', alignItems: 'center', gap: '2px', margin: '0 4px', verticalAlign: 'baseline' },
-  '.cm-suggestion-note': { fontSize: '11px', color: color('--warning'), fontFamily: 'var(--font-sans, sans-serif)' },
+  '.cm-suggestion-replacing': { marginLeft: '3px' },
+  '.cm-suggestion-note': { marginLeft: '4px', fontSize: '11px', color: color('--warning'), fontFamily: 'var(--font-sans, sans-serif)' },
   '.cm-suggestion-button': {
     border: `1px solid ${color('--border')}`,
     borderRadius: '4px',
@@ -276,5 +299,5 @@ const theme = EditorView.theme({
  */
 export function suggestionDecorations(getDecider: SuggestionDeciderAccessor): Extension {
   const field = createField(getDecider);
-  return [field, nameInvisibleChars(field), theme];
+  return [field, nameInvisibleChars(field), suggestionBar(createBarSource(field), getDecider), theme];
 }

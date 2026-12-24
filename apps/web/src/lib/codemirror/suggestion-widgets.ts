@@ -1,6 +1,6 @@
 /**
- * What a suggestion draws inside the editor: added words and the accept and reject buttons in the line
- * of a small change, and a block under the changed lines for a long one. Suggested text comes from
+ * What a suggestion draws inside the editor: the added words of a small change in its line, and a block
+ * with its own accept and reject under the changed lines for a long one. Suggested text comes from
  * agents, so it is only ever set as text, with invisible characters named.
  */
 import { WidgetType, type EditorView } from '@codemirror/view';
@@ -47,7 +47,14 @@ export interface SuggestionControls {
   busy: boolean;
 }
 
-function sameControls(a: SuggestionControls, b: SuggestionControls): boolean {
+/**
+ * Tells whether the drawn buttons can stay.
+ *
+ * @param a - What they were drawn for.
+ * @param b - What they would be drawn for now.
+ * @returns True when nothing they show differs.
+ */
+export function sameControls(a: SuggestionControls, b: SuggestionControls): boolean {
   return a.id === b.id && a.author === b.author && a.canDecide === b.canDecide && a.acceptable === b.acceptable && a.busy === b.busy;
 }
 
@@ -86,18 +93,32 @@ function createButton(text: string, label: string, onPress: () => void): HTMLBut
   return button;
 }
 
-function createDecisionButtons(controls: SuggestionControls, view: EditorView, getDecider: SuggestionDeciderAccessor): HTMLElement[] {
+/**
+ * Creates the buttons that answer a suggestion.
+ *
+ * @param controls - Whose buttons, and what they allow.
+ * @param view - The editor, which keeps the keyboard focus after an answer.
+ * @param getDecider - Reads who handles an answer.
+ * @param texts - What each button shows.
+ * @returns Accept and reject, reject alone for an outdated one, or none for someone who may only read.
+ */
+export function createDecisionButtons(
+  controls: SuggestionControls,
+  view: EditorView,
+  getDecider: SuggestionDeciderAccessor,
+  texts: Readonly<Record<SuggestionDecision, string>>,
+): HTMLElement[] {
   if (!controls.canDecide) return [];
   const decide = (decision: SuggestionDecision) => {
     getDecider()?.(controls.id, decision);
-    // The pressed button goes away with the suggestion; the caret takes the focus back.
-    view.focus();
+    // The pressed button goes away with the suggestion; the caret takes the focus back, if it was here at all.
+    if (view.dom.contains(document.activeElement)) view.focus();
   };
-  const reject = createButton('✕', `Reject suggestion of ${controls.author}`, () => decide('reject'));
+  const reject = createButton(texts.reject, `Reject suggestion of ${controls.author}`, () => decide('reject'));
   reject.dataset.testid = 'suggestion-inline-reject';
   reject.disabled = controls.busy;
   if (!controls.acceptable && !controls.busy) return [reject];
-  const accept = createButton('✓', `Accept suggestion of ${controls.author}`, () => decide('accept'));
+  const accept = createButton(texts.accept, `Accept suggestion of ${controls.author}`, () => decide('accept'));
   accept.dataset.testid = 'suggestion-inline-accept';
   accept.disabled = controls.busy;
   return [accept, reject];
@@ -110,10 +131,12 @@ export class AddedTextWidget extends WidgetType {
    *
    * @param id - The suggestion it belongs to.
    * @param text - The words that are not in the document yet.
+   * @param replacing - Whether they follow the words they replace, which a gap then sets apart.
    */
   constructor(
     private readonly id: string,
     private readonly text: string,
+    private readonly replacing: boolean,
   ) {
     super();
   }
@@ -125,7 +148,7 @@ export class AddedTextWidget extends WidgetType {
    * @returns True when it shows the same text for the same suggestion.
    */
   eq(other: AddedTextWidget): boolean {
-    return other.id === this.id && other.text === this.text;
+    return other.id === this.id && other.text === this.text && other.replacing === this.replacing;
   }
 
   /**
@@ -135,66 +158,46 @@ export class AddedTextWidget extends WidgetType {
    */
   toDOM(): HTMLElement {
     const element = document.createElement('ins');
-    element.className = 'cm-suggestion-added';
+    element.className = this.replacing ? 'cm-suggestion-added cm-suggestion-replacing' : 'cm-suggestion-added';
     element.dataset.reviewId = this.id;
+    element.dataset.suggestionId = this.id;
     appendVisibleText(element, this.text);
     return element;
   }
 }
 
-/** The accept and reject buttons at the end of a small change, or the note that a change is outdated. */
-export class InlineControlsWidget extends WidgetType {
+/** The words that say a change no longer fits its text, after that text. */
+export class OutdatedNoteWidget extends WidgetType {
   /**
-   * Shows the controls of one suggestion.
+   * Marks one suggestion as outdated.
    *
-   * @param controls - Whose controls, and what they allow.
-   * @param getDecider - Reads who handles a decision.
+   * @param id - The suggestion.
    */
-  constructor(
-    private readonly controls: SuggestionControls,
-    private readonly getDecider: SuggestionDeciderAccessor,
-  ) {
+  constructor(private readonly id: string) {
     super();
   }
 
   /**
-   * Lets the editor keep the drawn buttons, and with them the keyboard focus.
+   * Lets the editor keep what is drawn.
    *
    * @param other - The widget drawn before.
-   * @returns True when nothing they show differs.
+   * @returns True when it stands for the same suggestion.
    */
-  eq(other: InlineControlsWidget): boolean {
-    return sameControls(other.controls, this.controls);
+  eq(other: OutdatedNoteWidget): boolean {
+    return other.id === this.id;
   }
 
   /**
-   * Draws the buttons.
+   * Draws the note.
    *
-   * @param view - The editor, which takes the focus back after a decision.
-   * @returns The accept and reject pair, or what stands in for it.
+   * @returns The words.
    */
-  toDOM(view: EditorView): HTMLElement {
-    const element = document.createElement('span');
-    element.className = 'cm-suggestion-controls';
-    element.dataset.testid = 'suggestion-inline';
-    element.dataset.suggestionId = this.controls.id;
-    if (!this.controls.acceptable && !this.controls.busy) {
-      const note = document.createElement('span');
-      note.className = 'cm-suggestion-note';
-      note.textContent = 'Outdated suggestion';
-      element.append(note);
-    }
-    element.append(...createDecisionButtons(this.controls, view, this.getDecider));
-    return element;
-  }
-
-  /**
-   * Keeps clicks on the buttons away from the editor.
-   *
-   * @returns Always true.
-   */
-  ignoreEvent(): boolean {
-    return true;
+  toDOM(): HTMLElement {
+    const note = document.createElement('span');
+    note.className = 'cm-suggestion-note';
+    note.dataset.suggestionId = this.id;
+    note.textContent = 'Outdated suggestion';
+    return note;
   }
 }
 
@@ -297,7 +300,7 @@ export class SuggestionBlockWidget extends WidgetType {
     // Kept in one piece, so a narrow editor never puts the two answers on different rows.
     const decisions = document.createElement('span');
     decisions.className = 'cm-suggestion-controls';
-    decisions.append(...createDecisionButtons(this.block, view, this.getDecider));
+    decisions.append(...createDecisionButtons(this.block, view, this.getDecider, { accept: '✓', reject: '✕' }));
     header.append(decisions);
     // The editor measures the block without its margin, so the space around the frame is the block's padding.
     const frame = document.createElement('div');

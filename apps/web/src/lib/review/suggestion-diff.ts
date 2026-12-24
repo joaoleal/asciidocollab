@@ -16,6 +16,9 @@ export const CHANGE_BLOCK_LINES = 40;
 /** The most lines, old and new together, that are aligned to find what changed in a long change. */
 const MAX_ALIGNED_LINES = 4000;
 
+/** The least part of the longer text that must stay for a change to be shown word by word. */
+const KEPT_WORDS_MIN_SHARE = 0.5;
+
 /** A change to a text: what is there and what replaces it; either may be empty. */
 export interface TextChange {
   /** The text the change removes. */
@@ -78,21 +81,36 @@ export function describeSize({ before, after }: TextChange): string {
   return `Replaces ${lines(countLines(before))} with ${countLines(after)}`;
 }
 
+function countVisible(text: string): number {
+  return text.replaceAll(/\s/g, '').length;
+}
+
+/** Whether so little stays that struck and added words in turns would read worse than one text after the other. */
+function isMostlyRewritten({ before, after }: TextChange, pieces: readonly DiffPiece[]): boolean {
+  // A text that only grows or only shrinks reads well however much of it is new.
+  if (!pieces.some(({ kind }) => kind === 'removed') || !pieces.some(({ kind }) => kind === 'added')) return false;
+  const kept = countVisible(pieces.filter(({ kind }) => kind === 'same').map(({ text }) => text).join(''));
+  return kept < KEPT_WORDS_MIN_SHARE * Math.max(countVisible(before), countVisible(after));
+}
+
 /**
  * Splits a change into kept, removed and added words, in reading order.
  *
  * @param change - What is taken away and what comes instead.
- * @returns The runs; a change too long to compare is one removed and one added run.
+ * @returns The runs; a text mostly rewritten, or too long to compare, is one removed and one added run.
  */
-export function diffPieces({ before, after }: TextChange): DiffPiece[] {
+export function diffPieces(change: TextChange): DiffPiece[] {
+  const { before, after } = change;
+  const whole: DiffPiece[] = [
+    { kind: 'removed', text: before },
+    { kind: 'added', text: after },
+  ];
   const pieces: DiffPiece[] = [];
   const push = (kind: DiffPiece['kind'], text: string) => {
     if (text !== '') pieces.push({ kind, text });
   };
   if (before.length + after.length > WORD_DIFF_MAX_LENGTH && before !== after) {
-    push('removed', before);
-    push('added', after);
-    return pieces;
+    return whole.filter(({ text }) => text !== '');
   }
   const { a: removed, b: added } = diffWords(before, after);
   let [positionBefore, positionAfter] = [0, 0];
@@ -115,7 +133,7 @@ export function diffPieces({ before, after }: TextChange): DiffPiece[] {
       nextAdded += 1;
     }
   }
-  return pieces;
+  return isMostlyRewritten(change, pieces) ? whole : pieces;
 }
 
 /** One block of one side of a long change. */

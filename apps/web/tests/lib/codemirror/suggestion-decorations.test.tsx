@@ -51,17 +51,12 @@ function button(name: string): HTMLButtonElement {
 afterEach(() => view.destroy());
 
 describe('a small suggestion', () => {
-  it('strikes the removed words, adds the new ones beside them and offers both answers', () => {
+  it('strikes the removed words and adds the new ones beside them, with nothing else in the line', () => {
     open('The old text stands here.');
     show([suggest('The old text', 'The new text')]);
     expect(texts('cm-suggestion-removed')).toEqual(['old']);
     expect(texts('cm-suggestion-added')).toEqual(['new']);
-    button('Accept suggestion of Writer').click();
-    button('Reject suggestion of Writer').click();
-    expect(decided).toEqual([
-      ['s1', 'accept'],
-      ['s1', 'reject'],
-    ]);
+    expect(view.contentDOM.querySelectorAll('button')).toHaveLength(0);
     expect(view.state.doc.toString()).toBe('The old text stands here.');
   });
 
@@ -80,20 +75,11 @@ describe('a small suggestion', () => {
   });
 
   it('names invisible characters in the text it removes and in the text it adds', () => {
-    open(`pay ${RLO}now, ${RLO}elsewhere`);
-    show([suggest(`pay ${RLO}now`, `pay ${RLO}later`)]);
+    open(`please pay ${RLO}now, ${RLO}elsewhere`);
+    show([suggest(`please pay ${RLO}now`, `please pay ${RLO}later`)]);
     expect(texts('invisible-char')).toEqual(['RLO']);
     show([suggest(`pay ${RLO}now`, `hold ${ZWSP}on`, { version: 'v2' })]);
     expect(texts('invisible-char').toSorted()).toEqual(['RLO', 'ZWSP']);
-  });
-
-  it('has no buttons for someone who may only read, and waiting ones while it is being accepted', () => {
-    open('old');
-    show([suggest('old', 'new')], false);
-    expect(view.dom.querySelectorAll('button')).toHaveLength(0);
-    show([suggest('old', 'new', { state: 'accepting' })]);
-    expect(button('Accept suggestion of Writer').disabled).toBe(true);
-    expect(button('Reject suggestion of Writer').disabled).toBe(true);
   });
 });
 
@@ -105,7 +91,6 @@ describe('a suggestion whose text changed', () => {
     expect(texts('cm-suggestion-note')).toEqual(['Outdated suggestion']);
     expect(texts('cm-suggestion-added')).toEqual([]);
     expect(texts('cm-suggestion-outdated')).toEqual(['olXd text']);
-    expect(() => button('Accept suggestion of Writer')).toThrow('no button');
     view.dispatch({ changes: { from: 7, to: 8 } });
     expect(texts('cm-suggestion-added')).toEqual(['new']);
   });
@@ -114,8 +99,6 @@ describe('a suggestion whose text changed', () => {
     open('old');
     show([suggest('old', 'new', { state: 'outdated' })]);
     expect(texts('cm-suggestion-note')).toEqual(['Outdated suggestion']);
-    button('Reject suggestion of Writer').click();
-    expect(decided).toEqual([['s1', 'reject']]);
   });
 
   it('leaves out a place the document no longer has', () => {
@@ -130,12 +113,10 @@ describe('typing', () => {
     open('The old text.');
     show([suggest('old', 'new')]);
     const compare = jest.spyOn(wordDiff, 'diffWords');
-    const accept = button('Accept suggestion of Writer');
     view.dispatch({ changes: { from: 0, insert: 'Hello. ' } });
     view.dispatch({ changes: { from: 11, insert: 'very ' } });
     expect(texts('cm-suggestion-removed')).toEqual(['old']);
     expect(compare).not.toHaveBeenCalled();
-    expect(button('Accept suggestion of Writer')).toBe(accept);
     compare.mockRestore();
   });
 

@@ -13,6 +13,7 @@ import type { Extension } from '@codemirror/state';
 import { DEFAULT_EDITOR_KEY_COMBOS } from '@asciidocollab/shared';
 import { formatCommands } from '@/lib/codemirror/asciidoc-format-keymap';
 import { foldCommands } from '@/lib/codemirror/asciidoc-fold-persist';
+import { answerSuggestionCommand } from '@/lib/codemirror/suggestion-bar';
 import { reviewCommentCommand, type CommentFromSelectionAccessor } from '@/lib/codemirror/review-interaction';
 
 /**
@@ -60,6 +61,7 @@ export function editorShortcutCommands(
     ...foldCommands,
     'editor:review-comment': reviewCommentCommand(getOnComment),
     'editor:suggest-change': reviewCommentCommand(getOnSuggest),
+    'editor:answer-suggestion': answerSuggestionCommand,
   };
 }
 

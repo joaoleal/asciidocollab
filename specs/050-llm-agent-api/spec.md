@@ -201,7 +201,7 @@ it promises, on the next request.
 
 The writer asks their assistant to fix the spelling across a book. The assistant sends one proposal with forty
 suggestions across six files. Each appears in the comment rail and inline in the editor (deleted text struck through,
-new text highlighted) with a tick and a cross. The writer rejects two with a reason, then accepts the rest with one
+new text highlighted), and pointing at one shows Accept and Reject just below it. The writer rejects two with a reason, then accepts the rest with one
 "Accept all". One suggestion's sentence had meanwhile been rewritten by a co-author; it is not applied, is marked
 outdated, and the assistant is told. Right after "Accept all", the writer can take it back with the Undo button on
 the accept notice.
@@ -215,7 +215,7 @@ reported; take the bulk accept back with the notice's Undo button.
 
 **Acceptance Scenarios**:
 
-1. **Given** a proposal with open suggestions, **When** an editor clicks the tick on one, **Then** only that change is
+1. **Given** a proposal with open suggestions, **When** an editor accepts one, **Then** only that change is
    applied, the suggestion leaves every list, and the audit records the editor as the author of the change.
 2. **Given** twelve open suggestions shown in the rail, **When** the editor clicks "Accept all", **Then** exactly those
    twelve are considered; a thirteenth that arrived after the rail rendered stays open and the result says so.
@@ -570,7 +570,8 @@ the task, and that every comment it reads carries its author and is marked untru
   agents work in a project only after an owner opts it in to suggest-only or allowed.
 - **FR-026**: A cloned project MUST keep its source's policy.
 - **FR-027**: Policy changes MUST be audited and MUST notify every member of the project (not only those with agents),
-  since their content may start to leave; the project header MUST always show the current agent policy.
+  since their content may start to leave; every member MUST find the current agent policy in the project header's
+  **Agents** panel, and the header itself MUST say when agents are off.
 - **FR-028**: The instance MUST have an agent setting: off (every agent request refused), approval-required (every
   direct write and creation becomes a pending action), on.
 - **FR-028a**: The project options page (owner-only, like every project setting; other members see the policy and the
@@ -784,7 +785,8 @@ the task, and that every comment it reads carries its author and is marked untru
   changed that show agent, user and time.
 - **FR-081**: The file tree MUST mark files an active agent is reading or editing, with the agent named on hover and in
   the accessible name.
-- **FR-082**: The review panel and the project header MUST show the count of open suggestions and pending actions;
+- **FR-082**: While something waits, the review panel and the project header MUST show the count of open suggestions and
+  pending actions;
   pending actions MUST be listed with suggestions and approvable from there (FR-059).
 - **FR-083**: The dashboard's project card MUST show the project's agent policy and whether agents are active now.
 - **FR-084**: The account page MUST be split into sections with the same section navigation as the project options
