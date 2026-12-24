@@ -99,17 +99,19 @@ report.
 
 ## Tests
 
-| Package touched                                                    | Command to run                                 |
-|--------------------------------------------------------------------|------------------------------------------------|
-| `apps/web/src/` or `apps/web/tests/`                               | `pnpm --filter @asciidocollab/web test`        |
-| `apps/api/src/` or `apps/api/tests/`                               | `pnpm --filter @asciidocollab/api test`        |
-| `packages/domain/src/` or `packages/domain/tests/`                 | `cd packages/domain && npx jest`               |
+| Package touched                                                    | Command to run                                     |
+|--------------------------------------------------------------------|----------------------------------------------------|
+| `apps/web/src/` or `apps/web/tests/`                               | `pnpm --filter @asciidocollab/web test`            |
+| `apps/api/src/` or `apps/api/tests/`                               | `pnpm --filter @asciidocollab/api test`            |
+| `packages/domain/src/` or `packages/domain/tests/`                 | `cd packages/domain && npx jest`                   |
 | `packages/infrastructure/src/` or `packages/infrastructure/tests/` | `pnpm --filter @asciidocollab/infrastructure test` |
-| `apps/collab/src/` or `apps/collab/tests/`                         | `pnpm --filter @asciidocollab/collab test`     |
-| `apps/git-worker/src/` or `apps/git-worker/tests/`                 | `pnpm --filter @asciidocollab/git-worker test` |
-| `apps/mcp/src/` or `apps/mcp/tests/`                               | `pnpm --filter @asciidocollab/mcp test`        |
-| `packages/asciidoc-pdf/`                                           | `pnpm --filter @asciidocollab/asciidoc-pdf test`, and `test:engine` (needs the built wasm engine) |
-| `apps/web/e2e/`                                                    | E2E suite: see the `quality-gate` skill        |
+| `apps/collab/src/` or `apps/collab/tests/`                         | `pnpm --filter @asciidocollab/collab test`         |
+| `apps/git-worker/src/` or `apps/git-worker/tests/`                 | `pnpm --filter @asciidocollab/git-worker test`     |
+| `apps/mcp/src/` or `apps/mcp/tests/`                               | `pnpm --filter @asciidocollab/mcp test`            |
+| `packages/asciidoc-pdf/`                                           | `pnpm --filter @asciidocollab/asciidoc-pdf test`   |
+| `apps/web/e2e/`                                                    | E2E suite: see the `quality-gate` skill            |
+
+`packages/asciidoc-pdf` also: `pnpm --filter @asciidocollab/asciidoc-pdf test:engine`, which needs the built wasm engine.
 
 Run Jest per package as above; from the repo root without `--filter` it picks up every workspace config and produces
 misleading results. `apps/web` also: `npx tsc -p apps/web/tsconfig.json --noEmit` (matches CI) and
@@ -271,8 +273,8 @@ Each line is a non-negotiable rule; the arrow names the file that explains it.
 - **UI**: build from `apps/web/src/components/ui`; ESLint refuses hand-made buttons, selects and dialogs. A
   destructive action stays disabled until its user sees the complete, current list of what it destroys, and the server
   refuses if reality differs. → `apps/web/src/components/AGENTS.md`
-- **Web editor, preview, file tree**: typing is saved through the shared document alone; preview colors come from design tokens only; web
-  never imports `@asciidocollab/domain`; drag-and-drop guards `instanceof Element`, not `HTMLElement`.
+- **Web editor, preview, file tree**: typing is saved through the shared document alone; preview colors come from design
+  tokens only; web never imports `@asciidocollab/domain`; drag-and-drop guards `instanceof Element`, not `HTMLElement`.
   → `apps/web/AGENTS.md`
 - **E2E specs**: every spec shares one account, so a spec touching editor preferences seeds, restores, and is listed
   in `PREFERENCE_SPECS`. → `apps/web/e2e/AGENTS.md`

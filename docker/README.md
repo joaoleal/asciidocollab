@@ -2,15 +2,15 @@
 
 Everything Docker-related lives in this folder:
 
-| File                      | Purpose                                              |
-|---------------------------|------------------------------------------------------|
-| `docker-compose.prod.yml` | Production stack (Postgres, api, collab, git-worker, mcp, web, Caddy) |
-| `docker-compose.dev.yml`  | Local development dependencies (Postgres + Mailpit)  |
-| `docker-compose.e2e.yml`  | Isolated end-to-end test stack                       |
-| `Dockerfile`              | Multi-stage build; one image per service             |
-| `Caddyfile`               | Edge proxy: TLS, security headers, path routing      |
-| `generate-secrets.sh`     | Generates `docker/.env` and the internal mTLS PKI    |
-| `git-worker-egress-policy.md` | Network-layer egress allowlist for the git-worker container |
+| File                          | Purpose                                                               |
+|-------------------------------|-----------------------------------------------------------------------|
+| `docker-compose.prod.yml`     | Production stack (Postgres, api, collab, git-worker, mcp, web, Caddy) |
+| `docker-compose.dev.yml`      | Local development dependencies (Postgres + Mailpit)                   |
+| `docker-compose.e2e.yml`      | Isolated end-to-end test stack                                        |
+| `Dockerfile`                  | Multi-stage build; one image per service                              |
+| `Caddyfile`                   | Edge proxy: TLS, security headers, path routing                       |
+| `generate-secrets.sh`         | Generates `docker/.env` and the internal mTLS PKI                     |
+| `git-worker-egress-policy.md` | Network-layer egress allowlist for the git-worker container           |
 
 ---
 
