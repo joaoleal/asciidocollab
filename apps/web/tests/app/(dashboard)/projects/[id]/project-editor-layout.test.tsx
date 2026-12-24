@@ -616,7 +616,6 @@ describe('ProjectEditorLayout', () => {
     expect(MockPreview.mock.calls.at(-1)?.[0]?.content).toBe('= File B');
   });
 
-  // Issue C1: AsciiDocEditor must receive projectId and fileNodeId for auto-save to work
   it('passes projectId and fileNodeId to AsciiDocEditor when a file is selected', async () => {
     const { useFileSelection } = jest.requireMock('@/hooks/use-file-selection');
     useFileSelection.mockReturnValue({

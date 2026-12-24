@@ -10,9 +10,9 @@ export function collabDocumentInfoUrl(projectId: string, fileNodeId: string): st
  * Fetches the collaboration room id and the current user's role for a file.
  *
  * Returns `null` on 404, meaning the file has no backing collaborative document
- * such as a binary asset, so the caller falls back to the legacy REST load/save
- * path. Throws on any other non-ok status (401/403/5xx) so the caller can surface
- * or degrade explicitly rather than silently treating an auth failure as legacy.
+ * such as a binary asset, so the caller reads the file's stored content instead.
+ * Throws on any other non-ok status (401/403/5xx) so the caller can surface it
+ * rather than silently treating an auth failure as a file without a document.
  */
 export async function getCollabDocumentInfo(
   projectId: string,

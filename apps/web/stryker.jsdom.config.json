@@ -5,7 +5,6 @@
   "tsconfigFile": "tsconfig.json",
   "mutate": [
     "src/hooks/use-asciidoc-preview.ts",
-    "src/hooks/use-auto-save.ts",
     "src/hooks/use-drop-upload.ts",
     "src/hooks/use-editor-preferences.ts",
     "src/hooks/use-file-selection.ts",

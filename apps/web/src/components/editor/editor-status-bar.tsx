@@ -1,23 +1,18 @@
 import type * as Y from 'yjs';
-import { Button } from '@/components/ui/button';
-import type { EditorSaveState } from '@/hooks/use-auto-save';
 import { useUnsentState } from '@/hooks/use-unsent-text';
+
+/** Whether the collaboration server has everything typed: yes, on its way, or not while there is no connection. */
+type EditorSaveState = 'saved' | 'saving' | 'unsaved';
 
 const STATE_LABELS: Record<EditorSaveState, string> = {
   saved:   'Saved',
   saving:  'Saving…',
   unsaved: 'Unsaved',
-  held:    'Not saved yet: git is changing the files. Saved when it is done.',
-  conflict: 'Not saved: the file changed since you opened it. Your text is kept as a draft; open the file again to restore it.',
-  error:   'Error',
 };
 
 const STATE_CLASSES: Record<EditorSaveState, string> = {
-  error:   'text-destructive',
   saving:  'text-muted-foreground',
   unsaved: 'text-[hsl(var(--warning))]',
-  held:    'text-[hsl(var(--warning))]',
-  conflict: 'text-destructive',
   saved:   'text-[hsl(var(--success))]',
 };
 
@@ -25,11 +20,8 @@ interface EditorStatusBarProperties {
   line: number;
   col: number;
   totalLines: number;
-  /** The state of REST autosave. While `document` has unsent text, that is shown instead. */
-  saveState: EditorSaveState;
   /** The collaborative document being edited, whose text the collaboration server saves. */
   document?: Y.Doc | null;
-  onRetry: () => void;
   /** Live word count; omitted ⇒ not shown, as for a file that is not prose. */
   wordCount?: number;
   /** Estimated reading time in minutes; omitted ⇒ not shown. */
@@ -45,11 +37,11 @@ function counted(count: number, noun: string): string {
 
 /** Compact status bar showing cursor position, document metrics, and save state. */
 export function EditorStatusBar({
-  line, col, totalLines, saveState: autoSaveState, document, onRetry, wordCount, readingTimeMin, grammarStatus,
+  line, col, totalLines, document, wordCount, readingTimeMin, grammarStatus,
 }: EditorStatusBarProperties) {
   const unsent = useUnsentState(document);
-  const collabSaveState: EditorSaveState = unsent === 'sending' ? 'saving' : 'unsaved';
-  const saveState = unsent === null ? autoSaveState : collabSaveState;
+  const unsentState: EditorSaveState = unsent === 'sending' ? 'saving' : 'unsaved';
+  const saveState = unsent === null ? 'saved' : unsentState;
   return (
     // A narrow editor puts whole items on a second line. No item breaks in the middle or is cut off.
     <div
@@ -67,14 +59,7 @@ export function EditorStatusBar({
       </div>
       <div className="ml-auto flex flex-wrap items-center gap-x-3">
         {grammarStatus}
-        <span role={saveState === 'held' || saveState === 'conflict' ? 'status' : undefined} className={STATE_CLASSES[saveState]}>
-          {STATE_LABELS[saveState]}
-        </span>
-        {saveState === 'error' && (
-          <Button size="compact" variant="outline" aria-label="Retry save" onClick={onRetry}>
-            Retry
-          </Button>
-        )}
+        <span className={STATE_CLASSES[saveState]}>{STATE_LABELS[saveState]}</span>
       </div>
     </div>
   );

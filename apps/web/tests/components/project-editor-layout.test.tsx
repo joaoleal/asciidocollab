@@ -137,7 +137,7 @@ const imageFile = { nodeId: 'img-1', nodeName: 'photo.png', nodePath: '/photo.pn
 const noFile = null;
 
 function makeContentState(overrides = {}) {
-  return { isLoading: false, isBinary: false, error: null, content: '= Hello', etag: null, ...overrides };
+  return { isLoading: false, isBinary: false, error: null, content: '= Hello', ...overrides };
 }
 
 beforeEach(() => {

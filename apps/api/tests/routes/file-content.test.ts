@@ -312,9 +312,7 @@ describe('PUT /projects/:projectId/files/:fileNodeId/content (error paths)', () 
 });
 
 describe('PUT /projects/:projectId/files/:fileNodeId/content', () => {
-  // Issue 2: PUT must return an ETag so useAutoSave can seed storedEtag for
-  // external-change polling. Without it storedEtag stays null and the HEAD
-  // poll short-circuits on every tick, making collaborative sync dead.
+  // The client that saved can then ask with HEAD and If-None-Match whether the file changed since.
   test('returns an ETag header after successfully saving content', async () => {
     const app = buildTestServer();
     const response = await app.inject({

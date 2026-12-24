@@ -77,8 +77,8 @@ test.describe('preview cross-document attributes', () => {
     await page.keyboard.type('= Book\n:productName: Globex\n\ninclude::child.adoc[]\n');
     // Wait for the parent's edit to be observable WHERE THE CHILD READS IT FROM, rather than assuming a
     // file switch takes long enough. The child resolves its inherited scope against the project's stored
-    // files, and the parent's keystrokes reach those only after the autosave debounce (4s) and the
-    // collaboration server's own write-back debounce (2s) — so "switch files and hope" is a race that
+    // files, and the parent's keystrokes reach those only after the collaboration server's
+    // write-back debounce (2s) — so "switch files and hope" is a race that
     // loses whenever the machine is busy, which is exactly when the suite runs in parallel.
     await expect(async () => {
       const response = await page.request.get(`${API}/projects/${projectId}/files/${mainFileId}/content`);

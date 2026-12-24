@@ -244,7 +244,7 @@ let mockSelectedFile: { nodeId: string; nodeName: string; path: string; nodeType
 jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: () => ({
     selectedFile: mockSelectedFile,
-    contentState: { content: '= Doc', etag: null, isLoading: false, error: null, isBinary: false, notFound: false },
+    contentState: { content: '= Doc', isLoading: false, error: null, isBinary: false, notFound: false },
     selectFile: jest.fn(),
     clearSelection: jest.fn(),
   }),

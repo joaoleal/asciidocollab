@@ -23,7 +23,6 @@ import type { SuggestionDecider } from '@/lib/codemirror/suggestion-widgets';
 import { captureAnchor, captureSuggestionAnchor } from '@/lib/review/anchor';
 import { renameSuggestion } from '@/lib/codemirror/rename-suggestion/rename-suggestion-state';
 import { findSymbolUsages, renameSymbol } from '@/lib/api/projects';
-import { useAutoSave } from '@/hooks/use-auto-save';
 import { useEditorPreferences } from '@/hooks/use-editor-preferences';
 import { useIncludeCompletions, useImagePaths } from '@/hooks/use-include-completions';
 import { useEditorMount } from '@/hooks/use-editor-mount';
@@ -181,13 +180,6 @@ interface AsciiDocEditorProperties {
    */
   onGrammarStateChange?: (state: EditorGrammarState | null) => void;
   /**
-   * ETag from the initial GET /content response — seeds external-change polling
-   *  so it works from first load without requiring a save first.
-   */
-  initialEtag?: string | null;
-  /** The version of the text loaded (`Text-Version`), which every REST autosave is made against. */
-  initialTextVersion?: string | null;
-  /**
    * When false, the file is another kind of text (Markdown, `.gitignore`, JSON…): the AsciiDoc toolbar,
    * language and features are off and the file gets the language its name matches, or plain text.
    */
@@ -247,9 +239,8 @@ interface AsciiDocEditorProperties {
   initialLine?: number;
   /**
    * Collaboration binding. When present the editor enters collab mode: it binds to the shared
-   * Y.Doc (empty initial doc, populated by sync), and the REST autosave/poll/draft/keepalive
-   * machinery is disabled — the collaboration server owns persistence. Absent for the
-   * legacy REST path (binary assets, non-collaborative files, offline fallback).
+   * Y.Doc (empty initial doc, populated by sync), and the collaboration server saves what is typed.
+   * Nothing else does: without a binding the caller passes `canEdit` false.
    */
   collab?: CollabBinding | null;
   /**
@@ -275,8 +266,7 @@ interface AsciiDocEditorProperties {
   onOutlineChange?: (entries: SectionOutlineEntry[]) => void;
   /**
    * True when this is editable text with no collaborative document (GET /collab 404). The editor
-   * opens read-only with a banner and the REST autosave stays disabled — silently writing through
-   * the legacy path would let two clients overwrite each other (no Yjs merge, no session lock).
+   * opens read-only with a banner.
    */
   collabUnavailable?: boolean;
   /** Opens the Go to Symbol palette from the toolbar. */
@@ -355,7 +345,7 @@ function editorStyle(fontSize: number): EditorCssVariables {
   return { '--editor-font-size': `${fontSize}px` };
 }
 
-/** CodeMirror 6 AsciiDoc editor — composes the mount hook, auto-save, preferences, and chrome. */
+/** CodeMirror 6 AsciiDoc editor — composes the mount hook, preferences, and chrome. */
 export function AsciiDocEditor({
   content,
   canEdit,
@@ -364,8 +354,6 @@ export function AsciiDocEditor({
   projectId,
   fileNodeId,
   onGrammarStateChange,
-  initialEtag,
-  initialTextVersion,
   isAsciiDoc = true,
   softWrap: softWrapProperty,
   minimapEnabled: minimapEnabledProperty,
@@ -408,9 +396,7 @@ export function AsciiDocEditor({
 }: AsciiDocEditorProperties) {
   // The file is on the collab path whenever a binding is present OR a connection state is set —
   // the latter covers the offline read-only fallback, where the binding is dropped but the file
-  // is still collaborative and must NOT re-enable the REST autosave machinery.
-  // `collabUnavailable` (text doc with no collab document) also disables autosave: that file is
-  // opened read-only, and the legacy clobbering PUT path must never run for it.
+  // is still collaborative — and for a text file with no collaborative document, shown read-only.
   const onCollabPath = collab != null || connectionState != null || collabUnavailable;
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1, totalLines: 1 });
   // Live grammar issues + engine state, surfaced from the editor for the panel and status bar.
@@ -424,8 +410,6 @@ export function AsciiDocEditor({
   // initial content and refreshed from each editor change.
   const [docText, setDocText] = useState(content);
   const metrics = useMemo(() => computeMetrics(docText), [docText]);
-  const [externalChangeBanner, setExternalChangeBanner] = useState(false);
-  const [draftContent, setDraftContent] = useState<string | null>(null);
 
   const { fontSize, theme, softWrap: prefsSoftWrap, minimapEnabled: prefsMinimapEnabled, spellIgnore, spellcheckEnabled, setFontSize, setTheme, setSoftWrap, setMinimapEnabled, toolbarRows, setToolbarRows } = useEditorPreferences();
   const softWrap = softWrapProperty === undefined ? prefsSoftWrap : softWrapProperty;
@@ -463,7 +447,7 @@ export function AsciiDocEditor({
   const grammarEnabled = prose && Boolean(projectId) && grammarSettings.loaded && grammarSettings.enabled;
   const dictionary = useProjectDictionary(projectId ?? '');
   // Observers get a read-only editor that still renders live remote edits. A text doc with
-  // no collaborative backing is also forced read-only so it can never be edited via legacy autosave.
+  // no collaborative backing is also forced read-only since nothing would save an edit.
   // Declared here, above its first use: every grammar action that writes anything shared is gated on
   // THIS value, not on the raw `canEdit` prop. Gating on the prop was the bug — it says only what the
   // reader's project role allows and knows nothing about the observer role or a document with no
@@ -502,21 +486,6 @@ export function AsciiDocEditor({
   const includePaths = useIncludeCompletions(projectId ?? '');
   const imagePaths = useImagePaths(includePaths);
 
-  const handleExternalChange = useCallback(() => setExternalChangeBanner(true), []);
-  const handleDraftRecovered = useCallback((draft: string) => setDraftContent(draft), []);
-
-  const { saveState, save, restoreDraft: adoptDraftBase, discardDraft: letGoOfDraft } = useAutoSave({
-    projectId: projectId ?? '',
-    fileNodeId: fileNodeId ?? '',
-    initialEtag: initialEtag ?? undefined,
-    initialTextVersion,
-    initialContent: content,
-    // Collab path: the collaboration server owns persistence — disable autosave/poll/draft.
-    enabled: !onCollabPath,
-    onExternalChange: handleExternalChange,
-    onDraftRecovered: handleDraftRecovered,
-  });
-
   // yCollab binding for the collab path; memoized on the doc/awareness identity so it is rebuilt
   // only when the room changes (the editor remounts via remountKey at the same time).
   const collabExtension = useMemo(
@@ -547,9 +516,8 @@ export function AsciiDocEditor({
 
   const handleChange = useCallback((value: string) => {
     setDocText(value);
-    if (projectId && fileNodeId) save(value);
     onChange?.(value);
-  }, [projectId, fileNodeId, save, onChange]);
+  }, [onChange]);
 
   // Re-assert the synced document to the parent's live buffer (which feeds the preview) the first
   // time it is non-empty. On the collab path the parent resets that buffer to the null REST content
@@ -736,27 +704,6 @@ export function AsciiDocEditor({
     },
     [],
   );
-
-  function handleRetry() {
-    const currentContent = viewReference.current?.state.doc.toString() ?? '';
-    if (projectId && fileNodeId) save(currentContent);
-  }
-
-  function restoreDraft() {
-    if (!draftContent || !viewReference.current) return;
-    // Saved against the version the draft was made against: an agent's edit made since is refused, not replaced.
-    adoptDraftBase();
-    viewReference.current.dispatch({
-      changes: { from: 0, to: viewReference.current.state.doc.length, insert: draftContent },
-    });
-    if (projectId && fileNodeId) save(draftContent);
-    setDraftContent(null);
-  }
-
-  function discardDraft() {
-    letGoOfDraft();
-    setDraftContent(null);
-  }
 
   // Grammar panel actions: navigate the editor to an issue, or apply a fix as an ordinary edit.
   const navigateToGrammarIssue = useCallback((from: number, to: number) => {
@@ -953,11 +900,6 @@ export function AsciiDocEditor({
         onRefactor={onRefactor}
       />
       <EditorBanners
-        externalChange={externalChangeBanner}
-        draftContent={draftContent}
-        onDismissExternalChange={() => setExternalChangeBanner(false)}
-        onRestoreDraft={restoreDraft}
-        onDiscardDraft={discardDraft}
         connectionState={effectiveConnectionState}
         refusalNotice={refusalNotice}
         readOnly={collab?.role === 'observer'}
@@ -978,9 +920,7 @@ export function AsciiDocEditor({
             line={cursorPos.line}
             col={cursorPos.col}
             totalLines={cursorPos.totalLines}
-            saveState={saveState}
             document={collab?.doc}
-            onRetry={handleRetry}
             wordCount={prose ? metrics.words : undefined}
             readingTimeMin={prose ? metrics.readingTimeMin : undefined}
             // The check-scope toggle lives in the Writing panel's own controls, not here: it

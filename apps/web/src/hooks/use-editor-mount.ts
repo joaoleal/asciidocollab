@@ -269,7 +269,7 @@ interface UseEditorMountOptions {
   renameRefreshNonce?: number;
   /**
    * Forces the editor to recreate when it changes, such as the Yjs room id on a file switch, so
-   * the collab binding rebinds to the new document. Stays undefined on the legacy path.
+   * the collab binding rebinds to the new document. Stays undefined without a binding.
    */
   remountKey?: string;
   /**

@@ -86,7 +86,7 @@ interface ContentAreaProperties {
    * @param entries - The current section outline entries, including the level-0 title.
    */
   onOutlineChange?: (entries: SectionOutlineEntry[]) => void;
-  /** Live collaboration binding for the selected file, or null on the legacy path. */
+  /** Live collaboration binding for the selected file, or null while there is none. */
   collab?: CollabBinding | null;
   /** True when the file is collaborative but the provider/Y.Doc is not ready yet. */
   collabPending?: boolean;
@@ -98,7 +98,7 @@ interface ContentAreaProperties {
   contentError?: string | null;
   /** Content to render instead of contentState.content (offline read-only fallback). */
   contentOverride?: string | null;
-  /** True when the file is editable text with no collaborative document — read-only, no autosave. */
+  /** True when the file is editable text with no collaborative document — shown read-only. */
   collabUnavailable?: boolean;
   /** Live accessor for the cross-file symbol index; powers cross-file diagnostics + completion. */
   getProjectIndex?: () => ProjectSymbolIndex | null;
@@ -240,9 +240,6 @@ export function ContentArea({
         canEdit={canEdit}
         path={selectedFile.path}
         projectId={projectId}
-        fileNodeId={selectedFile.nodeId}
-        initialEtag={contentState.etag}
-        initialTextVersion={contentState.textVersion ?? null}
         collab={collab ? { doc: collab.doc, awareness: collab.awareness, yjsStateId: collab.yjsStateId } : null}
         connectionState={connectionState}
         refusalNotice={refusalNotice}
@@ -263,8 +260,6 @@ export function ContentArea({
       openPath={openPath ?? selectedFile.path}
       gitConnected={gitConnected}
       onGrammarStateChange={onGrammarStateChange}
-      initialEtag={contentState.etag}
-      initialTextVersion={contentState.textVersion ?? null}
       isAsciiDoc={isAsciiDocFile(selectedFile.nodeName)}
       spellcheckLanguage={projectLanguage}
       onScrollLine={onScrollLine}

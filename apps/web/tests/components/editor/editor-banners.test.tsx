@@ -3,28 +3,21 @@ import { EditorBanners } from '@/components/editor/editor-banners';
 import { SessionRefusedNotice } from '@/components/editor/session-refused-notice';
 
 const noop = () => {};
-const baseProperties = {
-  externalChange: false,
-  draftContent: null,
-  onDismissExternalChange: noop,
-  onRestoreDraft: noop,
-  onDiscardDraft: noop,
-};
 
 // Connection-state banners for the collab path.
 describe('EditorBanners connection-state strips', () => {
   test('shows a "connecting" banner', () => {
-    render(<EditorBanners {...baseProperties} connectionState="connecting" />);
+    render(<EditorBanners connectionState="connecting" />);
     expect(screen.getByTestId('collab-banner-connecting')).toBeInTheDocument();
   });
 
   test('shows a "reconnecting" banner', () => {
-    render(<EditorBanners {...baseProperties} connectionState="reconnecting" />);
+    render(<EditorBanners connectionState="reconnecting" />);
     expect(screen.getByTestId('collab-banner-reconnecting')).toBeInTheDocument();
   });
 
   test('shows an "editing unavailable" banner when offline', () => {
-    render(<EditorBanners {...baseProperties} connectionState="offline" />);
+    render(<EditorBanners connectionState="offline" />);
     const banner = screen.getByTestId('collab-banner-offline');
     expect(banner).toBeInTheDocument();
     expect(banner).toHaveTextContent(/unavailable/i);
@@ -32,14 +25,14 @@ describe('EditorBanners connection-state strips', () => {
 
   // Guard B: a text document with no collaborative backing is read-only with a clear notice.
   test('shows a "collaboration unavailable" read-only banner when collabUnavailable', () => {
-    render(<EditorBanners {...baseProperties} collabUnavailable />);
+    render(<EditorBanners collabUnavailable />);
     const banner = screen.getByTestId('collab-banner-unavailable');
     expect(banner).toBeInTheDocument();
     expect(banner).toHaveTextContent(/read-only/i);
   });
 
   test('says a file of a type that is not edited together is read-only by design, not that a service is down', () => {
-    render(<EditorBanners {...baseProperties} collabUnavailable notCoEditableType />);
+    render(<EditorBanners collabUnavailable notCoEditableType />);
     const banner = screen.getByTestId('collab-banner-not-co-editable');
     expect(banner).toHaveTextContent(/read-only/i);
     expect(banner).toHaveTextContent(/only UTF-8 text files up to 4 MB are edited here/i);
@@ -48,42 +41,42 @@ describe('EditorBanners connection-state strips', () => {
   });
 
   test('names nothing about the file type for a file whose collaborative document is there', () => {
-    render(<EditorBanners {...baseProperties} notCoEditableType connectionState="synced" />);
+    render(<EditorBanners notCoEditableType connectionState="synced" />);
     expect(screen.queryByTestId('collab-banner-not-co-editable')).not.toBeInTheDocument();
   });
 
   test('shows no connection banner when synced', () => {
-    render(<EditorBanners {...baseProperties} connectionState="synced" />);
+    render(<EditorBanners connectionState="synced" />);
     expect(screen.queryByTestId('collab-banner-connecting')).not.toBeInTheDocument();
     expect(screen.queryByTestId('collab-banner-reconnecting')).not.toBeInTheDocument();
     expect(screen.queryByTestId('collab-banner-offline')).not.toBeInTheDocument();
   });
 
   test('shows a read-only notice for an observer when synced', () => {
-    render(<EditorBanners {...baseProperties} connectionState="synced" readOnly />);
+    render(<EditorBanners connectionState="synced" readOnly />);
     expect(screen.getByTestId('collab-banner-readonly')).toBeInTheDocument();
   });
 
   test('offline banner takes precedence over the read-only notice', () => {
-    render(<EditorBanners {...baseProperties} connectionState="offline" readOnly />);
+    render(<EditorBanners connectionState="offline" readOnly />);
     expect(screen.getByTestId('collab-banner-offline')).toBeInTheDocument();
     expect(screen.queryByTestId('collab-banner-readonly')).not.toBeInTheDocument();
   });
 
-  test('renders no connection banner on the legacy path (no connectionState)', () => {
-    const { container } = render(<EditorBanners {...baseProperties} />);
+  test('renders no connection banner without a connection state', () => {
+    const { container } = render(<EditorBanners />);
     expect(container).toBeEmptyDOMElement();
   });
 });
 
 describe('EditorBanners — a refused editing session', () => {
   test('shows the notice it is given', () => {
-    render(<EditorBanners {...baseProperties} connectionState="refused" refusalNotice={<p>Because.</p>} />);
+    render(<EditorBanners connectionState="refused" refusalNotice={<p>Because.</p>} />);
     expect(screen.getByTestId('collab-banner-refused')).toHaveTextContent('Because.');
   });
 
   test('says that the file is read-only when it is given none', () => {
-    render(<EditorBanners {...baseProperties} connectionState="refused" />);
+    render(<EditorBanners connectionState="refused" />);
     expect(screen.getByTestId('collab-banner-refused')).toHaveTextContent(/read-only/);
   });
 });
@@ -142,21 +135,21 @@ describe('EditorBanners — an agent deleted or moved the open file', () => {
     ['deleted', 'Writer deleted this file without approval.'],
     ['moved', 'Writer moved this file without approval.'],
   ] as const)('says the agent %s it', (change, text) => {
-    render(<EditorBanners {...baseProperties} agentFileNotice={{ agentName: 'Writer', change }} onDismissAgentFileNotice={noop} />);
+    render(<EditorBanners agentFileNotice={{ agentName: 'Writer', change }} onDismissAgentFileNotice={noop} />);
     expect(screen.getByTestId('agent-file-notice')).toHaveTextContent(text);
   });
 
   test('says "An agent" before its name is known, and shows characters nobody can see in a name', () => {
-    const { unmount } = render(<EditorBanners {...baseProperties} agentFileNotice={{ agentName: null, change: 'deleted' }} onDismissAgentFileNotice={noop} />);
+    const { unmount } = render(<EditorBanners agentFileNotice={{ agentName: null, change: 'deleted' }} onDismissAgentFileNotice={noop} />);
     expect(screen.getByTestId('agent-file-notice')).toHaveTextContent('An agent deleted this file without approval.');
     unmount();
-    render(<EditorBanners {...baseProperties} agentFileNotice={{ agentName: 'Wri\u202Eter', change: 'moved' }} onDismissAgentFileNotice={noop} />);
+    render(<EditorBanners agentFileNotice={{ agentName: 'Wri\u202Eter', change: 'moved' }} onDismissAgentFileNotice={noop} />);
     expect(screen.getByRole('img', { name: /right-to-left/i })).toBeInTheDocument();
   });
 
   test('is dismissed with its button', () => {
     const onDismiss = jest.fn();
-    render(<EditorBanners {...baseProperties} agentFileNotice={{ agentName: 'Writer', change: 'deleted' }} onDismissAgentFileNotice={onDismiss} />);
+    render(<EditorBanners agentFileNotice={{ agentName: 'Writer', change: 'deleted' }} onDismissAgentFileNotice={onDismiss} />);
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });

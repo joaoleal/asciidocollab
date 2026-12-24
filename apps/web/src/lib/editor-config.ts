@@ -10,11 +10,6 @@
 
 import { resolveCollabUrl } from '@/lib/api/public-origin';
 
-/** Milliseconds between the last keystroke and the auto-save PUT request. */
-export const AUTOSAVE_DEBOUNCE_MS = Number(
-  process.env.NEXT_PUBLIC_EDITOR_AUTOSAVE_DEBOUNCE_MS ?? 4000,
-);
-
 /** Milliseconds of inactivity before the live preview panel auto-refreshes. */
 export const PREVIEW_DEBOUNCE_MS = Number(
   process.env.NEXT_PUBLIC_PREVIEW_DEBOUNCE_MS ?? 500,
@@ -104,14 +99,6 @@ export const MAX_ENGINE_REBUILDS = 3;
  * bound above, it is a judgement to revisit on evidence.
  */
 export const RENDER_WORKER_IDLE_RETENTION_MS = 60_000;
-
-/** Milliseconds between external-change HEAD polls when the editor is open. */
-export const EXTERNAL_CHANGE_POLL_INTERVAL_MS = Number(
-  process.env.NEXT_PUBLIC_EDITOR_POLL_INTERVAL_MS ?? 30_000,
-);
-
-/** LocalStorage key prefix for offline draft content. */
-export const OFFLINE_QUEUE_KEY_PREFIX = 'asciidocollab:editor-draft:';
 
 /** Minimum allowed editor font size in pixels. */
 export const FONT_SIZE_MIN = 8;

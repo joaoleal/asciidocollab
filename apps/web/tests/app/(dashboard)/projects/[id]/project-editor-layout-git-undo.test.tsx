@@ -179,7 +179,7 @@ jest.mock('@/hooks/use-project-symbol-index', () => ({
 jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: () => ({
     selectedFile: { nodeId: 'f1', nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' },
-    contentState: { content: '= Doc', etag: null, isLoading: false, error: null, isBinary: false, notFound: false },
+    contentState: { content: '= Doc', isLoading: false, error: null, isBinary: false, notFound: false },
     selectFile: jest.fn(),
     clearSelection: jest.fn(),
   }),

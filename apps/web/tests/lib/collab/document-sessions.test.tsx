@@ -182,7 +182,7 @@ describe('a file that is deleted while it is open', () => {
 
 describe('the status bar of an open file', () => {
   const bar = (session: DocumentSession) => (
-    <EditorStatusBar line={1} col={1} totalLines={1} saveState="saved" document={session.doc} onRetry={() => {}} />
+    <EditorStatusBar line={1} col={1} totalLines={1} document={session.doc} />
   );
 
   test('says "Saved" only when the server has everything', () => {

@@ -11,7 +11,6 @@ const selectedFile = {
 
 const initialContentState: FileContentState = {
   content: null,
-  etag: null,
   isLoading: false,
   error: null,
   isBinary: false,

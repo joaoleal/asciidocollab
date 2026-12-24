@@ -141,10 +141,6 @@ jest.mock('@/lib/codemirror/asciidoc-theme', () => ({ asciidocTheme: [] }));
 jest.mock('@/lib/codemirror/search-panel-theme', () => ({ searchPanelTheme: [] }));
 jest.mock('@/lib/codemirror/asciidoc-fold', () => ({ asciidocFold: {} }));
 jest.mock('@/lib/codemirror/asciidoc-table-context', () => ({ tableContextField: { field: true } }));
-jest.mock('@/hooks/use-auto-save', () => ({
-  useAutoSave: () => ({ saveState: 'saved', save: jest.fn(), restoreDraft: jest.fn(), discardDraft: jest.fn() }),
-}));
-
 import { AsciiDocEditor } from '@/components/editor/asciidoc-editor';
 
 describe('AsciiDocEditor — Find and Replace', () => {

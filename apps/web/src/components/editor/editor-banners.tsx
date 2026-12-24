@@ -7,11 +7,6 @@ import type { AgentFileNotice } from '@/hooks/use-agent-file-notice';
 import type { ConnectionState } from '@/hooks/use-collab-document';
 
 interface EditorBannersProperties {
-  externalChange: boolean;
-  draftContent: string | null;
-  onDismissExternalChange: () => void;
-  onRestoreDraft: () => void;
-  onDiscardDraft: () => void;
   /** Collaboration connection state, when on the collab path; drives the status banner. */
   connectionState?: ConnectionState;
   /** What the banner of a `refused` connection says: why, and when editing returns. */
@@ -106,22 +101,6 @@ export function ConnectionBanner({
   return null;
 }
 
-interface DraftBannerProperties {
-  onRestore: () => void;
-  onDiscard: () => void;
-}
-
-/** Offers text that was typed on an earlier visit and never reached the server. Nothing changes until the author chooses. */
-export function DraftBanner({ onRestore, onDiscard }: DraftBannerProperties) {
-  return (
-    <div role="status" className={INFO_CLASS}>
-      <span>An unsaved draft was recovered.</span>
-      <Button size="compact" variant="outline" tooltip="Puts the unsaved draft back into the editor" onClick={onRestore}>Restore</Button>
-      <Button size="compact" variant="outline" tooltip="Deletes the unsaved draft" onClick={onDiscard}>Discard</Button>
-    </div>
-  );
-}
-
 /** Says that an agent deleted or moved the open file without approval; its name is shown as plain text. */
 function AgentFileBanner({ notice, onDismiss }: { notice: AgentFileNotice; onDismiss?: () => void }) {
   return (
@@ -136,11 +115,6 @@ function AgentFileBanner({ notice, onDismiss }: { notice: AgentFileNotice; onDis
 
 /** Notification strips rendered above the editor canvas. */
 export function EditorBanners({
-  externalChange,
-  draftContent,
-  onDismissExternalChange,
-  onRestoreDraft,
-  onDiscardDraft,
   connectionState,
   refusalNotice,
   readOnly,
@@ -165,13 +139,6 @@ export function EditorBanners({
         </div>
       )}
       {agentFileNotice && <AgentFileBanner notice={agentFileNotice} onDismiss={onDismissAgentFileNotice} />}
-      {externalChange && (
-        <div role="status" className={WARNING_CLASS}>
-          <span>This file was updated externally.</span>
-          <Button size="compact" variant="outline" onClick={onDismissExternalChange}>Dismiss</Button>
-        </div>
-      )}
-      {draftContent !== null && <DraftBanner onRestore={onRestoreDraft} onDiscard={onDiscardDraft} />}
     </>
   );
 }

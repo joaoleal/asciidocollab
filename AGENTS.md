@@ -271,7 +271,7 @@ Each line is a non-negotiable rule; the arrow names the file that explains it.
 - **UI**: build from `apps/web/src/components/ui`; ESLint refuses hand-made buttons, selects and dialogs. A
   destructive action stays disabled until its user sees the complete, current list of what it destroys, and the server
   refuses if reality differs. → `apps/web/src/components/AGENTS.md`
-- **Web editor, preview, file tree**: collab vs legacy editor mode; preview colors come from design tokens only; web
+- **Web editor, preview, file tree**: typing is saved through the shared document alone; preview colors come from design tokens only; web
   never imports `@asciidocollab/domain`; drag-and-drop guards `instanceof Element`, not `HTMLElement`.
   → `apps/web/AGENTS.md`
 - **E2E specs**: every spec shares one account, so a spec touching editor preferences seeds, restores, and is listed

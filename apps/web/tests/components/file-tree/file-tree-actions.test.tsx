@@ -82,7 +82,7 @@ jest.mock('@/lib/api/file-tree', () => ({
 
 jest.mock('@/lib/api/file-content', () => ({
   ...jest.requireActual('@/lib/api/file-content'),
-  saveDocumentContent: jest.fn().mockResolvedValue({ etag: null }),
+  saveDocumentContent: jest.fn().mockResolvedValue(undefined),
 }));
 
 const mockOnFiles = jest.fn();

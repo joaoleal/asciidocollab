@@ -37,11 +37,10 @@ import type { EnabledExtension } from '@/hooks/use-theme-settings';
 import { usePdfExtensionBundle } from '@/hooks/use-pdf-extension-bundle';
 import type { ProjectAssetCache } from '@/hooks/use-project-asset-cache';
 import { EditorChrome } from '@/components/editor/editor-chrome';
-import { ConnectionBanner, DraftBanner } from '@/components/editor/editor-banners';
+import { ConnectionBanner } from '@/components/editor/editor-banners';
 import { EditorStatusBar } from '@/components/editor/editor-status-bar';
 import type { ConnectionState } from '@/hooks/use-collab-document';
 import { useEditorPreferences } from '@/hooks/use-editor-preferences';
-import { useAutoSave } from '@/hooks/use-auto-save';
 
 /**
  * Live collaboration binding for the theme file, when it has one.
@@ -62,14 +61,8 @@ export interface ThemeEditorCollab {
 }
 
 interface ThemeEditorProperties {
-  /** The project the theme belongs to; with `fileNodeId`, what autosave writes through. */
+  /** The project the theme belongs to; its converter extensions are read by it. */
   projectId?: string;
-  /** The theme file's node id. */
-  fileNodeId?: string;
-  /** ETag from the initial content GET, so external-change polling works from first load. */
-  initialEtag?: string | null;
-  /** The version of the text loaded (`Text-Version`), which every REST autosave is made against. */
-  initialTextVersion?: string | null;
   /**
    * Collaboration connection state, when the file is a collaborative document whose binding is not
    * currently present (connecting, reconnecting). Its presence means the file is on the collab path
@@ -106,7 +99,7 @@ interface ThemeEditorProperties {
    */
   readonly assetCache?: ProjectAssetCache;
   /**
-   * Reports the live theme text up, for callers that persist it on the non-collab path.
+   * Reports the live theme text up, for what else shows or reads it.
    *
    * @param value - The theme document's full text after the edit.
    */
@@ -135,9 +128,6 @@ export function ThemeEditor({
   canEdit,
   path,
   projectId,
-  fileNodeId,
-  initialEtag,
-  initialTextVersion,
   collab,
   connectionState,
   refusalNotice,
@@ -151,7 +141,7 @@ export function ThemeEditor({
   // reconnecting has no binding for that moment, and treating it as non-collaborative would seed the
   // REST copy over content Yjs owns. This mirrors `AsciiDocEditor`'s `onCollabPath` exactly; when the
   // two disagreed, a reconnect wiped the editor.
-  const onCollabPath = collab != null || connectionState != null || collabUnavailable;
+  const onCollabPath = collab != null || connectionState != null;
   // No session to edit in: `content` is then the saved text, shown read-only. There is no binding for
   // it to be merged into, so it cannot end up in the document twice.
   const showsSavedText = collab == null && (connectionState === 'offline' || connectionState === 'refused');
@@ -169,32 +159,6 @@ export function ThemeEditor({
     setSoftWrap,
     setMinimapEnabled,
   } = useEditorPreferences();
-
-  // A theme is an ordinary project file, and off the collab path an ordinary project file is
-  // persisted by REST autosave. Without this the editor accepted edits, reported them upward, and
-  // wrote nothing — so a refetch (the project-wide `content-changed` bus fires on any save) pulled
-  // the server's copy back over the author's unsaved work, and a reload lost it entirely.
-  //
-  // Enabled only OFF the collab path, exactly as `AsciiDocEditor` does it: where a binding exists the
-  // collaboration server owns persistence, and a second writer would fight it.
-  // Text from an earlier visit that never reached the server: offered, never applied by itself.
-  const [draft, setDraft] = useState<string | null>(null);
-
-  const { saveState, save, restoreDraft: adoptDraftBase, discardDraft: letGoOfDraft } = useAutoSave({
-    projectId: projectId ?? '',
-    fileNodeId: fileNodeId ?? '',
-    initialEtag: initialEtag ?? undefined,
-    initialTextVersion,
-    initialContent: content,
-    enabled: !onCollabPath && projectId !== undefined && fileNodeId !== undefined,
-    onDraftRecovered: setDraft,
-  });
-
-  // Held in a ref so the mount effect's update listener always calls the CURRENT save function
-  // without taking it as a dependency — depending on it would remount the view on every save-state
-  // change and drop the cursor.
-  const saveReference = useRef(save);
-  saveReference.current = save;
 
   const container = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -267,9 +231,6 @@ export function ThemeEditor({
       const next = update.state.doc.toString();
       setThemeText(next);
       onChange?.(next);
-      // `save` debounces internally and is inert when disabled, so calling it per edit is correct on
-      // both paths rather than something to gate here.
-      saveReference.current(next);
     });
 
     const instance = new EditorView({
@@ -351,22 +312,6 @@ export function ThemeEditor({
     });
   }, [canEdit, compartments]);
 
-  const restoreDraft = (): void => {
-    const instance = view.current;
-    if (instance === null || draft === null) return;
-    // Saved against the version the draft was made against: an agent's edit made since is refused, not replaced.
-    adoptDraftBase();
-    // An ordinary edit, so it is saved like one and the author can undo it.
-    instance.dispatch({ changes: { from: 0, to: instance.state.doc.length, insert: draft } });
-    setDraft(null);
-  };
-
-  const discardDraft = (): void => {
-    // A save that failed since then has replaced the stored draft with newer text, which stays.
-    letGoOfDraft();
-    setDraft(null);
-  };
-
   return (
     // The same shell the AsciiDoc editor uses: the font-size CSS variable and the `data-theme`
     // attribute its stylesheet keys off, so a theme file honours the author's editor theme and font
@@ -435,10 +380,6 @@ export function ThemeEditor({
               collabUnavailable={collabUnavailable}
             />
 
-            {draft !== null && canEdit && !onCollabPath && (
-              <DraftBanner onRestore={restoreDraft} onDiscard={discardDraft} />
-            )}
-
             {preview.error !== undefined && (
               <div role="alert" className="border-b px-3 py-2 text-sm text-destructive bg-destructive/10">
                 The sample could not be rendered with this theme: {preview.error.message}
@@ -475,9 +416,7 @@ export function ThemeEditor({
               line={cursor.line}
               col={cursor.col}
               totalLines={cursor.totalLines}
-              saveState={saveState}
               document={collab?.doc}
-              onRetry={() => saveReference.current(themeText)}
             />
           </div>
         </Panel>

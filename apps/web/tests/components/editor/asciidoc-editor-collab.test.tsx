@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import type { CollabBinding } from '@/components/editor/asciidoc-editor';
@@ -183,24 +183,9 @@ function documentEdits(): unknown[] {
     .filter((transaction) => transaction != null && 'changes' in (transaction as object));
 }
 
-const mockSave = jest.fn();
-const mockRestoreDraft = jest.fn();
-const mockDiscardDraft = jest.fn();
-let capturedDraftRecovered: ((draft: string) => void) | undefined;
-let capturedExternalChange: (() => void) | undefined;
-jest.mock('@/hooks/use-auto-save', () => ({
-  useAutoSave: jest.fn((options: { onDraftRecovered?: (d: string) => void; onExternalChange?: () => void }) => {
-    capturedDraftRecovered = options.onDraftRecovered;
-    capturedExternalChange = options.onExternalChange;
-    return { saveState: 'saved', save: mockSave, restoreDraft: mockRestoreDraft, discardDraft: mockDiscardDraft };
-  }),
-}));
-
 import { AsciiDocEditor } from '@/components/editor/asciidoc-editor';
 import { Doc as YDoc } from 'yjs';
-import { useAutoSave } from '@/hooks/use-auto-save';
 import { COLLAB_YTEXT_KEY } from '@/components/editor/editor-collab-extensions';
-const mockUseAutoSave = useAutoSave as jest.Mock;
 
 function makeBinding(role: 'editor' | 'observer'): CollabBinding {
   return {
@@ -215,14 +200,10 @@ function makeBinding(role: 'editor' | 'observer'): CollabBinding {
 
 beforeEach(() => {
   mountSpy.mockClear();
-  mockSave.mockClear();
-  mockUseAutoSave.mockClear();
   mockViewDispatch.mockClear();
   mockAddDictionaryTerm.mockClear();
   mockRemoveDictionaryTerm.mockClear();
   mockSetLintConfig.mockClear();
-  capturedDraftRecovered = undefined;
-  capturedExternalChange = undefined;
 });
 
 describe('AsciiDocEditor — collaboration path', () => {
@@ -238,27 +219,16 @@ describe('AsciiDocEditor — collaboration path', () => {
     expect(screen.getByTestId('presence-bar')).toBeInTheDocument();
   });
 
-  test('disables autosave on the collab path (collaboration server owns persistence)', () => {
-    render(<AsciiDocEditor content="x" canEdit collab={makeBinding('editor')} projectId="p1" fileNodeId="f1" />);
-    expect(mockUseAutoSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
-  });
-
   test('an observer gets a read-only editor even when canEdit is true', () => {
     render(<AsciiDocEditor content="x" canEdit collab={makeBinding('observer')} projectId="p1" fileNodeId="f1" />);
     expect(mountSpy.mock.calls.at(-1)?.[0].canEdit).toBe(false);
   });
-
-  test('passes the initial etag through to autosave when provided', () => {
-    render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" initialEtag="etag-123" />);
-    expect(mockUseAutoSave).toHaveBeenCalledWith(expect.objectContaining({ initialEtag: 'etag-123' }));
-  });
 });
 
 describe('AsciiDocEditor — collab-unavailable read-only fallback', () => {
-  test('forces read-only and disables autosave', () => {
+  test('forces read-only', () => {
     render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" collabUnavailable />);
     expect(mountSpy.mock.calls.at(-1)?.[0].canEdit).toBe(false);
-    expect(mockUseAutoSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
   });
 
   test('says an AsciiDoc document without its collaborative document is a fault to reload past', () => {
@@ -271,26 +241,15 @@ describe('AsciiDocEditor — collab-unavailable read-only fallback', () => {
     expect(screen.getByTestId('collab-banner-not-co-editable')).toBeInTheDocument();
     expect(screen.queryByTestId('collab-banner-unavailable')).not.toBeInTheDocument();
     expect(mountSpy.mock.calls.at(-1)?.[0].canEdit).toBe(false);
-    expect(mockUseAutoSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
   });
 });
 
 describe('AsciiDocEditor — change handler branches', () => {
-  test('a change saves and forwards to onChange when projectId+fileNodeId are set', () => {
+  test('a change is forwarded to onChange', () => {
     const onChange = jest.fn();
     render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" onChange={onChange} />);
     const onDocChange = mountSpy.mock.calls.at(-1)?.[0].onDocChange;
     act(() => { onDocChange('typed'); });
-    expect(mockSave).toHaveBeenCalledWith('typed');
-    expect(onChange).toHaveBeenCalledWith('typed');
-  });
-
-  test('a change without projectId/fileNodeId still forwards to onChange but does not save', () => {
-    const onChange = jest.fn();
-    render(<AsciiDocEditor content="x" canEdit onChange={onChange} />);
-    const onDocChange = mountSpy.mock.calls.at(-1)?.[0].onDocChange;
-    act(() => { onDocChange('typed'); });
-    expect(mockSave).not.toHaveBeenCalled();
     expect(onChange).toHaveBeenCalledWith('typed');
   });
 
@@ -313,58 +272,6 @@ describe('AsciiDocEditor — the ribbon follows the effective edit permission', 
     render(<AsciiDocEditor content="|===" canEdit collab={makeBinding('observer')} projectId="p1" fileNodeId="f1" />);
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Editor settings' })).toBeInTheDocument();
-  });
-});
-
-describe('AsciiDocEditor — retry & draft handlers', () => {
-  afterEach(() => {
-    mockUseAutoSave.mockImplementation((options: { onDraftRecovered?: (d: string) => void; onExternalChange?: () => void }) => {
-      capturedDraftRecovered = options.onDraftRecovered;
-      capturedExternalChange = options.onExternalChange;
-      return { saveState: 'saved', save: mockSave, restoreDraft: mockRestoreDraft, discardDraft: mockDiscardDraft };
-    });
-  });
-
-  test('retry saves the current editor view content', () => {
-    mockUseAutoSave.mockReturnValue({ saveState: 'error', save: mockSave, restoreDraft: mockRestoreDraft, discardDraft: mockDiscardDraft });
-    render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" />);
-    fireEvent.click(screen.getByRole('button', { name: /retry save/i }));
-    expect(mockSave).toHaveBeenCalledWith('live content');
-  });
-
-  test('restoring a recovered draft saves it against the version it was made against', () => {
-    mockRestoreDraft.mockClear();
-    mockSave.mockClear();
-    render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" />);
-    act(() => capturedDraftRecovered?.('recovered text'));
-    fireEvent.click(screen.getByRole('button', { name: /restore/i }));
-    expect(mockSave).toHaveBeenCalledWith('recovered text');
-    expect(mockRestoreDraft).toHaveBeenCalledTimes(1);
-    expect(mockRestoreDraft.mock.invocationCallOrder[0]).toBeLessThan(mockSave.mock.invocationCallOrder.at(-1) ?? 0);
-  });
-
-  test('discarding a draft has autosave let go of the stored draft', () => {
-    mockDiscardDraft.mockClear();
-    render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" />);
-    act(() => capturedDraftRecovered?.('recovered text'));
-    fireEvent.click(screen.getByRole('button', { name: /discard/i }));
-    expect(mockDiscardDraft).toHaveBeenCalledTimes(1);
-  });
-
-  test('gives autosave the text it opened with, so a draft holding it is never offered', () => {
-    render(<AsciiDocEditor content="= Opened" canEdit projectId="p1" fileNodeId="f1" />);
-    expect(mockUseAutoSave).toHaveBeenLastCalledWith(expect.objectContaining({ initialContent: '= Opened' }));
-  });
-});
-
-describe('AsciiDocEditor — external-change banner', () => {
-  test('shows the external-change banner when autosave reports a remote edit, and dismisses it', () => {
-    render(<AsciiDocEditor content="x" canEdit projectId="p1" fileNodeId="f1" />);
-    act(() => capturedExternalChange?.());
-    const dismiss = screen.getByRole('button', { name: /dismiss/i });
-    expect(dismiss).toBeInTheDocument();
-    fireEvent.click(dismiss);
-    expect(screen.queryByRole('button', { name: /dismiss/i })).not.toBeInTheDocument();
   });
 });
 
