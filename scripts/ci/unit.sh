@@ -58,8 +58,7 @@ unit_packages() {
   (cd packages/shared && ASCIIDOCOLLAB_PERF_BUDGETS=off npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
   step "Domain unit tests with coverage …"
-  rest="$(without_timing packages/domain)"
-  (cd packages/domain && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS" $rest)
+  (cd packages/domain && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
   step "Asciidoc-pdf unit tests with coverage …"
   (cd packages/asciidoc-pdf && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
@@ -97,7 +96,6 @@ unit_timing() {
   (cd apps/mcp && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --runInBand)
 
   step "The single files that measure time …"
-  timing_alone packages/domain
   NODE_OPTIONS=--experimental-vm-modules timing_alone apps/api
   NODE_OPTIONS=--experimental-vm-modules timing_alone apps/git-worker
   timing_alone apps/web

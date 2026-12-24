@@ -14,7 +14,6 @@
       "tests/lib/print-preview/font-metrics.test.ts",
       "tests/workers/asciidoc-render.worker.test.ts"
     ],
-    "packages/domain": ["tests/use-cases/auth/request-password-reset.test.ts"],
     "packages/infrastructure": [
       "tests/persistence/serializable-transaction.test.ts",
       "tests/services/re2-regex-engine.test.ts"
