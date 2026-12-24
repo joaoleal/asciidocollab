@@ -13,6 +13,8 @@
 
 `bm_fable` (British, man), from the Kokoro speech model (Apache 2.0).
 
+The English rules misread Ana Rita and João, so `script.json` gives their phonemes under `pronunciations`.
+
 ## People on screen
 
 Each has a chosen avatar, never the default initials.
@@ -105,4 +107,4 @@ account and comes out the same every time. The page says that we wrote them.
 | 2 | The consent page: select the guide and its permissions, then Allow | Then say which projects it may open, and what it may do there. | Choose what it may do |
 | 3 | Two suggestions appear in a chapter, marked in the text, with a card for each | Its suggestions appear in the text, with the reason beside them. | Suggestions appear in the text |
 | 4 | Accept the first; reject the second and write why | Ana Rita accepts one, and rejects the other with a reason. | Accept or reject each one |
-| 5 | The connected agents list: open Claude Code, then pause it | You can pause an assistant, or end its access, whenever you like. | Pause it or end its access |
+| 5 | The connected agents list: open Claude Code, pause it, then point at Revoke | You can pause an assistant, or end its access, whenever you like. | Pause it or end its access |

@@ -1,6 +1,10 @@
 {
   "voice": "bm_fable",
   "lang": "en-gb",
+  "pronunciations": [
+    { "name": "Ana Rita", "read": "ˈɑːnə ɹˈiːtəɹ?", "say": "ˈanə ɹˈiːtə" },
+    { "name": "João", "read": "dʒˈəʊəʊ", "say": "ʒuˈaʊn" }
+  ],
   "clips": {
     "hero": {
       "title": "Hero",
@@ -227,7 +231,7 @@
         },
         {
           "id": "s5",
-          "onScreen": "The connected agents list: open Claude Code, then pause it",
+          "onScreen": "The connected agents list: open Claude Code, pause it, then point at Revoke",
           "narration": "You can pause an assistant, or end its access, whenever you like.",
           "caption": "Pause it or end its access"
         }

@@ -253,19 +253,25 @@ export class Actor {
   }
 
   /**
-   * Moves the pointer to a page coordinate along a curved, eased path.
+   * Moves the pointer to a page coordinate along an eased path, curved unless asked otherwise.
    *
    * @param destination - Where to stop, in CSS pixels.
+   * @param options - `straight` for a drag: a curve would select the lines it strays over.
    */
-  async glide(destination: { x: number; y: number }): Promise<void> {
+  async glide(destination: { x: number; y: number }, options: { straight?: boolean } = {}): Promise<void> {
     const distance = Math.hypot(destination.x - this.position.x, destination.y - this.position.y);
     if (distance < 2) return;
     const durationMs = Math.min(1100, 380 + distance * 0.55);
     // About one point per 16 ms: each move is a round trip to the browser, and the editor interpolates
     // between samples anyway.
-    const curve = ghostPath(this.position, destination);
+    const start = this.position;
+    const curve = ghostPath(start, destination);
     const wanted = Math.max(8, Math.round(durationMs / 16));
-    const points = Array.from({ length: wanted }, (_, index) => curve[Math.round((index / (wanted - 1)) * (curve.length - 1))]);
+    const points = Array.from({ length: wanted }, (_, index) => {
+      const share = index / (wanted - 1);
+      if (options.straight) return { x: start.x + (destination.x - start.x) * share, y: start.y + (destination.y - start.y) * share };
+      return curve[Math.round(share * (curve.length - 1))];
+    });
     const started = Date.now();
     for (let index = 0; index < points.length; index++) {
       const progress = (index + 1) / points.length;

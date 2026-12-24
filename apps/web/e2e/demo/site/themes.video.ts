@@ -51,6 +51,8 @@ test('themes', async ({ browser }) => {
   });
 
   await clip.step('s3', only, async () => {
+    // High enough for the list to open above the caption.
+    await scrollToLine(ana, 'margin-bottom: 7', 0.4);
     await caretAfter(ana, 'margin-bottom: 7');
     await page.keyboard.press('Enter');
     await ana.glide({ x: 900, y: 300 });

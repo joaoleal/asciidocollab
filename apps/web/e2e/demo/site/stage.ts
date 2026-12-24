@@ -63,13 +63,15 @@ export async function edgeOf(line: Locator, edge: Edge, part?: string): Promise<
  *
  * @param actor - The person.
  * @param text - Text on the line; it must be below what the editor shows now, or on screen already.
+ * @param lowest - How far down the editor the line may stop, as a share of its height; less leaves
+ *   room for a list that opens below the line.
  */
-export async function scrollToLine(actor: Actor, text: string): Promise<void> {
+export async function scrollToLine(actor: Actor, text: string, lowest = 0.7): Promise<void> {
   const { page } = actor;
   const editor = await page.locator('.cm-editor .cm-scroller').first().boundingBox();
   if (!editor) throw new Error('No editor is open.');
   const line = lineWith(page, text);
-  const [top, bottom] = [editor.y + editor.height * 0.15, editor.y + editor.height * 0.7];
+  const [top, bottom] = [editor.y + editor.height * 0.15, editor.y + editor.height * lowest];
   let pointed = false;
   let before = Number.NaN;
   for (let turn = 0; turn < 200; turn++) {
@@ -121,7 +123,7 @@ export async function select(actor: Actor, text: string, part: string): Promise<
 export async function selectOn(actor: Actor, line: Locator, part: string): Promise<void> {
   await actor.glide(await edgeOf(line, 'start', part));
   await actor.page.mouse.down();
-  await actor.glide(await edgeOf(line, 'end', part));
+  await actor.glide(await edgeOf(line, 'end', part), { straight: true });
   await actor.page.mouse.up();
 }
 

@@ -342,7 +342,7 @@ test('assistants', async ({ browser }) => {
   await dressPreview(page);
   await ensureCommentsPanelOpen(page);
   await bring(page, 'Do not skip a level.', 160);
-  await assistant.suggest(projectId, await fileIdOf(page, projectId, '02-first-document.adoc'), 'Clearer advice on sections', 'Says what to do as well as what to avoid.', REWORDINGS);
+  await assistant.suggest(projectId, await fileIdOf(page, projectId, '02-first-document.adoc'), REWORDINGS);
   await expect(page.getByTestId('comment-rail').getByTestId('suggestion-card')).toHaveCount(REWORDINGS.length);
   await shot(page, 'assistants-suggestions');
   await page.getByTestId('review-queue-count').first().click();

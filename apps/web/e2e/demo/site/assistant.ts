@@ -25,12 +25,28 @@ export interface Rewording {
   readonly from: string;
   /** What it suggests. */
   readonly to: string;
+  /** What the change is about. */
+  readonly title: string;
+  /** Why, as its card shows it. */
+  readonly reason: string;
 }
 
 /** What the assistant suggests in the chapter about the first document. */
 export const REWORDINGS: readonly Rewording[] = [
-  { line: 53, from: 'Do not skip a level.', to: 'Do not skip a level: go from two signs to three, not to four.' },
-  { line: 57, from: 'You never write it by hand.', to: 'It changes by itself when you change a heading.' },
+  {
+    line: 53,
+    from: 'Do not skip a level.',
+    to: 'Do not skip a level: go from two signs to three, not to four.',
+    title: 'Clearer advice on levels',
+    reason: 'Says what to do as well as what to avoid.',
+  },
+  {
+    line: 57,
+    from: 'You never write it by hand.',
+    to: 'It changes by itself when you change a heading.',
+    title: 'When the contents change',
+    reason: 'Readers may expect to update the table themselves.',
+  },
 ];
 
 /** An assistant that waits for a person to allow it. */
@@ -61,24 +77,20 @@ export class Assistant {
   constructor(private readonly context: APIRequestContext, private readonly accessToken: string) {}
 
   /**
-   * Suggests changes to one file.
+   * Suggests changes to one file, each with its own reason.
    *
    * @param projectId - The project.
    * @param fileId - The file.
-   * @param title - What the changes are about.
-   * @param rationale - Why, as the cards show it.
    * @param changes - The changes.
    */
-  async suggest(projectId: string, fileId: string, title: string, rationale: string, changes: readonly Rewording[]): Promise<void> {
-    const answer = await agentRequest(this.context, 'POST', `/agent/v1/projects/${projectId}/proposals`, {
-      accessToken: this.accessToken,
-      json: {
-        title,
-        rationale,
-        suggestions: changes.map(({ line, from, to }) => ({ fileId, anchor: { lines: [line, line] }, expected: from, op: 'REPLACE', text: to })),
-      },
-    });
-    if (answer.status !== 201) throw new Error(`The assistant's suggestions were refused: ${answer.status} ${answer.text}`);
+  async suggest(projectId: string, fileId: string, changes: readonly Rewording[]): Promise<void> {
+    for (const { line, from, to, title, reason } of changes) {
+      const answer = await agentRequest(this.context, 'POST', `/agent/v1/projects/${projectId}/proposals`, {
+        accessToken: this.accessToken,
+        json: { title, rationale: reason, suggestions: [{ fileId, anchor: { lines: [line, line] }, expected: from, op: 'REPLACE', text: to }] },
+      });
+      if (answer.status !== 201) throw new Error(`The assistant's suggestion was refused: ${answer.status} ${answer.text}`);
+    }
   }
 }
 

@@ -66,7 +66,7 @@ test('review', async ({ browser }) => {
     const card = cardIn(ana.page, REMARK);
     await ana.click(card.getByText(REMARK));
     await ana.click(card.getByTestId('review-reply'));
-    await ana.type('Good idea, it is two sentences now.');
+    await ana.type('Good idea, I will split it.');
     await ana.click(card.getByTestId('review-composer-submit'));
     await select(ana, SENTENCE, 'Because f');
     await ana.type('F');

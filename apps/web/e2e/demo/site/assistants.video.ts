@@ -70,10 +70,11 @@ test('assistants', async ({ browser }) => {
 
   await clip.step('s3', only, async () => {
     await page.waitForTimeout(1200);
-    await assistant.suggest(projectId, fileId, 'Clearer advice on sections', 'Says what to do as well as what to avoid.', REWORDINGS);
+    await assistant.suggest(projectId, fileId, REWORDINGS);
     const cards = page.getByTestId('comment-rail').getByTestId('suggestion-card');
     await expect(cards).toHaveCount(REWORDINGS.length);
-    await page.waitForTimeout(1200);
+    // Time to read them in the text before the zoom on the cards takes it off screen.
+    await page.waitForTimeout(3200);
     await ana.focusOn(await commentsArea(page), () => page.waitForTimeout(1800));
   });
 
@@ -103,6 +104,11 @@ test('assistants', async ({ browser }) => {
     await ana.click(agent.getByRole('button', { name: 'Pause' }));
     await expect(agent.getByRole('button', { name: 'Resume' })).toBeVisible();
     await page.waitForTimeout(1500);
+    const revoke = agent.getByRole('button', { name: 'Revoke' });
+    const box = await revoke.boundingBox();
+    if (!box) throw new Error('The assistant has no Revoke button on screen.');
+    // Zoomed in, the row of buttons is above the caption.
+    await ana.focusOn({ x: box.x - 250, y: box.y - 150, width: 500, height: 300 }, () => ana.moveTo(revoke).then(() => page.waitForTimeout(700)));
   });
   await clip.finish();
 });
