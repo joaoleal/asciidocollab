@@ -1,5 +1,6 @@
 import { availableParallelism, freemem } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
+import { controlGroupFreeBytes } from '../../scripts/lib/control-group-memory.cjs';
 import { projectsOfPart } from './playwright-parts';
 import { suiteWorkerCount } from './playwright-workers';
 
@@ -154,8 +155,8 @@ export default defineConfig({
   // know the run won't contend (e.g. a single spec).
   workers: suiteWorkerCount({
     cores: availableParallelism(),
-    // Free memory, or the limit of the container or scope this runs in when that is lower.
-    freeBytes: Math.min(freemem(), process.constrainedMemory() || Infinity),
+    // What the machine has left, or the container or scope this runs in when that is less.
+    freeBytes: Math.min(freemem(), controlGroupFreeBytes()),
     requested: process.env.PLAYWRIGHT_WORKERS,
   }),
   // `line` for readable console output everywhere; in CI also emit the self-contained HTML report

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Job 3 — Infrastructure integration tests. Testcontainers manages its own PostgreSQL
 # container; no external database required.
+#
+# Usage:  scripts/ci/integration.sh            everything
+#         scripts/ci/integration.sh tests      without the tests that measure time
+#         scripts/ci/integration.sh timing     only those, which need the machine to themselves
 set -euo pipefail
 
 CYAN='\033[0;36m'; GREEN='\033[0;32m'; RESET='\033[0m'
@@ -9,6 +13,13 @@ ok()   { echo -e "${GREEN}[ci-integration]${RESET} $*"; }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
+source "$ROOT/scripts/lib/timing-tests.sh"
+
+PART="${1:-all}"
+case "$PART" in
+  all|tests|timing) ;;
+  *) echo "Unknown part \"$PART\": use tests or timing." >&2; exit 1 ;;
+esac
 
 # The gate builds everything in Job 1 and runs this job beside the unit tests, which read the same dist/.
 if [ -z "${CI_ALREADY_BUILT:-}" ]; then
@@ -16,6 +27,7 @@ if [ -z "${CI_ALREADY_BUILT:-}" ]; then
   pnpm -r build
 fi
 
+if [ "$PART" != timing ]; then
 step "Infrastructure integration tests …"
 # jest.config.cjs deliberately does NOT set `passWithNoTests`: this package has tests, so a run that
 # matches none of them is a broken invocation (bad filter, renamed directory, a stray argument
@@ -30,6 +42,14 @@ step "Infrastructure integration tests …"
 # is now measured over the whole of src and actually enforced.
 # --experimental-vm-modules, as in the package's own `test` script: jest's CommonJS runtime refuses a
 # dynamic import of an ESM-only dependency without it.
-TESTCONTAINERS_RYUK_DISABLED=true NODE_OPTIONS=--experimental-vm-modules pnpm --filter @asciidocollab/infrastructure exec jest --coverage --coverageReporters=text --coverageReporters=lcov --maxWorkers="$(node scripts/lib/test-workers.mjs)"
+rest="$(without_timing packages/infrastructure)"
+TESTCONTAINERS_RYUK_DISABLED=true NODE_OPTIONS=--experimental-vm-modules pnpm --filter @asciidocollab/infrastructure exec jest --coverage --coverageReporters=text --coverageReporters=lcov --maxWorkers="$(node scripts/lib/test-workers.mjs)" $rest
+fi
 
-ok "All integration tests passed."
+if [ "$PART" != tests ]; then
+step "Infrastructure tests that measure time (one worker) …"
+files="$(timing_files packages/infrastructure)"
+TESTCONTAINERS_RYUK_DISABLED=true NODE_OPTIONS=--experimental-vm-modules pnpm --filter @asciidocollab/infrastructure exec jest --maxWorkers=1 --runTestsByPath $files
+fi
+
+ok "Integration tests passed ($PART)."

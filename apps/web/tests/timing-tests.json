@@ -1,8 +1,0 @@
-[
-  "tests/components/git/pending-changes-model.test.ts",
-  "tests/helpers/stall-tolerant-wait.test.tsx",
-  "tests/lib/codemirror/asciidoc-grammar-us7-inline.test.ts",
-  "tests/lib/codemirror/asciidoc-grammar.test.ts",
-  "tests/lib/print-preview/font-metrics.test.ts",
-  "tests/workers/asciidoc-render.worker.test.ts"
-]

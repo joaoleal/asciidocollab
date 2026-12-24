@@ -52,7 +52,7 @@ const coveragePathIgnorePatterns = ['/node_modules/', '<rootDir>/e2e/', '<rootDi
 // leave them out of its parallel run, and then runs the files of that list alone (scripts/ci/unit.sh).
 const timingTestPatterns =
   process.env.ASCIIDOCOLLAB_TIMING_TESTS === 'separate'
-    ? require('./tests/timing-tests.json').map((file) => `<rootDir>/${file.replaceAll('.', '\\.')}$`)
+    ? require('../../scripts/ci/timing-tests.json').files['apps/web'].map((file) => `<rootDir>/${file.replaceAll('.', '\\.')}$`)
     : [];
 
 const testPathIgnorePatterns = ['/node_modules/', '<rootDir>/.stryker-tmp/', ...timingTestPatterns];

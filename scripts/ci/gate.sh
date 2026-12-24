@@ -47,7 +47,7 @@ gate "Job 1/10 — Quality (build · lint · types · architecture · audit)"
 "$ROOT/scripts/ci/quality.sh"
 
 # Jobs 2 to 4 read what Job 1 built and write nothing the others read, so they share the machine: side by
-# side when enough of it is free, otherwise in turn (scripts/lib/test-workers.mjs decides). The unit tests
+# side when enough of it is free, otherwise in turn (scripts/lib/test-workers.mjs decides). The tests
 # that measure time come after, with nothing beside them.
 gate "Jobs 2-4/10 — Unit tests + coverage · integration tests (Testcontainers) · security scan"
 source "$ROOT/scripts/lib/run-together.sh"
@@ -56,11 +56,12 @@ run_together \
   "api:5:$ROOT/scripts/ci/unit.sh api" \
   "web:3:$ROOT/scripts/ci/unit.sh web" \
   "packages:2:$ROOT/scripts/ci/unit.sh packages" \
-  "integration:2:$ROOT/scripts/ci/integration.sh" \
+  "integration:2:$ROOT/scripts/ci/integration.sh tests" \
   "security:1:$ROOT/scripts/ci/security.sh"
 
-gate "Job 2/10, last part — Unit tests that measure time, alone"
+gate "Jobs 2-3/10, last part — The tests that measure time, alone"
 "$ROOT/scripts/ci/unit.sh" timing
+"$ROOT/scripts/ci/integration.sh" timing
 unset CI_ALREADY_BUILT
 
 gate "Job 5/10 — E2E (isolated stack — safe alongside scripts/dev.sh)"

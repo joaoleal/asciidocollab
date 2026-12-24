@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { controlGroupFreeBytes, shareWorkers, workersFor } from './test-workers.mjs';
+import { controlGroupFreeBytes } from './control-group-memory.cjs';
+import { shareWorkers, workersFor } from './test-workers.mjs';
 
 const GIB = 1024 ** 3;
 

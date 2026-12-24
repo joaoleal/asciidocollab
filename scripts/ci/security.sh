@@ -137,8 +137,9 @@ else
 fi
 
 step "Semgrep (SAST) …"
+# Beside the test suites it keeps to the share of the cores it was given; alone it picks for itself.
 run_scan semgrep --version "1" "pipx install semgrep  (or: pip install semgrep)" \
-  semgrep --config p/security-audit --config p/owasp-top-ten --config .semgrep.yml --error --quiet .
+  semgrep ${TEST_WORKERS:+--jobs "$TEST_WORKERS"} --config p/security-audit --config p/owasp-top-ten --config .semgrep.yml --error --quiet .
 
 # zizmor — GitHub Actions workflow hardening (unpinned-uses policy in zizmor.yml).
 step "zizmor (workflow hardening) …"

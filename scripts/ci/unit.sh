@@ -20,6 +20,8 @@ ok()   { echo -e "${GREEN}[ci-unit]${RESET} $*"; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
+source "$ROOT/scripts/lib/timing-tests.sh"
+
 COVERAGE=(--coverage --coverageReporters=text --coverageReporters=lcov)
 
 # Coverage for EVERY package, matching the CI unit job exactly (it enforces the 90% global threshold per
@@ -35,17 +37,15 @@ unit_api() {
 }
 
 unit_web() {
-  # The files that put a limit on elapsed time are left to the timing group; tests/timing-tests.test.ts
-  # keeps their list complete. Never --runInBand: jest ignores the config's workerIdleMemoryLimit in
+  # The files that put a limit on elapsed time are left to the timing group; see
+  # scripts/lib/timing-tests.sh. Never --runInBand: jest ignores the config's workerIdleMemoryLimit in
   # band, and the heap of a single process running every suite passes 2 GB.
   step "Web unit tests with coverage ($WORKERS workers) …"
   (cd apps/web && ASCIIDOCOLLAB_TIMING_TESTS=separate npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 }
 
 unit_packages() {
-  step "Asciidoc-core unit tests with coverage …"
-  (cd packages/asciidoc-core && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
-
+  local rest
   step "Primitives unit tests with coverage …"
   (cd packages/primitives && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
@@ -56,19 +56,16 @@ unit_packages() {
   (cd packages/shared && ASCIIDOCOLLAB_PERF_BUDGETS=off npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
   step "Domain unit tests with coverage …"
-  (cd packages/domain && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
+  rest="$(without_timing packages/domain)"
+  (cd packages/domain && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS" $rest)
 
   step "Asciidoc-pdf unit tests with coverage …"
   (cd packages/asciidoc-pdf && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
-  # Git-worker and the MCP server run under ESM, so they need --experimental-vm-modules (their own `test`
-  # scripts set it). The MCP parity suite starts the real server and an agent interface stand-in on
-  # loopback ports, so it needs nothing from outside.
+  # Runs under ESM, so it needs --experimental-vm-modules (its own `test` script sets it).
   step "Git-worker unit tests with coverage …"
-  (cd apps/git-worker && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
-
-  step "MCP server unit tests with coverage …"
-  (cd apps/mcp && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
+  rest="$(without_timing apps/git-worker)"
+  (cd apps/git-worker && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS" $rest)
 }
 
 # Wall-clock limits, which other work on the machine would break without the code having become slower.
@@ -85,15 +82,29 @@ unit_timing() {
     done
   )
 
-  # The whole package: its storage-probe test measures time and the suite takes seconds.
+  step "Asciidoc-core unit tests with coverage …"
+  (cd packages/asciidoc-core && npx jest "${COVERAGE[@]}" --runInBand)
+
+  # The collaboration server and the MCP server run under ESM, so they need --experimental-vm-modules
+  # (their own `test` scripts set it). The MCP parity suite starts the real server and an agent interface
+  # stand-in on loopback ports, so it needs nothing from outside.
   step "Collaboration server unit tests with coverage …"
   (cd apps/collab && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --runInBand)
 
-  step "Web tests that measure time (one worker) …"
+  step "MCP server unit tests with coverage …"
+  (cd apps/mcp && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --runInBand)
+
+  step "The single files that measure time …"
+  timing_alone packages/domain
+  NODE_OPTIONS=--experimental-vm-modules timing_alone apps/git-worker
+  timing_alone apps/web
+}
+
+# One worker rather than --runInBand, which would ignore a config's workerIdleMemoryLimit.
+timing_alone() {
   local files
-  mapfile -t files < <(node -p 'require("./apps/web/tests/timing-tests.json").join("\n")')
-  [ "${#files[@]}" -gt 0 ] || { echo "The list of web timing tests is empty." >&2; return 1; }
-  (cd apps/web && npx jest --maxWorkers=1 --runTestsByPath "${files[@]}")
+  files="$(timing_files "$1")"
+  (cd "$1" && npx jest --maxWorkers=1 --runTestsByPath $files)
 }
 
 for group in "$@"; do

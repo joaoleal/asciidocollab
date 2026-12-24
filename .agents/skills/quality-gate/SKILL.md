@@ -43,8 +43,8 @@ it is in CI.
 
 **Workers follow the free cores and memory** (`scripts/lib/test-workers.mjs`), measured when a suite starts: with enough
 free, Jobs 2-4 run side by side, otherwise in turn. `TEST_WORKERS=<n>` sets the count by hand, `PLAYWRIGHT_WORKERS=<n>`
-the e2e one (at most three otherwise). A web test that puts a limit on elapsed time goes in
-`apps/web/tests/timing-tests.json`, which runs alone; a test fails when one is missing there. CI spreads the unit groups
+the e2e one (at most three otherwise). A test that puts a limit on elapsed time goes in
+`scripts/ci/timing-tests.json`, which runs alone; Job 1 fails when one is missing there. CI spreads the unit groups
 over three runners and the e2e suite over two (`E2E_PART=parallel|serial`, `apps/web/playwright-parts.ts`), and does not
 wait for the unit tests before it starts e2e.
 
