@@ -1015,8 +1015,8 @@ A name starting with `asciidocollab-` is a client ID the person puts in the prog
 sign-in page says that the program's name is not verified.
 
 **Changing the list.** On the **AI Agents** page an administrator can suspend or remove any program, and add others by
-hand. When someone tries to connect an unlisted program that publishes a page about itself, it appears there as a
-request. **Review** reads the program's page; **Approve** allows the program for everyone.
+hand. When someone tries to connect an unlisted program that publishes a page about itself, they can ask for it, and the
+request appears there. **Review** reads the program's page; **Approve** allows the program for everyone.
 
 **Updates keep your changes.** The API adds a program from the list above only if the instance has never had it. A
 program you suspended or removed stays that way after a restart or an update.

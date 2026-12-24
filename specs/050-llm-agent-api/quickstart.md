@@ -35,7 +35,7 @@
 | 15 | Drive the agent past its daily edit quota. | Paused within one request; Rui notified; **Decline all** for the agent closes every open item, no document changes. |
 | 16 | Connect OpenCode with only the server address. | Discovery, consent, tools listed with hints; the audit log names OpenCode, the person and `via: mcp`. |
 | 17 | Admin: remove OpenCode; restart the API; connect OpenCode again. | It stays removed and the connection is refused, with no redirect. |
-| 18 | Connect a program whose ID page is not on the list; admin: **Review**, then **Approve**; connect again. | The first attempt says an administrator must approve it and makes no outgoing request; it appears first in the admin list, named by its host; after approval the second attempt reaches the consent page. |
+| 18 | Connect a program whose ID page is not on the list; admin: **Review**, then **Approve**; connect again. | The first attempt opens a page that says an administrator must allow it, and stores nothing. After **Ask an administrator** it appears first in the admin list, without any outgoing request, named by its host; after approval the second attempt reaches the consent page. |
 | 19 | Open the Guided Tour. | New AI agents chapter after Git; renders and exports to PDF without warnings. |
 
 ## Test suites to run

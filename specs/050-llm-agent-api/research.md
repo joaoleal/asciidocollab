@@ -556,8 +556,9 @@ Rewritten on 2026-12-23. The first version offered `/agent/v1` to any agent.
   and never changes a row that exists. So an administrator's suspension or removal survives restarts and upgrades. One
   constant in `apps/api` holds the list, and no other code names a program. Entries with a page carry a copy of it, so an
   instance without internet access can use them.
-- **Fetching a page is a server-side request to an address somebody else chose.** An unknown address is only recorded
-  when a signed-in person tries to connect, and is fetched when an administrator presses *Review*. The fetch is HTTPS
+- **Fetching a page is a server-side request to an address somebody else chose.** An unknown address is recorded only
+  when a signed-in person presses *Ask an administrator*, so a link or an image in a document can't file a request in
+  the reader's name. It is fetched when an administrator presses *Review*. The fetch is HTTPS
   only, to public addresses only, with the connection pinned to the address that was checked, no redirect, 5 seconds and
   64 KiB at most. An approved page is read again at most every 24 hours; when its name or the host or scheme of a return address
   changed, the stored copy stays in use until an administrator reviews it.

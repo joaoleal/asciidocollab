@@ -60,8 +60,9 @@ then select *Allow*.
 
 NOTE: If your program is not on the list, choose *Another assistant*. It shows the
 address to add to the program as a remote MCP server, such as
-`https://docs.example.com/mcp`. An administrator may have to approve the program
-before you can connect it.
+`https://docs.example.com/mcp`. If the program is new to this
+server, the page that opens says so: select *Ask an administrator*, and connect
+again once it is approved.
 
 [#ai-consent]
 === Before you select Allow
@@ -253,6 +254,7 @@ open, the editor tells you which agent deleted or moved it.
 [#ai-binary]
 === Images and other binary files
 
+An agent can upload files of up to about 6 MB; upload larger ones yourself.
 Every file an agent uploads passes the same checks as yours. Its content must be
 what its name and type say, so an HTML page named `photo.png` is refused. An SVG
 must stick to drawing: one with a script, an event handler or a link that leaves

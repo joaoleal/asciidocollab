@@ -529,8 +529,10 @@ the task, and that every comment it reads carries its author and is marked untru
   ones MUST come allowed; an instance administrator MUST be able to suspend or remove any of them, and restarts and
   upgrades MUST NOT undo that. Any other needs an administrator's approval.
 - **FR-011a**: A program that publishes a page identifying it (a Client ID Metadata Document) MUST be identified by it, so
-  one approval covers everyone who uses the program. A signed-in user's attempt to connect an unknown one MUST appear
-  to administrators as a request, and the page MUST NOT be fetched before an administrator asks to review it.
+  one approval covers everyone who uses the program. A signed-in user who tries to connect an unknown one
+  MUST be told that an administrator has to allow it, and MUST be able to ask for that. Only that explicit request
+  appears to administrators; the attempt alone MUST NOT store anything. The page MUST NOT be fetched before an
+  administrator asks to review it.
 - **FR-011b**: An administrator MUST be able to add a program by hand. Self-registration of clients MUST be an instance
   setting, off by default.
 - **FR-011c**: The consent page MUST tell a verified program from one whose name is only claimed, and MUST show where
