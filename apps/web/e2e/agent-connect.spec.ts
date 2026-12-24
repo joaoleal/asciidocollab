@@ -496,7 +496,7 @@ test('a person none of whose projects allows agents is told so, and can show all
 
       await memberPage.getByRole('button', { name: 'Show all projects' }).click();
       const book = memberPage.getByRole('listitem').filter({ hasText: bookName });
-      await expect(book).toContainText('The owner has turned agents off');
+      await expect(book).toContainText('Agents are off');
       await expect(book.getByRole('checkbox')).toBeDisabled();
       await expect(memberPage.getByText('None of your projects allows this program yet.')).toHaveCount(0);
       await expect(memberPage.getByRole('button', { name: 'Allow', exact: true })).toBeDisabled();

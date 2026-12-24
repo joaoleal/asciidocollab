@@ -32,8 +32,8 @@ const PRESELECTED_SCOPES: ReadonlySet<string> = new Set(["projects:read", "files
 
 /** Why a project cannot be chosen, in words. */
 const UNAVAILABLE_WORDS: Readonly<Record<string, string>> = {
-  project_policy: "The owner has turned agents off",
-  client_not_allowed: "The owner allows only other agents",
+  project_policy: "Agents are off",
+  client_not_allowed: "Allows only other agents",
 };
 
 /** The project settings section that turns agents on, by the name its navigation shows. */
@@ -359,37 +359,42 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
               {projectsError}
             </p>
           )}
-          <ul className="space-y-1" aria-label="Your projects">
+          <ul className="space-y-3" aria-label="Your projects">
             {projects.map((project) => (
-              <li key={project.id} className="flex items-center gap-3">
+              <li key={project.id} className="flex items-start gap-3">
                 <input
                   type="checkbox"
                   id={`project-${project.id}`}
                   checked={selected.has(project.id)}
                   disabled={project.unavailable !== null}
                   onChange={(event) => setSelected((current) => toggle(current, project.id, event.target.checked))}
-                  className="h-4 w-4 rounded border"
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border"
                 />
-                <Label htmlFor={`project-${project.id}`} className="flex-1">
-                  {project.name}
-                </Label>
-                <span className="text-xs text-muted-foreground">
-                  {project.role} · {project.policyMode.toLowerCase().replaceAll("_", " ")}
-                </span>
-                {project.unavailable !== null && (
-                  <span className="text-xs text-muted-foreground">{UNAVAILABLE_WORDS[project.unavailable]}</span>
-                )}
-                {project.unavailable !== null && project.role === "owner" && (
-                  <a
-                    href={`/dashboard/projects/${encodeURIComponent(project.id)}/settings?section=agents`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`Settings of ${project.name}, opens in a new tab`}
-                    className="text-xs underline underline-offset-2"
-                  >
-                    Settings
-                  </a>
-                )}
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <Label htmlFor={`project-${project.id}`} className="block leading-5">
+                    {project.name}
+                  </Label>
+                  <p className="text-sm text-muted-foreground">
+                    {project.role} ·{" "}
+                    {project.unavailable === null
+                      ? project.policyMode.toLowerCase().replaceAll("_", " ")
+                      : (UNAVAILABLE_WORDS[project.unavailable] ?? project.unavailable.replaceAll("_", " "))}
+                    {project.unavailable !== null && project.role === "owner" && (
+                      <>
+                        {" · "}
+                        <a
+                          href={`/dashboard/projects/${encodeURIComponent(project.id)}/settings?section=agents`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Settings of ${project.name}, opens in a new tab`}
+                          className="underline underline-offset-2"
+                        >
+                          Settings
+                        </a>
+                      </>
+                    )}
+                  </p>
+                </div>
               </li>
             ))}
           </ul>

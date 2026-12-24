@@ -175,8 +175,9 @@ describe('ConsentForm', () => {
     render(<ConsentForm requestId="req-1" />);
     const list = within(await screen.findByRole('list', { name: 'Your projects' }));
     const rows = await list.findAllByRole('listitem');
-    expect(rows[0]).toHaveTextContent('The owner has turned agents off');
-    expect(rows[1]).toHaveTextContent('The owner allows only other agents');
+    expect(rows[0]).toHaveTextContent('Agents are off');
+    expect(rows[0]).not.toHaveTextContent('disabled');
+    expect(rows[1]).toHaveTextContent('Allows only other agents');
   });
 
   it('still says that a search found nothing', async () => {
@@ -202,7 +203,7 @@ describe('ConsentForm', () => {
     render(<ConsentForm requestId="req-1" />);
     expect(await screen.findByLabelText('Book')).toBeEnabled();
     expect(screen.getByLabelText('Diary')).toBeDisabled();
-    expect(screen.getByText('The owner has turned agents off')).toBeInTheDocument();
+    expect(screen.getByLabelText('Diary').closest('li')).toHaveTextContent('Diaryowner · Agents are off · Settings');
     expect(screen.getByText('0 of 2 selected')).toBeInTheDocument();
   });
 
