@@ -56,6 +56,11 @@ naming an unknown session gets `404`, as every client does after a restart, and 
 `-32000` error body is what makes them fall back). Subscriptions share one agent event stream per project; a stream that
 ends while no exchanged token is held waits for the next request's credentials.
 
+**Answers.** An answer is held in memory whole until its client has read it, so requests in progress are counted per
+session (8) and per person (32), a batch by its messages, until the answer is out and the calls to the API made for it
+have ended (`holdPlaces` in `src/server.ts`). `src/answers.ts` closes the connection of a client that stops reading. It
+watches the bytes the socket took: a socket timeout is put off by whatever the client sends.
+
 **Client address.** Failures are counted, and the API told, under the first `X-Forwarded-For` entry only when the
 peer connects from an address in `trustedProxies` (Caddy's fixed one in `docker/`); from anyone else, under the
 peer's own address. There is no "trust every caller" setting: a neighbour on the network could then pick its address.

@@ -73,6 +73,7 @@ export const TEST_SETTINGS: McpServerSettings = {
   maxSessionsPerGrant: 10,
   maxSessionsPerPerson: 50,
   maxConcurrentRequestsPerSession: 8,
+  maxConcurrentRequestsPerPerson: 32,
   maxSubscriptionsPerSession: 20,
   sessionIdleMs: 30 * 60_000,
   streamMaxAgeMs: 2 * 60 * 60_000,

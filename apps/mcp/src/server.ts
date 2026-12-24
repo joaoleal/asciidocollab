@@ -13,6 +13,8 @@ import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { AGENT_TOKEN_EXCHANGE_MAX_LENGTH } from '@asciidocollab/shared';
 import { BEARER_TOKEN, ExchangeRefusedError, secondsIn, tokenHash } from './agent-api-client.js';
 import type { AgentApiClient, AgentApiRequest, AgentApiResponse, AgentApiSession, SubjectCredentials } from './agent-api-client.js';
+import { watchAnswer } from './answers.js';
+import type { AnswerPace } from './answers.js';
 import { addressKey } from './client-address.js';
 import { logger } from './logger.js';
 import { registerResources } from './resources.js';
@@ -34,6 +36,8 @@ export interface McpServerSettings {
   readonly maxSessionsPerPerson: number;
   /** Requests one session may have in progress at once. */
   readonly maxConcurrentRequestsPerSession: number;
+  /** Requests one person may have in progress at once, over all their sessions. */
+  readonly maxConcurrentRequestsPerPerson: number;
   /** Resources one session may follow at once. */
   readonly maxSubscriptionsPerSession: number;
   /** A session nobody used for this long is closed, in ms. */
@@ -62,6 +66,8 @@ export interface McpServerSettings {
   readonly sessionlessBodyTimeoutMs?: number;
   /** Longest a request waits for a place to have its body read, in ms; `BODY_WAIT_MS` when left out. */
   readonly bodyWaitMs?: number;
+  /** How long an answer waits for a client that does not read it; `ANSWER_PACE` when left out. */
+  readonly answerPace?: AnswerPace;
 }
 
 /** The slowest a body may arrive. */
@@ -116,6 +122,8 @@ const SESSION_BODY_PACE: BodyPace = { windowMs: 10_000, minBytesPerSecond: 32_76
 const BODY_WAIT_MS = 5000;
 /** Most requests waiting for such a place, in all, from one address and for one person; none of their bodies is read yet. */
 const MAX_BODY_WAITERS = { total: 512, perAddress: 128, perPerson: 32 };
+/** A client on a poor connection keeps to this; one that stops reading soon does not. */
+const ANSWER_PACE: AnswerPace = { stallMs: 30_000, minBytesPerSecond: 32_768 };
 /** Most addresses whose failed authentications are counted at once; the oldest are forgotten first. */
 const MAX_TRACKED_ADDRESSES = 10_000;
 /** Most tokens of one address waiting to be shown live; past it a request is told to come back. */
@@ -197,6 +205,15 @@ interface Caller extends SubjectCredentials {
   readonly clientAddress: string;
   /** The key its address is counted under. */
   readonly countedAs: string;
+}
+
+/** The messages of one HTTP request, in progress until its answer is over and its calls to the API are too. */
+interface Work {
+  /** Calls to the agent interface under way for it: each may bring an answer into memory, its client gone or not. */
+  calls: number;
+  answered: boolean;
+  /** Gives back the places its messages hold; does nothing after the first call. */
+  readonly release: () => void;
 }
 
 /** A token shown live: its agent-interface side, the grant it acts under and whose that is. */
@@ -533,21 +550,23 @@ class Tally {
   }
 
   /**
-   * Counts one more.
+   * Counts one more, or several.
    *
    * @param key - What is counted.
+   * @param by - How many more.
    */
-  add(key: string): void {
-    this.counts.set(key, this.of(key) + 1);
+  add(key: string, by = 1): void {
+    this.counts.set(key, this.of(key) + by);
   }
 
   /**
-   * Counts one fewer.
+   * Counts one fewer, or several.
    *
    * @param key - What is counted.
+   * @param by - How many fewer.
    */
-  remove(key: string): void {
-    const left = this.of(key) - 1;
+  remove(key: string, by = 1): void {
+    const left = this.of(key) - by;
     if (left > 0) this.counts.set(key, left);
     else this.counts.delete(key);
   }
@@ -741,6 +760,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   let opening = 0;
   const openingByGrant = new Tally();
   const openingByPerson = new Tally();
+  const inFlightByPerson = new Tally();
+  /** What is in progress for each MCP request being served, found by the credentials attached to it. */
+  const underWay = new WeakMap<AuthInfo, Work>();
   const sessionBodies = new BodyReads(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS);
   const sessionlessBodies = new BodyReads(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS);
 
@@ -865,7 +887,18 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       throw error;
     };
     return {
-      call: async (request: AgentApiRequest, auth: AuthInfo | undefined) => session.api.call(request, subjectOf(auth)).catch(endOnRefusal),
+      call: async (request: AgentApiRequest, auth: AuthInfo | undefined) => {
+        const work = auth === undefined ? undefined : underWay.get(auth);
+        if (work !== undefined) work.calls += 1;
+        try {
+          return await session.api.call(request, subjectOf(auth)).catch(endOnRefusal);
+        } finally {
+          if (work !== undefined) {
+            work.calls -= 1;
+            if (work.answered && work.calls === 0) work.release();
+          }
+        }
+      },
       stream: async (path: string, auth: AuthInfo | undefined, signal: AbortSignal) => session.api.stream(path, subjectOf(auth), signal),
       uploadLimit: () => session.uploadLimit,
       projects: () => session.projects,
@@ -1039,6 +1072,81 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   };
 
   /**
+   * Refuses messages that would take a session or its person past what may be in progress at once.
+   *
+   * @param session - The session they came on.
+   * @param messages - How many came in one request.
+   * @param response - The answer, written here when they are refused: 429 while others are in progress, 400 for a
+   *   batch too large ever to be taken.
+   * @returns True when they were refused.
+   */
+  const refuseCrowd = (session: Session, messages: number, response: ServerResponse): boolean => {
+    const { maxConcurrentRequestsPerSession: perSession, maxConcurrentRequestsPerPerson: perPerson } = settings;
+    const most = Math.min(perSession, perPerson);
+    if (messages > most) sendJson(response, 400, rpcError(`Bad Request: a batch holds at most ${most} messages`));
+    else if (session.inFlight + messages > perSession) sendJson(response, 429, rpcError('Too many requests in progress on this session'), { 'retry-after': '1' });
+    else if (inFlightByPerson.of(session.personId) + messages > perPerson) sendJson(response, 429, rpcError('Too many requests in progress for one person'), { 'retry-after': '1' });
+    else return false;
+    return true;
+  };
+
+  /**
+   * Counts a listening stream on its session until it ends, and closes it at its greatest age.
+   *
+   * @param session - The session it listens to.
+   * @param request - The GET request that asks for it.
+   * @param response - Where its events are written.
+   */
+  const serveStream = (session: Session, request: IncomingMessage, response: ServerResponse): void => {
+    session.streams += 1;
+    const timer = setTimeout(() => session.transport.closeStandaloneSSEStream(), settings.streamMaxAgeMs);
+    timer.unref();
+    watchAnswer(request, response, {
+      pace: settings.answerPace ?? ANSWER_PACE,
+      ended: () => {
+        clearTimeout(timer);
+        session.lastUsed = Date.now();
+        session.streams -= 1;
+      },
+    });
+  };
+
+  /**
+   * Counts the messages of a request as in progress until its answer is over and every call to the API made
+   * for it has ended, so a client that leaves cannot have more run than one that waits.
+   *
+   * @param session - The session they came on.
+   * @param messages - How many there are.
+   * @param request - The HTTP request that brought them.
+   * @param response - Where they are answered.
+   * @returns What is in progress for the request.
+   */
+  const holdPlaces = (session: Session, messages: number, request: IncomingMessage, response: ServerResponse): Work => {
+    session.inFlight += messages;
+    inFlightByPerson.add(session.personId, messages);
+    let held = true;
+    const work: Work = {
+      calls: 0,
+      answered: false,
+      release: () => {
+        if (!held) return;
+        held = false;
+        session.lastUsed = Date.now();
+        session.inFlight -= messages;
+        inFlightByPerson.remove(session.personId, messages);
+      },
+    };
+    watchAnswer(request, response, {
+      pace: settings.answerPace ?? ANSWER_PACE,
+      ended: () => {
+        work.answered = true;
+        if (work.calls === 0) work.release();
+      },
+    });
+    return work;
+  };
+
+  /**
    * Serves one request on `/mcp`. No body is read before the request's token is shown live: on a session,
    * whose token it holds or the API exchanged, up to the full body limit; on none, where only a small
    * `initialize` belongs, up to a small one.
@@ -1094,23 +1202,17 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       return;
     }
     const streaming = request.method === 'GET';
-    if (!streaming && session.inFlight >= settings.maxConcurrentRequestsPerSession) {
-      sendJson(response, 429, rpcError('Too many requests in progress on this session'), { 'retry-after': '1' });
+    // The older protocols allow a batch, whose messages the transport runs all at once.
+    const messages = Array.isArray(parsed) ? Math.max(parsed.length, 1) : 1;
+    if (!streaming && refuseCrowd(session, messages, response)) {
+      if (id === undefined) closeSession(session);
       return;
     }
     const auth: AuthInfo = { token: caller.mcpToken, clientId: session.grantId, scopes: [], extra: { clientAddress: address } };
     session.resources?.resume(auth);
     session.lastUsed = Date.now();
-    if (streaming) session.streams += 1;
-    else session.inFlight += 1;
-    const timer = streaming ? setTimeout(() => session.transport.closeStandaloneSSEStream(), settings.streamMaxAgeMs) : undefined;
-    timer?.unref();
-    response.once('close', () => {
-      clearTimeout(timer);
-      session.lastUsed = Date.now();
-      if (streaming) session.streams -= 1;
-      else session.inFlight -= 1;
-    });
+    if (streaming) serveStream(session, request, response);
+    else underWay.set(auth, holdPlaces(session, messages, request, response));
     try {
       await session.transport.handleRequest(Object.assign(request, { auth }), response, parsed);
     } finally {

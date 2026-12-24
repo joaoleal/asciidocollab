@@ -155,6 +155,12 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       default: 8,
       env: 'ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION',
     },
+    maxConcurrentRequestsPerPerson: {
+      doc: 'Requests in progress for one person, over all their sessions; each may hold a whole answer in memory.',
+      format: positive,
+      default: 32,
+      env: 'ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON',
+    },
     maxSubscriptionsPerSession: {
       doc: 'Resources one session may follow.',
       format: positive,
@@ -231,6 +237,7 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       maxSessionsPerGrant: config.get('maxSessionsPerGrant'),
       maxSessionsPerPerson: config.get('maxSessionsPerPerson'),
       maxConcurrentRequestsPerSession: config.get('maxConcurrentRequestsPerSession'),
+      maxConcurrentRequestsPerPerson: config.get('maxConcurrentRequestsPerPerson'),
       maxSubscriptionsPerSession: config.get('maxSubscriptionsPerSession'),
       sessionIdleMs: config.get('sessionIdleMs'),
       streamMaxAgeMs: config.get('streamMaxAgeMs'),

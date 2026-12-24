@@ -1076,7 +1076,12 @@ Past a body limit a request waits up to 5 seconds, then gets `503` or `429` with
 session have places of their own, as many again. A body on a session must bring at least 32 KiB a second, or it gets
 `408`. With the default 20 MiB uploads this bounds the bodies it buffers to about 230 MiB.
 
-Its limits (sessions, sessions per grant and per person, requests in progress, subscriptions, idle time, stream age, failed
+It serves 8 requests at once on a session (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION`) and 32 for one person
+(`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`), each message of a batch counted; past that it answers `429`.
+Each holds its answer in memory until the assistant has read it, so raise these with the container's memory in mind. The
+connection of an assistant that stops reading for 30 seconds is closed.
+
+Its limits (sessions, sessions per grant and per person, requests in progress per session and per person, subscriptions, idle time, stream age, failed
 authentications, bodies read at once) are listed with their defaults in `.env.example`.
 
 It names the assistant's address, the one it counts failures under, in `X-Forwarded-For` on every call to the API.

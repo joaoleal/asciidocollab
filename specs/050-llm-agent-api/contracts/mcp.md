@@ -52,6 +52,13 @@
   none. Past them a request waits its turn, its body unread, for up to 5 seconds, people taking turns; when none comes,
   or 32 of its person, 128 of its address or 512 in all already wait, it answers `429` (its address or person is at its
   bound) or `503`, with `Retry-After: 1`.
+- At most 8 requests are in progress on one session and 32 for one person over all their sessions
+  (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION`, `…_PER_PERSON`); past either, `429` with `Retry-After: 1`.
+  The server speaks revisions 2024-10-07 to 2025-11-25, and 2025-03-26 has servers take JSON-RPC batches, so a batch is
+  served and each of its messages counts as a request. One of more messages than the bound answers `400`. A request
+  counts until its answer has gone out and every agent interface call made for it has ended, its client gone or not. An
+  answer waiting 30 seconds, and 1 second more for each 32 KiB of it, without its client reading on has its connection
+  closed. A listening stream with nothing to say is not touched.
 - Sessions are bounded in all, per grant and per person (`ASCIIDOCOLLAB_MCP_MAX_SESSIONS`, `…_PER_GRANT`,
   `…_PER_PERSON`; 1000, 10 and 50): past any of them an `initialize` answers `503`. The person is the `personId` of the
   exchange answer, used only to count; an answer without one is refused (`502`).

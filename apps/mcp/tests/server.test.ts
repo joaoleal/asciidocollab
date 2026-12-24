@@ -4,10 +4,13 @@ import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { TEST_INTERNAL_SECRET } from './helpers/fake-agent-api.js';
 import { AGENT_TOKEN_EXCHANGE_MAX_LENGTH } from '@asciidocollab/shared';
 import { startMcpHarness } from './helpers/mcp-harness.js';
-import type { McpHarness, MeGate } from './helpers/mcp-harness.js';
+import type { McpHarness, MeGate, TestAgent } from './helpers/mcp-harness.js';
 
 const GRANT = '550e8400-e29b-41d4-a716-446655440101';
 const OTHER_GRANT = '550e8400-e29b-41d4-a716-446655440102';
+const PROJECT_ID = '550e8400-e29b-41d4-a716-446655440201';
+const FILE_ID = '550e8400-e29b-41d4-a716-446655440202';
+const FILE_ROUTE = `/projects/${PROJECT_ID}/files/${FILE_ID}`;
 const RESOURCE_METADATA = 'https://docs.example.test/.well-known/oauth-protected-resource/mcp';
 
 /** The body of an MCP `initialize` request. */
@@ -206,6 +209,61 @@ function holdBodies(h: McpHarness, addresses: readonly string[] = ['203.0.113.1'
     return outgoing;
   });
   return { held, answered };
+}
+
+/** The session headers of a session opened for an agent with one raw `initialize`. */
+async function openSession(h: McpHarness, agent: TestAgent): Promise<Record<string, string>> {
+  const opened = await post(h, h.authHeaders(agent));
+  await opened.text();
+  return onSession(opened.headers.get('mcp-session-id') ?? undefined);
+}
+
+/** The status a request on a session is answered with now. */
+async function statusOn(h: McpHarness, headers: Record<string, string>): Promise<number> {
+  const response = await post(h, headers, TOOLS_LIST);
+  await response.arrayBuffer();
+  return response.status;
+}
+
+/**
+ * Waits until something holds, failing after a time.
+ *
+ * @param holds - What is waited for.
+ * @param withinMs - Longest wait, in ms.
+ */
+async function until(holds: () => boolean | Promise<boolean>, withinMs = 3000): Promise<void> {
+  const end = Date.now() + withinMs;
+  while (!(await holds())) {
+    if (Date.now() > end) throw new Error('It did not come to hold in time');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** A `read_file` call with the given message id. */
+function readFile(id: number) {
+  return { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'read_file', arguments: { projectId: PROJECT_ID, fileId: FILE_ID } } };
+}
+
+/** A batch of `read_file` calls, their message ids counted up from `from`. */
+function batchOf(size: number, from = 100) {
+  return Array.from({ length: size }, (_, index) => readFile(from + index));
+}
+
+/**
+ * Has reading the file wait until a test lets it go.
+ *
+ * @param h - The harness whose stand-in answers.
+ * @returns The number of reads begun, and what lets them all go.
+ */
+function heldReads(h: McpHarness) {
+  const gate = Promise.withResolvers<void>();
+  const reads = { begun: 0, release: gate.resolve };
+  h.api.route('GET', FILE_ROUTE, async () => {
+    reads.begun += 1;
+    await gate.promise;
+    return { status: 200, headers: { 'content-type': 'text/asciidoc' }, bytes: Buffer.from('text') };
+  });
+  return reads;
 }
 
 describe('the MCP server over Streamable HTTP', () => {
@@ -1593,6 +1651,133 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(result.isError).toBeUndefined();
     expect(h.api.exchanges).toHaveLength(2);
     await client.close();
+  });
+
+  describe('against answers that would fill its memory', () => {
+    it('counts every message of a batch as a request in progress, and refuses one no session could ever take', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxConcurrentRequestsPerSession: 4 });
+      meRoute(h);
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+
+      const tooLarge = await post(h, headers, batchOf(5));
+      const first = post(h, headers, batchOf(3));
+      await until(() => reads.begun === 3);
+      const second = await post(h, headers, batchOf(2, 200));
+      const single = post(h, headers, readFile(300));
+      await until(() => reads.begun === 4);
+      reads.release();
+      const batch = await first;
+      const answered = await batch.text();
+      const alone = await single;
+
+      expect(tooLarge.status).toBe(400);
+      expect([second.status, second.headers.get('retry-after')]).toEqual([429, '1']);
+      expect(alone.status).toBe(200);
+      expect([100, 101, 102].every((id) => answered.includes(`"id":${id}`))).toBe(true);
+      expect(reads.begun).toBe(4);
+    });
+
+    it('bounds the requests one person has in progress over all their sessions, while another person is served', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxConcurrentRequestsPerPerson: 3 });
+      meRoute(h);
+      const reads = heldReads(h);
+      const busy = h.agent(GRANT, undefined, 'person-busy');
+      const alsoBusy = h.agent(OTHER_GRANT, undefined, 'person-busy');
+      const other = h.agent('550e8400-e29b-41d4-a716-446655440103', undefined, 'person-other');
+      const [one, two, three] = await Promise.all([busy, alsoBusy, other].map(async (agent) => ({ ...h.authHeaders(agent), ...(await openSession(h, agent)) })));
+
+      const held = [post(h, one ?? {}, batchOf(2)), post(h, two ?? {}, readFile(1))];
+      await until(() => reads.begun === 3);
+      const past = await post(h, two ?? {}, readFile(2));
+      const served = post(h, three ?? {}, readFile(3));
+      await until(() => reads.begun === 4);
+      reads.release();
+      const answers = await Promise.all(held);
+      await Promise.all(answers.map(async (answer) => answer.text()));
+      const others = await served;
+      const afterwards = await post(h, two ?? {}, readFile(4));
+
+      expect(past.status).toBe(429);
+      expect(others.status).toBe(200);
+      expect(afterwards.status).toBe(200);
+    });
+
+    it('goes on counting a request whose client left until its call to the API has ended', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxConcurrentRequestsPerSession: 1 });
+      meRoute(h);
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+
+      const leaving = new AbortController();
+      const left = fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers }, body: JSON.stringify(readFile(1)), signal: leaving.signal });
+      await until(() => reads.begun === 1);
+      leaving.abort();
+      await Promise.allSettled([left.then(async (answer) => answer.text())]);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const during = await post(h, headers, TOOLS_LIST);
+      reads.release();
+      await until(async () => (await statusOn(h, headers)) === 200);
+
+      expect(during.status).toBe(429);
+    });
+
+    it('closes an answer its client does not read, sending more or not, and gives its places back', async () => {
+      await h.stop();
+      h = await startMcpHarness({ answerPace: { stallMs: 400, minBytesPerSecond: 10_000_000 } });
+      meRoute(h);
+      h.api.route('GET', FILE_ROUTE, () => ({ status: 200, headers: { 'content-type': 'text/asciidoc' }, bytes: Buffer.alloc(3_500_000, 'a') }));
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const body = JSON.stringify(batchOf(8));
+      const { hostname, port } = new URL(h.localUrl);
+      const socket = connect(Number(port), hostname);
+      socket.on('error', () => undefined);
+      socket.pause();
+      const lines = Object.entries({ ...MCP_POST, ...headers, host: hostname, 'content-length': String(body.length) }).map(([name, value]) => `${name}: ${value}`);
+      socket.write(`POST /mcp HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n${body}`);
+      const chatter = setInterval(() => socket.write('GET /health HTTP/1.1\r\nhost: x\r\n\r\n'), 50);
+
+      await until(async () => (await statusOn(h, headers)) === 429);
+      await until(async () => (await statusOn(h, headers)) === 200, 4000);
+      clearInterval(chatter);
+      socket.destroy();
+      const readInTime = await post(h, headers, batchOf(8));
+
+      const text = await readInTime.text();
+      expect(text.length).toBeGreaterThan(8 * 3_500_000);
+    });
+
+    it('leaves a quiet call and a quiet listening stream alone, however long they say nothing', async () => {
+      await h.stop();
+      h = await startMcpHarness({ answerPace: { stallMs: 100, minBytesPerSecond: 10_000_000 } });
+      meRoute(h);
+      h.api.route('GET', FILE_ROUTE, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        return { status: 200, headers: { 'content-type': 'text/asciidoc' }, bytes: Buffer.from('late text') };
+      });
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const listening = await fetch(h.localUrl, { headers: { ...headers, accept: 'text/event-stream' } });
+      const reader = listening.body?.getReader();
+      let ended = false;
+      void reader?.read().then(({ done }) => {
+        ended = done;
+      }, () => {
+        ended = true;
+      });
+
+      const answer = await post(h, headers, readFile(1));
+
+      expect(await answer.text()).toContain('late text');
+      expect(ended).toBe(false);
+      await reader?.cancel();
+    });
   });
 
   it('answers its health check without credentials', async () => {
