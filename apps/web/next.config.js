@@ -42,6 +42,9 @@ const nextConfig = {
     // A forwarded event stream may be silent for as long as the MCP server keeps one open (2 hours);
     // the default ends it after 30 seconds. It concerns only the development forwarding below.
     proxyTimeout: 7_500_000,
+    // A longer body is cut off at this size and its request hangs; the default is 10 MB. An assistant's upload
+    // needs a third more than the file. The same as the edge's limit for /mcp (docker/Caddyfile).
+    proxyClientMaxBodySize: '28mb',
   },
   // In production the edge gives the web, the API and the MCP server one public address, which an
   // assistant's sign-in depends on: the MCP server names the pages under it. In development there is no

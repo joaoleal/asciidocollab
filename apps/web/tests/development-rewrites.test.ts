@@ -32,6 +32,11 @@ describe('forwarding to the API and the MCP server', () => {
     ]);
   });
 
+  it('forwards messages as large as the production edge lets through', () => {
+    // An assistant's 20 MiB upload is 26.8 MiB as base64; what is over the limit would be cut off without an error.
+    expect(nextConfig.experimental?.proxyClientMaxBodySize).toBe('28mb');
+  });
+
   it('never forwards the internal agent interface', async () => {
     const rules = await rewritesIn('development');
     const sources = rules.map((rule) => rule.source);

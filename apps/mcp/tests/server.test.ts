@@ -2248,6 +2248,22 @@ describe('the MCP server over Streamable HTTP', () => {
     });
 
     it.each([
+      ['one address', { total: 8, perAddress: 1, perPerson: 3 }],
+      ['everybody', { total: 1, perAddress: 6, perPerson: 3 }],
+    ])('takes a very large body even where %s may take fewer places than a person', async (_whose, maxBodyReads) => {
+      await h.stop();
+      h = await startMcpHarness({ maxUploadBytes: 20 * 1_048_576, maxBodyReads, bodyWaitMs: 100 });
+      meRoute(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+
+      const response = await post(h, headers, { ...TOOLS_LIST, params: { padding: 'x'.repeat(15_000_000) } });
+      await response.arrayBuffer();
+
+      expect(response.status).toBe(200);
+    });
+
+    it.each([
       [1_000_000, 200],
       [15_000_000, 429],
     ])('while one body of %d bytes arrives, answers a second one of the same person with %d', async (size, status) => {

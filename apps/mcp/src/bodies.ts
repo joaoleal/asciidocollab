@@ -235,7 +235,9 @@ export class BodyPlaces {
   ): Promise<unknown> {
     const size = largestSize(request, limit);
     const small = request.headers['content-length'] !== undefined && size <= SMALL_BODY_LIMIT;
-    const count = small ? 1 : Math.min(Math.max(Math.ceil(size / BYTES_PER_PLACE), 1), this.limits.perPerson);
+    // No more than could ever be free, or it would wait for places that never come.
+    const { total, perAddress, perPerson } = this.limits;
+    const count = small ? 1 : Math.min(Math.max(Math.ceil(size / BYTES_PER_PLACE), 1), total, perAddress, perPerson);
     const release = by.hold.hold(await (small ? this.small : this.large).take(by.owner, response, count));
     const body = await read(small ? SMALL_BODY_LIMIT : limit);
     if (mayHoldMoreValuesThan(body, MAX_VALUES)) throw new Refusal(400);
