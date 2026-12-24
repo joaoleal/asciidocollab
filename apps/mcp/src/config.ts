@@ -149,16 +149,10 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
     maxSessions: { doc: 'Sessions open at once.', format: positive, default: 1000, env: 'ASCIIDOCOLLAB_MCP_MAX_SESSIONS' },
     maxSessionsPerGrant: { doc: 'Sessions one grant may hold.', format: positive, default: 10, env: 'ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_GRANT' },
     maxSessionsPerPerson: { doc: 'Sessions one person may hold, over all their grants.', format: positive, default: 50, env: 'ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_PERSON' },
-    maxConcurrentRequestsPerSession: {
-      doc: 'Requests in progress per session.',
-      format: positive,
-      default: 8,
-      env: 'ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION',
-    },
     maxConcurrentRequestsPerPerson: {
       doc: 'Requests in progress for one person, over all their sessions; each may hold a whole answer in memory.',
       format: positive,
-      default: 32,
+      default: 16,
       env: 'ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON',
     },
     maxSubscriptionsPerSession: {
@@ -194,19 +188,19 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
     maxBodyReads: {
       doc: 'Request bodies over 64 KiB read at once; each is held in memory whole while it is read.',
       format: positive,
-      default: 3,
+      default: 8,
       env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS',
     },
     maxBodyReadsPerAddress: {
       doc: 'Request bodies over 64 KiB read at once from one client address.',
       format: positive,
-      default: 3,
+      default: 6,
       env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS',
     },
     maxBodyReadsPerPerson: {
       doc: 'Request bodies over 64 KiB read at once for one person, over all their grants and sessions.',
       format: positive,
-      default: 2,
+      default: 3,
       env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON',
     },
     requestTimeoutMs: {
@@ -236,7 +230,6 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       maxSessions: config.get('maxSessions'),
       maxSessionsPerGrant: config.get('maxSessionsPerGrant'),
       maxSessionsPerPerson: config.get('maxSessionsPerPerson'),
-      maxConcurrentRequestsPerSession: config.get('maxConcurrentRequestsPerSession'),
       maxConcurrentRequestsPerPerson: config.get('maxConcurrentRequestsPerPerson'),
       maxSubscriptionsPerSession: config.get('maxSubscriptionsPerSession'),
       sessionIdleMs: config.get('sessionIdleMs'),

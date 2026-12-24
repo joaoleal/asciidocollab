@@ -94,14 +94,11 @@ export function encodedSize({ headers, body }: AgentApiResponse): number {
   if (!json && !contentType.toLowerCase().startsWith('text/')) return Math.ceil(body.length / 3) * 4;
   // A quote or backslash becomes four bytes escaped twice, a line break or the like three, another control seven.
   let size = body.length;
-  let wide = false;
   for (const byte of body) {
-    // A character past Latin-1 makes a string take two bytes for each of its characters.
-    if (byte >= 0xC4) wide = true;
     if (byte === 0x22 || byte === 0x5C) size += json ? 1 : 3;
     else if (byte < 0x20) size += byte >= 0x08 && byte <= 0x0D && byte !== 0x0B ? 2 : 6;
   }
-  return wide ? size * 2 : size;
+  return size;
 }
 
 /**

@@ -1038,11 +1038,8 @@ The API answers its agent interface to nobody but the MCP server. Without the ri
 address that doesn't exist. The MCP server never starts without the secret. The API starts without it outside
 production, but then no assistant can connect; `scripts/dev.sh` sets one.
 
-Raising `ASCIIDOCOLLAB_AGENT_DEFAULT_READ_MAX_BYTES`, or the same limit on the **AI Agents** page, raises what the MCP
-server holds in memory for assistants that are slow to read their answers. It holds at most 18 MiB of answers for one
-person and 64 MiB in all, as they are sent; past that, further reads wait up to 15 seconds and are then refused until
-some have been read. Before each read it sets aside seven times the read limit, so with a higher limit fewer reads run
-at once. A file that alone takes over 48 MiB as it is sent, such as an image over 36 MiB, cannot be read.
+Raising `ASCIIDOCOLLAB_AGENT_DEFAULT_READ_MAX_BYTES`, or the same limit on the **AI Agents** page, helps up to about 6
+MiB: the MCP server passes on no answer over 8 MiB as it is sent, and tells the assistant to read a part.
 
 The rate limits, lifetimes and defaults are listed in `.env.example`.
 
@@ -1067,7 +1064,8 @@ Assistants learn the public address from both the API and the MCP server, so the
 from an address in `ASCIIDOCOLLAB_MCP_TRUST_PROXY` have the first entry of their `X-Forwarded-For` believed; `true` is
 refused. `docker/` sets it to Caddy's fixed address, and the API's address to `http://api:4000`.
 
-The largest request body it takes is the base64 size of the upload limit plus 64 KiB, and at least 4 MiB.
+The largest message it takes is 8 MiB, so an assistant can send files up to about 5.9 MiB, or the upload limit when that
+is less. Larger files are added in the browser.
 
 It checks the token before it reads any of a body, and reads at most 1 MiB of a request that opens a session. A body is
 held in memory whole while it is read, so these settings limit how many over 64 KiB it reads at once. Smaller ones, which
@@ -1075,27 +1073,25 @@ nearly all calls are, have fixed places of their own (512 in all, 64 per address
 
 | Variable                                       | Default | Purpose                                                              |
 |------------------------------------------------|---------|----------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS`             | `3`     | Bodies read at once, in all                                          |
-| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS` | `3`     | From one client address (for IPv6, one /64)                          |
-| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON`  | `2`     | For one person, over all their connections; less than one address    |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS`             | `8`     | Bodies read at once, in all                                          |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS` | `6`     | From one client address (for IPv6, one /64)                          |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON`  | `3`     | For one person, over all their connections; less than one address    |
 | `ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_PERSON`    | `50`    | Sessions one person holds open, over all their connections           |
 
 Past a body limit a request waits up to 5 seconds, then gets `503` or `429` with `Retry-After`. Requests that open a
-session have places of their own, as many again. A text file is created with at most 4,194,304 characters; larger ones
-are uploaded. A body over 64 KiB keeps its place until its request is answered. A body on a session must bring at least
-32 KiB a second, or it gets `408`. An upload takes about five times its size in memory while it is passed on, so the
-defaults, with uploads of 20 MiB, suit the 1 GB container of `docker/`. Raise them, or the upload limit, together with
-its memory.
+session have places of their own, as many again. A body over 64 KiB keeps its place until its request is answered. A
+body on a session must bring at least 32 KiB a second, or it gets `408`. The defaults suit the 1 GB container of
+`docker/`; raise them together with its memory.
 
-It serves 8 requests at once on a session (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION`) and 32 for one
-person (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`), each request of a batch counted; past that it answers
-`429`. Each holds its answer in memory until the assistant has read it, so raise these with the container's memory in
-mind. The connection of an assistant that stops reading for 30 seconds is closed.
+It serves 16 requests at once for one person (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`), over all their
+assistants, each request of a batch counted; past that a request waits up to 5 seconds, then gets `429`. Each holds its
+answer in memory until the assistant has read it, so raise this with the container's memory in mind. The connection of
+an assistant that stops reading for 30 seconds is closed.
 
 An assistant that starts when its connection holds 10 sessions already (`ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_GRANT`), or
 its person 50, takes the place of the one of theirs idle longest, and gets `503` only when all are in use.
 
-Its limits (sessions, sessions per grant and per person, requests in progress per session and per person, subscriptions,
+Its limits (sessions, sessions per grant and per person, requests in progress per person, subscriptions,
 idle time, stream age, failed authentications, bodies read at once) are listed with their defaults in `.env.example`.
 
 It names the assistant's address, the one it counts failures under, in `X-Forwarded-For` on every call to the API.

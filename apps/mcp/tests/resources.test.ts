@@ -1,7 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import { ResourceUpdatedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
-import { bodyLimitFor } from '../src/server.js';
-import { startMcpHarness, TEST_SETTINGS } from './helpers/mcp-harness.js';
+import { BODY_LIMIT, MAX_FILE_BYTES } from '../src/server.js';
+import { startMcpHarness } from './helpers/mcp-harness.js';
 import type { McpHarness } from './helpers/mcp-harness.js';
 import type { CannedAnswer } from './helpers/fake-agent-api.js';
 
@@ -507,11 +507,8 @@ describe('uploading through the MCP server', () => {
     expect(h.api.calls.filter((call) => call.method === 'POST')).toHaveLength(0);
   });
 
-  it('derives its request body limit from the upload limit, leaving room for base64 and the message', () => {
-    const twentyMiB = 20 * 1_048_576;
-
-    expect(bodyLimitFor(twentyMiB)).toBeGreaterThanOrEqual(Math.ceil((twentyMiB * 4) / 3));
-    expect(bodyLimitFor(twentyMiB)).toBeLessThan(Math.ceil((twentyMiB * 4) / 3) + 1_048_576);
-    expect(h.mcp.bodyLimit).toBe(bodyLimitFor(TEST_SETTINGS.maxUploadBytes));
+  it('reads a message large enough for the largest file it says may be sent', () => {
+    expect(Math.ceil(MAX_FILE_BYTES / 3) * 4).toBeLessThan(BODY_LIMIT);
+    expect(MAX_FILE_BYTES).toBeGreaterThan(5.9 * 1_048_576);
   });
 });

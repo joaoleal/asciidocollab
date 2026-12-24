@@ -63,10 +63,8 @@ const PAGING = {
 };
 const BINARY = {
   mimeType: z.string().min(1).max(255).describe('The media type of the bytes.'),
-  base64: z.string().describe('The bytes, base64-encoded; at most the upload limit once decoded.'),
+  base64: z.string().describe('The bytes, base64-encoded; at most about 5.9 MiB once decoded, or the upload limit when that is less. Larger files are added in the browser.'),
 };
-/** Longest text a file is created with, in characters: held several times over, it would fill the server's memory. */
-const MAX_TEXT_LENGTH = 4 * 1_048_576;
 const BASE64 = /^[\d+/A-Za-z]*={0,2}$/;
 
 /**
@@ -119,7 +117,7 @@ export function decodedUpload(base64: string, limit: number): Buffer<ArrayBuffer
   let padding = 0;
   if (compact.endsWith('=')) padding = compact.endsWith('==') ? 2 : 1;
   if ((compact.length / 4) * 3 - padding > limit) {
-    return localError(413, `The file is larger than the upload limit of ${limit} bytes.`);
+    return localError(413, `The file is larger than the ${limit} bytes that can be sent this way. Larger files are added in the browser.`);
   }
   return Buffer.from(compact, 'base64');
 }
@@ -320,9 +318,9 @@ export function registerTools(server: McpServer, host: ToolHost): void {
     request: ({ projectId, fileId, ...body }) => ({ method: 'POST', path: projectPath(projectId, 'files', fileId, 'edits'), json: body }),
   });
   define(server, host, 'create_file', {
-    description: 'Creates a text file inside the grant’s paths, of at most 4,194,304 characters; send a larger one with `upload_file`.',
+    description: 'Creates a text file inside the grant’s paths. A message holds at most 8 MiB; larger files are added in the browser.',
     effect: 'write',
-    input: { ...PROJECT, path: z.string().min(1).max(4096), content: z.string().max(MAX_TEXT_LENGTH) },
+    input: { ...PROJECT, path: z.string().min(1).max(4096), content: z.string() },
     request: ({ projectId, path, content }) => ({ method: 'POST', path: projectPath(projectId, 'files'), json: { path, content } }),
   });
   define(server, host, 'upload_file', {

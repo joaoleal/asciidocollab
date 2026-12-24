@@ -17,15 +17,14 @@ describe('the MCP server configuration', () => {
       maxSessions: 1000,
       maxSessionsPerGrant: 10,
       maxSessionsPerPerson: 50,
-      maxConcurrentRequestsPerSession: 8,
-      maxConcurrentRequestsPerPerson: 32,
+      maxConcurrentRequestsPerPerson: 16,
       maxSubscriptionsPerSession: 20,
       sessionIdleMs: 1_800_000,
       streamMaxAgeMs: 7_200_000,
       failedAuthentication: { max: 30, windowMs: 60_000 },
       maxUploadBytes: 20_971_520,
       trustedProxies: [],
-      maxBodyReads: { total: 3, perAddress: 3, perPerson: 2 },
+      maxBodyReads: { total: 8, perAddress: 6, perPerson: 3 },
     });
     expect(config).toMatchObject({ host: '127.0.0.1', port: 4005, agentApiUrl: 'http://localhost:4000', requestTimeoutMs: 30_000, agentInternalSecret: SECRET });
   });
@@ -40,7 +39,6 @@ describe('the MCP server configuration', () => {
       ASCIIDOCOLLAB_MCP_MAX_SESSIONS: '5',
       ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_GRANT: '2',
       ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_PERSON: '4',
-      ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION: '3',
       ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON: '12',
       ASCIIDOCOLLAB_MCP_MAX_SUBSCRIPTIONS_PER_SESSION: '4',
       ASCIIDOCOLLAB_MCP_SESSION_IDLE_MS: '60000',
@@ -60,7 +58,6 @@ describe('the MCP server configuration', () => {
       maxSessions: 5,
       maxSessionsPerGrant: 2,
       maxSessionsPerPerson: 4,
-      maxConcurrentRequestsPerSession: 3,
       maxConcurrentRequestsPerPerson: 12,
       maxSubscriptionsPerSession: 4,
       sessionIdleMs: 60_000,

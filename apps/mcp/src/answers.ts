@@ -29,21 +29,24 @@ export interface AnswerWatch {
   readonly ended: () => void;
 }
 
-/** The answer of a call would not fit beside those still held in memory, so the call was not made. */
-export class AnswersFullError extends Error {
-  /** Words what the assistant can do about it. */
-  constructor() {
-    super('Not done: with the answers still waiting to be read, this one could take too much memory. Read those first, then try again.');
-    this.name = 'AnswersFullError';
-  }
-}
+/** Largest answer passed on, in bytes, as the agent interface gives it and as it is sent. */
+export const MAX_ANSWER_BYTES = 8 * 1_048_576;
 
-/** An answer is larger than any read should give, and is not passed on. */
+/** An answer is larger than one is passed on. */
 export class AnswerTooLargeError extends Error {
   /** Words what the assistant can do about it. */
   constructor() {
-    super('The answer is too large to pass on. Ask for less: a file by lines, or a narrower search.');
+    super('The answer is too large to pass on, though it may count as read. Ask for less: a range of lines, or a narrower search.');
     this.name = 'AnswerTooLargeError';
+  }
+}
+
+/** A read was not made, since too many answers wait for their client to read them. */
+export class AnswersFullError extends Error {
+  /** Words what the assistant can do about it. */
+  constructor() {
+    super('Not read: too many answers are still waiting to be read. Read those first, then try again.');
+    this.name = 'AnswersFullError';
   }
 }
 

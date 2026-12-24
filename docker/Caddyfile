@@ -190,15 +190,14 @@
 	# leaves headroom for multipart framing overhead. If you raise the api limit,
 	# raise this one too, or uploads will fail here with a 413 before reaching it.
 	#
-	# The MCP server takes a file as base64 inside JSON, a third larger: its own
-	# cap is the base64 size of the upload limit plus 64 KiB (about 26.7 MiB for
-	# 20 MiB), so /mcp gets 28 MiB. Raise it with the upload limit too.
+	# The MCP server takes messages of at most 8 MiB, whatever the upload limit.
+	# /mcp gets a little more, so that it answers itself and says what to do.
 	@not_mcp not path /mcp*
 	request_body @not_mcp {
 		max_size 25MB
 	}
 	request_body /mcp* {
-		max_size 28MiB
+		max_size 9MiB
 	}
 
 	# Caddy writes "REDACTED" for the Authorization and Cookie headers of a logged

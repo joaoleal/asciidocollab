@@ -261,9 +261,8 @@ interface answers 404. For each assistant session it exchanges the assistant's t
 memory; a restart ends every session, and assistants reconnect. Its protected resource metadata,
 `/.well-known/oauth-protected-resource/mcp`, is served by the api.
 
-A file sent through MCP travels as base64 inside JSON, a third larger than the file. The edge allows `/mcp` bodies of
-28 MiB, enough for the 20 MiB upload limit; raise both if you raise `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES`, and pass
-the same value to `mcp`.
+A message to `mcp` holds at most 8 MiB, so an assistant can send files up to about 5.9 MiB, whatever the upload limit;
+larger ones are added in the browser. The edge allows `/mcp` bodies of 9 MiB, so that `mcp` itself says so.
 
 ### What the api fetches for assistants
 
@@ -545,12 +544,13 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
   audit log bound and record what an agent does.
 - **Restarting `mcp` ends every MCP session.** The tokens it exchanged live only in its memory, so
   each assistant has to reconnect, and opens a new session with its own token, after a restart or an upgrade.
-- **Two or more people can slow large uploads through `mcp` on purpose.** It reads at most 3 messages over 64 KiB at once,
-  2 for one person, and lets each arrive as slowly as 32 KiB a second, so an upload of 20 MiB may hold its place for
-  about 15 minutes. While two approved people do that, everybody else's messages over 64 KiB wait 5 seconds and get a
-  `503`. Smaller messages, which nearly all are, and reads go on. Caddy's log shows such uploads as `/mcp` requests that
-  take minutes, with the address they come from. A project's administrator ends it by disconnecting the agents in the
-  project's agent list. An upload already arriving may still finish; restarting `mcp` ends it at once.
+- **Several approved people can slow `mcp` down on purpose, together.** It reads at most 8 messages over 64 KiB at once,
+  3 for one person, and lets each arrive as slowly as 32 KiB a second, so one of 8 MiB may hold its place for about 4
+  minutes. While three people do that, everybody else's messages over 64 KiB wait 5 seconds and get a `503`. Two or more
+  who also leave large answers unread can have everybody's reads refused until their connections are cut, and three or
+  more doing their worst may use up the container's 1 GB, which restarts `mcp`. Caddy's log shows such uploads as `/mcp`
+  requests that take minutes, with the address they come from. A project's administrator ends it by disconnecting the
+  agents in the project's agent list. An upload already arriving may still finish; restarting `mcp` ends it at once.
 - **Run one `mcp` replica.** A session lives in the memory of the process that opened it, and nothing sends an
   assistant's next request to the same process. With two replicas, requests that reach the other one get a 404.
 - **A stolen access token works until it expires.** Assistants send plain Bearer tokens, as the MCP specification

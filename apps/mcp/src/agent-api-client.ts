@@ -37,8 +37,6 @@ export interface AgentApiRequest {
   readonly json?: unknown;
   /** A raw body and its type. */
   readonly body?: { readonly bytes: Buffer<ArrayBuffer>; readonly contentType: string };
-  /** The largest answer read, in bytes, when less than for other calls. */
-  readonly maxResponseBytes?: number;
   /** Further headers, such as `If-Match`. */
   readonly headers?: Readonly<Record<string, string>>;
 }
@@ -412,7 +410,7 @@ export class AgentApiSession {
    */
   private async send(request: AgentApiRequest, token: string): Promise<AgentApiResponse> {
     const response = await this.fetch(request, token, AbortSignal.timeout(this.state.options.requestTimeoutMs));
-    const body = await boundedBody(response, Math.min(request.maxResponseBytes ?? Infinity, this.state.options.maxResponseBytes));
+    const body = await boundedBody(response, this.state.options.maxResponseBytes);
     return { status: response.status, headers: response.headers, body };
   }
 

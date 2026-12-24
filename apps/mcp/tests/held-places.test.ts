@@ -50,7 +50,6 @@ describe('what requests hold', () => {
       {
         maxSessions: 12,
         maxSessionsPerGrant: 3,
-        maxConcurrentRequestsPerSession: 4,
         maxConcurrentRequestsPerPerson: 6,
         maxBodyReads: { total: 3, perAddress: 3, perPerson: 2 },
         bodyWaitMs: 100,

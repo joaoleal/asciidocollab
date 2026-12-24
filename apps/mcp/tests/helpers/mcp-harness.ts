@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AgentApiClient } from '../../src/agent-api-client.js';
 import type { AgentApiSession } from '../../src/agent-api-client.js';
+import { MAX_ANSWER_BYTES } from '../../src/answers.js';
 import { createMcpHttpServer } from '../../src/server.js';
 import type { McpHttpServer, McpServerSettings } from '../../src/server.js';
 import { FakeAgentApi, TEST_INTERNAL_SECRET } from './fake-agent-api.js';
@@ -72,8 +73,7 @@ export const TEST_SETTINGS: McpServerSettings = {
   maxSessions: 50,
   maxSessionsPerGrant: 10,
   maxSessionsPerPerson: 50,
-  maxConcurrentRequestsPerSession: 8,
-  maxConcurrentRequestsPerPerson: 32,
+  maxConcurrentRequestsPerPerson: 16,
   maxSubscriptionsPerSession: 20,
   sessionIdleMs: 30 * 60_000,
   streamMaxAgeMs: 2 * 60 * 60_000,
@@ -141,7 +141,7 @@ export async function startMcpHarness(overrides: Partial<McpServerSettings> = {}
     apiUrl: api.apiUrl,
     internalSecret: TEST_INTERNAL_SECRET,
     requestTimeoutMs,
-    maxResponseBytes: 40 * 1_048_576,
+    maxResponseBytes: MAX_ANSWER_BYTES,
   };
   const client = meGate === undefined ? new AgentApiClient(clientOptions) : new GatedAgentApiClient(clientOptions, meGate);
   const mcp = createMcpHttpServer({ ...TEST_SETTINGS, ...overrides }, { client });

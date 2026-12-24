@@ -1,10 +1,9 @@
 /** @file Request bodies: the places they are read from, the pace they must keep, and how long they hold their place. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { Tally } from './places.js';
-import type { Release, RequestHold } from './places.js';
+import type { RequestHold } from './places.js';
 import { Refusal } from './refusal.js';
 import { Turns } from './turns.js';
-import type { Asking, Room } from './turns.js';
+import type { Asking, PlaceLimits } from './turns.js';
 
 /** The slowest a body may arrive. */
 export interface BodyPace {
@@ -12,16 +11,6 @@ export interface BodyPace {
   readonly windowMs: number;
   /** What must arrive on average in each such stretch, in bytes a second. */
   readonly minBytesPerSecond: number;
-}
-
-/** Most bodies read or held at once: in all, from one address and for one person. */
-export interface BodyLimits {
-  /** Over everybody. */
-  readonly total: number;
-  /** From one client address. */
-  readonly perAddress: number;
-  /** For one person. */
-  readonly perPerson: number;
 }
 
 /**
@@ -34,17 +23,6 @@ const SMALL_BODY_LIMIT = 65_536;
 const MAX_SMALL_BODY_READS = { total: 512, perAddress: 64, perPerson: 8 };
 /** Most values one message may hold; the API takes no more on the routes the tools call. */
 const MAX_VALUES = 100_000;
-/** With more values than this a small body takes many times its bytes once parsed, and needs a place among the dense ones. */
-const MAX_SMALL_VALUES = 1000;
-/** Such bodies held at once: each takes up to some 2 MiB until its request is over, all of them 32 MiB. */
-const MAX_DENSE_BODIES = { total: 16, perAddress: 8, perPerson: 4 };
-/**
- * Most characters of a message with any past Latin-1 in it: a text takes two bytes for each character then. It
- * fits the longest text a tool takes. An upload is longer, and is base64, which has none.
- */
-const MAX_WIDE_CHARACTERS = 4 * 1_048_576 + 65_536;
-const LETTER_U = 117;
-const DIGIT_ZERO = 48;
 const QUOTE = 34;
 const COMMA = 44;
 const OPEN_BRACKET = 91;
@@ -191,33 +169,6 @@ export function mayHoldMoreValuesThan(text: Buffer, most: number): boolean {
 }
 
 /**
- * Tells whether JSON text is longer than a number of characters and has one past Latin-1, written out or
- * escaped: its strings, or it itself, then take twice their length in memory, whatever they are named.
- *
- * @param text - The bytes of the JSON text, valid or not.
- * @param most - The most characters allowed, as JavaScript counts them.
- * @returns True when it is both.
- */
-export function isWideAndLongerThan(text: Buffer, most: number): boolean {
-  if (text.length <= most) return false;
-  let characters = 0;
-  let wide = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const byte = text[index] ?? 0;
-    // The later bytes of a character.
-    if (byte >= 0x80 && byte < 0xC0) continue;
-    characters += byte >= 0xF0 ? 2 : 1;
-    if (byte >= 0xC4) wide = true;
-    if (byte !== BACKSLASH) continue;
-    index += 1;
-    if (text[index] !== LETTER_U) continue;
-    if (text[index + 1] !== DIGIT_ZERO || text[index + 2] !== DIGIT_ZERO) wide = true;
-    index += 4;
-  }
-  return wide && characters > most;
-}
-
-/**
  * Parses a request body.
  *
  * @param body - Its bytes.
@@ -231,64 +182,18 @@ function parsedJson(body: Buffer): unknown {
   }
 }
 
-/** Counts the bodies held at once, in all, per client address and per person. */
-class BodyCounts implements Room<Asking> {
-  private readonly byAddress = new Tally<string>();
-  private readonly byPerson = new Tally<string>();
-
-  /**
-   * @param limits - The most bodies held at once.
-   */
-  constructor(private readonly limits: BodyLimits) {}
-
-  get held(): number {
-    return this.byPerson.total;
-  }
-
-  fits(by: Asking): boolean {
-    return this.byPerson.total < this.limits.total && !this.atOwnBound(by);
-  }
-
-  atOwnBound({ address, person }: Asking): boolean {
-    return this.byAddress.of(address) >= this.limits.perAddress || this.byPerson.of(person) >= this.limits.perPerson;
-  }
-
-  take({ address, person }: Asking): Release {
-    const releases = [this.byAddress.take(address), this.byPerson.take(person)];
-    return () => {
-      for (const release of releases) release();
-    };
-  }
-}
-
-/**
- * Makes the places of small bodies that hold many values: apart, since an ordinary batch of edits is one, and
- * slow uploads may keep the places of large ones for minutes. Such a body is read already when it takes one.
- *
- * @param waitMs - Longest a request waits for a place, in ms.
- * @returns The places, for bodies on a session and on none together.
- */
-export function densePlaces(waitMs: number): Turns<Asking> {
-  return new Turns(new BodyCounts(MAX_DENSE_BODIES), waitMs);
-}
-
 /** Places for bodies, those of small ones apart. */
 export class BodyPlaces {
-  private readonly small: Turns<Asking>;
-  private readonly large: Turns<Asking>;
+  private readonly small: Turns;
+  private readonly large: Turns;
 
   /**
    * @param limits - Most large bodies held at once.
    * @param waitMs - Longest a request waits for a place, in ms.
-   * @param dense - The places of small bodies that hold many values.
    */
-  constructor(
-    limits: BodyLimits,
-    waitMs: number,
-    private readonly dense: Turns<Asking>,
-  ) {
-    this.small = new Turns(new BodyCounts(MAX_SMALL_BODY_READS), waitMs);
-    this.large = new Turns(new BodyCounts(limits), waitMs);
+  constructor(limits: PlaceLimits, waitMs: number) {
+    this.small = new Turns(MAX_SMALL_BODY_READS, waitMs);
+    this.large = new Turns(limits, waitMs);
   }
 
   /**
@@ -301,9 +206,8 @@ export class BodyPlaces {
   }
 
   /**
-   * Reads a request's body from a place for it. A small one gives its place back once read. A large one, and a
-   * small one of many values, stays in memory for as long as its request is served, however that ends, so it
-   * keeps its place until then.
+   * Reads a request's body from a place for it. A small one gives its place back once read. A large one stays
+   * in memory for as long as its request is served, however that ends, so it keeps its place until then.
    *
    * @param request - The request, its body unread.
    * @param response - The answer whose end gives up a wait for a place.
@@ -313,8 +217,7 @@ export class BodyPlaces {
    * @param read - Reads the body, up to the bytes given.
    * @param limit - The most bytes read of a large body.
    * @returns The JSON value it holds, or undefined when it is none.
-   * @throws {Refusal} When it gets no place, 400 when it holds too many values, 413 when it is
-   *   too long for a text of its characters, or what `read` refuses with.
+   * @throws {Refusal} When it gets no place, 400 when it holds too many values, or what `read` refuses with.
    */
   async read(
     request: IncomingMessage,
@@ -327,8 +230,6 @@ export class BodyPlaces {
     const release = by.hold.hold(await (small ? this.small : this.large).take(by.owner, response));
     const body = await read(small ? SMALL_BODY_LIMIT : limit);
     if (mayHoldMoreValuesThan(body, MAX_VALUES)) throw new Refusal(400);
-    if (isWideAndLongerThan(body, MAX_WIDE_CHARACTERS)) throw new Refusal(413);
-    if (small && mayHoldMoreValuesThan(body, MAX_SMALL_VALUES)) by.hold.hold(await this.dense.take(by.owner, response));
     const message = parsedJson(body);
     if (small) release();
     return message;

@@ -38,10 +38,10 @@ from the exchange ends no session, since the token may only have run out. A sess
 refuses the exchanged token within its life and no newer one is held: access was revoked. A session that only listens
 learns that from the agent event stream (`accessEnded` in `src/server.ts`).
 
-**Bounded.** Sessions in total, per grant and per person, requests in progress per session, subscriptions per session,
+**Bounded.** Sessions in total, per grant and per person, requests in progress per person, subscriptions per session,
 idle time, stream age (two hours at most), failed authentications per address (only a token refused, never a live one),
-bodies read at once (in all, per address and per person), and the request body (derived from the instance upload limit
-by `bodyLimitFor`) are all limits in `src/config.ts`. An open that has not registered its session yet holds its place in
+bodies read at once (in all, per address and per person) are all limits in `src/config.ts`; a message holds at
+most 8 MiB (`BODY_LIMIT`). An open that has not registered its session yet holds its place in
 the session limits (in total, for its grant and for its person) until it registers, fails or closes, so opens running at
 once cannot pass them. No body is read, and no place for one given, before the token is shown live: a request on a
 session is admitted first, and the token of one on no session is exchanged first, an exchange its session then uses;
@@ -49,10 +49,12 @@ that body, an `initialize`, is read to 1 MiB and 10 seconds at most, from places
 bring 32 KiB a second in every 10 seconds, or gets `408`. Bodies announced at 64 KiB or less have places apart (512, 64
 per address, 8 per person), so slow large ones never hold up small calls. A large one keeps its place until its request
 is over, since its message stays in memory until then. A request with no place free for its body waits up to 5 seconds
-(32 per person, 128 per address, 512 in all, people taking turns), then gets `429` or `503`. The person is the
+(32 per person, 128 per address, 512 in all, people taking turns; `src/turns.ts`), then gets `429` or `503`; so does a
+request past the 16 its person may have in progress. The person is the
 `personId` of the exchange answer: only to count by, never shown to an assistant or logged. Addresses are counted by
 `addressKey` (`src/client-address.ts`): an IPv6 one by its /64. A bad token costs one exchange, and an address has no
-more exchanges under way than the failures it has left; the rest wait their turn. A live token is never a failure:
+more exchanges under way than the failures it has left; the rest wait their turn. Its failures refuse only what needs an
+exchange, never a token a session holds: a whole office may share one address. A live token is never a failure:
 naming an unknown session gets `404`, as every client does after a restart, and a message on no session that is no
 `initialize` gets `400`, as current assistants do on every connect (`server/discover`, a newer protocol's probe; the
 `-32000` error body is what makes them fall back). Subscriptions share one agent event stream per project; a stream that
@@ -64,10 +66,8 @@ place, once the answer is over and no call to the API is under way for it. To bo
 `Tally` and pass the release to the request's hold; never add a counter with its own decrement. `src/answers.ts` tells
 the hold when the answer is over, and makes sure it ends: it closes the connection of a client that stops reading (told
 by the bytes the socket took, since a socket timeout is put off by whatever the client sends) and of an answer nothing
-is being done for. Requests in progress are counted per session (8) and per person (32), a batch by its requests;
-messages that need no answer are not counted. The bytes of answers are bounded too (18 MiB for a person, 64 MiB in all,
-as `encodedSize` counts them, `src/answer-room.ts`). Room is set aside before the call to the API, which counts what it
-answered as seen: never drop an answer for want of room after that. The server answers cancelled requests: the SDK would
+is being done for. Requests in progress are counted per person, a batch by its requests; messages that need no answer are
+not counted. The server answers cancelled requests: the SDK would
 leave their stream open and keep their message. `tests/held-places.test.ts` mixes every way a request can end, and
 `heldCount` must come back to zero.
 
@@ -75,13 +75,13 @@ leave their stream open and keep their message. `tests/held-places.test.ts` mixe
 the one of theirs idle longest (`closeIdlest`), a listening one last and only 5 minutes after its client's last request;
 `503` only when all are in use, or at the limit in all. Never close another person's session to make room.
 
-**Memory.** The container has 1 GB, of which V8 takes 560 MB for its heap. The limits on bodies and answers were set by
-loading the real server in that much: 3 uploads of 20 MiB at once, 20 people who read no answers and 40 sending small
-bodies of many values peaked at about 850 MiB. Measure again before raising one, with text past Latin-1 too: V8 keeps it
-at two bytes a character, so `src/bodies.ts` refuses a message of over 4 Mi characters that has any. Many small values
-take some thirty times their bytes once parsed, so `src/bodies.ts` counts them before parsing, by the rule of the API's
-`bounded-json.ts`. Every list in a tool's schema needs a `max`: zod then refuses a long one without a finding for each
-entry.
+**Memory.** The container has 1 GB, of which V8 takes 560 MB for its heap. No bookkeeping of memory: messages and
+answers are at most 8 MiB each and their number is bounded. Reads are refused, before the API is asked, once too many
+bytes of answers wait (`MAX_WAITING_BYTES`); an answer the API gave is dropped only for being over 8 MiB. The numbers
+were set by loading the real server in 1 GB: one person doing their worst took about 600 MiB, two about 900. Measure
+again before raising one, and tune the numbers rather than add a rule. Many small values take some thirty times their
+bytes once parsed, so `src/bodies.ts` counts them before parsing, by the rule of the API's `bounded-json.ts`. Every list
+in a tool's schema needs a `max`: zod then refuses a long one without a finding for each entry.
 
 **Client address.** Failures are counted, and the API told, under the first `X-Forwarded-For` entry only when the
 peer connects from an address in `trustedProxies` (Caddy's fixed one in `docker/`); from anyone else, under the

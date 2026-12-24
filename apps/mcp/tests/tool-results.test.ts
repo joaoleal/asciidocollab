@@ -183,11 +183,4 @@ describe('the size of an answer as it is sent', () => {
     expect(size).toBeGreaterThanOrEqual(sent - 300);
     expect(size).toBeLessThan(sent * 1.1);
   });
-
-  it('counts text past Latin-1 twice, since its strings take two bytes a character', () => {
-    const plain = encodedSize(answer(200, { 'content-type': 'text/asciidoc' }, Buffer.from('é'.repeat(1000))));
-    const wide = encodedSize(answer(200, { 'content-type': 'text/asciidoc' }, Buffer.from('ł'.repeat(1000))));
-
-    expect([plain, wide]).toEqual([2000, 4000]);
-  });
 });

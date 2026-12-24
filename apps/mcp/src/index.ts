@@ -1,11 +1,9 @@
 /** @file Starts the MCP server: reads the configuration and listens. */
 import { AgentApiClient } from './agent-api-client.js';
+import { MAX_ANSWER_BYTES } from './answers.js';
 import { loadMcpConfig } from './config.js';
 import { logger } from './logger.js';
 import { createMcpHttpServer } from './server.js';
-
-/** Largest agent-interface answer read: a file at the upload limit, plus room for its headers. */
-const RESPONSE_ENVELOPE_BYTES = 1_048_576;
 
 /**
  * Starts the server and stops it on SIGTERM or SIGINT.
@@ -18,7 +16,7 @@ async function main(): Promise<void> {
     apiUrl: config.agentApiUrl,
     internalSecret: config.agentInternalSecret,
     requestTimeoutMs: config.requestTimeoutMs,
-    maxResponseBytes: config.server.maxUploadBytes + RESPONSE_ENVELOPE_BYTES,
+    maxResponseBytes: MAX_ANSWER_BYTES,
   });
   const mcp = createMcpHttpServer(config.server, { client });
   const port = await mcp.listen(config.port, config.host);
