@@ -454,12 +454,12 @@ async function readBody(request: IncomingMessage, limit: number, onBytes?: (size
  * @param limit - The most bytes read.
  * @param timeoutMs - How long it may take, in ms.
  * @returns The bytes of the whole body.
- * @throws {Refusal} 413 over the limit; 408 past the time limit, counted against its address.
+ * @throws {Refusal} 413 over the limit; 408 past the time limit.
  */
 async function readBodyWithin(request: IncomingMessage, limit: number, timeoutMs: number): Promise<Buffer> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Refusal(408, undefined, true)), timeoutMs);
+    timer = setTimeout(() => reject(new Refusal(408)), timeoutMs);
   });
   try {
     return await Promise.race([readBody(request, limit), late]);
@@ -984,18 +984,19 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * @throws {Refusal} When the token, the body or a limit refuses it.
    */
   const openFor = async (request: IncomingMessage, response: ServerResponse, caller: Caller): Promise<{ session: Session; parsed: unknown } | null> => {
+    // The token is live, so this is no failed authentication: current assistants first ask for a newer
+    // protocol, which this server does not speak, and fall back to `initialize` on exactly this answer.
     const refuse = (body: unknown): null => {
-      failures.fail(caller.countedAs, Date.now());
       sendJson(response, 400, body);
       return null;
     };
     const noSession = rpcError('Bad Request: no session; start one with initialize');
-    if (request.method !== 'POST') return refuse(noSession);
     refuseAnnounced(request, SESSIONLESS_BODY_LIMIT);
     if (sessions.size + opening >= settings.maxSessions) throw new Refusal(503);
     const shown = await failures.attempt(caller.countedAs, async () => exchangeForGrant(caller));
     let used = false;
     try {
+      if (request.method !== 'POST') return refuse(noSession);
       const body = await sessionlessBodies.read({ address: caller.countedAs, person: shown.personId }, response, () =>
         readBodyWithin(request, SESSIONLESS_BODY_LIMIT, settings.sessionlessBodyTimeoutMs ?? SESSIONLESS_BODY_TIMEOUT_MS),
       );

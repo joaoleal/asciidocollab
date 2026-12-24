@@ -382,19 +382,66 @@ describe('the MCP server over Streamable HTTP', () => {
     await client.close();
   });
 
-  it('counts no failure for a live token naming a session it does not know, but one for a request that opens none', async () => {
+  it('counts no failure for a live token naming a session it does not know, nor for one on a request that opens none, whatever its message or method', async () => {
     await h.stop();
     h = await startMcpHarness({ failedAuthentication: { max: 2, windowMs: 60_000 } });
     meRoute(h);
     const agent = h.agent(GRANT);
     const lost = onSession('550e8400-e29b-41d4-a716-446655440999');
     const statuses: number[] = [];
-    for (const named of [lost, lost, lost, lost, {}, {}, {}]) {
+    for (const named of [lost, lost, lost, {}, {}, {}]) {
       const response = await post(h, { ...h.authHeaders(agent), ...named }, TOOLS_LIST);
       statuses.push(response.status);
     }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const garbled = await fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...h.authHeaders(agent) }, body: '{"jsonrpc":' });
+      const listening = await fetch(h.localUrl, { headers: { ...h.authHeaders(agent), accept: 'text/event-stream' } });
+      statuses.push(garbled.status, listening.status);
+    }
+    const opened = await post(h, h.authHeaders(agent));
 
-    expect(statuses).toEqual([404, 404, 404, 404, 400, 400, 429]);
+    expect(statuses).toEqual([404, 404, 404, ...Array.from({ length: 9 }, () => 400)]);
+    expect(opened.status).toBe(200);
+  });
+
+  it('refuses a bad token on a request that opens no session as a counted failure, whatever its method', async () => {
+    await h.stop();
+    h = await startMcpHarness({ failedAuthentication: { max: 2, windowMs: 60_000 } });
+    const bad = { authorization: 'Bearer made-up' };
+
+    const posted = await post(h, bad, TOOLS_LIST);
+    const listening = await fetch(h.localUrl, { headers: { ...bad, accept: 'text/event-stream' } });
+    const lockedOut = await post(h, bad, TOOLS_LIST);
+
+    expect([posted.status, listening.status, lockedOut.status]).toEqual([401, 401, 429]);
+  });
+
+  it('has a hundred clients behind one address, each asking for a newer protocol first, fall back to initialize with none refused', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxSessions: 100 });
+    meRoute(h);
+    // What current assistants send before `initialize`, to learn whether the server speaks a newer revision.
+    const discover = {
+      jsonrpc: '2.0',
+      id: 0,
+      method: 'server/discover',
+      params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} } },
+    };
+    const connects = await Promise.all(
+      Array.from({ length: 100 }, async (_, index) => {
+        const credentials = h.authHeaders(h.agent(`550e8400-e29b-41d4-a716-446655441${String(index).padStart(3, '0')}`));
+        const probed = await post(h, { ...credentials, 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'server/discover' }, discover);
+        const answer: unknown = await probed.json();
+        const opened = await post(h, credentials);
+        await opened.arrayBuffer();
+        return { probed: probed.status, answer, opened: opened.status };
+      }),
+    );
+
+    // Any code but the newer protocol's own (-32020 to -32022) tells a client to go on with `initialize`.
+    const fallBack = { jsonrpc: '2.0', error: { code: -32_000, message: 'Bad Request: no session; start one with initialize' }, id: null };
+    expect(connects).toEqual(Array.from({ length: 100 }, () => ({ probed: 400, answer: fallBack, opened: 200 })));
+    expect(h.mcp.sessionCount()).toBe(100);
   });
 
   it('lets forty clients behind one address start again after a restart, all at once and without a retry', async () => {
@@ -773,7 +820,7 @@ describe('the MCP server over Streamable HTTP', () => {
       expect(served.status).toBe(200);
     });
 
-    it('ends a request on no session whose body does not arrive in time, and counts it against its address', async () => {
+    it('ends a request on no session whose body does not arrive in time, counting no failure of a live token', async () => {
       await h.stop();
       h = await startMcpHarness({
         trustedProxies: ['127.0.0.0/8'],
@@ -790,7 +837,7 @@ describe('the MCP server over Streamable HTTP', () => {
       for (const outgoing of held) outgoing.destroy();
 
       expect(answered).toEqual([408, 408]);
-      expect([sameAddress.status, elsewhere.status]).toEqual([429, 200]);
+      expect([sameAddress.status, elsewhere.status]).toEqual([200, 200]);
     });
   });
 

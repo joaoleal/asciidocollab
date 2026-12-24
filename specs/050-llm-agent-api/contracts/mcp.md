@@ -37,6 +37,10 @@
   upload limit and must bring at least 32 KiB a second in every 10 seconds; on none, where only a small `initialize`
   belongs, up to 1 MiB within 10 seconds (`413` past the size, `408` past the time). A body announced larger than its
   limit is refused before any of it is read.
+- A live token never counts as a failed authentication, whatever its request. On no session, one that sends anything but
+  an `initialize` gets `400` with a JSON-RPC error of code `-32000`. Current assistants do that on every connect: they
+  first send `server/discover`, which asks whether the server speaks the MCP revision without sessions (2026-07-28),
+  and go on with `initialize` when the `400` body holds none of that revision's own error codes (`-32020` to `-32022`).
 - At most 8 bodies are read at once, 4 from one client address and 2 for one person over all their grants
   (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`, `…_PER_PERSON`), counted apart for requests on a session and on
   none. Past them a request waits its turn, its body unread, for up to 5 seconds, people taking turns; when none comes,

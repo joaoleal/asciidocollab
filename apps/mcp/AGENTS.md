@@ -32,19 +32,21 @@ refuses the exchanged token within its life and no newer one is held: access was
 learns that from the agent event stream (`accessEnded` in `src/server.ts`).
 
 **Bounded.** Sessions in total, per grant and per person, requests in progress per session, subscriptions per session,
-idle time, stream age (two hours at most), failed authentications per address (a request naming no session counts as
-one), bodies read at once (in all, per address and per person), and the request body (derived from the instance upload
-limit by `bodyLimitFor`) are all limits in `src/config.ts`. An open that has not registered its session yet holds its
-place in the session limits (in total, for its grant and for its person) until it registers, fails or closes, so opens
-running at once cannot pass them. No body is read, and no place for one given, before the token is shown live: a request
-on a session is admitted first, and the token of one on no session is exchanged first, an exchange its session then
-uses; that body, an `initialize`, is read to 1 MiB and 10 seconds at most, from places of its own. A body on a session
-must bring 32 KiB a second in every 10 seconds, or gets `408`. A request with no place free for its body waits up to 5
+idle time, stream age (two hours at most), failed authentications per address (only a token refused, never a live one),
+bodies read at once (in all, per address and per person), and the request body (derived from the instance upload limit
+by `bodyLimitFor`) are all limits in `src/config.ts`. An open that has not registered its session yet holds its place in
+the session limits (in total, for its grant and for its person) until it registers, fails or closes, so opens running at
+once cannot pass them. No body is read, and no place for one given, before the token is shown live: a request on a
+session is admitted first, and the token of one on no session is exchanged first, an exchange its session then uses;
+that body, an `initialize`, is read to 1 MiB and 10 seconds at most, from places of its own. A body on a session must
+bring 32 KiB a second in every 10 seconds, or gets `408`. A request with no place free for its body waits up to 5
 seconds (32 per person, 128 per address, 512 in all, people taking turns), then gets `429` or `503`. The person is the
 `personId` of the exchange answer: only to count by, never shown to an assistant or logged. Addresses are counted by
 `addressKey` (`src/client-address.ts`): an IPv6 one by its /64. A bad token costs one exchange, and an address has no
-more exchanges under way than the failures it has left; the rest wait their turn. A live token naming an unknown session
-gets `404` and is no failure, since every client does that after a restart; those have a count of their own, 20 times
+more exchanges under way than the failures it has left; the rest wait their turn. A live token is never a failure:
+naming an unknown session gets `404`, as every client does after a restart, and a message on no session that is no
+`initialize` gets `400`, as current assistants do on every connect (`server/discover`, a newer protocol's probe; the
+`-32000` error body is what makes them fall back). Requests naming unknown sessions have a count of their own, 20 times
 the failures allowed, then `429`. Subscriptions share one agent event stream per project; a stream that ends while no
 exchanged token is held waits for the next request's credentials.
 
