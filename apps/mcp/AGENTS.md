@@ -47,20 +47,27 @@ once cannot pass them. No body is read, and no place for one given, before the t
 session is admitted first, and the token of one on no session is exchanged first, an exchange its session then uses;
 that body, an `initialize`, is read to 1 MiB and 10 seconds at most, from places of its own. A body on a session must
 bring 32 KiB a second in every 10 seconds, or gets `408`. Bodies announced at 64 KiB or less have places apart (512, 64
-per address, 8 per person), so slow large ones never hold up small calls. A request with no place free for its body
-waits up to 5 seconds (32 per person, 128 per address, 512 in all, people taking turns), then gets `429` or `503`. The
-person is the `personId` of the exchange answer: only to count by, never shown to an assistant or logged. Addresses are
-counted by `addressKey` (`src/client-address.ts`): an IPv6 one by its /64. A bad token costs one exchange, and an
-address has no more exchanges under way than the failures it has left; the rest wait their turn. A live token is never a
-failure: naming an unknown session gets `404`, as every client does after a restart, and a message on no session that is
-no `initialize` gets `400`, as current assistants do on every connect (`server/discover`, a newer protocol's probe; the
+per address, 8 per person), so slow large ones never hold up small calls. A large one keeps its place until its request
+is over, since its message stays in memory until then. A request with no place free for its body waits up to 5 seconds
+(32 per person, 128 per address, 512 in all, people taking turns), then gets `429` or `503`. The person is the
+`personId` of the exchange answer: only to count by, never shown to an assistant or logged. Addresses are counted by
+`addressKey` (`src/client-address.ts`): an IPv6 one by its /64. A bad token costs one exchange, and an address has no
+more exchanges under way than the failures it has left; the rest wait their turn. A live token is never a failure:
+naming an unknown session gets `404`, as every client does after a restart, and a message on no session that is no
+`initialize` gets `400`, as current assistants do on every connect (`server/discover`, a newer protocol's probe; the
 `-32000` error body is what makes them fall back). Subscriptions share one agent event stream per project; a stream that
 ends while no exchanged token is held waits for the next request's credentials.
 
-**Answers.** An answer is held in memory whole until its client has read it, so requests in progress are counted per
-session (8) and per person (32), a batch by its messages, until the answer is out and the calls to the API made for it
-have ended (`holdPlaces` in `src/server.ts`). `src/answers.ts` closes the connection of a client that stops reading. It
-watches the bytes the socket took: a socket timeout is put off by whatever the client sends.
+**What a request holds.** Every bounded count goes through `src/places.ts`. A `Tally` counts by key and its `take` gives
+a release that acts once; a `RequestHold` collects the releases of one HTTP request and gives them all back in one
+place, once the answer is over and no call to the API is under way for it. To bound something new, take it from a
+`Tally` and pass the release to the request's hold; never add a counter with its own decrement. `src/answers.ts` tells
+the hold when the answer is over, and makes sure it ends: it closes the connection of a client that stops reading (told
+by the bytes the socket took, since a socket timeout is put off by whatever the client sends) and of an answer nothing
+is being done for. Requests in progress are counted per session (8) and per person (32), a batch by its requests;
+messages that need no answer are not counted. The bytes of a person's answers are bounded too (64 MiB). The server
+answers cancelled requests: the SDK would leave their stream open and keep their message. `tests/held-places.test.ts`
+mixes every way a request can end, and `heldCount` must come back to zero.
 
 **Sessions make room.** Assistants exit without ending their session, so an open at the grant's or person's limit closes
 the one of theirs idle longest (`closeIdlest`), a listening one last and only 5 minutes after its client's last request;

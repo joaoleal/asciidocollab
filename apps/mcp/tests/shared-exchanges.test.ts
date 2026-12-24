@@ -26,6 +26,11 @@ describe('the exchanges shared by requests with one token', () => {
   let grantReads: number;
   let shared: SharedExchanges<{ grantId: string }>;
 
+  const readGrant = async (): Promise<{ grantId: string }> => {
+    grantReads += 1;
+    return { grantId: GRANT };
+  };
+
   beforeEach(async () => {
     api = new FakeAgentApi('https://docs.example.test');
     await api.start();
@@ -41,10 +46,6 @@ describe('the exchanges shared by requests with one token', () => {
     });
     shared = new SharedExchanges(
       () => client.openSession(),
-      async () => {
-        grantReads += 1;
-        return { grantId: GRANT };
-      },
       () => clock,
     );
   });
@@ -53,9 +54,9 @@ describe('the exchanges shared by requests with one token', () => {
   });
 
   it('makes one exchange for requests that come together and shortly after, giving each a session of its own', async () => {
-    const together = await Promise.all(Array.from({ length: 10 }, async () => shared.take('token', exchangeOf('token'))));
+    const together = await Promise.all(Array.from({ length: 10 }, async () => shared.take('token', exchangeOf('token'), readGrant)));
     together[0]?.api.close();
-    const after = await shared.take('token', exchangeOf('token'));
+    const after = await shared.take('token', exchangeOf('token'), readGrant);
 
     expect(api.exchanges).toHaveLength(1);
     expect(grantReads).toBe(1);
@@ -113,7 +114,7 @@ describe('the exchanges shared by requests with one token', () => {
   });
 
   it('forgets the exchange of a grant whose access ended', async () => {
-    await shared.take('token', exchangeOf('token'));
+    await shared.take('token', exchangeOf('token'), readGrant);
     shared.forgetGrant('550e8400-e29b-41d4-a716-446655440102');
     const others = shared.size;
     shared.forgetGrant(GRANT);

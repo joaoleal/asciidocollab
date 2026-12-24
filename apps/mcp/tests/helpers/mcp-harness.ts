@@ -131,16 +131,17 @@ class GatedAgentApiClient extends AgentApiClient {
  *
  * @param overrides - Settings to change.
  * @param meGate - Holds every `/me` read until the test lets it go; none by default.
+ * @param requestTimeoutMs - How long one call to the stand-in may take.
  * @returns The harness.
  */
-export async function startMcpHarness(overrides: Partial<McpServerSettings> = {}, meGate?: MeGate): Promise<McpHarness> {
+export async function startMcpHarness(overrides: Partial<McpServerSettings> = {}, meGate?: MeGate, requestTimeoutMs = 5000): Promise<McpHarness> {
   const api = new FakeAgentApi(PUBLIC_URL);
   await api.start();
   const clientOptions: ConstructorParameters<typeof AgentApiClient>[0] = {
     apiUrl: api.apiUrl,
     internalSecret: TEST_INTERNAL_SECRET,
-    requestTimeoutMs: 5000,
-    maxResponseBytes: 4 * 1_048_576,
+    requestTimeoutMs,
+    maxResponseBytes: 40 * 1_048_576,
   };
   const client = meGate === undefined ? new AgentApiClient(clientOptions) : new GatedAgentApiClient(clientOptions, meGate);
   const mcp = createMcpHttpServer({ ...TEST_SETTINGS, ...overrides }, { client });

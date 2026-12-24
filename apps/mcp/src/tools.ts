@@ -17,6 +17,7 @@ import {
   withdrawSuggestionsSchema,
 } from '@asciidocollab/shared';
 import type { AgentApiRequest, AgentApiResponse } from './agent-api-client.js';
+import { AnswersFullError } from './answers.js';
 import { toolResultOf } from './tool-results.js';
 import type { ToolResult } from './tool-results.js';
 
@@ -167,7 +168,8 @@ function define<S extends z.ZodRawShape>(server: McpServer, host: ToolHost, name
         const response = await host.call(request, extra.authInfo);
         const uri = definition.uri?.(parsed);
         return toolResultOf(response, uri === undefined ? {} : { uri });
-      } catch {
+      } catch (error) {
+        if (error instanceof AnswersFullError) return localError(429, error.message);
         return localError(502, 'The agent interface could not be reached; nothing was sent, or its answer was lost.');
       }
     },

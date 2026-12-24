@@ -124,33 +124,44 @@ export function tokenHash(token: string): Buffer {
   return createHash('sha256').update(token).digest();
 }
 
+/** Takes the bytes of an answer about to be read into memory, or throws to have it left unread. */
+export type AnswerClaim = (bytes: number) => void;
+
 /**
  * Reads a body up to a limit, refusing a larger one as soon as it is known to be larger.
  *
  * @param response - The answer.
  * @param limit - The most bytes read.
+ * @param claim - Asked before the bytes are read, all at once when the answer tells its size.
  * @returns The bytes.
- * @throws {Error} When the body is larger than the limit.
+ * @throws {Error} When the body is larger than the limit, or what `claim` threw.
  */
-async function boundedBody(response: Response, limit: number): Promise<Buffer> {
-  const declared = Number(response.headers.get('content-length') ?? Number.NaN);
-  if (Number.isFinite(declared) && declared > limit) {
-    await response.body?.cancel();
-    throw new Error('The agent interface answer is too large');
-  }
+async function boundedBody(response: Response, limit: number, claim: AnswerClaim = () => undefined): Promise<Buffer> {
   if (response.body === null) return Buffer.alloc(0);
+  const reader = response.body.getReader();
   const chunks: Buffer[] = [];
   let size = 0;
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      throw new Error('The agent interface answer is too large');
+  let claimed = 0;
+  const admit = (total: number): void => {
+    if (total > limit) throw new Error('The agent interface answer is too large');
+    if (total <= claimed) return;
+    claim(total - claimed);
+    claimed = total;
+  };
+  try {
+    const declared = Number(response.headers.get('content-length') ?? Number.NaN);
+    // The length of a compressed answer is not that of what is read.
+    if (Number.isFinite(declared) && !response.headers.has('content-encoding')) admit(declared);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      admit(size);
+      chunks.push(Buffer.from(value));
     }
-    chunks.push(Buffer.from(value));
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
   }
   return Buffer.concat(chunks);
 }
@@ -249,14 +260,15 @@ export class AgentApiSession {
    * @param request - Method, path, body and headers to send.
    * @param subject - The credentials of the MCP request being served, or null when none is (a
    *   background call), in which case no exchange can be made.
+   * @param claim - Asked for the memory of the answer as it is read; none is asked when left out.
    * @returns The answer.
    * @throws {ExchangeRefusedError} When a needed exchange is refused or impossible.
    * @throws {Error} On a network failure, a timeout, or an answer over the size limit.
    */
-  async call(request: AgentApiRequest, subject: SubjectCredentials | null): Promise<AgentApiResponse> {
+  async call(request: AgentApiRequest, subject: SubjectCredentials | null, claim?: AnswerClaim): Promise<AgentApiResponse> {
     this.remember(subject);
     const held = await this.token(subject);
-    const response = await this.send(request, held.token);
+    const response = await this.send(request, held.token, claim);
     if (response.status !== 401) return response;
     // Another request may have brought a newer token meanwhile; only the refused one is forgotten.
     if (this.held === held) {
@@ -265,7 +277,7 @@ export class AgentApiSession {
     }
     if (subject === null) return response;
     const renewed = await this.token(subject);
-    return this.send(request, renewed.token);
+    return this.send(request, renewed.token, claim);
   }
 
   /**
@@ -280,7 +292,14 @@ export class AgentApiSession {
   async stream(path: string, subject: SubjectCredentials | null, signal: AbortSignal): Promise<Response> {
     this.remember(subject);
     const held = await this.token(subject);
-    return this.fetch({ method: 'GET', path, headers: { accept: 'text/event-stream' } }, held.token, signal);
+    // Its headers come at once or not at all: a hung API must not hold up the request that asked for the stream.
+    const opening = new AbortController();
+    const timer = setTimeout(() => opening.abort(), this.state.options.requestTimeoutMs);
+    try {
+      return await this.fetch({ method: 'GET', path, headers: { accept: 'text/event-stream' } }, held.token, AbortSignal.any([signal, opening.signal]));
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Keeps the assistant's address of the MCP request being served, for later background calls. */
@@ -394,11 +413,12 @@ export class AgentApiSession {
    *
    * @param request - The call.
    * @param token - The exchanged token.
+   * @param claim - Asked for the memory of the answer.
    * @returns The answer.
    */
-  private async send(request: AgentApiRequest, token: string): Promise<AgentApiResponse> {
+  private async send(request: AgentApiRequest, token: string, claim: AnswerClaim | undefined): Promise<AgentApiResponse> {
     const response = await this.fetch(request, token, AbortSignal.timeout(this.state.options.requestTimeoutMs));
-    const body = await boundedBody(response, this.state.options.maxResponseBytes);
+    const body = await boundedBody(response, this.state.options.maxResponseBytes, claim);
     return { status: response.status, headers: response.headers, body };
   }
 

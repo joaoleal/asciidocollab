@@ -49,26 +49,33 @@
   and go on with `initialize` when the `400` body holds none of that revision's own error codes (`-32020` to `-32022`).
 - A body whose `Content-Length` announces 64 KiB or less is small and has places of its own: 512 in all, 64 from one
   address, 8 for one person. No more than 64 KiB of it is read. So people sending large bodies slowly hold up nobody's
-  small calls. Of the others, which include a body that announces no length, at most 8 are read at once, 4 from one client address and 2 for one person over all their grants
-  (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`, `…_PER_PERSON`), counted apart for requests on a session and on
-  none, as the small ones are. Past them a request waits its turn, its body unread, for up to 5 seconds, people taking turns; when none comes,
-  or 32 of its person, 128 of its address or 512 in all already wait, it answers `429` (its address or person is at its
-  bound) or `503`, with `Retry-After: 1`.
+  small calls. Of the others, which include a body that announces no length, at most 8 are read at once, 4 from one
+  client address and 2 for one person over all their grants (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`,
+  `…_PER_PERSON`), counted apart for requests on a session and on none, as the small ones are. A small body gives its
+  place back once read, a larger one when its request is over, since its message stays in memory until then. Past them a
+  request waits its turn, its body unread, for up to 5 seconds, people taking turns; when none comes, or 32 of its
+  person, 128 of its address or 512 in all already wait, it answers `429` (its address or person is at its bound) or
+  `503`, with `Retry-After: 1`.
 - At most 8 requests are in progress on one session and 32 for one person over all their sessions
   (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION`, `…_PER_PERSON`); past either, `429` with `Retry-After: 1`.
-  The server speaks revisions 2024-10-07 to 2025-11-25, and 2025-03-26 has servers take JSON-RPC batches, so a batch is
-  served and each of its messages counts as a request. One of more messages than the bound answers `400`. A request
-  counts until its answer has gone out and every agent interface call made for it has ended, its client gone or not. An
-  answer waiting 30 seconds, and 1 second more for each 32 KiB of it, without its client reading on has its connection
-  closed. A listening stream with nothing to say is not touched.
+  Only messages that need an answer count: a busy person can always cancel, answer and end a session. The server speaks
+  revisions 2024-10-07 to 2025-11-25, and 2025-03-26 has servers take JSON-RPC batches, so a batch is served and each
+  request in it counts. One of more requests than the bound answers `400`. A request counts until its answer has gone
+  out and every agent interface call made for it has ended, its client gone or not. A cancelled request is answered like
+  any other: each is one call to the API, which cannot be called back, and an answer that never comes would hold its
+  place for good. An answer waiting 30 seconds, and 1 second more for each 32 KiB of it, without its client reading on
+  has its connection closed, and so has one that nothing is being done for any more. A listening stream with nothing to
+  say is not touched.
+- The answers read for one person take at most 64 MiB of memory, before encoding, until they are sent. Past that a
+  further answer over 64 KiB is refused, with a tool error of status `429`. One alone is taken whatever its size.
 - Sessions are bounded in all, per grant and per person (`ASCIIDOCOLLAB_MCP_MAX_SESSIONS`, `…_PER_GRANT`,
-  `…_PER_PERSON`; 1000, 10 and 50). An `initialize` past the grant's or person's bound closes the one of their own sessions idle longest,
-  since many assistants exit without `DELETE`, and answers `503` only when all are in use: a request in progress, its
-  body still arriving or its token being shown live. A session whose only open request is its listening stream goes
-  after those with none, and only once its client has asked nothing for 5 minutes: the client may be gone with its
-  connection still open at a proxy, and a live one gets `404` and starts a new session. Past the bound in all, `503`.
-  Nobody's session is closed for another person. The person is the `personId` of the
-  exchange answer, used only to count; an answer without one is refused (`502`).
+  `…_PER_PERSON`; 1000, 10 and 50). An `initialize` past the grant's or person's bound closes the one of their own
+  sessions idle longest, since many assistants exit without `DELETE`, and answers `503` only when all are in use: a
+  request in progress, its body still arriving or its token being shown live. A session whose only open request is its
+  listening stream goes after those with none, and only once its client has asked nothing for 5 minutes: the client may
+  be gone with its connection still open at a proxy, and a live one gets `404` and starts a new session. Past the bound
+  in all, `503`. Nobody's session is closed for another person. The person is the `personId` of the exchange answer,
+  used only to count; an answer without one is refused (`502`).
 - Wherever a client address is counted here, an IPv6 one counts as its /64.
 - Each tool result starts with the `changes` notice when the agent API returned one (US7 scenario 3).
 - A paused grant whose token needs a new exchange answers `503`, never `401`, and its sessions stay.

@@ -29,12 +29,10 @@ export class SharedExchanges<Grant extends { readonly grantId: string }> {
 
   /**
    * @param open - Opens an agent-interface session that holds no token yet.
-   * @param readGrant - Asks which grant the token a session holds acts under.
    * @param now - The time, in epoch milliseconds; `Date.now` by default.
    */
   constructor(
     private readonly open: () => AgentApiSession,
-    private readonly readGrant: (api: AgentApiSession) => Promise<Grant>,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -56,13 +54,18 @@ export class SharedExchanges<Grant extends { readonly grantId: string }> {
    *
    * @param mcpToken - The token shown.
    * @param exchange - Exchanges it on the session given; called only when a new exchange is needed.
+   * @param readGrant - Asks which grant the token a session holds acts under; called only when it is not known.
    * @returns The session, for the caller to use and close, and the grant.
    * @throws {Error} What `exchange` or reading the grant threw.
    */
-  async take(mcpToken: string, exchange: (api: AgentApiSession) => Promise<void>): Promise<{ api: AgentApiSession; grant: Grant }> {
+  async take(
+    mcpToken: string,
+    exchange: (api: AgentApiSession) => Promise<void>,
+    readGrant: (api: AgentApiSession) => Promise<Grant>,
+  ): Promise<{ api: AgentApiSession; grant: Grant }> {
     const entry = this.entryFor(mcpToken, exchange);
     await entry.exchanged;
-    const reading = entry.grant ?? this.readGrant(entry.api);
+    const reading = entry.grant ?? readGrant(entry.api);
     entry.grant = reading;
     try {
       const grant = await reading;

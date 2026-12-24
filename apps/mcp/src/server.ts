@@ -9,18 +9,23 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
-import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+import { CancelledNotificationSchema, isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { AGENT_TOKEN_EXCHANGE_MAX_LENGTH } from '@asciidocollab/shared';
 import { BEARER_TOKEN, ExchangeRefusedError, secondsIn, tokenHash } from './agent-api-client.js';
 import type { AgentApiClient, AgentApiRequest, AgentApiResponse, AgentApiSession, SubjectCredentials } from './agent-api-client.js';
-import { watchAnswer } from './answers.js';
+import { AnswersFullError, watchAnswer } from './answers.js';
 import type { AnswerPace } from './answers.js';
+import { BodyPlaces, readBodyAtPace, readBodyWithin, refuseAnnounced } from './bodies.js';
+import type { BodyLimits, BodyPace } from './bodies.js';
 import { addressKey } from './client-address.js';
 import { logger } from './logger.js';
+import { RequestHold, Tally, once } from './places.js';
+import { Refusal } from './refusal.js';
 import { registerResources } from './resources.js';
 import type { ResourceController, ResourceHost } from './resources.js';
 import { SharedExchanges } from './shared-exchanges.js';
 import { registerTools } from './tools.js';
+import { WindowCounts } from './window-counts.js';
 
 /** The MCP server's settings. */
 export interface McpServerSettings {
@@ -59,7 +64,7 @@ export interface McpServerSettings {
    * bodies on none are counted apart, each up to these numbers. The person's bound stays below the
    * address's, so that one person cannot hold up the others behind their address.
    */
-  readonly maxBodyReads: { readonly total: number; readonly perAddress: number; readonly perPerson: number };
+  readonly maxBodyReads: BodyLimits;
   /** How slowly a body on a session may arrive; `SESSION_BODY_PACE` when left out. */
   readonly sessionBodyPace?: BodyPace;
   /** Longest a body on no session may take to arrive, in ms; `SESSIONLESS_BODY_TIMEOUT_MS` when left out. */
@@ -70,14 +75,6 @@ export interface McpServerSettings {
   readonly listeningIdleMs?: number;
   /** How long an answer waits for a client that does not read it; `ANSWER_PACE` when left out. */
   readonly answerPace?: AnswerPace;
-}
-
-/** The slowest a body may arrive. */
-export interface BodyPace {
-  /** How long a body has at first, and how often its pace is looked at again, in ms. */
-  readonly windowMs: number;
-  /** What must arrive on average in each such stretch, in bytes a second. */
-  readonly minBytesPerSecond: number;
 }
 
 /** The running server. */
@@ -106,6 +103,18 @@ export interface McpHttpServer {
    * @returns Their number.
    */
   sessionCount(): number;
+  /**
+   * Counts everything requests hold now, of every kind; for tests that nothing is held for good.
+   *
+   * @returns Zero once no request is being served.
+   */
+  heldCount(): number;
+  /**
+   * Counts the listening streams open now, which `heldCount` includes.
+   *
+   * @returns Their number.
+   */
+  listeningCount(): number;
 }
 
 /** The body limit never goes below this, so a large proposal fits even on an instance with a small upload limit. */
@@ -116,14 +125,6 @@ const BODY_ENVELOPE = 65_536;
  * The most read of a body on no session yet: an `initialize` message is small.
  */
 const SESSIONLESS_BODY_LIMIT = 1_048_576;
-/**
- * A body announced up to this size is small, and has places large ones cannot take: nearly every message is
- * this small, and people feeding large bodies slowly would hold them up otherwise. The announced length is the
- * most the HTTP parser hands on. One that announces none is taken for large.
- */
-const SMALL_BODY_LIMIT = 65_536;
-/** Small bodies read at once: many, since all of them together hold no more than 32 MiB. */
-const MAX_SMALL_BODY_READS = { total: 512, perAddress: 64, perPerson: 8 };
 /** An `initialize` arrives in one go; one still arriving after this long is holding a place on purpose. */
 const SESSIONLESS_BODY_TIMEOUT_MS = 10_000;
 /** An upload over a poor mobile connection keeps to this; one fed a few bytes at a time soon does not. */
@@ -136,14 +137,15 @@ const SESSION_BODY_PACE: BodyPace = { windowMs: 10_000, minBytesPerSecond: 32_76
 const LISTENING_IDLE_MS = 300_000;
 /** Longest a request waits for a place to have its body read, before it is told to come back. */
 const BODY_WAIT_MS = 5000;
-/** Most requests waiting for such a place, in all, from one address and for one person; none of their bodies is read yet. */
-const MAX_BODY_WAITERS = { total: 512, perAddress: 128, perPerson: 32 };
 /** A client on a poor connection keeps to this; one that stops reading soon does not. */
 const ANSWER_PACE: AnswerPace = { stallMs: 30_000, minBytesPerSecond: 32_768 };
-/** Most addresses whose failed authentications are counted at once; the oldest are forgotten first. */
-const MAX_TRACKED_ADDRESSES = 10_000;
-/** Most tokens of one address waiting to be shown live; past it a request is told to come back. */
-const MAX_WAITING_PER_ADDRESS = 200;
+/**
+ * Most bytes of answers in memory for one person, before their encoding, so that many large reads left unread
+ * stay well within the container's 1 GB. One answer is always taken, whatever its size, and so are small ones.
+ */
+const MAX_ANSWER_BYTES_PER_PERSON = 64 * 1_048_576;
+/** An answer up to this size is never refused: it may tell what a change did. */
+const SMALL_ANSWER_BYTES = 65_536;
 /** Most exchanges one token may cost in a window. Accepted ones are shared; this bounds those refused for now. */
 const MAX_EXCHANGES_PER_TOKEN = 20;
 /** The window, in ms. */
@@ -209,13 +211,7 @@ interface Session {
   projects: readonly string[];
   resources: ResourceController | null;
   lastUsed: number;
-  inFlight: number;
-  /** Requests admitted whose body is still being read; they are not in flight yet. */
-  arriving: number;
-  streams: number;
   closed: boolean;
-  /** Gives back the places this session holds among the opens not yet registered; does nothing after the first call. */
-  releaseOpening: () => void;
 }
 
 /** An MCP request that carries a well-formed token. Whether the token is live is not known yet. */
@@ -225,13 +221,10 @@ interface Caller extends SubjectCredentials {
   readonly countedAs: string;
 }
 
-/** The messages of one HTTP request, in progress until its answer is over and its calls to the API are too. */
-interface Work {
-  /** Calls to the agent interface under way for it: each may bring an answer into memory, its client gone or not. */
-  calls: number;
-  answered: boolean;
-  /** Gives back the places its messages hold; does nothing after the first call. */
-  readonly release: () => void;
+/** A request taken in: the session it is for, and its message. */
+interface Arrived {
+  readonly session: Session;
+  readonly parsed: unknown;
 }
 
 /** A token shown live: its agent-interface side, the grant it acts under and whose that is. */
@@ -246,25 +239,6 @@ interface GrantView {
   readonly grantId: string;
   readonly uploadLimit: number;
   readonly projects: readonly string[];
-}
-
-/** A request refused before it reached a session. */
-class Refusal extends Error {
-  /**
-   * @param status - The HTTP status.
-   * @param error - The `WWW-Authenticate` error code of a 401.
-   * @param counted - Whether it counts as a failed authentication of its address.
-   * @param retryAfter - Seconds after which asking again may succeed, when that is known.
-   */
-  constructor(
-    readonly status: number,
-    readonly error?: 'invalid_token',
-    readonly counted = false,
-    readonly retryAfter?: number,
-  ) {
-    super(`Refused with ${status}`);
-    this.name = 'Refusal';
-  }
 }
 
 /**
@@ -302,10 +276,10 @@ function member(value: unknown, name: string): unknown {
  *   answer is no grant.
  */
 function grantOf(response: AgentApiResponse, fallbackUploadLimit: number): GrantView {
-  if (response.status === 401) throw new Refusal(401, 'invalid_token', true);
+  if (response.status === 401) throw new Refusal(401, 'invalid_token');
   // A pause, agents switched off or a client not approved now: the token itself stays good.
-  if (response.status === 403 || response.status === 503) throw new Refusal(503, undefined, false, secondsIn(response.headers.get('retry-after')));
-  if (response.status === 429) throw new Refusal(429, undefined, false, secondsIn(response.headers.get('retry-after')));
+  if (response.status === 403 || response.status === 503) throw new Refusal(503, undefined, secondsIn(response.headers.get('retry-after')));
+  if (response.status === 429) throw new Refusal(429, undefined, secondsIn(response.headers.get('retry-after')));
   if (response.status !== 200) throw new Refusal(502);
   let body: unknown;
   try {
@@ -361,390 +335,8 @@ function subjectOf(auth: AuthInfo | undefined): SubjectCredentials | null {
   return { mcpToken: auth.token, ...(typeof clientAddress === 'string' ? { clientAddress } : {}) };
 }
 
-/** Counts something by key, such as the failed authentications of an address, in fixed windows. */
-class WindowCounts {
-  private readonly windows = new Map<string, { start: number; count: number }>();
-  /** Tokens being shown live, per address, each of which may turn out to be a failure, and what waits for them. */
-  private readonly attempts = new Map<string, { underWay: number; waiting: (() => void)[] }>();
-
-  /**
-   * @param max - How many are allowed per window.
-   * @param windowMs - The window, in ms.
-   */
-  constructor(
-    private readonly max: number,
-    private readonly windowMs: number,
-  ) {}
-
-  /**
-   * Tells whether an address has used up what it is allowed.
-   *
-   * @param address - The client address.
-   * @param now - The time.
-   * @returns True when it must wait.
-   */
-  limited(address: string, now: number): boolean {
-    const window = this.windows.get(address);
-    return window !== undefined && now - window.start < this.windowMs && window.count >= this.max;
-  }
-
-  /**
-   * Shows a token live, with never more under way for its address than the failures it has left, so that
-   * tokens tried all at once cannot pass the number tried one after another. The others wait their turn:
-   * live tokens then all get it, and bad ones run into the limit. A refused token is counted here, once.
-   *
-   * @param address - The client address.
-   * @param prove - Asks whether the token is live.
-   * @returns What `prove` gave.
-   * @throws {Refusal} What `prove` refused with, or 429 when the address has failed too often or too many wait.
-   */
-  async attempt<T>(address: string, prove: () => Promise<T>): Promise<T> {
-    const attempts = this.attempts.get(address) ?? { underWay: 0, waiting: [] };
-    this.attempts.set(address, attempts);
-    for (;;) {
-      const window = this.windows.get(address);
-      const failed = window !== undefined && Date.now() - window.start < this.windowMs ? window.count : 0;
-      if (failed + attempts.underWay < this.max) break;
-      // At the limit with none under way there is nothing to wait for.
-      if (failed >= this.max || attempts.waiting.length >= MAX_WAITING_PER_ADDRESS) {
-        if (attempts.underWay === 0) this.attempts.delete(address);
-        throw new Refusal(429, undefined, false, failed >= this.max ? undefined : 1);
-      }
-      await new Promise<void>((resolve) => attempts.waiting.push(resolve));
-    }
-    this.attempts.set(address, attempts);
-    attempts.underWay += 1;
-    try {
-      return await prove();
-    } catch (error) {
-      if (!(error instanceof Refusal) || !error.counted) throw error;
-      this.count(address, Date.now());
-      throw new Refusal(error.status, error.error, false, error.retryAfter);
-    } finally {
-      attempts.underWay -= 1;
-      if (attempts.underWay === 0 && attempts.waiting.length === 0) this.attempts.delete(address);
-      for (const wake of attempts.waiting.splice(0)) wake();
-    }
-  }
-
-  /**
-   * Counts one more of an address.
-   *
-   * @param address - The client address.
-   * @param now - The time.
-   */
-  count(address: string, now: number): void {
-    const window = this.windows.get(address);
-    if (window !== undefined && now - window.start < this.windowMs) {
-      window.count += 1;
-      return;
-    }
-    this.windows.delete(address);
-    if (this.windows.size >= MAX_TRACKED_ADDRESSES) {
-      const oldest = this.windows.keys().next();
-      if (oldest.done !== true) this.windows.delete(oldest.value);
-    }
-    this.windows.set(address, { start: now, count: 1 });
-  }
-}
-
-/**
- * Refuses a request that announces a larger body than is read, before it costs anything.
- *
- * @param request - The incoming request, its body unread.
- * @param limit - The most bytes read.
- * @throws {Refusal} 413 when it announces more.
- */
-function refuseAnnounced(request: IncomingMessage, limit: number): void {
-  const declared = Number(request.headers['content-length'] ?? Number.NaN);
-  if (Number.isFinite(declared) && declared > limit) throw new Refusal(413);
-}
-
-/**
- * Tells which places a request body is read from.
- *
- * @param request - The incoming request, its body unread.
- * @returns `small` only for a body whose announced length is.
- */
-function announcedSize(request: IncomingMessage): 'small' | 'large' {
-  const declared = request.headers['content-length'];
-  return declared !== undefined && Number(declared) <= SMALL_BODY_LIMIT ? 'small' : 'large';
-}
-
-/**
- * Reads a request body within a limit.
- *
- * @param request - The incoming request, its body unread.
- * @param limit - The most bytes read.
- * @param onBytes - Told how many bytes have arrived in all, each time more do.
- * @returns The bytes read.
- * @throws {Refusal} 413 when it is larger.
- */
-async function readBody(request: IncomingMessage, limit: number, onBytes?: (size: number) => void): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request) {
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    size += bytes.length;
-    if (size > limit) throw new Refusal(413);
-    chunks.push(bytes);
-    onBytes?.(size);
-  }
-  return Buffer.concat(chunks);
-}
-
-/**
- * Reads a request body that must arrive whole within a time limit.
- *
- * @param request - The request whose body is still unread.
- * @param limit - The most bytes read.
- * @param timeoutMs - How long it may take, in ms.
- * @returns The bytes of the whole body.
- * @throws {Refusal} 413 over the limit; 408 past the time limit.
- */
-async function readBodyWithin(request: IncomingMessage, limit: number, timeoutMs: number): Promise<Buffer> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Refusal(408)), timeoutMs);
-  });
-  try {
-    return await Promise.race([readBody(request, limit), late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * Reads a request body that must keep up a pace: a large upload gets the time it needs, while one fed a
- * few bytes at a time, or one that stalls, soon ends.
- *
- * @param request - The request whose body is still unread.
- * @param limit - The most bytes read.
- * @param pace - The slowest it may arrive.
- * @returns The bytes of the whole body.
- * @throws {Refusal} 413 over the limit; 408 when it falls behind the pace, which is no failed
- *   authentication.
- */
-async function readBodyAtPace(request: IncomingMessage, limit: number, pace: BodyPace): Promise<Buffer> {
-  let arrived = 0;
-  let before = 0;
-  let timer: NodeJS.Timeout | undefined;
-  const least = (pace.minBytesPerSecond * pace.windowMs) / 1000;
-  // Each stretch of time is judged alone: bytes sent fast at first buy no time to stall afterwards.
-  const late = new Promise<never>((_resolve, reject) => {
-    timer = setInterval(() => {
-      if (arrived - before < least) reject(new Refusal(408));
-      before = arrived;
-    }, pace.windowMs);
-  });
-  try {
-    const body = readBody(request, limit, (size) => {
-      arrived = size;
-    });
-    return await Promise.race([body, late]);
-  } finally {
-    clearInterval(timer);
-  }
-}
-
-/**
- * Parses a request body.
- *
- * @param body - Its bytes.
- * @returns The JSON value, or undefined when it is none.
- */
-function parsedJson(body: Buffer): unknown {
-  try {
-    return JSON.parse(body.toString('utf8'));
-  } catch {
-    return undefined;
-  }
-}
-
 /** What a body that is no JSON is answered with. */
 const PARSE_ERROR = { jsonrpc: '2.0', error: { code: -32_700, message: 'Parse error' }, id: null };
-
-/** Counts by key, keeping no key whose count is zero. */
-class Tally {
-  private readonly counts = new Map<string, number>();
-
-  /**
-   * Reads one count.
-   *
-   * @param key - What is counted.
-   * @returns How many there are now.
-   */
-  of(key: string): number {
-    return this.counts.get(key) ?? 0;
-  }
-
-  /**
-   * Counts one more, or several.
-   *
-   * @param key - What is counted.
-   * @param by - How many more.
-   */
-  add(key: string, by = 1): void {
-    this.counts.set(key, this.of(key) + by);
-  }
-
-  /**
-   * Counts one fewer, or several.
-   *
-   * @param key - What is counted.
-   * @param by - How many fewer.
-   */
-  remove(key: string, by = 1): void {
-    const left = this.of(key) - by;
-    if (left > 0) this.counts.set(key, left);
-    else this.counts.delete(key);
-  }
-}
-
-/** Whose request a body belongs to. */
-interface BodyOwner {
-  /** The key of the client address. */
-  readonly address: string;
-  /** The person whose token it came with. */
-  readonly person: string;
-}
-
-/** A request waiting to have its body read. */
-interface BodyWaiter {
-  readonly address: string;
-  /** Tells it that the place is its own. */
-  readonly given: () => void;
-}
-
-/**
- * Places for request bodies being read at once, in all, per client address and per person. A request that
- * finds none free waits a little for one, and people take turns, so one with many waiting holds up nobody
- * else.
- */
-class BodyReads {
-  private readonly byAddress = new Tally();
-  private readonly byPerson = new Tally();
-  private total = 0;
-  /** The requests waiting, per person; the person whose turn is next comes first. */
-  private readonly waiting = new Map<string, BodyWaiter[]>();
-  private readonly waitingByAddress = new Tally();
-  private waiters = 0;
-
-  /**
-   * @param limits - The most bodies read at once.
-   * @param waitMs - Longest a request waits for a place, in ms.
-   */
-  constructor(
-    private readonly limits: McpServerSettings['maxBodyReads'],
-    private readonly waitMs: number,
-  ) {}
-
-  /**
-   * Holds a place while a body is read, waiting for one when none is free.
-   *
-   * @param owner - The address and person it is counted under.
-   * @param response - The answer of the request, whose end while waiting gives up the wait.
-   * @param read - Starts the reading once a place is held.
-   * @returns The bytes of the whole body.
-   * @throws {Refusal} When no place came free in time or too many wait: 429 when its address or person has as
-   *   many bodies being read as it may, else 503.
-   */
-  async read(owner: BodyOwner, response: ServerResponse, read: () => Promise<Buffer>): Promise<Buffer> {
-    if (this.free(owner)) this.take(owner);
-    else await this.turn(owner, response);
-    try {
-      return await read();
-    } finally {
-      this.total -= 1;
-      this.byAddress.remove(owner.address);
-      this.byPerson.remove(owner.person);
-      this.giveFree();
-    }
-  }
-
-  /** Whether one more body may be read for an owner now. */
-  private free(owner: BodyOwner): boolean {
-    return this.total < this.limits.total && !this.atBound(owner);
-  }
-
-  /** Whether the owner's address or person has as many bodies being read as it may. */
-  private atBound({ address, person }: BodyOwner): boolean {
-    return this.byAddress.of(address) >= this.limits.perAddress || this.byPerson.of(person) >= this.limits.perPerson;
-  }
-
-  /** Counts one more body being read for an owner. */
-  private take({ address, person }: BodyOwner): void {
-    this.byAddress.add(address);
-    this.byPerson.add(person);
-    this.total += 1;
-  }
-
-  /**
-   * Waits until a place is given to this request; the place is taken when this resolves.
-   *
-   * @param owner - The address and person it is counted under.
-   * @param response - The answer whose connection may end meanwhile.
-   * @returns Resolves with the place held.
-   * @throws {Refusal} 429 or 503 when it is not given one.
-   */
-  private async turn(owner: BodyOwner, response: ServerResponse): Promise<void> {
-    const { address, person } = owner;
-    const queue = this.waiting.get(person) ?? [];
-    const full =
-      queue.length >= MAX_BODY_WAITERS.perPerson ||
-      this.waitingByAddress.of(address) >= MAX_BODY_WAITERS.perAddress ||
-      this.waiters >= MAX_BODY_WAITERS.total;
-    if (response.destroyed || full) throw this.refusal(owner);
-    await new Promise<void>((resolve, reject) => {
-      const settle = (): void => {
-        clearTimeout(timer);
-        response.off('close', giveUp);
-        this.waiters -= 1;
-        this.waitingByAddress.remove(address);
-      };
-      const waiter: BodyWaiter = {
-        address,
-        given: () => {
-          settle();
-          resolve();
-        },
-      };
-      const giveUp = (): void => {
-        settle();
-        queue.splice(queue.indexOf(waiter), 1);
-        // Emptied by an earlier turn, the queue may have been followed by another one of the same person.
-        if (queue.length === 0 && this.waiting.get(person) === queue) this.waiting.delete(person);
-        reject(this.refusal(owner));
-      };
-      const timer = setTimeout(giveUp, this.waitMs);
-      response.once('close', giveUp);
-      queue.push(waiter);
-      this.waiting.set(person, queue);
-      this.waiters += 1;
-      this.waitingByAddress.add(address);
-    });
-  }
-
-  /** Gives the places that are free to the people waiting, each of whom then goes to the back. */
-  private giveFree(): void {
-    for (const [person, queue] of this.waiting) {
-      if (this.total >= this.limits.total) return;
-      const next = queue.findIndex(({ address }) => this.free({ address, person }));
-      if (next === -1) continue;
-      const [waiter] = queue.splice(next, 1);
-      this.waiting.delete(person);
-      if (queue.length > 0) this.waiting.set(person, queue);
-      if (waiter === undefined) continue;
-      this.take({ address: waiter.address, person });
-      waiter.given();
-    }
-  }
-
-  /** Words the refusal of a request that got no place. */
-  private refusal(owner: BodyOwner): Refusal {
-    return new Refusal(this.atBound(owner) ? 429 : 503, undefined, false, 1);
-  }
-}
 
 /**
  * Words what stopped a token from being shown live as the answer its request gets.
@@ -756,10 +348,10 @@ class BodyReads {
 function refusalOf(error: unknown): Refusal {
   if (error instanceof Refusal) return error;
   if (error instanceof ExchangeRefusedError) {
-    if (error.refusesToken) return new Refusal(401, 'invalid_token', true);
+    if (error.refusesToken) return new Refusal(401, 'invalid_token');
     // The same token works again later: the assistant keeps it, and this is no failed sign-in.
-    if (error.status === 429) return new Refusal(429, undefined, false, error.retryAfter);
-    if (error.status === 503 || error.status === 403) return new Refusal(503, undefined, false, error.retryAfter);
+    if (error.status === 429) return new Refusal(429, undefined, error.retryAfter);
+    if (error.status === 503 || error.status === 403) return new Refusal(503, undefined, error.retryAfter);
   }
   logger.warn({ err: error instanceof Error ? error.message : 'unknown' }, 'the token exchange failed; a 404 means the API has another ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET, or none');
   return new Refusal(502);
@@ -785,19 +377,20 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const sessions = new Map<string, Session>();
   const failures = new WindowCounts(settings.failedAuthentication.max, settings.failedAuthentication.windowMs);
   const tokenExchanges = new WindowCounts(MAX_EXCHANGES_PER_TOKEN, TOKEN_EXCHANGE_WINDOW_MS);
-  /** Opens begun but not yet registered in `sessions`: in all, per grant and per person. */
-  let opening = 0;
-  const openingByGrant = new Tally();
-  const openingByPerson = new Tally();
-  const inFlightByPerson = new Tally();
-  /** What is in progress for each MCP request being served, found by the credentials attached to it. */
-  const underWay = new WeakMap<AuthInfo, Work>();
-  const bodyPlaces = () => ({
-    small: new BodyReads(MAX_SMALL_BODY_READS, settings.bodyWaitMs ?? BODY_WAIT_MS),
-    large: new BodyReads(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS),
-  });
-  const sessionBodies = bodyPlaces();
-  const sessionlessBodies = bodyPlaces();
+  /** Opens begun but not yet registered in `sessions`, per grant and per person. */
+  const openingByGrant = new Tally<string>();
+  const openingByPerson = new Tally<string>();
+  /** Requests on a session from their arrival to their end, but for listening streams, which are counted apart. */
+  const inUse = new Tally<Session>();
+  const listening = new Tally<Session>();
+  /** Messages that need an answer and have none yet, each of which may bring one into memory. */
+  const inProgress = new Tally<Session>();
+  const inProgressByPerson = new Tally<string>();
+  const answerBytes = new Tally<string>();
+  const sessionBodies = new BodyPlaces(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS);
+  const sessionlessBodies = new BodyPlaces(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS);
+  /** What each MCP request being served holds, found by the credentials attached to it. */
+  const holds = new WeakMap<AuthInfo, RequestHold>();
 
   const challenge = (error?: string): string =>
     `Bearer resource_metadata="${metadataUrl}"${error === undefined ? '' : `, error="${error}"`}`;
@@ -817,10 +410,20 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     session.closed = true;
     const id = session.transport.sessionId;
     if (id !== undefined) sessions.delete(id);
-    session.releaseOpening();
     session.resources?.close();
     session.api.close();
     void session.mcp.close().catch(() => undefined);
+  };
+
+  /**
+   * Counts a failed authentication, here and so once, however many requests share the refusal.
+   *
+   * @param countedAs - The key of the client address.
+   * @returns The refusal to throw.
+   */
+  const badToken = (countedAs: string): Refusal => {
+    failures.count(countedAs, Date.now());
+    return new Refusal(401, 'invalid_token');
   };
 
   /**
@@ -834,32 +437,39 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    */
   const authenticate = (request: IncomingMessage, clientAddress: string): Caller => {
     const { authorization } = request.headers;
+    const countedAs = addressKey(clientAddress);
     if (authorization === undefined) throw new Refusal(401);
     const separator = authorization.indexOf(' ');
     const token = authorization.slice(separator + 1).trimStart();
     // The API takes no longer token, and would refuse the request rather than the token.
-    if (token.length > AGENT_TOKEN_EXCHANGE_MAX_LENGTH) throw new Refusal(401, 'invalid_token', true);
+    if (token.length > AGENT_TOKEN_EXCHANGE_MAX_LENGTH) throw badToken(countedAs);
     if (authorization.slice(0, Math.max(separator, 0)).toLowerCase() !== 'bearer' || !BEARER_TOKEN.test(token)) {
-      throw new Refusal(401, 'invalid_token', true);
+      throw badToken(countedAs);
     }
-    return { mcpToken: token, clientAddress, countedAs: addressKey(clientAddress) };
+    return { mcpToken: token, clientAddress, countedAs };
   };
 
   /** One exchange per token serves every request that carries it for a short time, on a session or on none. */
-  const exchanges = new SharedExchanges(
-    () => deps.client.openSession(),
-    async (api) => {
-      try {
-        // Without credentials: a token refused right after its exchange is not exchanged a second time.
-        const grant = grantOf(await api.call({ method: 'GET', path: '/me' }, null), settings.maxUploadBytes);
-        const { personId } = api;
-        if (personId === null) throw new Refusal(401, 'invalid_token', true);
-        return { ...grant, personId };
-      } catch (error) {
-        throw refusalOf(error);
-      }
-    },
-  );
+  const exchanges = new SharedExchanges<GrantView & { readonly personId: string }>(() => deps.client.openSession());
+
+  /**
+   * Words the reading of the grant a caller's exchanged token acts under, for when it is not known yet.
+   *
+   * @param caller - The caller whose token was exchanged.
+   * @returns The reading, which refuses as `refusalOf` words it.
+   */
+  const grantReader = (caller: Caller) => async (api: AgentApiSession): Promise<GrantView & { readonly personId: string }> => {
+    try {
+      // Without credentials: a token refused right after its exchange is not exchanged a second time.
+      const grant = grantOf(await api.call({ method: 'GET', path: '/me' }, null), settings.maxUploadBytes);
+      const { personId } = api;
+      if (personId === null) throw new Refusal(401, 'invalid_token');
+      return { ...grant, personId };
+    } catch (error) {
+      const refusal = refusalOf(error);
+      throw refusal.status === 401 ? badToken(caller.countedAs) : refusal;
+    }
+  };
 
   /**
    * Words the exchange of a caller's token, for when none is kept for it.
@@ -870,7 +480,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const exchangeOf = (caller: Caller) => async (api: AgentApiSession): Promise<void> => {
     const key = tokenHash(caller.mcpToken).toString('hex');
     const now = Date.now();
-    if (tokenExchanges.limited(key, now)) throw new Refusal(429, undefined, false, TOKEN_EXCHANGE_WINDOW_MS / 1000);
+    if (tokenExchanges.limited(key, now)) throw new Refusal(429, undefined, TOKEN_EXCHANGE_WINDOW_MS / 1000);
     await failures.attempt(caller.countedAs, async () => {
       try {
         await api.exchange(caller);
@@ -892,7 +502,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * @throws {Refusal} As `refusalOf` words it.
    */
   const showLive = async (caller: Caller): Promise<ShownLive> => {
-    const { api, grant } = await exchanges.take(caller.mcpToken, exchangeOf(caller));
+    const { api, grant } = await exchanges.take(caller.mcpToken, exchangeOf(caller), grantReader(caller));
     return { api, grant, personId: grant.personId };
   };
 
@@ -909,6 +519,32 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   };
 
   /**
+   * Runs a call to the agent interface as work of the MCP request it is made for, so what that holds is not
+   * given back while the call may still bring something into memory.
+   *
+   * @param auth - The credentials attached to the MCP request, if the call is made for one.
+   * @param call - Makes the call, given what the request holds.
+   * @returns What the call gave.
+   */
+  const working = async <T>(auth: AuthInfo | undefined, call: (hold?: RequestHold) => Promise<T>): Promise<T> => {
+    const hold = auth === undefined ? undefined : holds.get(auth);
+    return hold === undefined ? call() : hold.during(async () => call(hold));
+  };
+
+  /**
+   * Words the claim an answer makes on its person's memory as it is read.
+   *
+   * @param personId - Whose answer it is.
+   * @param hold - The request it is held for, until its end.
+   * @returns Takes the bytes about to be read, or throws when too many are held.
+   */
+  const answerClaim = (personId: string, hold: RequestHold) => (bytes: number): void => {
+    const held = answerBytes.of(personId);
+    if (held > 0 && bytes > SMALL_ANSWER_BYTES && held + bytes > MAX_ANSWER_BYTES_PER_PERSON) throw new AnswersFullError();
+    hold.hold(answerBytes.take(personId, bytes));
+  };
+
+  /**
    * Gives the tools and resources of a session their way to the agent interface.
    *
    * @param session - The session the calls are made for.
@@ -920,19 +556,10 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       throw error;
     };
     return {
-      call: async (request: AgentApiRequest, auth: AuthInfo | undefined) => {
-        const work = auth === undefined ? undefined : underWay.get(auth);
-        if (work !== undefined) work.calls += 1;
-        try {
-          return await session.api.call(request, subjectOf(auth)).catch(endOnRefusal);
-        } finally {
-          if (work !== undefined) {
-            work.calls -= 1;
-            if (work.answered && work.calls === 0) work.release();
-          }
-        }
-      },
-      stream: async (path: string, auth: AuthInfo | undefined, signal: AbortSignal) => session.api.stream(path, subjectOf(auth), signal),
+      call: async (request: AgentApiRequest, auth: AuthInfo | undefined) =>
+        working(auth, async (hold) => session.api.call(request, subjectOf(auth), hold && answerClaim(session.personId, hold)).catch(endOnRefusal)),
+      stream: async (path: string, auth: AuthInfo | undefined, signal: AbortSignal) =>
+        working(auth, async () => session.api.stream(path, subjectOf(auth), signal)),
       uploadLimit: () => session.uploadLimit,
       projects: () => session.projects,
       accessEnded: () => {
@@ -959,9 +586,8 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const closeIdlest = (theirs: readonly Session[]): boolean => {
     const idleBefore = Date.now() - (settings.listeningIdleMs ?? LISTENING_IDLE_MS);
     const [idlest] = theirs
-      .filter((session) => session.inFlight === 0 && session.arriving === 0 && session.admissions.size === 0)
-      .filter((session) => session.streams === 0 || session.lastUsed <= idleBefore)
-      .toSorted((a, b) => Math.min(a.streams, 1) - Math.min(b.streams, 1) || a.lastUsed - b.lastUsed);
+      .filter((session) => inUse.of(session) === 0 && (listening.of(session) === 0 || session.lastUsed <= idleBefore))
+      .toSorted((a, b) => Math.min(listening.of(a), 1) - Math.min(listening.of(b), 1) || a.lastUsed - b.lastUsed);
     if (idlest === undefined) return false;
     closeSession(idlest);
     return true;
@@ -971,10 +597,11 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * Opens a session for an `initialize` request whose token was shown live.
    *
    * @param shown - The token's exchange, its grant and whose that is.
+   * @param hold - What the request holds: the place of an open that never registers its session, among them.
    * @returns The session, its transport not yet holding a session id.
    * @throws {Refusal} 503 at the limit of sessions in all, or while every session of the grant or person is in use.
    */
-  const openSession = async (shown: ShownLive): Promise<Session> => {
+  const openSession = async (shown: ShownLive, hold: RequestHold): Promise<Session> => {
     const { api, grant, personId } = shown;
     // Each place is taken in the same step as the count it is checked against, and held until the session
     // is registered or the open ends: an open waiting for its transport still counts.
@@ -984,35 +611,33 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       return theirs.length + begun < most || closeIdlest(theirs);
     };
     if (
-      sessions.size + opening >= settings.maxSessions ||
+      sessions.size + openingByPerson.total >= settings.maxSessions ||
       !roomFor(settings.maxSessionsPerGrant, openingByGrant.of(grantId), (session) => session.grantId === grantId) ||
       !roomFor(settings.maxSessionsPerPerson, openingByPerson.of(personId), (session) => session.personId === personId)
     ) {
       api.close();
       throw new Refusal(503);
     }
-    opening += 1;
-    openingByGrant.add(grant.grantId);
-    openingByPerson.add(personId);
-    let held = true;
-    const releaseOpening = (): void => {
-      if (!held) return;
-      held = false;
-      opening -= 1;
-      openingByGrant.remove(grant.grantId);
-      openingByPerson.remove(personId);
-    };
+    const begun = [openingByGrant.take(grantId), openingByPerson.take(personId)];
+    const registered = hold.hold(
+      once(() => {
+        for (const release of begun) release();
+      }),
+    );
     try {
       const mcp = new McpServer(
         { name: 'asciidocollab', version: '1.0.0' },
         { capabilities: { resources: { subscribe: true, listChanged: false } }, instructions: INSTRUCTIONS },
       );
+      // A cancelled request is answered all the same: its one call to the API cannot be called back, and the SDK
+      // would never end the answer of a request it took for cancelled, nor let go of its message.
+      mcp.server.setNotificationHandler(CancelledNotificationSchema, () => undefined);
       const session: Session = {
         transport: new StreamableHTTPServerTransport({
           sessionIdGenerator: randomUUID,
           onsessioninitialized: (id) => {
             sessions.set(id, session);
-            releaseOpening();
+            registered();
           },
           onsessionclosed: () => {
             closeSession(session);
@@ -1027,11 +652,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
         projects: grant.projects,
         resources: null,
         lastUsed: Date.now(),
-        inFlight: 0,
-        arriving: 0,
-        streams: 0,
         closed: false,
-        releaseOpening,
       };
       try {
         const host = sessionHost(session);
@@ -1047,7 +668,6 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       }
       return session;
     } catch (error) {
-      releaseOpening();
       api.close();
       throw error;
     }
@@ -1065,7 +685,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     const { api, grant } = await showLive(caller);
     if (grant.grantId !== session.grantId) {
       api.close();
-      throw new Refusal(401, 'invalid_token', true);
+      throw badToken(caller.countedAs);
     }
     session.api.adopt(api);
     session.uploadLimit = grant.uploadLimit;
@@ -1093,16 +713,51 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   };
 
   /**
+   * Takes a place for each message that needs an answer, unless its session or person has too many in
+   * progress. Notifications, answers and the end of a session need none, so a busy person can always cancel
+   * and leave.
+   *
+   * @param parsed - The message, or the batch of them that the older protocols allow and the transport runs at once.
+   * @param of - Whose they are: the person, and the session unless it is only being opened.
+   * @param of.personId - Counted over all their sessions.
+   * @param of.session - Counted alone.
+   * @param hold - What the request holds.
+   * @param response - The answer, written here when they are refused: 429 while others are in progress, 400 for a
+   *   batch too large ever to be taken.
+   * @returns False when they were refused.
+   */
+  const takeProgress = (parsed: unknown, of: { personId: string; session?: Session }, hold: RequestHold, response: ServerResponse): boolean => {
+    const messages = (Array.isArray(parsed) ? parsed : [parsed]).filter((message) => member(message, 'method') !== undefined && member(message, 'id') !== undefined).length;
+    if (messages === 0) return true;
+    const { maxConcurrentRequestsPerSession: perSession, maxConcurrentRequestsPerPerson: perPerson } = settings;
+    const most = Math.min(perSession, perPerson);
+    const onSession = of.session === undefined ? 0 : inProgress.of(of.session);
+    if (messages > most) {
+      sendJson(response, 400, rpcError(`Bad Request: a batch holds at most ${most} requests`));
+      return false;
+    }
+    if (onSession + messages > perSession || inProgressByPerson.of(of.personId) + messages > perPerson) {
+      const whose = onSession + messages > perSession ? 'on this session' : 'for one person';
+      sendJson(response, 429, rpcError(`Too many requests in progress ${whose}`), { 'retry-after': '1' });
+      return false;
+    }
+    if (of.session !== undefined) hold.hold(inProgress.take(of.session, messages));
+    hold.hold(inProgressByPerson.take(of.personId, messages));
+    return true;
+  };
+
+  /**
    * Opens the session a request on none asks for. Its token is shown live before it gets a place to have
    * its body read, and that exchange serves the session.
    *
    * @param request - The HTTP request, its body unread.
    * @param response - Its answer, written here when no session is opened.
    * @param caller - The token it carries and where it came from.
+   * @param hold - What the request holds.
    * @returns The session and the message that opens it, or null once answered.
    * @throws {Refusal} When the token, the body or a limit refuses it.
    */
-  const openFor = async (request: IncomingMessage, response: ServerResponse, caller: Caller): Promise<{ session: Session; parsed: unknown } | null> => {
+  const openFor = async (request: IncomingMessage, response: ServerResponse, caller: Caller, hold: RequestHold): Promise<Arrived | null> => {
     // The token is live, so this is no failed authentication: current assistants first ask for a newer
     // protocol, which this server does not speak, and fall back to `initialize` on exactly this answer.
     const refuse = (body: unknown): null => {
@@ -1111,176 +766,123 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     };
     const noSession = rpcError('Bad Request: no session; start one with initialize');
     refuseAnnounced(request, SESSIONLESS_BODY_LIMIT);
-    if (sessions.size + opening >= settings.maxSessions) throw new Refusal(503);
+    if (sessions.size + openingByPerson.total >= settings.maxSessions) throw new Refusal(503);
     const shown = await showLive(caller);
     let used = false;
     try {
       if (request.method !== 'POST') return refuse(noSession);
-      const size = announcedSize(request);
-      const body = await sessionlessBodies[size].read({ address: caller.countedAs, person: shown.personId }, response, () =>
-        readBodyWithin(request, size === 'small' ? SMALL_BODY_LIMIT : SESSIONLESS_BODY_LIMIT, settings.sessionlessBodyTimeoutMs ?? SESSIONLESS_BODY_TIMEOUT_MS),
-      );
-      const parsed = parsedJson(body);
+      const { personId } = shown;
+      const timeoutMs = settings.sessionlessBodyTimeoutMs ?? SESSIONLESS_BODY_TIMEOUT_MS;
+      const read = async (limit: number): Promise<Buffer> => readBodyWithin(request, limit, timeoutMs);
+      const parsed = await sessionlessBodies.read(request, response, { owner: { address: caller.countedAs, person: personId }, hold }, read, SESSIONLESS_BODY_LIMIT);
       if (parsed === undefined) return refuse(PARSE_ERROR);
       if (!isInitializeRequest(parsed)) return refuse(noSession);
+      // Before the session: opening it may close an idle one, which a refused request must not.
+      if (hold.isOver || !takeProgress(parsed, { personId }, hold, response)) return null;
       used = true;
-      return { session: await openSession(shown), parsed };
+      return { session: await openSession(shown, hold), parsed };
     } finally {
       if (!used) shown.api.close();
     }
   };
 
   /**
-   * Refuses messages that would take a session or its person past what may be in progress at once.
+   * Takes in a request on an open session: admits its token, then reads its body.
    *
-   * @param session - The session they came on.
-   * @param messages - How many came in one request.
-   * @param response - The answer, written here when they are refused: 429 while others are in progress, 400 for a
-   *   batch too large ever to be taken.
-   * @returns True when they were refused.
+   * @param request - The HTTP request, its body unread.
+   * @param response - Its answer, written here when the session does not take it.
+   * @param caller - The token it carries and where it came from.
+   * @param named - The session it names.
+   * @param hold - What the request holds.
+   * @returns The session and the message for it, or null once answered.
+   * @throws {Refusal} When the token, the body or a limit refuses it.
    */
-  const refuseCrowd = (session: Session, messages: number, response: ServerResponse): boolean => {
-    const { maxConcurrentRequestsPerSession: perSession, maxConcurrentRequestsPerPerson: perPerson } = settings;
-    const most = Math.min(perSession, perPerson);
-    if (messages > most) sendJson(response, 400, rpcError(`Bad Request: a batch holds at most ${most} messages`));
-    else if (session.inFlight + messages > perSession) sendJson(response, 429, rpcError('Too many requests in progress on this session'), { 'retry-after': '1' });
-    else if (inFlightByPerson.of(session.personId) + messages > perPerson) sendJson(response, 429, rpcError('Too many requests in progress for one person'), { 'retry-after': '1' });
-    else return false;
-    return true;
+  const arriveOn = async (request: IncomingMessage, response: ServerResponse, caller: Caller, named: Session, hold: RequestHold): Promise<Arrived | null> => {
+    const arrived = hold.hold(inUse.take(named));
+    await admit(named, caller);
+    let parsed: unknown;
+    if (request.method === 'POST') {
+      refuseAnnounced(request, bodyLimit);
+      const read = async (limit: number): Promise<Buffer> => readBodyAtPace(request, limit, settings.sessionBodyPace ?? SESSION_BODY_PACE);
+      parsed = await sessionBodies.read(request, response, { owner: { address: caller.countedAs, person: named.personId }, hold }, read, bodyLimit);
+      if (parsed === undefined) {
+        sendJson(response, 400, PARSE_ERROR);
+        return null;
+      }
+    }
+    if (named.closed) {
+      sendJson(response, 404, rpcError('Session not found'), request.complete ? {} : { connection: 'close' });
+      return null;
+    }
+    if (request.method === 'GET') {
+      hold.hold(listening.take(named));
+      const timer = setTimeout(() => named.transport.closeStandaloneSSEStream(), settings.streamMaxAgeMs);
+      timer.unref();
+      hold.hold(() => clearTimeout(timer));
+      arrived();
+    }
+    return takeProgress(parsed, { personId: named.personId, session: named }, hold, response) ? { session: named, parsed } : null;
   };
 
   /**
-   * Counts a listening stream on its session until it ends, and closes it at its greatest age.
-   *
-   * @param session - The session it listens to.
-   * @param request - The GET request that asks for it.
-   * @param response - Where its events are written.
-   */
-  const serveStream = (session: Session, request: IncomingMessage, response: ServerResponse): void => {
-    session.streams += 1;
-    const timer = setTimeout(() => session.transport.closeStandaloneSSEStream(), settings.streamMaxAgeMs);
-    timer.unref();
-    watchAnswer(request, response, {
-      pace: settings.answerPace ?? ANSWER_PACE,
-      ended: () => {
-        clearTimeout(timer);
-        session.lastUsed = Date.now();
-        session.streams -= 1;
-      },
-    });
-  };
-
-  /**
-   * Counts the messages of a request as in progress until its answer is over and every call to the API made
-   * for it has ended, so a client that leaves cannot have more run than one that waits.
-   *
-   * @param session - The session they came on.
-   * @param messages - How many there are.
-   * @param request - The HTTP request that brought them.
-   * @param response - Where they are answered.
-   * @returns What is in progress for the request.
-   */
-  const holdPlaces = (session: Session, messages: number, request: IncomingMessage, response: ServerResponse): Work => {
-    session.inFlight += messages;
-    inFlightByPerson.add(session.personId, messages);
-    let held = true;
-    const work: Work = {
-      calls: 0,
-      answered: false,
-      release: () => {
-        if (!held) return;
-        held = false;
-        session.lastUsed = Date.now();
-        session.inFlight -= messages;
-        inFlightByPerson.remove(session.personId, messages);
-      },
-    };
-    watchAnswer(request, response, {
-      pace: settings.answerPace ?? ANSWER_PACE,
-      ended: () => {
-        work.answered = true;
-        if (work.calls === 0) work.release();
-      },
-    });
-    return work;
-  };
-
-  /**
-   * Serves one request on `/mcp`. No body is read before the request's token is shown live: on a session,
+   * Takes in one request on `/mcp`. No body is read before the request's token is shown live: on a session,
    * whose token it holds or the API exchanged, up to the full body limit; on none, where only a small
    * `initialize` belongs, up to a small one.
    *
    * @param request - The HTTP request on `/mcp`.
    * @param response - Its answer.
+   * @param caller - The token it carries and where it came from.
+   * @param hold - What the request holds.
+   * @returns The session and the message for it, or null once answered.
+   * @throws {Refusal} When the request is not taken.
+   */
+  const arrive = async (request: IncomingMessage, response: ServerResponse, caller: Caller, hold: RequestHold): Promise<Arrived | null> => {
+    const header = request.headers['mcp-session-id'];
+    const id = Array.isArray(header) ? header[0] : header;
+    if (id === undefined) return openFor(request, response, caller, hold);
+    const named = sessions.get(id);
+    if (named !== undefined) return arriveOn(request, response, caller, named, hold);
+    // Only a live token learns that the session is gone; a bad one is told to renew instead.
+    await exchanges.showLive(caller.mcpToken, exchangeOf(caller));
+    sendJson(response, 404, rpcError('Session not found'), { connection: 'close' });
+    return null;
+  };
+
+  /**
+   * Serves one request on `/mcp`.
+   *
+   * @param request - The HTTP request, its body unread.
+   * @param response - Its answer.
    * @param address - The client address.
    */
   const serveMcp = async (request: IncomingMessage, response: ServerResponse, address: string): Promise<void> => {
-    const origin = request.headers.origin;
+    const { origin } = request.headers;
     if (origin !== undefined && !settings.allowedOrigins.includes(origin)) throw new Refusal(403);
-    const countedAs = addressKey(address);
-    if (failures.limited(countedAs, Date.now())) throw new Refusal(429);
+    if (failures.limited(addressKey(address), Date.now())) throw new Refusal(429);
     const caller = authenticate(request, address);
-    const header = request.headers['mcp-session-id'];
-    const id = Array.isArray(header) ? header[0] : header;
-    let session: Session;
-    let parsed: unknown;
-    if (id === undefined) {
-      const opened = await openFor(request, response, caller);
-      if (opened === null) return;
-      ({ session, parsed } = opened);
-    } else {
-      const named = sessions.get(id);
-      if (named === undefined) {
-        // Only a live token learns that the session is gone; a bad one is told to renew instead.
-        await exchanges.showLive(caller.mcpToken, exchangeOf(caller));
-        sendJson(response, 404, rpcError('Session not found'), { connection: 'close' });
-        return;
-      }
-      session = named;
-      await admit(session, caller);
-      if (request.method === 'POST') {
-        refuseAnnounced(request, bodyLimit);
-        const size = announcedSize(request);
-        named.arriving += 1;
-        const body = await sessionBodies[size].read({ address: countedAs, person: session.personId }, response, () =>
-          readBodyAtPace(request, size === 'small' ? SMALL_BODY_LIMIT : bodyLimit, settings.sessionBodyPace ?? SESSION_BODY_PACE),
-        ).finally(() => {
-          named.arriving -= 1;
-        });
-        parsed = parsedJson(body);
-        if (parsed === undefined) {
-          sendJson(response, 400, PARSE_ERROR);
-          return;
-        }
-      }
-      if (session.closed) {
-        sendJson(response, 404, rpcError('Session not found'), request.complete ? {} : { connection: 'close' });
-        return;
-      }
-    }
-    // A client that left while its token was exchanged or its body read is answered by nobody: its `close` has
-    // been told already, so counting it on the session now would count it for good.
-    if (response.destroyed) {
-      if (id === undefined) closeSession(session);
-      return;
-    }
-    const streaming = request.method === 'GET';
-    // The older protocols allow a batch, whose messages the transport runs all at once.
-    const messages = Array.isArray(parsed) ? Math.max(parsed.length, 1) : 1;
-    if (!streaming && refuseCrowd(session, messages, response)) {
-      if (id === undefined) closeSession(session);
-      return;
-    }
-    const auth: AuthInfo = { token: caller.mcpToken, clientId: session.grantId, scopes: [], extra: { clientAddress: address } };
-    session.resources?.resume(auth);
-    session.lastUsed = Date.now();
-    if (streaming) serveStream(session, request, response);
-    else underWay.set(auth, holdPlaces(session, messages, request, response));
+    const hold = new RequestHold();
+    watchAnswer(request, response, {
+      pace: settings.answerPace ?? ANSWER_PACE,
+      mayBeQuiet: () => hold.isWorking || request.method === 'GET',
+      ended: () => hold.end(),
+    });
+    const arrived = await hold.during(async () => arrive(request, response, caller, hold));
+    if (arrived === null) return;
+    const { session, parsed } = arrived;
     try {
+      // Nobody waits for the answer of a client that left meanwhile.
+      if (hold.isOver) return;
+      const auth: AuthInfo = { token: caller.mcpToken, clientId: session.grantId, scopes: [], extra: { clientAddress: address } };
+      holds.set(auth, hold);
+      session.resources?.resume(auth);
+      session.lastUsed = Date.now();
+      hold.hold(() => {
+        session.lastUsed = Date.now();
+      });
       await session.transport.handleRequest(Object.assign(request, { auth }), response, parsed);
     } finally {
-      // An initialize the transport refused, or one that threw, leaves no session and gives its place back.
-      if (id === undefined && session.transport.sessionId === undefined) closeSession(session);
+      // An initialize the transport refused, or one that threw, leaves no session.
+      if (session.transport.sessionId === undefined) closeSession(session);
     }
   };
 
@@ -1301,7 +903,6 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
         sendJson(response, 500, rpcError('Internal error'));
         return;
       }
-      if (error.counted) failures.count(addressKey(address), Date.now());
       const headers: Record<string, string> = {};
       if (error.status === 401) headers['www-authenticate'] = challenge(error.error);
       // A refused body is never read: closing the connection keeps it from being taken for the next request.
@@ -1316,7 +917,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       exchanges.purge();
       const now = Date.now();
       for (const session of sessions.values()) {
-        if (session.inFlight === 0 && session.streams === 0 && now - session.lastUsed > settings.sessionIdleMs) closeSession(session);
+        if (inUse.of(session) === 0 && listening.of(session) === 0 && now - session.lastUsed > settings.sessionIdleMs) closeSession(session);
       }
     },
     Math.min(settings.sessionIdleMs, MAX_SWEEP_INTERVAL_MS),
@@ -1338,5 +939,10 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
     sessionCount: () => sessions.size,
+    listeningCount: () => listening.total,
+    heldCount: () =>
+      [openingByGrant, openingByPerson, inUse, listening, inProgress, inProgressByPerson, answerBytes].reduce((sum, tally) => sum + tally.total, 0) +
+      sessionBodies.held +
+      sessionlessBodies.held,
   };
 }

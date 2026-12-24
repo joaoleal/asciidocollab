@@ -1,5 +1,7 @@
 import { Agent, request } from 'node:http';
 import { connect } from 'node:net';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { TEST_INTERNAL_SECRET } from './helpers/fake-agent-api.js';
 import { AGENT_TOKEN_EXCHANGE_MAX_LENGTH } from '@asciidocollab/shared';
@@ -228,6 +230,27 @@ async function openSession(h: McpHarness, agent: TestAgent): Promise<Record<stri
   return onSession(opened.headers.get('mcp-session-id') ?? undefined);
 }
 
+/** The notification that a call is cancelled. */
+function cancel(requestId: number) {
+  return { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId } };
+}
+
+/** Whether an answer comes to its end within a time. */
+async function endsWithin(answer: Promise<Response>, ms: number): Promise<boolean> {
+  const ended = answer.then(async (response) => {
+    await response.text();
+    return true;
+  });
+  return Promise.race([ended, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))]);
+}
+
+/** One request on `/mcp` as it goes over the wire, for tests that send several at once on one connection. */
+function wire(method: string, headers: Record<string, string>, message?: unknown): string {
+  const content = message === undefined ? '' : JSON.stringify(message);
+  const lines = Object.entries({ ...MCP_POST, ...headers, host: 'localhost', 'content-length': String(Buffer.byteLength(content)) });
+  return `${method} /mcp HTTP/1.1\r\n${lines.map(([name, value]) => `${name}: ${value}`).join('\r\n')}\r\n\r\n${content}`;
+}
+
 /** The status a request on a session is answered with now. */
 async function statusOn(h: McpHarness, headers: Record<string, string>): Promise<number> {
   const response = await post(h, headers, TOOLS_LIST);
@@ -284,6 +307,8 @@ describe('the MCP server over Streamable HTTP', () => {
   });
   afterEach(async () => {
     await h.stop();
+    // However each request of the test ended, nothing it held is left.
+    await until(() => h.mcp.heldCount() === 0);
   });
 
   it('answers a request without credentials 401, naming its protected resource metadata', async () => {
@@ -1857,6 +1882,246 @@ describe('the MCP server over Streamable HTTP', () => {
       expect(await answer.text()).toContain('late text');
       expect(ended).toBe(false);
       await reader?.cancel();
+    });
+  });
+
+  describe('against requests that end without an answer', () => {
+    it('ends the answer of a cancelled call once its work has ended, however many were cancelled before a normal one', async () => {
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const calls = Array.from({ length: 8 }, (_, index) => endsWithin(post(h, headers, readFile(index + 1)), 2000));
+      await until(() => reads.begun === 8);
+      const cancelled = await Promise.all(calls.map(async (_, index) => post(h, headers, cancel(index + 1))));
+      reads.release();
+      const ended = await Promise.all(calls);
+      const ninth = endsWithin(post(h, headers, readFile(9)), 2000);
+      await post(h, headers, cancel(9));
+
+      expect(cancelled.map((response) => response.status)).toEqual(Array.from({ length: 8 }, () => 202));
+      expect(ended).toEqual(Array.from({ length: 8 }, () => true));
+      expect(await ninth).toBe(true);
+      const normal = await post(h, headers, readFile(10));
+      expect(await normal.text()).toContain('"id":10');
+    });
+
+    it('ends the answer of a batch holding a call and its cancellation, once every call in it is over', async () => {
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const batch = post(h, headers, [readFile(1), cancel(1), readFile(2)]);
+      await until(() => reads.begun === 2);
+      const early = await endsWithin(batch.then((response) => response.clone()), 100);
+      reads.release();
+      const ended = await batch;
+
+      expect(early).toBe(false);
+      expect(await ended.text()).toContain('"id":2');
+      expect(await statusOn(h, headers)).toBe(200);
+    });
+
+    it('takes a cancellation, an answer and the end of the session while everything a person may have in progress is', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxConcurrentRequestsPerPerson: 1 });
+      meRoute(h);
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const call = post(h, headers, readFile(1));
+      await until(() => reads.begun === 1);
+
+      const another = await statusOn(h, headers);
+      const cancelled = await post(h, headers, cancel(1));
+      const answer = await post(h, headers, { jsonrpc: '2.0', id: 5, result: {} });
+      const ended = await fetch(h.localUrl, { method: 'DELETE', headers });
+      reads.release();
+      const left = await call;
+      await left.text();
+
+      expect([another, cancelled.status, answer.status, ended.status]).toEqual([429, 202, 202, 200]);
+      expect(h.mcp.sessionCount()).toBe(0);
+    });
+
+    it('closes no idle session for a start its person has no request left for', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxConcurrentRequestsPerPerson: 1, maxSessionsPerGrant: 2 });
+      meRoute(h);
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const busy = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const idle = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const call = post(h, busy, readFile(1));
+      await until(() => reads.begun === 1);
+
+      const refused = await post(h, h.authHeaders(agent));
+      reads.release();
+      const answer = await call;
+      await answer.text();
+
+      expect(refused.status).toBe(429);
+      expect(await statusOn(h, idle)).toBe(200);
+    });
+
+    it('counts a refusal shared by requests shown together once', async () => {
+      await h.stop();
+      h = await startMcpHarness({ failedAuthentication: { max: 3, windowMs: 60_000 } });
+      meRoute(h);
+      const agent = h.agent(GRANT);
+      const session = await openSession(h, agent);
+      const other = h.agent(OTHER_GRANT);
+      slowMe(h);
+
+      const mismatched = await Promise.all(Array.from({ length: 30 }, async () => statusOn(h, { ...h.authHeaders(other), ...session })));
+      const revoked = h.agent('550e8400-e29b-41d4-a716-446655440103');
+      h.api.route('GET', '/me', async (call) => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return call.grantId === GRANT ? { status: 200, json: { grant: { id: GRANT } } } : { status: 401, json: { status: 401 } };
+      });
+      const refusedByMe = await Promise.all(Array.from({ length: 30 }, async () => statusOn(h, h.authHeaders(revoked))));
+
+      expect(new Set([...mismatched, ...refusedByMe])).toEqual(new Set([401]));
+      expect(await statusOn(h, { ...h.authHeaders(agent), ...session })).toBe(200);
+    });
+
+    it('gives back the place of a request sent behind another on a connection that closed while its body was awaited', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxConcurrentRequestsPerSession: 1 });
+      meRoute(h);
+      const agent = h.agent(GRANT);
+      const session = await openSession(h, agent);
+      const headers = { ...h.authHeaders(agent), ...session };
+      const { hostname, port } = new URL(h.localUrl);
+      slowMe(h);
+      for (let round = 0; round < 3; round += 1) {
+        const socket = connect(Number(port), hostname);
+        socket.on('error', () => undefined);
+        // All wait for the new token to be shown live, during which the connection closes.
+        const renewed = { ...headers, ...h.authHeaders(h.agent(GRANT)) };
+        socket.write(wire('POST', renewed, TOOLS_LIST) + wire('POST', renewed, TOOLS_LIST) + wire('GET', renewed));
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        socket.destroy();
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+
+      expect(await statusOn(h, headers)).toBe(200);
+    });
+
+    it('closes the answer of a call whose id another took over, which nothing would ever end', async () => {
+      await h.stop();
+      h = await startMcpHarness({ answerPace: { stallMs: 200, minBytesPerSecond: 10_000_000 } });
+      meRoute(h);
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const twins = [post(h, headers, readFile(1)), post(h, headers, readFile(1))].map(async (answer) => {
+        const response = await answer;
+        return response.text().catch(() => 'closed');
+      });
+      await until(() => reads.begun === 2);
+      reads.release();
+      const texts = await Promise.all(twins);
+
+      expect(texts.filter((text) => text === 'closed')).toHaveLength(1);
+      expect(await statusOn(h, headers)).toBe(200);
+    });
+
+    it('closes a connection whose listening stream keeps an answer behind it from ever going out', async () => {
+      await h.stop();
+      h = await startMcpHarness({ answerPace: { stallMs: 200, minBytesPerSecond: 10_000_000 } });
+      meRoute(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const { hostname, port } = new URL(h.localUrl);
+      const socket = connect(Number(port), hostname);
+      let closed = false;
+      socket.on('error', () => undefined);
+      socket.on('close', () => {
+        closed = true;
+      });
+      socket.resume();
+      socket.write(wire('GET', headers) + wire('POST', headers, TOOLS_LIST));
+
+      await until(() => closed);
+      await until(() => h.mcp.heldCount() === 0);
+    });
+
+    it('keeps the place of a large body until its request is over, and that of a small one only while it is read', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxBodyReads: { total: 1, perAddress: 1, perPerson: 1 }, bodyWaitMs: 100 });
+      meRoute(h);
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const large = async (message: unknown) => fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers }, body: padded(message) });
+      const first = large(readFile(1));
+      await until(() => reads.begun === 1);
+
+      const second = await large(TOOLS_LIST);
+      const small = await statusOn(h, headers);
+      reads.release();
+      const answer = await first;
+      await answer.text();
+      const third = await large(TOOLS_LIST);
+
+      expect([second.status, small, third.status]).toEqual([429, 200, 200]);
+      await third.text();
+    });
+
+    it('lets go of the large message of a cancelled call', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxUploadBytes: 15 * 1_048_576 });
+      meRoute(h);
+      h.api.route('GET', FILE_ROUTE, () => ({ status: 200, headers: { 'content-type': 'text/asciidoc' }, bytes: Buffer.from('text') }));
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      setFlagsFromString('--expose_gc');
+      const collect: unknown = runInNewContext('gc');
+      const heap = (): number => {
+        if (typeof collect === 'function') collect();
+        return process.memoryUsage().heapUsed;
+      };
+      const before = heap();
+      for (let id = 1; id <= 6; id += 1) {
+        const call = readFile(id);
+        const message = { ...call, params: { ...call.params, _meta: { unused: 'x'.repeat(16 * 1_048_576) } } };
+        const response = await post(h, headers, [message, cancel(id)]);
+        await response.text();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(typeof collect).toBe('function');
+      expect(heap() - before).toBeLessThan(16 * 1_048_576);
+    });
+
+    it('holds only so many bytes of one person’s answers, telling the assistant to read first, while others are served', async () => {
+      const large = Buffer.alloc(20 * 1_048_576);
+      h.api.route('GET', FILE_ROUTE, () => ({ status: 200, headers: { 'content-type': 'image/png', etag: '"sha256:00"', 'content-length': String(large.length) }, bytes: large }));
+      const agent = h.agent(GRANT, undefined, 'person-reading');
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const { hostname, port } = new URL(h.localUrl);
+      const socket = connect(Number(port), hostname);
+      socket.on('error', () => undefined);
+      socket.pause();
+      socket.write(wire('POST', headers, batchOf(4)));
+      await until(() => h.api.calls.filter((call) => call.url.includes('/files/')).length === 4);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      const past = await post(h, headers, readFile(1));
+      const told = await past.text();
+      const small = await statusOn(h, headers);
+      const other = h.agent(OTHER_GRANT, undefined, 'person-other');
+      const others = await post(h, { ...h.authHeaders(other), ...(await openSession(h, other)) }, readFile(1));
+      const served = await others.text();
+      socket.destroy();
+      await until(async () => {
+        const again = await post(h, headers, readFile(2));
+        const text = await again.text();
+        return text.length > large.length;
+      });
+
+      expect(told).toContain('waiting to be read');
+      expect(small).toBe(200);
+      expect(served.length).toBeGreaterThan(large.length);
     });
   });
 

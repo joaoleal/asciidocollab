@@ -1028,14 +1028,19 @@ switch is on the **AI Agents** page.
 program, and later at most once a day when someone connects it. The listed programs come with a copy of their page, so
 they also work on an instance without internet access. A new program can't be reviewed there; add it by hand.
 
-| Variable                                   | Read by  | Default | Purpose                                                     |
-|--------------------------------------------|----------|---------|-------------------------------------------------------------|
-| `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`      | api, mcp | none    | Proves to the API that the caller is the MCP server         |
-| `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` | api      | empty   | The MCP server's addresses and CIDR ranges, comma-separated |
+| Variable                                     | Read by  | Default   | Purpose                                                     |
+|----------------------------------------------|----------|-----------|-------------------------------------------------------------|
+| `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`        | api, mcp | none      | Proves to the API that the caller is the MCP server         |
+| `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES`   | api      | empty     | The MCP server's addresses and CIDR ranges, comma-separated |
+| `ASCIIDOCOLLAB_AGENT_DEFAULT_READ_MAX_BYTES` | api      | `1048576` | Largest file or text an assistant reads at once             |
 
 The API answers its agent interface to nobody but the MCP server. Without the right secret a caller gets the 404 of an
 address that doesn't exist. The MCP server never starts without the secret. The API starts without it outside
 production, but then no assistant can connect; `scripts/dev.sh` sets one.
+
+Raising `ASCIIDOCOLLAB_AGENT_DEFAULT_READ_MAX_BYTES`, or the same limit on the **AI Agents** page, raises what the MCP
+server holds in memory for assistants that are slow to read their answers. It holds at most 64 MiB of answers for one
+person, or one answer if that is larger.
 
 The rate limits, lifetimes and defaults are listed in `.env.example`.
 
@@ -1074,20 +1079,20 @@ nearly all calls are, have fixed places of their own (512 in all, 64 per address
 | `ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_PERSON`    | `50`    | Sessions one person holds open, over all their connections           |
 
 Past a body limit a request waits up to 5 seconds, then gets `503` or `429` with `Retry-After`. Requests that open a
-session have places of their own, as many again. A body on a session must bring at least 32 KiB a second, or it gets
-`408`. With the default 20 MiB uploads this bounds the bodies it buffers to about 230 MiB, and
-64 MiB more for the small ones.
+session have places of their own, as many again. A body over 64 KiB keeps its place until its request is answered. A
+body on a session must bring at least 32 KiB a second, or it gets `408`. With the default 20 MiB uploads this bounds the
+bodies it buffers to about 230 MiB, and 64 MiB more for the small ones.
 
-It serves 8 requests at once on a session (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION`) and 32 for one person
-(`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`), each message of a batch counted; past that it answers `429`.
-Each holds its answer in memory until the assistant has read it, so raise these with the container's memory in mind. The
-connection of an assistant that stops reading for 30 seconds is closed.
+It serves 8 requests at once on a session (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION`) and 32 for one
+person (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`), each request of a batch counted; past that it answers
+`429`. Each holds its answer in memory until the assistant has read it, so raise these with the container's memory in
+mind. The connection of an assistant that stops reading for 30 seconds is closed.
 
 An assistant that starts when its connection holds 10 sessions already (`ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_GRANT`), or
 its person 50, takes the place of the one of theirs idle longest, and gets `503` only when all are in use.
 
-Its limits (sessions, sessions per grant and per person, requests in progress per session and per person, subscriptions, idle time, stream age, failed
-authentications, bodies read at once) are listed with their defaults in `.env.example`.
+Its limits (sessions, sessions per grant and per person, requests in progress per session and per person, subscriptions,
+idle time, stream age, failed authentications, bodies read at once) are listed with their defaults in `.env.example`.
 
 It names the assistant's address, the one it counts failures under, in `X-Forwarded-For` on every call to the API.
 The API believes it only from the addresses in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` (comma-separated addresses
