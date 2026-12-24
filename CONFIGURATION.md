@@ -1101,6 +1101,37 @@ and CIDR ranges, empty by default; `docker/` sets it to the MCP server's fixed a
 authentication limit and the token endpoint's limit, so one assistant whose tokens fail cannot lock out the others.
 List the MCP server alone: whoever controls a listed address can name any address to those two limits.
 
+## Cleaning up old records
+
+The API deletes records nobody needs any more, once an hour. Each kind is kept for its own number of days:
+
+| Variable                                               | Default | Days it keeps                                                  |
+|--------------------------------------------------------|---------|----------------------------------------------------------------|
+| `ASCIIDOCOLLAB_CLEAN_UP_AGENT_READS_DAYS`              | `90`    | Assistants' reads, sign-ins and edit sessions in the audit log |
+| `ASCIIDOCOLLAB_CLEAN_UP_READ_NOTIFICATIONS_DAYS`       | `30`    | Notifications, counted from when they were read                |
+| `ASCIIDOCOLLAB_CLEAN_UP_NOTIFICATIONS_DAYS`            | `90`    | All notifications, read or not                                 |
+| `ASCIIDOCOLLAB_CLEAN_UP_DECIDED_ACTIONS_DAYS`          | `90`    | Approval requests that were decided or expired                 |
+| `ASCIIDOCOLLAB_CLEAN_UP_EMPTY_PROPOSALS_DAYS`          | `90`    | Proposals with no suggestion left                              |
+| `ASCIIDOCOLLAB_CLEAN_UP_AGENT_USAGE_DAYS`              | `90`    | How many edits an assistant made each day                      |
+| `ASCIIDOCOLLAB_CLEAN_UP_AGENT_CHANGE_MARKERS_DAYS`     | `30`    | Marks in the editor on text an assistant changed               |
+| `ASCIIDOCOLLAB_CLEAN_UP_UNAPPROVED_AGENT_CLIENTS_DAYS` | `30`    | Programs that asked to be let in and got no answer             |
+| `ASCIIDOCOLLAB_CLEAN_UP_INVITATIONS_DAYS`              | `90`    | Invitations, counted from when they expired                    |
+| `ASCIIDOCOLLAB_CLEAN_UP_GIT_OPERATIONS_DAYS`           | `90`    | Finished git operations                                        |
+
+| Variable                                  | Default | Purpose                        |
+|-------------------------------------------|---------|--------------------------------|
+| `ASCIIDOCOLLAB_CLEAN_UP_INTERVAL_MINUTES` | `60`    | Minutes between two clean-ups  |
+| `ASCIIDOCOLLAB_CLEAN_UP_BATCH_SIZE`       | `1000`  | Most records deleted at a time |
+
+Every value is a whole number from 1. To keep something for good, set a very large number of days.
+
+- **Never deleted:** changes, decisions and refusals in the audit log, and everything people did there.
+- **Deleted as soon as they expire:** sign-in sessions, and the links that reset a password, change an email address or
+  verify one.
+- **Git operations:** the newest 20 of each kind in each project stay, because undoing a pull needs them.
+
+Failed sign-ins have their own setting, `ASCIIDOCOLLAB_FAILED_SIGN_IN_RETENTION_DAYS` (90 days).
+
 ## Behind a reverse proxy
 
 | Variable                           | Default | Purpose                                                            |

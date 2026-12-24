@@ -11,6 +11,9 @@ import type { JsonObject } from '../../types/json';
 /** How long an undecided action waits before it expires: 24 hours. */
 export const PENDING_ACTION_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
+/** Most characters of {@link PendingAction.summary}. */
+const SUMMARY_MAX_LEN = 300;
+
 /** States after which nothing more happens to an action. */
 const FINAL_STATES: ReadonlySet<PendingActionState> = new Set<PendingActionState>([
   'APPLIED',
@@ -152,6 +155,15 @@ export class PendingAction {
    */
   isOpen(): boolean {
     return this.state === 'PENDING';
+  }
+
+  /**
+   * Says in one line what the action does, for records that outlive it.
+   *
+   * @returns The first line of its first effect, cut to {@link SUMMARY_MAX_LEN} characters.
+   */
+  get summary(): string {
+    return this.effects[0].split('\n', 1)[0].slice(0, SUMMARY_MAX_LEN);
   }
 
   /**

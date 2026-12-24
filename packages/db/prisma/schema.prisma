@@ -574,7 +574,9 @@ model GitOperation {
   // locks — see PrismaGitOperationRepository#claimNextQueued). Synchronous guarded actions hold no
   // row here; they are excluded by the GitProjectLock lease below, which enqueue takes too.
 
-  @@index([projectId])
+  // Also serves a lookup by project alone.
+  @@index([projectId, kind, createdAt])
+  @@index([createdAt])
 }
 
 // One git-worker identity (ASCIIDOCOLLAB_GIT_WORKER_ID) and the process running under it. A RUNNING
@@ -659,6 +661,8 @@ model AuditLog {
   @@index([projectId, action, timestamp(sort: Desc)])
   @@index([userId])
   @@index([timestamp(sort: Desc), userId, action])
+  // The clean-up finds old routine entries among the many that stay.
+  @@index([action, timestamp])
 }
 
 // Coalesced, retention-bounded telemetry for account-security attempts that must stay
@@ -1128,6 +1132,7 @@ model Proposal {
 
   @@index([projectId])
   @@index([grantId])
+  @@index([createdAt])
   @@map("proposals")
 }
 
@@ -1195,6 +1200,7 @@ model PendingAction {
   @@index([projectId, state])
   @@index([grantId])
   @@index([state, expiresAt])
+  @@index([state, updatedAt])
   @@map("pending_actions")
 }
 
@@ -1290,6 +1296,7 @@ model AgentUsageDay {
   grant AgentGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
 
   @@id([grantId, day])
+  @@index([day])
   @@map("agent_usage_days")
 }
 
@@ -1310,5 +1317,8 @@ model Notification {
 
   @@index([userId, readAt])
   @@index([userId, createdAt])
+  // The clean-up looks at everyone's.
+  @@index([readAt])
+  @@index([createdAt])
   @@map("notifications")
 }

@@ -216,6 +216,8 @@ export type { PasswordResetTokenRepository } from './auth-tokens/password-reset-
 // admin/
 export type { AuditLogRepository, AuditLogFilters, PaginationOptions, PagedResult } from './admin/audit-log.repository';
 export type { AuthAttemptTelemetryRepository, AuthAttemptTelemetryFilters, RecordAuthAttemptInput } from './admin/auth-attempt-telemetry.repository';
+export { EXPIRED_RECORD_KINDS, GIT_OPERATIONS_KEPT_PER_KIND } from './admin/expired-records';
+export type { ExpiredRecordKind, ExpiredRecords } from './admin/expired-records';
 export type { SystemSettingRepository } from './admin/system-setting.repository';
 
 // observability/

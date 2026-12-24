@@ -125,7 +125,7 @@ export class CreatePendingAction {
     return { success: true, value: action };
   }
 
-  /** Records the request; the text itself stays in the action. */
+  /** Records the request in one line, which outlives the action; its whole text stays in the action. */
   private async record({ grant, agentName, projectId, kind, requestedById, context }: CreatePendingActionInput, action: PendingAction): Promise<void> {
     await recordAuditSuccess(
       this.dependencies.auditLog,
@@ -135,7 +135,7 @@ export class CreatePendingAction {
         action: AUDIT_AGENT_PENDING_ACTION_REQUESTED,
         resourceType: 'PendingAction',
         resourceId: action.id.value,
-        metadata: { ...agentAuditOrigin(grant, agentName), kind, ...(requestedById === null ? {} : { requestedById: requestedById.value }) },
+        metadata: { ...agentAuditOrigin(grant, agentName), kind, request: action.summary, ...(requestedById === null ? {} : { requestedById: requestedById.value }) },
         context,
       },
       this.dependencies.logger,

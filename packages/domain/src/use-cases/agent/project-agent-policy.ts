@@ -268,7 +268,7 @@ export class UpdateAgentPolicyUseCase {
           action: AUDIT_AGENT_PENDING_ACTION_CANCELLED,
           resourceType: 'PendingAction',
           resourceId: action.id.value,
-          metadata: { reason: 'project_disabled', grantId: action.grantId.value },
+          metadata: { reason: 'project_disabled', request: action.summary, grantId: action.grantId.value },
           context,
         },
         this.dependencies.logger,

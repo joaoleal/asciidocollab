@@ -123,7 +123,7 @@ model {
       }
       ucSweeps = usecases 'sweeps' {
         summary 'Expire what has outlived its time.'
-        description 'One per expiry rule, over expireBefore(now): pending actions, direct edits whose process died, edit sessions, change markers, expired codes and tokens, staged assets, idle grants, stuck accepts and outdated suggestions.'
+        description 'One per expiry rule, over expireBefore(now): pending actions, direct edits whose process died, edit sessions, change markers, expired codes and tokens, staged assets, idle grants, stuck accepts and outdated suggestions. SweepExpiredRecords also deletes what nobody deletes by hand: expired sessions, links and invitations, old agent reads in the audit log, notifications, decided requests, empty proposals and finished git operations.'
       }
       ucNotifications = usecases 'notifications' {
         summary 'The notification centre.'
@@ -231,7 +231,7 @@ model {
       }
       adminRepos = port 'Admin repositories' {
         summary 'Audit log, sign-in attempts, system settings.'
-        description 'AuditLogRepository, AuthAttemptTelemetryRepository, SystemSettingRepository.'
+        description 'AuditLogRepository, AuthAttemptTelemetryRepository, SystemSettingRepository, ExpiredRecords (deletes old records of every kind in batches).'
       }
       reviewRepos = port 'Review repositories' {
         summary 'Comments, reactions, suggestions, mentions.'
@@ -396,6 +396,7 @@ model {
       ucSweeps -> reviewRepos 'expires suggestions in'
       ucSweeps -> stagedStore 'discards staged files in'
       ucSweeps -> eventPorts 'announces expired approvals through'
+      ucSweeps -> adminRepos 'deletes old records through'
       ucSweeps -> clock
       ucNotifications -> agentRepos 'reads and writes notifications in'
       ucNotifications -> clock

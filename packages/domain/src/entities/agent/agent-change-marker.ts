@@ -4,9 +4,6 @@ import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { DocumentId } from '../../value-objects/ids/document-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 
-/** How long the editor shows who changed a text; the audit record keeps it after that. */
-export const AGENT_CHANGE_MARKER_DAYS = 30;
-
 /** The fields of a mark. */
 export interface AgentChangeMarkerData {
   /** Identifier of the mark. */

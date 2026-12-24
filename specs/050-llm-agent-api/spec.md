@@ -718,7 +718,7 @@ the task, and that every comment it reads carries its author and is marked untru
   held by a git operation).
 - **FR-058**: AsciiDoCollab MUST NOT keep a history of applied changes for reverting them, for agents as for people;
   applied agent changes are recovered through git. Every applied agent change MUST stay attributed (the audit record always, and
-  change markers for 30 days, FR-080) so people can tell what to recover.
+  change markers for 30 days by default, FR-080) so people can tell what to recover.
 
 **Destructive actions and git**
 
@@ -772,6 +772,11 @@ the task, and that every comment it reads carries its author and is marked untru
   today.
 - **FR-073**: Users MUST have a page listing their grants with projects, scopes, expiry, last use, quota usage and
   recent activity, with revoke, revoke-all, pause and resume.
+- **FR-103**: Records nobody deletes by hand MUST NOT pile up. The system MUST delete, after a number of days the
+  operator can configure per kind: agents' reads, sign-ins and edit sessions in the audit log, notifications, decided
+  approval requests, proposals without suggestions, daily usage counts, change markers, programs nobody approved,
+  expired invitations and finished git operations. Expired sessions and account links go once they expire. Changes,
+  decisions and refusals in the audit log MUST stay.
 
 **User interface**
 

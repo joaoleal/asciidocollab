@@ -819,6 +819,9 @@ CREATE TABLE "notifications" (
 );
 
 -- CreateIndex
+CREATE INDEX "agent_usage_days_day_idx" ON "agent_usage_days"("day");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
 
 -- CreateIndex
@@ -858,7 +861,10 @@ CREATE INDEX "GitWebhookDeregistration_nextAttemptAt_idx" ON "GitWebhookDeregist
 CREATE UNIQUE INDEX "GitCredential_projectId_key" ON "GitCredential"("projectId");
 
 -- CreateIndex
-CREATE INDEX "GitOperation_projectId_idx" ON "GitOperation"("projectId");
+CREATE INDEX "GitOperation_projectId_kind_createdAt_idx" ON "GitOperation"("projectId", "kind", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "GitOperation_createdAt_idx" ON "GitOperation"("createdAt");
 
 -- CreateIndex
 CREATE INDEX "ProjectContentWrite_projectId_idx" ON "ProjectContentWrite"("projectId");
@@ -889,6 +895,9 @@ CREATE INDEX "AuditLog_userId_idx" ON "AuditLog"("userId");
 
 -- CreateIndex
 CREATE INDEX "AuditLog_timestamp_userId_action_idx" ON "AuditLog"("timestamp" DESC, "userId", "action");
+
+-- CreateIndex
+CREATE INDEX "AuditLog_action_timestamp_idx" ON "AuditLog"("action", "timestamp");
 
 -- CreateIndex
 CREATE INDEX "AuthAttemptTelemetry_windowStart_idx" ON "AuthAttemptTelemetry"("windowStart");
@@ -1053,6 +1062,9 @@ CREATE INDEX "proposals_projectId_idx" ON "proposals"("projectId");
 CREATE INDEX "proposals_grantId_idx" ON "proposals"("grantId");
 
 -- CreateIndex
+CREATE INDEX "proposals_createdAt_idx" ON "proposals"("createdAt");
+
+-- CreateIndex
 CREATE INDEX "review_mentions_commentId_idx" ON "review_mentions"("commentId");
 
 -- CreateIndex
@@ -1075,6 +1087,9 @@ CREATE INDEX "pending_actions_grantId_idx" ON "pending_actions"("grantId");
 
 -- CreateIndex
 CREATE INDEX "pending_actions_state_expiresAt_idx" ON "pending_actions"("state", "expiresAt");
+
+-- CreateIndex
+CREATE INDEX "pending_actions_state_updatedAt_idx" ON "pending_actions"("state", "updatedAt");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "staged_assets_storageKey_key" ON "staged_assets"("storageKey");
@@ -1108,6 +1123,12 @@ CREATE INDEX "notifications_userId_readAt_idx" ON "notifications"("userId", "rea
 
 -- CreateIndex
 CREATE INDEX "notifications_userId_createdAt_idx" ON "notifications"("userId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "notifications_readAt_idx" ON "notifications"("readAt");
+
+-- CreateIndex
+CREATE INDEX "notifications_createdAt_idx" ON "notifications"("createdAt");
 
 -- AddForeignKey
 ALTER TABLE "Project" ADD CONSTRAINT "Project_mainFileNodeId_fkey" FOREIGN KEY ("mainFileNodeId") REFERENCES "FileNode"("id") ON DELETE SET NULL ON UPDATE CASCADE;

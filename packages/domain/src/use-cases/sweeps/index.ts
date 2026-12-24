@@ -6,3 +6,4 @@ export * from './sweep-pending-actions';
 export * from './sweep-agent-edit-sessions';
 export * from './sweep-agent-edits';
 export * from './sweep-staged-assets';
+export * from './sweep-expired-records';

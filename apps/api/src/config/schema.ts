@@ -8,6 +8,8 @@ import { storageSchema, downloadsSchema } from './schema-storage';
 import type { StorageConfig, DownloadsConfig } from './schema-storage';
 import { projectSchema } from './schema-project';
 import type { ProjectConfig } from './schema-project';
+import { cleanUpSchema } from './schema-clean-up';
+import type { CleanUpConfig } from './schema-clean-up';
 import { adminSchema, failedSignInSchema } from './schema-admin';
 import type { AdminConfig, FailedSignInConfig } from './schema-admin';
 import { collabSchema } from './schema-collab';
@@ -47,6 +49,7 @@ export function createConfig() {
     project: projectSchema,
     admin: adminSchema,
     failedSignIn: failedSignInSchema,
+    cleanUp: cleanUpSchema,
     downloads: downloadsSchema,
     collab: collabSchema,
     git: gitSchema,
@@ -70,6 +73,8 @@ export interface Config {
   admin: AdminConfig;
   /** Failed sign-in telemetry configuration. */
   failedSignIn: FailedSignInConfig;
+  /** Clean-up of old records. */
+  cleanUp: CleanUpConfig;
   /** Downloads configuration. */
   downloads: DownloadsConfig;
   /** Collaboration server configuration. */

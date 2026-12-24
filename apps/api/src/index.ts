@@ -24,6 +24,7 @@ import type {
   AssetRepository,
   AuditLogRepository,
   AuthAttemptTelemetryRepository,
+  ExpiredRecords,
   PasswordResetTokenRepository,
   EmailChangeTokenRepository,
   UserInvitationRepository,
@@ -107,6 +108,7 @@ export interface AppContainer {
     auditLog: AuditLogRepository;
     /** Repository for failed sign-in telemetry persistence. */
     authAttemptTelemetry: AuthAttemptTelemetryRepository;
+    expiredRecords: ExpiredRecords;
     /** Repository for password-reset-token persistence. */
     passwordResetToken: PasswordResetTokenRepository;
     /** Repository for email-change-token persistence. */
@@ -416,6 +418,7 @@ declare module 'fastify' {
       asset: AssetRepository;
       auditLog: AuditLogRepository;
       authAttemptTelemetry: AuthAttemptTelemetryRepository;
+      expiredRecords: ExpiredRecords;
       passwordResetToken: PasswordResetTokenRepository;
       emailChangeToken: EmailChangeTokenRepository;
       userInvitation: UserInvitationRepository;

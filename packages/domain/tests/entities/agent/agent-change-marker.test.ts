@@ -1,4 +1,4 @@
-import { AGENT_CHANGE_MARKER_DAYS, AgentChangeMarker, AgentChangeMarkerId, AgentGrantId, DocumentId, UserId, ValidationError } from '../../../src';
+import { AgentChangeMarker, AgentChangeMarkerId, AgentGrantId, DocumentId, UserId, ValidationError } from '../../../src';
 
 const APPLIED = new Date('2026-12-21T10:00:00.000Z');
 const data = {
@@ -19,7 +19,6 @@ describe('AgentChangeMarker', () => {
     marker.appliedAt.setFullYear(2000);
     expect(marker.appliedAt).toEqual(APPLIED);
     expect(marker.agentName).toBe('Claude');
-    expect(AGENT_CHANGE_MARKER_DAYS).toBe(30);
   });
 
   it.each([

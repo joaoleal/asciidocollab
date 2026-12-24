@@ -284,7 +284,7 @@ Region claims are not stored in Postgres: they live in collab memory (see Live s
 
 ### AgentChangeMarker
 
-`(id, documentId, anchorRelPos Bytes, grantId, agentName, userId, appliedAt)`; swept after 30 days (research D12); the audit record keeps the attribution after that (FR-058).
+`(id, documentId, anchorRelPos Bytes, grantId, agentName, userId, appliedAt)`; swept after 30 days by default (research D12); the audit record keeps the attribution after that (FR-058).
 
 ### AgentUsageDay
 

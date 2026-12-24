@@ -5,7 +5,7 @@ import { InMemoryClock } from '../../ports/time/in-memory-clock';
 
 const DAY_MS = 86_400_000;
 
-it('deletes the marks of changes older than thirty days', async () => {
+it('deletes the marks of changes older than they are kept', async () => {
   const clock = new InMemoryClock();
   const markers = new InMemoryAgentChangeMarkerRepository();
   const documentId = DocumentId.create(randomUUID());
@@ -21,8 +21,8 @@ it('deletes the marks of changes older than thirty days', async () => {
       appliedAt,
     }),
   ]);
-  const sweep = new SweepAgentChangeMarkersUseCase({ markers, clock });
-  clock.advance(30 * DAY_MS);
+  const sweep = new SweepAgentChangeMarkersUseCase({ markers, days: 5, clock });
+  clock.advance(5 * DAY_MS);
   expect(await sweep.execute()).toBe(0);
   expect(await markers.listForDocument(documentId, 10)).toHaveLength(1);
   clock.advance(1);

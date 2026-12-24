@@ -196,6 +196,7 @@ export async function recordPendingActionDecision(
       resourceId: about.id.value,
       metadata: {
         kind: about.kind,
+        request: about.summary,
         grantId: about.grantId.value,
         ...(about.requestedById === null ? {} : { requestedById: about.requestedById.value }),
         ...metadata,
