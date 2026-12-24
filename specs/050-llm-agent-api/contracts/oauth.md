@@ -43,15 +43,17 @@ of its name and return addresses, so an instance without internet access can use
 | Preconfigured program | `client_id` | Return addresses |
 |---|---|---|
 | Claude Code | `https://claude.ai/oauth/claude-code-client-metadata` | `http://localhost/callback`, `http://127.0.0.1/callback` |
-| Visual Studio Code (GitHub Copilot) | `https://vscode.dev/oauth/client-metadata.json` | `http://127.0.0.1:33418/`, `https://vscode.dev/redirect` |
+| Visual Studio Code | `https://vscode.dev/oauth/client-metadata.json` | `http://127.0.0.1:33418/`, `https://vscode.dev/redirect` |
 | GitHub Copilot CLI | `https://github.com/copilot/cli/client-metadata.json` | `http://127.0.0.1/`, `http://127.0.0.1/callback` |
 | Codex | `https://chatgpt.com/oauth/codex/client.json` | `http://127.0.0.1/callback`, `http://localhost/callback` |
 | Google Antigravity | `https://antigravity.google/oauth/client-metadata.json` | `https://antigravity.google/oauth-callback` |
-| OpenCode | `https://opencode.ai/oauth/opencode/client.json` | `http://127.0.0.1/callback`, `http://localhost/callback`, `http://127.0.0.1/mcp/oauth/callback` |
+| opencode | `https://opencode.ai/oauth/opencode/client.json` | `http://127.0.0.1/callback`, `http://localhost/callback`, `http://127.0.0.1/mcp/oauth/callback` |
 | Cursor | `asciidocollab-cursor` | `http://localhost:8787/callback`, `https://www.cursor.com/agents/mcp/oauth/callback` |
 | Gemini CLI | `asciidocollab-gemini-cli` | `http://localhost/oauth/callback` |
 | JetBrains Junie | `asciidocollab-junie` | `http://localhost/callback` |
 | GitHub Copilot CLI (fixed ID) | `asciidocollab-copilot-cli` | `http://127.0.0.1/`, `http://127.0.0.1/callback` |
+
+Names and addresses of the programs with an ID page are those of the page itself, so the daily read finds no change.
 
 **ID pages.**
 
