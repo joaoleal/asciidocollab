@@ -254,14 +254,13 @@ describe('InstanceAgentsAdmin', () => {
     await waitFor(() => expect(within(writer).queryByText(/Changed since its last review/)).not.toBeInTheDocument());
   });
 
-  it('hides removed programs until they are asked for, and offers nothing on them', async () => {
+  it('shows removed programs in their own group when asked for, and offers nothing on them', async () => {
     const removed = { ...REQUESTED, id: 'c9', name: 'Old tool', state: 'REMOVED', changedSinceReview: true };
     const fetchMock = serve({
-      'GET /admin/agents/clients': async (url) => json(page(url.searchParams.get('state') === 'REMOVED' ? [removed] : [WRITER, removed])),
+      'GET /admin/agents/clients': async (url) => json(page(url.searchParams.get('state') === 'REMOVED' ? [removed] : [WRITER])),
     });
     render(<InstanceAgentsAdmin />);
     expect(await screen.findByRole('listitem', { name: 'Writer' })).toBeInTheDocument();
-    expect(screen.queryByRole('listitem', { name: 'Old tool' })).not.toBeInTheDocument();
     pickOption(screen.getByRole('combobox', { name: 'State' }), 'Removed');
     const row = within(await within(await screen.findByRole('list', { name: 'Removed' })).findByRole('listitem', { name: 'Old tool' }));
     expect(row.queryByRole('button')).not.toBeInTheDocument();
@@ -354,8 +353,15 @@ describe('InstanceAgentsAdmin', () => {
     expect(within(dialog).getByLabelText('Name')).toHaveValue('House writer');
   });
 
-  it('removes an agent after confirming, sending the grant count and version shown', async () => {
-    const fetchMock = serve();
+  it('removes an agent after confirming, sending the grant count and version shown, and reads the list again', async () => {
+    let removed = false;
+    const fetchMock = serve({
+      'GET /admin/agents/clients': async () => json(page(removed ? [CHECKER] : [CHECKER, WRITER])),
+      'POST /admin/agents/clients/c1/remove': async () => {
+        removed = true;
+        return json({ client: { ...WRITER, state: 'REMOVED' } });
+      },
+    });
     render(<InstanceAgentsAdmin />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: /Remove/ }));
@@ -365,6 +371,8 @@ describe('InstanceAgentsAdmin', () => {
     await waitFor(() =>
       expect(bodiesTo(fetchMock, 'POST', '/admin/agents/clients/c1/remove')).toEqual([{ updatedAt: WRITER.updatedAt, grantCount: 3 }]),
     );
+    await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Writer' })).not.toBeInTheDocument());
+    expect(await screen.findByRole('listitem', { name: 'Checker' })).toBeInTheDocument();
   });
 
   it('shows the server’s refusal when the agent changed since it was listed', async () => {

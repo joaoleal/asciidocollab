@@ -397,10 +397,10 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
           {!projectsLoading && projects.length === 0 && projectsError === null && (
             noneAllowing ? (
               <div className="space-y-2 text-sm">
-                <p className="font-medium">None of your projects allows agents yet.</p>
+                <p className="font-medium">None of your projects allows {nameClaimed ? "this program" : details.agent.name} yet.</p>
                 <p>
-                  A project&apos;s owner turns them on in that project&apos;s settings, under {AGENTS_SECTION_NAME}. Show all your projects to
-                  find the ones you own.
+                  In a project&apos;s settings, under {AGENTS_SECTION_NAME}, its owner can turn agents on, or add this program if the project
+                  allows only some. Show all your projects to see what each one needs.
                 </p>
                 <Button size="compact" variant="outline" onClick={() => setPolicy("all")}>
                   Show all projects

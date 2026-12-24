@@ -266,7 +266,7 @@ function describeClientsFailure(error: unknown): string {
 
 /**
  * The programs people may connect: how many wait for approval, the waiting ones first, then every other one, with
- * search, a state filter, paging and adding one by hand. Removed ones show only under their own filter.
+ * search, a state filter, paging and adding one by hand. The server lists removed ones only under their own filter.
  */
 export function AgentClientsAdmin() {
   const [query, setQuery] = useState("");
@@ -275,9 +275,6 @@ export function AgentClientsAdmin() {
   const [pendingCount, setPendingCount] = useState<number | null>(null);
   const fetchClients = useCallback((cursor: string | null) => agentPolicyApi.clients(query, state, cursor), [query, state]);
   const { items: clients, hasMore, loading, error, showMore, reload, update } = usePagedList<AgentClientDto>(fetchClients, describeClientsFailure);
-
-  // Removed programs are kept for the record; they show only when asked for.
-  const visible = clients.filter((client) => (client.state === "REMOVED") === (state === "REMOVED"));
 
   const countPending = useCallback(async () => {
     try {
@@ -326,15 +323,16 @@ export function AgentClientsAdmin() {
             {error}
           </p>
         )}
-        <ClientGroup title="Waiting for approval" clients={visible.filter((client) => client.state === "PENDING")} onChanged={replace} onRemoved={refresh} />
+        <ClientGroup title="Waiting for approval" clients={clients.filter((client) => client.state === "PENDING")} onChanged={replace} onRemoved={refresh} />
         <ClientGroup
-          title={state === "REMOVED" ? "Removed" : "Approved and suspended"}
-          clients={visible.filter((client) => client.state !== "PENDING")}
+          title="Approved and suspended"
+          clients={clients.filter((client) => client.state === "APPROVED" || client.state === "SUSPENDED")}
           onChanged={replace}
           onRemoved={refresh}
         />
+        <ClientGroup title="Removed" clients={clients.filter((client) => client.state === "REMOVED")} onChanged={replace} onRemoved={refresh} />
         {loading && <p className="text-sm text-muted-foreground">Loading the programs…</p>}
-        {!loading && !hasMore && visible.length === 0 && error === null && (
+        {!loading && clients.length === 0 && error === null && (
           <p className="text-sm text-muted-foreground">{query === "" && state === "" ? "No program is registered." : "No program matches."}</p>
         )}
         {hasMore && (

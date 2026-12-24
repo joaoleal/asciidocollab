@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { tooltipOf } from '../../helpers/tooltip';
 import { ConsentForm, expiryInstant, localDay } from '@/components/agents/consent-form';
 import { navigateTo } from '@/lib/navigate';
@@ -143,8 +143,12 @@ describe('ConsentForm', () => {
         json(new URL(url, 'http://localhost').searchParams.get('policy') === 'all' ? { ...PROJECTS, data: [PROJECTS.data[1]] } : { data: [], total: 0, nextCursor: null }),
     });
     render(<ConsentForm requestId="req-1" />);
-    expect(await screen.findByText('None of your projects allows agents yet.')).toBeInTheDocument();
-    expect(screen.getByText(/settings, under AI agents\./i)).toBeInTheDocument();
+    expect(await screen.findByText('None of your projects allows Writer yet.')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "In a project's settings, under AI Agents, its owner can turn agents on, or add this program if the project allows only some. Show all your projects to see what each one needs.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText('No project matches.')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show all projects' }));
     expect(await screen.findByLabelText('Diary')).toBeDisabled();
@@ -153,6 +157,26 @@ describe('ConsentForm', () => {
       '/dashboard/projects/p2/settings?section=agents',
     );
     expect(new URL(String(fetchMock.mock.lastCall?.[0]), 'http://localhost').searchParams.get('policy')).toBe('all');
+  });
+
+  it('does not repeat an unverified name when no project allows the program', async () => {
+    serve({
+      '/auth/me/agent-consent': async () =>
+        json({ data: { ...DETAILS, agent: { name: 'Cursor', state: 'APPROVED', identity: 'claimed', idPageHost: null } } }),
+      '/auth/me/agent-consent/projects': async () => json({ data: [], total: 0, nextCursor: null }),
+    });
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByText('None of your projects allows this program yet.')).toBeInTheDocument();
+  });
+
+  it('tells a project with agents off from one that allows only other programs', async () => {
+    const choosy = { ...PROJECTS.data[1], id: 'p4', name: 'Manual', policyMode: 'ALLOWED', unavailable: 'client_not_allowed' };
+    serve({ '/auth/me/agent-consent/projects': async () => json({ ...PROJECTS, data: [PROJECTS.data[1], choosy] }) });
+    render(<ConsentForm requestId="req-1" />);
+    const list = within(await screen.findByRole('list', { name: 'Your projects' }));
+    const rows = await list.findAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('The owner has turned agents off');
+    expect(rows[1]).toHaveTextContent('The owner allows only other agents');
   });
 
   it('still says that a search found nothing', async () => {
