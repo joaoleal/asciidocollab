@@ -1,25 +1,23 @@
 # Reference-build toolchain for the web-formatted (HTML) preview's fidelity oracle.
 #
-# This is the canonical, external Asciidoctor — never the in-app JS engine. The gate that uses it
-# asks "is the preview RIGHT?", and an oracle that resolves to a different version on a different
-# machine cannot answer that: it would report the difference between two Asciidoctors as a defect in
-# the app. Everything that could drift is therefore pinned, using the same four mechanisms the
-# page-format toolchain already uses:
+# This image runs the external Asciidoctor, never the in-app JS engine. The gate compares the preview
+# with its output, so a version that differs between machines would show up as a defect of the app.
+# Everything that can change the output is pinned:
 #
-#   1. THE BASE IMAGE, BY DIGEST. `ruby:3.3` is a moving tag. The same digest the page-format
-#      reference image pins is reused here, so the two oracles share one known-good base rather than
-#      each acquiring a Ruby of its own.
-#   2. THE GEM CLOSURE, BY LOCKFILE, installed `--frozen` so a lock disagreeing with the Gemfile
-#      fails the BUILD instead of quietly re-resolving into a plausible-looking reference.
-#   3. LOCALE AND TIME ZONE, set here rather than inherited from whoever runs the build.
-#   4. THE CONVERSION SCRIPT. `reference-render.rb` decides the load options and the attributes, so
-#      it belongs to the toolchain's identity: it is baked in and hashed into the image tag along
-#      with the Gemfile and the lock (see `pdf-parity/tools/reference-image.mjs`). An image built
-#      from an older script can never be silently reused.
+#   1. The base image, by digest, because `ruby:3.3` is a moving tag. Use the same digest as the
+#      page-format reference image (`pdf-parity/tools/Dockerfile.reference`).
+#   2. The gems, by lockfile. `--frozen` fails the build when the lock disagrees with the Gemfile,
+#      where a plain install would resolve new versions.
+#   3. Locale and time zone, which would otherwise depend on the environment.
+#   4. The conversion script. `reference-render.rb` sets the load options and the attributes.
 #
-# Separate from the page-format definition set ON PURPOSE — see the Gemfile beside this file.
+# The image tag is a hash of this file, the Gemfile, the lock and the script (see
+# `pdf-parity/tools/reference-image.mjs`), so any edit here, comments included, makes the next run
+# build a new image.
 #
-# Bump deliberately, together with the `asciidoctor` npm package, and re-run the gate in the same
+# Keep this definition separate from the page-format one; the Gemfile beside this file says why.
+#
+# Update the versions together with the `asciidoctor` npm package, and re-run the gate in the same
 # commit.
 FROM ruby@sha256:8d62d05359e370f55c2710645c976d7f04c9f5811378c7acc340ff416986da1e
 
@@ -30,14 +28,13 @@ ENV BUNDLE_GEMFILE=/gems/Gemfile \
 
 WORKDIR /gems
 COPY Gemfile Gemfile.lock ./
-# World-readable so the image still works when run with `--user <host uid>`, which is how the gate
-# invokes it: the host UID owns nothing inside the image, and without this the gems it needs to read
-# would be unreachable.
+# The gate runs the image with `--user <host uid>`, and that user owns nothing in it. Without the
+# chmod it could not read the gems.
 RUN bundle install --frozen \
   && chmod -R a+rX /usr/local/bundle
 
 COPY reference-render.rb /toolchain/reference-render.rb
 
-# NEVER root. The conversion only reads the assembled sources and writes HTML beside them, and as
-# root every generated file would land in the developer's checkout owned by root.
+# Not root: the container writes HTML beside the mounted sources, and as root those files would
+# belong to root on the host.
 USER 1000:1000

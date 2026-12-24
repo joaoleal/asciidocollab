@@ -1,20 +1,20 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# Production stack for AsciiDoCollab — single host, TLS-terminated at Caddy.
+# Production stack for AsciiDoCollab: a single host, TLS terminated at Caddy.
 #
 #   ./docker/generate-secrets.sh                     # once: secrets + internal PKI
 #   docker compose -f docker/docker-compose.prod.yml up -d --build
 #
 # Secrets and the public domain come from docker/.env, which compose loads
-# automatically (it sits beside this file). Nothing secret appears here.
+# automatically because it is beside this file. Never write a secret here.
 #
-# Deployment steps, the backup procedure, the hardening applied and the known
-# limitations are all documented in docker/README.md.
+# docker/README.md documents deployment, backups, the hardening and the known
+# limitations.
 # ─────────────────────────────────────────────────────────────────────────────
 name: asciidocollab-prod
 
 # ─── Shared building blocks ───────────────────────────────────────────────────
 x-logging: &logging
-  # Without rotation a chatty container will eventually fill the host disk.
+  # Without rotation the container logs grow until the host disk is full.
   driver: json-file
   options:
     max-size: "10m"
@@ -27,16 +27,16 @@ x-hardening: &hardening
     - ALL
 
 x-build: &build
-  # Context is the repository root so the build can see the whole workspace.
+  # The repository root: the build needs the whole workspace.
   context: ..
   dockerfile: docker/Dockerfile
 
 services:
   # ─── Database ───────────────────────────────────────────────────────────────
-  # Reachable only on the internal network — no host port is published, so it is
-  # not exposed to the host or the LAN.
+  # Only on the internal network. Do not publish a port: that would expose the
+  # database to the host and the LAN.
   postgres:
-    # Pinned by digest — see the note in docker/Dockerfile on refreshing these.
+    # Pinned by digest; docker/Dockerfile says how to refresh one.
     image: postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
     restart: unless-stopped
     networks: [backend]
@@ -44,8 +44,8 @@ services:
       POSTGRES_USER: asciidocollab
       POSTGRES_DB: asciidocollab
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./docker/generate-secrets.sh first}
-      # Postgres refuses to initialise into a non-empty mount point; keeping the
-      # data one level down lets us mount the parent as a clean named volume.
+      # Postgres refuses to initialise a data directory that is not empty, and a
+      # mount point can hold files such as lost+found, so use a subdirectory.
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -59,10 +59,9 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    # The postgres entrypoint starts as root to chown the data directory and
-    # then drops to the postgres user. These five capabilities are exactly what
-    # that requires — with a bare `cap_drop: ALL` it crash-loops on
-    # "chown: Operation not permitted".
+    # The entrypoint starts as root, takes ownership of the data directory and
+    # then switches to the postgres user. It needs these five capabilities;
+    # without them it crash-loops on "chown: Operation not permitted".
     cap_add:
       - CHOWN
       - DAC_OVERRIDE
@@ -76,15 +75,15 @@ services:
     stop_grace_period: 30s
 
   # ─── Schema application (one-shot) ──────────────────────────────────────────
-  # Runs to completion before api/collab start. NOT restarted: this must run
-  # exactly once per deploy, and a crash-loop against a database is not a
-  # recovery strategy.
+  # Must complete before the services that use the database start. Not restarted:
+  # a failed migration needs a person, and repeating it does not repair the
+  # database.
   #
-  # Runs `prisma migrate deploy`: it applies the reviewed, version-controlled
-  # migrations in packages/db/prisma/migrations/ and never computes a schema diff
-  # of its own, so it cannot silently drop a column. Still take a backup before
-  # any schema change. Databases first created with the older `db push` flow need
-  # a one-time baseline — see "Upgrading" in README.md.
+  # `prisma migrate deploy` applies only the committed migrations in
+  # packages/db/prisma/migrations/. It computes no schema diff of its own, so it
+  # drops a column only if a migration says so. Take a backup before a schema
+  # change. A database first created with `db push` needs a one-time baseline: see
+  # "Upgrading" in README.md.
   migrate:
     build: {<<: *build, target: migrate}
     image: asciidocollab/migrate:latest
@@ -95,8 +94,7 @@ services:
     environment:
       ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:${POSTGRES_PASSWORD}@postgres:5432/asciidocollab?schema=public
     read_only: true
-    # noexec/nosuid: /tmp is the only writable path left in a read-only
-    # container, so deny executing anything dropped there.
+    # noexec: a file written to /tmp cannot be executed.
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=64m
     <<: [*hardening]
@@ -117,60 +115,57 @@ services:
     environment:
       ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:${POSTGRES_PASSWORD}@postgres:5432/asciidocollab?schema=public
 
-      # Public identity. FRONTEND_URL is embedded in password-reset and
-      # invitation emails, so it must be the real public URL.
+      # FRONTEND_URL is embedded in password-reset and invitation emails, so it
+      # must be the real public URL.
       ASCIIDOCOLLAB_API_FRONTEND_URL: https://${ADC_DOMAIN:?run ./docker/generate-secrets.sh first}
       ASCIIDOCOLLAB_API_CORS_ORIGINS: https://${ADC_DOMAIN}
 
-      # TLS is terminated at Caddy, which already issues the HTTP->HTTPS redirect
-      # (308) for public traffic. Leaving the api's own redirect on breaks
-      # internal callers: server-side rendering calls http://api:4000, gets a 301
-      # to https://api:4000, and then fails the TLS handshake against a plaintext
-      # listener (ERR_SSL_WRONG_VERSION_NUMBER).
+      # Must stay off: Caddy terminates TLS and redirects public HTTP traffic to
+      # HTTPS. With the api's own redirect on, web's server rendering calls
+      # http://api:4000, is sent to https://api:4000 and fails the TLS handshake,
+      # because that port speaks plain HTTP.
       ASCIIDOCOLLAB_API_HTTPS_REDIRECT: "false"
 
-      # Whose X-Forwarded-For and X-Forwarded-Proto the api believes: Caddy's and
-      # web's, at their fixed addresses on `edge` (see the network below), and
-      # nobody else's. So rate limits and the audit log key on the client Caddy
-      # worked out, while a neighbour that calls the api directly (mcp) is known by
-      # its own address whatever headers it sends. Web's server rendering calls the
-      # api directly too, and passes on the one address Caddy wrote for the page
-      # request (apps/web/src/lib/api/forwarded-client.ts): without it, every
-      # visitor would share web's address and its per-address limits, so ten
-      # email-confirmation page loads an hour would lock everyone out.
+      # Whose X-Forwarded-For and X-Forwarded-Proto the api believes: only Caddy's and
+      # web's, at their fixed addresses on `edge` (see the network below). Rate limits
+      # and the audit log then use the client address Caddy worked out, and a neighbour
+      # that calls the api directly (mcp) is known by its own address whatever headers
+      # it sends. Web's server rendering also calls the api directly, and passes on the
+      # address Caddy wrote for the page request (apps/web/src/lib/api/forwarded-client.ts).
+      # Without web in this list, all visitors would share web's address and its
+      # per-address limits, so a few of them could lock everyone out.
       ASCIIDOCOLLAB_API_TRUST_PROXY: ${ADC_EDGE_PREFIX:-172.16.103}.2,${ADC_EDGE_PREFIX:-172.16.103}.4
 
-      # The MCP server's fixed address on `edge`. A token exchange or agent call from
-      # it is counted, for failed authentication and the token endpoint's limit, under
-      # the assistant address mcp forwards, so one assistant whose tokens fail cannot
-      # lock out the others. Nothing else on the api believes that address.
+      # The MCP server's fixed address on `edge`. For calls from it, the api counts failed
+      # authentications and token requests under the assistant address mcp forwards, so
+      # one assistant whose tokens fail cannot lock out the others. Nothing else on the
+      # api believes that forwarded address.
       ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES: ${ADC_EDGE_PREFIX:-172.16.103}.3
 
-      # Session security.
       ASCIIDOCOLLAB_AUTH_SESSION_SECRET: ${ASCIIDOCOLLAB_AUTH_SESSION_SECRET:?run ./docker/generate-secrets.sh first}
       ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY: ${ASCIIDOCOLLAB_AUTH_SESSION_ENCRYPTION_KEY:?run ./docker/generate-secrets.sh first}
 
-      # Proves a caller of the agent interface is the MCP server; the same value on mcp below.
-      # Neither starts without it.
+      # Proves that a caller of the agent interface is the MCP server. Must equal the value on
+      # mcp below; neither service starts without it.
       ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET: ${ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET:?run ./docker/generate-secrets.sh again to add it}
 
-      # Shared file storage — MUST be the same volume at the same path as
-      # collab, or collab's startup check fails and live edits would diverge.
+      # Shared file storage. Must be the same volume at the same path as on collab:
+      # otherwise the two write to different files, and collab refuses to start.
       ASCIIDOCOLLAB_STORAGE_PATH: /data/storage
 
-      # Administrator-provided PDF converter extensions, bind-mounted read-only below. Extensions
-      # placed there run in every project member's browser with the same trust as the shipped code —
-      # see docker/pdf-extensions/README.md before adding one.
+      # PDF converter extensions provided by the administrator, bind-mounted read-only below. They run
+      # in every project member's browser with the same trust as the shipped code. Read
+      # docker/pdf-extensions/README.md before adding one.
       ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH: /data/pdf-extensions
 
-      # Internal auth server that collab calls. Containerisation moves this off
-      # loopback, so it is protected by network isolation PLUS mTLS below.
+      # Internal auth server that collab calls. It cannot stay on loopback, because
+      # collab runs in another container; the internal network and mTLS protect it.
       ASCIIDOCOLLAB_COLLAB_INTERNAL_HOST: 0.0.0.0
       ASCIIDOCOLLAB_COLLAB_INTERNAL_TLS_CERT: /run/pki/api.crt
       ASCIIDOCOLLAB_COLLAB_INTERNAL_TLS_KEY: /run/pki/api.key
       ASCIIDOCOLLAB_COLLAB_INTERNAL_TLS_CLIENT_CA: /run/pki/ca.crt
 
-      # Outbound channel to collab's internal edit endpoint: shared secret + mTLS.
+      # Outbound to collab's internal edit endpoint: shared secret + mTLS.
       ASCIIDOCOLLAB_COLLAB_EDIT_URL: https://collab:4003
       ASCIIDOCOLLAB_COLLAB_EDIT_SECRET: ${ASCIIDOCOLLAB_COLLAB_EDIT_SECRET:?run ./docker/generate-secrets.sh first}
       ASCIIDOCOLLAB_COLLAB_EDIT_TLS_CERT: /run/pki/api.crt
@@ -204,8 +199,8 @@ services:
       ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_CLIENT_SECRET: ${ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_CLIENT_SECRET:-}
       ASCIIDOCOLLAB_GIT_OAUTH_BITBUCKET_REDIRECT_URI: https://${ADC_DOMAIN}/api/git/oauth/bitbucket/callback
 
-      # Every other git setting of the api, passed through from docker/.env when set there and left
-      # out (so the documented default applies) when not. See CONFIGURATION.md, "Every git sync setting".
+      # The api's other git settings. One that is set in docker/.env is passed through; one that is not
+      # set keeps its documented default. See CONFIGURATION.md, "Every git sync setting".
       ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_SCOPES:
       ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_AUTHORIZE_URL:
       ASCIIDOCOLLAB_GIT_OAUTH_GITHUB_TOKEN_URL:
@@ -223,9 +218,9 @@ services:
       ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_MAX:
       ASCIIDOCOLLAB_GIT_WEBHOOK_RATE_LIMIT_WINDOW:
 
-      # Limits MCP traffic spends, counted per assistant address mcp forwards; passed
-      # through like the git settings above. See README.md, "LLM agents and MCP". The
-      # upload limit must be the one mcp is given.
+      # Limits on MCP traffic, counted per assistant address mcp forwards; passed through
+      # like the git settings above. See README.md, "LLM agents and MCP". The upload limit
+      # must equal the one on mcp.
       ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES:
       ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX:
       ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_WINDOW:
@@ -242,19 +237,19 @@ services:
       ASCIIDOCOLLAB_AUTH_SMTP_PASSWORD: ${ASCIIDOCOLLAB_AUTH_SMTP_PASSWORD:-}
     volumes:
       - project_storage:/data/storage
-      # Its own certificate and key, and the CA certificate to check the others with. Never the whole
-      # directory: ca.key can mint a certificate for any of them.
+      # Its own certificate and key, and the CA certificate to check the others with. Never mount the
+      # whole directory: ca.key can create a certificate for any service.
       - {type: bind, source: ./pki/ca.crt, target: /run/pki/ca.crt, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: ./pki/api.crt, target: /run/pki/api.crt, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: ./pki/api.key, target: /run/pki/api.key, read_only: true, bind: {create_host_path: false}}
-      # A bind mount, not a baked image path: the whole point is that an administrator can add an
-      # extension without rebuilding. Read-only, because the api only ever scans and reads here.
+      # A bind mount, so an administrator can add an extension without rebuilding the image. Read-only,
+      # because the api never writes here.
       - ./pdf-extensions:/data/pdf-extensions:ro
     healthcheck:
-      # The forwarded-proto header is not strictly needed now that the api's own
-      # httpsRedirect is off, but it is kept so the probe still reports honestly
-      # if that setting is ever turned back on — otherwise the check would start
-      # following a 301 into a failing TLS handshake and report a false failure.
+      # Turning on ASCIIDOCOLLAB_API_HTTPS_REDIRECT makes this probe fail: it is
+      # redirected to https on a port that speaks plain HTTP. The forwarded-proto
+      # header does not prevent that, because the api believes it only from the
+      # addresses in ASCIIDOCOLLAB_API_TRUST_PROXY.
       test:
         - CMD
         - node
@@ -267,8 +262,7 @@ services:
       retries: 5
       start_period: 40s
     read_only: true
-    # noexec/nosuid: /tmp is the only writable path left in a read-only
-    # container, so deny executing anything dropped there.
+    # noexec: a file written to /tmp cannot be executed.
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=64m
     <<: [*hardening]
@@ -287,17 +281,17 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       migrate:  {condition: service_completed_successfully}
-      # collab verifies at startup that it shares storage with the api, which
-      # requires the api to be up and answering.
+      # At startup collab checks that it shares storage with the api, so the api
+      # must already answer.
       api:      {condition: service_healthy}
     environment:
       ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:${POSTGRES_PASSWORD}@postgres:5432/asciidocollab?schema=public
 
-      # Same volume, same path as the api. Do not change one without the other.
+      # Must be the same volume and path as on the api.
       ASCIIDOCOLLAB_STORAGE_PATH: /data/storage
 
-      # Cross-site WebSocket hijacking defence: only pages on this address may
-      # join a document.
+      # Defence against cross-site WebSocket hijacking: only pages on this address
+      # may join a document.
       ASCIIDOCOLLAB_API_FRONTEND_URL: https://${ADC_DOMAIN}
 
       # Outbound to the api's internal auth server, over mTLS.
@@ -306,7 +300,7 @@ services:
       ASCIIDOCOLLAB_COLLAB_API_INTERNAL_TLS_KEY: /run/pki/collab.key
       ASCIIDOCOLLAB_COLLAB_API_INTERNAL_TLS_CA: /run/pki/ca.crt
 
-      # Inbound internal edit server: off loopback, so shared secret + mTLS.
+      # Inbound internal edit server. Not on loopback, so shared secret + mTLS.
       ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_HOST: 0.0.0.0
       ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_SECRET: ${ASCIIDOCOLLAB_COLLAB_EDIT_SECRET}
       ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_TLS_CERT: /run/pki/collab.crt
@@ -319,7 +313,7 @@ services:
       - {type: bind, source: ./pki/collab.crt, target: /run/pki/collab.crt, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: ./pki/collab.key, target: /run/pki/collab.key, read_only: true, bind: {create_host_path: false}}
     healthcheck:
-      # Hocuspocus exposes no HTTP health route, so probe the listening socket.
+      # Hocuspocus has no HTTP health route, so probe the listening socket.
       test:
         - CMD
         - node
@@ -333,8 +327,7 @@ services:
       retries: 5
       start_period: 40s
     read_only: true
-    # noexec/nosuid: /tmp is the only writable path left in a read-only
-    # container, so deny executing anything dropped there.
+    # noexec: a file written to /tmp cannot be executed.
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=64m
     <<: [*hardening]
@@ -342,16 +335,15 @@ services:
     deploy:
       resources:
         limits: {cpus: "2.0", memory: 2G, pids: 512}
-    # Long enough for open documents to flush before the process goes away.
+    # Time for open documents to be saved before the process is killed.
     stop_grace_period: 60s
 
   # ─── Git worker ─────────────────────────────────────────────────────────────
-  # The only service that runs git and talks to GitHub, GitLab or Bitbucket. It is on its own outbound
-  # network, not `edge`: nothing reaches it from outside. The worker refuses every host that is not
-  # allowed; git-worker-egress-policy.md adds the same rule at the network layer.
-  # Only the settings below come from docker/.env. The others (worker identity, concurrency, refresh
-  # intervals, ...) are listed in CONFIGURATION.md, "Git repository sync"; set them in an override
-  # file. Never scale this service with --scale: the copies would share one worker identity.
+  # The only service that runs git and talks to GitHub, GitLab or Bitbucket. It has its own outbound
+  # network and is not on `edge`, so nothing reaches it from outside. The worker refuses every host that
+  # is not allowed; git-worker-egress-policy.md adds the same rule at the network layer.
+  # Never scale this service with --scale: the copies would share one worker identity. CONFIGURATION.md,
+  # "Several git workers", explains how to run a second one.
   git-worker:
     build: {<<: *build, target: git-worker}
     image: asciidocollab/git-worker:latest
@@ -365,7 +357,7 @@ services:
     environment:
       ASCIIDOCOLLAB_DATABASE_URL: postgresql://asciidocollab:${POSTGRES_PASSWORD}@postgres:5432/asciidocollab?schema=public
 
-      # Same volume, same path as the api and collab. Do not change one without the others.
+      # Must be the same volume and path as on the api and collab.
       ASCIIDOCOLLAB_STORAGE_PATH: /data/storage
 
       # Git sync. These must match on the api and the git-worker: the api encrypts each repository
@@ -382,8 +374,8 @@ services:
       # Where providers deliver push notifications. Empty means the worker polls instead.
       ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL: ${ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL:-}
 
-      # Every other git setting of the worker, passed through from docker/.env when set there and left
-      # out (so the documented default applies) when not. See CONFIGURATION.md, "Every git sync setting".
+      # The worker's other git settings. One that is set in docker/.env is passed through; one that is
+      # not set keeps its documented default. See CONFIGURATION.md, "Every git sync setting".
       ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS:
       ASCIIDOCOLLAB_GIT_WORKER_ID:
       ASCIIDOCOLLAB_GIT_WORKER_MAX_CONCURRENT_OPERATIONS:
@@ -408,15 +400,15 @@ services:
       NO_PROXY:
       NODE_USE_ENV_PROXY:
 
-      # Inbound from the api: off loopback, so shared secret + mTLS.
+      # Inbound from the api. Not on loopback, so shared secret + mTLS.
       ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_HOST: 0.0.0.0
       ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_SECRET: ${ASCIIDOCOLLAB_GIT_WORKER_SECRET:?run ./docker/generate-secrets.sh again to add it}
       ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_TLS_CERT: /run/pki/git-worker.crt
       ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_TLS_KEY: /run/pki/git-worker.key
       ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_TLS_CLIENT_CA: /run/pki/ca.crt
 
-      # Outbound to the api's internal server, which renews expiring access tokens: it holds the OAuth
-      # client secrets, so this service needs none of them.
+      # Outbound to the api's internal server, which renews expiring access tokens. The api holds the
+      # OAuth client secrets; do not give them to this service.
       ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_URL: https://api:4001
       ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_CERT: /run/pki/git-worker.crt
       ASCIIDOCOLLAB_GIT_WORKER_API_INTERNAL_TLS_KEY: /run/pki/git-worker.key
@@ -439,7 +431,7 @@ services:
       # Extra CA certificates for self-hosted git servers (ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH).
       - ./git-ca:/run/git-ca:ro
     healthcheck:
-      # The RPC port only accepts mTLS clients, so probe the listening socket.
+      # The RPC port accepts only mTLS clients, so probe the listening socket.
       test:
         - CMD
         - node
@@ -460,7 +452,7 @@ services:
     deploy:
       resources:
         limits: {cpus: "2.0", memory: 2G, pids: 512}
-    # Long enough for a running git operation to finish or record that it was interrupted.
+    # Time for a running git operation to finish or to record that it was interrupted.
     stop_grace_period: 60s
 
   # ─── Web (Next.js) ──────────────────────────────────────────────────────────
@@ -469,27 +461,23 @@ services:
       <<: *build
       target: web
       # No build args: the browser calls the API and collaboration server on the
-      # address of the page it has open, so one image works for any domain. Which
-      # domain is accepted is set at run time by ADC_DOMAIN.
+      # address of the page it has open, so one image works for any domain.
+      # ADC_DOMAIN sets the accepted domain at run time.
     image: asciidocollab/web:latest
     restart: unless-stopped
     networks:
       edge:
-        # Fixed and outside the range Docker hands out, like Caddy's: the api
-        # believes the visitor address server rendering forwards from this address
-        # alone. Caddy is the only way in, and it replaces X-Forwarded-For with the
-        # one address it worked out, so what web forwards is never the browser's.
+        # Fixed and outside the range Docker hands out, because the api trusts the
+        # visitor address that server rendering forwards from here. That address is
+        # never the browser's own claim: requests reach web through Caddy, which
+        # replaces X-Forwarded-For with the address it worked out.
         ipv4_address: ${ADC_EDGE_PREFIX:-172.16.103}.4
     depends_on:
       api: {condition: service_healthy}
     environment:
-      # Read at runtime (unlike NEXT_PUBLIC_*, which is inlined at build time).
-      # Every server-side module — the auth middleware, the session/profile
-      # loader, the project and admin guards, and the email-confirm page —
-      # prefers this, so server rendering talks to the api directly over the
-      # internal network instead of hairpinning out through Caddy and back.
-      # Required: without it, server rendering has no address for the api, because
-      # only a browser has an open page to take one from.
+      # The address of the api for server rendering, read at run time (NEXT_PUBLIC_*
+      # is inlined at build time). Required: only a browser has an open page to take
+      # an address from, so without this the server would call the development address.
       INTERNAL_API_URL: http://api:4000
     healthcheck:
       test:
@@ -504,8 +492,8 @@ services:
       retries: 5
       start_period: 40s
     read_only: true
-    # Next writes its ISR/image cache under .next/cache at runtime.
-    # noexec/nosuid: nothing dropped into either path may be executed.
+    # Next writes its ISR and image cache under .next/cache at run time.
+    # noexec: a file written to either path cannot be executed.
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=64m
       - /app/apps/web/.next/cache:noexec,nosuid,nodev,size=256m
@@ -517,33 +505,33 @@ services:
     stop_grace_period: 30s
 
   # ─── MCP server ─────────────────────────────────────────────────────────────
-  # Serves MCP assistants at /mcp. It is only a client of the agent interface: no
-  # database, no storage, no mTLS channel, so it joins `edge` alone and calls the
-  # api's ordinary listener like web does, proving itself with a shared secret. The
-  # tokens it exchanges live in memory and die with the container.
+  # Serves MCP assistants at /mcp. It is a client of the agent interface: no
+  # database, no storage and no mTLS channel, so it joins `edge` alone. It calls the
+  # api's ordinary listener, like web, and proves itself with a shared secret. The
+  # tokens it exchanges live in memory and are lost when the container stops.
   mcp:
     build: {<<: *build, target: mcp}
     image: asciidocollab/mcp:latest
     restart: unless-stopped
     networks:
       edge:
-        # Fixed and outside the range Docker hands out, like Caddy's: the api counts
-        # failed agent authentications from this address under the assistant
-        # address mcp forwards, and nobody else's.
+        # Fixed and outside the range Docker hands out, because the api trusts it: failed
+        # agent authentications from here, and from nowhere else, are counted under the
+        # assistant address mcp forwards.
         ipv4_address: ${ADC_EDGE_PREFIX:-172.16.103}.3
     depends_on:
       api: {condition: service_healthy}
     environment:
       ASCIIDOCOLLAB_MCP_HOST: 0.0.0.0
       ASCIIDOCOLLAB_MCP_PORT: "4005"
-      # Must equal the api's FRONTEND_URL: the protected resource metadata names it.
+      # Must equal the api's FRONTEND_URL, because the protected resource metadata names it.
       ASCIIDOCOLLAB_MCP_PUBLIC_URL: https://${ADC_DOMAIN:?run ./docker/generate-secrets.sh first}
       ASCIIDOCOLLAB_MCP_AGENT_API_URL: http://api:4000
-      # The same value as the api's: it answers the agent interface to nobody else.
+      # Must equal the api's value: the api answers the agent interface to nobody else.
       ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET: ${ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET:?run ./docker/generate-secrets.sh again to add it}
-      # Caddy writes X-Forwarded-For itself (client_address); it is believed from
-      # Caddy's fixed address alone, so a neighbour on `edge` calling mcp directly
-      # is counted under its own address, whatever it forwards.
+      # Only Caddy's fixed address is believed for X-Forwarded-For. A neighbour on
+      # `edge` that calls mcp directly is counted under its own address, whatever it
+      # forwards.
       ASCIIDOCOLLAB_MCP_TRUST_PROXY: ${ADC_EDGE_PREFIX:-172.16.103}.2
       # Optional; see CONFIGURATION.md, "MCP server". The upload limit must match the api's.
       ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES:
@@ -572,8 +560,7 @@ services:
       retries: 5
       start_period: 20s
     read_only: true
-    # noexec/nosuid: /tmp is the only writable path left in a read-only
-    # container, so deny executing anything dropped there.
+    # noexec: a file written to /tmp cannot be executed.
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=16m
     <<: [*hardening]
@@ -584,20 +571,19 @@ services:
     stop_grace_period: 30s
 
   # ─── Edge proxy: TLS termination, automatic HTTPS, path routing ─────────────
-  # The only service that publishes ports.
+  # The only service that may publish ports.
   caddy:
-    # Pinned by digest — see the note in docker/Dockerfile on refreshing these.
+    # Pinned by digest; docker/Dockerfile says how to refresh one.
     image: caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
     restart: unless-stopped
     networks:
       edge:
-        # Outside the range Docker hands out on `edge`, so no container started
-        # earlier can hold it. The api trusts forwarded headers from it alone.
+        # Fixed and outside the range Docker hands out on `edge`, so no other container
+        # can get it: the api and mcp believe the client address forwarded from here.
         ipv4_address: ${ADC_EDGE_PREFIX:-172.16.103}.2
         aliases:
-          # Safety net. Server rendering calls the api directly via
-          # INTERNAL_API_URL, so nothing depends on this today, but it keeps the
-          # public address resolvable from inside the network.
+          # Makes the public address resolve to this proxy inside the network.
+          # scripts/ci/docker.sh calls the stack through it.
           - ${ADC_DOMAIN:?run ./docker/generate-secrets.sh first}
     ports:
       - "80:80"
@@ -605,23 +591,20 @@ services:
       - "443:443/udp"   # HTTP/3
     environment:
       ADC_DOMAIN: ${ADC_DOMAIN}
-      # Either an email address (Let's Encrypt) or the literal "internal"
-      # (self-signed, for IP/LAN deployments). Never blank — see the Caddyfile.
+      # An email address (Let's Encrypt) or the literal "internal" (self-signed,
+      # for IP/LAN deployments). Never blank; see the Caddyfile.
       ADC_TLS: ${ADC_TLS:?run ./docker/generate-secrets.sh first}
-      # Addresses of proxies in front of this one, space separated. Empty: this is the
-      # outermost proxy, so forwarded headers from anyone are ignored.
+      # Addresses of proxies in front of this one, separated by spaces. Empty means this
+      # is the outermost proxy, and forwarded headers from anyone are ignored.
       ADC_TRUSTED_PROXIES: ${ADC_TRUSTED_PROXIES:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      # ACME account keys and issued certificates. Losing this volume means
-      # re-issuing on every redeploy, which will hit Let's Encrypt rate limits.
+      # ACME account keys and issued certificates. Without this volume every
+      # redeploy requests new certificates and runs into Let's Encrypt rate limits.
       - caddy_data:/data
       - caddy_config:/config
-    # Deliberately NOT gated on web/api being healthy. Server-side rendering
-    # resolves the public domain, which resolves to this proxy — so waiting for
-    # web to be healthy before starting the proxy deadlocks a fresh deploy.
-    # Caddy starts immediately and returns 502 for the few seconds until the
-    # upstreams are listening.
+    # Waits for the upstreams to start, not to be healthy. Caddy answers 502 until
+    # they listen.
     depends_on:
       web: {condition: service_started}
       api: {condition: service_started}
@@ -632,8 +615,8 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-    # Caddy writes only to /data and /config, both named volumes, so its root
-    # filesystem can be read-only like the app services.
+    # Caddy writes only to /data and /config, which are volumes, so its root
+    # filesystem can be read-only.
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=64m
@@ -641,7 +624,7 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    # Binding 80/443 requires this one capability; everything else is dropped.
+    # Needed to bind ports 80 and 443.
     cap_add:
       - NET_BIND_SERVICE
     logging: *logging
@@ -652,29 +635,30 @@ services:
 
 # ─── Networks ─────────────────────────────────────────────────────────────────
 networks:
-  # No external connectivity: the database and the internal api/collab channels
-  # live here and cannot reach, or be reached from, the outside world.
+  # No route to or from the outside. The database and the internal channels between
+  # api, collab and git-worker use this network.
   backend:
     internal: true
-  # Proxy <-> application traffic, plus the outbound access the app needs for
-  # SMTP, ACME, breach-check lookups and reading the page an assistant's program
-  # identifies itself with (HTTPS, only to public addresses). A fixed /24 so Caddy (.2), mcp (.3) and
-  # web (.4) keep the addresses the api and mcp trust; containers get addresses
-  # from the upper half only.
-  # If it collides with a network of the host, set ADC_EDGE_PREFIX in
-  # docker/.env to the first three octets of a free /24.
+  # Traffic between the proxy and the applications, plus outbound access for SMTP,
+  # ACME, breach-check lookups and the page an assistant's program identifies itself
+  # with (HTTPS, only to public addresses). The /24 is fixed because the api and mcp
+  # trust the addresses of Caddy (.2), mcp (.3) and web (.4). Docker hands out only
+  # the upper half, so no other container gets one of them.
+  # If it collides with a network of the host, set ADC_EDGE_PREFIX in docker/.env to
+  # the first three octets of a free /24.
   edge:
     ipam:
       config:
         - subnet: ${ADC_EDGE_PREFIX:-172.16.103}.0/24
           ip_range: ${ADC_EDGE_PREFIX:-172.16.103}.128/25
           gateway: ${ADC_EDGE_PREFIX:-172.16.103}.1
-  # The git-worker's way out to the git providers. Nothing else joins it.
+  # The git-worker's way out to the git providers. No other service may join it.
   git-egress: {}
 
 # ─── Volumes ──────────────────────────────────────────────────────────────────
 # All persistent state. Back up postgres_data, project_storage and
-# git_worker_data together — they reference each other, so a split-time restore will be inconsistent.
+# git_worker_data together: they reference each other, so restoring them from
+# different points in time leaves them inconsistent.
 volumes:
   postgres_data:
   project_storage:
