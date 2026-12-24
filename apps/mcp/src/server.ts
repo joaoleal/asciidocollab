@@ -66,6 +66,8 @@ export interface McpServerSettings {
   readonly sessionlessBodyTimeoutMs?: number;
   /** Longest a request waits for a place to have its body read, in ms; `BODY_WAIT_MS` when left out. */
   readonly bodyWaitMs?: number;
+  /** How long after its client's last request a session that listens may be closed for a new one, in ms; `LISTENING_IDLE_MS` when left out. */
+  readonly listeningIdleMs?: number;
   /** How long an answer waits for a client that does not read it; `ANSWER_PACE` when left out. */
   readonly answerPace?: AnswerPace;
 }
@@ -126,6 +128,12 @@ const MAX_SMALL_BODY_READS = { total: 512, perAddress: 64, perPerson: 8 };
 const SESSIONLESS_BODY_TIMEOUT_MS = 10_000;
 /** An upload over a poor mobile connection keeps to this; one fed a few bytes at a time soon does not. */
 const SESSION_BODY_PACE: BodyPace = { windowMs: 10_000, minBytesPerSecond: 32_768 };
+/**
+ * A session that listens is closed for a new one only when its client has asked nothing for this long. The
+ * stream may be a live client's, or one whose client is gone without the connection having ended: a proxy in
+ * between can keep that open for long. A live one starts a new session when it finds its own gone.
+ */
+const LISTENING_IDLE_MS = 300_000;
 /** Longest a request waits for a place to have its body read, before it is told to come back. */
 const BODY_WAIT_MS = 5000;
 /** Most requests waiting for such a place, in all, from one address and for one person; none of their bodies is read yet. */
@@ -202,6 +210,8 @@ interface Session {
   resources: ResourceController | null;
   lastUsed: number;
   inFlight: number;
+  /** Requests admitted whose body is still being read; they are not in flight yet. */
+  arriving: number;
   streams: number;
   closed: boolean;
   /** Gives back the places this session holds among the opens not yet registered; does nothing after the first call. */
@@ -940,20 +950,44 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   };
 
   /**
+   * Closes the session idle longest among those of one grant or person, to make room for a new one: many
+   * assistants exit without ending theirs. One that only listens goes after every other.
+   *
+   * @param theirs - The sessions to choose from.
+   * @returns False when all are in use, and none was closed.
+   */
+  const closeIdlest = (theirs: readonly Session[]): boolean => {
+    const idleBefore = Date.now() - (settings.listeningIdleMs ?? LISTENING_IDLE_MS);
+    const [idlest] = theirs
+      .filter((session) => session.inFlight === 0 && session.arriving === 0 && session.admissions.size === 0)
+      .filter((session) => session.streams === 0 || session.lastUsed <= idleBefore)
+      .toSorted((a, b) => Math.min(a.streams, 1) - Math.min(b.streams, 1) || a.lastUsed - b.lastUsed);
+    if (idlest === undefined) return false;
+    closeSession(idlest);
+    return true;
+  };
+
+  /**
    * Opens a session for an `initialize` request whose token was shown live.
    *
    * @param shown - The token's exchange, its grant and whose that is.
    * @returns The session, its transport not yet holding a session id.
-   * @throws {Refusal} 503 at the session limits.
+   * @throws {Refusal} 503 at the limit of sessions in all, or while every session of the grant or person is in use.
    */
   const openSession = async (shown: ShownLive): Promise<Session> => {
     const { api, grant, personId } = shown;
     // Each place is taken in the same step as the count it is checked against, and held until the session
     // is registered or the open ends: an open waiting for its transport still counts.
-    const open = [...sessions.values()];
-    const ofGrant = open.filter((session) => session.grantId === grant.grantId).length + openingByGrant.of(grant.grantId);
-    const ofPerson = open.filter((session) => session.personId === personId).length + openingByPerson.of(personId);
-    if (open.length + opening >= settings.maxSessions || ofGrant >= settings.maxSessionsPerGrant || ofPerson >= settings.maxSessionsPerPerson) {
+    const { grantId } = grant;
+    const roomFor = (most: number, begun: number, isTheirs: (session: Session) => boolean): boolean => {
+      const theirs = [...sessions.values()].filter((session) => isTheirs(session));
+      return theirs.length + begun < most || closeIdlest(theirs);
+    };
+    if (
+      sessions.size + opening >= settings.maxSessions ||
+      !roomFor(settings.maxSessionsPerGrant, openingByGrant.of(grantId), (session) => session.grantId === grantId) ||
+      !roomFor(settings.maxSessionsPerPerson, openingByPerson.of(personId), (session) => session.personId === personId)
+    ) {
       api.close();
       throw new Refusal(503);
     }
@@ -994,6 +1028,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
         resources: null,
         lastUsed: Date.now(),
         inFlight: 0,
+        arriving: 0,
         streams: 0,
         closed: false,
         releaseOpening,
@@ -1206,9 +1241,12 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       if (request.method === 'POST') {
         refuseAnnounced(request, bodyLimit);
         const size = announcedSize(request);
+        named.arriving += 1;
         const body = await sessionBodies[size].read({ address: countedAs, person: session.personId }, response, () =>
           readBodyAtPace(request, size === 'small' ? SMALL_BODY_LIMIT : bodyLimit, settings.sessionBodyPace ?? SESSION_BODY_PACE),
-        );
+        ).finally(() => {
+          named.arriving -= 1;
+        });
         parsed = parsedJson(body);
         if (parsed === undefined) {
           sendJson(response, 400, PARSE_ERROR);

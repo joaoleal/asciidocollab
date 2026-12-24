@@ -579,16 +579,19 @@ describe('the MCP server over Streamable HTTP', () => {
     meRoute(h);
     slowMe(h);
 
+    const counts: number[] = [];
     const statuses = await Promise.all(
       Array.from({ length: 20 }, async () => {
         const response = await post(h, h.authHeaders(h.agent(GRANT)));
         await response.arrayBuffer();
+        counts.push(h.mcp.sessionCount());
         return response.status;
       }),
     );
 
-    expect(statuses.filter((status) => status === 200)).toHaveLength(2);
-    expect(statuses.filter((status) => status === 503)).toHaveLength(18);
+    // One started later may take the place of one now idle; never are there more than allowed.
+    expect(Math.max(...counts)).toBe(2);
+    expect(statuses.every((status) => status === 200 || status === 503)).toBe(true);
     expect(h.mcp.sessionCount()).toBe(2);
   });
 
@@ -597,15 +600,18 @@ describe('the MCP server over Streamable HTTP', () => {
     h = await startMcpHarness({ maxSessionsPerGrant: 2, maxBodyReads: { total: 40, perAddress: 40, perPerson: 40 } }, meGateFor(20));
     meRoute(h);
 
+    const counts: number[] = [];
     const opened = Array.from({ length: 20 }, async () => {
       const response = await post(h, h.authHeaders(h.agent(GRANT)));
       await response.arrayBuffer();
+      counts.push(h.mcp.sessionCount());
       return response.status;
     });
     const statuses = await Promise.all(opened);
 
-    expect(statuses.filter((status) => status === 200)).toHaveLength(2);
-    expect(statuses.filter((status) => status === 503)).toHaveLength(18);
+    // One started later may take the place of one now idle; never are there more than allowed.
+    expect(Math.max(...counts)).toBe(2);
+    expect(statuses.every((status) => status === 200 || status === 503)).toBe(true);
     expect(h.mcp.sessionCount()).toBe(2);
   });
 
@@ -614,16 +620,20 @@ describe('the MCP server over Streamable HTTP', () => {
     h = await startMcpHarness({ maxSessionsPerPerson: 2, maxBodyReads: { total: 40, perAddress: 40, perPerson: 40 } }, meGateFor(20));
     meRoute(h);
 
+    const counts: number[] = [];
     const statuses = await Promise.all(
       Array.from({ length: 20 }, async (_, index) => {
         const agent = h.agent(`550e8400-e29b-41d4-a716-4466554407${String(index).padStart(2, '0')}`, undefined, 'person-greedy');
         const response = await post(h, h.authHeaders(agent));
         await response.arrayBuffer();
+        counts.push(h.mcp.sessionCount());
         return response.status;
       }),
     );
 
-    expect(statuses.filter((status) => status === 200)).toHaveLength(2);
+    // One started later may take the place of one now idle; never are there more than allowed.
+    expect(Math.max(...counts)).toBe(2);
+    expect(statuses.every((status) => status === 200 || status === 503)).toBe(true);
     expect(h.mcp.sessionCount()).toBe(2);
   });
 
@@ -1600,18 +1610,21 @@ describe('the MCP server over Streamable HTTP', () => {
       meRoute(h);
       slowMe(h);
 
+      const counts: number[] = [];
       const statuses = await Promise.all(
         Array.from({ length: 12 }, async (_, index) => {
           const response = await post(h, h.authHeaders(h.agent(`550e8400-e29b-41d4-a716-4466554406${String(index).padStart(2, '0')}`, undefined, 'person-greedy')));
           const text = await response.text();
           expect(text + JSON.stringify([...response.headers])).not.toContain('person-greedy');
+          counts.push(h.mcp.sessionCount());
           return response.status;
         }),
       );
       const other = await post(h, h.authHeaders(h.agent(GRANT)));
 
-      expect(statuses.filter((status) => status === 200)).toHaveLength(3);
-      expect(statuses.filter((status) => status === 503)).toHaveLength(9);
+      // One started later may take the place of one now idle; never are there more than allowed.
+      expect(Math.max(...counts)).toBe(3);
+      expect(statuses.every((status) => status === 200 || status === 503)).toBe(true);
       expect(other.status).toBe(200);
       expect(h.mcp.sessionCount()).toBe(4);
     });
@@ -1844,6 +1857,96 @@ describe('the MCP server over Streamable HTTP', () => {
       expect(await answer.text()).toContain('late text');
       expect(ended).toBe(false);
       await reader?.cancel();
+    });
+  });
+
+  describe('at the most sessions a grant or person may hold', () => {
+    it('starts thirty times in a row without ending a session, closing the grant’s own idle ones and nobody else’s', async () => {
+      const other = h.agent(OTHER_GRANT, undefined, 'person-other');
+      const others = { ...h.authHeaders(other), ...(await openSession(h, other)) };
+      const agent = h.agent(GRANT, undefined, 'person-starting');
+      const statuses: number[] = [];
+      for (let start = 0; start < 30; start += 1) {
+        const session = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+        statuses.push(await statusOn(h, session));
+      }
+
+      expect(statuses).toEqual(Array.from({ length: 30 }, () => 200));
+      expect(h.mcp.sessionCount()).toBe(11);
+      expect(await statusOn(h, others)).toBe(200);
+    });
+
+    it('closes the session idle longest, over every grant of a person at their own bound', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxSessionsPerPerson: 2 });
+      meRoute(h);
+      const opened: Record<string, string>[] = [];
+      for (const grant of [GRANT, OTHER_GRANT]) {
+        const agent = h.agent(grant, undefined, 'person-both');
+        opened.push({ ...h.authHeaders(agent), ...(await openSession(h, agent)) });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const [first, second] = opened;
+      await statusOn(h, first ?? {});
+
+      const third = await post(h, h.authHeaders(h.agent('550e8400-e29b-41d4-a716-446655440103', undefined, 'person-both')));
+
+      expect(third.status).toBe(200);
+      expect([await statusOn(h, first ?? {}), await statusOn(h, second ?? {})]).toEqual([200, 404]);
+    });
+
+    it('refuses a start only while every session of the grant is in use, by a request or by a body still arriving', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxSessionsPerGrant: 2 });
+      meRoute(h);
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const calling = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const sending = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const call = post(h, calling, readFile(1));
+      const upload = request(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...sending, 'content-length': '100' } });
+      upload.on('error', () => undefined);
+      upload.write('{');
+      await until(() => reads.begun === 1);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      const whileInUse = await post(h, h.authHeaders(agent));
+      reads.release();
+      const answer = await call;
+      await answer.text();
+      const afterwards = await post(h, h.authHeaders(agent));
+      upload.destroy();
+
+      expect([whileInUse.status, afterwards.status]).toEqual([503, 200]);
+      expect(h.mcp.sessionCount()).toBe(2);
+    });
+
+    it('spares a session that listens while its client used it lately, and closes one that only listens after the others', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxSessionsPerGrant: 2, listeningIdleMs: 500 });
+      meRoute(h);
+      const agent = h.agent(GRANT);
+      const listen = async () => {
+        const session = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+        const stream = await fetch(h.localUrl, { headers: { ...session, accept: 'text/event-stream' } });
+        return { session, stream };
+      };
+      const first = await listen();
+      const quiet = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+
+      const second = await listen();
+      const spared = await statusOn(h, first.session);
+      const closed = await statusOn(h, quiet);
+      const bothListen = await post(h, h.authHeaders(agent));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await statusOn(h, second.session);
+      const later = await post(h, h.authHeaders(agent));
+      const ended = await first.stream.text();
+
+      expect([spared, closed, bothListen.status, later.status]).toEqual([200, 404, 503, 200]);
+      expect(ended).not.toContain('error');
+      expect([await statusOn(h, first.session), await statusOn(h, second.session)]).toEqual([404, 200]);
+      await second.stream.body?.cancel();
     });
   });
 

@@ -1083,6 +1083,9 @@ It serves 8 requests at once on a session (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQ
 Each holds its answer in memory until the assistant has read it, so raise these with the container's memory in mind. The
 connection of an assistant that stops reading for 30 seconds is closed.
 
+An assistant that starts when its connection holds 10 sessions already (`ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_GRANT`), or
+its person 50, takes the place of the one of theirs idle longest, and gets `503` only when all are in use.
+
 Its limits (sessions, sessions per grant and per person, requests in progress per session and per person, subscriptions, idle time, stream age, failed
 authentications, bodies read at once) are listed with their defaults in `.env.example`.
 

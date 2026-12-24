@@ -62,7 +62,12 @@
   answer waiting 30 seconds, and 1 second more for each 32 KiB of it, without its client reading on has its connection
   closed. A listening stream with nothing to say is not touched.
 - Sessions are bounded in all, per grant and per person (`ASCIIDOCOLLAB_MCP_MAX_SESSIONS`, `…_PER_GRANT`,
-  `…_PER_PERSON`; 1000, 10 and 50): past any of them an `initialize` answers `503`. The person is the `personId` of the
+  `…_PER_PERSON`; 1000, 10 and 50). An `initialize` past the grant's or person's bound closes the one of their own sessions idle longest,
+  since many assistants exit without `DELETE`, and answers `503` only when all are in use: a request in progress, its
+  body still arriving or its token being shown live. A session whose only open request is its listening stream goes
+  after those with none, and only once its client has asked nothing for 5 minutes: the client may be gone with its
+  connection still open at a proxy, and a live one gets `404` and starts a new session. Past the bound in all, `503`.
+  Nobody's session is closed for another person. The person is the `personId` of the
   exchange answer, used only to count; an answer without one is refused (`502`).
 - Wherever a client address is counted here, an IPv6 one counts as its /64.
 - Each tool result starts with the `changes` notice when the agent API returned one (US7 scenario 3).

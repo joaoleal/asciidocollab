@@ -62,6 +62,10 @@ session (8) and per person (32), a batch by its messages, until the answer is ou
 have ended (`holdPlaces` in `src/server.ts`). `src/answers.ts` closes the connection of a client that stops reading. It
 watches the bytes the socket took: a socket timeout is put off by whatever the client sends.
 
+**Sessions make room.** Assistants exit without ending their session, so an open at the grant's or person's limit closes
+the one of theirs idle longest (`closeIdlest`), a listening one last and only 5 minutes after its client's last request;
+`503` only when all are in use, or at the limit in all. Never close another person's session to make room.
+
 **Client address.** Failures are counted, and the API told, under the first `X-Forwarded-For` entry only when the
 peer connects from an address in `trustedProxies` (Caddy's fixed one in `docker/`); from anyone else, under the
 peer's own address. There is no "trust every caller" setting: a neighbour on the network could then pick its address.
