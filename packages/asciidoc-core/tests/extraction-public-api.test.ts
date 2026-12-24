@@ -553,6 +553,13 @@ describe('renderGatingAttributes', () => {
     );
   });
 
+  test('an option does not replace what the HTML render sets over it, and does decide the PDF render', () => {
+    const options = new Map([['stem', 'latexmath']]);
+    expect(renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, options).get('stem')).toBe('');
+    expect(renderGatingAttributes(PDF_RENDER_INTRINSIC_ATTRIBUTES, options).get('stem')).toBe('latexmath');
+    expect(renderGatingAttributes(PDF_RENDER_INTRINSIC_ATTRIBUTES, options).has('showtitle')).toBe(false);
+  });
+
   test('a PDF render that no option gives a doctype is gated as the article it renders', () => {
     const gating = renderGatingAttributes(PDF_RENDER_INTRINSIC_ATTRIBUTES, new Map([['print', '']]));
     expect(gating.get('doctype')).toBe('article');

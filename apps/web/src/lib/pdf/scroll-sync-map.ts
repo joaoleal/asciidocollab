@@ -57,44 +57,26 @@ export function buildAssembledLineToSource(snapshot: ProjectSnapshot): Assembled
 }
 
 /**
- * Build the assembled-line→source provenance map for an OPEN-FILE-rooted assembly — the coordinate space
- * the HTML preview worker keys its `data-source-line` attributes in (it assembles rooted at the open file,
- * not the main document). Used to reverse a clicked block's `data-source-line` back to its `{path,
- * sourceLine}` so the editor can jump there, including into an included file when include bodies are shown.
- *
- * @param openPath - The project-relative path of the previewed open file (the assembly root).
- * @param readFile - Reads a project file's content by path, or null when unavailable.
- * @param showIncludes - Whether include bodies are expanded inline (must match the preview's setting).
- * @returns The assembled-line→source provenance map, or null when the assembler produced none.
- */
-export function buildOpenFileLineToSource(
-  openPath: string,
-  readFile: (path: string) => string | null,
-  showIncludes: boolean,
-): AssembledLineToSource | null {
-  const assembled = assembleIncludes(openPath, readFile, { showIncludes, withSourceMap: true });
-  return assembled.sourceMap?.lineToSource ?? null;
-}
-
-/**
  * Whether a target file is part of the include tree rooted at `rootPath`: it IS the root, or the
  * assembled document (include-expanded from the root) contains at least one line originating in it. Used
  * to decide whether the open file belongs to the configured main document — if it does not, the preview
- * renders it on its own instead of showing the unrelated main document. Mirrors the outline's reachability
- * check (assemble from the root, look for the target path in the provenance map) so the two agree.
+ * renders it on its own instead of showing the unrelated main document. The renderers open different
+ * conditional regions, so a file can belong to the tree of one and not of the other.
  *
  * @param rootPath - The project-relative path of the render root (the configured main document).
  * @param readFile - Reads a project file's content by path, or null when unavailable.
  * @param targetPath - The project-relative path to test for membership.
+ * @param seedAttributes - What the renderer in question sets before the root document.
  * @returns True when the target belongs to the root's include tree.
  */
 export function isPathInAssembledTree(
   rootPath: string,
   readFile: (path: string) => string | null,
   targetPath: string,
+  seedAttributes: ReadonlyMap<string, string>,
 ): boolean {
   if (targetPath === rootPath) return true;
-  const assembled = assembleIncludes(rootPath, readFile, { withSourceMap: true });
+  const assembled = assembleIncludes(rootPath, readFile, { seedAttributes, withSourceMap: true });
   const lineToSource = assembled.sourceMap?.lineToSource;
   return lineToSource !== undefined && lineToSource.some((entry) => entry.path === targetPath);
 }

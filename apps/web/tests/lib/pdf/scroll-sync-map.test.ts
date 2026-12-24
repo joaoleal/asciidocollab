@@ -2,11 +2,11 @@ import type { ProjectSnapshot, PdfSourceMap } from '@asciidocollab/asciidoc-pdf'
 import {
   buildAssembledLineToSource,
   buildAssembledScrollContext,
-  buildOpenFileLineToSource,
   isPathInAssembledTree,
   liftSourceMapToBlockStarts,
   openLineToAssembledLine,
 } from '@/lib/pdf/scroll-sync-map';
+import { htmlIncludeSeed, htmlRenderAttributes, pdfIncludeSeed } from '@/lib/asciidoc/render-start-attributes';
 import type { SourceMapEntry } from '@/workers/assemble-includes';
 
 // ---------------------------------------------------------------------------
@@ -33,9 +33,12 @@ const entry = (path: string, sourceLine: number): SourceMapEntry => ({ path, sou
 
 const read = (files: Record<string, string>) => (path: string) => files[path] ?? null;
 
+const HTML_SEED = htmlIncludeSeed(htmlRenderAttributes());
+const PDF_SEED = pdfIncludeSeed(new Map());
+
 describe('isPathInAssembledTree', () => {
   it('is true for the root path itself (no assembly needed)', () => {
-    expect(isPathInAssembledTree('main.adoc', () => null, 'main.adoc')).toBe(true);
+    expect(isPathInAssembledTree('main.adoc', () => null, 'main.adoc', HTML_SEED)).toBe(true);
   });
 
   it('is true for a file the root reaches through an include directive', () => {
@@ -43,7 +46,7 @@ describe('isPathInAssembledTree', () => {
       'main.adoc': '= Title\n\ninclude::chapters/one.adoc[]\n',
       'chapters/one.adoc': '== One\n\nBody.\n',
     };
-    expect(isPathInAssembledTree('main.adoc', read(files), 'chapters/one.adoc')).toBe(true);
+    expect(isPathInAssembledTree('main.adoc', read(files), 'chapters/one.adoc', HTML_SEED)).toBe(true);
   });
 
   it('is true for a transitively included file (include of an include)', () => {
@@ -52,7 +55,7 @@ describe('isPathInAssembledTree', () => {
       'a.adoc': 'include::b.adoc[]\n',
       'b.adoc': 'Leaf.\n',
     };
-    expect(isPathInAssembledTree('main.adoc', read(files), 'b.adoc')).toBe(true);
+    expect(isPathInAssembledTree('main.adoc', read(files), 'b.adoc', HTML_SEED)).toBe(true);
   });
 
   it('is false for a file the root never includes', () => {
@@ -61,7 +64,31 @@ describe('isPathInAssembledTree', () => {
       'chapters/one.adoc': '== One\n',
       'orphan.adoc': '= Orphan\n',
     };
-    expect(isPathInAssembledTree('main.adoc', read(files), 'orphan.adoc')).toBe(false);
+    expect(isPathInAssembledTree('main.adoc', read(files), 'orphan.adoc', HTML_SEED)).toBe(false);
+  });
+
+  it('follows the renderer through a region only one of them opens', () => {
+    const files = {
+      'main.adoc': 'ifdef::backend-html5[]\ninclude::web.adoc[]\nendif::[]\nifdef::backend-pdf[]\ninclude::print.adoc[]\nendif::[]\n',
+      'web.adoc': 'Web.\n',
+      'print.adoc': 'Print.\n',
+    };
+    expect(isPathInAssembledTree('main.adoc', read(files), 'web.adoc', HTML_SEED)).toBe(true);
+    expect(isPathInAssembledTree('main.adoc', read(files), 'print.adoc', HTML_SEED)).toBe(false);
+    expect(isPathInAssembledTree('main.adoc', read(files), 'web.adoc', PDF_SEED)).toBe(false);
+    expect(isPathInAssembledTree('main.adoc', read(files), 'print.adoc', PDF_SEED)).toBe(true);
+  });
+
+  it('follows a render option an ifeval reads', () => {
+    const files = {
+      'main.adoc': 'ifeval::["{doctype}" == "book"]\ninclude::part.adoc[]\nendif::[]\n',
+      'part.adoc': 'Part.\n',
+    };
+    const book = { doctype: 'book@' };
+    expect(isPathInAssembledTree('main.adoc', read(files), 'part.adoc', HTML_SEED)).toBe(false);
+    expect(isPathInAssembledTree('main.adoc', read(files), 'part.adoc', PDF_SEED)).toBe(false);
+    expect(isPathInAssembledTree('main.adoc', read(files), 'part.adoc', htmlIncludeSeed(htmlRenderAttributes(book)))).toBe(true);
+    expect(isPathInAssembledTree('main.adoc', read(files), 'part.adoc', pdfIncludeSeed(new Map(Object.entries(book))))).toBe(true);
   });
 });
 
@@ -111,41 +138,6 @@ describe('buildAssembledLineToSource', () => {
     // A root path with no matching file yields an assembly whose only content is the unresolved-root
     // marker; the map is still an array, so this asserts the helper degrades to a value, never throws.
     expect(() => buildAssembledLineToSource(snapshot({ rootPath: 'absent.adoc' }))).not.toThrow();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// buildOpenFileLineToSource.
-// ---------------------------------------------------------------------------
-
-describe('buildOpenFileLineToSource', () => {
-  it('roots the provenance map at the OPEN file, not the main document', () => {
-    const files = {
-      'main.adoc': '= Title\n\ninclude::child.adoc[]\n',
-      'child.adoc': '= Child\n\nChild body.\n',
-    };
-    // Preview is rooted at the child (the open file); its first assembled line traces to the child.
-    const map = buildOpenFileLineToSource('child.adoc', read(files), false);
-    expect(map?.[0]).toEqual({ path: 'child.adoc', sourceLine: 1 });
-  });
-
-  it('attributes included lines to the included file when include bodies are shown', () => {
-    const files = {
-      'open.adoc': 'Intro.\n\ninclude::part.adoc[]\n',
-      'part.adoc': 'From the part.\n',
-    };
-    const map = buildOpenFileLineToSource('open.adoc', read(files), true);
-    expect(map?.some((provenance) => provenance.path === 'part.adoc')).toBe(true);
-  });
-
-  it('keeps every line attributed to the open file when include bodies are hidden', () => {
-    const files = {
-      'open.adoc': 'Intro.\n\ninclude::part.adoc[]\n',
-      'part.adoc': 'From the part.\n',
-    };
-    const map = buildOpenFileLineToSource('open.adoc', read(files), false);
-    // With bodies hidden, no assembled line originates from the included file — nothing to click into.
-    expect(map?.every((provenance) => provenance.path === 'open.adoc')).toBe(true);
   });
 });
 

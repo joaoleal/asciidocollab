@@ -22,13 +22,20 @@ const BLOCK_ATTR_LINE_RE = /^\[.+]$/;
  *
  * @param sourceLines - The document split into lines (0-based array of 1-based source lines).
  * @param lineNumber - The block's 1-based Asciidoctor source line (its delimiter/content line).
+ * @param origins - The file each line came from, when the lines hold the content of several. The walk then
+ *   stays in the block's own file: an anchor above an `include::` is not where the included block begins.
  * @returns The 1-based line of the topmost contiguous metadata line, or `lineNumber` when there is none.
  */
-export function blockStartLine(sourceLines: readonly string[], lineNumber: number): number {
+export function blockStartLine(
+  sourceLines: readonly string[],
+  lineNumber: number,
+  origins?: readonly { readonly path: string }[],
+): number {
+  const ownFile = origins?.[lineNumber - 1]?.path;
   let start = lineNumber;
   for (let above = lineNumber - 1; above >= 1; above -= 1) {
     const text = sourceLines[above - 1];
-    if (text === undefined) break;
+    if (text === undefined || origins?.[above - 1]?.path !== ownFile) break;
     const trimmed = text.trim();
     if (BLOCK_TITLE_LINE_RE.test(trimmed) || BLOCK_ATTR_LINE_RE.test(trimmed)) {
       start = above;

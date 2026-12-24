@@ -78,10 +78,12 @@ const DIAGRAM_WARNING_CODE: Record<DiagramWarning['code'], DiagnosticCode> = {
  * engine is a (non-fatal) warning. The block's source line, when known, rides in the resource label.
  *
  * @param warning - One per-diagram warning returned by the client renderer.
- * @param filePath - The previewed file's path, used as the resource label (defaults to "diagram").
+ * @param openFilePath - The previewed file's path, for a warning that names no file of its own (defaults
+ *   to "diagram").
  * @returns The equivalent render diagnostic for the shared diagnostics panel.
  */
-function toPreviewDiagnostic(warning: DiagramWarning, filePath = 'diagram'): RenderDiagnostic {
+function toPreviewDiagnostic(warning: DiagramWarning, openFilePath = 'diagram'): RenderDiagnostic {
+  const filePath = warning.sourceFile ?? openFilePath;
   return {
     severity: warning.code === 'render-failed' ? 'error' : 'warning',
     code: DIAGRAM_WARNING_CODE[warning.code],
@@ -238,12 +240,12 @@ interface AsciiDocPreviewProperties {
   onOpenInclude?: (path: string) => void;
   /**
    * Called when the user clicks a rendered block (not a link) so the editor can reveal that block's
-   * source. Receives the block's `data-source-line` — a line in the ASSEMBLED (open-file-rooted)
-   * document the worker converts; the layout reverse-maps it to a `{file, line}` and jumps there.
+   * source. The render writes on each block where it came from, so nothing has to be mapped back.
    *
-   * @param assembledLine - The clicked block's 1-based assembled-document line.
+   * @param line - The block's 1-based line in the file it came from.
+   * @param path - That file's project-relative path, or undefined when the render knew only one file.
    */
-  onNavigateToSource?: (assembledLine: number) => void;
+  onNavigateToSource?: (line: number, path: string | undefined) => void;
   /**
    * Called when the user toggles the show-included-files control; when provided, the control renders.
    *
@@ -569,7 +571,9 @@ export function AsciiDocPreview({
       const sourced = event.target.closest('[data-source-line]');
       if (sourced instanceof HTMLElement && !isSelectionDragClick(sourced)) {
         const line = Number(sourced.dataset['sourceLine']);
-        if (Number.isFinite(line) && line > 0) onNavigateToSourceReference.current?.(line);
+        if (Number.isFinite(line) && line > 0) {
+          onNavigateToSourceReference.current?.(line, sourced.dataset['sourceFile']);
+        }
       }
     };
 

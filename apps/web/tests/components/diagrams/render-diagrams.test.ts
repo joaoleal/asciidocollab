@@ -126,6 +126,7 @@ describe('renderDiagrams', () => {
     const container = document.createElement('div');
     container.append(makePlaceholder('mermaid', 'boom', 2).firstElementChild!);
     container.append(makePlaceholder('graphviz', 'digraph { a }', 3).firstElementChild!);
+    container.querySelector('.adc-diagram')?.setAttribute('data-source-file', 'part.adoc');
 
     const renderMermaid = jest.fn().mockRejectedValue(new Error('parse error'));
     const renderGraphviz = jest.fn().mockResolvedValue(okSvg('graphviz'));
@@ -135,6 +136,7 @@ describe('renderDiagrams', () => {
     expect(result.rendered).toBe(1);
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toMatchObject({ engine: 'mermaid', code: 'render-failed', sourceLine: 2 });
+    expect(result.warnings[0].sourceFile).toBe('part.adoc');
     const placeholders = container.querySelectorAll('.adc-diagram');
     expect(placeholders[0].querySelector('svg')).toBeNull(); // failed one
     expect(placeholders[1].querySelector('svg')).not.toBeNull(); // neighbour rendered

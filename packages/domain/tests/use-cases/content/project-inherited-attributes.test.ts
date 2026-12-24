@@ -41,6 +41,14 @@ describe('projectInheritedAttributes', () => {
     expect(inherited.get('part')?.get('lang')).toBe('en');
   });
 
+  it.each(['stem', 'showtitle'])('follows an include the HTML preview opens because it sets %s', (name) => {
+    const documents = [
+      document('main', 'main.adoc', `:idprefix: sec-\nifdef::${name}[]\ninclude::child.adoc[]\nendif::[]\n`),
+      document('child', 'child.adoc', '== Child\n'),
+    ];
+    expect(projectInheritedAttributes(documents, 'main').get('child')?.get('idprefix')).toBe('sec-');
+  });
+
   it('does not walk an include whose target escapes the project sandbox', () => {
     const documents = [
       document('main', 'main.adoc', ':lang: en\ninclude::../outside.adoc[]\n'),

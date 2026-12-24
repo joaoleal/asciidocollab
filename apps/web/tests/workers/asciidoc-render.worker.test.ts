@@ -44,6 +44,8 @@ import {
   APP_RENDER_DEFAULT_ATTRIBUTES,
   withAppRenderDefaults,
 } from '@/lib/asciidoc/render-app-defaults';
+import { htmlIncludeSeed, htmlRenderAttributes } from '@/lib/asciidoc/render-start-attributes';
+import { isPathInAssembledTree } from '@/lib/pdf/scroll-sync-map';
 import type { RenderRequest } from '@/workers/render-protocol';
 // Type-only, so the import is erased and does not defeat the `jest.doMock` the security tests install
 // over this same module.
@@ -92,6 +94,31 @@ async function sendMessage(data: RenderRequest): Promise<void> {
   }
 }
 
+// The engine is a double, so it reads the titles off the text it is handed, as the engine does: the
+// first line that is no attribute entry is the header when it is a title, and any later title is a
+// section with an id and a class. Only the header's <h1> has neither.
+async function renderTitles(files: Record<string, string>, projectAttributes: Record<string, string> = {}): Promise<string> {
+  mockLoad.mockImplementationOnce(async (source: string) => {
+    const lines = source.split('\n');
+    const first = lines.findIndex((line) => line !== '' && !line.startsWith(':'));
+    const titles = lines.flatMap((line, index) => (line.startsWith('= ') ? [{ index, text: line.slice(2) }] : []));
+    const blocks = titles.map(({ index, text }) => makeBlock({
+      lineNumber: index + 1, id: index === first ? null : `_${text.toLowerCase()}`, context: 'section', level: 0,
+    }));
+    return {
+      findBy: () => blocks,
+      getAttribute: mockGetAttribute,
+      getHeader: () => blocks.find((_, position) => titles[position].index === first),
+      convert: async () => titles
+        .map(({ index, text }) => (index === first ? `<h1>${text}</h1>` : `<h1 id="_${text.toLowerCase()}" class="sect0">${text}</h1>`))
+        .join(''),
+    };
+  });
+  require('@/workers/asciidoc-render.worker');
+  await sendMessage({ requestId: 307, content: files['main.adoc'], openFileId: 'main.adoc', files, projectAttributes });
+  return postMessageMock.mock.calls[0][0].html;
+}
+
 describe('asciidoc-render.worker', () => {
   beforeEach(() => {
     jest.resetModules();
@@ -120,7 +147,13 @@ describe('asciidoc-render.worker', () => {
     // answers `null` — not `undefined` — for an attribute that is unset or was never set, which is what
     // the worker's own guard is written against.
     mockGetAttribute.mockReturnValue(null);
-    mockLoad.mockResolvedValue({ findBy: mockFindBy, convert: mockConvert, getAttribute: mockGetAttribute });
+    // The header is one of the blocks the walk returns: here, the title line a fixture puts first.
+    mockLoad.mockResolvedValue({
+      findBy: mockFindBy,
+      convert: mockConvert,
+      getAttribute: mockGetAttribute,
+      getHeader: () => mockFindBy.mock.results.at(-1)?.value[0],
+    });
   });
 
   // (a) ok=true with data-source-line injected for blocks that have IDs
@@ -2238,6 +2271,218 @@ describe('asciidoc-render.worker', () => {
       // mock does not correspond to a specific line of the real assembly. Pinning a number derived from a
       // fixture's guess would test the guess, not the behaviour.
       expect(html).not.toContain('data-source-line="7"');
+    });
+
+    it('names the exact line of a block below an include that a render option and an inherited value open', async () => {
+      const files = {
+        'main.adoc': ':edition: second\n\ninclude::ch.adoc[leveloffset=+1]\n',
+        'ch.adoc': [
+          '== Chapter', '',
+          'ifeval::["{doctype}" == "book"]', 'include::part.adoc[]', 'endif::[]',
+          'ifeval::["{edition}" == "second"]', 'include::part.adoc[]', 'endif::[]', '',
+          'Target.', '',
+        ].join('\n'),
+        'part.adoc': 'one\n\nInside.\n',
+      };
+      // The engine is a double, so it answers with the lines the assembled text really has.
+      mockLoad.mockImplementationOnce(async (source: string) => {
+        const lines = source.split('\n');
+        mockFindBy.mockReturnValueOnce([
+          makeBlock({ lineNumber: lines.lastIndexOf('Inside.') + 1, id: 'inside' }),
+          makeBlock({ lineNumber: lines.indexOf('Target.') + 1, id: 'target' }),
+        ]);
+        return { findBy: mockFindBy, convert: mockConvert, getAttribute: mockGetAttribute };
+      });
+      mockConvert.mockResolvedValueOnce('<p id="inside">Inside.</p><p id="target">Target.</p>');
+      require('@/workers/asciidoc-render.worker');
+      await sendMessage({
+        requestId: 303, content: files['ch.adoc'], rootFileId: 'main.adoc', openFileId: 'ch.adoc', files,
+        showIncludes: true, projectAttributes: { doctype: 'book@' },
+      });
+
+      expect(mockLoad.mock.calls[0][0].split('Inside.')).toHaveLength(3);
+      const html = postMessageMock.mock.calls[0][0].html as string;
+      expect(html).toContain('id="inside" data-source-line="3" data-source-file="part.adoc"');
+      expect(html).toContain('id="target" data-source-line="10" data-source-file="ch.adoc"');
+    });
+
+    it('expands the main document as the check for what belongs to it does', async () => {
+      const files = {
+        'main.adoc': [
+          'ifdef::backend-html5[]', 'include::a.adoc[]', 'endif::[]',
+          'ifdef::backend-pdf[]', 'include::b.adoc[]', 'endif::[]',
+          'ifeval::["{doctype}" == "book"]', 'include::c.adoc[]', 'endif::[]',
+          'ifdef::stem,showtitle[]', 'include::d.adoc[]', 'endif::[]', '',
+        ].join('\n'),
+        'a.adoc': 'A\n', 'b.adoc': 'B\n', 'c.adoc': 'C\n', 'd.adoc': 'D\n',
+      };
+      const projectAttributes = withAppRenderDefaults({ doctype: 'book@' });
+      require('@/workers/asciidoc-render.worker');
+      await sendMessage({ requestId: 304, content: files['main.adoc'], openFileId: 'main.adoc', files, projectAttributes });
+
+      const rendered = new Set(String(mockLoad.mock.calls[0][0]).split('\n'));
+      const seed = htmlIncludeSeed(htmlRenderAttributes(projectAttributes));
+      const readFile = (path: string) => Object.entries(files).find(([name]) => name === path)?.[1] ?? null;
+      const inTree = (path: string) => isPathInAssembledTree('main.adoc', readFile, path, seed);
+      expect(['A', 'B', 'C', 'D'].filter((line) => rendered.has(line))).toEqual(['A', 'C', 'D']);
+      expect(['a.adoc', 'b.adoc', 'c.adoc', 'd.adoc'].filter((path) => inTree(path))).toEqual(['a.adoc', 'c.adoc', 'd.adoc']);
+    });
+
+    it.each(['stem', 'showtitle'])('a chapter the preview includes because it sets %s inherits its scope and heading offset', async (name) => {
+      const files = {
+        'main.adoc': `:edition: second\n\nifdef::${name}[]\ninclude::ch.adoc[leveloffset=+1]\nendif::[]\n`,
+        'ch.adoc': '== Chapter\n',
+      };
+      require('@/workers/asciidoc-render.worker');
+      await sendMessage({ requestId: 305, content: files['ch.adoc'], rootFileId: 'main.adoc', openFileId: 'ch.adoc', files });
+
+      expect(mockLoad.mock.calls[0][1].attributes).toMatchObject({ edition: 'second@', leveloffset: '1@' });
+    });
+
+    describe('titles of several files in one document', () => {
+      it('a book title and each included part name their own file and line', async () => {
+        const html = await renderTitles({
+          'main.adoc': '= Book\n\ninclude::a.adoc[]\n\ninclude::b.adoc[]\n',
+          'a.adoc': '= Alpha\n\nOne.\n',
+          'b.adoc': '// The second part.\n\n= Beta\n\nTwo.\n',
+        }, { doctype: 'book@' });
+        expect(html).toContain('<h1 data-source-line="1" data-source-file="main.adoc">Book</h1>');
+        expect(html).toContain('<h1 id="_alpha" data-source-line="1" data-source-file="a.adoc" class="sect0">');
+        expect(html).toContain('<h1 id="_beta" data-source-line="3" data-source-file="b.adoc" class="sect0">');
+      });
+
+      it('an article title keeps its own file when an included file has a title too', async () => {
+        const html = await renderTitles({
+          'main.adoc': '= Article\n\nIntro.\n\ninclude::a.adoc[]\n',
+          'a.adoc': '= Alpha\n\nOne.\n',
+        });
+        expect(html).toContain('<h1 data-source-line="1" data-source-file="main.adoc">Article</h1>');
+        expect(html).toContain('<h1 id="_alpha" data-source-line="1" data-source-file="a.adoc" class="sect0">');
+      });
+
+      it('an included title in a file without one names the included file', async () => {
+        const html = await renderTitles({
+          'main.adoc': 'Intro.\n\ninclude::a.adoc[]\n',
+          'a.adoc': '\n= Alpha\n\nOne.\n',
+        });
+        expect(html).toBe('<h1 id="_alpha" data-source-line="2" data-source-file="a.adoc" class="sect0">Alpha</h1>');
+      });
+    });
+
+    // Each fixture marks the block's own line; the engine reports that line of the assembled text.
+    it.each([
+      {
+        name: 'a part heading under an anchor of the including file', context: 'section', level: 0, own: '= Part',
+        main: '= Book\n\n[[p1]]\ninclude::part.adoc[]\n', part: '= Part\n\nText.\n', file: 'part.adoc', line: 1, lead: 'main.adoc:3',
+      },
+      {
+        name: 'a chapter heading under a role of the including file', context: 'section', level: 1, own: '== Chapter',
+        main: '= Book\n\n[.wide]\ninclude::part.adoc[]\n', part: '== Chapter\n\nText.\n', file: 'part.adoc', line: 1, lead: 'main.adoc:3',
+      },
+      {
+        name: 'a block whose own title is in the included file too', context: 'listing', level: null, own: '----',
+        main: '= Book\n\n[[p1]]\ninclude::part.adoc[]\n', part: '.Listing\n----\nx\n----\n', file: 'part.adoc', line: 1, lead: 'main.adoc:3',
+      },
+      {
+        name: 'a block of the including file under a title the included file ends with', context: 'example', level: null, own: '====',
+        main: '= Book\n\ninclude::part.adoc[]\n====\nx\n====\n', part: 'Text.\n\n.Example', file: 'main.adoc', line: 4, lead: 'part.adoc:3',
+      },
+    ])('names the file and line of $name', async ({ context, level, own, main, part, file, line, lead }) => {
+      mockLoad.mockImplementationOnce(async (source: string) => ({
+        findBy: () => [makeBlock({ lineNumber: source.split('\n').indexOf(own) + 1, id: 'it', context, level })],
+        convert: async () => '<div id="it"></div>',
+        getAttribute: mockGetAttribute,
+        getHeader: () => null,
+      }));
+      require('@/workers/asciidoc-render.worker');
+      await sendMessage({
+        requestId: 309, content: main, openFileId: 'main.adoc', files: { 'main.adoc': main, 'part.adoc': part },
+      });
+      expect(postMessageMock.mock.calls[0][0].html).toBe(
+        `<div id="it" data-source-line="${line}" data-source-file="${file}" data-source-lead="${lead}"></div>`,
+      );
+    });
+
+    it('begins a block at its own title when an included attribute line stands between them', async () => {
+      const files = {
+        'main.adoc': '= Book\n\nText.\n\n.My table\ninclude::attributes.adoc[]\n|===\n|x\n|===\n',
+        'attributes.adoc': '[cols="1"]',
+      };
+      mockLoad.mockImplementationOnce(async (source: string) => ({
+        findBy: () => [makeBlock({ lineNumber: source.split('\n').indexOf('|===') + 1, id: 'it', context: 'table' })],
+        convert: async () => '<table id="it"></table>',
+        getAttribute: mockGetAttribute,
+      }));
+      require('@/workers/asciidoc-render.worker');
+      await sendMessage({ requestId: 313, content: files['main.adoc'], openFileId: 'main.adoc', files });
+      expect(mockLoad.mock.calls[0][0]).toContain('.My table\n[cols="1"]\n|===');
+      expect(postMessageMock.mock.calls[0][0].html).toBe('<table id="it" data-source-line="5" data-source-file="main.adoc"></table>');
+    });
+
+    it('names no other file when the lines above a block are its own', async () => {
+      const files = { 'main.adoc': '= Book\n\ninclude::part.adoc[]\n', 'part.adoc': '[[p1]]\n== Part\n' };
+      mockLoad.mockImplementationOnce(async (source: string) => ({
+        findBy: () => [makeBlock({ lineNumber: source.split('\n').indexOf('== Part') + 1, id: 'p1', context: 'section', level: 1 })],
+        convert: async () => '<h2 id="p1">Part</h2>',
+        getAttribute: mockGetAttribute,
+      }));
+      require('@/workers/asciidoc-render.worker');
+      await sendMessage({ requestId: 311, content: files['main.adoc'], openFileId: 'main.adoc', files });
+      expect(postMessageMock.mock.calls[0][0].html).toBe('<h2 id="p1" data-source-line="1" data-source-file="part.adoc">Part</h2>');
+    });
+
+    it('an export carries no trace of where a diagram under another file\'s anchor came from', async () => {
+      const files = { 'main.adoc': '= Book\n\n[[flow]]\ninclude::part.adoc[]\n', 'part.adoc': '[mermaid]\n----\ngraph TD\n----\n' };
+      mockLoad.mockImplementationOnce(async (source: string) => {
+        const block = makeBlock({ lineNumber: source.split('\n').indexOf('----') + 1, id: 'flow', context: 'listing' });
+        return {
+          findBy: () => [Object.assign(block, { getStyle: () => 'mermaid', getSource: () => 'graph TD' })],
+          convert: async () => '<div id="flow"></div>',
+          getAttribute: mockGetAttribute,
+        };
+      });
+      require('@/workers/asciidoc-render.worker');
+      await sendMessage({ requestId: 312, content: files['main.adoc'], openFileId: 'main.adoc', files, sourceLineHints: false });
+      expect(postMessageMock.mock.calls[0][0].html).not.toContain('data-source-lead');
+    });
+
+    it('names the included file of a diagram under an anchor of the including file', async () => {
+      const files = {
+        'main.adoc': '= Book\n\n[[flow]]\ninclude::part.adoc[]\n',
+        'part.adoc': '[mermaid]\n----\ngraph TD\n----\n',
+      };
+      mockLoad.mockImplementationOnce(async (source: string) => {
+        const block = makeBlock({ lineNumber: source.split('\n').indexOf('----') + 1, id: 'flow', context: 'listing' });
+        return {
+          findBy: () => [Object.assign(block, { getStyle: () => 'mermaid', getSource: () => 'graph TD' })],
+          convert: async () => '<div id="flow"></div>',
+          getAttribute: mockGetAttribute,
+        };
+      });
+      require('@/workers/asciidoc-render.worker');
+      await sendMessage({ requestId: 310, content: files['main.adoc'], openFileId: 'main.adoc', files });
+      const { html } = postMessageMock.mock.calls[0][0];
+      expect(html).toContain('data-source-line="1" data-source-file="part.adoc" data-source-lead="main.adoc:3"');
+    });
+
+    it('names the origin of a document title that has an id of its own', async () => {
+      mockConvert.mockResolvedValueOnce('<h1 id="top">Doc</h1>');
+      mockFindBy.mockReturnValueOnce([makeBlock({ lineNumber: 2, id: null, context: 'section', level: 0 })]);
+      require('@/workers/asciidoc-render.worker');
+      await sendMessage({ requestId: 308, content: '[#top]\n= Doc\n' });
+      expect(postMessageMock.mock.calls[0][0].html).toBe('<h1 id="top" data-source-line="2">Doc</h1>');
+    });
+
+    it('names a file whose path reads as a replacement pattern on the document title', async () => {
+      const path = 'cost $$ $& $1.adoc';
+      mockConvert.mockResolvedValueOnce('<h1>Costs</h1>');
+      mockFindBy.mockReturnValueOnce([makeBlock({ lineNumber: 1, id: null, context: 'section', level: 0 })]);
+      require('@/workers/asciidoc-render.worker');
+      await sendMessage({ requestId: 306, content: '= Costs\n', openFileId: path, files: { [path]: '= Costs\n' } });
+
+      expect(postMessageMock.mock.calls[0][0].html).toBe(
+        '<h1 data-source-line="1" data-source-file="cost $$ $&amp; $1.adoc">Costs</h1>',
+      );
     });
 
     it('states no file when there is nothing to state, so a single-file render is unchanged', async () => {

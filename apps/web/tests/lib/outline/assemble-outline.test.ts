@@ -384,6 +384,7 @@ describe('assembleOutline levels headings by the regions it keeps them by', () =
 
   test.each([
     ['the HTML renderer opens', 'ifdef::backend-html5[]', undefined],
+    ['the math default opens', 'ifdef::stem[]', undefined],
     ['a project render option opens', 'ifeval::["{doctype}" == "book"]', new Map([['backend-html5', ''], ['doctype', 'book']])],
   ])('a :leveloffset: in a region %s moves the headings below it, and its headings stay', (_case, opener, gatingAttributes) => {
     const files = { 'main.adoc': `= Doc\n\n${opener}\n:leveloffset: +1\n\n== Inside\nendif::[]\n\n== After\n` };

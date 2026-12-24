@@ -608,6 +608,36 @@ describe('useAsciidocPreview', () => {
     expect(mockScrollLine7).not.toHaveBeenCalled();
   });
 
+  // An included block under an anchor of the including file names the included file, and the anchor's line
+  // beside it, so the editor still finds it from the anchor and from the include line below.
+  describe('scrolling to a block from the lines of the including file that lead to it', () => {
+    const BEFORE = '<p id="before" data-source-line="1" data-source-file="main.adoc">Before</p>';
+    const PART = '<h2 id="part" data-source-line="1" data-source-file="ch:1.adoc" data-source-lead="main.adoc:3">Part</h2>';
+    const AFTER = '<p id="after" data-source-line="6" data-source-file="main.adoc">After</p>';
+
+    it.each([
+      ['the anchor', 'main.adoc', 3, BEFORE + PART + AFTER, 'part'],
+      ['the include below the anchor', 'main.adoc', 4, BEFORE + PART + AFTER, 'part'],
+      ['a line above the anchor', 'main.adoc', 2, BEFORE + PART + AFTER, 'before'],
+      ['a later block of the including file', 'main.adoc', 6, BEFORE + PART + AFTER, 'after'],
+      ['the block in its own file', 'ch:1.adoc', 1, BEFORE + PART + AFTER, 'part'],
+      ['the anchor, in a file with no block of its own', 'main.adoc', 3, PART, 'part'],
+    ])('from %s', (_name, openFileId, line, markup, expected) => {
+      const { result, rerender } = renderHook(
+        ({ scrollToLine }: { scrollToLine: { line: number } | null }) =>
+          useAsciidocPreview({ content: '= Doc', isEnabled: true, openFileId, scrollToLine }),
+        { initialProps: { scrollToLine: null as { line: number } | null } },
+      );
+      const div = document.createElement('div');
+      div.innerHTML = markup;
+      const scrolled: string[] = [];
+      for (const element of div.children) element.scrollIntoView = () => { scrolled.push(element.id); };
+      Object.assign(result.current.previewRef, { current: div });
+      act(() => rerender({ scrollToLine: { line } }));
+      expect(scrolled).toEqual([expected]);
+    });
+  });
+
   // The worker comes from the spawn factory, not a hardcoded static path. This is what makes
   // Next.js/webpack bundle the worker with all its dependencies (asciidoctor).
   it('creates the worker via the spawn factory', () => {

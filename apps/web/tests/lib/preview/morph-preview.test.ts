@@ -261,6 +261,17 @@ describe('morphPreview', () => {
     expect(provenanceOf(container.querySelector('.adc-diagram')).file).toBeUndefined();
   });
 
+  it('carries the line of the including file that leads to a preserved diagram, and drops it with it', () => {
+    const { container } = mount(drawnDiagram(3, 'graph TD; A-->B', undefined, 'part.adoc'));
+    const led = diagramPlaceholder(3, 'graph TD; A-->B', 'part.adoc').replace('>', ' data-source-lead="main.adoc:3">');
+
+    morphPreview(container, incomingFragment(led));
+    expect(container.querySelector<HTMLElement>('.adc-diagram')?.dataset.sourceLead).toBe('main.adoc:3');
+
+    morphPreview(container, incomingFragment(diagramPlaceholder(3, 'graph TD; A-->B', 'part.adoc')));
+    expect(container.querySelector<HTMLElement>('.adc-diagram')?.hasAttribute('data-source-lead')).toBe(false);
+  });
+
   it('replaces a drawn diagram whose source changed so it is drawn again', () => {
     const { container } = mount(drawnDiagram(3, 'graph TD; A-->B'));
 

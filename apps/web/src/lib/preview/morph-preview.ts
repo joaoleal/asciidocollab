@@ -39,13 +39,13 @@ const DIAGRAM_ENGINE_ATTRIBUTE = 'data-diagram-engine';
 const SCROLLING_OVERFLOW = new Set(['auto', 'scroll', 'overlay']);
 
 /**
- * The attributes stating WHERE a rendered block came from — the pair every jump between the editor
+ * The attributes stating WHERE a rendered block came from — what every jump between the editor
  * and the preview is looked up by, in both directions.
  *
  * Unlike the contents of a block, these are positional: a single inserted line renumbers them, and a
  * change of main file can move a block into a different source file entirely.
  */
-const PROVENANCE_ATTRIBUTES: readonly string[] = ['data-source-line', 'data-source-file'];
+const PROVENANCE_ATTRIBUTES: readonly string[] = ['data-source-line', 'data-source-file', 'data-source-lead'];
 
 /** What one commit of a new render into the live preview changed, and what it deliberately did not. */
 export interface MorphOutcome {

@@ -1,10 +1,21 @@
 /**
- * The intrinsic attributes Asciidoctor injects for this app's embedded html5/article render — set on
- * every document yet never written as `:name:` lines in the source. They must be in scope wherever the
- * app reasons about what the render will resolve: the preview include assembler's conditional gating
- * and `{attr}` target substitution, and the editor's effective-level walk (so an include guarded by
- * `ifdef::backend-html5[]` is treated consistently in both). Captured from Asciidoctor.js's default
- * attribute set for `load({ safe: 'safe' })` with no explicit doctype/backend override.
+ * What the app's HTML render sets on every document, whatever the project's render options say: `stem`
+ * so math renders without a `:stem:` header, `showtitle` so embedded output has its title. The web's
+ * `htmlRenderAttributes` is what hands them to Asciidoctor.
+ */
+const HTML_APP_ATTRIBUTES: ReadonlyMap<string, string> = new Map([
+  ['stem', ''],
+  ['showtitle', ''],
+]);
+
+/**
+ * The attributes this app's embedded html5/article render sets before the document: the app's own two,
+ * and the intrinsic ones Asciidoctor injects. They are set on every document yet never written as
+ * `:name:` lines in the source. They must be in scope wherever the app reasons about what the render
+ * will resolve: the preview include assembler's conditional gating and `{attr}` target substitution,
+ * and the editor's effective-level walk (so an include guarded by `ifdef::backend-html5[]` is treated
+ * consistently in both). The intrinsic ones are captured from Asciidoctor.js's default attribute set
+ * for `load({ safe: 'safe' })` with no explicit doctype/backend override.
  *
  * **HTML preview only.** These describe what the HTML render resolves, and a PDF snapshot must seed
  * the PDF backend's own set instead.
@@ -23,6 +34,7 @@ export const RENDER_INTRINSIC_ATTRIBUTES: ReadonlyMap<string, string> = new Map(
   ['safe-mode-name', 'safe'],
   ['safe-mode-safe', ''],
   ['safe-mode-level', '1'],
+  ...HTML_APP_ATTRIBUTES,
 ]);
 
 /**
@@ -80,6 +92,8 @@ export function renderGatingAttributes(
   options: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, string> {
   const merged = new Map([...intrinsics, ...options]);
+  // The HTML render puts its own over a project option of the same name.
+  for (const [name, value] of HTML_APP_ATTRIBUTES) if (intrinsics.has(name)) merged.set(name, value);
   // The PDF set leaves the doctype out so the render reads it from the header, and the render then
   // falls back to `article`; a region gated on the doctype must open as it does there.
   const option = options.get('doctype');

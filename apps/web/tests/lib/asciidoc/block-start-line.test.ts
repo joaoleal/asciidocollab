@@ -35,4 +35,12 @@ describe('blockStartLine', () => {
     // The title on line 2 lifts, but prose on line 1 stops the walk.
     expect(blockStartLine(lines, 3)).toBe(2);
   });
+
+  it('stops where the lines above come from another file', () => {
+    // main.adoc's anchor, then the included file: a title and a delimiter.
+    const lines = ['[[p1]]', '.Listing', '----'];
+    const origins = [{ path: 'main.adoc' }, { path: 'part.adoc' }, { path: 'part.adoc' }];
+    expect(blockStartLine(lines, 3, origins)).toBe(2);
+    expect(blockStartLine(lines, 3)).toBe(1);
+  });
 });

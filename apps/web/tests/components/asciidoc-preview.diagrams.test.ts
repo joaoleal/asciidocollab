@@ -190,6 +190,18 @@ describe('AsciiDocPreview diagram rendering', () => {
     expect(screen.getByText(/unsupported diagram engine: plantuml/)).toBeInTheDocument();
   });
 
+  it('names the file an included diagram with a problem is in', async () => {
+    renderDiagramsMock.mockResolvedValue({
+      rendered: 0,
+      warnings: [{ engine: 'mermaid', sourceFile: 'part.adoc', sourceLine: 2, code: 'render-failed', message: 'parse error' }],
+    });
+
+    mountShowing(diagramHtml(), { diagramsPresent: true });
+    await flushAsync();
+
+    expect(screen.getByText(/part\.adoc:2/)).toBeInTheDocument();
+  });
+
   it('fails soft: a rejected renderer promise does not crash the preview', async () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     renderDiagramsMock.mockRejectedValue(new Error('engine blew up'));

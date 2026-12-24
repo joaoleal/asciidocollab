@@ -398,7 +398,7 @@ export interface ReferenceNormalisationInput {
  * Every pass here corresponds to an enumerated divergence, and none of them is allowed to grow into
  * "ignore whatever differs". They are, in order:
  *
- *   - **strip source provenance** — `data-source-line`/`data-source-file` are the app's scroll-sync
+ *   - **strip source provenance** — the `data-source-*` attributes are the app's scroll-sync
  *     markers, added after conversion. The reference has none. They are asserted exactly by the
  *     previous-engine regression gate, which is where they belong; here they are noise.
  *   - **strip synthetic identifiers** — the app gives an id to blocks the author left unidentified so
@@ -524,7 +524,7 @@ export function normaliseForReferenceComparison(input: ReferenceNormalisationInp
     // Pass: strip source provenance. Removed by name from the element's own attribute list rather
     // than by a literal, so the loop states the rule once: every source-provenance marker goes.
     for (const name of element.getAttributeNames()) {
-      if (name === 'data-source-line' || name === 'data-source-file') element.removeAttribute(name);
+      if (name.startsWith('data-source-')) element.removeAttribute(name);
     }
 
     // Pass: strip synthetic identifiers.

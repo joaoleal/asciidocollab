@@ -47,8 +47,8 @@ export interface AssembleOutlineInput {
    */
   inheritedAttributes?: ReadonlyMap<string, string>;
   /**
-   * The renderer's attributes with the project's render options over them, which decide conditional
-   * regions under the resolved scope; the HTML renderer's alone by default.
+   * What the render the outline follows sets before the document, the project's render options included,
+   * which decides conditional regions under the resolved scope; the HTML renderer's own by default.
    */
   gatingAttributes?: ReadonlyMap<string, string>;
   /** User scope preference ('full' or 'current'). */

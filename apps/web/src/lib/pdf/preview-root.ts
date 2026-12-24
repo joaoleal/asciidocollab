@@ -19,12 +19,14 @@ import { isPathInAssembledTree } from './scroll-sync-map';
  * @param mainPath - The configured main document's path, or undefined when none is set.
  * @param openPath - The open file's path, or undefined when unresolved.
  * @param readFile - Reads a project file's content by path, or null when unavailable.
+ * @param seedAttributes - What the renderer of the preview on screen sets before the main document.
  * @returns True when the open file is outside the main document's tree.
  */
 export function isOpenFileOutsideMainTree(
   mainPath: string | undefined,
   openPath: string | undefined,
   readFile: (path: string) => string | null,
+  seedAttributes: ReadonlyMap<string, string>,
 ): boolean {
   if (mainPath === undefined || openPath === undefined) return false;
   if (openPath === mainPath) return false;
@@ -36,7 +38,7 @@ export function isOpenFileOutsideMainTree(
   // also what drives that content to load, so reachability can then be resolved for real (without this,
   // a standalone preview never references the new main, so its content never loads — a deadlock).
   if (readFile(mainPath) === null) return false;
-  return !isPathInAssembledTree(mainPath, readFile, openPath);
+  return !isPathInAssembledTree(mainPath, readFile, openPath, seedAttributes);
 }
 
 /** The live preview's resolved render root: the snapshot main path and the file id it corresponds to. */

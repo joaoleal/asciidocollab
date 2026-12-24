@@ -110,7 +110,7 @@ describe('what the page frame must not disturb', () => {
       'print',
     );
     fireEvent.click(container.querySelector('#b1')!);
-    expect(onNavigateToSource).toHaveBeenCalledWith(7);
+    expect(onNavigateToSource).toHaveBeenCalledWith(7, undefined);
   });
 
   test('an internal cross-reference still scrolls to its target under the page frame', () => {

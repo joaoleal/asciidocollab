@@ -263,6 +263,20 @@ describe('buildProjectSymbolIndex attribute scopes', () => {
     expect(index.gatingAttributes().get('doctype')).toBe('book');
   });
 
+  test.each(['stem', 'showtitle'])('indexes a chapter the HTML preview includes because it sets %s', (name) => {
+    const files: Record<string, string> = {
+      main: `:flavor: dark\nifdef::${name}[]\ninclude::chapter1.adoc[leveloffset=+1]\nendif::[]\n`,
+      chapter1: '== One\n',
+    };
+    const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, resolveInclude, 'main', pathOf);
+
+    expect(index.tree.nodes).toEqual(['main', 'chapter1']);
+    expect(index.inheritedAttributes('chapter1').get('flavor')).toBe('dark');
+    expect(index.inheritedOffset('chapter1')).toBe(1);
+    expect(index.gatingAttributes().has(name)).toBe(true);
+    expect(index.regionStart('chapter1').has(name)).toBe(true);
+  });
+
   test('starts a file\'s regions from what it inherits, with the render options its includers unset hidden', () => {
     const files: Record<string, string> = { main: ':draft!:\n:flavor: dark\ninclude::chapter1.adoc[]\n', chapter1: '== One\n' };
     const options = new Map([['draft', ''], ['doctype', 'book']]);

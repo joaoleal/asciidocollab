@@ -157,6 +157,22 @@ export interface UseAsciidocPreviewResult {
 }
 
 /**
+ * The rendered blocks of other files that a line of `path` leads to (`data-source-lead="path:line"`): the
+ * block an `include::` brought in under an anchor or attribute line.
+ *
+ * @param preview - The element holding the rendered document.
+ * @param path - The file whose lines to look for.
+ * @returns Each block with that line, in document order.
+ */
+function blocksLedToFrom(preview: HTMLElement, path: string): { element: HTMLElement; elementLine: number }[] {
+  return [...preview.querySelectorAll<HTMLElement>(`[data-source-lead^="${CSS.escape(path)}:"]`)].flatMap((element) => {
+    const lead = element.dataset['sourceLead'] ?? '';
+    const separator = lead.lastIndexOf(':');
+    return lead.slice(0, separator) === path ? [{ element, elementLine: Number(lead.slice(separator + 1)) }] : [];
+  });
+}
+
+/**
  * Manages the Web Worker lifecycle, debounce timer, PreviewState machine, and
  * click-to-scroll.
  */
@@ -679,19 +695,22 @@ export function useAsciidocPreview({
     // line (there is only one file it could mean), so insisting on the attribute would match nothing and
     // silently stop scrolling — worse than the ambiguity being fixed.
     const scoped = openPath === undefined ? '' : `[data-source-file="${CSS.escape(openPath)}"]`;
+    // An included block under an anchor of the open file belongs to the included file, and says beside it
+    // which line of the open file leads to it.
+    const leads = openPath === undefined ? [] : blocksLedToFrom(previewReference.current, openPath);
     const scope =
-      scoped !== '' && previewReference.current.querySelector(scoped) !== null ? scoped : '';
+      scoped !== '' && (leads.length > 0 || previewReference.current.querySelector(scoped) !== null) ? scoped : '';
     let target = previewReference.current.querySelector<HTMLElement>(
       `${scope}[data-source-line="${line}"]`,
     );
     if (!target) {
       // Nearest preceding block in the SAME file: a click between blocks (a blank line, a line inside a
       // block's body) has no element of its own and should land on the block it belongs to.
-      const all = previewReference.current.querySelectorAll<HTMLElement>(`${scope}[data-source-line]`);
+      const all = [...previewReference.current.querySelectorAll<HTMLElement>(`${scope}[data-source-line]`)]
+        .map((element) => ({ element, elementLine: Number(element.dataset['sourceLine']) }));
       let best: HTMLElement | null = null;
       let bestLine = 0;
-      for (const element of all) {
-        const elementLine = Number(element.dataset['sourceLine']);
+      for (const { element, elementLine } of [...all, ...leads]) {
         if (elementLine <= line && elementLine > bestLine) {
           best = element;
           bestLine = elementLine;

@@ -443,7 +443,6 @@ export function ProjectEditorLayout({
     liveOverlayContent,
     previewOpen,
     previewStyle,
-    showIncludedFiles,
     scrollSyncEnabled,
     outlineScope,
     renameRefreshNonce,

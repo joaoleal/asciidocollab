@@ -1,18 +1,20 @@
 import { isOpenFileOutsideMainTree, resolvePreviewRoot } from '@/lib/pdf/preview-root';
+import { htmlIncludeSeed, htmlRenderAttributes, pdfIncludeSeed } from '@/lib/asciidoc/render-start-attributes';
 
+const HTML_SEED = htmlIncludeSeed(htmlRenderAttributes());
 const read = (files: Record<string, string>) => (path: string) => files[path] ?? null;
 
 describe('isOpenFileOutsideMainTree', () => {
   it('is false when no main document is configured (open file is its own document)', () => {
-    expect(isOpenFileOutsideMainTree(undefined, 'open.adoc', () => null)).toBe(false);
+    expect(isOpenFileOutsideMainTree(undefined, 'open.adoc', () => null, HTML_SEED)).toBe(false);
   });
 
   it('is false when the open file is unresolved', () => {
-    expect(isOpenFileOutsideMainTree('main.adoc', undefined, () => null)).toBe(false);
+    expect(isOpenFileOutsideMainTree('main.adoc', undefined, () => null, HTML_SEED)).toBe(false);
   });
 
   it('is false when the open file IS the main document', () => {
-    expect(isOpenFileOutsideMainTree('main.adoc', 'main.adoc', () => null)).toBe(false);
+    expect(isOpenFileOutsideMainTree('main.adoc', 'main.adoc', () => null, HTML_SEED)).toBe(false);
   });
 
   it('is false when the open file is included by the main document', () => {
@@ -20,7 +22,7 @@ describe('isOpenFileOutsideMainTree', () => {
       'main.adoc': '= Title\n\ninclude::chapter.adoc[]\n',
       'chapter.adoc': '== Chapter\n',
     };
-    expect(isOpenFileOutsideMainTree('main.adoc', 'chapter.adoc', read(files))).toBe(false);
+    expect(isOpenFileOutsideMainTree('main.adoc', 'chapter.adoc', read(files), HTML_SEED)).toBe(false);
   });
 
   it('is false when the main document content is not yet loaded (cannot assemble; must not go standalone)', () => {
@@ -28,7 +30,7 @@ describe('isOpenFileOutsideMainTree', () => {
     // fetched, so its content is unavailable. Reachability cannot be assembled — the open child must
     // stay rooted at the main (keeping its inherited attribute scope), not flip to a standalone preview.
     const files = { 'child.adoc': '= Child\n\nProduct is {productName}.\n' }; // alt.adoc (the main) absent
-    expect(isOpenFileOutsideMainTree('alt.adoc', 'child.adoc', read(files))).toBe(false);
+    expect(isOpenFileOutsideMainTree('alt.adoc', 'child.adoc', read(files), HTML_SEED)).toBe(false);
   });
 
   it('is true when a main document is configured but the open file is unreachable from it', () => {
@@ -37,7 +39,16 @@ describe('isOpenFileOutsideMainTree', () => {
       'chapter.adoc': '== Chapter\n',
       'orphan.adoc': '= Orphan\n',
     };
-    expect(isOpenFileOutsideMainTree('main.adoc', 'orphan.adoc', read(files))).toBe(true);
+    expect(isOpenFileOutsideMainTree('main.adoc', 'orphan.adoc', read(files), HTML_SEED)).toBe(true);
+  });
+
+  it('answers for the renderer it is given', () => {
+    const files = {
+      'main.adoc': 'ifdef::backend-html5[]\ninclude::chapter.adoc[]\nendif::[]\n',
+      'chapter.adoc': '== Chapter\n',
+    };
+    expect(isOpenFileOutsideMainTree('main.adoc', 'chapter.adoc', read(files), HTML_SEED)).toBe(false);
+    expect(isOpenFileOutsideMainTree('main.adoc', 'chapter.adoc', read(files), pdfIncludeSeed(new Map()))).toBe(true);
   });
 });
 

@@ -59,6 +59,8 @@ export type DiagramWarningCode = 'remote-resource-blocked' | 'render-failed' | '
 export interface DiagramWarning {
   /** The `data-diagram-engine` value of the offending placeholder. */
   engine: string;
+  /** The project-relative file the block is in (`data-source-file`); absent when the render named none. */
+  sourceFile?: string;
   /** The block's 1-based source line (`data-source-line`), or null when absent/unparseable. */
   sourceLine: number | null;
   /** The reason the diagram was skipped. */
@@ -328,12 +330,13 @@ export async function renderDiagrams(
     }
     const engine = placeholder.dataset.diagramEngine ?? '';
     const sourceLine = sourceLineOf(placeholder);
+    const sourceFile = placeholder.dataset.sourceFile;
     const source = readSource(placeholder);
 
     const renderer = rendererForEngine(engine, resolved);
     if (!renderer) {
       showSourceOnly(placeholder, source, 'unsupported-engine');
-      warnings.push({ engine, sourceLine, code: 'unsupported-engine', message: `unsupported diagram engine: ${engine}` });
+      warnings.push({ engine, sourceFile, sourceLine, code: 'unsupported-engine', message: `unsupported diagram engine: ${engine}` });
       continue;
     }
 
@@ -341,7 +344,7 @@ export async function renderDiagrams(
     if (remote !== null) {
       // Do NOT fetch — skip with a warning so no source or URL leaves the client.
       showSourceOnly(placeholder, source, 'remote-resource-blocked');
-      warnings.push({ engine, sourceLine, code: 'remote-resource-blocked', message: `remote data reference blocked: ${remote}` });
+      warnings.push({ engine, sourceFile, sourceLine, code: 'remote-resource-blocked', message: `remote data reference blocked: ${remote}` });
       continue;
     }
 
@@ -352,7 +355,7 @@ export async function renderDiagrams(
     } catch (error) {
       // Fail-soft: a malformed/unsupported diagram must never break the preview — the others render.
       showSourceOnly(placeholder, source, 'render-failed');
-      warnings.push({ engine, sourceLine, code: 'render-failed', message: messageOf(error) });
+      warnings.push({ engine, sourceFile, sourceLine, code: 'render-failed', message: messageOf(error) });
     }
   }
 

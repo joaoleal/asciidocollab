@@ -43,7 +43,17 @@ describe('AsciiDocPreview click-to-source and link following', () => {
     const onNavigateToSource = jest.fn();
     const { container } = renderPreview('<p id="b1" data-source-line="7">Body</p>', onNavigateToSource);
     fireEvent.click(container.querySelector('#b1')!);
-    expect(onNavigateToSource).toHaveBeenCalledWith(7);
+    expect(onNavigateToSource).toHaveBeenCalledWith(7, undefined);
+  });
+
+  it('names the file a clicked block came from', () => {
+    const onNavigateToSource = jest.fn();
+    const { container } = renderPreview(
+      '<p id="b1" data-source-line="2" data-source-file="chapters/one.adoc">Body</p>',
+      onNavigateToSource,
+    );
+    fireEvent.click(container.querySelector('#b1')!);
+    expect(onNavigateToSource).toHaveBeenCalledWith(2, 'chapters/one.adoc');
   });
 
   it('navigates using the nearest ancestor carrying data-source-line', () => {
@@ -53,7 +63,7 @@ describe('AsciiDocPreview click-to-source and link following', () => {
       onNavigateToSource,
     );
     fireEvent.click(container.querySelector('#inner')!);
-    expect(onNavigateToSource).toHaveBeenCalledWith(3);
+    expect(onNavigateToSource).toHaveBeenCalledWith(3, undefined);
   });
 
   it('does not navigate when the clicked block has no source line', () => {

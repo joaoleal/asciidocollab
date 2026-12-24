@@ -13,7 +13,7 @@
 import type { ProjectSnapshot } from '@asciidocollab/asciidoc-pdf';
 import { resolveThemePath, stripSoftDefault } from '@asciidocollab/shared';
 import { imagesDirectory } from '@/lib/asciidoc/include-path';
-import { PDF_RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
+import { pdfRenderAttributes } from '@/lib/asciidoc/render-start-attributes';
 import { resolveSandboxedPath, type SandboxedPathResult } from '@/lib/asciidoc/sandbox-path';
 import { imageTargetAliases, type ImageAttributesAt } from '@/lib/pdf/collect-referenced-assets';
 
@@ -157,12 +157,7 @@ export function buildProjectSnapshot(input: BuildProjectSnapshotInput): BuildPro
   // Seed the render attributes: the intrinsic defaults first, project attributes overriding. The
   // same merged map drives :imagesdir:/discovery so the snapshot's attributes and the paths derived
   // from them stay consistent.
-  //
-  // The PDF set, not the html5 one. These become API attributes, which OVERRIDE the document header,
-  // so seeding `doctype: article` here silently demoted every book the app rendered — no title page,
-  // no chapters, whatever the author declared. See PDF_RENDER_INTRINSIC_ATTRIBUTES.
-  const merged = new Map<string, string>(PDF_RENDER_INTRINSIC_ATTRIBUTES);
-  for (const [name, value] of input.attributes) merged.set(name, value);
+  const merged = pdfRenderAttributes(input.attributes);
   const attributes: Record<string, string> = Object.fromEntries(merged);
 
   const rootPath = input.mainPath ?? input.openPath;

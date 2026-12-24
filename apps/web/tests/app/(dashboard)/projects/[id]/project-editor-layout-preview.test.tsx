@@ -63,8 +63,9 @@ jest.mock('@/hooks/use-pdf-preview', () => ({
   },
 }));
 jest.mock('@/components/pdf-preview-panel', () => ({
-  PdfPreviewPanel: ({ onSelectLocation, onNavigateToSource, onNavigateToExactSource, onToggleScrollSync, onCollapse, assembledLine, sourceMap, showsOtherDocument }: {
+  PdfPreviewPanel: ({ onSelectLocation, onNavigateToSource, onNavigateToExactSource, onToggleScrollSync, onCollapse, assembledLine, sourceMap, showsOtherDocument, outsideMainTree }: {
     showsOtherDocument?: boolean;
+    outsideMainTree?: boolean;
     onSelectLocation: (location: { path: string; line?: number }) => void;
     onNavigateToSource: (line: number) => void;
     onNavigateToExactSource: (path: string, line: number) => void;
@@ -78,6 +79,7 @@ jest.mock('@/components/pdf-preview-panel', () => ({
       data-assembled-line={assembledLine ?? ''}
       data-source-map-size={sourceMap?.length ?? ''}
       data-other-document={String(showsOtherDocument ?? false)}
+      data-outside={String(outsideMainTree ?? false)}
     >
       <button onClick={() => onSelectLocation({ path: 'main.adoc', line: 4 })}>pdf diagnostic here</button>
       <button onClick={() => onSelectLocation({ path: 'main.adoc' })}>pdf diagnostic lineless</button>
@@ -105,7 +107,7 @@ jest.mock('@/components/file-tree/file-tree', () => ({
 jest.mock('@/components/asciidoc-preview', () => ({
   AsciiDocPreview: ({ onPreviewModeChange, onNavigateToSource, onSelectDiagnosticLocation, onShowIncludedFilesChange, onCollapse, onToggleScrollSync, mainPath, rootFilePath, outsideMainTree }: {
     onPreviewModeChange: (mode: 'html' | 'pdf') => void;
-    onNavigateToSource: (line: number) => void;
+    onNavigateToSource: (line: number, path: string | undefined) => void;
     onSelectDiagnosticLocation: (location: { path: string; line?: number }) => void;
     onShowIncludedFilesChange: (value: boolean) => void;
     onCollapse: () => void;
@@ -121,7 +123,9 @@ jest.mock('@/components/asciidoc-preview', () => ({
       data-outside={String(outsideMainTree ?? false)}
     >
       <button onClick={() => onPreviewModeChange('pdf')}>switch to pdf</button>
-      <button onClick={() => onNavigateToSource(3)}>html click to source</button>
+      <button onClick={() => onNavigateToSource(3, undefined)}>html click to source</button>
+      <button onClick={() => onNavigateToSource(5, 'main.adoc')}>html click below the include</button>
+      <button onClick={() => onNavigateToSource(3, 'other.adoc')}>html click inside the include</button>
       <button onClick={() => onSelectDiagnosticLocation({ path: 'main.adoc', line: 2 })}>html diagnostic</button>
       <button onClick={() => onShowIncludedFilesChange(true)}>show includes</button>
       <button onClick={onToggleScrollSync}>html toggle scroll sync</button>
@@ -464,8 +468,58 @@ describe('ProjectEditorLayout — page-formatted preview', () => {
   });
 });
 
+/** A main document that includes the other file inside one conditional region. */
+const included = (opening: string) => `= Main\n\n${opening}\ninclude::other.adoc[]\nendif::[]\n`;
+
+/** The document the PDF preview would start its next render from. */
+function captureRootPath(): string | undefined {
+  let snapshot: ProjectSnapshot | null = null as ProjectSnapshot | null;
+  act(() => { snapshot = capturedSnapshotCapture?.() ?? null; });
+  return snapshot?.rootPath;
+}
+
+describe('ProjectEditorLayout — whether the open file belongs to the main document', () => {
+  beforeEach(() => {
+    mockSelectedFile = { nodeId: 'other', nodeName: 'other.adoc', path: 'other.adoc', nodeType: 'file' };
+  });
+
+  test('a chapter only the HTML render includes belongs to it in the HTML preview alone', () => {
+    mockFiles = { 'main.adoc': included('ifdef::backend-html5[]'), 'other.adoc': OTHER };
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('asciidoc-preview')).toHaveAttribute('data-outside', 'false');
+    expect(screen.getByTestId('asciidoc-preview')).toHaveAttribute('data-root-path', 'main.adoc');
+    switchToPdfPreview();
+    expect(screen.getByTestId('pdf-preview-panel')).toHaveAttribute('data-outside', 'true');
+    expect(captureRootPath()).toBe('other.adoc');
+  });
+
+  test('a chapter only the PDF render includes belongs to it in the PDF preview alone', () => {
+    mockFiles = { 'main.adoc': included('ifdef::backend-pdf[]'), 'other.adoc': OTHER };
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('asciidoc-preview')).toHaveAttribute('data-outside', 'true');
+    expect(screen.getByTestId('asciidoc-preview')).toHaveAttribute('data-root-path', '');
+    switchToPdfPreview();
+    expect(screen.getByTestId('pdf-preview-panel')).toHaveAttribute('data-outside', 'false');
+    expect(captureRootPath()).toBe('main.adoc');
+  });
+
+  test('a changed render option decides again, in both previews', () => {
+    mockFiles = { 'main.adoc': included('ifeval::["{doctype}" == "book"]'), 'other.adoc': OTHER };
+    const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('asciidoc-preview')).toHaveAttribute('data-outside', 'true');
+    mockRenderConfig = { doctype: 'book' };
+    rerender(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('asciidoc-preview')).toHaveAttribute('data-outside', 'false');
+    switchToPdfPreview();
+    expect(screen.getByTestId('pdf-preview-panel')).toHaveAttribute('data-outside', 'false');
+    mockRenderConfig = {};
+    rerender(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('pdf-preview-panel')).toHaveAttribute('data-outside', 'true');
+  });
+});
+
 describe('ProjectEditorLayout — document preview click-to-source', () => {
-  test('a click maps straight to the open file while include bodies are hidden', () => {
+  test('a click on a block that names no file reveals its line in the open file', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
     fireEvent.click(screen.getByRole('button', { name: /html click to source/i }));
     expect(screen.getByTestId('asciidoc-editor')).toHaveAttribute('data-reveal-line', '3');
@@ -474,9 +528,16 @@ describe('ProjectEditorLayout — document preview click-to-source', () => {
   test('a click inside an expanded include body jumps to the file it came from', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
     fireEvent.click(screen.getByRole('button', { name: /show includes/i }));
-    fireEvent.click(screen.getByRole('button', { name: /html click to source/i }));
-    // Line 3 of the open-file-rooted assembly is inside other.adoc's expanded body.
+    fireEvent.click(screen.getByRole('button', { name: /html click inside the include/i }));
     expect(screen.getByTestId('file-tree')).toHaveAttribute('data-open-path', 'other.adoc');
+  });
+
+  test('a click below an expanded include reveals the open file at the line the block names', () => {
+    render(<ProjectEditorLayout {...defaultProps} />);
+    fireEvent.click(screen.getByRole('button', { name: /show includes/i }));
+    fireEvent.click(screen.getByRole('button', { name: /html click below the include/i }));
+    expect(screen.getByTestId('asciidoc-editor')).toHaveAttribute('data-reveal-line', '5');
+    expect(screen.getByTestId('file-tree')).toHaveAttribute('data-open-path', '');
   });
 
   test('the document preview can toggle scroll sync and collapse the panel', () => {
@@ -491,6 +552,28 @@ describe('ProjectEditorLayout — document preview click-to-source', () => {
 describe('ProjectEditorLayout — outline and search navigation', () => {
   test('assembles the outline across the include tree when a main document is configured', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-scope', 'full');
+  });
+
+  test('assembles the outline as the preview on screen renders the main document', () => {
+    mockSelectedFile = { nodeId: 'other', nodeName: 'other.adoc', path: 'other.adoc', nodeType: 'file' };
+    mockFiles = { 'main.adoc': included('ifdef::backend-pdf[]'), 'other.adoc': OTHER };
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-scope', 'current');
+    switchToPdfPreview();
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-scope', 'full');
+    // With the preview closed the outline follows the HTML render, whichever preview was last open.
+    fireEvent.click(screen.getByRole('button', { name: /pdf collapse/i }));
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-scope', 'current');
+  });
+
+  test('assembles the outline again when a render option changes', () => {
+    mockSelectedFile = { nodeId: 'other', nodeName: 'other.adoc', path: 'other.adoc', nodeType: 'file' };
+    mockFiles = { 'main.adoc': included('ifeval::["{doctype}" == "book"]'), 'other.adoc': OTHER };
+    const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-scope', 'current');
+    mockRenderConfig = { doctype: 'book' };
+    rerender(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.getByTestId('outline-view')).toHaveAttribute('data-scope', 'full');
   });
 

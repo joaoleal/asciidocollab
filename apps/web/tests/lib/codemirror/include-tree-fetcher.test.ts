@@ -8,12 +8,12 @@ const resolveInclude = (files: Record<string, string>) => (from: string, target:
 };
 
 describe('fetchReachableContent', () => {
-  test('fetches an include gated only by a render-intrinsic (ifdef::backend-html5[]) — preview parity', async () => {
+  test.each(['backend-html5', 'stem', 'showtitle'])('fetches an include gated only by %s, which the HTML preview sets itself', async (name) => {
     // The render assembler, symbol index, and effective-offset walk all seed the render intrinsics, so
-    // `backend-html5` is in effect and this include IS rendered. The fetcher must therefore fetch the
+    // the attribute is in effect and this include IS rendered. The fetcher must therefore fetch the
     // child too, or every downstream consumer reads null for it (missing symbols/attributes/render).
     const sources: Record<string, string> = {
-      'main.adoc': 'ifdef::backend-html5[]\ninclude::child.adoc[]\nendif::[]\n',
+      'main.adoc': `ifdef::${name}[]\ninclude::child.adoc[]\nendif::[]\n`,
       'child.adoc': '== Child\n',
     };
     // The overlay (open) file is already known; seed the cache with it.

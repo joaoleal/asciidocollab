@@ -7,7 +7,6 @@ import { assembleOutline, mapOutlinePresence } from '@/lib/outline';
 import {
   buildAssembledLineToSource,
   buildAssembledScrollContext,
-  buildOpenFileLineToSource,
   liftSourceMapToBlockStarts,
   openLineToAssembledLine,
 } from '@/lib/pdf/scroll-sync-map';
@@ -23,6 +22,7 @@ import type { SearchResultTarget } from '@/components/editor/search-view';
 import type { PreviewStyleValue, OutlineScope } from '@/hooks/use-editor-preferences';
 import { buildProjectSnapshot, type SnapshotFile } from '@/lib/pdf/build-project-snapshot';
 import { PDF_RENDER_INTRINSIC_ATTRIBUTES } from '@/lib/asciidoc/render-intrinsics';
+import { htmlIncludeSeed, htmlRenderAttributes, pdfIncludeSeed } from '@/lib/asciidoc/render-start-attributes';
 import { withAppRenderDefaults } from '@/lib/asciidoc/render-app-defaults';
 import { collectReferencedAssetPaths, type ImageAttributesAt } from '@/lib/pdf/collect-referenced-assets';
 import { useProjectAssetCache } from '@/hooks/use-project-asset-cache';
@@ -94,7 +94,6 @@ interface UseEditorRenderPipelineOptions {
   liveOverlayContent: string | null;
   previewOpen: boolean;
   previewStyle: PreviewStyleValue;
-  showIncludedFiles: boolean;
   scrollSyncEnabled: boolean;
   outlineScope: OutlineScope;
   renameRefreshNonce: number;
@@ -134,7 +133,6 @@ export function useEditorRenderPipeline({
   liveOverlayContent,
   previewOpen,
   previewStyle,
-  showIncludedFiles,
   scrollSyncEnabled,
   outlineScope,
   renameRefreshNonce,
@@ -178,29 +176,6 @@ export function useEditorRenderPipeline({
   const previewRootPath = mainFile && projectIndex ? (projectIndex.pathOf(mainFile) ?? undefined) : undefined;
   const previewOpenPath =
     selectedFile && projectIndex ? (projectIndex.pathOf(selectedFile.nodeId) ?? undefined) : undefined;
-
-  // Whether the open file is OUTSIDE the configured main document's include tree (not the main file and
-  // not reachable through its includes). Only meaningful when a main file is configured; false otherwise
-  // (with no main, the open file IS its own document). Assembled from the main root the same way the
-  // outline/scroll-sync bridges are, so the three agree on reachability. When true, the on-screen preview
-  // renders the open file on its own (as its own main document) rather than the unrelated main document,
-  // and both previews surface a short "not part of the main document" notice. The export/download stays
-  // rooted at the main document regardless (see handleExportPdf).
-  const openFileOutsideMainTree = useMemo(() => {
-    // Only the open preview consumes this (its root + the not-part-of-main notice), and assembling the
-    // include tree is O(document size); skip the whole walk while the preview is closed so a closed panel
-    // never taxes typing. Read the file map lazily (cached to one call): the helper also short-circuits
-    // before any file read when no main file is configured or the open file IS the main file, so
-    // getProjectFiles() is only invoked when reachability actually has to be assembled.
-    if (!previewOpen) return false;
-    let files: Record<string, string> | null = null;
-    return isOpenFileOutsideMainTree(previewRootPath, previewOpenPath, (path: string) => {
-      files ??= getProjectFiles();
-      return files[path] ?? null;
-    });
-    // liveOverlayContent + reachableDocVersion are the same edit/content signals that refresh the render,
-    // so a newly-added (or removed) include that changes reachability re-evaluates this.
-  }, [previewOpen, previewRootPath, previewOpenPath, getProjectFiles, liveOverlayContent, reachableDocVersion]);
 
   // ── Export to PDF ──────────────────────────────────────────────────────────────────────────
   // Fully client-side one-click export. The render root mirrors the symbol-index root: the
@@ -282,6 +257,45 @@ export function useEditorRenderPipeline({
     attributesAt: (path, content, positions) =>
       projectIndexReference.current?.attributeScopesAt(fileIdForPath(path) ?? '', positions, content, PDF_RENDER_INTRINSIC_ATTRIBUTES),
   }), [fileIdForPath]);
+
+  // The single preview panel switches between its HTML and PDF renderings via the header's segmented
+  // control.
+  const [previewMode, setPreviewMode] = useState<'html' | 'pdf'>('html');
+
+  // What the render on screen sets before the main document, for every expansion of its includes made
+  // here. With no preview open it is the HTML render's. `exportAttributes` are the main document's own
+  // whenever a main file is configured.
+  const mainDocumentSeed = useMemo(
+    () =>
+      previewOpen && previewMode === 'pdf'
+        ? pdfIncludeSeed(exportAttributes)
+        : htmlIncludeSeed(htmlRenderAttributes(projectRenderAttributes.attributes)),
+    [previewOpen, previewMode, exportAttributes, projectRenderAttributes],
+  );
+
+  // Whether the OPEN FILE is outside the configured main document's include tree, in the render on
+  // screen: the HTML and PDF renderers open different conditional regions, so a chapter included under
+  // `ifdef::backend-pdf[]` belongs to the main document in the PDF preview alone. False with no main
+  // file, when the open file is its own document. When true, the preview renders the open file on its
+  // own and says so; the exports stay rooted at the main document regardless.
+  const openFileOutsideMainTree = useMemo(() => {
+    // Only the open preview consumes this, and assembling the include tree is O(document size), so a
+    // closed panel never pays for it while typing. The file map is read lazily: the helper answers
+    // before any read when there is no main file or the open file is the main file.
+    if (!previewOpen) return false;
+    let files: Record<string, string> | null = null;
+    return isOpenFileOutsideMainTree(
+      previewRootPath,
+      previewOpenPath,
+      (path: string) => {
+        files ??= getProjectFiles();
+        return files[path] ?? null;
+      },
+      mainDocumentSeed,
+    );
+    // liveOverlayContent + reachableDocVersion are the same edit/content signals that refresh the render,
+    // so a newly-added (or removed) include that changes reachability re-evaluates this.
+  }, [previewOpen, previewRootPath, previewOpenPath, getProjectFiles, mainDocumentSeed, liveOverlayContent, reachableDocVersion]);
 
   // The live PREVIEW's render root diverges from the export root ONLY when the open file is outside the
   // main document's tree: then it is previewed as its own main document (root + attribute scope = the open
@@ -478,15 +492,13 @@ export function useEditorRenderPipeline({
   ]);
 
   // ── Live PDF preview ─────────────────────────────────────────────────────────────────────────
-  // The single preview panel switches between its HTML and PDF renderings via the header's segmented
-  // control; the PDF is fed by the SAME snapshot builder as the export. Building the snapshot is gated
+  // The PDF is fed by the SAME snapshot builder as the export. Building the snapshot is gated
   // on the panel being open AND in PDF mode so no work is done otherwise, and recomputes on the same
   // signals that drive the outline: the open file's live edits (`liveOverlayContent`) and reachable-doc
   // changes (`reachableDocVersion`). A fresh snapshot identity is the hook's sole render trigger, and
   // the hook debounces + renders entirely in a worker, so the editor thread is never blocked.
   // `changedPaths` is intentionally omitted — the layout tracks no per-render path delta — so each
   // render repopulates the whole VFS.
-  const [previewMode, setPreviewMode] = useState<'html' | 'pdf'>('html');
   // Whether the OPEN FILE is something the document preview can render.
   //
   // A theme is not: it is YAML, it has its own preview inside the theme editor, and rendering it as a
@@ -651,23 +663,15 @@ export function useEditorRenderPipeline({
     [previewOpenPath, revealLine, handleNavigateToFile, pendingXrefLine],
   );
 
-  // Reveal the editor source of a block clicked in the HTML preview. The click carries the block's line in
-  // the preview's OPEN-FILE-rooted assembled coordinates. With include bodies hidden every line is the open
-  // file's own, so the line is used directly; with bodies shown, reverse-map through the open-file-rooted
-  // provenance map so a click inside an included body jumps to that file. Reuses the diagnostic seam.
+  // Reveal the editor source of a block clicked in the HTML preview. The render writes each block's own
+  // file and line on it, so an included body's block opens that file; a block without a file came from
+  // the open one.
   const handlePreviewSourceNavigate = useCallback(
-    (assembledLine: number) => {
-      if (previewOpenPath === undefined) return;
-      let target: DiagnosticLocation = { path: previewOpenPath, line: assembledLine };
-      if (showIncludedFiles) {
-        const files = getProjectFiles();
-        const map = buildOpenFileLineToSource(previewOpenPath, (path: string) => files[path] ?? null, true);
-        const entry = map?.[assembledLine - 1];
-        if (entry) target = { path: entry.path, line: entry.sourceLine };
-      }
-      handleDiagnosticLocation(target);
+    (line: number, path: string | undefined) => {
+      const file = path ?? previewOpenPath;
+      if (file !== undefined) handleDiagnosticLocation({ path: file, line });
     },
-    [previewOpenPath, showIncludedFiles, getProjectFiles, handleDiagnosticLocation],
+    [previewOpenPath, handleDiagnosticLocation],
   );
 
   // Reveal the editor source of a block clicked in the PDF preview. The click resolves (best-effort) to a
@@ -712,14 +716,14 @@ export function useEditorRenderPipeline({
       openFileId: selectedFile.nodeId,
       readFile: (path: string) => files[path] ?? null,
       fileIdForPath: (path: string) => fileIdForPath(path) ?? path,
-      gatingAttributes: projectIndex?.gatingAttributes(),
+      gatingAttributes: mainDocumentSeed,
       scopePreference: 'full',
     });
     // `projectIndex` is included so a rebuild that asynchronously fetches a reachable file's content
     // (e.g. The included file's text arrives after a reload, or a collaborator's live edit lands)
     // re-runs this memo against the now-populated `getProjectFiles()` snapshot. Without it the memo
     // would keep the stale assembly because `getProjectFiles` is referentially stable.
-  }, [previewRootPath, previewOpenPath, selectedFile, liveOverlayContent, getProjectFiles, fileIdForPath, projectIndex, reachableDocVersion, outlineScope]);
+  }, [previewRootPath, previewOpenPath, selectedFile, liveOverlayContent, getProjectFiles, fileIdForPath, projectIndex, mainDocumentSeed, reachableDocVersion, outlineScope]);
 
   // Resolve outline entries and effective scope: prefer the assembled full outline when available
   // (scope='full'), otherwise use the CM6 single-file entries (current scope).
