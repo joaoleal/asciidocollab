@@ -4,8 +4,8 @@ import path from 'node:path';
 
 /**
  * What the platform itself keeps in a project's working tree and git must never track: the
- * collaboration state (`.collab/`) and the temporary files the project file store writes before an
- * atomic rename (`*.tmp`). `.git/` needs no entry: git never tracks its own directory.
+ * collaboration state (`.collab/`) and the temporary files the project file store writes (`*.tmp`):
+ * bytes staged before an atomic rename, and the old bytes a replacement keeps until it commits. `.git/` needs no entry: git never tracks its own directory.
  *
  * These rules live in the repository's `.git/info/exclude`, which no project file can reach and
  * which {@link ensurePlatformExclusions} rewrites before every `git` process. The project's

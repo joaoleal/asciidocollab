@@ -1,4 +1,15 @@
-/** @file Canonical review enums + constants for the domain layer (shared DTOs mirror these). */
+/** @file Review constants for the domain layer; the closed value sets come from `@asciidocollab/primitives`. */
+import type { ReviewItemKind, ReviewItemStatus } from '@asciidocollab/primitives';
+
+export {
+  REVIEW_ITEM_KINDS,
+  REVIEW_ITEM_STATUSES,
+  ANCHOR_STATES,
+  isReviewItemKind,
+  isReviewItemStatus,
+  isAnchorState,
+} from '@asciidocollab/primitives';
+export type { ReviewItemKind, ReviewItemStatus, AnchorState } from '@asciidocollab/primitives';
 
 /**
  * Maximum length, in characters, of a review comment/reply body. The single
@@ -7,43 +18,28 @@
  */
 export const REVIEW_BODY_MAX_LEN = 4000;
 
-/** The kinds a review item may take. */
-export const REVIEW_ITEM_KINDS = ['comment', 'task'] as const;
-/** Whether a review item is a plain discussion comment or a trackable task. */
-export type ReviewItemKind = (typeof REVIEW_ITEM_KINDS)[number];
+/** The kinds a person creates and converts between directly; a suggestion is proposed, never converted. */
+export type DiscussionItemKind = Exclude<ReviewItemKind, 'suggestion'>;
 
-/** The statuses a task may take, in lifecycle order. */
-export const REVIEW_ITEM_STATUSES = ['open', 'in_progress', 'resolved', 'wontfix'] as const;
-/** Lifecycle status of a task-kind item (null for pure comments). */
-export type ReviewItemStatus = (typeof REVIEW_ITEM_STATUSES)[number];
-
-/** The anchor states an item may take (degradation ladder). */
-export const ANCHOR_STATES = ['located', 'section', 'detached'] as const;
-/** How well a root item's anchor currently resolves against the live document. */
-export type AnchorState = (typeof ANCHOR_STATES)[number];
+/**
+ * Narrows any value to a kind a person may create or convert to directly.
+ *
+ * @param value - The candidate kind, typically from a request body.
+ * @returns True for `comment` and `task`; false for `suggestion` and anything else.
+ */
+export function isDiscussionItemKind(value: unknown): value is DiscussionItemKind {
+  return value === 'comment' || value === 'task';
+}
 
 /** The task statuses that represent a resolved/closed task (stamp resolvedAt/By). */
 export const RESOLVED_TASK_STATUSES: readonly ReviewItemStatus[] = ['resolved', 'wontfix'];
 
-/** Narrows an arbitrary string to a {@link ReviewItemKind}. */
-export function isReviewItemKind(value: string): value is ReviewItemKind {
-  const kinds: readonly string[] = REVIEW_ITEM_KINDS;
-  return kinds.includes(value);
-}
-
-/** Narrows an arbitrary string to a {@link ReviewItemStatus}. */
-export function isReviewItemStatus(value: string): value is ReviewItemStatus {
-  const statuses: readonly string[] = REVIEW_ITEM_STATUSES;
-  return statuses.includes(value);
-}
-
-/** Narrows an arbitrary string to an {@link AnchorState}. */
-export function isAnchorState(value: string): value is AnchorState {
-  const states: readonly string[] = ANCHOR_STATES;
-  return states.includes(value);
-}
-
-/** True when a task status counts as resolved (carries a resolution stamp). */
+/**
+ * Tells whether a task status carries a resolution stamp.
+ *
+ * @param status - The task status to classify.
+ * @returns True for `resolved` and `wontfix`.
+ */
 export function isResolvedStatus(status: ReviewItemStatus): boolean {
   return RESOLVED_TASK_STATUSES.includes(status);
 }

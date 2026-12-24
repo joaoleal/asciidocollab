@@ -10,7 +10,7 @@ description: "Quality gate and e2e runbook: the ten `scripts/ci/*.sh` jobs behin
 Run the whole gate locally with one command:
 
 ```bash
-pnpm gate    # = scripts/ci/gate.sh — runs all ten jobs below, stops on first failure
+pnpm gate    # = scripts/ci/gate.sh — runs all ten jobs below, stops on first failure; 2-4 together
 ```
 
 `pnpm gate` uses the **isolated** e2e job (`scripts/ci/e2e-local.sh`), so it is safe to run while `scripts/dev.sh` is
@@ -19,7 +19,7 @@ use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job).** The individual
 
 ```bash
 ./scripts/ci/quality.sh             # Job 1: build · lint · types · architecture · AI tooling · audit · migration drift
-./scripts/ci/unit.sh                # Job 2: unit tests + coverage — shared, domain, api, collab, web (needs Job 1)
+./scripts/ci/unit.sh                # Job 2: unit tests + coverage, every package (needs Job 1); `unit.sh api|web|packages|timing` for one group
 ./scripts/ci/integration.sh         # Job 3: integration tests via Testcontainers (needs Job 1)
 ./scripts/ci/security.sh            # Job 4: security scan — Semgrep · zizmor · gitleaks · OSV-Scanner (High+) · knip
 ./scripts/ci/e2e-local.sh           # Job 5: E2E on an isolated stack (needs Jobs 2+3, requires Docker)
@@ -40,6 +40,13 @@ Job 9 is cheap (~6 s) and is **not** behind `RUN_WASM` — it needs the vendored
 so it runs on every gate. Its one Ruby-dependent check (`check:rouge-palette`) is reported as *
 *NOT RUN** rather than passed when no `ruby` is on PATH; `ARTIFACTS_STRICT=1` (or `CI=1`) makes that a hard failure, as
 it is in CI.
+
+**Workers follow the free cores and memory** (`scripts/lib/test-workers.mjs`), measured when a suite starts: with enough
+free, Jobs 2-4 run side by side, otherwise in turn. `TEST_WORKERS=<n>` sets the count by hand, `PLAYWRIGHT_WORKERS=<n>`
+the e2e one (at most three otherwise). A test that puts a limit on elapsed time goes in
+`scripts/ci/timing-tests.json`, which runs alone; Job 1 fails when one is missing there. CI spreads the unit groups
+over three runners and the e2e suite over two (`E2E_PART=parallel|serial`, `apps/web/playwright-parts.ts`), and does not
+wait for the unit tests before it starts e2e.
 
 **Directive — "run all quality gates" / "run the quality gates" ALWAYS includes Job 4 (the security scan above).**
 Lint + typecheck + tests are NOT the whole gate. Run the full sweep with `pnpm gate`, or Job 4 alone with
@@ -62,7 +69,7 @@ E2E tests are mandatory before merge — they are the only layer that catches mi
 contracts.
 
 **`scripts/ci/e2e-local.sh` (= `pnpm e2e:local`)** spins up a throwaway Postgres + Mailpit from `docker/docker-compose.e2e.yml` on distinct ports (
-5433/1126/8126, API 4100, web 3100, collab-internal 4101) and tears down — it never touches your dev containers, ports,
+5433/1126/8126, API 4100, web 3100, collab-internal 4101, MCP server 4105) and tears down — it never touches your dev containers, ports,
 or data, so it coexists with a running `dev.sh`. `scripts/e2e-stack-persist.sh` (also `e2e-stack-up.sh`) brings the isolated
 stack **up and leaves it running** for iterating on individual specs. CI runs the same suite from its own workflow steps
 (`.github/workflows/ci.yml`, job `e2e`): what one stack starts, the other has to start too.
@@ -98,6 +105,13 @@ Part of Job 5 like all others: the isolated stack starts the git worker (4110) a
 ```bash
 cd apps/web && npx playwright test git- --project=chromium --no-deps
 ```
+
+## Agent e2e specs
+
+Part of Job 5 too. The isolated stack starts the MCP server on 4105 and CI on 4005, both through `scripts/lib/e2e-mcp.sh`;
+`scripts/dev.sh` starts it on 4005. `agent-mcp.spec.ts` finds it through `ASCIIDOCOLLAB_MCP_PORT`, 4005 by default, so
+export the port `scripts/e2e-stack-persist.sh` prints when running specs against that stack. The agent specs also call the
+internal agent interface, so export that stack's `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET` too.
 
 ## Known coverage gaps
 

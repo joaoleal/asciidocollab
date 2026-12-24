@@ -1,38 +1,35 @@
-// VerifyEmailRequiredPage tests.
-// Requires: @testing-library/react, @testing-library/jest-dom, jest-environment-jsdom
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+// VerifyEmailRequiredPage server-component tests.
 
-jest.mock('@/lib/api', () => ({
-  adminApi: {
-    resendVerification: jest.fn(),
-  },
+jest.mock('@/app/(auth)/verify-email-required/verify-email-required-content', () => ({
+  VerifyEmailRequiredContent: ({ agentAuthorization }: { agentAuthorization: string | null }) => (
+    <div data-testid="content">{agentAuthorization}</div>
+  ),
 }));
 
-const { adminApi } = require('@/lib/api');
 const { default: VerifyEmailRequiredPage } = require('@/app/(auth)/verify-email-required/page');
 
 describe('VerifyEmailRequiredPage', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
+  test('keeps an agent authorization request to continue to', async () => {
+    const request = '/oauth/authorize?client_id=ac_1&response_type=code';
+    const element = await VerifyEmailRequiredPage({ searchParams: Promise.resolve({ redirect: request }) });
+    expect(element.props.agentAuthorization).toBe(request);
   });
 
-  test('renders the verify-your-email card with a resend button', () => {
-    render(<VerifyEmailRequiredPage />);
-    expect(screen.getByRole('heading', { name: /verify your email/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /resend verification email/i })).toBeInTheDocument();
+  test('keeps the page where an agent is decided about', async () => {
+    const redirect = '/agent-consent?requestId=r1';
+    const element = await VerifyEmailRequiredPage({ searchParams: Promise.resolve({ redirect }) });
+    expect(element.props.agentAuthorization).toBe(redirect);
   });
 
-  test('shows a success message after a successful resend', async () => {
-    adminApi.resendVerification.mockResolvedValue(undefined);
-    render(<VerifyEmailRequiredPage />);
-    fireEvent.click(screen.getByRole('button', { name: /resend verification email/i }));
-    await waitFor(() => expect(screen.getByText(/verification email sent/i)).toBeInTheDocument());
+  test('keeps nothing to continue to when none was given', async () => {
+    const element = await VerifyEmailRequiredPage({ searchParams: Promise.resolve({}) });
+    expect(element.props.agentAuthorization).toBeNull();
   });
 
-  test('shows a failure message when resend rejects', async () => {
-    adminApi.resendVerification.mockRejectedValue(new Error('boom'));
-    render(<VerifyEmailRequiredPage />);
-    fireEvent.click(screen.getByRole('button', { name: /resend verification email/i }));
-    await waitFor(() => expect(screen.getByText(/failed to resend/i)).toBeInTheDocument());
+  test('keeps no other address to continue to, inside the app or out of it', async () => {
+    for (const redirect of ['/dashboard', 'https://elsewhere.example/oauth/authorize', '//elsewhere.example/oauth/authorize']) {
+      const element = await VerifyEmailRequiredPage({ searchParams: Promise.resolve({ redirect }) });
+      expect(element.props.agentAuthorization).toBeNull();
+    }
   });
 });

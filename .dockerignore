@@ -1,8 +1,8 @@
 # Build context excludes for the production image build (docker/Dockerfile).
-# NOTE: the vendored Asciidoctor-PDF wasm engine at
-#   packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm
-# is git-ignored but MUST stay in the build context (the web prebuild copies it
-# into public/vendor). It lives outside every path excluded below, so it is kept.
+#
+# Never exclude packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm, the vendored
+# Asciidoctor-PDF engine. It is git-ignored, but the web prebuild copies it into
+# public/vendor.
 
 # Dependencies + build output (reinstalled / recompiled inside the image)
 **/node_modules
@@ -23,7 +23,7 @@
 .local
 .ds-bundle
 
-# Local env / secrets (never bake into an image)
+# Local env files and keys: a secret in the context can end up in an image
 .env
 .env.local
 .env.*.local
@@ -43,6 +43,5 @@ docker/pki.bak.*
 specs
 docs
 
-# Ruby build tree for the wasm engine — the prebuilt .wasm blob is kept (it is a
-# file, not under this directory), but the multi-GB build checkout is excluded.
+# Multi-GB build tree of the wasm engine. The built .wasm file is outside it.
 packages/asciidoc-pdf/ruby/build

@@ -50,10 +50,12 @@ function patch(app: Awaited<ReturnType<typeof buildServer>>, body: InjectOptions
 describe('PATCH a review item', () => {
   describe('op=edit', () => {
     test('200 — the author edits the body and the change is broadcast', async () => {
-      const update = jest.fn(async () => undefined);
-      const app = await buildServer({ reviewComment: { findById: jest.fn(async () => comment()), update } });
+      const update = jest.fn(async () => true);
+      const reword = jest.fn(async (_item: unknown, _editorId: unknown, store: () => Promise<void>) => store());
+      const app = await buildServer({ reviewComment: { findById: jest.fn(async () => comment()), update }, agent: { reword } });
       const response = await patch(app, { op: 'edit', body: 'revised body' });
       expect(response.statusCode).toBe(200);
+      expect(reword).toHaveBeenCalledTimes(1);
       expect(response.json().data.body).toBe('revised body');
       expect(update).toHaveBeenCalledTimes(1);
       expect(emitMock(app)).toHaveBeenCalledWith(PROJECT_ID, {
@@ -64,7 +66,7 @@ describe('PATCH a review item', () => {
     });
 
     test('403 FORBIDDEN — a non-author editor cannot rewrite the body', async () => {
-      const update = jest.fn(async () => undefined);
+      const update = jest.fn(async () => true);
       const app = await buildServer({ reviewComment: { findById: jest.fn(async () => foreignComment()), update } });
       const response = await patch(app, { op: 'edit', body: 'hijacked' });
       expect(response.statusCode).toBe(403);
@@ -153,8 +155,16 @@ describe('PATCH a review item', () => {
       await app.close();
     });
 
+    test('409 ITEM_CHANGED — the item kept changing while the status was being set', async () => {
+      const update = jest.fn(async () => false);
+      const app = await buildServer({ reviewComment: { findById: jest.fn(async () => task()), update } });
+      const response = await patch(app, { op: 'status', status: 'in_progress' });
+      await app.close();
+      expect([response.statusCode, response.json().error.code]).toEqual([409, 'ITEM_CHANGED']);
+    });
+
     test('updates the item through reviewComment.update', async () => {
-      const update = jest.fn(async () => undefined);
+      const update = jest.fn(async () => true);
       const app = await buildServer({
         reviewComment: { findById: jest.fn(async () => task()), update },
       });

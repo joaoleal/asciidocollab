@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import type { AnchorDto, AnchorQuoteDto, AnchorState, CreateAnchorInput } from '@asciidocollab/shared';
+import type { AnchorDto, AnchorQuoteDto, AnchorState, CreateAnchorInput, CreateSuggestionInput } from '@asciidocollab/shared';
 import { packRelativePositionPair, unpackRelativePositionPair } from '@asciidocollab/shared';
 
 /**
@@ -132,6 +132,86 @@ export function captureAnchor(
     quote: extractQuote(documentText, start, end, QUOTE_CONTEXT_LEN),
     lineHint,
   };
+}
+
+/**
+ * Builds the anchor of a suggested change to `[from, to)`. Unlike a comment's passage it is never cut
+ * short: the change replaces the selected text, so the server compares all of it before applying.
+ *
+ * @param ytext - The shared text.
+ * @param from - Offset of the first selected character.
+ * @param to - Offset just past the last one.
+ * @param documentText - The text as it stands.
+ * @param lineHint - The 1-based line the selection starts on.
+ * @returns The place and the complete selected text.
+ */
+export function captureSuggestionAnchor(
+  ytext: Y.Text,
+  from: number,
+  to: number,
+  documentText: string,
+  lineHint: number,
+): CreateSuggestionInput['anchor'] {
+  return {
+    relPos: encodeRelativePositions(
+      Y.createRelativePositionFromTypeIndex(ytext, from),
+      // The end stays with the last selected character, so text typed right behind the passage is not part of it.
+      Y.createRelativePositionFromTypeIndex(ytext, to, to > from ? -1 : 0),
+    ),
+    quote: extractQuote(documentText, from, to, QUOTE_CONTEXT_LEN),
+    lineHint,
+  };
+}
+
+/**
+ * Finds where a suggested change stands now. Only its own positions count: a similar text elsewhere is
+ * not the place an accept would change. An insertion stands between two characters, so its two ends
+ * meeting is its normal state; anywhere else it means the text it replaces is gone.
+ *
+ * @param anchor - The stored anchor.
+ * @param ydoc - The shared document.
+ * @param insertion - Whether the change only adds text.
+ * @returns The range, or null when the place is gone.
+ */
+export function resolveSuggestionRange(anchor: AnchorDto, ydoc: Y.Doc, insertion: boolean): { from: number; to: number } | null {
+  const range = anchor.relPos ? resolveRelativeRange(anchor.relPos, ydoc) : null;
+  return range !== null && range.from === range.to && !insertion ? null : range;
+}
+
+/**
+ * Finds where a stored pair of positions stands now.
+ *
+ * @param encoded - The pair as stored.
+ * @param ydoc - The shared document.
+ * @returns The range, empty when its text is gone or it never had any; null when the pair names no place in
+ *   the document.
+ */
+export function resolveRelativeRange(encoded: string, ydoc: Y.Doc): { from: number; to: number } | null {
+  const ends = resolveEnds(encoded, ydoc);
+  return ends === null ? null : { from: Math.min(ends.start, ends.end), to: Math.max(ends.start, ends.end) };
+}
+
+/**
+ * Finds what still stands of a stretch whose ends take in nothing typed beside them. Once all of it is
+ * gone, text typed in its place comes between the two ends; that text belongs to whoever typed it.
+ *
+ * @param encoded - The pair as stored.
+ * @param ydoc - The shared document.
+ * @returns The range, a point when nothing of the stretch is left; null when the pair names no place in
+ *   the document.
+ */
+export function resolveWrittenRange(encoded: string, ydoc: Y.Doc): { from: number; to: number } | null {
+  const ends = resolveEnds(encoded, ydoc);
+  return ends === null ? null : { from: Math.min(ends.start, ends.end), to: ends.end };
+}
+
+function resolveEnds(encoded: string, ydoc: Y.Doc): { start: number; end: number } | null {
+  const decoded = decodeRelativePositions(encoded);
+  if (decoded === null) return null;
+  const start = Y.createAbsolutePositionFromRelativePosition(decoded.start, ydoc);
+  const end = Y.createAbsolutePositionFromRelativePosition(decoded.end, ydoc);
+  if (start === null || end === null) return null;
+  return { start: start.index, end: end.index };
 }
 
 /**

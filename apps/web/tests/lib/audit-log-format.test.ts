@@ -45,6 +45,13 @@ describe('formatAuditAction', () => {
   test('settings.open_registration_changed no metadata', () =>
     expect(formatAuditAction('settings.open_registration_changed')).toBe('Open Registration Changed'));
 
+  test.each([
+    ['agent.client_requested', 'Agent Client Requested'],
+    ['agent.client_reviewed', 'Agent Client Reviewed'],
+    ['agent.client_page_changed', 'Agent Client Page Changed'],
+    ['agent.client_reinstated', 'Agent Client Reinstated'],
+  ])('%s', (action, label) => expect(formatAuditAction(action)).toBe(label));
+
   test('user.admin_granted', () =>
     expect(formatAuditAction('user.admin_granted')).toBe('Admin Access Granted'));
 
@@ -81,7 +88,17 @@ describe('formatAuditAction', () => {
   test('folder.created', () => expect(formatAuditAction('folder.created')).toBe('Folder Created'));
   test('file.uploaded', () => expect(formatAuditAction('file.uploaded')).toBe('File Uploaded'));
   test('file.moved', () => expect(formatAuditAction('file.moved')).toBe('File Moved'));
+  test('file.saved', () => expect(formatAuditAction('file.saved')).toBe('File Saved'));
   test('authz.denied', () => expect(formatAuditAction('authz.denied')).toBe('Authorization Denied'));
+
+  test('names what agents did and what was done to them', () => {
+    expect(formatAuditAction('agent.proposed')).toBe('Agent Proposed Changes');
+    expect(formatAuditAction('agent.grant_paused')).toBe('Agent Paused');
+    expect(formatAuditAction('agent.file_replaced')).toBe('Agent Replaced File');
+    expect(formatAuditAction('agent.asset_staged')).toBe('Agent Staged File');
+    expect(formatAuditAction('agent.consent_denied')).toBe('Agent Connection Denied');
+    expect(formatAuditAction('file.replaced')).toBe('File Replaced');
+  });
 
   test('unknown action type falls back to raw string', () =>
     expect(formatAuditAction('some.unknown_action')).toBe('some.unknown_action'));

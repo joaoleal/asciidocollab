@@ -70,7 +70,7 @@ async function buildServer(options: ServerOptions = {}): Promise<FastifyInstance
     },
     auditLog: { save: jest.fn() },
   });
-  decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+  decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
   await app.register(projectMainFileRoutes);
   await app.ready();
   return app;

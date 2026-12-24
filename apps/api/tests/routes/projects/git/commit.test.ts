@@ -50,7 +50,7 @@ function buildHarness(options: HarnessOptions = {}) {
       },
       auditLog: { save: auditSave },
     } as never);
-    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { commitChanges } } as never);
     await app.register(gitCommitRoutes);
     await app.ready();
@@ -249,7 +249,7 @@ describe('POST /projects/:projectId/git/commit', () => {
       projectMember: { findByCompositeKey: jest.fn(async () => ({ role: { value: 'editor' } })) },
       auditLog: { save: auditSave },
     } as never);
-    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { commitChanges } } as never);
     await app.register(gitCommitRoutes);
     await app.ready();
@@ -279,7 +279,7 @@ describe('POST /projects/:projectId/git/commit', () => {
       projectMember: { findByCompositeKey: jest.fn() },
       auditLog: { save: jest.fn() },
     } as never);
-    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { commitChanges: jest.fn() } } as never);
     await app.register(gitCommitRoutes);
     await app.ready();

@@ -1,4 +1,4 @@
-import type { Document, DocumentId, DocumentRepository, FileNodeId, YjsStateId } from '@asciidocollab/domain';
+import type { ContentId, Document, DocumentId, DocumentRepository, FileNodeId, StagedFile, YjsStateId } from '@asciidocollab/domain';
 
 /**
  * A local, minimal in-memory `DocumentRepository` fake for this app's tests. See
@@ -26,6 +26,16 @@ export class InMemoryDocumentRepository implements DocumentRepository {
 
   async save(document: Document): Promise<void> {
     this.storage.set(document.id.value, document);
+  }
+
+  /** Stages, places and stores the record while the stored content id is the expected one, as the row lock would. */
+  async replaceIfContentId(document: Document, expectedContentId: ContentId, stage: () => Promise<StagedFile>): Promise<boolean> {
+    if (!this.storage.get(document.id.value)?.contentId.equals(expectedContentId)) return false;
+    const staged = await stage();
+    const placed = await staged.place();
+    this.storage.set(document.id.value, document);
+    await placed.keep();
+    return true;
   }
 
   async delete(id: DocumentId): Promise<void> {

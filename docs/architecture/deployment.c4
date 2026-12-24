@@ -20,11 +20,17 @@ deployment {
       container caddy 'caddy' {
         technology 'Caddy 2, ports 80 and 443'
         summary 'The only published ports. Ends TLS, routes by path.'
-        description 'The only container that publishes a port. Ends TLS, sets the security headers, and sends /api, /auth, /admin and /projects to the API, /collab to the collaboration server and the rest to the web server. Also goes out for its certificate, unless told to sign its own.'
+        description 'The only container that publishes a port. Ends TLS, sets the security headers, and sends /api, /auth, /admin, /projects, /oauth and /.well-known/oauth-* to the API, /collab to the collaboration server, /mcp to the MCP server and the rest to the web server. Has a fixed address on the edge network, the only one whose forwarded headers the API believes, and passes on the client address it worked out itself. Has no route to /agent/v1 or /internal, which are for the MCP server alone. Also goes out for its certificate, unless told to sign its own.'
       }
       container webContainer 'web' {
         technology 'port 3000'
         instanceOf asciidocollab.web.server
+      }
+      container mcpContainer 'mcp' {
+        technology 'port 4005'
+        summary 'Read-only, no keypair, one shared secret.'
+        description 'Joins only the edge network and calls the API directly on port 4000, not through caddy: the token exchange and the agent API. It proves itself with a secret the two containers share. Read-only, with no mTLS keypair; its tokens live in memory.'
+        instanceOf asciidocollab.mcp
       }
     }
 
@@ -79,6 +85,8 @@ deployment {
     edgeNet.caddy -> edgeNet.webContainer 'everything else'
     edgeNet.caddy -> bothNets.apiContainer 'API paths'
     edgeNet.caddy -> bothNets.collabContainer '/collab, as a WebSocket'
+    edgeNet.caddy -> edgeNet.mcpContainer '/mcp'
+    edgeNet.mcpContainer -> bothNets.apiContainer 'token exchange and agent API, port 4000'
     backendNet.migrate -> backendNet.postgresContainer 'applies migrations to'
     gitNets.gitWorkerContainer -> gitNets.egressProxy 'goes out through, if added'
   }
@@ -87,6 +95,7 @@ deployment {
     git = instanceOf gitHost
     mail = instanceOf smtp
     breaches = instanceOf hibp
+    assistants = instanceOf assistantSites
   }
 
   member -> prod.edgeNet.caddy 'HTTPS and WSS'
@@ -95,5 +104,6 @@ deployment {
   prod.bothNets.apiContainer -> internet.git 'OAuth code exchange'
   prod.bothNets.apiContainer -> internet.mail 'SMTP'
   prod.bothNets.apiContainer -> internet.breaches 'password checks'
+  prod.bothNets.apiContainer -> internet.assistants 'ID pages of AI programs'
   internet.git -> prod.edgeNet.caddy 'push webhooks'
 }

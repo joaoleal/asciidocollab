@@ -16,7 +16,8 @@ export interface AnchorQuote {
  * fallbacks (text quote, line hint, enclosing section) and the current
  * resolution {@link AnchorState}. State transitions return a new anchor.
  *
- * @invariant `quote.exact` must be non-empty (the passage that was selected).
+ * An empty `quote.exact` marks a place between two characters, where an insertion goes; only a suggested
+ * insertion is attached to one, and {@link ReviewComment} holds every other item to a real passage.
  */
 export class ReviewAnchor {
   private readonly _relPos: Uint8Array | null;
@@ -26,7 +27,11 @@ export class ReviewAnchor {
   private readonly _state: AnchorState;
 
   /**
-   * @throws {Error} If a quote is provided with an empty `exact` passage.
+   * @param relativePos - The packed relative-position pair, or null when none was captured.
+   * @param quote - The text there with what surrounds it, or null.
+   * @param lineHint - The 1-based line, or null when unknown.
+   * @param sectionId - The enclosing section, or null.
+   * @param state - How well the place still resolves.
    */
   constructor(
     relativePos: Uint8Array | null,
@@ -35,9 +40,6 @@ export class ReviewAnchor {
     sectionId: string | null,
     state: AnchorState = 'located',
   ) {
-    if (quote !== null && quote.exact.length === 0) {
-      throw new Error('anchor quote.exact must be non-empty');
-    }
     this._relPos = relativePos === null ? null : new Uint8Array(relativePos);
     this._quote = quote === null ? null : { ...quote };
     this._lineHint = lineHint;

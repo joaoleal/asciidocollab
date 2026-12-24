@@ -59,7 +59,7 @@ function mount(ydoc: Y.Doc, awareness: Awareness): EditorView {
   const parent = document.createElement('div');
   document.body.append(parent);
   return new EditorView({
-    state: EditorState.create({ extensions: [langExtension, collabExtensions(ydoc, awareness)] }),
+    state: EditorState.create({ extensions: [langExtension, collabExtensions(ydoc, awareness, 'document-1')] }),
     parent,
   });
 }

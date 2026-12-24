@@ -4,7 +4,8 @@ import React from 'react';
 import { useState, useCallback, useMemo, useRef, useEffect, lazy, Suspense } from 'react';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
-import type { CollabAuthRole, CreateAnchorInput } from '@asciidocollab/shared';
+import type { CollabAuthRole, CreateAnchorInput, CreateSuggestionInput } from '@asciidocollab/shared';
+import type { PassageAnswer } from '@/components/review';
 import { EditorView } from '@codemirror/view';
 import type { ConnectionState } from '@/hooks/use-collab-document';
 import { collabExtensions, COLLAB_YTEXT_KEY } from './editor-collab-extensions';
@@ -16,10 +17,12 @@ import {
 } from '@/lib/codemirror/review-decorations';
 import { setBlameCommitOpenerEffect, setBlameLinesEffect, type BlameCommitReference } from '@/lib/codemirror/blame-gutter';
 import { useBlame } from '@/hooks/use-blame';
-import { captureAnchor } from '@/lib/review/anchor';
+import { setAgentChangesEffect, type PlacedAgentChange } from '@/lib/codemirror/agent-change-markers';
+import { setSuggestionsEffect, type SuggestionsInView } from '@/lib/codemirror/suggestion-decorations';
+import type { SuggestionDecider } from '@/lib/codemirror/suggestion-widgets';
+import { captureAnchor, captureSuggestionAnchor } from '@/lib/review/anchor';
 import { renameSuggestion } from '@/lib/codemirror/rename-suggestion/rename-suggestion-state';
 import { findSymbolUsages, renameSymbol } from '@/lib/api/projects';
-import { useAutoSave } from '@/hooks/use-auto-save';
 import { useEditorPreferences } from '@/hooks/use-editor-preferences';
 import { useIncludeCompletions, useImagePaths } from '@/hooks/use-include-completions';
 import { useEditorMount } from '@/hooks/use-editor-mount';
@@ -33,11 +36,11 @@ import { categoryCounts, type PositionedGrammarDiagnostic } from '@/lib/codemirr
 import { applyGrammarSuggestion } from '@/lib/codemirror/harper/apply-suggestion';
 import type { EngineSuggestion } from '@/lib/codemirror/harper/harper-engine';
 import type { GrammarEngineStatus } from '@/lib/codemirror/harper/harper-worker-client';
-import { OFFLINE_QUEUE_KEY_PREFIX } from '@/lib/editor-config';
 import type { SectionOutlineEntry } from '@/lib/codemirror/asciidoc-outline';
 import type { ProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
 import type { XrefTarget } from '@/lib/codemirror/asciidoc-link-handler';
 import type { CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
+import type { AgentFileNotice } from '@/hooks/use-agent-file-notice';
 import { EditorBanners } from './editor-banners';
 import { EditorStatusBar } from './editor-status-bar';
 import { computeMetrics } from '@/lib/codemirror/asciidoc-metrics';
@@ -177,11 +180,6 @@ interface AsciiDocEditorProperties {
    */
   onGrammarStateChange?: (state: EditorGrammarState | null) => void;
   /**
-   * ETag from the initial GET /content response — seeds external-change polling
-   *  so it works from first load without requiring a save first.
-   */
-  initialEtag?: string | null;
-  /**
    * When false, the file is another kind of text (Markdown, `.gitignore`, JSON…): the AsciiDoc toolbar,
    * language and features are off and the file gets the language its name matches, or plain text.
    */
@@ -241,9 +239,8 @@ interface AsciiDocEditorProperties {
   initialLine?: number;
   /**
    * Collaboration binding. When present the editor enters collab mode: it binds to the shared
-   * Y.Doc (empty initial doc, populated by sync), and the REST autosave/poll/draft/keepalive
-   * machinery is disabled — the collaboration server owns persistence. Absent for the
-   * legacy REST path (binary assets, non-collaborative files, offline fallback).
+   * Y.Doc (empty initial doc, populated by sync), and the collaboration server saves what is typed.
+   * Nothing else does: without a binding the caller passes `canEdit` false.
    */
   collab?: CollabBinding | null;
   /**
@@ -269,8 +266,7 @@ interface AsciiDocEditorProperties {
   onOutlineChange?: (entries: SectionOutlineEntry[]) => void;
   /**
    * True when this is editable text with no collaborative document (GET /collab 404). The editor
-   * opens read-only with a banner and the REST autosave stays disabled — silently writing through
-   * the legacy path would let two clients overwrite each other (no Yjs merge, no session lock).
+   * opens read-only with a banner.
    */
   collabUnavailable?: boolean;
   /** Opens the Go to Symbol palette from the toolbar. */
@@ -307,12 +303,24 @@ interface AsciiDocEditorProperties {
    */
   onReviewMarkerHover?: (id: string | null) => void;
   /**
-   * Called when the user starts a comment from the current selection (feature 038), with the
-   * captured Yjs anchor for the passage.
+   * Called when the user starts a comment or a suggested change from the current selection, with the
+   * passage's place captured for either.
    *
-   * @param anchor - The captured anchor describing the selected passage.
+   * @param anchor - The captured anchor of a comment, its text kept short.
+   * @param changed - The anchor of a change to the same passage, with all of its text.
+   * @param answer - Which of the two the user started.
    */
-  onCreateCommentFromSelection?: (anchor: CreateAnchorInput) => void;
+  onCreateCommentFromSelection?: (anchor: CreateAnchorInput, changed: CreateSuggestionInput['anchor'], answer: PassageAnswer) => void;
+  /** The document's suggested changes, shown in the text. */
+  suggestions?: SuggestionsInView;
+  /** Called when a suggestion shown in the text is accepted or rejected there. */
+  onDecideSuggestion?: SuggestionDecider;
+  /** The text agents changed directly, marked with who changed it. */
+  agentChanges?: readonly PlacedAgentChange[];
+  /** That an agent deleted or moved this file without approval, or null. */
+  agentFileNotice?: AgentFileNotice | null;
+  /** Puts the agent's notice away. */
+  onDismissAgentFileNotice?: () => void;
 }
 
 /** Live collaboration binding passed to the editor when a file is a collaborative document. */
@@ -337,7 +345,7 @@ function editorStyle(fontSize: number): EditorCssVariables {
   return { '--editor-font-size': `${fontSize}px` };
 }
 
-/** CodeMirror 6 AsciiDoc editor — composes the mount hook, auto-save, preferences, and chrome. */
+/** CodeMirror 6 AsciiDoc editor — composes the mount hook, preferences, and chrome. */
 export function AsciiDocEditor({
   content,
   canEdit,
@@ -346,7 +354,6 @@ export function AsciiDocEditor({
   projectId,
   fileNodeId,
   onGrammarStateChange,
-  initialEtag,
   isAsciiDoc = true,
   softWrap: softWrapProperty,
   minimapEnabled: minimapEnabledProperty,
@@ -381,12 +388,15 @@ export function AsciiDocEditor({
   onReviewMarkerClick,
   onReviewMarkerHover,
   onCreateCommentFromSelection,
+  suggestions,
+  agentChanges,
+  agentFileNotice,
+  onDismissAgentFileNotice,
+  onDecideSuggestion,
 }: AsciiDocEditorProperties) {
   // The file is on the collab path whenever a binding is present OR a connection state is set —
   // the latter covers the offline read-only fallback, where the binding is dropped but the file
-  // is still collaborative and must NOT re-enable the REST autosave machinery.
-  // `collabUnavailable` (text doc with no collab document) also disables autosave: that file is
-  // opened read-only, and the legacy clobbering PUT path must never run for it.
+  // is still collaborative — and for a text file with no collaborative document, shown read-only.
   const onCollabPath = collab != null || connectionState != null || collabUnavailable;
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1, totalLines: 1 });
   // Live grammar issues + engine state, surfaced from the editor for the panel and status bar.
@@ -400,8 +410,6 @@ export function AsciiDocEditor({
   // initial content and refreshed from each editor change.
   const [docText, setDocText] = useState(content);
   const metrics = useMemo(() => computeMetrics(docText), [docText]);
-  const [externalChangeBanner, setExternalChangeBanner] = useState(false);
-  const [draftContent, setDraftContent] = useState<string | null>(null);
 
   const { fontSize, theme, softWrap: prefsSoftWrap, minimapEnabled: prefsMinimapEnabled, spellIgnore, spellcheckEnabled, setFontSize, setTheme, setSoftWrap, setMinimapEnabled, toolbarRows, setToolbarRows } = useEditorPreferences();
   const softWrap = softWrapProperty === undefined ? prefsSoftWrap : softWrapProperty;
@@ -439,7 +447,7 @@ export function AsciiDocEditor({
   const grammarEnabled = prose && Boolean(projectId) && grammarSettings.loaded && grammarSettings.enabled;
   const dictionary = useProjectDictionary(projectId ?? '');
   // Observers get a read-only editor that still renders live remote edits. A text doc with
-  // no collaborative backing is also forced read-only so it can never be edited via legacy autosave.
+  // no collaborative backing is also forced read-only since nothing would save an edit.
   // Declared here, above its first use: every grammar action that writes anything shared is gated on
   // THIS value, not on the raw `canEdit` prop. Gating on the prop was the bug — it says only what the
   // reader's project role allows and knows nothing about the observer role or a document with no
@@ -478,24 +486,11 @@ export function AsciiDocEditor({
   const includePaths = useIncludeCompletions(projectId ?? '');
   const imagePaths = useImagePaths(includePaths);
 
-  const handleExternalChange = useCallback(() => setExternalChangeBanner(true), []);
-  const handleDraftRecovered = useCallback((draft: string) => setDraftContent(draft), []);
-
-  const { saveState, save } = useAutoSave({
-    projectId: projectId ?? '',
-    fileNodeId: fileNodeId ?? '',
-    initialEtag: initialEtag ?? undefined,
-    // Collab path: the collaboration server owns persistence — disable autosave/poll/draft.
-    enabled: !onCollabPath,
-    onExternalChange: handleExternalChange,
-    onDraftRecovered: handleDraftRecovered,
-  });
-
   // yCollab binding for the collab path; memoized on the doc/awareness identity so it is rebuilt
   // only when the room changes (the editor remounts via remountKey at the same time).
   const collabExtension = useMemo(
-    () => (collab ? collabExtensions(collab.doc, collab.awareness) : undefined),
-    [collab?.doc, collab?.awareness],
+    () => (collab ? collabExtensions(collab.doc, collab.awareness, collab.yjsStateId) : undefined),
+    [collab?.doc, collab?.awareness, collab?.yjsStateId],
   );
 
   // In-editor symbol rename-suggestion (feature 033). Built once with ref-based getters so it never
@@ -521,9 +516,8 @@ export function AsciiDocEditor({
 
   const handleChange = useCallback((value: string) => {
     setDocText(value);
-    if (projectId && fileNodeId) save(value);
     onChange?.(value);
-  }, [projectId, fileNodeId, save, onChange]);
+  }, [onChange]);
 
   // Re-assert the synced document to the parent's live buffer (which feeds the preview) the first
   // time it is non-empty. On the collab path the parent resets that buffer to the null REST content
@@ -556,7 +550,7 @@ export function AsciiDocEditor({
   // mount hook can invoke it through a stable getter while it closes over the live `viewReference`
   // (declared by useEditorMount below) and the current `collab`. Only meaningful on the collab path —
   // the shared Y.Text is where relative positions are pinned.
-  const commentFromSelectionReference = useRef<(from: number, to: number) => void>(() => {});
+  const commentFromSelectionReference = useRef<(from: number, to: number, answer: PassageAnswer) => void>(() => {});
 
   // Store a dismissal against the open document. Passed as `undefined` when there is no document id:
   // that removes the Ignore action rather than offering one that is forgotten on the next reload.
@@ -619,20 +613,28 @@ export function AsciiDocEditor({
     // (the parent passes onCreateCommentFromSelection only then). This keeps the gutter "add
     // comment" affordance and its shortcut inert — and the review gutter zero-width — elsewhere.
     onCommentFromSelection: onCreateCommentFromSelection
-      ? (from, to) => commentFromSelectionReference.current(from, to)
+      ? (from, to) => commentFromSelectionReference.current(from, to, 'comment')
       : undefined,
+    onSuggestFromSelection: onCreateCommentFromSelection
+      ? (from, to) => commentFromSelectionReference.current(from, to, 'suggestion')
+      : undefined,
+    onDecideSuggestion,
   });
 
   // Populate the selection→anchor capture now that `viewReference` exists. Rebuilds only when the
   // collab binding or the up-handler change; the mount hook reads it live via its stable getter.
   useEffect(() => {
-    commentFromSelectionReference.current = (from: number, to: number) => {
+    commentFromSelectionReference.current = (from: number, to: number, answer: PassageAnswer) => {
       const view = viewReference.current;
       if (!collab || !view || !onCreateCommentFromSelection) return;
       const ytext = collab.doc.getText(COLLAB_YTEXT_KEY);
       const documentText = view.state.doc.toString();
       const lineHint = view.state.doc.lineAt(from).number;
-      onCreateCommentFromSelection(captureAnchor(ytext, from, to, documentText, lineHint));
+      onCreateCommentFromSelection(
+        captureAnchor(ytext, from, to, documentText, lineHint),
+        captureSuggestionAnchor(ytext, from, to, documentText, lineHint),
+        answer,
+      );
     };
   }, [collab, onCreateCommentFromSelection, viewReference]);
 
@@ -642,6 +644,15 @@ export function AsciiDocEditor({
   useEffect(() => {
     viewReference.current?.dispatch({ effects: setReviewRangesEffect.of(reviewRanges ?? []) });
   }, [reviewRanges, viewReference]);
+
+  // Suggested changes arrive like the review ranges: from outside, not from an edit.
+  useEffect(() => {
+    viewReference.current?.dispatch({ effects: setSuggestionsEffect.of(suggestions ?? { suggestions: [], canDecide: false }) });
+  }, [suggestions, viewReference]);
+
+  useEffect(() => {
+    viewReference.current?.dispatch({ effects: setAgentChangesEffect.of(agentChanges ?? []) });
+  }, [agentChanges, viewReference]);
 
   // Push the resolved per-line blame map into the gutter's backing field whenever it changes — a
   // fresh fetch when blame is toggled on, a refetch on a file switch, or null when toggled off (which
@@ -693,25 +704,6 @@ export function AsciiDocEditor({
     },
     [],
   );
-
-  function handleRetry() {
-    const currentContent = viewReference.current?.state.doc.toString() ?? '';
-    if (projectId && fileNodeId) save(currentContent);
-  }
-
-  function restoreDraft() {
-    if (!draftContent || !viewReference.current) return;
-    viewReference.current.dispatch({
-      changes: { from: 0, to: viewReference.current.state.doc.length, insert: draftContent },
-    });
-    if (projectId && fileNodeId) save(draftContent);
-    setDraftContent(null);
-  }
-
-  function discardDraft() {
-    if (fileNodeId) localStorage.removeItem(OFFLINE_QUEUE_KEY_PREFIX + fileNodeId);
-    setDraftContent(null);
-  }
 
   // Grammar panel actions: navigate the editor to an issue, or apply a fix as an ordinary edit.
   const navigateToGrammarIssue = useCallback((from: number, to: number) => {
@@ -903,15 +895,11 @@ export function AsciiDocEditor({
         toolbarRows={toolbarRows}
         setToolbarRows={setToolbarRows}
         awareness={collab?.awareness}
+        yjsStateId={collab?.yjsStateId}
         onGoToSymbol={onGoToSymbol}
         onRefactor={onRefactor}
       />
       <EditorBanners
-        externalChange={externalChangeBanner}
-        draftContent={draftContent}
-        onDismissExternalChange={() => setExternalChangeBanner(false)}
-        onRestoreDraft={restoreDraft}
-        onDiscardDraft={discardDraft}
         connectionState={effectiveConnectionState}
         refusalNotice={refusalNotice}
         readOnly={collab?.role === 'observer'}
@@ -920,6 +908,8 @@ export function AsciiDocEditor({
         // any other text without one is stored as a file, which happens to text too large to edit.
         notCoEditableType={!isAsciiDoc}
         blameError={blameEnabled ? blameError : null}
+        agentFileNotice={agentFileNotice}
+        onDismissAgentFileNotice={onDismissAgentFileNotice}
       />
       <div className="flex flex-1 overflow-hidden">
         <div ref={containerReference} className="flex-1 overflow-auto" />
@@ -930,9 +920,7 @@ export function AsciiDocEditor({
             line={cursorPos.line}
             col={cursorPos.col}
             totalLines={cursorPos.totalLines}
-            saveState={saveState}
             document={collab?.doc}
-            onRetry={handleRetry}
             wordCount={prose ? metrics.words : undefined}
             readingTimeMin={prose ? metrics.readingTimeMin : undefined}
             // The check-scope toggle lives in the Writing panel's own controls, not here: it

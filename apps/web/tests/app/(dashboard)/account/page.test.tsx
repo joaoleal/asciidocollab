@@ -39,6 +39,10 @@ jest.mock('@/app/(dashboard)/dashboard/account/email-card', () => ({
   EmailCard: () => null,
 }));
 
+jest.mock('@/components/agents/connected-agents-section', () => ({
+  ConnectedAgentsSection: () => <p>Connected agents panel</p>,
+}));
+
 const defaultPolicy = {
   minLength: 12,
   requireUppercase: true,
@@ -168,5 +172,21 @@ describe('AccountPage redirect behavior', () => {
     render(jsx);
 
     expect(capturedAvatarKey).toBe('bottts-neutral:5');
+  });
+
+  test('opens the section named in the address, and the email section after an email change', async () => {
+    const { getProfile } = require('@/lib/auth');
+    const { authApi } = require('@/lib/api');
+    const { default: AccountPage } = require('@/app/(dashboard)/dashboard/account/page');
+
+    (getProfile as jest.Mock).mockResolvedValue({ userId: 'user-1', displayName: 'Alice', email: 'alice@example.com', avatarKey: null });
+    (authApi.setupStatus as jest.Mock).mockResolvedValue({ configured: true, passwordPolicy: defaultPolicy });
+
+    const agents = render(await AccountPage({ searchParams: Promise.resolve({ section: 'agents' }) }));
+    expect(screen.getByText('Connected agents panel')).toBeInTheDocument();
+    agents.unmount();
+
+    render(await AccountPage({ searchParams: Promise.resolve({ confirmed: 'email' }) }));
+    expect(screen.getByRole('link', { name: 'Email' })).toHaveAttribute('aria-current', 'page');
   });
 });

@@ -23,7 +23,7 @@ describe('review shared contracts', () => {
   });
 
   test('enum value sets are exhaustive and lowercase', () => {
-    expect(REVIEW_ITEM_KINDS).toEqual(['comment', 'task']);
+    expect(REVIEW_ITEM_KINDS).toEqual(['comment', 'task', 'suggestion']);
     expect(REVIEW_ITEM_STATUSES).toEqual(['open', 'in_progress', 'resolved', 'wontfix']);
     expect(ANCHOR_STATES).toEqual(['located', 'section', 'detached']);
   });

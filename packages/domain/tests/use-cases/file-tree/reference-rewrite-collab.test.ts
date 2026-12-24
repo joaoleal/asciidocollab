@@ -372,7 +372,7 @@ describe('rewriteReferencesForPathChanges — which targets it will and will not
     );
 
     expect(result.rewrittenFiles).toBe(0);
-    expect(result.warnings).toEqual([
+    expect(result.warnings.map((warning) => warning.message)).toEqual([
       'book.adoc still refers to "intro.adoc": a reference drops the space at the start or end of a name, so it cannot name this one.',
     ]);
     expect(await bookOnDisk()).toContain('include::intro.adoc[]');
@@ -410,7 +410,7 @@ describe('rewriteReferencesForPathChanges — which targets it will and will not
     );
 
     expect(result.rewrittenFiles).toBe(0);
-    expect(result.warnings).toEqual([
+    expect(result.warnings.map((warning) => warning.message)).toEqual([
       'book.adoc still refers to "shot.png": a name holding "%" followed by two hexadecimal digits (such as "%20") is read as an escaped character, so a reference cannot name it.',
     ]);
     expect(await bookOnDisk()).toBe('= Book\n\nimage::shot.png[]\n');
@@ -465,7 +465,7 @@ describe('rewriteReferencesForPathChanges — which targets it will and will not
     );
 
     expect(result.rewrittenFiles).toBe(0);
-    expect(result.warnings).toEqual([
+    expect(result.warnings.map((warning) => warning.message)).toEqual([
       'No references rewritten in book.adoc: the live document diverged from the scan',
     ]);
   });
@@ -680,7 +680,7 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     const result = await rewrite([['print/logo.png', 'print/logo2.png']]);
 
     expect(result.rewrittenFiles).toBe(0);
-    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "logo.png"')]);
+    expect(result.warnings.map((warning) => warning.message)).toEqual([expect.stringContaining('main.adoc still refers to "logo.png"')]);
     expect(await read(mainPath)).toBe(text);
   });
 
@@ -723,7 +723,7 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     const result = await rewrite([['images/pic.png', 'images/photo.png']]);
 
     expect(result.rewrittenFiles).toBe(0);
-    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "pic.png"')]);
+    expect(result.warnings.map((warning) => warning.message)).toEqual([expect.stringContaining('main.adoc still refers to "pic.png"')]);
     expect(await read(mainPath)).toBe(text);
   });
 
@@ -735,7 +735,7 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     const result = await rewrite([['pics/pic.png', 'pics/photo.png']]);
 
     expect(result.rewrittenFiles).toBe(0);
-    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "pic.png": it includes too much')]);
+    expect(result.warnings.map((warning) => warning.message)).toEqual([expect.stringContaining('main.adoc still refers to "pic.png": it includes too much')]);
     expect(await read(mainPath)).toBe(text);
   });
 
@@ -747,7 +747,7 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     const result = await rewrite([['a.png', 'b.png']]);
 
     expect(result.rewrittenFiles).toBe(0);
-    expect(result.warnings).toEqual([expect.stringContaining('main.adoc still refers to "images/../a.png": it includes too much')]);
+    expect(result.warnings.map((warning) => warning.message)).toEqual([expect.stringContaining('main.adoc still refers to "images/../a.png": it includes too much')]);
     expect(await read(mainPath)).toBe(text);
   });
 
@@ -782,7 +782,7 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     const result = await rewrite([['pics/x.png', 'pics/y.png']]);
 
     expect(result.rewrittenFiles).toBe(0);
-    expect(result.warnings).toEqual([expect.stringContaining('chapter.adoc still refers to "x.png": it includes too much')]);
+    expect(result.warnings.map((warning) => warning.message)).toEqual([expect.stringContaining('chapter.adoc still refers to "x.png": it includes too much')]);
     expect(await read(chapterPath)).toBe(chapter);
   });
 
@@ -820,7 +820,7 @@ describe('rewriteReferencesForPathChanges — image targets resolve from the pro
     // One read and four documents' two walks fit in a million; the other four documents do not.
     expect(result.rewrittenFiles).toBe(4);
     expect(result.warnings).toHaveLength(documents - 4);
-    expect(result.warnings).toEqual(Array.from({ length: documents - 4 }, () => expect.stringContaining('it includes too much')));
+    expect(result.warnings.map((warning) => warning.message)).toEqual(Array.from({ length: documents - 4 }, () => expect.stringContaining('it includes too much')));
   });
 
   it('rewrites an image both renders read from different folders when the rename moves both alike', async () => {

@@ -1,4 +1,6 @@
 import React from 'react';
+import { EMPTY_TEXT_VERSION } from '@asciidocollab/shared';
+import { themeSeedContent } from '@/lib/pdf/theme-seed';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { TreeFlashProvider } from '@/components/file-tree/tree-flash';
 import { FileTreeActions } from '@/components/file-tree/file-tree-actions';
@@ -76,6 +78,11 @@ jest.mock('@/lib/api/file-tree', () => ({
   FileTreeApiError: class FileTreeApiError extends Error {
     constructor(public status: number, public code: string, message: string) { super(message); }
   },
+}));
+
+jest.mock('@/lib/api/file-content', () => ({
+  ...jest.requireActual('@/lib/api/file-content'),
+  saveDocumentContent: jest.fn().mockResolvedValue(undefined),
 }));
 
 const mockOnFiles = jest.fn();
@@ -351,6 +358,31 @@ describe('FileTreeActions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(createFileNode).toHaveBeenCalledWith(projectId, fileNodeId, 'new-document.adoc'));
+  });
+
+  it('fills a new theme with the default theme only while it is still the empty file it was created as', async () => {
+    const { createFileNode } = jest.requireMock('@/lib/api/file-tree');
+    const { saveDocumentContent } = jest.requireMock('@/lib/api/file-content');
+    createFileNode.mockResolvedValueOnce({ fileNodeId: 'new-theme', path: '/print-theme.yml' });
+    render(
+      <FileTreeActions
+        projectId={projectId}
+        fileNodeId={fileNodeId}
+        parentId={parentId}
+        nodeType="folder"
+        nodeName="src"
+        hasChildren={false}
+        canCreate
+        onUpdate={jest.fn()}
+        onError={jest.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText(/New File/i));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'print-theme.yml' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(saveDocumentContent).toHaveBeenCalledWith(projectId, 'new-theme', themeSeedContent(), EMPTY_TEXT_VERSION));
   });
 
   // Behind an open dialog the tree's alert is hidden from screen readers, so the refusal is said in the dialog.

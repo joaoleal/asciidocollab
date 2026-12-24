@@ -6,6 +6,58 @@ export function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
+/** What each recorded agent action is called. */
+const AGENT_ACTIONS: ReadonlyMap<string, string> = new Map([
+  ['agent.grant_created', 'Agent Connected'],
+  ['agent.consent_denied', 'Agent Connection Denied'],
+  ['agent.access_changed', 'Agent Access Changed'],
+  ['agent.grant_requesters_changed', 'Who May Ask an Agent Changed'],
+  ['agent.grant_paused', 'Agent Paused'],
+  ['agent.grant_resumed', 'Agent Resumed'],
+  ['agent.grant_revoked', 'Agent Revoked'],
+  ['agent.token_issued', 'Agent Signed In'],
+  ['agent.token_refreshed', 'Agent Sign-in Renewed'],
+  ['agent.token_reuse_detected', 'Agent Token Reused'],
+  ['agent.token_revoked', 'Agent Token Revoked'],
+  ['agent.refused', 'Agent Refused'],
+  ['agent.read', 'Agent Read'],
+  ['agent.requested', 'Agent Asked'],
+  ['agent.proposed', 'Agent Proposed Changes'],
+  ['agent.suggestion_accepted', 'Suggestion Accepted'],
+  ['agent.suggestion_rejected', 'Suggestion Rejected'],
+  ['agent.suggestion_withdrawn', 'Suggestion Withdrawn'],
+  ['agent.suggestion_outdated', 'Suggestion Outdated'],
+  ['agent.accept_undone', 'Accepted Suggestions Undone'],
+  ['agent.edit_session_opened', 'Agent Started Working'],
+  ['agent.edit_session_changed', 'Agent Changed What It Works On'],
+  ['agent.edit_session_closed', 'Agent Stopped Working'],
+  ['agent.edited', 'Agent Edited File'],
+  ['agent.file_created', 'Agent Created File'],
+  ['agent.file_uploaded', 'Agent Uploaded File'],
+  ['agent.file_deleted', 'Agent Deleted File'],
+  ['agent.file_moved', 'Agent Moved File'],
+  ['agent.file_replaced', 'Agent Replaced File'],
+  ['agent.asset_staged', 'Agent Staged File'],
+  ['agent.committed', 'Agent Committed'],
+  ['agent.push_requested', 'Agent Asked to Push'],
+  ['agent.pending_action_requested', 'Agent Asked for Approval'],
+  ['agent.pending_action_approved', 'Agent Action Approved'],
+  ['agent.pending_action_rejected', 'Agent Action Rejected'],
+  ['agent.pending_action_expired', 'Agent Action Expired'],
+  ['agent.pending_action_cancelled', 'Agent Action Cancelled'],
+  ['agent.policy_changed', 'Agent Policy Changed'],
+  ['agent.client_registered', 'Agent Client Registered'],
+  ['agent.client_requested', 'Agent Client Requested'],
+  ['agent.client_reviewed', 'Agent Client Reviewed'],
+  ['agent.client_page_changed', 'Agent Client Page Changed'],
+  ['agent.client_approved', 'Agent Client Approved'],
+  ['agent.client_suspended', 'Agent Client Suspended'],
+  ['agent.client_reinstated', 'Agent Client Reinstated'],
+  ['agent.client_removed', 'Agent Client Removed'],
+  ['agent.instance_setting_changed', 'Instance Agent Setting Changed'],
+  ['agent.disconnected_by_owner', 'Agent Disconnected by Owner'],
+]);
+
 /**
  * Converts a raw audit-log action type string into a human-readable label.
  * Uses metadata where available to add context, for example the enabled/disabled state.
@@ -136,12 +188,20 @@ export function formatAuditAction(action: string, metadata: Record<string, unkno
       return 'File Moved';
     }
 
+    case 'file.replaced': {
+      return 'File Replaced';
+    }
+
+    case 'file.saved': {
+      return 'File Saved';
+    }
+
     case 'authz.denied': {
       return 'Authorization Denied';
     }
 
     default: {
-      return action;
+      return AGENT_ACTIONS.get(action) ?? action;
     }
   }
 }

@@ -61,3 +61,34 @@ export type {
   BulkDeleteForProjectCommand,
   BulkDeleteForProjectResult,
 } from './bulk-delete-for-project';
+
+// The review queue: what waits for a person's decision
+export { GetReviewQueueUseCase, REVIEW_QUEUE_PAGE_MAX } from './get-review-queue';
+export type { GetReviewQueueInput, PendingActionImage, ReviewQueueDependencies, ReviewQueueActionItem, ReviewQueueItem, ReviewQueuePage, ReviewQueueSuggestionItem } from './get-review-queue';
+export { CountReviewQueueUseCase } from './count-review-queue';
+export { ReadPendingActionImageUseCase } from './read-pending-action-image';
+export type { PendingActionImageContent, ReadPendingActionImageDependencies, ReadPendingActionImageInput } from './read-pending-action-image';
+export { ReadSuggestionImageUseCase } from './read-suggestion-image';
+export type { ReadSuggestionImageDependencies, ReadSuggestionImageInput, SuggestionImageContent } from './read-suggestion-image';
+export type { CountReviewQueueDependencies, CountReviewQueueInput, ReviewQueueCount } from './count-review-queue';
+
+// Suggested changes
+export * from './create-suggestion';
+export * from './accept-suggestions';
+export type { AcceptedFileSuggestion, FileAcceptance, FileSuggestionDependencies } from './accept-file-suggestions';
+export * from './undo-accept';
+export * from './reject-suggestions';
+export * from './decline-all-for-agent';
+export type { SkippedSuggestion, SkipReason, SuggestionAuditDependencies } from './suggestion-decisions';
+export { describeSuggestions } from './describe-suggestions';
+export type { DescribedSuggestion, DescribeSuggestionsDependencies, SuggestedImage } from './describe-suggestions';
+export { suggestionTargets } from './suggestion-target';
+export type { SuggestionTarget, SuggestionTargetDependencies } from './suggestion-target';
+
+// People and agents a comment addresses
+export * from './address-review-item';
+export { changeReviewItem, REVIEW_ITEM_CHANGE_ATTEMPTS } from './change-review-item';
+export * from './decide-agent-request';
+export * from './list-mention-candidates';
+export * from './describe-addressees';
+export type { AgentNames, ReviewNamesDependencies } from './review-names';

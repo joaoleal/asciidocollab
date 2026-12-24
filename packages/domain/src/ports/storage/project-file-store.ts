@@ -4,6 +4,45 @@ import { FilePath } from '../../value-objects/files/file-path';
 import { FileConflictError } from '../../errors/file-tree/file-conflict';
 import { Result } from '../../types/result';
 
+/**
+ * New bytes for one file, written beside it but not yet in its place, so that a writer can decide whether
+ * they land after the expensive part of the write is done.
+ */
+export interface StagedFile {
+  /**
+   * Puts the bytes in the file's place in one step, keeping what was there so that it can be put back.
+   *
+   * @returns The placed bytes, to keep or to undo.
+   * @throws {Error} On a storage failure; the file is then as it was and nothing staged is left behind.
+   */
+  place(): Promise<PlacedFile>;
+  /**
+   * Removes the staged bytes without placing them; the file is as it was.
+   *
+   * @returns Resolves once removed.
+   * @throws {Error} Only on a storage failure.
+   */
+  discard(): Promise<void>;
+}
+
+/** Bytes just put in a file's place, whose predecessor is still kept until the writer decides. */
+export interface PlacedFile {
+  /**
+   * Drops the predecessor: the new bytes stay.
+   *
+   * @returns Resolves once dropped.
+   * @throws {Error} Only on a storage failure; the new bytes stay either way.
+   */
+  keep(): Promise<void>;
+  /**
+   * Puts the predecessor back in one step, or removes the file when there was none.
+   *
+   * @returns Resolves once the file is as it was before `place`.
+   * @throws {Error} Only on a storage failure.
+   */
+  undo(): Promise<void>;
+}
+
 /** Port for reading and writing user-visible project files on the filesystem. */
 export interface ProjectFileStore {
   /**
@@ -24,6 +63,18 @@ export interface ProjectFileStore {
    * @returns A promise that resolves when the write is complete.
    */
   write(projectId: ProjectId, filePath: FilePath, content: Buffer): Promise<void>;
+
+  /**
+   * Writes new bytes for the file beside it, to be put in place later in one step. Creates intermediate
+   * directories.
+   *
+   * @param projectId - The project that owns the file.
+   * @param filePath - The absolute path of the file within the project.
+   * @param content - The new content.
+   * @returns The staged bytes, to place or to discard.
+   * @throws {Error} On a storage failure; nothing staged is then left behind.
+   */
+  stage(projectId: ProjectId, filePath: FilePath, content: Buffer): Promise<StagedFile>;
 
   /**
    * Creates the file only if it does not yet exist. Returns FileConflictError if taken.

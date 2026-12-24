@@ -8,7 +8,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { User, Settings, ShieldCheck, ScrollText, LogOut } from 'lucide-react';
+import { User, Settings, ShieldCheck, ScrollText, LogOut, Bot } from 'lucide-react';
 import Link from 'next/link';
 import { Avatar } from '@/components/avatar';
 import { useSignOut } from '@/hooks/use-sign-out';
@@ -50,7 +50,7 @@ export function UserMenu({ profile }: UserMenuProperties) {
             opens="menu"
             tooltip="Your account"
           >
-            {profile.displayName}
+            <span className="sr-only sm:not-sr-only">{profile.displayName}</span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent className="min-w-[200px]" align="end">
@@ -74,6 +74,12 @@ export function UserMenu({ profile }: UserMenuProperties) {
                 <Link href="/dashboard/admin" className="cursor-pointer gap-2">
                   <ShieldCheck className="h-4 w-4 shrink-0" />
                   Administrator Settings
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link href="/dashboard/admin/agents" className="cursor-pointer gap-2">
+                  <Bot className="h-4 w-4 shrink-0" />
+                  AI Agents
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>

@@ -181,20 +181,32 @@ describe('RequestPasswordResetUseCase', () => {
     });
   });
 
-  test('adds no further padding when the work already outlasts the constant-time floor', async () => {
+  /** Requests a reset whose user lookup takes the given time, and measures how long the answer takes. */
+  async function answeredAfter(lookupMs: number): Promise<number> {
     (userRepo.findByEmail as jest.Mock).mockImplementation(
-      async () => new Promise((resolve) => {
-        setTimeout(() => resolve(createTestUser()), 600);
+      () => new Promise((resolve) => {
+        setTimeout(() => resolve(createTestUser()), lookupMs);
       }),
     );
     const useCase = new RequestPasswordResetUseCase(userRepo, tokenRepo, tokenGenerator, notifier);
-
     const startedAt = Date.now();
-    const result = await useCase.execute(Email.create(TEST_EMAIL));
-    const elapsed = Date.now() - startedAt;
+    const answered = useCase.execute(Email.create(TEST_EMAIL)).then(({ success }) => ({ success, after: Date.now() - startedAt }));
+    await jest.runAllTimersAsync();
+    const { success, after } = await answered;
+    expect(success).toBe(true);
+    return after;
+  }
 
-    expect(result.success).toBe(true);
-    expect(elapsed).toBeGreaterThanOrEqual(600);
-    expect(elapsed).toBeLessThan(1100);
+  describe('the constant-time floor', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    test('pads work that is faster than the floor up to it', async () => {
+      expect(await answeredAfter(20)).toBe(500);
+    });
+
+    test('adds no further padding when the work already outlasts it', async () => {
+      expect(await answeredAfter(600)).toBe(600);
+    });
   });
 });

@@ -28,13 +28,13 @@ interface ManagedCollab {
   presenceByFile: ReturnType<typeof useProjectPresence>;
   /** Live collaboration binding for the selected file, or null off the collab path. */
   editorCollab: CollabBinding | null;
-  /** True when the file is editable text with no collaborative document (read-only, no autosave). */
+  /** True when the file is editable text with no collaborative document (shown read-only). */
   collabUnavailable: boolean;
   /** Whether the editor may accept edits given the collaboration mode. */
   editorCanEdit: boolean;
   /** Content to render instead of contentState.content (read-only, while there is no session). */
   editorContentOverride: string | null | undefined;
-  /** Collaboration connection state for the editor's status banner, or undefined on the legacy path. */
+  /** Collaboration connection state for the editor's status banner, or undefined for a file without a document. */
   editorConnectionState: ConnectionState | undefined;
   /** Why the server turned the editing session away, or null when it did not. */
   editorRefusal: SessionRefusal | null;
@@ -156,13 +156,13 @@ export function useManagedCollab({
   }, [showsSavedText, nodeId, projectId, savedRevision]);
   const savedTextMissing = showsSavedText && savedText === null;
 
-  // A text document with no collaborative backing (GET /collab 404) must open read-only — never
-  // the legacy editable REST path, whose uncoordinated PUTs let clients overwrite each other.
+  // A text file without a collaborative document (GET /collab 404): it opens read-only.
   const collabUnavailable = contentState.collabUnavailable;
 
   // Editor props derived from the collaboration mode (research D6 / EditorMode).
   const editorCollab = documentReady ? collabBinding : null;
-  const editorCanEdit = noSession || collabUnavailable ? false : canEdit;
+  // Typing is saved through the shared document alone, so an editor without one never takes any.
+  const editorCanEdit = collabInfo != null && !noSession && canEdit;
   const editorContentOverride = showsSavedText ? savedText : undefined;
   const editorConnectionState = collabInfo ? connectionState : undefined;
   const editorContentError =

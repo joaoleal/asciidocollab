@@ -27,7 +27,7 @@ export interface DocumentCollabInfo {
  * Resolves the collaboration room id and the requesting user's role for a file,
  * applying the same membership + document-ownership checks as the internal
  * collab-auth route. Files with no backing Document (binary assets) yield a
- * ContentNotFoundError so the client falls back to the legacy REST path.
+ * ContentNotFoundError so the client shows the stored content read-only.
  */
 export class GetDocumentCollabInfoUseCase {
   /** Initializes the use case with the repositories needed to resolve room id and role. */

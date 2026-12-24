@@ -41,4 +41,23 @@ describe('Asset entity', () => {
     const asset = new Asset(fileNodeId, MimeType.create('image/png'), 100n, uploadedAt, null);
     expect(asset.updatedAt).toBeNull();
   });
+
+  test('has no digest until a writer computes one', () => {
+    expect(new Asset(fileNodeId, MimeType.create('image/png'), 1n).sha256).toBeNull();
+  });
+
+  test('records the digest of its bytes and keeps every other field', () => {
+    const asset = new Asset(fileNodeId, MimeType.create('image/png'), 3n, uploadedAt, null);
+    const digested = asset.withSha256('a'.repeat(64));
+    expect(digested.sha256).toBe('a'.repeat(64));
+    expect(digested.sizeBytes).toBe(3n);
+    expect(digested.uploadedAt).toBe(uploadedAt);
+    expect(asset.sha256).toBeNull();
+  });
+
+  test('refuses a digest that is not 64 lowercase hex characters', () => {
+    const asset = new Asset(fileNodeId, MimeType.create('image/png'), 3n);
+    expect(() => asset.withSha256('A'.repeat(64))).toThrow();
+    expect(() => asset.withSha256('a'.repeat(63))).toThrow();
+  });
 });

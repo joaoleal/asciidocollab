@@ -12,6 +12,7 @@ import {
   AuthenticationFailedError,
   BranchExistsOnRemoteError,
   NonFastForwardError,
+  PushChangedSinceApprovalError,
   PushChangesUseCase,
   RepositoryUnreachableError,
 } from '@asciidocollab/domain';
@@ -43,6 +44,9 @@ export const PUSH_REPOSITORY_NOT_FOUND_ERROR_CODE = 'PUSH_REPOSITORY_NOT_FOUND';
 
 /** Safe, typed error code recorded when a claimed PUSH operation has no stored credential to decrypt — a route/enqueue bug, not a user-facing refusal. */
 export const PUSH_CREDENTIAL_NOT_FOUND_ERROR_CODE = 'PUSH_CREDENTIAL_NOT_FOUND';
+
+/** Safe, typed error code recorded when a push a person approved would no longer send what they approved: nothing was pushed. */
+export const PUSH_CHANGED_SINCE_APPROVAL_ERROR_CODE = 'PUSH_CHANGED_SINCE_APPROVAL';
 
 /** Safe, typed error code recorded for any push failure not covered by a more specific `GitErrorCode` (role/connection refusals, generic command failures). Carries no internal detail. */
 export const PUSH_FAILED_ERROR_CODE = 'PUSH_FAILED';
@@ -92,6 +96,7 @@ function mapPushErrorToCode(error: DomainError): string {
     const code: GitErrorCode = 'branch_exists_on_remote';
     return code;
   }
+  if (error instanceof PushChangedSinceApprovalError) return PUSH_CHANGED_SINCE_APPROVAL_ERROR_CODE;
   return PUSH_FAILED_ERROR_CODE;
 }
 
@@ -100,7 +105,8 @@ function mapPushErrorToCode(error: DomainError): string {
  * already-connected `GitRepository` row.
  *
  * Flow: load the connected `GitRepository` link; decrypt the stored credential; run the use case
- * with both plus the operation's actor. Both pre-conditions (missing repository link, missing
+ * with both plus the operation's actor, and, for a push approved for an agent, the branch and the
+ * commits the operation was approved to send. Both pre-conditions (missing repository link, missing
  * credential) are reported as a `failed` outcome rather than thrown — they are a bug in the
  * route's synchronous hand-off (or a repository that was disconnected between enqueue and claim),
  * not something this handler is positioned to recover from, but a claimed operation must still
@@ -135,6 +141,10 @@ export function createPushHandler(deps: PushHandlerDeps): (operation: GitOperati
       token: credential.token,
       accountUsername: credential.accountUsername,
       serverUrl: credential.serverUrl,
+      // A push approved for an agent sends exactly what its approver was shown, or nothing.
+      ...(operation.branch !== null && operation.expectedCommits.length > 0
+        ? { approved: { branch: operation.branch, commits: operation.expectedCommits } }
+        : {}),
     });
 
     if (!result.success) {

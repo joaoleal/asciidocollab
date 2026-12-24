@@ -1,0 +1,187 @@
+import { EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { setSuggestionsEffect, suggestionDecorations, type EditorSuggestion } from '@/lib/codemirror/suggestion-decorations';
+import * as wordDiff from '@/lib/git/word-diff';
+
+const RLO = String.fromCodePoint(0x20_2E);
+const ZWSP = String.fromCodePoint(0x20_0B);
+
+let view: EditorView;
+
+/** Stands where the observer's callback goes. */
+function unset(): void {}
+
+/** Opens an editor on a text with the suggestion layer. */
+function open(doc: string): void {
+  const extension = suggestionDecorations(() => null);
+  view = new EditorView({ state: EditorState.create({ doc, extensions: [extension] }), parent: document.body });
+}
+
+/** A suggestion that replaces `before`, found in the document, with `after`. */
+function suggest(before: string, after: string, more: Partial<EditorSuggestion> = {}): EditorSuggestion {
+  const from = view.state.doc.toString().indexOf(before);
+  return { id: 's1', version: 'v1', from, to: from + before.length, change: { before, after }, author: 'Writer', state: 'open', ...more };
+}
+
+/** Shows suggestions, to someone who may decide unless said otherwise. */
+function show(suggestions: EditorSuggestion[], canDecide = true): void {
+  view.dispatch({ effects: setSuggestionsEffect.of({ suggestions, canDecide }) });
+}
+
+/** The texts of the elements with a class. */
+function texts(className: string): (string | null)[] {
+  return [...view.dom.querySelectorAll(`.${className}`)].map((element) => element.textContent);
+}
+
+afterEach(() => view.destroy());
+
+describe('a small suggestion', () => {
+  it('strikes the removed words and adds the new ones beside them, with nothing else in the line', () => {
+    open('The old text stands here.');
+    show([suggest('The old text', 'The new text')]);
+    expect(texts('cm-suggestion-removed')).toEqual(['old']);
+    expect(texts('cm-suggestion-added')).toEqual(['new']);
+    expect(view.contentDOM.querySelectorAll('button')).toHaveLength(0);
+    expect(view.state.doc.toString()).toBe('The old text stands here.');
+  });
+
+  it('shows an insertion where it would go', () => {
+    open('First. Second.');
+    show([{ ...suggest('', ' More.'), from: 6, to: 6 }]);
+    expect(texts('cm-suggestion-added')).toEqual([' More.']);
+    expect(view.contentDOM.textContent).toContain('First. More.');
+  });
+
+  it('shows suggested markup as text', () => {
+    open('old');
+    show([suggest('old', '<img src=x onerror=alert(1)>')]);
+    expect(view.dom.querySelector('img[src]')).toBeNull();
+    expect(texts('cm-suggestion-added').join('')).toContain('onerror');
+  });
+
+  it('names invisible characters in the text it removes and in the text it adds', () => {
+    open(`please pay ${RLO}now, ${RLO}elsewhere`);
+    show([suggest(`please pay ${RLO}now`, `please pay ${RLO}later`)]);
+    expect(texts('invisible-char')).toEqual(['RLO']);
+    show([suggest(`pay ${RLO}now`, `hold ${ZWSP}on`, { version: 'v2' })]);
+    expect(texts('invisible-char').toSorted()).toEqual(['RLO', 'ZWSP']);
+  });
+});
+
+describe('a suggestion whose text changed', () => {
+  it('turns outdated while its own text is edited and fits again once the edit is taken back', () => {
+    open('Some old text here.');
+    show([suggest('old text', 'new text')]);
+    view.dispatch({ changes: { from: 7, insert: 'X' } });
+    expect(texts('cm-suggestion-note')).toEqual(['Outdated suggestion']);
+    expect(texts('cm-suggestion-added')).toEqual([]);
+    expect(texts('cm-suggestion-outdated')).toEqual(['olXd text']);
+    view.dispatch({ changes: { from: 7, to: 8 } });
+    expect(texts('cm-suggestion-added')).toEqual(['new']);
+  });
+
+  it('shows what the server calls outdated as outdated, even though the text is there', () => {
+    open('old');
+    show([suggest('old', 'new', { state: 'outdated' })]);
+    expect(texts('cm-suggestion-note')).toEqual(['Outdated suggestion']);
+  });
+
+  it('leaves out a place the document no longer has', () => {
+    open('ab');
+    show([{ ...suggest('ab', 'x'), from: 5, to: 9 }]);
+    expect(view.contentDOM.textContent).toBe('ab');
+  });
+});
+
+describe('typing', () => {
+  it('moves suggestions along, text typed at an edge staying outside, without comparing anything again', () => {
+    open('The old text.');
+    show([suggest('old', 'new')]);
+    const compare = jest.spyOn(wordDiff, 'diffWords');
+    view.dispatch({ changes: { from: 0, insert: 'Hello. ' } });
+    view.dispatch({ changes: { from: 11, insert: 'very ' } });
+    expect(texts('cm-suggestion-removed')).toEqual(['old']);
+    expect(compare).not.toHaveBeenCalled();
+    compare.mockRestore();
+  });
+
+  it('keeps the comparison of a version that arrives again', () => {
+    open('The old text.');
+    show([suggest('old', 'new')]);
+    const compare = jest.spyOn(wordDiff, 'diffWords');
+    show([suggest('old', 'new')]);
+    expect(compare).not.toHaveBeenCalled();
+    show([suggest('old', 'newer', { version: 'v2' })]);
+    expect(texts('cm-suggestion-added')).toEqual(['newer']);
+    compare.mockRestore();
+  });
+});
+
+describe('a long suggestion', () => {
+  const OLD = 'one\ntwo\nthree\nfour';
+  const NEW = 'one\n2\nthree\nfour\nfive';
+
+  it('marks the lines and shows the new text below them, with no buttons in the text', () => {
+    open(`Before\n${OLD}\nAfter`);
+    show([suggest(OLD, NEW)]);
+    expect(texts('cm-suggestion-removed-lines').join('|')).toBe('one|two|three|four');
+    expect(texts('cm-suggestion-text')).toEqual([NEW]);
+    expect(texts('cm-suggestion-added')).toEqual(['2', '\nfive']);
+    const block = view.dom.querySelector('.cm-suggestion-block');
+    expect(block?.previousElementSibling?.textContent).toBe('four');
+    expect(view.contentDOM.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('strikes lines that are only taken away, with nothing below them', () => {
+    open(`${OLD}\nAfter`);
+    show([suggest(OLD, '')]);
+    expect(texts('cm-suggestion-removed-lines').join('|')).toBe('one|two|three|four');
+    expect(view.dom.querySelector('.cm-suggestion-block')).toBeNull();
+  });
+
+  it('stays below a stretch that ends with a line break', () => {
+    open(`${OLD}\nAfter`);
+    show([suggest(`${OLD}\n`, `${NEW}\n`)]);
+    expect(view.dom.querySelector('.cm-suggestion-block')?.nextElementSibling?.textContent).toBe('After');
+  });
+
+  it('compares words only once its text comes into view, and stops watching when it goes', () => {
+    const observed: Element[] = [];
+    const disconnect = jest.fn();
+    let report: IntersectionObserverCallback = unset;
+    class Observer implements IntersectionObserver {
+      root = null;
+      rootMargin = '';
+      scrollMargin = '';
+      thresholds = [];
+      disconnect = disconnect;
+      constructor(callback: IntersectionObserverCallback) {
+        report = callback;
+      }
+      observe(element: Element) {
+        observed.push(element);
+      }
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    globalThis.IntersectionObserver = Observer;
+    try {
+      open(OLD);
+      const compare = jest.spyOn(wordDiff, 'diffWords');
+      show([suggest(OLD, NEW)]);
+      const blocks = observed.filter((element) => element.className === 'cm-suggestion-text');
+      expect(blocks).toHaveLength(1);
+      expect(compare).not.toHaveBeenCalled();
+      const entry = { isIntersecting: true, target: blocks[0] } as IntersectionObserverEntry;
+      report([entry], new Observer(() => {}));
+      expect(texts('cm-suggestion-added')).toEqual(['2', '\nfive']);
+      show([]);
+      expect(disconnect).toHaveBeenCalled();
+      compare.mockRestore();
+    } finally {
+      Reflect.deleteProperty(globalThis, 'IntersectionObserver');
+    }
+  });
+});

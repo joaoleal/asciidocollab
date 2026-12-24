@@ -1,3 +1,4 @@
+import type { EndAgentGrant } from '../../services/end-agent-grant';
 import { ProjectMember } from '../../entities/project-member';
 import { Role } from '../../value-objects/identity/role';
 import { AuditLog } from '../../entities/audit-log';
@@ -29,6 +30,7 @@ export class RemoveUserUseCase {
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly sessionRepo: SessionRepository,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly endAgentGrant: EndAgentGrant,
   ) {}
 
   /**
@@ -71,6 +73,10 @@ export class RemoveUserUseCase {
         ));
       projectIdsTransferred.push(project.id.value);
     }
+
+    // Every agent grant ends (closing its streams and revoking its credentials) before the user
+    // row goes, so nothing the user delegated survives as a dangling credential.
+    await this.endAgentGrant.revokeAllForUser(targetId, 'ACCOUNT_DELETED', { actorId });
 
     // Delete all sessions before hard-deleting the user
     await this.sessionRepo.deleteByUserId(targetId);

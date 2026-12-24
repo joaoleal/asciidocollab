@@ -14,7 +14,8 @@ import {
   type SearchQuery,
   type ReplaceSelection,
 } from '@asciidocollab/domain';
-import { carryOver, holdsChange } from './carry-over.js';
+import { carryOver, holdsChange, textVersion } from '@asciidocollab/domain';
+import { rememberFileBytes } from './file-digest.js';
 import { rememberLineEnding } from './line-endings.js';
 import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 
@@ -49,6 +50,17 @@ export interface ApplyFullContentRequest {
    * Left out, the document becomes `content` whatever it holds.
    */
   base?: string;
+  /**
+   * A person's save, whose file this server writes itself, byte for byte, once the document holds it.
+   * Left out, the caller has written the file already, as a git landing does.
+   */
+  saved?: boolean;
+  /**
+   * With a save, the version of the text it was made against (`textVersion`): the save lands only while
+   * the document is still at that version, or holds `content` already. Left out, the save replaces
+   * whatever the document holds.
+   */
+  baseVersion?: string;
 }
 
 /** Writes of plain-text files that wait because git is at work in them. */
@@ -68,9 +80,27 @@ export interface HeldWritebacks {
    * @returns Once the files hold the last saved text.
    */
   writeHeld(projectId: string, documentName?: string): Promise<void>;
+  /**
+   * Reads the file behind a room as it is now. A full replacement follows a write of that file, so the
+   * document takes these bytes as its own and its write-back may go over them.
+   *
+   * @param documentName - The room.
+   * @returns Its bytes, or null when the document or its file is gone.
+   */
+  currentFile(documentName: string): Promise<Buffer | null>;
+  /**
+   * Writes a save a document has just taken into its file, byte for byte, in order with the room's own
+   * write-backs, or has it wait while git is at work.
+   *
+   * @param documentName - The room.
+   * @param document - Its document, which holds the saved text.
+   * @param bytes - The save, as the file is to hold it.
+   * @returns Once the file holds the save, or waits for git with the text in the saved live state.
+   */
+  writeSaved(documentName: string, document: Y.Doc, bytes: Buffer): Promise<void>;
 }
 
-/** Knows the files behind the documents, as far as their line endings go. */
+/** Knows the files behind the documents: their line endings, and whether a saved state still matches its file. */
 export interface FileTexts {
   /**
    * The text a room's file will hold once the document is written to it.
@@ -80,6 +110,15 @@ export interface FileTexts {
    * @returns The document's text with the file's line endings.
    */
   fileText(documentName: string, document: Y.Doc): Promise<string>;
+  /**
+   * Tells whether a document's file still holds the bytes the document last took from it or wrote to it.
+   * A file saved some other way since then has moved on, and its saved state must not be read as current.
+   *
+   * @param documentName - The room.
+   * @param document - Its document, as it was saved.
+   * @returns False only when the document knows the bytes and the file holds others.
+   */
+  matchesFile(documentName: string, document: Y.Doc): Promise<boolean>;
 }
 
 /** A request to read the live text of one collaborative document. */
@@ -201,6 +240,9 @@ const HIGH_SURROGATE = /^[\uD800-\uDBFF]$/;
 /** The second half of a surrogate pair, as one UTF-16 code unit. */
 const LOW_SURROGATE = /^[\uDC00-\uDFFF]$/;
 
+/** What became of a whole-content change: it is in the document, or the save was refused, nothing changed. */
+export type FullContentOutcome = { readonly kind: 'applied' } | { readonly kind: 'changed'; readonly version: string };
+
 /** The change last landed in each room, per server, to recognise one that is delivered a second time. */
 const landedChanges = new WeakMap<object, Map<string, string>>();
 
@@ -217,15 +259,23 @@ const landedChanges = new WeakMap<object, Map<string, string>>();
  * document stays. The document takes over the line endings of what is landed, for its file; in the text
  * itself every line break is `\n`. Landing the same change again, as a retried operation does, changes nothing more.
  *
+ * A person's save (`request.saved`) has not been written to the file: once the document holds it, the
+ * file is written with exactly its bytes before this returns, so that the room knows what its file holds.
+ * A save made against a version of the text (`request.baseVersion`) that the document has moved on from,
+ * an agent's edit for instance, changes nothing and writes nothing: the person reads the text again.
+ *
  * @param hocuspocus - The Hocuspocus instance owning the live documents.
  * @param request - The document identity, the target content, and what it was made from.
- * @param heldWritebacks - The file writes that wait for git; the landed document's is made at once.
+ * @param heldWritebacks - The file writes that wait for git; a landed document's is made at once, a
+ *   save's waits for git as well.
+ * @returns Applied; or, for a save whose text moved on from its base version, that the text changed, with
+ *   the version it is at.
  */
 export async function replaceDocumentContent(
   hocuspocus: Pick<Hocuspocus, 'openDirectConnection' | 'documents'>,
   request: ApplyFullContentRequest,
   heldWritebacks?: HeldWritebacks,
-): Promise<void> {
+): Promise<FullContentOutcome> {
   const content = withUnixLineEndings(request.content);
   const base = request.base === undefined ? undefined : withUnixLineEndings(request.base);
   const roomName = `${request.projectId}/${request.yjsStateId}`;
@@ -236,12 +286,22 @@ export async function replaceDocumentContent(
   landedChanges.set(hocuspocus, landed);
   const change = createHash('sha256').update(JSON.stringify([base, content])).digest('hex');
 
+  // Set inside the transaction when a save finds the text moved on from its base version.
+  const refused: { version: string | null } = { version: null };
   const connection = await hocuspocus.openDirectConnection(roomName);
   try {
+    // Read once the room is loaded: a load takes in a file saved while the room was closed, by itself.
+    const inFile = (await heldWritebacks?.currentFile(roomName)) ?? null;
     await connection.transact((document) => {
       const text = document.getText(COLLAB_TEXT_NAME);
       const live = text.toString();
+      // A save that is here already is confirmed, whatever it was made against.
+      if (request.baseVersion !== undefined && live !== content && textVersion(live) !== request.baseVersion) {
+        refused.version = textVersion(live);
+        return;
+      }
       rememberLineEnding(document, request.content);
+      if (inFile !== null) rememberFileBytes(document, inFile);
       if (base === undefined || !mayHoldEdits) {
         replaceTextMinimalDiff(text, content);
       } else if (landed.get(roomName) !== change || !holdsChange(base, content, live)) {
@@ -251,11 +311,18 @@ export async function replaceDocumentContent(
         }
       }
     });
+    if (refused.version !== null) return { kind: 'changed', version: refused.version };
     landed.set(roomName, change);
+    if (request.saved === true) {
+      if (heldWritebacks === undefined || connection.document === null) throw new Error('A save needs the document and its file');
+      await heldWritebacks.writeSaved(roomName, connection.document, Buffer.from(request.content, 'utf8'));
+    }
   } finally {
     await connection.disconnect();
   }
-  await heldWritebacks?.writeHeld(request.projectId, roomName);
+  // A landing is git's own write, made at once; a person's save waits for git like any other.
+  if (request.saved !== true) await heldWritebacks?.writeHeld(request.projectId, roomName);
+  return { kind: 'applied' };
 }
 
 /** A request to apply a selection- and regex-aware replacement to one collaborative document. */
@@ -359,6 +426,8 @@ export async function readDocumentContent(
   const document = new Y.Doc();
   try {
     Y.applyUpdate(document, state);
+    // A file saved since this state last saw it is newer than the state: there is nothing live to read.
+    if (!(await fileTexts.matchesFile(roomName, document))) return null;
     return await fileTexts.fileText(roomName, document);
   } finally {
     document.destroy();

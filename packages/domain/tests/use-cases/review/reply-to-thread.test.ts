@@ -16,6 +16,7 @@ import { ReviewItemNotFoundError } from '../../../src/errors/review/review-item-
 import { ReviewOperationInvalidError } from '../../../src/errors/review/review-operation-invalid';
 import { AUDIT_REVIEW_REPLIED } from '../../../src/audit-actions';
 import { REVIEW_BODY_MAX_LEN } from '../../../src/constants/review';
+import { addressesNobody } from './people-world';
 
 const PROJECT = ProjectId.create('11111111-1111-4111-8111-111111111111');
 const DOCUMENT = DocumentId.create('22222222-2222-4222-8222-222222222222');
@@ -42,7 +43,7 @@ describe('ReplyToThreadUseCase', () => {
     reviewRepo = new InMemoryReviewCommentRepository();
     memberRepo = new InMemoryProjectMemberRepository();
     auditRepo = new InMemoryAuditLogRepository();
-    useCase = new ReplyToThreadUseCase(reviewRepo, memberRepo, auditRepo);
+    useCase = new ReplyToThreadUseCase(reviewRepo, memberRepo, auditRepo, addressesNobody());
     await memberRepo.addMember(new ProjectMember(PROJECT, EDITOR, Role.create('editor'), new Date()));
     await memberRepo.addMember(new ProjectMember(PROJECT, VIEWER, Role.create('viewer'), new Date()));
     await reviewRepo.create(root());
@@ -54,7 +55,7 @@ describe('ReplyToThreadUseCase', () => {
     if (result.success) {
       expect(result.value.reply.isReply()).toBe(true);
       expect(result.value.reply.parentId?.equals(ROOT)).toBe(true);
-      expect(result.value.reply.documentId.equals(DOCUMENT)).toBe(true);
+      expect(result.value.reply.documentId?.equals(DOCUMENT)).toBe(true);
       expect(result.value.reply.kind).toBe('comment');
       expect(result.value.reply.authorId?.equals(EDITOR)).toBe(true);
     }

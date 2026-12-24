@@ -279,3 +279,114 @@ describe('comma-separated-strings format', () => {
     expect(() => cfg.validate({ allowed: 'strict' })).toThrow('must be an array of non-empty strings');
   });
 });
+
+/**
+ * Builds a config holding one proxy-trust value, read from a variable no other test uses.
+ *
+ * @returns The config.
+ */
+function makeTrustProxyConfig() {
+  return convict<{ value: unknown }>({
+    value: { format: 'trust-proxy', default: false, env: 'FORMATS_TEST_TRUST_PROXY_' + Math.random() },
+  });
+}
+
+describe('trust-proxy format', () => {
+  it.each([
+    ['true', true],
+    ['false', false],
+    ['', false],
+  ])('reads %p as %p', (raw, expected) => {
+    const cfg = makeTrustProxyConfig();
+    cfg.set('value', raw);
+    expect(() => cfg.validate({ allowed: 'strict' })).not.toThrow();
+    expect(cfg.get('value')).toBe(expected);
+  });
+
+  it('reads a comma-separated list of addresses and ranges as the only proxies to trust', () => {
+    const cfg = makeTrustProxyConfig();
+    cfg.set('value', '172.16.103.2, 10.0.0.0/8,fd00::/8,::1');
+    expect(() => cfg.validate({ allowed: 'strict' })).not.toThrow();
+    expect(cfg.get('value')).toEqual(['172.16.103.2', '10.0.0.0/8', 'fd00::/8', '::1']);
+  });
+
+  it.each(['caddy', '10.0.0.0/33', 'fd00::/129', '10.0.0.0/', '300.1.1.1', '1'])(
+    'refuses %p, which names no address or range',
+    (entry) => {
+      const cfg = makeTrustProxyConfig();
+      cfg.set('value', `172.16.103.2,${entry}`);
+      expect(() => cfg.validate({ allowed: 'strict' })).toThrow('must be true, false, or addresses and CIDR ranges');
+    },
+  );
+
+  it('refuses a value that is neither a flag nor a list', () => {
+    const cfg = makeTrustProxyConfig();
+    cfg.set('value', 2);
+    expect(() => cfg.validate({ allowed: 'strict' })).toThrow('must be true, false, or addresses and CIDR ranges');
+  });
+});
+
+/**
+ * Builds a config holding one address list, read from a variable no other test uses.
+ *
+ * @returns The config.
+ */
+function makeAddressListConfig() {
+  return convict<{ value: unknown }>({
+    value: { format: 'address-list', default: [], env: 'FORMATS_TEST_ADDRESS_LIST_' + Math.random() },
+  });
+}
+
+describe('address-list format', () => {
+  it('reads a comma-separated list of addresses and ranges', () => {
+    const cfg = makeAddressListConfig();
+    cfg.set('value', '172.16.103.3, fd00::/8');
+    expect(() => cfg.validate({ allowed: 'strict' })).not.toThrow();
+    expect(cfg.get('value')).toEqual(['172.16.103.3', 'fd00::/8']);
+  });
+
+  it('reads an empty value as no address at all', () => {
+    const cfg = makeAddressListConfig();
+    cfg.set('value', '');
+    expect(() => cfg.validate({ allowed: 'strict' })).not.toThrow();
+    expect(cfg.get('value')).toEqual([]);
+  });
+
+  it.each(['mcp', 'true', '10.0.0.0/33', '300.1.1.1'])('refuses %p, which names no address or range', (entry) => {
+    const cfg = makeAddressListConfig();
+    cfg.set('value', `172.16.103.3,${entry}`);
+    expect(() => cfg.validate({ allowed: 'strict' })).toThrow('must be addresses and CIDR ranges separated by commas');
+  });
+});
+
+/** Validates a value under a format. */
+const validating = (format: string, value: unknown) => () => {
+  const cfg = convict<{ value: unknown }>({ value: { format, default: value, env: `FORMATS_TEST_TYPE_${Math.random()}` } });
+  cfg.validate({ allowed: 'strict' });
+};
+
+describe('values of the wrong type, as a configuration file may hold them', () => {
+  it.each([
+    ['hostname', 5, 'must be a string'],
+    ['required-string', 5, 'must be a string'],
+    ['base64-32byte-key', 5, 'must be a string'],
+    ['optional-base64-32byte-key', 5, 'must be a string'],
+    ['agent-internal-secret', 5, 'must be a string'],
+    ['comma-separated-strings', 5, 'must be an array of strings'],
+    ['comma-separated-strings', ['a.com', ''], 'must be an array of non-empty strings'],
+    ['address-list', 5, 'must be addresses and CIDR ranges'],
+    ['address-list', ['10.0.0.1', 5], 'must be addresses and CIDR ranges'],
+    ['trust-proxy', ['10.0.0.1', 5], 'must be true, false, or addresses'],
+    ['trust-proxy', [], 'must be true, false, or addresses'],
+  ])('%s refuses %j', (format, value, message) => {
+    expect(validating(format, value)).toThrow(message);
+  });
+
+  it.each([0, 101, 1.5])('percent-int refuses %p', (value) => {
+    expect(validating('percent-int', value)).toThrow('must be an integer from 1 to 100');
+  });
+
+  it.each(['short', `${'x'.repeat(32)} with a space`])('agent-internal-secret refuses %p', (value) => {
+    expect(validating('agent-internal-secret', value)).toThrow('must be');
+  });
+});

@@ -1,0 +1,46 @@
+import * as Y from 'yjs';
+import { COLLAB_TEXT_NAME, unpackRelativePositionPair } from '@asciidocollab/shared';
+
+/** Whether a position claims to be in the document's text: by a character of it, or by its name when at its very end. */
+function inText({ type, tname, item }: Y.RelativePosition): boolean {
+  return type === null && (tname === COLLAB_TEXT_NAME || (tname === null && item !== null));
+}
+
+/**
+ * Finds the offsets a stored anchor names in a live document. The bytes may come from any client, and Yjs
+ * creates whatever part of the document a position names, for good; so a position that names anything but
+ * the text is refused before it is resolved.
+ *
+ * @param packed - The packed pair of relative positions.
+ * @param ydoc - The live document.
+ * @returns The offsets in order, or null when the bytes are malformed or either end no longer resolves.
+ */
+export function resolveAnchorRange(packed: Uint8Array, ydoc: Y.Doc): { from: number; to: number } | null {
+  const unpacked = unpackRelativePositionPair(packed);
+  if (unpacked === null) return null;
+  let positions: Y.RelativePosition[];
+  try {
+    positions = [unpacked.start, unpacked.end].map((bytes) => Y.decodeRelativePosition(bytes));
+  } catch {
+    return null;
+  }
+  const [start, end] = positions.map((position) => offsetOfPosition(position, ydoc));
+  return start === null || end === null ? null : { from: Math.min(start, end), to: Math.max(start, end) };
+}
+
+/**
+ * Finds the offset one relative position names, under the same rule as {@link resolveAnchorRange}.
+ *
+ * @param position - The position, possibly made up by a client.
+ * @param ydoc - The live document.
+ * @returns The offset, or null when it is not in the text or Yjs cannot make sense of it.
+ */
+export function offsetOfPosition(position: Y.RelativePosition, ydoc: Y.Doc): number | null {
+  if (!inText(position)) return null;
+  try {
+    const found = Y.createAbsolutePositionFromRelativePosition(position, ydoc);
+    return found?.type === ydoc.getText(COLLAB_TEXT_NAME) ? found.index : null;
+  } catch {
+    return null;
+  }
+}

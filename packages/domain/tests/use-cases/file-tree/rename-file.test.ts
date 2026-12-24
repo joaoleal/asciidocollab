@@ -431,7 +431,8 @@ describe('RenameFileUseCase — reference rewrite + main-file consistency', () =
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.value.referenceWarnings).toHaveLength(2);
-      expect(result.value.referenceWarnings[0]).toMatch(/^book\.adoc still refers to "intro\.adoc": .*%20/);
+      expect(result.value.referenceWarnings[0].path).toBe('book.adoc');
+      expect(result.value.referenceWarnings[0].message).toMatch(/^book\.adoc still refers to "intro\.adoc": .*%20/);
     }
     const book = (await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8');
     expect(book).toBe(BOOK);

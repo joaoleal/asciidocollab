@@ -3,9 +3,11 @@ import { connect } from 'node:net';
 import { httpsRedirectPluginWrapped } from '../../src/plugins/https-redirect';
 import { decorateApp } from '../helpers/decorate-app';
 
-function buildApp(config: { httpsRedirect: boolean; trustProxy: boolean }) {
-  const app = Fastify();
-  decorateApp(app, 'config', { api: config });
+const SECRET = 's'.repeat(40);
+
+function buildApp(config: { httpsRedirect: boolean; trustProxy: boolean | string[] }) {
+  const app = Fastify({ trustProxy: config.trustProxy });
+  decorateApp(app, 'config', { api: config, agent: { internalSecret: SECRET } });
   app.register(httpsRedirectPluginWrapped);
   app.get('/test', (_request, reply) => reply.status(200).send('ok'));
   return app;
@@ -50,6 +52,13 @@ describe('httpsRedirectPlugin', () => {
     expect(response.statusCode).toBe(200);
   });
 
+  it('serves the MCP server on the internal network without a redirect, and nobody who only claims to be it', async () => {
+    const app = buildApp({ httpsRedirect: true, trustProxy: false });
+    const proven = await app.inject({ method: 'GET', url: '/test', headers: { 'x-agent-internal-secret': SECRET } });
+    const claimed = await app.inject({ method: 'GET', url: '/test', headers: { 'x-agent-internal-secret': 'x'.repeat(40) } });
+    expect([proven.statusCode, claimed.statusCode]).toEqual([200, 301]);
+  });
+
   it('falls back to request.protocol when X-Forwarded-Proto is absent (trustProxy=true)', async () => {
     const app = buildApp({ httpsRedirect: true, trustProxy: true });
     const response = await app.inject({
@@ -59,6 +68,23 @@ describe('httpsRedirectPlugin', () => {
     });
     // No X-Forwarded-Proto → typeof undefined !== 'string' → uses request.protocol ('http') → redirect
     expect(response.statusCode).toBe(301);
+  });
+
+  it('redirects a request whose X-Forwarded-Proto comes from an address it does not trust', async () => {
+    // `inject` connects from 127.0.0.1, which the list leaves out.
+    const app = buildApp({ httpsRedirect: true, trustProxy: ['10.9.9.9'] });
+    const response = await app.inject({
+      method: 'GET',
+      url: '/test',
+      headers: { host: 'example.com', 'x-forwarded-proto': 'https' },
+    });
+    expect(response.statusCode).toBe(301);
+  });
+
+  it('believes X-Forwarded-Proto from a listed proxy', async () => {
+    const app = buildApp({ httpsRedirect: true, trustProxy: ['127.0.0.1'] });
+    const response = await app.inject({ method: 'GET', url: '/test', headers: { 'x-forwarded-proto': 'https' } });
+    expect(response.statusCode).toBe(200);
   });
 
   it('still redirects a request that carries no Host header at all', async () => {

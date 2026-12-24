@@ -37,6 +37,28 @@ model {
     description 'Says whether a password appeared in a breach. Receives the first five characters of its SHA-1 hash, never the password.'
   }
 
+  agent = external 'AI agent' {
+    summary 'An LLM client acting for one member.'
+    description '''
+      An LLM client that speaks MCP, such as Claude Code, acting for one
+      member within the grant that member approved. The member signs in through
+      a browser; the agent then sends a Bearer token that lives 10 minutes and
+      works only at the MCP server.
+    '''
+  }
+
+  assistantSites = external 'Assistant makers\' websites' {
+    technology 'HTTPS'
+    summary 'Publish a page that says who a program is.'
+    description '''
+      The website of whoever makes an AI program. Its ID page (a Client ID
+      Metadata Document) gives the program's name and return addresses. Read
+      when an administrator asks to review a program, and again when somebody
+      connects with an approved one whose copy is older than a day. An address
+      nobody approved is never read because somebody asked to connect.
+    '''
+  }
+
   asciidocollab = system 'AsciiDoCollab' {
     summary 'A collaborative AsciiDoc editor, with preview, PDF and git sync.'
     description '''
@@ -137,7 +159,7 @@ model {
         eventsWorker = worker 'Event worker' {
           technology 'SharedWorker, EventSource'
           summary 'One event stream per project, shared between tabs.'
-          description 'Holds one event stream per project and shares it between tabs.'
+          description 'Holds one event stream per open project, and one for the agents on every card of the project list, and shares them between tabs.'
         }
 
         editor -> sessions 'binds its text to'
@@ -152,6 +174,10 @@ model {
         review -> eventsWorker 'listens to'
         gitUi -> eventsWorker 'listens to'
         symbolIndex -> eventsWorker 'refreshes on'
+        agentUi = module 'Agent features' {
+          summary 'Consent, connected agents, suggestions, notifications.'
+          description 'The consent page, the page where a person asks an administrator for a program that is not approved, connected agents, project agent settings, suggestion cards (the path of a new file, or the current and new image) and bulk actions, pending-action cards with the current and new image, the re-authentication dialog, the editor notice of a file an agent deleted or moved without approval, agent presence and markers, the notification centre.'
+        }
       }
     }
 
@@ -162,8 +188,9 @@ model {
       technology 'Fastify, Node.js'
       summary 'REST API, event stream and sessions.'
       description '''
-        The REST API, the event stream and the sessions. Routes parse the
-        request and map the result; the decisions are in the domain.
+        The REST API, the event stream and the sessions, and for agents the
+        authorization server and the agent API. Routes parse the request and
+        map the result; the decisions are in the domain.
       '''
 
       compositionRoot = module 'di' {
@@ -180,8 +207,8 @@ model {
         description 'Sign-in, registration, password reset, profile and preferences.'
       }
       adminRoutes = module 'Admin routes' {
-        summary 'Users, invitations, settings, audit log.'
-        description 'Users, invitations, system settings, audit log and failed sign-ins.'
+        summary 'Users, invitations, settings, audit log, agents.'
+        description 'Users, invitations, system settings, audit log, failed sign-ins, whether agents are allowed on this instance, and the agent clients: review what an ID page says, approve, suspend, remove, reinstate, add by hand.'
       }
       projectRoutes = module 'Project routes' {
         summary 'Projects, members, files, assets, search.'
@@ -214,11 +241,46 @@ model {
       eventStream = module 'Project event stream' {
         technology 'Server-sent events'
         summary 'An in-memory bus per project, streamed to browsers.'
-        description 'An in-memory bus per project, and the route that streams it. Reaches only the browsers connected to this API process.'
+        description 'An in-memory bus per project, the route that streams one project, and the route that streams agent changes in all projects of one person for the project list. Reaches only the browsers connected to this API process. The ProjectEventPublisher the domain announces through publishes on this bus.'
       }
       gitWatcher = module 'Git operation watcher' {
         summary 'Announces the tree when a pull or switch settles.'
         description 'Reads the row of a pull or branch switch until it settles, then announces the changed tree. Watches a connect whose answer was lost until no worker holds the project for it, then announces the new repository state.'
+      }
+
+      oauthRoutes = module 'Authorization server' {
+        #trust-boundary
+        technology 'OAuth 2.1, PKCE, Bearer tokens'
+        summary 'Grants, tokens, revocation, discovery.'
+        description 'Authorize (a program no administrator has approved leads to the page /agent-request, and nothing is stored) and the consent decision, token (authorization code and refresh), client registration (off by default), revoke, and the discovery metadata of the authorization server and the MCP server. The only way for an agent to connect.'
+      }
+      agentExchange = module 'Agent token exchange' {
+        #trust-boundary
+        technology '/internal/agent/exchange'
+        summary 'For the MCP server only, proven by a secret.'
+        description 'Trades a token of the MCP server for one the agent routes accept, for the same grant, for at most five minutes, and names the person, whom the MCP server only counts by. Answers only a caller that proves the service secret, and looks like an unknown route to any other. The edge has no route to it.'
+      }
+      agentAuth = module 'Agent auth plugin' {
+        #trust-boundary
+        summary 'Checks the service secret, then the token.'
+        description 'Answers like an unknown route unless the caller proves the service secret it shares with the MCP server. Then refuses session cookies and any Origin header, parses the Bearer token and calls AuthenticateAgentRequest. Its scope also limits requests per grant and failed authentications per address, and answers every error as Problem Details.'
+      }
+      agentRoutes = module 'Agent routes' {
+        technology '/agent/v1, OpenAPI 3.1, Problem Details'
+        summary 'Read, search, propose, edit, files, git, sessions, events.'
+        description 'Internal: they answer only the MCP server, and the edge has no route to them. Who the agent is and which projects it may use, read, outline, search, review items and replies, what people decided about its suggestions, propose, edit, create, upload (raw body; 411 without Content-Length, 413 by length before the body is read, 415 with the reasons), replace binary content (If-Match on the sha256), stage assets, delete, move, git status, log and diff filtered to the grant, commit, push requests, edit sessions and the agent event stream.'
+      }
+      agentAccountRoutes = module 'Agent account routes' {
+        summary 'Connected agents, notifications, consent, policy, review queue.'
+        description 'Under /auth/me and /projects: connected agents, their activity and changing their access, notifications, the consent picker, asking an administrator for a program (GET tells where it stands, only POST stores a request), the project agent policy, suggestions and pending actions (each with the new image a binary suggestion or request would write, served sandboxed) and decline-all; POST /auth/reauthenticate, which a push approval and giving an agent more access need within five minutes.'
+      }
+      streamRegistry = module 'Stream registry' {
+        summary 'Open agent streams, closed on revocation.'
+        description 'StreamRegistry adapter, in this process\'s memory: open agent SSE responses by grant, user and project. The rules (cap, recheck, filtering) are use cases.'
+      }
+      sweepTimers = module 'Sweep timers' {
+        summary 'Runs the sweeps on a timer.'
+        description 'Runs the expiry use cases on a timer. The ages come from config.'
       }
 
       projectRoutes -> eventStream 'announces changes on'
@@ -227,6 +289,8 @@ model {
       internalServer -> eventStream 'announces changed content on'
       gitRoutes -> gitWatcher 'hands a queued operation to'
       gitWatcher -> eventStream 'announces the changed tree on'
+      agentRoutes -> agentAuth 'authenticates each request with'
+      agentRoutes -> streamRegistry 'registers each agent event stream with'
     }
 
     // -------------------------------------------------------------- collab --
@@ -292,7 +356,20 @@ model {
         #trust-boundary
         technology 'HTTP, port 4003, mutual TLS'
         summary 'Reads and edits documents through Yjs.'
-        description 'Lets the API and the git worker read and edit a document through Yjs instead of behind its back.'
+        description 'Lets the API and the git worker read and edit a document through Yjs instead of behind its back. For agents: versioned reads, anchored edits, anchoring and applying suggestions and undoing an accept, the changes since a version, agent presence and activity.'
+      }
+
+      liveDocGateway = module 'yjs-live-document-gateway' {
+        summary 'The only Yjs-aware piece of the live side.'
+        description 'LiveDocumentGateway adapter: a per-document queue for exclusive work, and one Yjs transaction per change. Drops work past its deadline.'
+      }
+      agentPresence = module 'agent-presence' {
+        summary 'Shows agents in the participant list.'
+        description 'AgentPresencePublisher adapter: one awareness client of its own per agent edit session, copied into rooms loaded later. Drops any browser entry that claims to be an agent.'
+      }
+      revisionRecorder = module 'revision-recorder' {
+        summary 'Journals every change to a document.'
+        description 'Turns each Y.Text change into edits and records them, so an agent that read an older version can carry its anchors over what happened since.'
       }
 
       wsServer -> authHook 'authorises each connection with'
@@ -305,6 +382,7 @@ model {
       wsServer -> unloadGuard 'unloads rooms past'
       editServer -> wsServer 'edits through a direct connection to'
       editServer -> persistence 'writes held-back text with'
+      wsServer -> revisionRecorder 'reports every change to'
     }
 
     // ---------------------------------------------------------- git worker --
@@ -380,12 +458,48 @@ model {
       refreshScheduler -> webhooks 'keeps registrations current with'
     }
 
+    // ----------------------------------------------------------------- mcp --
+
+    mcp = app 'mcp' {
+      #ring-delivery
+      technology 'MCP TypeScript SDK, Streamable HTTP, Node.js'
+      summary 'The one way in for agents; a client of the agent API.'
+      description '''
+        Exposes the agent API as MCP tools and resources. Imports only
+        `shared`: it has no database and no use case, so it cannot grant
+        more than the agent API.
+      '''
+
+      mcpServer = module 'MCP server' {
+        #trust-boundary
+        summary 'Tools and resources, one per agent route.'
+        description 'Tools and resources, one per agent route, with read-only and destructive hints. Every request shows a live token; a session id is never enough.'
+      }
+      sharedExchanges = module 'Shared exchanges' {
+        summary 'One exchange per token, shared for 30 seconds.'
+        description 'Requests that show the same token join the exchange under way and share an accepted one for 30 seconds, so one member cannot use up the exchanges of their address. Nothing refused is kept. The API still checks every call, so a revoked grant gains nothing.'
+      }
+      requestLimits = module 'Request limits' {
+        summary 'Places, turns, and the size of a message.'
+        description 'What a request may hold, given back in one place however it ends: places for bodies and requests in progress, counted in all, per address and per person, with people taking turns; bodies that must keep up a pace; messages no larger than an upload needs, and answers of at most 8 MiB; and closing the connection of a client that does not read its answer.'
+      }
+      agentApiClient = module 'Agent API client' {
+        summary 'Trades the MCP token, calls /agent/v1.'
+        description 'Trades the MCP token for an agent-API token that lives at most 5 minutes, is held in memory only and dies with the MCP token, and calls /agent/v1 with it. Both calls carry the service secret.'
+      }
+
+      mcpServer -> agentApiClient 'calls the agent API through'
+      mcpServer -> sharedExchanges 'checks tokens in'
+      mcpServer -> requestLimits 'takes places from'
+      sharedExchanges -> agentApiClient 'exchanges through'
+    }
+
     // -------------------------------------------------------------- stores --
 
     postgres = store 'PostgreSQL' {
       technology 'PostgreSQL 18'
       summary 'Users, projects, sessions and the git work queue.'
-      description 'Users, projects, the file tree, sessions, review comments, the audit log, and the git work queue.'
+      description 'Users, projects, the file tree, sessions, review comments and suggestions, the audit log, the git work queue, and the grants, tokens and pending actions of agents.'
     }
 
     projectStorage = store 'Project storage' {
@@ -393,7 +507,8 @@ model {
       summary 'Project files, which are also the git working tree, and Yjs state.'
       description '''
         The files of every project, which are also its git working tree, and
-        the saved Yjs state. Every app that touches it must mount the same
+        the saved Yjs state. Files an agent staged for a request wait beside
+        the project directories, never inside one. Every app that touches it must mount the same
         volume. At start collab checks that the API sees the files it writes;
         nothing checks the git worker's mount.
       '''
@@ -525,10 +640,38 @@ model {
 
   asciidocollab.api -[calls]-> smtp 'sends mail through'
   asciidocollab.api -[calls]-> hibp 'checks new passwords with'
+  asciidocollab.api -[calls]-> assistantSites 'reads ID pages from'
   asciidocollab.api.gitRoutes -[calls]-> gitHost 'exchanges OAuth codes with'
   asciidocollab.api.internalServer -[calls]-> gitHost 'renews access tokens with'
   asciidocollab.gitWorker.gitProcess -[calls]-> gitHost 'fetches from and pushes to'
   asciidocollab.gitWorker.webhooks -[calls]-> gitHost 'manages webhooks on'
   asciidocollab.gitWorker.commandRunner -[calls]-> gitHost 'asks whether a repository exists'
   gitHost -[calls]-> asciidocollab.api.webhookRoute 'reports pushes to'
+
+  // ---------------------------------------------------------------- agents --
+
+  agent -[calls]-> asciidocollab.mcp.mcpServer 'uses tools through'
+  agent -[calls]-> asciidocollab.api.oauthRoutes 'gets tokens from'
+  author -[calls]-> asciidocollab.web.browser.agentUi 'approves and reviews agents with'
+  asciidocollab.mcp.agentApiClient -[calls]-> asciidocollab.api.agentExchange 'trades the MCP token at'
+  asciidocollab.mcp.agentApiClient -[calls]-> asciidocollab.api.agentRoutes 'reads and writes through'
+  asciidocollab.web.browser.agentUi -[calls]-> asciidocollab.api.agentAccountRoutes 'manages agents and suggestions with'
+  asciidocollab.web.browser.agentUi -[calls]-> asciidocollab.api.oauthRoutes 'gives consent at'
+  asciidocollab.api.agentRoutes -> asciidocollab.domain.ucAgent
+  asciidocollab.api.agentAuth -> asciidocollab.domain.ucAgent
+  asciidocollab.api.oauthRoutes -> asciidocollab.domain.ucAgent
+  asciidocollab.api.agentExchange -> asciidocollab.domain.ucAgent
+  asciidocollab.api.agentAccountRoutes -> asciidocollab.domain.ucAgent
+  asciidocollab.api.agentAccountRoutes -> asciidocollab.domain.ucReview
+  asciidocollab.api.streamRegistry -[implements]-> asciidocollab.domain.eventPorts 'implements'
+  asciidocollab.api.sweepTimers -> asciidocollab.domain.ucSweeps 'runs'
+  asciidocollab.collab.editServer -> asciidocollab.domain.ucLive 'translates each endpoint into'
+  asciidocollab.collab.liveDocGateway -[implements]-> asciidocollab.domain.liveDocument 'implements'
+  asciidocollab.collab.agentPresence -[implements]-> asciidocollab.domain.presencePort 'implements'
+  asciidocollab.collab.liveDocGateway -> asciidocollab.collab.wsServer 'transacts through a direct connection to'
+  asciidocollab.collab.agentPresence -> asciidocollab.collab.wsServer 'sets awareness in the rooms of'
+  asciidocollab.collab.revisionRecorder -> asciidocollab.domain.ucLive 'records with'
+  asciidocollab.api.adminRoutes -> asciidocollab.domain.ucAgent
+  asciidocollab.api.agentAccountRoutes -> asciidocollab.domain.ucNotifications
+  asciidocollab.api.eventStream -[implements]-> asciidocollab.domain.eventPorts 'implements'
 }

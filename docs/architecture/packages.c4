@@ -97,7 +97,8 @@ model {
         '''
       }
       ucReview = usecases 'review' {
-        description 'Comments, replies, reactions and tasks anchored in a document.'
+        summary 'Comments, tasks, suggestions, and decisions on agents\' requests.'
+        description 'Comments, replies, reactions and tasks anchored in a document; accepting, rejecting and undoing suggestions; deciding what an agent asked for; declining all an agent proposed.'
       }
       ucGrammar = usecases 'grammar' {
         description 'The project dictionary and the suggestions a project ignores.'
@@ -109,6 +110,106 @@ model {
           Most of these run in the git worker; the API runs disconnect, webhook
           receipt and the live-update mode.
         '''
+      }
+
+      // Agents.
+      ucAgent = usecases 'agent' {
+        summary 'Grants, tokens, agent reads and writes, streams.'
+        description 'Consent, token, refresh, token exchange, revoke, client registration, adding the preconfigured clients that have no row yet when the API starts (one that has is never changed, so what an administrator decided stays), asking an administrator for a program, reviewing and approving clients, reading an approved client\'s ID page again, AuthenticateAgentRequest, read, outline, search, propose, edit, replies, what waits for a person\'s approval and its executors (delete, move, binary replace, direct write, commit, push, each re-checking at run time), the marks on changed text, files (create, upload, stage, replace, delete, move), git (status, log, diff, commit, push request), sessions, ReportConcurrentChanges, AuthorizeStreamEvent, RecheckStream, changing what an agent may do, agent activity, the project agent policy and the instance setting.'
+      }
+      ucLive = usecases 'live' {
+        summary 'Run in collab: versions, anchored edits, claims.'
+        description 'ApplyAnchoredEdits, AnchorPlaces, ApplySuggestions, UndoAcceptedChanges, ReadVersionedDocument, ReadChangesSince, RecordRevision, TakeRegionClaims, UpdateAgentPresence, ReportAgentSessions, ListActiveAgents, ReadFilePresence, RecordAgentFileActivity, ReleaseIdleJournals.'
+      }
+      ucSweeps = usecases 'sweeps' {
+        summary 'Expire what has outlived its time.'
+        description 'One per expiry rule, over expireBefore(now): pending actions, direct edits whose process died, edit sessions, change markers, expired codes and tokens, staged assets, idle grants, stuck accepts and outdated suggestions. SweepExpiredRecords also deletes what nobody deletes by hand: expired sessions, links and invitations, old agent reads in the audit log, notifications, decided requests, empty proposals and finished git operations.'
+      }
+      ucNotifications = usecases 'notifications' {
+        summary 'The notification centre.'
+        description 'The notification centre: notify the people concerned, list, mark read.'
+      }
+      agentAuthorizer = module 'AgentAuthorizer' {
+        summary 'Grant ∩ live role ∩ project policy ∩ instance setting.'
+        description 'The effective permission, evaluated at the start of a use case and again just before the write.'
+      }
+      gitWriteGuard = module 'GitWriteGuard' {
+        summary 'Writes wait for git, and git for writes.'
+        description 'Refuses while git holds the project, and holds the write announcement for the whole write.'
+      }
+      carryOver = module 'text' {
+        summary 'Carries anchors and edits over later changes.'
+        description 'The edit algebra (carry-over, composed edits, text anchors, changed places) and the "expected text still at the anchor" rule.'
+      }
+      agentRepos = port 'Agent repositories' {
+        summary 'Clients, grants, tokens, policy, sessions.'
+        description 'Clients, grants, tokens, codes, policy, edit sessions, direct edits being made, pending actions, requests from comments, staged assets, change markers, notifications.'
+      }
+      consentRequests = port 'Consent requests' {
+        technology 'AgentConsentRequests'
+        summary 'What a consent page is deciding on.'
+        description 'Holds an authorization request under an opaque id bound to the signed-in user, between the consent page opening and the decision. With it, AgentConsentDecisions records each authorization request decided (atomic, shared by every API process), so it is decided once.'
+      }
+      usageCounters = port 'Quota counters' {
+        technology 'AgentUsageRepository'
+        summary 'Daily quota counters per grant.'
+        description 'Daily counters of edits, suggestions and uploads per grant. consume(grant, day, kind, limit) checks and increments atomically by contract.'
+      }
+      journalStore = port 'Journal and versions' {
+        technology 'RevisionJournalStore'
+        summary 'Change history and version counter per document.'
+        description 'Per document: the revisions since it was loaded and the version counter. append(document, revision, now) assigns the next time-based version atomically; since(version) answers the revisions or "too old".'
+      }
+      claimStore = port 'Region claims' {
+        technology 'RegionClaimStore'
+        summary 'Region claims per document.'
+        description 'Live region claims per document. tryClaim is an atomic overlap check and take by contract; refresh, release, liveFor.'
+      }
+      activityStore = port 'Agent activity' {
+        technology 'AgentFileActivityStore'
+        summary 'When an agent last used a file.'
+        description 'Last agent request per document and grant; drives how long the journal is kept and who is "active now".'
+      }
+      liveDocument = port 'Live document' {
+        technology 'LiveDocumentGateway'
+        summary 'Exclusive work and one change per document.'
+        description 'exclusive(document, work): no other exclusive work on that document meanwhile. transact(document, work): one change, with opaque anchors.'
+      }
+      presencePort = port 'Agent presence' {
+        technology 'AgentPresencePublisher'
+        summary 'Shows an agent among the participants.'
+        description 'Shows an agent session among the participants of a document and project.'
+      }
+      collabDocService = port 'Live documents (API side)' {
+        technology 'CollaborativeDocumentService'
+        summary 'How API use cases reach the live side.'
+        description 'How API use cases reach the live side. Returns typed outcomes, including "outcome unknown".'
+      }
+      clientMetadata = port 'Client ID pages' {
+        technology 'ClientMetadataFetcher'
+        summary 'What a program publishes about itself.'
+        description 'Reads the page a program names as its client id. The use cases decide when it may be read: when an administrator reviews the program, and at most once a day after it was approved.'
+      }
+      eventPorts = port 'Events and streams' {
+        summary 'Announcements and open agent streams.'
+        description 'ProjectEventPublisher and StreamRegistry.'
+      }
+      contentChecks = port 'Content checks' {
+        summary 'Media type and SVG checks; refuse, never modify.'
+        description 'MediaTypeSniffer and SvgValidator: refuse, never modify. UploadValidation is the one check every binary write passes.'
+      }
+      stagedStore = port 'Staged assets' {
+        technology 'StagedAssetRepository, StagedAssetStore'
+        summary 'Files an agent sent with a request.'
+        description 'Binary files an agent sent for a request, kept outside every project directory for a day.'
+      }
+      projectGit = port 'Project git' {
+        technology 'ProjectGitAccess'
+        summary 'Git status, history, diff and commit, as the user.'
+        description 'Status, history, changed files, diff, outgoing commits and commit of a project, as the acting user; the API never runs git.'
+      }
+      clock = port 'Clock' {
+        description 'Every new time rule takes it.'
       }
 
       // Repositories, one element per group.
@@ -130,11 +231,11 @@ model {
       }
       adminRepos = port 'Admin repositories' {
         summary 'Audit log, sign-in attempts, system settings.'
-        description 'AuditLogRepository, AuthAttemptTelemetryRepository, SystemSettingRepository.'
+        description 'AuditLogRepository, AuthAttemptTelemetryRepository, SystemSettingRepository, ExpiredRecords (deletes old records of every kind in batches).'
       }
       reviewRepos = port 'Review repositories' {
-        summary 'Comments and reactions.'
-        description 'ReviewCommentRepository, ReviewReactionRepository.'
+        summary 'Comments, reactions, suggestions, mentions.'
+        description 'ReviewCommentRepository, ReviewReactionRepository, ProposalRepository, ReviewMentionRepository, AgentWaitingItemsRepository.'
       }
       grammarRepos = port 'Grammar repositories' {
         summary 'Dictionaries and ignored suggestions.'
@@ -155,9 +256,10 @@ model {
       collabContent = port 'Collaborative content' {
         summary 'Reads or changes a document somebody may have open.'
         description '''
-          CollaborativeContentReader, Editor, Writer, WritebackFlusher and
-          StructuredCollaborativeEditor: how a use case reads or changes a
-          document somebody may have open.
+          CollaborativeContentReader, Editor, Writer, Saver, WritebackFlusher
+          and StructuredCollaborativeEditor: how a use case reads or changes a
+          document somebody may have open. The Saver hands a person's save to
+          the collaboration server, which writes the file itself.
         '''
       }
       extensionSource = port 'PdfExtensionSourcePort' {
@@ -259,6 +361,45 @@ model {
       ucGit -> userRepos
       ucGit -> fileStore
       ucGit -> collabContent
+
+      ucContent -> contentChecks 'checks uploads with'
+      ucProject -> agentRepos 'reads the agent policy, ends grants through'
+
+      ucAgent -> agentAuthorizer 'checks permission with'
+      ucAgent -> gitWriteGuard
+      ucAgent -> agentRepos
+      ucAgent -> consentRequests 'holds consent requests in'
+      ucAgent -> usageCounters 'consumes quota through'
+      ucAgent -> collabDocService 'edits through'
+      ucAgent -> clientMetadata 'reads ID pages through'
+      ucAgent -> eventPorts
+      ucAgent -> contentChecks
+      ucAgent -> stagedStore
+      ucAgent -> projectGit 'reads and commits through'
+      ucAgent -> carryOver
+      ucAgent -> clock
+      ucReview -> agentAuthorizer 'checks an agent\'s permission with'
+      ucReview -> collabDocService 'applies accepts through'
+      ucReview -> gitWriteGuard 'accepts and undoes inside'
+      ucReview -> agentRepos 'records requests to agents, declines what waits in'
+      ucReview -> stagedStore 'reads the new image of a request from'
+      ucReview -> eventPorts 'announces decisions through'
+      ucReview -> clock
+      ucLive -> journalStore 'appends changes, reads since a version'
+      ucLive -> claimStore 'takes and checks claims in'
+      ucLive -> activityStore 'records and reads agent use in'
+      ucLive -> liveDocument 'edits within'
+      ucLive -> presencePort 'publishes agent presence with'
+      ucLive -> carryOver
+      ucLive -> clock
+      ucSweeps -> agentRepos 'expires rows in'
+      ucSweeps -> reviewRepos 'expires suggestions in'
+      ucSweeps -> stagedStore 'discards staged files in'
+      ucSweeps -> eventPorts 'announces expired approvals through'
+      ucSweeps -> adminRepos 'deletes old records through'
+      ucSweeps -> clock
+      ucNotifications -> agentRepos 'reads and writes notifications in'
+      ucNotifications -> clock
     }
 
     // ------------------------------------------------------------ contracts --
@@ -322,8 +463,9 @@ model {
       filesystemExtensions = adapter 'FilesystemPdfExtensionSource' {
         description 'Scans the extension folder, within limits set in the configuration.'
       }
-      collabClients = adapter 'HTTP collaborative editors' {
-        description 'HttpCollaborativeContentEditor and HttpStructuredCollaborativeEditor.'
+      collabClients = adapter 'Collab clients' {
+        summary 'Clients of collab\'s internal edit server.'
+        description 'HttpCollaborativeContentEditor and HttpStructuredCollaborativeEditor. The first is also the CollaborativeDocumentService of the agent and review use cases, with a deadline on every write.'
       }
       workerDeregistrar = adapter 'Webhook deregistrar' {
         summary 'Asks the worker to delete a webhook.'
@@ -351,6 +493,54 @@ model {
         summary 'Sends through SMTP.'
       }
 
+      // Agents.
+      prismaAgentRepos = adapter 'Prisma agent repositories' {
+        summary 'Agent rows, quota counters, decided consents.'
+        description 'One class per agent repository, notifications included, plus AgentUsageRepository and AgentConsentDecisions, in PostgreSQL.'
+      }
+      memJournal = adapter 'In-memory journal' {
+        technology 'InMemoryRevisionJournalStore'
+        summary 'In collab memory; lost on restart.'
+        description 'Kept in collab memory; lost on restart. A database adapter replaces it by passing the same contract suite.'
+      }
+      memClaims = adapter 'In-memory claims' {
+        technology 'InMemoryRegionClaimStore'
+        summary 'In collab memory; lost on restart.'
+        description 'Kept in collab memory; lost on restart. A database adapter replaces it by passing the same contract suite.'
+      }
+      memActivity = adapter 'In-memory activity' {
+        technology 'InMemoryAgentFileActivityStore'
+        summary 'In collab memory.'
+        description 'Kept in collab memory. A database adapter replaces it by passing the same contract suite.'
+      }
+      systemClock = adapter 'SystemClock'
+      clientMetadataFetcher = adapter 'ID page fetcher' {
+        #trust-boundary
+        technology 'HttpsClientMetadataFetcher'
+        summary 'Reads a page only from a public address.'
+        description 'Reads one JSON page over HTTPS: no redirect, no credential, at most 5 seconds and 64 KiB. Every address the name resolves to must be public, and the connection goes to the address that was checked, so a second lookup cannot change it.'
+      }
+      signedConsentRequests = adapter 'Signed requests' {
+        technology 'SignedAgentConsentRequests'
+        summary 'Consent requests as signed ids, no row.'
+        description 'Keeps a consent request in its id: the payload and an HMAC over it, so any API process finds a request another opened, and a forged, expired or other user\'s id is never found.'
+      }
+      contentCheckers = adapter 'Magic bytes and SVG allowlist' {
+        technology 'MagicByteMediaTypeSniffer, StrictSvgValidator'
+        summary 'Sniffs the type; strict-XML SVG allowlist.'
+        description 'Sniffs the media type from the first bytes, and checks an SVG as strict XML against an allowlist.'
+      }
+      stagedAssetAdapters = adapter 'Staged assets' {
+        technology 'Prisma, filesystem'
+        summary 'Rows in PostgreSQL, bytes beside the projects.'
+        description 'PrismaStagedAssetRepository keeps the records in PostgreSQL, FilesystemStagedAssetStore the bytes under .staged-assets in the storage root, outside every project directory.'
+      }
+      gitWorkerProjectGit = adapter 'Project git over the git worker' {
+        technology 'GitWorkerProjectGitAccess'
+        summary 'ProjectGitAccess through the worker\'s client.'
+        description 'Implements ProjectGitAccess over HttpGitWorkerClient, mapping the worker\'s errors to domain errors.'
+      }
+
       workerDeregistrar -> gitWorkerClient 'calls the worker with'
 
       prismaRepos -[implements]-> domain.projectRepos 'implements'
@@ -374,6 +564,20 @@ model {
       cloneRegistryAdapter -[implements]-> domain.cloneRegistry 'implements'
       authServices -[implements]-> domain.credentialServices 'implements'
       mail -[implements]-> domain.notifiers 'implements'
+
+      prismaAgentRepos -[implements]-> domain.agentRepos 'implements'
+      prismaAgentRepos -[implements]-> domain.usageCounters 'implements'
+      memJournal -[implements]-> domain.journalStore 'implements'
+      memClaims -[implements]-> domain.claimStore 'implements'
+      memActivity -[implements]-> domain.activityStore 'implements'
+      systemClock -[implements]-> domain.clock 'implements'
+      clientMetadataFetcher -[implements]-> domain.clientMetadata 'implements'
+      signedConsentRequests -[implements]-> domain.consentRequests 'implements'
+      contentCheckers -[implements]-> domain.contentChecks 'implements'
+      collabClients -[implements]-> domain.collabDocService 'implements'
+      stagedAssetAdapters -[implements]-> domain.stagedStore 'implements'
+      gitWorkerProjectGit -[implements]-> domain.projectGit 'implements'
+      gitWorkerProjectGit -> gitWorkerClient 'calls through'
     }
 
     db = package 'db' {
@@ -460,6 +664,7 @@ model {
     infrastructure -[depends]-> domain
     infrastructure -[depends]-> shared
     infrastructure -[depends]-> db
+    infrastructure -[depends]-> primitives
 
     asciidocollab.api -[depends]-> domain
     asciidocollab.api -[depends]-> infrastructure
@@ -470,12 +675,15 @@ model {
     asciidocollab.collab -[depends]-> domain
     asciidocollab.collab -[depends]-> infrastructure
     asciidocollab.collab -[depends]-> shared
+    asciidocollab.collab -[depends]-> primitives
     asciidocollab.collab -[depends]-> db
 
     asciidocollab.gitWorker -[depends]-> domain
     asciidocollab.gitWorker -[depends]-> infrastructure
     asciidocollab.gitWorker -[depends]-> shared
     asciidocollab.gitWorker -[depends]-> db
+
+    asciidocollab.mcp -[depends]-> shared
 
     asciidocollab.web -[depends]-> shared
     asciidocollab.web -[depends]-> asciidocCore
@@ -487,6 +695,7 @@ model {
     asciidocollab.api -[devdepends]-> asciidocCore 'tests only'
     asciidocollab.api -[devdepends]-> testing 'tests only'
     asciidocollab.collab -[devdepends]-> testing 'tests only'
+    asciidocollab.gitWorker -[devdepends]-> testing 'tests only'
     infrastructure -[devdepends]-> testing 'tests only'
     asciidocPdf -[devdepends]-> shared 'tests only'
   }
@@ -497,6 +706,9 @@ model {
   asciidocollab.infrastructure.prismaGitOperations -[calls]-> asciidocollab.postgres 'queues, claims and locks in'
   asciidocollab.infrastructure.prismaGitCredentials -[calls]-> asciidocollab.postgres 'stores encrypted tokens in'
   asciidocollab.infrastructure.prismaGitMonitor -[calls]-> asciidocollab.postgres 'looks for a running operation in'
+  asciidocollab.infrastructure.prismaAgentRepos -[calls]-> asciidocollab.postgres 'reads and writes agent rows in'
+  asciidocollab.infrastructure.stagedAssetAdapters -[calls]-> asciidocollab.postgres 'records staged files in'
+  asciidocollab.infrastructure.stagedAssetAdapters -[calls]-> asciidocollab.projectStorage 'keeps staged bytes in'
   asciidocollab.infrastructure.filesystemStore -[calls]-> asciidocollab.projectStorage 'reads and writes files in'
   asciidocollab.infrastructure.filesystemYjs -[calls]-> asciidocollab.projectStorage 'reads and writes .yjs state in'
   asciidocollab.infrastructure.filesystemExtensions -[calls]-> asciidocollab.extensionFolder 'scans'
@@ -504,4 +716,5 @@ model {
   asciidocollab.infrastructure.gitWorkerClient -[calls]-> asciidocollab.gitWorker.rpcServer 'calls'
   asciidocollab.infrastructure.authServices -[calls]-> hibp 'checks new passwords with'
   asciidocollab.infrastructure.mail -[calls]-> smtp 'sends mail through'
+  asciidocollab.infrastructure.clientMetadataFetcher -[calls]-> assistantSites 'reads ID pages from'
 }

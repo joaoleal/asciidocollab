@@ -13,6 +13,7 @@ import type { Extension } from '@codemirror/state';
 import { DEFAULT_EDITOR_KEY_COMBOS } from '@asciidocollab/shared';
 import { formatCommands } from '@/lib/codemirror/asciidoc-format-keymap';
 import { foldCommands } from '@/lib/codemirror/asciidoc-fold-persist';
+import { answerSuggestionCommand } from '@/lib/codemirror/suggestion-bar';
 import { reviewCommentCommand, type CommentFromSelectionAccessor } from '@/lib/codemirror/review-interaction';
 
 /**
@@ -48,13 +49,19 @@ export type EditorShortcutCommands = Readonly<Record<string, Command>>;
  * with no registry entry is unreachable. The tests hold both directions to the registry.
  *
  * @param getOnComment - Live accessor for the review-comment handler, which is per-mount state.
+ * @param getOnSuggest - Live accessor for the handler that starts a suggested change.
  * @returns The action-id-to-command map for {@link editorShortcutsKeymap}.
  */
-export function editorShortcutCommands(getOnComment: CommentFromSelectionAccessor): EditorShortcutCommands {
+export function editorShortcutCommands(
+  getOnComment: CommentFromSelectionAccessor,
+  getOnSuggest: CommentFromSelectionAccessor,
+): EditorShortcutCommands {
   return {
     ...formatCommands,
     ...foldCommands,
     'editor:review-comment': reviewCommentCommand(getOnComment),
+    'editor:suggest-change': reviewCommentCommand(getOnSuggest),
+    'editor:answer-suggestion': answerSuggestionCommand,
   };
 }
 

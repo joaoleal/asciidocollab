@@ -14,7 +14,12 @@ export {
   type NewCommentComposerProperties,
   type ReplyComposerProperties,
 } from './composer';
-export { CommentRail, type CommentRailProperties } from './comment-rail';
+export { CommentRail, type CommentRailProperties, type PassageAnswer } from './comment-rail';
+export { SuggestionCard, type SuggestionCardProperties } from './suggestion-card';
+export { PendingActionCard, type PendingActionCardProperties, type PendingActionNotice } from './pending-action-card';
+export { SuggestionBulkBar, type SuggestionBulkBarProperties } from './suggestion-bulk-bar';
+export type { SuggestionTarget } from './suggestion-composer';
+export { HostedSuggestionNotice, SuggestionDecisionsProvider, useSuggestionDecisions } from './suggestion-decisions';
 export { ReviewTaskControls, type ReviewTaskControlsProperties, type TaskMember } from './task-controls';
 export {
   TaskPanel,

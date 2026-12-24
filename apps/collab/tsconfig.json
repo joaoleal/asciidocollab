@@ -22,6 +22,7 @@
   "references": [
     { "path": "../../packages/domain" },
     { "path": "../../packages/shared" },
+    { "path": "../../packages/primitives" },
     { "path": "../../packages/db" },
     { "path": "../../packages/infrastructure" }
   ]

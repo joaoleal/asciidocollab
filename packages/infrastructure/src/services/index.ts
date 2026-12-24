@@ -103,3 +103,9 @@ export {
   type GitWorkerSyncStatus,
 } from './http-git-worker-client';
 export { GitWorkerRepositoryWebhookDeregistrar } from './git-worker-repository-webhook-deregistrar';
+export { GitWorkerProjectGitAccess, type ProjectGitWorker } from './git-worker-project-git-access';
+export { HttpsClientMetadataFetcher, type ClientMetadataFetcherOptions } from './https-client-metadata-fetcher';
+export { isPublicAddress } from './public-address';
+export { SignedAgentConsentRequests } from './signed-agent-consent-requests';
+export { MagicByteMediaTypeSniffer } from './media-type-sniffer';
+export { StrictSvgValidator, SVG_MAX_DEPTH_DEFAULT, SVG_MAX_ELEMENTS_DEFAULT, type SvgLimits } from './svg-validator';

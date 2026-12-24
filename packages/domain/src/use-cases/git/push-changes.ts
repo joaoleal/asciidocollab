@@ -1,13 +1,14 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { GitRepository } from '../../entities/git-repository';
-import { GitRemotePort } from '../../ports/git/git-command-runner';
+import { GitReadPort, GitRemotePort } from '../../ports/git/git-command-runner';
 import { GitRepositoryRepository } from '../../ports/project/git-repository.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { DomainError } from '../../errors/domain-error';
 import { RepositoryNotConnectedError } from '../../errors/git/repository-not-connected';
+import { PushChangedSinceApprovalError } from '../../errors/git/push-changed-since-approval';
 import { requireGitRole } from './git-role-guard';
 import { Result } from '../../types/result';
 import { RequestContext } from '../../types/request-context';
@@ -41,6 +42,12 @@ export interface PushChangesInput {
   readonly serverUrl?: string | null;
   /** Request origin, captured into audit metadata for a denial. */
   readonly context?: RequestContext;
+  /**
+   * For a push a person approved: the branch and the exact outgoing commits (newest first) they were
+   * shown. The push runs only while both are still what it would send; omitted for a person's own push,
+   * which sends whatever is outgoing.
+   */
+  readonly approved?: { readonly branch: string; readonly commits: readonly string[] };
 }
 
 /** What a successful push hands back. */
@@ -69,14 +76,14 @@ export class PushChangesUseCase {
    * @param projectMemberRepo - Resolves the actor's role for the authorization check.
    * @param auditLogRepo - Records the authorization denial.
    * @param gitRepositoryRepo - Loads the project's repository link and writes it back on success.
-   * @param commandRunner - Runs the actual push.
+   * @param commandRunner - Runs the actual push, and lists what it would send for an approved one.
    * @param logger - Optional sink for best-effort audit-write failures.
    */
   constructor(
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
     private readonly gitRepositoryRepo: GitRepositoryRepository,
-    private readonly commandRunner: GitRemotePort,
+    private readonly commandRunner: GitRemotePort & Pick<GitReadPort, 'previewPush'>,
     private readonly logger?: Logger,
   ) {}
 
@@ -111,6 +118,11 @@ export class PushChangesUseCase {
       return { success: false, error: new RepositoryNotConnectedError() };
     }
 
+    if (input.approved !== undefined) {
+      const unchanged = await this.stillApproved(input.projectId, gitRepository.currentBranch, input.approved);
+      if (!unchanged.success) return unchanged;
+    }
+
     const pushResult = await this.commandRunner.push(input.projectId, {
       remoteUrl: gitRepository.remoteUrl,
       token: input.token,
@@ -139,5 +151,28 @@ export class PushChangesUseCase {
     await this.gitRepositoryRepo.save(updatedRepository);
 
     return { success: true, value: { headCommit: pushResult.value.headCommit } };
+  }
+
+  /**
+   * Compares what a push would send now with what a person approved. Runs while the push's operation
+   * holds the project, so nothing can commit or switch branch between this and the push.
+   *
+   * @param projectId - The project being pushed.
+   * @param currentBranch - The branch the push would send.
+   * @param approved - The branch and the outgoing commits, newest first, the person was shown.
+   * @returns Success when both are unchanged; a {@link PushChangedSinceApprovalError} otherwise, or why
+   *   the outgoing commits could not be read.
+   */
+  private async stillApproved(
+    projectId: ProjectId,
+    currentBranch: string,
+    approved: NonNullable<PushChangesInput['approved']>,
+  ): Promise<Result<void, DomainError>> {
+    if (currentBranch !== approved.branch) return { success: false, error: new PushChangedSinceApprovalError() };
+    const outgoing = await this.commandRunner.previewPush(projectId, { branch: currentBranch });
+    if (!outgoing.success) return outgoing;
+    const hashes = outgoing.value.outgoing.map(({ hash }) => hash);
+    const same = hashes.length === approved.commits.length && hashes.every((hash, index) => hash === approved.commits[index]);
+    return same ? { success: true, value: undefined } : { success: false, error: new PushChangedSinceApprovalError() };
   }
 }

@@ -109,6 +109,9 @@ npx tsc -p apps/collab/tsconfig.eslint.json --noEmit
 step "Type-checking git-worker (src + tests) …"
 npx tsc -p apps/git-worker/tsconfig.eslint.json --noEmit
 
+step "Type-checking the MCP server (src + tests) …"
+npx tsc -p apps/mcp/tsconfig.eslint.json --noEmit
+
 # Web needs BOTH projects, because neither covers the other. tsconfig.eslint.json adds tests/ and
 # e2e/; tsconfig.json adds what Next GENERATES into .next/types (the route table and the page-prop
 # `validator.ts`, present because `pnpm -r build` ran above) plus the root-level configs. Running only
@@ -312,6 +315,9 @@ if (problems.length > 0) {
 }
 console.log(`[ci-quality] ${declared.size} declared check:* script(s), all reachable from scripts/ci/.`);
 WIRING
+
+step "Test worker calculator …"
+node --test scripts/lib/*.test.mjs
 
 step "Architecture guard (layer boundaries) …"
 # Enforces onion.config.json. This replaced `fresh-onion`, which could not check anything here: it

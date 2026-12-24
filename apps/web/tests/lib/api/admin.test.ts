@@ -182,6 +182,25 @@ describe('adminApi settings', () => {
   });
 });
 
+describe('adminApi.getOpenRegistrationStatus', () => {
+  test('GETs /auth/open-registration-status', async () => {
+    okOnce({ openRegistration: true });
+
+    const result = await adminApi.getOpenRegistrationStatus();
+
+    expect(requestUrl()).toBe(`${API_BASE_URL}/auth/open-registration-status`);
+    expect(result).toEqual({ openRegistration: true });
+  });
+
+  test('sends the headers a server render passes, so the api counts the visitor and not the web server', async () => {
+    okOnce({ openRegistration: false });
+
+    await adminApi.getOpenRegistrationStatus({ 'X-Forwarded-For': '203.0.113.7' });
+
+    expect(new Headers(requestInit().headers).get('x-forwarded-for')).toBe('203.0.113.7');
+  });
+});
+
 describe('adminApi.getAuditLogs', () => {
   test('requests the bare /admin/audit-logs path when no filters are given', async () => {
     okOnce({ items: [], total: 0, page: 1, limit: 20 });
@@ -209,12 +228,13 @@ describe('adminApi.getAuditLogs', () => {
       toDate: '2026-02-01',
       userId: 'u1',
       actionType: 'LOGIN',
+      agentGrantId: 'g1',
       page: 2,
       limit: 50,
     });
 
     expect(requestUrl()).toBe(
-      `${API_BASE_URL}/admin/audit-logs?fromDate=2026-01-01&toDate=2026-02-01&userId=u1&actionType=LOGIN&page=2&limit=50`,
+      `${API_BASE_URL}/admin/audit-logs?fromDate=2026-01-01&toDate=2026-02-01&userId=u1&actionType=LOGIN&agentGrantId=g1&page=2&limit=50`,
     );
   });
 

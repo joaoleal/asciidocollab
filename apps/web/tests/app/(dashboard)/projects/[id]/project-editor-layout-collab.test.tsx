@@ -47,12 +47,14 @@ jest.mock('@/components/pdf-preview-panel', () => ({
   PdfPreviewPanel: () => <div data-testid="pdf-preview-panel-mock" />,
 }));
 
+// The text of a file that has no shared document; null for one that has.
+let mockPlainText: string | null = null;
 jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: () => ({
     selectedFile: { nodeId: 'n1', nodeName: 'doc.adoc', nodeType: 'file', path: '/doc.adoc' },
     contentState: {
-      content: null, etag: null, isLoading: false, error: null, isBinary: false, notFound: false,
-      collab: { yjsStateId: 'y1', role: mockCollabRole },
+      content: mockPlainText, isLoading: false, error: null, isBinary: false, notFound: false,
+      collab: mockPlainText === null ? { yjsStateId: 'y1', role: mockCollabRole } : null,
     },
     selectFile: jest.fn(),
     clearSelection: jest.fn(),
@@ -105,6 +107,8 @@ jest.mock('@/hooks/use-editor-preferences', () => ({
 
 // Review wiring (feature 038): stub the review hook + members API so a bare mock Y.Doc never
 // reaches the real anchor resolution during these collab-focused layout tests.
+// The marks on text agents changed have their own suite; the shared document here is a stub.
+jest.mock('@/hooks/use-agent-changes', () => ({ useAgentChanges: () => [] }));
 jest.mock('@/hooks/use-review-items', () => ({
   useReviewItems: () => ({
     threads: [], ranges: [], anchorStates: new Map(),
@@ -203,6 +207,20 @@ describe('ProjectEditorLayout — offline read-only fallback', () => {
     // The (empty) Yjs binding is dropped offline so the editor renders the REST content.
     expect(editor).toHaveAttribute('data-collab-role', 'none');
     expect(mockGetDocumentContent).toHaveBeenCalledWith('p1', 'n1');
+  });
+});
+
+describe('ProjectEditorLayout — a file with no shared document', () => {
+  afterEach(() => {
+    mockPlainText = null;
+  });
+
+  test('shows its text read-only, since nothing would save an edit', () => {
+    mockPlainText = '= Plain';
+    render(<ProjectEditorLayout {...defaultProps} />);
+    const editor = screen.getByTestId('editor');
+    expect(editor).toHaveTextContent('= Plain');
+    expect(editor).toHaveAttribute('data-can-edit', 'false');
   });
 });
 

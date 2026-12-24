@@ -20,3 +20,39 @@ export type { PasswordResetNotifier } from './password-reset-notifier';
 export type { EmailChangeNotifier } from './email-change-notifier';
 export type { RegistrationInvitationNotifier } from './registration-invitation-notifier';
 export type { EmailVerificationNotifier } from './email-verification-notifier';
+export {
+  InstanceAgentSettings,
+  SETTING_AGENTS_MODE,
+  SETTING_AGENTS_CLIENT_SELF_REGISTRATION,
+  SETTING_AGENTS_DEFAULTS,
+  type AgentInstanceDefaults,
+} from './instance-agent-settings';
+export {
+  AgentAuthorizer,
+  type AgentAuthorization,
+  type AgentAuthorizationAllowed,
+  type AgentAuthorizationOptions,
+  type AgentAuthorizerDependencies,
+  type AgentPrincipal,
+} from './agent-authorizer';
+export { GitWriteGuard } from './git-write-guard';
+export { AgentPolicyGitFallback, type AgentPolicyGitFallbackDependencies } from './agent-policy-git-fallback';
+export {
+  EndAgentGrant,
+  type EndAgentGrantDependencies,
+  type EndAgentGrantOptions,
+} from './end-agent-grant';
+export { StopAgentWork, type StopAgentWorkDependencies } from './stop-agent-work';
+export {
+  AGENT_CREDENTIAL_BYTES,
+  newCredential,
+  hashCredential,
+  constantTimeEquals,
+  secretMatches,
+  isPkceVerifier,
+  isSha256Base64url,
+  pkceMatches,
+} from './agent-credentials';
+export { CLIENT_PAGE_MAX_RETURN_ADDRESSES, readClientMetadata } from './client-metadata';
+export { AGENT_ACTIVITY_REANNOUNCE_MS, AgentActivityNews } from './agent-activity-news';
+export { isRecentlyReauthenticated, REAUTHENTICATION_WINDOW_MS } from './recent-reauthentication';

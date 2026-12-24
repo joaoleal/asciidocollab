@@ -13,7 +13,7 @@
  * are exported directly from the package root (the conditional-regions authority).
  */
 
-export { realHeadingOffsets, headingToId, setextTitleLevel, sectionTitleAt, DISCRETE_TITLE_RE, type SectionTitle } from './headings';
+export { realSectionTitles, headingToId, setextTitleLevel, sectionTitleAt, DISCRETE_TITLE_RE, type SectionTitle } from './headings';
 export { LEVELOFFSET_ENTRY_RE, VERBATIM_FENCE_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
 export { ListScope, keepsBlockAttributes } from './list-scope';
 // The anchor pattern and its id accessor, so the editor's cursor detection recognises exactly the

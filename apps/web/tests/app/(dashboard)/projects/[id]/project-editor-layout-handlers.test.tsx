@@ -234,6 +234,7 @@ jest.mock('@/hooks/use-project-presence', () => ({
 }));
 
 const mockRefreshIndex = jest.fn();
+const mockLoadDocument = jest.fn();
 const mockGetFiles = jest.fn((): Record<string, string> => ({}));
 const mockLineOf = jest.fn((_fileId: string, offset: number) => offset + 100);
 const mockPathOf = jest.fn((id: string): string | null => `/path/${id}.adoc`);
@@ -260,6 +261,7 @@ jest.mock('@/hooks/use-project-symbol-index', () => ({
     getIndex: () => mockIndexValue,
     getFiles: mockGetFiles,
     refresh: mockRefreshIndex,
+    loadDocument: mockLoadDocument,
     resolvedScopeOf: () => new Map<string, string>(),
     fileIdForPath: () => null,
     reachableDocVersion: 0,
@@ -323,6 +325,8 @@ jest.mock('@/hooks/use-editor-preferences', () => {
 
 // Review wiring (feature 038): the layout consumes the review hook + members API at mount; stub
 // them so a bare mock Y.Doc never reaches the real anchor resolution.
+// The marks on text agents changed have their own suite; the shared document here is a stub.
+jest.mock('@/hooks/use-agent-changes', () => ({ useAgentChanges: () => [] }));
 jest.mock('@/hooks/use-review-items', () => ({
   useReviewItems: () => ({
     threads: [], ranges: [], anchorStates: new Map(),
@@ -364,7 +368,7 @@ const defaultProps = {
 function adocFile(nodeId = 'f1') {
   return {
     selectedFile: { nodeId, nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' as const },
-    contentState: { content: '= Doc', etag: null, isLoading: false, error: null, isBinary: false, notFound: false },
+    contentState: { content: '= Doc', isLoading: false, error: null, isBinary: false, notFound: false },
   };
 }
 
@@ -372,7 +376,7 @@ function collabAdocFile(nodeId = 'cf1') {
   return {
     selectedFile: { nodeId, nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' as const },
     contentState: {
-      content: '= Doc', etag: null, isLoading: false, error: null, isBinary: false, notFound: false,
+      content: '= Doc', isLoading: false, error: null, isBinary: false, notFound: false,
       collab: { yjsStateId: 'y1', role: 'editor' as const },
     },
   };
@@ -384,6 +388,8 @@ beforeEach(() => {
   mockCollabDoc = { doc: null, awareness: null, connectionState: 'synced' };
   mockSelectFile.mockReset();
   mockRefreshIndex.mockReset();
+  mockLoadDocument.mockReset();
+  mockLoadDocument.mockResolvedValue({ unreadable: [], fileListRead: true });
   mockGetFiles.mockReset();
   mockGetFiles.mockReturnValue({});
   mockExportPdf.mockReset();
@@ -511,12 +517,12 @@ describe('ProjectEditorLayout — PDF export', () => {
   test('the export waits for a transiently-absent render root to (re)load before dispatching', async () => {
     mockFileSelection = adocFile('mainfile-1');
     const rootPath = '/path/mainfile-1.adoc';
-    // The root is missing from the snapshot source until a rebuild (re)loads it.
+    // The root is missing from the snapshot source until loading the document brings it.
     let rootAvailable = false;
     mockGetFiles.mockImplementation((): Record<string, string> => (rootAvailable ? { [rootPath]: '= Doc' } : {}));
-    mockRefreshIndex.mockImplementation(() => {
+    mockLoadDocument.mockImplementation(() => {
       rootAvailable = true;
-      return Promise.resolve();
+      return Promise.resolve({ unreadable: [], fileListRead: true });
     });
 
     render(<ProjectEditorLayout {...defaultProps} mainFileNodeId="mainfile-1" />);
@@ -524,9 +530,9 @@ describe('ProjectEditorLayout — PDF export', () => {
       fireEvent.click(screen.getByRole('button', { name: /export to pdf/i }));
     });
 
-    // The guard forced a rebuild and only dispatched once the root content had arrived.
+    // The export loaded the document and only dispatched once the root content had arrived.
     await waitFor(() => expect(mockExportPdf).toHaveBeenCalledTimes(1));
-    expect(mockRefreshIndex).toHaveBeenCalled();
+    expect(mockLoadDocument).toHaveBeenCalled();
     expect(mockExportPdf.mock.calls[0][0]).toEqual(expect.objectContaining({ rootPath }));
   });
 
@@ -587,9 +593,9 @@ describe('ProjectEditorLayout — HTML export', () => {
     const rootPath = '/path/mainfile-1.adoc';
     let rootAvailable = false;
     mockGetFiles.mockImplementation((): Record<string, string> => (rootAvailable ? { [rootPath]: '= Doc' } : {}));
-    mockRefreshIndex.mockImplementation(() => {
+    mockLoadDocument.mockImplementation(() => {
       rootAvailable = true;
-      return Promise.resolve();
+      return Promise.resolve({ unreadable: [], fileListRead: true });
     });
 
     render(<ProjectEditorLayout {...defaultProps} mainFileNodeId="mainfile-1" />);
@@ -598,7 +604,7 @@ describe('ProjectEditorLayout — HTML export', () => {
     });
 
     await waitFor(() => expect(mockExportHtml).toHaveBeenCalledTimes(1));
-    expect(mockRefreshIndex).toHaveBeenCalled();
+    expect(mockLoadDocument).toHaveBeenCalled();
     expect(mockExportHtml.mock.calls[0][0].files).toEqual({ [rootPath]: '= Doc' });
   });
 });
@@ -744,7 +750,7 @@ describe('ProjectEditorLayout — content branches', () => {
   test('renders an image preview for binary image files', () => {
     mockFileSelection = {
       selectedFile: { nodeId: 'img1', nodeName: 'pic.png', path: '/pic.png', nodeType: 'file' },
-      contentState: { content: null, etag: null, isLoading: false, error: null, isBinary: true, notFound: false },
+      contentState: { content: null, isLoading: false, error: null, isBinary: true, notFound: false },
     };
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.getByTestId('image-preview')).toHaveTextContent('pic.png');
@@ -753,7 +759,7 @@ describe('ProjectEditorLayout — content branches', () => {
   test('shows the not-available message for non-image binary files', () => {
     mockFileSelection = {
       selectedFile: { nodeId: 'bin1', nodeName: 'data.bin', path: '/data.bin', nodeType: 'file' },
-      contentState: { content: null, etag: null, isLoading: false, error: null, isBinary: true, notFound: false },
+      contentState: { content: null, isLoading: false, error: null, isBinary: true, notFound: false },
     };
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.getByText(/preview not available for binary files/i)).toBeInTheDocument();
@@ -762,7 +768,7 @@ describe('ProjectEditorLayout — content branches', () => {
   test('shows the content error message when the fetch failed', () => {
     mockFileSelection = {
       selectedFile: { nodeId: 'e1', nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' },
-      contentState: { content: null, etag: null, isLoading: false, error: 'Boom', isBinary: false, notFound: false },
+      contentState: { content: null, isLoading: false, error: 'Boom', isBinary: false, notFound: false },
     };
     render(<ProjectEditorLayout {...defaultProps} />);
     expect(screen.getByText('Boom')).toBeInTheDocument();
@@ -771,7 +777,7 @@ describe('ProjectEditorLayout — content branches', () => {
   test('shows the loading skeleton while content is loading', () => {
     mockFileSelection = {
       selectedFile: { nodeId: 'l1', nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' },
-      contentState: { content: null, etag: null, isLoading: true, error: null, isBinary: false, notFound: false },
+      contentState: { content: null, isLoading: true, error: null, isBinary: false, notFound: false },
     };
     const { container } = render(<ProjectEditorLayout {...defaultProps} />);
     expect(container.querySelector('.animate-pulse')).toBeInTheDocument();
@@ -966,7 +972,7 @@ describe('ProjectEditorLayout — restored-line & index-null edge branches', () 
     // The file is selected and its fetch is still in flight — `content` is null until it lands.
     mockFileSelection = {
       selectedFile: { nodeId: 'arriving', nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' as const },
-      contentState: { content: null, etag: null, isLoading: true, error: null, isBinary: false, notFound: false },
+      contentState: { content: null, isLoading: true, error: null, isBinary: false, notFound: false },
     };
     const view = render(<ProjectEditorLayout {...defaultProps} />);
 
@@ -974,7 +980,7 @@ describe('ProjectEditorLayout — restored-line & index-null edge branches', () 
     // entirely in an intermediate commit that the final state gives no sign of.
     mockFileSelection = {
       selectedFile: { nodeId: 'arriving', nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' as const },
-      contentState: { content: '= Arrived', etag: null, isLoading: false, error: null, isBinary: false, notFound: false },
+      contentState: { content: '= Arrived', isLoading: false, error: null, isBinary: false, notFound: false },
     };
     view.rerender(<ProjectEditorLayout {...defaultProps} />);
 
@@ -1002,7 +1008,7 @@ describe('ProjectEditorLayout — restored-line & index-null edge branches', () 
     mockFileSelection = {
       selectedFile: { nodeId: 'broken', nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' as const },
       contentState: {
-        content: null, etag: null, isLoading: false, error: 'Failed to load', isBinary: false,
+        content: null, isLoading: false, error: 'Failed to load', isBinary: false,
         notFound: false, collab: null, collabUnavailable: false,
       },
     };
@@ -1017,7 +1023,7 @@ describe('ProjectEditorLayout — restored-line & index-null edge branches', () 
     mockFileSelection = {
       selectedFile: { nodeId: 'arriving', nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' as const },
       contentState: {
-        content: null, etag: null, isLoading: true, error: null, isBinary: false,
+        content: null, isLoading: true, error: null, isBinary: false,
         notFound: false, collab: null, collabUnavailable: false,
       },
     };

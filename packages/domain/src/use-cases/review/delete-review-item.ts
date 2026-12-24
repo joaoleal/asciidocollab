@@ -9,6 +9,7 @@ import { Logger } from '../../ports/observability/logger';
 import { RequestContext } from '../../types/request-context';
 import { DomainError } from '../../errors/domain-error';
 import { ReviewItemNotFoundError } from '../../errors/review/review-item-not-found';
+import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
 import { AUDIT_REVIEW_ITEM_DELETED } from '../../audit-actions';
 import { recordAuditSuccess } from '../audit-recording';
 import { requireProjectEditor } from './review-authorization';
@@ -58,6 +59,10 @@ export class DeleteReviewItemUseCase {
       return { success: false, error: new ReviewItemNotFoundError(reviewItemId.value) };
     }
 
+    if (item.isSuggestion()) {
+      return { success: false, error: new ReviewOperationInvalidError('a suggestion is rejected, not deleted') };
+    }
+
     await this.reviewCommentRepo.delete(projectId, reviewItemId);
     await recordAuditSuccess(
       this.auditLogRepo,
@@ -67,7 +72,7 @@ export class DeleteReviewItemUseCase {
         action: AUDIT_REVIEW_ITEM_DELETED,
         resourceType: 'ReviewComment',
         resourceId: reviewItemId.value,
-        metadata: { documentId: item.documentId.value },
+        metadata: { documentId: item.documentId?.value ?? null },
         context,
       },
       this.logger,

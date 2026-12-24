@@ -91,6 +91,9 @@ export ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN="${ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN:
 export ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS="${ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS:-github.com,gitlab.com,bitbucket.org,127.0.0.1}"
 export ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS="${ASCIIDOCOLLAB_GIT_DEV_LOOPBACK_REMOTE_HOSTS:-127.0.0.1}"
 
+# The API answers the agent interface to nobody but the MCP server, which proves itself with this.
+export ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET="${ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET:-dev-agent-internal-secret-not-for-production}"
+
 # The folder an administrator drops PDF extensions into; pdf-extensions.spec.ts writes there. The
 # production default (/data/pdf-extensions) is a bind mount. Looked at again every second, not every 30.
 export ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH="${ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH:-$ROOT/.local/dev/pdf-extensions}"
@@ -112,6 +115,7 @@ PORTS=(
   "collab:${ASCIIDOCOLLAB_COLLAB_PORT:-4002}"
   "collab edits:${ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_PORT:-4003}"
   "git worker:${ASCIIDOCOLLAB_GIT_WORKER_INTERNAL_PORT:-4010}"
+  "MCP server:${ASCIIDOCOLLAB_MCP_PORT:-4005}"
   "git remote:${ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT}"
 )
 if [[ -z "$(docker compose -f "$ROOT/docker/docker-compose.dev.yml" ps --quiet --status running)" ]]; then
@@ -208,6 +212,7 @@ API_PID=""
 COLLAB_PID=""
 GIT_WORKER_PID=""
 GIT_REMOTE_PID=""
+MCP_PID=""
 WEB_PID=""
 
 _cleaned=0
@@ -225,6 +230,7 @@ cleanup() {
   stop_tree "$COLLAB_PID"
   stop_tree "$GIT_WORKER_PID"
   stop_tree "$GIT_REMOTE_PID"
+  stop_tree "$MCP_PID"
   stop_tree "$WEB_PID"
   term_restore
   info "Stopped. Docker services are still running — stop them with: docker compose -f docker/docker-compose.dev.yml down"
@@ -272,13 +278,29 @@ info "Starting git worker …"
   node dist/index.js) &
 GIT_WORKER_PID=$!
 
+# The MCP server is only a client of the agent interface, so it waits for nothing but the API. Its
+# protected resource and every token name the public URL, which must be the API's frontend URL, not the
+# port it listens on.
+MCP_PORT="${ASCIIDOCOLLAB_MCP_PORT:-4005}"
+info "Starting MCP server …"
+(cd "$ROOT/apps/mcp" && NODE_ENV=development \
+  ASCIIDOCOLLAB_MCP_PORT="$MCP_PORT" \
+  ASCIIDOCOLLAB_MCP_PUBLIC_URL="${ASCIIDOCOLLAB_MCP_PUBLIC_URL:-${ASCIIDOCOLLAB_API_FRONTEND_URL:-http://localhost:3000}}" \
+  ASCIIDOCOLLAB_MCP_AGENT_API_URL="${ASCIIDOCOLLAB_MCP_AGENT_API_URL:-http://localhost:${API_PORT}}" \
+  node dist/index.js) &
+MCP_PID=$!
+
 # NEXT_DIST_DIR keeps the dev server's Turbopack cache out of `.next`, which every build path
 # (pnpm gate, the e2e scripts, CI) fills with a PRODUCTION build. Sharing one directory let a build
 # rewrite .next/server + .next/static under the live dev cache; the next page compile then
 # re-transformed everything, spawning 200 postcss child processes and 12.5 GB before finishing. Set
 # inline rather than exported, so only `next dev` sees it and every build still targets `.next`.
 info "Starting web app …"
-(cd "$ROOT/apps/web" && NEXT_DIST_DIR=.next-dev pnpm dev) &
+#
+# It also stands in for the production edge: an assistant signs in at the web app's address, which
+# forwards /mcp, /oauth and /.well-known/oauth-* (apps/web/next.config.js) to these two.
+(cd "$ROOT/apps/web" && NEXT_DIST_DIR=.next-dev INTERNAL_API_URL="${INTERNAL_API_URL:-http://localhost:${API_PORT}}" \
+  ASCIIDOCOLLAB_MCP_PORT="$MCP_PORT" pnpm dev) &
 WEB_PID=$!
 
 echo ""
@@ -288,6 +310,7 @@ echo ""
 echo -e "  Web app   →  ${CYAN}http://localhost:3000${RESET}"
 echo -e "  API       →  ${CYAN}http://localhost:4000${RESET}"
 echo -e "  Collab    →  ${CYAN}ws://localhost:${ASCIIDOCOLLAB_COLLAB_PORT:-4002}${RESET}"
+echo -e "  MCP       →  ${CYAN}${ASCIIDOCOLLAB_MCP_PUBLIC_URL:-${ASCIIDOCOLLAB_API_FRONTEND_URL:-http://localhost:3000}}/mcp${RESET}  (connect assistants here)"
 echo -e "  API docs  →  ${CYAN}http://localhost:4000/documentation${RESET}"
 echo -e "  Email UI  →  ${CYAN}http://localhost:8025${RESET}  (captured emails)"
 echo -e "  Git remote → ${CYAN}http://127.0.0.1:${ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT}/<name>.git${RESET}  (token: ${ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN}; handbook.git is seeded)"
@@ -297,4 +320,4 @@ echo -e "  Press ${YELLOW}Ctrl+C${RESET} to stop the app servers."
 echo -e "  Run ${YELLOW}docker compose -f docker/docker-compose.dev.yml down${RESET} to also stop the database."
 echo ""
 
-wait "$API_PID" "$COLLAB_PID" "$GIT_WORKER_PID" "$GIT_REMOTE_PID" "$WEB_PID"
+wait "$API_PID" "$COLLAB_PID" "$GIT_WORKER_PID" "$GIT_REMOTE_PID" "$MCP_PID" "$WEB_PID"

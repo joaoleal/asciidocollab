@@ -1,5 +1,5 @@
 import { editorPreferences } from '../../helpers/editor-preferences';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 
 function extractReadOnly(value: unknown): boolean | undefined {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -140,6 +140,10 @@ jest.mock('@codemirror/view', () => {
   };
 });
 
+jest.mock('@/lib/codemirror/suggestion-bar', () => ({ answerSuggestionCommand: () => false }));
+jest.mock('@/lib/codemirror/suggestion-decorations', () => ({ suggestionDecorations: () => ({}), setSuggestionsEffect: { of: () => ({}) } }));
+const mockShowAgentChanges = jest.fn((_changes: unknown) => ({}));
+jest.mock('@/lib/codemirror/agent-change-markers', () => ({ agentChangeMarkers: () => ({}), setAgentChangesEffect: { of: (changes: unknown) => mockShowAgentChanges(changes) } }));
 jest.mock('@codemirror/language-data', () => ({ languages: [] }));
 
 // `forceLinting` is reached once grammar actually activates (refreshGrammarLints calls it after a rule
@@ -300,10 +304,6 @@ jest.mock('@/lib/codemirror/asciidoc-table-context', () => ({
   tableContextField: { field: true },
 }));
 
-jest.mock('@/hooks/use-auto-save', () => ({
-  useAutoSave: jest.fn(() => ({ saveState: 'saved', save: jest.fn() })),
-}));
-
 jest.mock('@/hooks/use-grammar-settings', () => ({
   useGrammarSettings: jest.fn(() => ({ enabled: false, languageIsEnglish: false, dialect: 'en-GB', loaded: true })),
 }));
@@ -336,10 +336,8 @@ jest.mock('@/lib/create-harper-worker', () => ({ createHarperEngine: () => fakeE
 // Import after mocks
 import { AsciiDocEditor } from '@/components/editor/asciidoc-editor';
 import { useEditorPreferences } from '@/hooks/use-editor-preferences';
-import { useAutoSave } from '@/hooks/use-auto-save';
 import { useGrammarSettings } from '@/hooks/use-grammar-settings';
 import { useIgnoredLints } from '@/hooks/use-ignored-lints';
-const mockUseAutoSave = useAutoSave as jest.Mock;
 const mockUseGrammarSettings = useGrammarSettings as jest.Mock;
 const mockUseIgnoredLints = useIgnoredLints as jest.Mock;
 
@@ -421,21 +419,6 @@ describe('AsciiDocEditor', () => {
     expect(editor.getAttribute('contenteditable')).toBe('false');
   });
 
-  // The REST autosave machinery must stay disabled on the collab path — including the
-  // OFFLINE read-only fallback (collab binding absent but a connectionState present). Otherwise
-  // ETag polling, beforeunload keepalive, and draft-recovery banners reactivate on a collab file.
-  test('disables autosave on the offline collab fallback (connectionState set, no binding)', () => {
-    mockUseAutoSave.mockClear();
-    render(<AsciiDocEditor content="x" canEdit={false} projectId="p1" fileNodeId="f1" connectionState="offline" />);
-    expect(mockUseAutoSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
-  });
-
-  test('enables autosave on the legacy path (no collab binding, no connectionState)', () => {
-    mockUseAutoSave.mockClear();
-    render(<AsciiDocEditor content="x" canEdit={true} projectId="p1" fileNodeId="f1" />);
-    expect(mockUseAutoSave).toHaveBeenCalledWith(expect.objectContaining({ enabled: true }));
-  });
-
   test('the editor is editable when canEdit={true}', () => {
     render(<AsciiDocEditor content="Some text" canEdit={true} />);
     const editor = screen.getByTestId('cm-editor');
@@ -493,20 +476,6 @@ describe('AsciiDocEditor', () => {
     expect(screen.getByTestId('cm-editor')).toHaveTextContent('externally updated content');
   });
 
-  // Issue 5: discardDraft must use OFFLINE_QUEUE_KEY_PREFIX so it stays in sync
-  // if the constant is ever renamed.
-  test('discardDraft removes the draft using OFFLINE_QUEUE_KEY_PREFIX, not a hardcoded string', () => {
-    // Source-level structural check: the file must NOT contain the hardcoded prefix
-    // literal. After the fix, only the imported constant is used.
-    const fs = require('node:fs');
-    const source: string = fs.readFileSync(
-      require.resolve('@/components/editor/asciidoc-editor'),
-      'utf8',
-    );
-    expect(source).not.toContain("'asciidocollab:editor-draft:'");
-    expect(source).toContain('OFFLINE_QUEUE_KEY_PREFIX');
-  });
-
   describe('font size and theme preferences', () => {
     const mockUseEditorPreferences = useEditorPreferences as jest.MockedFunction<typeof useEditorPreferences>;
 
@@ -550,80 +519,6 @@ describe('AsciiDocEditor', () => {
       mockUseEditorPreferences.mockReturnValue(editorPreferences({ fontSize: 24, theme: 'default' }));
       rerender(<AsciiDocEditor content="test" canEdit={true} />);
       expect((container.querySelector('.asciidoc-editor') as HTMLElement).style.getPropertyValue('--editor-font-size')).toBe('24px');
-    });
-  });
-
-  describe('draft recovery banner', () => {
-    beforeEach(() => {
-      mockUseAutoSave.mockReset();
-    });
-
-    afterEach(() => {
-      mockUseAutoSave.mockImplementation(() => ({ saveState: 'saved', save: jest.fn() }));
-    });
-
-    test('shows recovery banner when useAutoSave calls onDraftRecovered', () => {
-      let capturedOnDraftRecovered: ((content: string) => void) | undefined;
-      mockUseAutoSave.mockImplementation((options: { onDraftRecovered?: (c: string) => void }) => {
-        capturedOnDraftRecovered = options.onDraftRecovered;
-        return { saveState: 'saved', save: jest.fn() };
-      });
-
-      render(<AsciiDocEditor content="test" canEdit={true} />);
-      expect(screen.queryByText('An unsaved draft was recovered.')).not.toBeInTheDocument();
-
-      act(() => capturedOnDraftRecovered?.('recovered draft'));
-      expect(screen.getByText('An unsaved draft was recovered.')).toBeInTheDocument();
-    });
-
-    test('discardDraft clears the banner when Discard is clicked', () => {
-      let capturedOnDraftRecovered: ((content: string) => void) | undefined;
-      mockUseAutoSave.mockImplementation((options: { onDraftRecovered?: (c: string) => void }) => {
-        capturedOnDraftRecovered = options.onDraftRecovered;
-        return { saveState: 'saved', save: jest.fn() };
-      });
-
-      render(<AsciiDocEditor content="test" canEdit={true} />);
-      act(() => capturedOnDraftRecovered?.('recovered draft'));
-      expect(screen.getByText('An unsaved draft was recovered.')).toBeInTheDocument();
-
-      fireEvent.click(screen.getByRole('button', { name: /discard/i }));
-      expect(screen.queryByText('An unsaved draft was recovered.')).not.toBeInTheDocument();
-    });
-
-    test('restoreDraft clears the banner when Restore is clicked', () => {
-      let capturedOnDraftRecovered: ((content: string) => void) | undefined;
-      mockUseAutoSave.mockImplementation((options: { onDraftRecovered?: (c: string) => void }) => {
-        capturedOnDraftRecovered = options.onDraftRecovered;
-        return { saveState: 'saved', save: jest.fn() };
-      });
-
-      render(<AsciiDocEditor content="test" canEdit={true} />);
-      act(() => capturedOnDraftRecovered?.('recovered draft'));
-
-      fireEvent.click(screen.getByRole('button', { name: /restore/i }));
-      expect(screen.queryByText('An unsaved draft was recovered.')).not.toBeInTheDocument();
-    });
-  });
-
-  describe('status bar retry', () => {
-    afterEach(() => {
-      mockUseAutoSave.mockImplementation(() => ({ saveState: 'saved', save: jest.fn() }));
-    });
-
-    test('shows Retry button in status bar when saveState is error and projectId+fileNodeId are set', () => {
-      mockUseAutoSave.mockReturnValue({ saveState: 'error', save: jest.fn() });
-      render(<AsciiDocEditor content="test" canEdit={true} projectId="p1" fileNodeId="f1" />);
-      expect(screen.getByRole('button', { name: /retry save/i })).toBeInTheDocument();
-    });
-
-    test('clicking Retry calls save with current editor content', () => {
-      const mockSave = jest.fn();
-      mockUseAutoSave.mockReturnValue({ saveState: 'error', save: mockSave });
-
-      render(<AsciiDocEditor content="= Hello" canEdit={true} projectId="p1" fileNodeId="f1" />);
-      fireEvent.click(screen.getByRole('button', { name: /retry save/i }));
-      expect(mockSave).toHaveBeenCalled();
     });
   });
 
@@ -789,6 +684,14 @@ describe('AsciiDocEditor grammar state lifetime', () => {
 
       expect(engineSetLintConfig.mock.calls.at(-1)![0]).toEqual({ RuleA: null, RuleB: null, RuleC: null });
     });
+  });
+
+  test('shows the text agents changed, and clears the marks when there is none', () => {
+    const changes = [{ id: 'a1', from: 0, to: 1, agentName: 'Writer', actsFor: 'Ana', appliedAt: '2026-12-20T10:00:00.000Z' }];
+    const { rerender } = render(<AsciiDocEditor content="x" canEdit agentChanges={changes} />);
+    expect(mockShowAgentChanges).toHaveBeenLastCalledWith(changes);
+    rerender(<AsciiDocEditor content="x" canEdit />);
+    expect(mockShowAgentChanges).toHaveBeenLastCalledWith([]);
   });
 
   test('offers dismissal only when there is a document to store it against', () => {

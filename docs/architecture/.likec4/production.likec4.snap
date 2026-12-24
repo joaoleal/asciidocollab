@@ -7,7 +7,7 @@
   "description": {
     "md": "One Docker host and one public entrance. The database sits on a network\nwith no route out. The lines are what comes in, what goes out to another\nservice, and the migration that has to finish first. How the apps call\neach other, and which uses which store, is in the container views.\n\nThe egress proxy, with a dashed border, is optional: the compose file does\nnot start it, and the git worker then reaches the git host directly."
   },
-  "title": "Deployment — the production stack",
+  "title": "6 Deployment / 6.01 The production stack",
   "id": "production",
   "routing": "ortho",
   "autoLayout": {
@@ -57,12 +57,12 @@
       }
     ]
   },
-  "hash": "MOj2RVdU3ETCTnYl0k4QqKczV1kXI4Edg4pOxcASqUc",
+  "hash": "rSfv77KPdx89ztjM9_tdcDjpbn6JOO9cEpwQhuVIIoA",
   "bounds": {
     "x": -200,
     "y": -260,
-    "width": 3400,
-    "height": 1560
+    "width": 3420,
+    "height": 1840
   },
   "nodes": [
     {
@@ -85,6 +85,7 @@
         "1ar320o",
         "1f6q6qz",
         "4aukln",
+        "9qaht1",
         "1xlpp8n",
         "n48uxh"
       ],
@@ -103,7 +104,7 @@
       "x": 570,
       "y": -250,
       "width": 2100,
-      "height": 1540,
+      "height": 1820,
       "labelBBox": {
         "x": 6,
         "y": 0,
@@ -121,12 +122,14 @@
       ],
       "inEdges": [
         "1i200ux",
-        "1ge5qdq"
+        "1ge5qdq",
+        "og5fx7"
       ],
       "outEdges": [
         "1ar320o",
         "1f6q6qz",
-        "4aukln"
+        "4aukln",
+        "9qaht1"
       ],
       "deploymentRef": "prod.bothNets",
       "title": "Networks: edge and backend",
@@ -306,6 +309,7 @@
       "level": 1,
       "children": [
         "prod.edgeNet.webContainer",
+        "prod.edgeNet.mcpContainer",
         "prod.edgeNet.caddy"
       ],
       "inEdges": [
@@ -314,7 +318,8 @@
       ],
       "outEdges": [
         "1i200ux",
-        "1ge5qdq"
+        "1ge5qdq",
+        "og5fx7"
       ],
       "deploymentRef": "prod.edgeNet",
       "title": "Network: edge",
@@ -334,7 +339,7 @@
       "x": 610,
       "y": -130,
       "width": 460,
-      "height": 720,
+      "height": 1070,
       "labelBBox": {
         "x": 6,
         "y": 0,
@@ -412,6 +417,82 @@
       }
     },
     {
+      "id": "prod.edgeNet.mcpContainer",
+      "parent": "prod.edgeNet",
+      "level": 2,
+      "children": [
+        "prod.edgeNet.mcpContainer.mcp"
+      ],
+      "inEdges": [
+        "2fo1su"
+      ],
+      "outEdges": [
+        "og5fx7"
+      ],
+      "deploymentRef": "prod.edgeNet.mcpContainer",
+      "title": "mcp",
+      "kind": "container",
+      "technology": "port 4005",
+      "notation": "Container",
+      "color": "gray",
+      "shape": "rectangle",
+      "modelRef": "asciidocollab.mcp",
+      "description": {
+        "txt": "Read-only, no keypair, one shared secret."
+      },
+      "tags": [],
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "depth": 1,
+      "x": 650,
+      "y": 650,
+      "width": 380,
+      "height": 260,
+      "labelBBox": {
+        "x": 6,
+        "y": 0,
+        "width": 28,
+        "height": 15
+      }
+    },
+    {
+      "id": "prod.edgeNet.mcpContainer.mcp",
+      "parent": "prod.edgeNet.mcpContainer",
+      "level": 3,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "mcp",
+      "description": {
+        "txt": "The one way in for agents; a client of the agent API."
+      },
+      "technology": "MCP TypeScript SDK, Streamable HTTP, Node.js",
+      "tags": [
+        "ring-delivery"
+      ],
+      "color": "delivery",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "deploymentRef": "prod.edgeNet.mcpContainer.mcp",
+      "modelRef": "asciidocollab.mcp",
+      "x": 680,
+      "y": 700,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 14,
+        "y": 46,
+        "width": 292,
+        "height": 85
+      }
+    },
+    {
       "id": "prod.bothNets.apiContainer",
       "parent": "prod.bothNets",
       "level": 2,
@@ -419,12 +500,14 @@
         "prod.bothNets.apiContainer.api"
       ],
       "inEdges": [
-        "1i200ux"
+        "1i200ux",
+        "og5fx7"
       ],
       "outEdges": [
         "1ar320o",
         "1f6q6qz",
-        "4aukln"
+        "4aukln",
+        "9qaht1"
       ],
       "deploymentRef": "prod.bothNets.apiContainer",
       "title": "api",
@@ -728,9 +811,9 @@
       "height": 180,
       "labelBBox": {
         "x": 58,
-        "y": 56,
+        "y": 55,
         "width": 205,
-        "height": 66
+        "height": 67
       }
     },
     {
@@ -813,12 +896,14 @@
       "children": [
         "internet.git",
         "internet.mail",
-        "internet.breaches"
+        "internet.breaches",
+        "internet.assistants"
       ],
       "inEdges": [
         "1ar320o",
         "1f6q6qz",
         "4aukln",
+        "9qaht1",
         "1xlpp8n",
         "n48uxh"
       ],
@@ -839,7 +924,7 @@
       "depth": 1,
       "x": 2810,
       "y": -70,
-      "width": 380,
+      "width": 400,
       "height": 980,
       "labelBBox": {
         "x": 6,
@@ -898,6 +983,7 @@
       ],
       "outEdges": [
         "2p5pqo",
+        "2fo1su",
         "1i200ux",
         "1ge5qdq"
       ],
@@ -998,6 +1084,41 @@
       }
     },
     {
+      "id": "internet.assistants",
+      "parent": "internet",
+      "level": 1,
+      "children": [],
+      "inEdges": [
+        "9qaht1"
+      ],
+      "outEdges": [],
+      "kind": "instance",
+      "title": "Assistant makers' websites",
+      "description": {
+        "txt": "Publish a page that says who a program is."
+      },
+      "technology": "HTTPS",
+      "tags": [],
+      "color": "gray",
+      "shape": "rectangle",
+      "style": {
+        "opacity": 15,
+        "size": "md"
+      },
+      "deploymentRef": "internet.assistants",
+      "modelRef": "assistantSites",
+      "x": 2840,
+      "y": 480,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 15,
+        "y": 55,
+        "width": 291,
+        "height": 67
+      }
+    },
+    {
       "id": "prod.storageVolume.projectStorage",
       "parent": "prod",
       "level": 1,
@@ -1020,7 +1141,7 @@
       "deploymentRef": "prod.storageVolume.projectStorage",
       "modelRef": "asciidocollab.projectStorage",
       "x": 680,
-      "y": 700,
+      "y": 1040,
       "width": 320,
       "height": 180,
       "labelBBox": {
@@ -1053,7 +1174,7 @@
       "deploymentRef": "prod.extensionMount.extensionFolder",
       "modelRef": "asciidocollab.extensionFolder",
       "x": 680,
-      "y": 1000,
+      "y": 1340,
       "width": 320,
       "height": 180,
       "labelBBox": {
@@ -1067,95 +1188,92 @@
   "edges": [
     {
       "id": "nkzofx",
+      "parent": null,
       "source": "internet.git",
       "target": "prod.edgeNet.caddy",
       "label": "push webhooks",
-      "points": [
-        [
-          2840,
-          740
-        ],
-        [
-          2840,
-          740
-        ],
-        [
-          2240,
-          740
-        ],
-        [
-          2240,
-          740
-        ],
-        [
-          2240,
-          740
-        ],
-        [
-          2240,
-          480
-        ],
-        [
-          2240,
-          480
-        ],
-        [
-          2240,
-          480
-        ],
-        [
-          1040,
-          480
-        ],
-        [
-          1040,
-          480
-        ],
-        [
-          1040,
-          480
-        ],
-        [
-          1040,
-          80
-        ],
-        [
-          1040,
-          80
-        ],
-        [
-          1040,
-          80
-        ],
-        [
-          1008,
-          80
-        ],
-        [
-          1008,
-          80
-        ]
-      ],
-      "labelBBox": {
-        "x": 2485,
-        "y": 712,
-        "width": 111,
-        "height": 25
-      },
-      "parent": null,
       "relations": [
-        "1nxl6r0"
+        "19054z0"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
+      "points": [
+        [
+          3160,
+          780
+        ],
+        [
+          3160,
+          780
+        ],
+        [
+          3185,
+          780
+        ],
+        [
+          3185,
+          780
+        ],
+        [
+          3185,
+          780
+        ],
+        [
+          3185,
+          -220
+        ],
+        [
+          3185,
+          -220
+        ],
+        [
+          3185,
+          -220
+        ],
+        [
+          900,
+          -220
+        ],
+        [
+          900,
+          -220
+        ],
+        [
+          900,
+          -220
+        ],
+        [
+          900,
+          -88
+        ],
+        [
+          900,
+          -88
+        ]
+      ],
+      "labelBBox": {
+        "x": 1950,
+        "y": -214,
+        "width": 111,
+        "height": 25
+      },
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
       "id": "n48uxh",
+      "parent": null,
       "source": "prod.gitNets.egressProxy",
       "target": "internet.git",
       "label": "allowlisted hosts only",
+      "relations": [
+        "1crycsw"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
       "points": [
         [
           2200,
@@ -1204,20 +1322,22 @@
         "width": 148,
         "height": 25
       },
-      "parent": null,
-      "relations": [
-        "19wccso"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
       "id": "1eysrgi",
+      "parent": null,
       "source": "member",
       "target": "prod.edgeNet.caddy",
       "label": "HTTPS and WSS",
+      "relations": [
+        "v8zyo1"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
       "points": [
         [
           190,
@@ -1242,20 +1362,22 @@
         "width": 114,
         "height": 25
       },
-      "parent": null,
-      "relations": [
-        "yveuop"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
       "id": "2p5pqo",
+      "parent": "prod.edgeNet",
       "source": "prod.edgeNet.caddy",
       "target": "prod.edgeNet.webContainer",
       "label": "everything else",
+      "relations": [
+        "3ltfe"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
       "points": [
         [
           840,
@@ -1280,20 +1402,86 @@
         "width": 108,
         "height": 25
       },
+      "isLabelCustomized": false,
+      "controlPoints": null,
+      "isCustomized": true
+    },
+    {
+      "id": "2fo1su",
       "parent": "prod.edgeNet",
+      "source": "prod.edgeNet.caddy",
+      "target": "prod.edgeNet.mcpContainer",
+      "label": "/mcp",
       "relations": [
-        "13v8luq"
+        "4r3qvv"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
+      "points": [
+        [
+          680,
+          60
+        ],
+        [
+          680,
+          60
+        ],
+        [
+          630,
+          60
+        ],
+        [
+          630,
+          60
+        ],
+        [
+          630,
+          60
+        ],
+        [
+          630,
+          780
+        ],
+        [
+          630,
+          780
+        ],
+        [
+          630,
+          780
+        ],
+        [
+          642,
+          780
+        ],
+        [
+          642,
+          780
+        ]
+      ],
+      "labelBBox": {
+        "x": 646,
+        "y": 590,
+        "width": 45,
+        "height": 25
+      },
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
       "id": "1n57kgx",
+      "parent": "prod.backendNet",
       "source": "prod.backendNet.migrate",
       "target": "prod.backendNet.postgresContainer",
       "label": "applies migrations to",
+      "relations": [
+        "1hmmme5"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
       "points": [
         [
           1480,
@@ -1318,20 +1506,22 @@
         "width": 144,
         "height": 25
       },
-      "parent": "prod.backendNet",
-      "relations": [
-        "1dgiopo"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
       "id": "1o6d0em",
+      "parent": "prod.gitNets",
       "source": "prod.gitNets.gitWorkerContainer",
       "target": "prod.gitNets.egressProxy",
       "label": "goes out through, if added",
+      "relations": [
+        "1byuci9"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
       "points": [
         [
           2040,
@@ -1356,20 +1546,22 @@
         "width": 177,
         "height": 25
       },
-      "parent": "prod.gitNets",
-      "relations": [
-        "19ngjd7"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
       "id": "1i200ux",
+      "parent": "prod",
       "source": "prod.edgeNet.caddy",
       "target": "prod.bothNets.apiContainer",
       "label": "API paths",
+      "relations": [
+        "1g7bfg2"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
       "points": [
         [
           1000,
@@ -1418,20 +1610,22 @@
         "width": 74,
         "height": 25
       },
-      "parent": "prod",
-      "relations": [
-        "fymgkq"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
       "id": "1ge5qdq",
+      "parent": "prod",
       "source": "prod.edgeNet.caddy",
       "target": "prod.bothNets.collabContainer",
       "label": "/collab, as a WebSocket",
+      "relations": [
+        "fagyay"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
       "points": [
         [
           1000,
@@ -1456,20 +1650,86 @@
         "width": 162,
         "height": 25
       },
+      "isLabelCustomized": false,
+      "controlPoints": null,
+      "isCustomized": true
+    },
+    {
+      "id": "og5fx7",
       "parent": "prod",
+      "source": "prod.edgeNet.mcpContainer",
+      "target": "prod.bothNets.apiContainer",
+      "label": "token exchange and\nagent API, port 4000",
       "relations": [
-        "1anv31u"
+        "1sly0sm"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
+      "points": [
+        [
+          1000,
+          650
+        ],
+        [
+          1000,
+          650
+        ],
+        [
+          1000,
+          600
+        ],
+        [
+          1000,
+          600
+        ],
+        [
+          1000,
+          600
+        ],
+        [
+          1400,
+          600
+        ],
+        [
+          1400,
+          600
+        ],
+        [
+          1400,
+          600
+        ],
+        [
+          1400,
+          478
+        ],
+        [
+          1400,
+          478
+        ]
+      ],
+      "labelBBox": {
+        "x": 1100,
+        "y": 555,
+        "width": 144,
+        "height": 42
+      },
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
       "id": "1ar320o",
+      "parent": null,
       "source": "prod.bothNets.apiContainer",
       "target": "internet.git",
       "label": "OAuth code exchange",
+      "relations": [
+        "agdtdq"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
       "points": [
         [
           1670,
@@ -1480,27 +1740,27 @@
           440
         ],
         [
-          2800,
+          2745,
           440
         ],
         [
-          2800,
+          2745,
           440
         ],
         [
-          2800,
+          2745,
           440
         ],
         [
-          2800,
+          2745,
           720
         ],
         [
-          2800,
+          2745,
           720
         ],
         [
-          2800,
+          2745,
           720
         ],
         [
@@ -1518,20 +1778,22 @@
         "width": 149,
         "height": 25
       },
+      "isLabelCustomized": false,
+      "isCustomized": true,
+      "controlPoints": null
+    },
+    {
+      "id": "1f6q6qz",
       "parent": null,
+      "source": "prod.bothNets.apiContainer",
+      "target": "internet.mail",
+      "label": "SMTP",
       "relations": [
-        "1w83j3a"
+        "16n24ss"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
-      "isCustomized": true
-    },
-    {
-      "id": "1f6q6qz",
-      "source": "prod.bothNets.apiContainer",
-      "target": "internet.mail",
-      "label": "SMTP",
       "points": [
         [
           1640,
@@ -1568,20 +1830,22 @@
         "width": 48,
         "height": 25
       },
-      "parent": null,
-      "relations": [
-        "v79avo"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
       "id": "4aukln",
+      "parent": null,
       "source": "prod.bothNets.apiContainer",
       "target": "internet.breaches",
       "label": "password checks",
+      "relations": [
+        "fxils3"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
       "points": [
         [
           1670,
@@ -1606,20 +1870,86 @@
         "width": 120,
         "height": 25
       },
+      "isLabelCustomized": false,
+      "controlPoints": null,
+      "isCustomized": true
+    },
+    {
+      "id": "9qaht1",
       "parent": null,
+      "source": "prod.bothNets.apiContainer",
+      "target": "internet.assistants",
+      "label": "ID pages of AI programs",
       "relations": [
-        "1lvkfvf"
+        "1u3tma4"
       ],
       "color": "gray",
       "line": "solid",
       "head": "normal",
+      "points": [
+        [
+          1670,
+          390
+        ],
+        [
+          1670,
+          390
+        ],
+        [
+          2785,
+          390
+        ],
+        [
+          2785,
+          390
+        ],
+        [
+          2785,
+          390
+        ],
+        [
+          2785,
+          570
+        ],
+        [
+          2785,
+          570
+        ],
+        [
+          2785,
+          570
+        ],
+        [
+          2832,
+          570
+        ],
+        [
+          2832,
+          570
+        ]
+      ],
+      "labelBBox": {
+        "x": 2170,
+        "y": 362,
+        "width": 165,
+        "height": 25
+      },
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     },
     {
       "id": "1xlpp8n",
+      "parent": null,
       "source": "prod.gitNets.gitWorkerContainer",
       "target": "internet.git",
       "label": "git and webhook management",
+      "relations": [
+        "y2pywz"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
       "points": [
         [
           2230,
@@ -1644,15 +1974,11 @@
         "width": 202,
         "height": 25
       },
-      "parent": null,
-      "relations": [
-        "1xbxndn"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
+      "isLabelCustomized": false,
+      "controlPoints": null,
       "isCustomized": true
     }
   ],
+  "edgeEnds": "corner",
   "_layout": "manual"
 }

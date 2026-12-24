@@ -1,4 +1,11 @@
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
+import { DatabaseContentionError } from '@asciidocollab/infrastructure';
+
+/**
+ * Seconds a client waits before sending again a request the database turned away for concurrent
+ * writes. Nothing was written, and the writers it lost to finish within milliseconds.
+ */
+export const BUSY_RETRY_AFTER_SECONDS = 1;
 
 /**
  * Seconds to advertise before the caller may retry a rate-limited request.
@@ -20,7 +27,7 @@ import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
  * @param reply - The reply the rate limiter has already stamped with the real remaining time.
  * @returns Whole seconds, always positive.
  */
-function extractRetryAfterSeconds(error: FastifyError | Error, reply: FastifyReply): number {
+export function extractRetryAfterSeconds(error: FastifyError | Error, reply: FastifyReply): number {
   const fromReply = toPositiveSeconds(reply.getHeader('retry-after'));
   if (fromReply !== null) return fromReply;
 
@@ -66,6 +73,13 @@ export function errorHandler(
   request: FastifyRequest,
   reply: FastifyReply,
 ): void {
+  if (error instanceof DatabaseContentionError) {
+    request.log.warn({ err: error }, 'The database turned a request away for concurrent writes');
+    reply.status(503).header('retry-after', String(BUSY_RETRY_AFTER_SECONDS)).send({
+      error: { code: 'BUSY', message: 'The server is busy; retry the request', retryAfter: BUSY_RETRY_AFTER_SECONDS },
+    });
+    return;
+  }
   const statusCode = 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 500;
   request.log.error({ err: error, statusCode }, 'Unhandled error in route');
 

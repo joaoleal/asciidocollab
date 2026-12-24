@@ -52,8 +52,14 @@ const mockUser = {
   displayName: 'Owner User',
 };
 
+const summarizeProjectAgents = jest.fn().mockResolvedValue({ policyMode: 'DISABLED', activeUntil: [] });
+
 function buildTestServer(recordForProject?: jest.Mock) {
   const app = Fastify();
+  decorateApp(app, 'agent', {
+    summarizeProjectAgents: { execute: summarizeProjectAgents },
+    endAgentGrant: { removeProject: jest.fn().mockResolvedValue([]) },
+  });
   decorateApp(app, 'services', { pendingWebhookDeregistrations: recordForProject === undefined ? undefined : { recordForProject } });
   decorateApp(app, 'repos', {
     project: { findById: jest.fn().mockResolvedValue(mockProject), save: jest.fn(), delete: jest.fn() },
@@ -97,6 +103,21 @@ describe('GET /api/projects', () => {
     expect(body.data[0].rootFolderId).toBe(ROOT_FOLDER_ID);
     expect(body.data[0].archivedAt).toBeNull();
     expect(body.pagination.total).toBe(1);
+  });
+
+  it("includes each project's agent policy and until when each active agent counts", async () => {
+    jest.spyOn(ListUserProjectsUseCase.prototype, 'execute').mockResolvedValue({
+      success: true,
+      value: { projects: [mockProject as never], total: 1, page: 1, limit: 20, totalPages: 1 },
+    });
+    summarizeProjectAgents.mockResolvedValueOnce({ policyMode: 'SUGGEST_ONLY', activeUntil: [new Date('2026-12-20T12:00:00.000Z'), null] });
+
+    const app = buildTestServer();
+    const response = await app.inject({ method: 'GET', url: '/api/projects' });
+
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body).data[0].agents).toEqual({ policyMode: 'SUGGEST_ONLY', activeUntil: ['2026-12-20T12:00:00.000Z', null] });
+    expect(summarizeProjectAgents.mock.calls.at(-1)?.[0].value).toBe(PROJECT_ID);
   });
 
   it('includes a fileCount that counts files only, excluding folders', async () => {
@@ -492,7 +513,7 @@ describe('DELETE /api/projects/:id', () => {
     expect(response.statusCode).toBe(404);
   });
 
-  it("records the project's provider webhook for the git worker to delete before the project is deleted", async () => {
+  it("records the project's provider webhook and takes the project out of the agents' grants before it is deleted", async () => {
     // The real use case runs here, not the stub the tests above installed.
     jest.spyOn(DeleteProjectUseCase.prototype, 'execute').mockRestore();
     const order: string[] = [];
@@ -502,6 +523,10 @@ describe('DELETE /api/projects/:id', () => {
     });
     const app = buildTestServer(recordForProject);
     await app.ready();
+    jest.mocked(app.agent.endAgentGrant.removeProject).mockImplementation(async () => {
+      order.push('agents');
+      return [];
+    });
     jest.mocked(app.repos.project.delete).mockImplementation(async () => {
       order.push('delete');
     });
@@ -509,6 +534,6 @@ describe('DELETE /api/projects/:id', () => {
     const response = await app.inject({ method: 'DELETE', url: `/api/projects/${PROJECT_ID}` });
 
     expect(response.statusCode).toBe(200);
-    expect(order).toEqual([`record ${PROJECT_ID}`, 'delete']);
+    expect(order).toEqual([`record ${PROJECT_ID}`, 'agents', 'delete']);
   });
 });

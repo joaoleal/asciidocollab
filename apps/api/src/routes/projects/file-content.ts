@@ -10,12 +10,19 @@ import {
   FileNodeNotFoundError,
   ContentNotFoundError,
   ActiveCollaborationSessionError,
+  ApplyOutcomeUnknownError,
+  CollaborativeDocumentUnavailableError,
+  TextChangedError,
+  isEditableTextContent,
+  textVersion,
 } from '@asciidocollab/domain';
 import type { CollabDocumentInfo } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { logAuthorizationDenial } from '../audit-log-denial';
 import { requestLogger } from '../../lib/request-logger';
+import { requestContextFrom } from '../../lib/request-context';
 import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
+import { setFileBytesHeaders } from '../../lib/file-bytes-headers';
 
 /** Registers GET and PUT routes for reading/writing file content. */
 export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
@@ -58,13 +65,16 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
         return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
       }
 
-      const reply200 = reply
-        .status(200)
-        .header('Content-Type', result.value.mimeType.value);
-      if (result.value.contentId) {
-        reply200.header('ETag', `"${result.value.contentId}"`);
+      const { content, mimeType, name, contentId } = result.value;
+      // A document's text and an asset's bytes go out under the same rules as every other file:
+      // never sniffed, downloaded unless the app shows the type inline, an SVG sandboxed.
+      setFileBytesHeaders(reply.status(200), { mediaType: mimeType.value, filename: name, disposition: 'inline' });
+      if (contentId) {
+        reply.header('ETag', `"${contentId}"`);
+        // The version a save of this text is made against, so a save never replaces a newer one unseen.
+        if (isEditableTextContent(content)) reply.header('Text-Version', textVersion(content.toString('utf8')));
       }
-      return reply200.send(result.value.content);
+      return content;
     },
   );
 
@@ -150,12 +160,36 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
           request.server.repos.fileNode,
           request.server.repos.document,
           request.server.stores.fileStore,
+          request.server.repos.auditLog,
           request.server.repos.collaborationSession,
+          request.server.stores.collaborativeContentEditor,
+          requestLogger(request),
         );
 
-        const result = await useCase.execute(actorId, projectId, fileNodeId, content);
+        const baseVersion = request.headers['if-text-version'];
+        const result = await useCase.execute(
+          actorId,
+          projectId,
+          fileNodeId,
+          content,
+          requestContextFrom(request),
+          typeof baseVersion === 'string' ? baseVersion : undefined,
+        );
 
         if (!result.success) {
+          if (result.error instanceof TextChangedError) {
+            // Someone, an agent for instance, changed the text since the editor loaded it: nothing was saved.
+            return reply
+              .status(409)
+              .header('Text-Version', result.error.currentVersion)
+              .send({
+                error: {
+                  code: 'TEXT_CHANGED',
+                  message: 'The file changed since it was opened; nothing was saved. Open it again to see the changes.',
+                  currentVersion: result.error.currentVersion,
+                },
+              });
+          }
           if (result.error instanceof ActiveCollaborationSessionError) {
             return reply.status(409).send({ error: { code: 'CONFLICT', message: 'This file is currently being edited by active collaborators. Please try again later.' } });
           }
@@ -164,6 +198,22 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
           }
           if (result.error instanceof FileNodeNotFoundError) {
             return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'File not found' } });
+          }
+          if (result.error instanceof CollaborativeDocumentUnavailableError) {
+            // Nothing was written: a room may be live that never took the text, and the two must not drift apart.
+            return reply
+              .status(503)
+              .header('Retry-After', '1')
+              .send({ error: { code: 'SERVICE_UNAVAILABLE', message: 'The collaboration server could not take the save; nothing was saved. Please try again.' } });
+          }
+          if (result.error instanceof ApplyOutcomeUnknownError) {
+            // The text may have been taken with no answer confirming it, or was written and its new content
+            // version could not be stored; saving the same text again is harmless, so the editor keeps its
+            // draft and tries again.
+            return reply
+              .status(503)
+              .header('Retry-After', '1')
+              .send({ error: { code: 'SAVE_OUTCOME_UNKNOWN', message: 'The save may have been made, but it was not confirmed. It will be tried again.' } });
           }
           return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
         }
@@ -175,7 +225,7 @@ export async function fileContentRoutes(app: FastifyInstance): Promise<void> {
           fileNodeId: fileNodeId.value,
         });
 
-        return reply.status(204).header('ETag', `"${result.value.contentId}"`).send();
+        return reply.status(204).header('ETag', `"${result.value.contentId}"`).header('Text-Version', result.value.version).send();
       });
     },
   );

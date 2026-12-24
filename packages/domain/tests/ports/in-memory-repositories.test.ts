@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { InMemoryProjectRepository } from './project/in-memory-project.repository';
 import { InMemoryUserRepository } from './user/in-memory-user.repository';
 import { InMemoryFileNodeRepository } from './file-tree/in-memory-file-node.repository';
@@ -6,6 +7,8 @@ import { InMemoryProjectMemberRepository } from './project/in-memory-project-mem
 import { InMemoryGitRepositoryRepository } from './project/in-memory-git-repository.repository';
 import { InMemoryTemplateRepository } from './project/in-memory-template.repository';
 import { InMemoryAssetRepository } from './file-tree/in-memory-asset.repository';
+import { describeAssetRepositoryContract } from './file-tree/asset-repository.contract';
+import { describeDocumentRepositoryContract } from './file-tree/document-repository.contract';
 import { InMemoryAuditLogRepository } from './admin/in-memory-audit-log.repository';
 import { InMemoryActiveCloneRegistry } from './project/in-memory-active-clone-registry';
 import { Project } from '../../src/entities/project';
@@ -379,4 +382,46 @@ describe('In-Memory Repository Fakes', () => {
       expect(logs).toHaveLength(1);
     });
   });
+});
+
+describeAssetRepositoryContract<Asset>(async () => {
+  const repository = new InMemoryAssetRepository();
+  return {
+    file: async () => randomUUID(),
+    write: (fileId, sizeBytes, writtenAt) => repository.replace(new Asset(FileNodeId.create(fileId), MimeType.create('image/png'), sizeBytes, writtenAt)),
+    async read(fileId) {
+      const asset = await repository.findById(FileNodeId.create(fileId));
+      return asset === null ? null : { read: asset, snapshot: { sizeBytes: asset.sizeBytes, sha256: asset.sha256 } };
+    },
+    record: (read, sha256) => repository.recordSha256(read, sha256),
+    remove: (fileId) => repository.delete(FileNodeId.create(fileId)),
+    swap: (fileId, sizeBytes, expectedSha256, sha256, stage) =>
+      repository.replaceIfSha256(new Asset(FileNodeId.create(fileId), MimeType.create('image/png'), sizeBytes, undefined, null, sha256), expectedSha256, stage),
+  };
+});
+
+describeDocumentRepositoryContract(async () => {
+  const repository = new InMemoryDocumentRepository();
+  const documentWith = (documentId: string, contentId: string) =>
+    new Document(DocumentId.create(documentId), FileNodeId.create(randomUUID()), ContentId.create(contentId), YjsStateId.create(randomUUID()), MimeType.create('text/asciidoc'));
+  const made = new Map<string, Document>();
+  return {
+    async document(contentId) {
+      const document = documentWith(randomUUID(), contentId);
+      made.set(document.id.value, document);
+      await repository.save(document);
+      return document.id.value;
+    },
+    async contentIdOf(documentId) {
+      const document = await repository.findById(DocumentId.create(documentId));
+      return document?.contentId.value ?? null;
+    },
+    remove: (documentId) => repository.delete(DocumentId.create(documentId)),
+    swap(documentId, expectedContentId, contentId, stage) {
+      const found = made.get(documentId);
+      if (found === undefined) throw new Error('expected a document made by the driver');
+      const document = new Document(found.id, found.fileNodeId, ContentId.create(contentId), found.yjsStateId, found.mimeType);
+      return repository.replaceIfContentId(document, ContentId.create(expectedContentId), stage);
+    },
+  };
 });

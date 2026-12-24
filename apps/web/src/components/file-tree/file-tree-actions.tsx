@@ -39,7 +39,7 @@ import {
   describeUnrewrittenReferences,
   FileTreeApiError,
 } from '@/lib/api/file-tree';
-import { isThemeFilePath } from '@asciidocollab/shared';
+import { EMPTY_TEXT_VERSION, isThemeFilePath } from '@asciidocollab/shared';
 import { unreferenceableNameReason } from '@asciidocollab/asciidoc-core';
 import { saveDocumentContent } from '@/lib/api/file-content';
 import { themeSeedContent } from '@/lib/pdf/theme-seed';
@@ -253,7 +253,8 @@ export function FileTreeActions({
         // (the author types into it), whereas failing the whole creation over it is not.
         if (isThemeFilePath(inputValue)) {
           try {
-            await saveDocumentContent(projectId, created.fileNodeId, themeSeedContent());
+            // Made against the empty text the file was created with, so an edit made to it since is never replaced.
+            await saveDocumentContent(projectId, created.fileNodeId, themeSeedContent(), EMPTY_TEXT_VERSION);
           } catch {
             // Reported rather than swallowed. The file is now EMPTY, and an empty theme is not
             // inert: theme discovery picks it up by name, and the loader turns empty YAML into a

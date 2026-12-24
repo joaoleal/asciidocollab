@@ -398,3 +398,42 @@ describe('ReviewThreadCard', () => {
     expect(screen.getByText('slot-content')).toBeInTheDocument();
   });
 });
+
+describe('ReviewThreadCard with agents', () => {
+  const writer = { grantId: 'g1', agentName: 'Writer', userName: 'Ana' };
+
+  test('says which agent was asked, and by whom', () => {
+    render(<ReviewThreadCard projectId="p1" thread={thread({ agentRequests: [{ agent: writer, delivered: true, reason: null, askedBy: 'Rui' }] })} />);
+    expect(screen.getByTestId('agent-request')).toHaveTextContent('Writer for Ana was asked by Rui');
+  });
+
+  test.each([
+    ['NOT_ALLOWED' as const, 'Writer for Ana was not asked, because it takes requests only from Ana'],
+    ['FROM_AGENT' as const, 'Writer for Ana was not asked, because an agent cannot ask another agent'],
+    ['GRANT_INACTIVE' as const, 'Writer for Ana was not asked, because it cannot work on this thread now'],
+  ])('says why an agent was not asked (%s)', (reason, sentence) => {
+    render(<ReviewThreadCard projectId="p1" thread={thread({ agentRequests: [{ agent: writer, delivered: false, reason, askedBy: 'Rui' }] })} />);
+    expect(screen.getByTestId('agent-request')).toHaveTextContent(sentence);
+    expect(screen.getByTestId('agent-request')).toHaveTextContent('asked by Rui');
+  });
+
+  test('says that a request no longer counts because the text was changed', () => {
+    render(<ReviewThreadCard projectId="p1" thread={thread({ agentRequests: [{ agent: writer, delivered: false, reason: 'TEXT_CHANGED', askedBy: 'Rui' }] })} />);
+    expect(screen.getByTestId('agent-request')).toHaveTextContent('Writer for Ana was asked by Rui, but the text was changed since, so the request no longer counts');
+    expect(screen.getByTestId('agent-request')).not.toHaveTextContent('was not asked');
+  });
+
+  test('says it on a reply too', () => {
+    const reply = item({ id: 'r2', agentRequests: [{ agent: writer, delivered: true, reason: null, askedBy: '' }] });
+    render(<ReviewThreadCard projectId="p1" thread={thread({}, [reply])} />);
+    expect(screen.getByTestId('agent-request')).toHaveTextContent('Writer for Ana was asked by a deleted user');
+  });
+
+  test("an agent's reply shows the agent, and its member cannot edit it", () => {
+    const reply = item({ id: 'r2', body: '<b>Done</b>', agent: writer });
+    render(<ReviewThreadCard projectId="p1" thread={thread({ author: null }, [reply])} currentUserId="u1" />);
+    expect(screen.getByRole('img', { name: 'AI agent Writer for Ana' })).toBeInTheDocument();
+    expect(screen.getByText('<b>Done</b>')).toBeInTheDocument();
+    expect(screen.queryByTestId('review-edit')).not.toBeInTheDocument();
+  });
+});

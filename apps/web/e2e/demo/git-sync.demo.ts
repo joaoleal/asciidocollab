@@ -521,7 +521,7 @@ test('G04 a compact header at 1440 px', async ({ setup, record }) => {
       'The editor header at 1440 px with a repository that has an unpushed commit and an uncommitted edit: one "Git" group with the branch, the sync readout and the single most relevant action, everything else in a "Git actions" menu.',
     lookFor: [
       'Nothing pushed off the right edge: Settings and Members stay visible.',
-      'What a button does, before you press it: a chevron opens a menu, "…" opens a dialog, neither means it acts at once.',
+      'What a button does, before you press it: a chevron opens a menu, three dots open a dialog, neither means it acts at once.',
       'A tooltip on every button.',
       'The one primary action (here Commit…) and the readout "1 to push".',
       'The Git actions menu: each action with an icon, hints such as "Last checked …".',
@@ -535,7 +535,7 @@ test('G04 a compact header at 1440 px', async ({ setup, record }) => {
   await demo.point(page.getByTestId('git-sync-readout'), 1200);
   await demo.say('…the sync readout — one commit to push. It has no mark, so it acts at once: it checks for updates…', 4000);
   await demo.point(page.getByRole('button', { name: 'Commit', exact: true }), 1200);
-  await demo.say('…and only the most relevant action as a button. Its tooltip ends in "…": it opens a dialog.', 4000);
+  await demo.say('…and only the most relevant action as a button. Its three dots say that it opens a dialog.', 4000);
   await demo.click(page.getByRole('button', { name: 'Git actions' }));
   await expect(page.getByRole('menuitem', { name: 'History' })).toBeVisible();
   await demo.say('Everything else is in the Git actions menu, with the same marks: Push acts at once, History… opens a dialog.', 4500);

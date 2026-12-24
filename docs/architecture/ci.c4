@@ -80,8 +80,9 @@ model {
     style { icon bootstrap:terminal }
     summary 'The same scripts, run by hand.'
     description '''
-      Runs `scripts/ci/gate.sh`: ten jobs, one after the other, with an end to
-      end stack of its own. The wasm build and the production images are left
+      Runs `scripts/ci/gate.sh`: ten jobs, with an end to end stack of its own. The
+      unit tests, the integration tests and the security scan share the machine when
+      enough of its cores and memory are free; the rest run one after the other. The wasm build and the production images are left
       out unless asked for, so a green run of it is not yet a green CI.
     '''
   }
@@ -112,6 +113,7 @@ model {
     unit = job 'Unit tests' {
       style { icon bootstrap:clipboard-check }
       summary 'Apps and packages, with coverage.'
+      description 'Three runners side by side: the API, the web app, and the packages with the smaller servers. The tests that measure time run alone at the end of the third. One more job, the required check, passes only when all three did.'
     }
     integration = job 'Integration tests' {
       style { icon bootstrap:database }
@@ -121,7 +123,7 @@ model {
     docker = job 'Docker images' {
       style { icon tech:docker }
       summary 'The production images build and start.'
-      description 'Builds every production target. It does not run them.'
+      description 'Builds every production target (migrate, api, collab, git-worker, mcp and web), then starts the production stack and waits for every health check. Also checks that /mcp asks for a token and that a caller cannot choose the client address the API sees. It sends no other requests; end to end covers behaviour.'
     }
     pdfWasm = job 'PDF engine build' {
       style { icon tech:ruby }
@@ -131,7 +133,7 @@ model {
     e2e = job 'End to end' {
       style { icon bootstrap:window }
       summary 'Playwright, on the whole stack.'
-      description 'Runs as many workers as the runner has cores to spare beside the stack. Uploads the report, and the logs of the servers when it fails.'
+      description 'Starts the API, the collaboration server, the git worker with a local git remote, the MCP server and the web server from this checkout, then drives them with a real browser. There is no edge proxy: the specs send each request to the server behind it. Two runners side by side, each with a stack of its own: one for the specs that run in parallel, one for those that must take turns. Each runs as many workers as it has cores and memory to spare beside the stack. One more job, the required check, passes only when both did. Uploads the report, and the logs of the servers when it fails.'
     }
     pdfParity = job 'PDF parity' {
       style { icon bootstrap:file-earmark-pdf }
@@ -148,12 +150,11 @@ model {
     quality -[needs]-> docker
     quality -[needs]-> pdfWasm
     changes -[needs]-> pdfWasm
-    unit -[needs]-> e2e
-    integration -[needs]-> e2e
+    quality -[needs]-> e2e
     pdfWasm -[needs]-> e2e
-    unit -[needs]-> pdfParity
+    quality -[needs]-> pdfParity
     pdfWasm -[needs]-> pdfParity
-    unit -[needs]-> renderEquivalence
+    quality -[needs]-> renderEquivalence
     pdfWasm -[needs]-> renderEquivalence
   }
 
@@ -164,11 +165,14 @@ model {
 
 views {
   view ci {
-    title 'What CI checks, and what can block a merge'
+    title '7 CI / 7.01 What CI checks, and what can block a merge'
     description '''
       One workflow with eleven jobs. A line runs from a job to one that waits
       for it. Ten of the eleven must pass before a pull request can merge; the
       one with a dashed border only decides whether the PDF engine is built.
+
+      The unit and end to end tests are drawn once each, though several runners
+      share them.
 
       The three jobs on the right still run when that build was skipped, with
       the engine from the cache.

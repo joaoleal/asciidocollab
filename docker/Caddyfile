@@ -1,32 +1,47 @@
 # Edge proxy for AsciiDoCollab.
 #
-# Everything is served from a single origin, which keeps session cookies
-# first-party (SameSite=Strict works), removes CORS from the picture entirely,
-# and means only one certificate is needed.
+# Everything is served from a single origin: session cookies stay first-party
+# (SameSite=Strict works), no CORS is needed, and one certificate is enough.
 #
 # Routing:
 #   /collab*                        -> collab  (WebSocket)
 #   /api, /auth, /admin, /projects  -> api
+#   /oauth, /.well-known/oauth-*    -> api     (assistants signing in)
+#   /mcp                            -> mcp     (MCP server)
 #   everything else                 -> web (Next.js)
 #
-# These prefixes were checked against the Next.js page routes: the app's own
-# pages live at /login, /register, /dashboard/*, /403 and similar, so there is
-# no overlap. Adding a Next.js page under one of the API prefixes above would
-# be shadowed by the api — check this list when adding top-level routes.
+# The agent interface (/agent/v1) and the token exchange (/internal/agent/exchange)
+# must never get a route: only the MCP server calls them, on the internal network.
+# From outside they are the web app's 404.
+#
+# A Next.js page under one of these prefixes is unreachable, because the request
+# goes to the service above. Check this list when adding a top-level page.
 {
-	# A browser connecting to a bare IP sends no SNI, so without this Caddy has no
-	# site to match and aborts the handshake with an internal error — even though
-	# it holds a valid certificate. Harmless for domain deployments, essential for
-	# IP/LAN ones.
+	# A browser that connects to a bare IP address sends no SNI. Without this, Caddy
+	# finds no matching site and aborts the handshake, so IP and LAN deployments
+	# do not work.
 	default_sni {$ADC_DOMAIN}
 
-	# Only trust X-Forwarded-* headers when they arrive from a private address —
-	# i.e. from our own containers. A client on the internet has a public source
-	# address, so it cannot spoof its way into the client IP the api uses for
-	# rate limiting and audit logging.
+	# Whose X-Forwarded-* headers to believe. Nobody's by default: this is the
+	# outermost proxy, so whoever connects is the client. Do not trust private
+	# addresses in general. A person on the same network has one, and so does every
+	# client whose connection Docker relays through its gateway, and each could then
+	# name any address to the rate limits and the audit log.
+	#
+	# Behind a load balancer or another proxy, set ADC_TRUSTED_PROXIES in docker/.env
+	# to that proxy's own addresses. Strict mode reads the forwarded list from its
+	# last, newest entry back, so an address a client wrote itself is never used.
 	servers {
-		trusted_proxies static private_ranges
+		trusted_proxies static {$ADC_TRUSTED_PROXIES}
+		trusted_proxies_strict
 	}
+}
+
+# The client address that every service behind this proxy sees. The header must hold
+# only the address Caddy worked out, never a list that a client could have started:
+# mcp believes the first entry, and web passes the address on only when it is alone.
+(client_address) {
+	header_up X-Forwarded-For {client_ip}
 }
 
 {$ADC_DOMAIN} {
@@ -37,29 +52,27 @@
 	#                       inbound port 80. The address receives expiry warnings.
 	#   internal          → self-signed certificate from Caddy's own CA. Used when
 	#                       deploying to a bare IP or a LAN hostname, where ACME
-	#                       cannot validate. Browsers will warn until Caddy's root
-	#                       CA is trusted — see "Deploying without a domain".
+	#                       cannot validate. Browsers warn until Caddy's root CA is
+	#                       trusted; see "Deploying without a domain" in README.md.
 	#
-	# This must never be empty: Caddy fails to start rather than silently serving
-	# plaintext.
+	# Never empty: Caddy would not start.
 	tls {$ADC_TLS}
 
 	encode zstd gzip
 
 	header {
-		# HTTPS only, including subdomains. Remove `preload` unless you intend
-		# to submit the domain to the HSTS preload list — it is hard to undo.
+		# HTTPS only, including subdomains. Add `preload` only to submit the domain
+		# to the HSTS preload list, which is hard to undo.
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "SAMEORIGIN"
 		Referrer-Policy "strict-origin-when-cross-origin"
-		# Browser feature access is denied by default; the editor needs none of these.
+		# The editor uses none of these browser features.
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()"
 		-Server
 
-		# Content-Security-Policy. Every directive below was derived from what this
-		# application actually does, not copied from a template — an over-tight
-		# policy silently breaks the editor, which is worse than none at all:
+		# Content-Security-Policy. A directive that is too strict breaks the editor.
+		# What each one is needed for:
 		#
 		#   script-src 'wasm-unsafe-eval'  the Asciidoctor-PDF engine and the diagram
 		#                                  renderers instantiate WebAssembly.
@@ -68,63 +81,119 @@
 		#                                  needs per-request nonces threaded through the
 		#                                  middleware.
 		#   script-src 'unsafe-eval'       vega compiles chart expressions with the
-		#                                  Function constructor, and a browser run of
-		#                                  the real app showed eval being blocked on
-		#                                  every page. Because 'unsafe-inline' is
-		#                                  already unavoidable here, script-src is not
-		#                                  the meaningful XSS control — the protection
-		#                                  comes from the directives below — so this is
-		#                                  granted rather than silently breaking
-		#                                  vega/vega-lite diagram rendering.
+		#                                  Function constructor; without this, vega and
+		#                                  vega-lite diagrams do not render. script-src
+		#                                  already allows inline scripts, so it is not the
+		#                                  main XSS control; the other directives limit
+		#                                  what an injected script can do.
 		#   style-src  'unsafe-inline'     rendered AsciiDoc, injected diagram SVG and
 		#                                  CodeMirror all carry inline style attributes.
-		#   object-src 'self'              NOT 'none': the preview renders interactive
-		#                                  SVG images as <object data="…"> pointing at
-		#                                  same-origin project assets.
+		#   object-src 'self'              the preview renders interactive SVG images as
+		#                                  <object data="…"> pointing at same-origin
+		#                                  project assets, so 'none' would break them.
 		#   worker-src 'self' blob:        render/PDF/diagram workers.
 		#   img-src    data: blob:         embedded images and generated previews.
 		#   connect-src wss://<domain>     the collaboration WebSocket, same origin.
 		#   frame-ancestors 'none'         this app is never framed; blocks clickjacking.
-		Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; child-src 'self' blob:; connect-src 'self' blob: data: wss://{$ADC_DOMAIN}; media-src 'self' blob:; manifest-src 'self'"
+		#
+		# The `?` sets this policy only on a response that has none of its own. The api
+		# sends a stricter one with an SVG (`sandbox; default-src 'none'`), so that it
+		# runs no script even when opened on its own. Without the `?` this block would
+		# overwrite it, because `-Server` defers the block until the response is
+		# written. Pages always get this policy: the web upstream's own CSP header is
+		# dropped below.
+		?Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; child-src 'self' blob:; connect-src 'self' blob: data: wss://{$ADC_DOMAIN}; media-src 'self' blob:; manifest-src 'self'"
 	}
 
 	# ─── Collaboration WebSocket ──────────────────────────────────────────────
-	# The Hocuspocus client connects to the configured URL verbatim and sends the
-	# document name in-protocol, so stripping the prefix here is safe.
+	# The Hocuspocus client sends the document name inside the protocol, not in the
+	# URL, so the prefix can be stripped here.
 	handle /collab* {
 		uri strip_prefix /collab
-		reverse_proxy collab:4002
+		reverse_proxy collab:4002 {
+			import client_address
+		}
 	}
 
 	# ─── API ──────────────────────────────────────────────────────────────────
-	# /health is deliberately NOT routed: it is for container healthchecks on the
-	# internal network, not for the public internet.
+	# Never route /health: it is for the container health checks on the internal
+	# network.
 	handle /api* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
 	}
 	handle /auth* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
 	}
 	handle /admin* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
 	}
 	handle /projects* {
-		reverse_proxy api:4000
+		reverse_proxy api:4000 {
+			import client_address
+		}
+	}
+
+	# ─── Assistants signing in ────────────────────────────────────────────────
+	# The authorization server and its metadata live on the api. The consent page
+	# (/agent-consent) is a web page and falls through to web below. It must leave
+	# by script navigation, never by a form post to a third-party redirect URI,
+	# because the CSP above has form-action 'self'.
+	handle /oauth* {
+		reverse_proxy api:4000 {
+			import client_address
+		}
+	}
+	handle /.well-known/oauth-* {
+		reverse_proxy api:4000 {
+			import client_address
+		}
+	}
+
+	# ─── MCP server ───────────────────────────────────────────────────────────
+	# Streamable HTTP: JSON-RPC posts and server-sent event streams, which the
+	# proxy flushes as they come. The api serves its protected resource metadata
+	# (/.well-known/oauth-protected-resource/mcp, above).
+	handle /mcp* {
+		reverse_proxy mcp:4005 {
+			import client_address
+		}
 	}
 
 	# ─── Web application ──────────────────────────────────────────────────────
+	# Drops any policy the web app sends, so that the `?` above always applies the
+	# edge CSP to a page.
 	handle {
-		reverse_proxy web:3000
+		reverse_proxy web:3000 {
+			import client_address
+			header_down -Content-Security-Policy
+		}
 	}
 
 	# Reject oversized bodies at the edge instead of streaming them to the api.
 	# The api's own cap is 20 MiB (ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES); this
-	# leaves headroom for multipart framing overhead. If you raise the api limit,
-	# raise this one too, or uploads will fail here with a 413 before reaching it.
-	request_body {
+	# leaves headroom for multipart framing. Raise both limits together, or uploads
+	# fail here with a 413.
+	#
+	# An assistant's upload travels as base64 in one message, a third larger than
+	# the file: 26.8 MiB for 20 MiB. /mcp gets a little more, so that the MCP
+	# server refuses a larger one itself. Raise this with the api limit too.
+	@not_mcp not path /mcp*
+	request_body @not_mcp {
 		max_size 25MB
 	}
+	request_body /mcp* {
+		max_size 28MiB
+	}
 
+	# Caddy writes "REDACTED" for the Authorization and Cookie headers of a logged
+	# request. Never set `log_credentials`: the assistants' tokens travel in
+	# Authorization, and the log would then hold working ones.
 	log {
 		output stdout
 		format console

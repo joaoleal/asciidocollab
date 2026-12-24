@@ -30,6 +30,11 @@ export function anchor(): ReviewAnchor {
   return new ReviewAnchor(null, { prefix: '', exact: 'x', suffix: '' }, 1, null, 'located');
 }
 
+/** Stands in for ending others' requests on a rewrite: it only stores the new text. */
+async function storeRewording<T>(_item: unknown, _editorId: unknown, store: () => Promise<T>): Promise<T> {
+  return store();
+}
+
 /** A root comment authored by the acting user. */
 export function comment(): ReviewComment {
   return new ReviewComment(
@@ -99,6 +104,8 @@ export interface RepoOverrides {
   user?: Record<string, jest.Mock>;
   document?: Record<string, jest.Mock>;
   fileNode?: Record<string, jest.Mock>;
+  /** What naming people and agents answers. */
+  agent?: Partial<Record<'problem' | 'agentProblem' | 'mention' | 'askAssignee' | 'reword' | 'describe' | 'candidates', jest.Mock>>;
 }
 
 export interface BuildOptions extends RepoOverrides {
@@ -140,7 +147,7 @@ export async function buildServer(options: BuildOptions = {}): Promise<FastifyIn
   const reviewComment = {
     findById: jest.fn(async () => comment()),
     create: jest.fn(async () => undefined),
-    update: jest.fn(async () => undefined),
+    update: jest.fn(async () => true),
     delete: jest.fn(async () => undefined),
     listByDocument: jest.fn(async () => [] as ReviewComment[]),
     listByProject: jest.fn(async () => [] as ReviewComment[]),
@@ -176,7 +183,19 @@ export async function buildServer(options: BuildOptions = {}): Promise<FastifyIn
   };
 
   decorateApp(app, 'repos', { reviewComment, reviewReaction, projectMember, user, auditLog, document, fileNode });
-  decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+  decorateApp(app, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
+
+  decorateApp(app, 'agent', {
+    addressees: {
+      problem: options.agent?.problem ?? jest.fn(async () => null),
+      agentProblem: options.agent?.agentProblem ?? jest.fn(async () => null),
+      mention: options.agent?.mention ?? jest.fn(async () => undefined),
+      askAssignee: options.agent?.askAssignee ?? jest.fn(async () => undefined),
+      reword: options.agent?.reword ?? storeRewording,
+    },
+    describeAddressees: options.agent?.describe ?? jest.fn(async () => new Map()),
+    listMentionCandidates: { execute: options.agent?.candidates ?? jest.fn() },
+  });
 
   await app.register(reviewRoutes);
   await app.ready();

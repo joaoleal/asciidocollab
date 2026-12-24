@@ -113,13 +113,16 @@ export function useGitAutoRefresh({ projectId, enabled, onRefresh }: UseGitAutoR
     settleTimer.current = setTimeout(runRefresh, Math.max(0, Math.min(settleMs, untilMaxWait)));
   }, [runRefresh]);
 
+  /** Never sooner than an edit still waiting to be written would have been read. */
+  const scheduleAfterTreeChange = () => scheduleAfter(Math.max(GIT_REFRESH_TREE_SETTLE_MS, contentSettlesAt.current - Date.now()));
+
   useFileTreeEvents(projectId, {
     onContentChanged: () => {
       contentSettlesAt.current = Date.now() + GIT_REFRESH_SETTLE_MS;
       scheduleAfter(GIT_REFRESH_SETTLE_MS);
     },
-    // Never sooner than an edit still waiting to be written would have been read.
-    onFileTreeEvent: () => scheduleAfter(Math.max(GIT_REFRESH_TREE_SETTLE_MS, contentSettlesAt.current - Date.now())),
+    onFileTreeEvent: scheduleAfterTreeChange,
+    onAgentFileChanged: scheduleAfterTreeChange,
     onTreeChanged: runRefresh,
     onGitStateChanged: runRefresh,
   });

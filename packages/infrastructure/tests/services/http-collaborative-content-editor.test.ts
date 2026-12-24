@@ -1,4 +1,4 @@
-import { ProjectId, YjsStateId } from '@asciidocollab/domain';
+import { ApplyOutcomeUnknownError, CollaborativeDocumentUnavailableError, ProjectId, TextChangedError, YjsStateId } from '@asciidocollab/domain';
 import {
   HttpCollaborativeContentEditor,
   COLLAB_APPLY_EDITS_PATH,
@@ -244,6 +244,66 @@ describe('HttpCollaborativeContentEditor', () => {
         expect(result.error.message).toContain('ECONNREFUSED');
         expect(result.error.message).not.toContain('s3cret');
       }
+    });
+  });
+
+  describe('saveContent', () => {
+    const saved = '= Doc\r\n\r\nsaved body\r\n';
+
+    it('asks the collaboration server to land the save and write its file, sending the bytes as they are to be stored', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003/', secret: 's3cret', fetch: fetchMock });
+
+      const result = await editor.saveContent(projectId, yjsStateId, saved);
+
+      expect(result.success).toBe(true);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(`http://127.0.0.1:4003${COLLAB_APPLY_FULL_CONTENT_PATH}`);
+      expect(init.headers['x-collab-internal-secret']).toBe('s3cret');
+      expect(JSON.parse(init.body)).toEqual({ projectId: projectId.value, yjsStateId: yjsStateId.value, content: saved, saved: true });
+    });
+
+    it('sends the version the save was made against, when there is one', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock });
+
+      const result = await editor.saveContent(projectId, yjsStateId, saved, 'sha256:loaded');
+
+      expect(result.success).toBe(true);
+      const [, init] = fetchMock.mock.calls[0];
+      expect(JSON.parse(init.body)).toEqual({ projectId: projectId.value, yjsStateId: yjsStateId.value, content: saved, saved: true, baseVersion: 'sha256:loaded' });
+    });
+
+    it('reports a live text that moved on from that version, with the version it is at, nothing written', async () => {
+      const fetchMock = jest.fn().mockResolvedValue(Response.json({ changed: true, version: 'sha256:agent' }, { status: 200 }));
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock });
+
+      const result = await editor.saveContent(projectId, yjsStateId, saved, 'sha256:loaded');
+
+      expect(result).toEqual({ success: false, error: new TextChangedError('sha256:agent') });
+      if (!result.success && result.error instanceof TextChangedError) expect(result.error.currentVersion).toBe('sha256:agent');
+    });
+
+    it.each([
+      ['a 503', () => Promise.resolve(new Response(null, { status: 503 }))],
+      ['a 400', () => Promise.resolve(Response.json({ error: 'Invalid body' }, { status: 400 }))],
+      ['a connection never made', () => Promise.reject(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }))],
+    ])('reports %s as unavailable, nothing written, and never throws', async (_case, answer) => {
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: jest.fn(answer) });
+      const result = await editor.saveContent(projectId, yjsStateId, saved);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(CollaborativeDocumentUnavailableError);
+    });
+
+    it.each([
+      ['a timeout', () => Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))],
+      ['a broken connection', () => Promise.reject(new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }))],
+      ['a 500 after it began', () => Promise.resolve(Response.json({ error: 'apply-full-content failed' }, { status: 500 }))],
+    ])('reports %s as an outcome unknown, since the save may have landed', async (_case, answer) => {
+      const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: jest.fn(answer) });
+      const result = await editor.saveContent(projectId, yjsStateId, saved);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(ApplyOutcomeUnknownError);
     });
   });
 

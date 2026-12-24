@@ -4,6 +4,7 @@ import { parse as parseYaml } from 'yaml';
 import { createConfig } from './schema';
 import type { Config } from './schema';
 import { assertGitOAuthConfigConsistent } from './schema-git';
+import { assertAgentConfigConsistent } from './schema-agent';
 
 let config: ReturnType<typeof createConfig> | null = null;
 
@@ -47,6 +48,7 @@ export function loadConfig(configDirectory: string): void {
   // A cross-field invariant convict's own per-field format validators cannot express — see the
   // function's own doc for why an ephemeral fallback key here would be a real security footgun.
   assertGitOAuthConfigConsistent(cfg.get('git'));
+  assertAgentConfigConsistent(cfg.get('env'), cfg.get('agent'));
 }
 
 /**

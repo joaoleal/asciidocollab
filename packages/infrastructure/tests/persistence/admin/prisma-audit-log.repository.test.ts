@@ -1,4 +1,4 @@
-import { AuditLogRepository, UserRepository, ProjectRepository, Email } from '@asciidocollab/domain';
+import { AuditLog, AuditLogRepository, UserRepository, ProjectRepository, Email } from '@asciidocollab/domain';
 import { PrismaClient } from '@prisma/client';
 import { PrismaAuditLogRepository } from '../../../src/persistence/admin/prisma-audit-log.repository';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
@@ -161,6 +161,79 @@ describe('PrismaAuditLogRepository', () => {
       const result = await repo.findWithFilters({ actionType: 'USER_LOGIN' }, { page: 1, limit: 50 });
       expect(result.total).toBe(1);
       expect(result.items[0].action).toBe('USER_LOGIN');
+    });
+
+    it('filters by agent: what is recorded on its grant and what names the grant as its origin', async () => {
+      const user = createTestUser();
+      await userRepo.save(user);
+      const grantId = '550e8400-e29b-41d4-a716-446655440901';
+      const another = '550e8400-e29b-41d4-a716-446655440902';
+      await repo.save(createTestAuditLog(user.id, { action: 'agent.read', resourceType: 'AgentGrant', resourceId: grantId }));
+      await repo.save(createTestAuditLog(user.id, { action: 'agent.proposed', metadata: { grantId } }));
+      await repo.save(createTestAuditLog(user.id, { action: 'agent.read', resourceType: 'AgentGrant', resourceId: another }));
+      await repo.save(createTestAuditLog(user.id, { action: 'agent.proposed', metadata: { grantId: another } }));
+      await repo.save(createTestAuditLog(user.id, { action: 'file.created', resourceId: grantId }));
+
+      const found = await repo.findWithFilters({ agentGrantId: grantId }, { page: 1, limit: 10 });
+      expect(found.total).toBe(2);
+      expect(found.items.map(({ action }) => action).toSorted()).toEqual(['agent.proposed', 'agent.read']);
+    });
+
+    it('filters by project and by several actions together', async () => {
+      const user = createTestUser();
+      await userRepo.save(user);
+      const project = createTestProject();
+      await projectRepo.save(project);
+      const inProject = (action: string) => {
+        const { id, timestamp } = createTestAuditLog(user.id);
+        return new AuditLog(id, user.id, project.id, action, 'ReviewItem', id.value, timestamp);
+      };
+      for (const action of ['accepted', 'rejected', 'withdrawn']) await repo.save(inProject(action));
+      await repo.save(createTestAuditLog(user.id, { action: 'accepted' }));
+
+      const found = await repo.findWithFilters({ projectId: project.id.value, actionTypes: ['accepted', 'rejected'] }, { page: 1, limit: 10 });
+      expect(found.items.map(({ action }) => action).toSorted()).toEqual(['accepted', 'rejected']);
+    });
+
+    it('leaves out several actions', async () => {
+      const user = createTestUser();
+      await userRepo.save(user);
+      for (const action of ['read', 'signed_in', 'edited']) await repo.save(createTestAuditLog(user.id, { action }));
+
+      const found = await repo.findWithFilters({ userId: user.id.value, excludedActionTypes: ['read', 'signed_in'] }, { page: 1, limit: 10 });
+      expect(found.total).toBe(1);
+      expect(found.items.map(({ action }) => action)).toEqual(['edited']);
+    });
+
+    it('adds entries no person made to those of a user, only when asked', async () => {
+      const user = createTestUser();
+      const other = createTestUser();
+      await userRepo.save(user);
+      await userRepo.save(other);
+      const grantId = '550e8400-e29b-41d4-a716-446655440901';
+      const metadata = { grantId };
+      await repo.save(createTestAuditLog(user.id, { action: 'own', metadata }));
+      await repo.save(createTestAuditLog(other.id, { action: 'another', metadata }));
+      const system = createTestAuditLog(user.id, { action: 'system', metadata });
+      await repo.save(new AuditLog(system.id, null, null, 'system', 'AgentGrant', grantId, system.timestamp, metadata));
+      const filters = { userId: user.id.value, agentGrantId: grantId };
+      const own = await repo.findWithFilters(filters, { page: 1, limit: 10 });
+      expect(own.items.map(({ action }) => action)).toEqual(['own']);
+      const all = await repo.findWithFilters({ ...filters, includeSystem: true }, { page: 1, limit: 10 });
+      expect(all.items.map(({ action }) => action).toSorted()).toEqual(['own', 'system']);
+    });
+
+    it('pages entries of one instant without repeating or losing any', async () => {
+      const user = createTestUser();
+      await userRepo.save(user);
+      const timestamp = new Date('2027-01-01T00:00:00.000Z');
+      for (let index = 0; index < 6; index += 1) await repo.save(createTestAuditLog(user.id, { timestamp }));
+      const seen = new Set<string>();
+      for (const page of [1, 2, 3]) {
+        const { items } = await repo.findWithFilters({}, { page, limit: 2 });
+        for (const { id } of items) seen.add(id.value);
+      }
+      expect(seen.size).toBe(6);
     });
 
     it('filters by date range', async () => {

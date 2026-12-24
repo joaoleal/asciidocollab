@@ -85,7 +85,7 @@ function reporterNames(config: PlaywrightTestConfig): string[] {
  * destroy the report the limit exists to preserve.
  */
 const CONFIGS = [
-  { path: '../playwright.config.ts', load: (): ConfigExports => require('../playwright.config.ts'), job: 'e2e', jobTimeoutMinutes: 60 },
+  { path: '../playwright.config.ts', load: (): ConfigExports => require('../playwright.config.ts'), job: 'e2e-tests', jobTimeoutMinutes: 60 },
   {
     path: '../playwright.pdf-parity.config.ts',
     load: (): ConfigExports => require('../playwright.pdf-parity.config.ts'),

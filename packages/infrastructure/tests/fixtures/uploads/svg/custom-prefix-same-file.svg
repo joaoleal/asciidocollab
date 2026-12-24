@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 10 10">
+  <defs><rect id="a" width="1" height="1"/></defs>
+  <use x:href="#a" inkscape:label="copy"/>
+  <use x:href="#a"><set attributeName="x" to="5" begin="1s"/><animate attributeName="inkscape:label" values="a;b" dur="1s"/></use>
+</svg>

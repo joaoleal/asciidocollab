@@ -100,7 +100,7 @@ function buildHarness(options: HarnessOptions = {}) {
       auditLog: { save: auditSave },
       gitOperation,
     } as never);
-    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn() });
+    app.decorate('fileTreeEventBus', { emit, subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { discardChanges, previewDiscard } } as never);
     app.decorate('contentWrites', { settled: settledWrites });
     app.decorate('gitOperationWatcher', { watch, watchActive, watchConnect: jest.fn() });
@@ -430,7 +430,7 @@ describe('POST /projects/:projectId/git/discard', () => {
       auditLog: { save: auditSave },
       gitOperation,
     } as never);
-    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+    app.decorate('fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
     app.decorate('stores', { gitWorkerClient: { discardChanges } } as never);
     app.decorate('contentWrites', { settled: async () => true });
     await app.register(gitDiscardRoutes);

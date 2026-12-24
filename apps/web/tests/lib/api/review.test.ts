@@ -5,6 +5,7 @@ import {
   listProjectReviewItems,
   createReviewItem,
   replyToThread,
+  listMentionCandidates,
   editReviewItem,
   resolveReviewItem,
   reactToItem,
@@ -294,5 +295,19 @@ describe('error handling', () => {
       json: () => Promise.resolve({ error: { code: 'REVIEW_COUNT_MISMATCH', message: 'stale' } }),
     });
     await expect(bulkDeleteDocument('proj-1', 'doc-1', { confirm: true })).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
+describe('listMentionCandidates', () => {
+  test('GETs the matches of a name, escaped, and unwraps them', async () => {
+    mockOk({ data: { members: [], agents: [] } });
+    await expect(listMentionCandidates('proj-1', 'a&b')).resolves.toEqual({ members: [], agents: [] });
+    expect(lastCall()[0]).toBe(`${API_BASE_URL}/projects/proj-1/mention-candidates?q=a%26b`);
+  });
+
+  test('asks for everybody without a name', async () => {
+    mockOk({ data: { members: [], agents: [] } });
+    await listMentionCandidates('proj-1');
+    expect(lastCall()[0]).toBe(`${API_BASE_URL}/projects/proj-1/mention-candidates`);
   });
 });

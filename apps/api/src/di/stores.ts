@@ -8,8 +8,29 @@ import {
   HttpStructuredCollaborativeEditor,
   Re2RegexEngine,
 } from '@asciidocollab/infrastructure';
+import type { HttpCollaborativeContentEditorConfig } from '@asciidocollab/infrastructure';
 import type { getConfig } from '../config';
 import type { FastifyInstance } from 'fastify';
+
+/**
+ * The collaboration server's address, shared secret and mTLS material, as every collab client of this
+ * process uses them.
+ *
+ * @param appConfig - The application configuration.
+ * @returns The client options; TLS only when all three files are configured.
+ * @throws {Error} When a configured TLS file cannot be read.
+ */
+export function collabClientConfig(appConfig: ReturnType<typeof getConfig>): HttpCollaborativeContentEditorConfig {
+  const editTls = appConfig.collab.editTls;
+  const useEditMtls = Boolean(editTls.cert && editTls.key && editTls.ca);
+  return {
+    baseUrl: appConfig.collab.editUrl,
+    ...(appConfig.collab.editSecret ? { secret: appConfig.collab.editSecret } : {}),
+    ...(useEditMtls
+      ? { tls: { cert: readFileSync(editTls.cert), key: readFileSync(editTls.key), ca: readFileSync(editTls.ca) } }
+      : {}),
+  };
+}
 
 /**
  * Instantiates the filesystem-backed storage adapters for project files and
@@ -22,16 +43,7 @@ export function createStores(
   appConfig: ReturnType<typeof getConfig>,
 ): FastifyInstance['stores'] {
   const storagePath = appConfig.storage.path;
-  const editTls = appConfig.collab.editTls;
-  const useEditMtls = Boolean(editTls.cert && editTls.key && editTls.ca);
-  // The find/replace apply and the rename apply share one collab endpoint, secret, and mTLS material.
-  const collabConfig = {
-    baseUrl: appConfig.collab.editUrl,
-    ...(appConfig.collab.editSecret ? { secret: appConfig.collab.editSecret } : {}),
-    ...(useEditMtls
-      ? { tls: { cert: readFileSync(editTls.cert), key: readFileSync(editTls.key), ca: readFileSync(editTls.ca) } }
-      : {}),
-  };
+  const collabConfig = collabClientConfig(appConfig);
   const workerTls = appConfig.git.workerTls;
   const useWorkerMtls = Boolean(workerTls.cert && workerTls.key && workerTls.ca);
   const gitWorkerClient = new HttpGitWorkerClient({

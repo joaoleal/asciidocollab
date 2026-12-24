@@ -5,6 +5,7 @@ import { UserMenu } from "@/components/user-menu";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Logo } from "@/components/logo";
 import { HeldTextNotice } from "@/components/held-text-notice";
+import { NotificationCentre } from "@/components/notifications/notification-centre";
 
 interface DashboardLayoutProperties {
   children: React.ReactNode;
@@ -23,6 +24,7 @@ export default async function DashboardLayout({ children }: DashboardLayoutPrope
         <div className="flex h-16 shrink-0 items-center justify-between border-b px-6">
           <Logo href="/dashboard" />
           <div className="flex items-center gap-2">
+            <NotificationCentre />
             <ThemeToggle
               initialTheme={profile.appTheme === "light" || profile.appTheme === "dark" ? profile.appTheme : "system"}
             />

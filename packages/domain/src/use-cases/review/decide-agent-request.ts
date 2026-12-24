@@ -1,0 +1,143 @@
+import { randomUUID } from 'node:crypto';
+import type { AgentRequestNotDeliveredReason } from '@asciidocollab/primitives';
+import { AUDIT_AGENT_REQUESTED } from '../../audit-actions';
+import { AgentRequest } from '../../entities/agent/agent-request';
+import type { ReviewComment } from '../../entities/review-comment';
+import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
+import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
+import type { AgentRequestRepository } from '../../ports/agent/agent-request.repository';
+import type { ProjectEventPublisher } from '../../ports/events/project-event-publisher';
+import type { DocumentRepository } from '../../ports/file-tree/document.repository';
+import type { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
+import type { Logger } from '../../ports/observability/logger';
+import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
+import type { Clock } from '../../ports/time/clock';
+import type { AgentAuthorizer } from '../../services/agent-authorizer';
+import type { RequestContext } from '../../types/request-context';
+import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
+import { AgentRequestId } from '../../value-objects/ids/agent-request-id';
+import type { UserId } from '../../value-objects/ids/user-id';
+import { agentPath } from '../agent/agent-read-support';
+import { mayAskAgent, reviewItemFile } from '../agent/agent-review-support';
+import { recordAuditSuccess } from '../audit-recording';
+
+/** Who wrote the comment that addresses an agent. */
+export interface AgentRequestAuthor {
+  /** The person, or the user whose agent wrote it. */
+  readonly userId: UserId;
+  /** The name the addressed agent is told: the person's, or the writing agent's. */
+  readonly displayName: string;
+  /** Whether a person or an agent wrote it. */
+  readonly kind: 'person' | 'agent';
+}
+
+/** One agent addressed in one comment. */
+export interface DecideAgentRequestInput {
+  /** The grant of the agent addressed. */
+  readonly grantId: AgentGrantId;
+  /** The stored comment, task or reply that addresses it. */
+  readonly comment: ReviewComment;
+  /** Who wrote it. */
+  readonly author: AgentRequestAuthor;
+  /** Request origin for the audit. */
+  readonly context?: RequestContext;
+}
+
+/** What deciding reads, and where the decision goes. */
+export interface DecideAgentRequestDependencies {
+  /** Tells whether the agent can read the thread now. */
+  readonly authorizer: Pick<AgentAuthorizer, 'canReadReview'>;
+  /** The addressed agent's grant. */
+  readonly grants: Pick<AgentGrantRepository, 'findById'>;
+  /** The author's role. */
+  readonly members: Pick<ProjectMemberRepository, 'findByCompositeKey'>;
+  /** The thread's document. */
+  readonly documents: Pick<DocumentRepository, 'findById'>;
+  /** The thread's file. */
+  readonly fileNodes: Pick<FileNodeRepository, 'findById'>;
+  /** Where the request is kept, for the thread to show. */
+  readonly requests: Pick<AgentRequestRepository, 'save'>;
+  /** Carries the request to the agent. */
+  readonly events: ProjectEventPublisher;
+  /** Where the request is recorded. */
+  readonly auditLog: AuditLogRepository;
+  /** The time of the request. */
+  readonly clock: Clock;
+  /** Sink for a failed audit write. */
+  readonly logger?: Logger;
+}
+
+/**
+ * Decides whether a comment that addresses an agent reaches it. Comment text is untrusted, so only the
+ * agent's own user may direct it, and other editors when that user allowed it in the grant. What an
+ * agent writes never directs an agent, which keeps two of them from calling each other in a loop. Every
+ * request is kept, sent or not, so that the thread can say what happened and later work can name who asked.
+ */
+export class DecideAgentRequest {
+  /**
+   * @param dependencies - The stores and services the decision needs.
+   */
+  constructor(private readonly dependencies: DecideAgentRequestDependencies) {}
+
+  /**
+   * Decides, records and, when allowed, sends one request.
+   *
+   * @param input - The agent, the comment and its author.
+   * @returns The recorded request, with the reason when the agent was not told; also when the comment's
+   *   text changed while this was being decided.
+   * @throws {Error} Only on a storage failure.
+   */
+  async execute(input: DecideAgentRequestInput): Promise<AgentRequest> {
+    const { grantId, comment, author, context } = input;
+    const { requests, events, auditLog, clock, logger } = this.dependencies;
+    const reason = await this.reasonNotToAsk(input);
+    const decided = AgentRequest.create({
+      id: AgentRequestId.create(randomUUID()),
+      commentId: comment.id,
+      grantId,
+      requestedById: author.userId,
+      delivered: reason === null,
+      notDeliveredReason: reason,
+      createdAt: clock.now(),
+    });
+    // Deciding took time, in which the text may have been rewritten.
+    const request = await requests.save(decided, comment.body);
+    const threadId = (comment.parentId ?? comment.id).value;
+    await recordAuditSuccess(
+      auditLog,
+      {
+        actorId: author.userId,
+        projectId: comment.projectId,
+        action: AUDIT_AGENT_REQUESTED,
+        resourceType: 'AgentRequest',
+        resourceId: request.id.value,
+        metadata: { grantId: grantId.value, threadId, delivered: request.delivered, reason: request.notDeliveredReason },
+        context,
+      },
+      logger,
+    );
+    if (request.delivered) {
+      events.publish(comment.projectId, {
+        type: 'agent-request',
+        requestId: request.id.value,
+        grantId: grantId.value,
+        threadId,
+        from: { displayName: author.displayName, kind: author.kind },
+        text: comment.body,
+      });
+    }
+    return request;
+  }
+
+  /** Finds why the agent must not be told, checking who asks before what the agent can reach. */
+  private async reasonNotToAsk({ grantId, comment, author }: DecideAgentRequestInput): Promise<AgentRequestNotDeliveredReason | null> {
+    const { authorizer, grants, members } = this.dependencies;
+    if (author.kind === 'agent') return 'FROM_AGENT';
+    const grant = await grants.findById(grantId);
+    if (grant === null) return 'GRANT_INACTIVE';
+    if (!(await mayAskAgent(members, grant, comment.projectId, author.userId))) return 'NOT_ALLOWED';
+    const file = await reviewItemFile(this.dependencies, comment.projectId, comment);
+    const reachable = file !== null && (await authorizer.canReadReview(grantId, comment.projectId, [agentPath(file)]));
+    return reachable ? null : 'GRANT_INACTIVE';
+  }
+}

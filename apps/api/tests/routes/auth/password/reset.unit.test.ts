@@ -19,6 +19,7 @@ function buildTestServer() {
       password: { historyDepth: 3 },
     },
   });
+  decorateApp(app, 'agent', { endAgentGrant: { revokeAllForUser: jest.fn().mockResolvedValue([]) } });
   app.register(passwordResetRoute);
   return app;
 }

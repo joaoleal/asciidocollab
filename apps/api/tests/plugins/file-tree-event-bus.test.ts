@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import { fileTreeEventBusPlugin } from '../../src/plugins/file-tree-event-bus';
-import type { FileTreeEventDto, ProjectEventDto } from '@asciidocollab/shared';
+import type { FileTreeEventDto } from '@asciidocollab/shared';
+import type { ProjectBusEvent } from '../../src/plugins/project-event-publisher';
 
 const makeEvent = (overrides: Partial<FileTreeEventDto> = {}): FileTreeEventDto => ({
   type: 'created',
@@ -22,7 +23,7 @@ async function buildTestServer() {
 describe('FileTreeEventBus', () => {
   it('subscribed listener receives emitted event for same project', async () => {
     const app = await buildTestServer();
-    const received: ProjectEventDto[] = [];
+    const received: ProjectBusEvent[] = [];
     app.fileTreeEventBus.subscribe('project-1', (event) => received.push(event));
     app.fileTreeEventBus.emit('project-1', makeEvent());
     expect(received).toHaveLength(1);
@@ -32,8 +33,8 @@ describe('FileTreeEventBus', () => {
 
   it('multiple listeners on same project all receive the event', async () => {
     const app = await buildTestServer();
-    const received1: ProjectEventDto[] = [];
-    const received2: ProjectEventDto[] = [];
+    const received1: ProjectBusEvent[] = [];
+    const received2: ProjectBusEvent[] = [];
     app.fileTreeEventBus.subscribe('project-1', (event) => received1.push(event));
     app.fileTreeEventBus.subscribe('project-1', (event) => received2.push(event));
     app.fileTreeEventBus.emit('project-1', makeEvent());
@@ -44,7 +45,7 @@ describe('FileTreeEventBus', () => {
 
   it('listener for project A does not receive events for project B', async () => {
     const app = await buildTestServer();
-    const received: ProjectEventDto[] = [];
+    const received: ProjectBusEvent[] = [];
     app.fileTreeEventBus.subscribe('project-A', (event) => received.push(event));
     app.fileTreeEventBus.emit('project-B', makeEvent());
     expect(received).toHaveLength(0);
@@ -53,7 +54,7 @@ describe('FileTreeEventBus', () => {
 
   it('returned unsubscribe function stops delivery', async () => {
     const app = await buildTestServer();
-    const received: ProjectEventDto[] = [];
+    const received: ProjectBusEvent[] = [];
     const unsubscribe = app.fileTreeEventBus.subscribe('project-1', (event) => received.push(event));
     unsubscribe();
     app.fileTreeEventBus.emit('project-1', makeEvent());
@@ -63,7 +64,7 @@ describe('FileTreeEventBus', () => {
 
   it('carries content-changed and main-file-changed union members to subscribers', async () => {
     const app = await buildTestServer();
-    const received: ProjectEventDto[] = [];
+    const received: ProjectBusEvent[] = [];
     app.fileTreeEventBus.subscribe('project-1', (event) => received.push(event));
     app.fileTreeEventBus.emit('project-1', { type: 'content-changed', fileNodeId: 'node-9' });
     app.fileTreeEventBus.emit('project-1', { type: 'main-file-changed', mainFileNodeId: null });
@@ -84,8 +85,8 @@ describe('FileTreeEventBus', () => {
 
   it('keeps delivering to the remaining listeners after one of several unsubscribes', async () => {
     const app = await buildTestServer();
-    const stillSubscribed: ProjectEventDto[] = [];
-    const leaving: ProjectEventDto[] = [];
+    const stillSubscribed: ProjectBusEvent[] = [];
+    const leaving: ProjectBusEvent[] = [];
     app.fileTreeEventBus.subscribe('project-1', (event) => stillSubscribed.push(event));
     const unsubscribe = app.fileTreeEventBus.subscribe('project-1', (event) => leaving.push(event));
 
@@ -99,7 +100,7 @@ describe('FileTreeEventBus', () => {
 
   it('tolerates the same unsubscribe being called twice', async () => {
     const app = await buildTestServer();
-    const received: ProjectEventDto[] = [];
+    const received: ProjectBusEvent[] = [];
     const unsubscribe = app.fileTreeEventBus.subscribe('project-1', (event) => received.push(event));
 
     unsubscribe();
@@ -112,7 +113,7 @@ describe('FileTreeEventBus', () => {
 
   it('ignores a dispatched event that is not a CustomEvent', async () => {
     const app = await buildTestServer();
-    const received: ProjectEventDto[] = [];
+    const received: ProjectBusEvent[] = [];
     app.fileTreeEventBus.subscribe('project-1', (event) => received.push(event));
 
     // `emit` builds its event through the global CustomEvent. Swapping in a plain Event subclass —
@@ -145,6 +146,31 @@ describe('FileTreeEventBus', () => {
     }
 
     expect(received).toHaveLength(0);
+    await app.close();
+  });
+
+  it('a listener for every project receives each event with its project, until it unsubscribes', async () => {
+    const app = await buildTestServer();
+    const received: [string, string][] = [];
+    const unsubscribe = app.fileTreeEventBus.subscribeAll((projectId, event) => received.push([projectId, event.type]));
+    app.fileTreeEventBus.emit('project-1', { type: 'agents-changed' });
+    app.fileTreeEventBus.emit('project-2', { type: 'agent-policy-changed' });
+    unsubscribe();
+    app.fileTreeEventBus.emit('project-1', { type: 'agents-changed' });
+    expect(received).toEqual([['project-1', 'agents-changed'], ['project-2', 'agent-policy-changed']]);
+    await app.close();
+  });
+
+  it('a listener for every project that throws does not keep the others from the event', async () => {
+    const app = await buildTestServer();
+    const received: string[] = [];
+    app.fileTreeEventBus.subscribeAll(() => {
+      throw new Error('listener failed');
+    });
+    app.fileTreeEventBus.subscribeAll((projectId) => received.push(projectId));
+    app.fileTreeEventBus.subscribe('project-1', (event) => received.push(event.type));
+    expect(() => app.fileTreeEventBus.emit('project-1', { type: 'agents-changed' })).not.toThrow();
+    expect(received.toSorted()).toEqual(['agents-changed', 'project-1']);
     await app.close();
   });
 });

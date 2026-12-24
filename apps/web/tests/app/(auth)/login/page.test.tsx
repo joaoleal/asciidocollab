@@ -19,6 +19,8 @@ jest.mock('@/lib/api', () => ({
   },
 }));
 
+jest.mock('@/lib/navigate', () => ({ navigateTo: jest.fn() }));
+
 jest.mock('@/lib/auth', () => ({
   getSession: jest.fn().mockResolvedValue(null),
 }));
@@ -217,6 +219,22 @@ describe('LoginForm validation and conditional UI', () => {
     fireEvent.submit(screen.getByRole('form'));
 
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/projects/42'));
+  });
+
+  test('returns to an agent authorization with a full page load, since it is served by the API', async () => {
+    const router = { push: jest.fn() };
+    jest.spyOn(require('next/navigation'), 'useRouter').mockReturnValue(router);
+    const { navigateTo } = require('@/lib/navigate');
+    authApi.login.mockResolvedValue({ message: 'Authenticated' });
+    const target = '/oauth/authorize?client_id=writer&state=s';
+
+    render(<LoginForm redirectTo={target} />);
+    fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'a@b.com' } });
+    fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'Password1!' } });
+    fireEvent.submit(screen.getByRole('form'));
+
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(target));
+    expect(router.push).not.toHaveBeenCalled();
   });
 });
 

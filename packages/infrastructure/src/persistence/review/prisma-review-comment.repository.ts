@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, ReviewComment as ReviewCommentRecord } from '@prisma/client';
 import {
   ReviewComment,
   ReviewCommentId,
@@ -14,7 +14,45 @@ import {
   ReviewItemKind,
   ReviewItemStatus,
   AnchorState,
+  AgentGrantId,
+  FileNodeId,
+  ProposalId,
 } from '@asciidocollab/domain';
+import type {
+  SuggestionDetails,
+  SuggestionExpiry,
+  SuggestionFilters,
+  SuggestionKey,
+  SuggestionVersion,
+} from '@asciidocollab/domain';
+
+/**
+ * A comment or task whose file was deleted has lost its document and is gone for every reader; a
+ * suggestion outlives its file.
+ */
+const PRESENT: Prisma.ReviewCommentWhereInput = { OR: [{ documentId: { not: null } }, { kind: 'SUGGESTION' }] };
+
+/** Comments and tasks with their replies: everything but suggestions and what was said about them. */
+const DISCUSSION: Prisma.ReviewCommentWhereInput = {
+  documentId: { not: null },
+  kind: { not: 'SUGGESTION' },
+  OR: [{ parentId: null }, { parent: { kind: { not: 'SUGGESTION' } } }],
+};
+
+/**
+ * Suggestions that can still be accepted: open, with the file they change still there and, for a binary
+ * one, the staged file whose bytes it brings.
+ */
+const ACCEPTABLE: Prisma.ReviewCommentWhereInput = {
+  kind: 'SUGGESTION',
+  outcome: 'OPEN',
+  OR: [
+    { suggestionOp: { in: ['REPLACE', 'INSERT', 'DELETE'] }, documentId: { not: null } },
+    { suggestionOp: 'CREATE_FILE' },
+    { suggestionOp: 'ADD_BINARY', suggestionAssetId: { not: null } },
+    { suggestionOp: 'REPLACE_BINARY', targetFileNodeId: { not: null }, suggestionAssetId: { not: null } },
+  ],
+};
 
 /**
  * Prisma-backed implementation of the `ReviewCommentRepository` interface.
@@ -43,7 +81,7 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
    */
   async findById(projectId: ProjectId, id: ReviewCommentId): Promise<ReviewComment | null> {
     const record = await this.prisma.reviewComment.findFirst({
-      where: { id: id.value, projectId: projectId.value },
+      where: { id: id.value, projectId: projectId.value, ...PRESENT },
     });
     return record ? toDomainReviewComment(record) : null;
   }
@@ -77,7 +115,7 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
    * @returns The project's review items matching the filters.
    */
   async listByProject(projectId: ProjectId, filters: ListByProjectFilters): Promise<ReviewComment[]> {
-    const where: Prisma.ReviewCommentWhereInput = { projectId: projectId.value };
+    const where: Prisma.ReviewCommentWhereInput = { projectId: projectId.value, AND: [DISCUSSION] };
     if (filters.assigneeId) where.assigneeId = filters.assigneeId.value;
     if (filters.status) where.status = toPrismaStatus(filters.status);
     if (filters.documentId) where.documentId = filters.documentId.value;
@@ -86,11 +124,20 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
   }
 
   /**
-   * @param comment - The review item whose changes to persist.
+   * One conditional update, which Postgres serialises on the row, so of two changes of the same version
+   * exactly one matches.
+   *
+   * @param comment - The changed item.
+   * @returns True when stored; false when the item changed or was deleted since it was read.
+   * @throws {Error} Only on a storage failure.
    */
-  async update(comment: ReviewComment): Promise<void> {
-    const data = toPersistenceReviewComment(comment);
-    await this.prisma.reviewComment.update({ where: { id: comment.id.value }, data });
+  async update(comment: ReviewComment): Promise<boolean> {
+    const { updatedAt, lineHint } = comment.loaded;
+    const stored = await this.prisma.reviewComment.updateMany({
+      where: { id: comment.id.value, projectId: comment.projectId.value, updatedAt, anchorLineHint: lineHint },
+      data: toPersistenceReviewComment(comment),
+    });
+    return stored.count === 1;
   }
 
   /**
@@ -113,7 +160,7 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
    */
   async deleteByDocument(projectId: ProjectId, documentId: DocumentId): Promise<number> {
     const result = await this.prisma.reviewComment.deleteMany({
-      where: { projectId: projectId.value, documentId: documentId.value },
+      where: { projectId: projectId.value, documentId: documentId.value, AND: [DISCUSSION] },
     });
     return result.count;
   }
@@ -124,7 +171,7 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
    */
   async deleteByProject(projectId: ProjectId): Promise<number> {
     const result = await this.prisma.reviewComment.deleteMany({
-      where: { projectId: projectId.value },
+      where: { projectId: projectId.value, AND: [DISCUSSION] },
     });
     return result.count;
   }
@@ -136,7 +183,7 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
    */
   async countByDocument(projectId: ProjectId, documentId: DocumentId): Promise<number> {
     return this.prisma.reviewComment.count({
-      where: { projectId: projectId.value, documentId: documentId.value },
+      where: { projectId: projectId.value, documentId: documentId.value, AND: [DISCUSSION] },
     });
   }
 
@@ -145,43 +192,270 @@ export class PrismaReviewCommentRepository implements ReviewCommentRepository {
    * @returns The number of items across the project.
    */
   async countByProject(projectId: ProjectId): Promise<number> {
-    return this.prisma.reviewComment.count({ where: { projectId: projectId.value } });
+    return this.prisma.reviewComment.count({ where: { projectId: projectId.value, AND: [DISCUSSION] } });
+  }
+
+  /**
+   * @param comment - The item with its new hint, in the version it was read.
+   * @returns True when stored, false when the item changed or was deleted meanwhile.
+   * @throws {Error} Only on a storage failure.
+   */
+  async saveLineHint(comment: ReviewComment): Promise<boolean> {
+    const updatedAt = comment.updatedAt;
+    const stored = await this.prisma.reviewComment.updateMany({
+      where: { id: comment.id.value, projectId: comment.projectId.value, updatedAt },
+      // Naming the unchanged time keeps Prisma from stamping a new version for a housekeeping write.
+      data: { anchorLineHint: comment.anchor?.lineHint ?? null, updatedAt },
+    });
+    return stored.count === 1;
+  }
+
+  /**
+   * One conditional update per suggestion, which Postgres serialises on the row, so of two racing
+   * decisions exactly one matches.
+   *
+   * @param projectId - The tenant scope.
+   * @param versions - What the reviewer saw.
+   * @param now - When the accept started.
+   * @returns The claimed suggestions in the order listed.
+   * @throws {Error} Only on a storage failure.
+   */
+  async claimForAccept(projectId: ProjectId, versions: readonly SuggestionVersion[], now: Date): Promise<ReviewComment[]> {
+    const claimed: ReviewComment[] = [];
+    for (const suggestion of await this.seen(projectId, versions)) {
+      if (suggestion.outcome !== 'OPEN') continue;
+      const { updatedAt: seenAt } = suggestion;
+      suggestion.startAccepting(now);
+      const updated = await this.prisma.reviewComment.updateMany({
+        where: { id: suggestion.id.value, projectId: projectId.value, updatedAt: seenAt, AND: [ACCEPTABLE] },
+        data: { outcome: 'ACCEPTING', updatedAt: suggestion.updatedAt },
+      });
+      if (updated.count === 1) claimed.push(suggestion);
+    }
+    return claimed;
+  }
+
+  /**
+   * @param projectId - The tenant scope.
+   * @param ids - Claimed suggestions whose change is in the document.
+   * @returns Resolves once they are gone.
+   * @throws {Error} Only on a storage failure.
+   */
+  async deleteAccepted(projectId: ProjectId, ids: readonly ReviewCommentId[]): Promise<void> {
+    await this.prisma.reviewComment.deleteMany({
+      where: { id: { in: ids.map((id) => id.value) }, projectId: projectId.value, outcome: 'ACCEPTING' },
+    });
+  }
+
+  /**
+   * @param projectId - The tenant scope.
+   * @param ids - Claimed suggestions that could not be applied.
+   * @param now - When that was found.
+   * @returns Resolves once stored.
+   * @throws {Error} Only on a storage failure.
+   */
+  async markAcceptOutdated(projectId: ProjectId, ids: readonly ReviewCommentId[], now: Date): Promise<void> {
+    await this.prisma.reviewComment.updateMany({
+      where: { id: { in: ids.map((id) => id.value) }, projectId: projectId.value, outcome: 'ACCEPTING' },
+      data: { outcome: 'OUTDATED', updatedAt: now },
+    });
+  }
+
+  /**
+   * @param projectId - The tenant scope.
+   * @param ids - Claimed suggestions whose document could not be reached.
+   * @param now - When that was found.
+   * @returns Resolves once stored.
+   * @throws {Error} Only on a storage failure.
+   */
+  async reopenClaimed(projectId: ProjectId, ids: readonly ReviewCommentId[], now: Date): Promise<void> {
+    await this.prisma.reviewComment.updateMany({
+      where: { id: { in: ids.map((id) => id.value) }, projectId: projectId.value, outcome: 'ACCEPTING' },
+      data: { outcome: 'OPEN', updatedAt: now },
+    });
+  }
+
+  /**
+   * One conditional delete per suggestion, so of a rejection racing an accept exactly one matches.
+   *
+   * @param projectId - The tenant scope.
+   * @param versions - What the caller saw.
+   * @param grantId - Only suggestions made under this grant, or null for anyone's.
+   * @returns The deleted suggestions in the order listed.
+   * @throws {Error} Only on a storage failure.
+   */
+  async closeSuggestions(
+    projectId: ProjectId,
+    versions: readonly SuggestionVersion[],
+    grantId: AgentGrantId | null,
+  ): Promise<ReviewComment[]> {
+    const closed: ReviewComment[] = [];
+    for (const suggestion of await this.seen(projectId, versions)) {
+      if (grantId !== null && suggestion.suggestion?.grantId?.equals(grantId) !== true) continue;
+      const deleted = await this.prisma.reviewComment.deleteMany({
+        where: {
+          id: suggestion.id.value,
+          projectId: projectId.value,
+          updatedAt: suggestion.updatedAt,
+          outcome: { in: ['OPEN', 'OUTDATED'] },
+        },
+      });
+      if (deleted.count === 1) closed.push(suggestion);
+    }
+    return closed;
+  }
+
+  /**
+   * @param projectId - The tenant scope.
+   * @param ids - The suggestions to load.
+   * @returns Those found, in the order asked for.
+   * @throws {Error} Only on a storage failure.
+   */
+  async findSuggestions(projectId: ProjectId, ids: readonly ReviewCommentId[]): Promise<ReviewComment[]> {
+    const records = await this.prisma.reviewComment.findMany({
+      where: { id: { in: ids.map((id) => id.value) }, projectId: projectId.value, kind: 'SUGGESTION' },
+    });
+    const byId = new Map(records.map((record) => [record.id, record]));
+    return ids.flatMap((id) => {
+      const record = byId.get(id.value);
+      return record === undefined ? [] : [toDomainReviewComment(record)];
+    });
+  }
+
+  /**
+   * @param projectId - The tenant scope.
+   * @param filters - Which suggestions.
+   * @returns Their keys, oldest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  async listSuggestionKeys(projectId: ProjectId, filters: SuggestionFilters): Promise<SuggestionKey[]> {
+    const where: Prisma.ReviewCommentWhereInput = {
+      projectId: projectId.value,
+      kind: 'SUGGESTION',
+      outcome: { in: ['OPEN', 'OUTDATED'] },
+      ...(filters.grantId === undefined ? {} : { grantId: filters.grantId.value }),
+      ...(filters.documentId === undefined ? {} : { documentId: filters.documentId.value }),
+      ...(filters.targetFileNodeId === undefined ? {} : { targetFileNodeId: filters.targetFileNodeId.value }),
+    };
+    const rows = await this.prisma.reviewComment.findMany({
+      where,
+      select: { id: true, createdAt: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const open = await this.prisma.reviewComment.findMany({ where: { AND: [where, ACCEPTABLE] }, select: { id: true } });
+    const openIds = new Set(open.map((row) => row.id));
+    return rows.map((row) => ({ id: ReviewCommentId.create(row.id), createdAt: row.createdAt, open: openIds.has(row.id) }));
+  }
+
+  /**
+   * @param projectId - The tenant scope.
+   * @param grantId - Only those made under this grant, or null for all.
+   * @returns How many can still be accepted.
+   * @throws {Error} Only on a storage failure.
+   */
+  async countOpenSuggestions(projectId: ProjectId, grantId: AgentGrantId | null): Promise<number> {
+    return countOpenSuggestions(this.prisma, projectId, grantId);
+  }
+
+  /**
+   * @param projectId - The tenant scope.
+   * @param rootIds - The first items of the threads.
+   * @returns Their replies, oldest first.
+   * @throws {Error} Only on a storage failure.
+   */
+  async listReplies(projectId: ProjectId, rootIds: readonly ReviewCommentId[]): Promise<ReviewComment[]> {
+    if (rootIds.length === 0) return [];
+    const records = await this.prisma.reviewComment.findMany({
+      where: {
+        projectId: projectId.value,
+        parentId: { in: rootIds.map((id) => id.value) },
+        // A comment's thread is gone with its file, even before the sweep removes it; a suggestion's stays.
+        OR: [{ documentId: { not: null } }, { parent: { kind: 'SUGGESTION' } }],
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return records.map((record) => toDomainReviewComment(record));
+  }
+
+  /**
+   * @param projectId - The tenant scope.
+   * @param threadId - The comment or task answered.
+   * @returns How many suggestions answering it are open or being accepted.
+   * @throws {Error} Only on a storage failure.
+   */
+  async countOpenAnswers(projectId: ProjectId, threadId: ReviewCommentId): Promise<number> {
+    return this.prisma.reviewComment.count({
+      where: { projectId: projectId.value, answersThreadId: threadId.value, OR: [ACCEPTABLE, { outcome: 'ACCEPTING' }] },
+    });
+  }
+
+  /**
+   * @param expiry - Up to when each kind counts as too old.
+   * @returns The suggestions this call changed.
+   * @throws {Error} Only on a storage failure.
+   */
+  async expireBefore({ acceptingSince, untouchedSince, now }: SuggestionExpiry): Promise<ReviewComment[]> {
+    const records = await this.prisma.reviewComment.updateManyAndReturn({
+      where: {
+        OR: [
+          { outcome: 'ACCEPTING', updatedAt: { lte: acceptingSince } },
+          { outcome: 'OPEN', updatedAt: { lte: untouchedSince } },
+        ],
+      },
+      data: { outcome: 'OUTDATED', updatedAt: now },
+    });
+    return records.map((record) => toDomainReviewComment(record));
+  }
+
+  /**
+   * @returns How many comments and tasks were removed because their file is gone.
+   * @throws {Error} Only on a storage failure.
+   */
+  async deleteWithoutDocument(): Promise<number> {
+    const removed = await this.prisma.reviewComment.deleteMany({
+      where: { documentId: null, parentId: null, kind: { not: 'SUGGESTION' } },
+    });
+    return removed.count;
+  }
+
+  /** Loads the listed suggestions that are still in the version somebody saw. */
+  private async seen(projectId: ProjectId, versions: readonly SuggestionVersion[]): Promise<ReviewComment[]> {
+    const wanted = new Map(versions.map((version) => [version.id.value, version.updatedAt.getTime()]));
+    const found = await this.findSuggestions(projectId, versions.map((version) => version.id));
+    return found.filter((suggestion) => wanted.get(suggestion.id.value) === suggestion.updatedAt.getTime());
   }
 }
 
-type ReviewCommentRecord = {
-  id: string;
-  projectId: string;
-  documentId: string;
-  parentId: string | null;
-  kind: string;
-  body: string;
-  authorId: string | null;
-  status: string | null;
-  assigneeId: string | null;
-  dueDate: Date | null;
-  resolvedAt: Date | null;
-  resolvedById: string | null;
-  anchorRelPos: Uint8Array | null;
-  anchorQuotePrefix: string | null;
-  anchorQuoteExact: string | null;
-  anchorQuoteSuffix: string | null;
-  anchorLineHint: number | null;
-  anchorSectionId: string | null;
-  anchorState: string;
-  createdAt: Date;
-  updatedAt: Date;
-};
+/**
+ * Counts the suggestions of a project that can still be accepted, inside or outside a transaction.
+ *
+ * @param client - The client or the running transaction.
+ * @param projectId - The tenant scope.
+ * @param grantId - Only those made under this grant, or null for all.
+ * @returns How many are open.
+ * @throws {Error} Only on a storage failure.
+ */
+export async function countOpenSuggestions(
+  client: Pick<Prisma.TransactionClient, 'reviewComment'>,
+  projectId: ProjectId,
+  grantId: AgentGrantId | null,
+): Promise<number> {
+  return client.reviewComment.count({
+    where: { projectId: projectId.value, ...(grantId === null ? {} : { grantId: grantId.value }), AND: [ACCEPTABLE] },
+  });
+}
 
-function toPrismaKind(value: ReviewItemKind): 'COMMENT' | 'TASK' {
+function toPrismaKind(value: ReviewItemKind): 'COMMENT' | 'TASK' | 'SUGGESTION' {
   if (value === 'comment') return 'COMMENT';
   if (value === 'task') return 'TASK';
+  if (value === 'suggestion') return 'SUGGESTION';
   throw new Error(`Unknown review item kind: ${value}`);
 }
 
 function toDomainKind(value: string): ReviewItemKind {
   if (value === 'COMMENT') return 'comment';
   if (value === 'TASK') return 'task';
+  if (value === 'SUGGESTION') return 'suggestion';
   throw new Error(`Unknown review item kind: ${value}`);
 }
 
@@ -216,7 +490,13 @@ function toDomainAnchorState(value: string): AnchorState {
   throw new Error(`Unknown anchor state: ${value}`);
 }
 
-function toDomainReviewComment(record: ReviewCommentRecord): ReviewComment {
+/**
+ * Rebuilds a review item from its row, through the entity's own validation.
+ *
+ * @param record - The stored row.
+ * @returns The item.
+ */
+export function toDomainReviewComment(record: ReviewCommentRecord): ReviewComment {
   // A root with a captured passage carries an anchor; a reply (or a root without a
   // quoted passage) has none. All anchor columns collapse to a null domain anchor.
   const anchor =
@@ -237,7 +517,7 @@ function toDomainReviewComment(record: ReviewCommentRecord): ReviewComment {
   return new ReviewComment(
     ReviewCommentId.create(record.id),
     ProjectId.create(record.projectId),
-    DocumentId.create(record.documentId),
+    record.documentId ? DocumentId.create(record.documentId) : null,
     record.parentId ? ReviewCommentId.create(record.parentId) : null,
     toDomainKind(record.kind),
     record.body,
@@ -249,10 +529,59 @@ function toDomainReviewComment(record: ReviewCommentRecord): ReviewComment {
     record.resolvedById ? UserId.create(record.resolvedById) : null,
     anchor,
     new Timestamps(record.createdAt, record.updatedAt),
+    toSuggestionDetails(record),
+    record.assigneeGrantId ? AgentGrantId.create(record.assigneeGrantId) : null,
+    record.parentId !== null && record.grantId !== null ? AgentGrantId.create(record.grantId) : null,
   );
 }
 
-function toPersistenceReviewComment(comment: ReviewComment): Prisma.ReviewCommentUncheckedCreateInput {
+/** Reads the suggestion columns, which only a suggestion fills. */
+function toSuggestionDetails(record: ReviewCommentRecord): SuggestionDetails | null {
+  if (record.kind !== 'SUGGESTION') return null;
+  if (record.suggestionOp === null || record.outcome === null) {
+    throw new Error(`Suggestion ${record.id} has no operation or outcome`);
+  }
+  return {
+    operation: record.suggestionOp,
+    text: record.suggestionText,
+    assetId: record.suggestionAssetId,
+    targetPath: record.suggestionTargetPath,
+    targetFileNodeId: record.targetFileNodeId === null ? null : FileNodeId.create(record.targetFileNodeId),
+    baseAssetSha256: record.baseAssetSha256,
+    outcome: record.outcome,
+    rejectReason: record.rejectReason,
+    proposalId: record.proposalId === null ? null : ProposalId.create(record.proposalId),
+    grantId: record.grantId === null ? null : AgentGrantId.create(record.grantId),
+    answersThreadId: record.answersThreadId === null ? null : ReviewCommentId.create(record.answersThreadId),
+    requestedById: record.requestedById === null ? null : UserId.create(record.requestedById),
+  };
+}
+
+/** Writes the suggestion columns; all empty for a comment or task. */
+function suggestionColumns(details: SuggestionDetails | null) {
+  return {
+    suggestionOp: details?.operation ?? null,
+    suggestionText: details?.text ?? null,
+    suggestionAssetId: details?.assetId ?? null,
+    suggestionTargetPath: details?.targetPath ?? null,
+    targetFileNodeId: details?.targetFileNodeId?.value ?? null,
+    baseAssetSha256: details?.baseAssetSha256 ?? null,
+    outcome: details?.outcome ?? null,
+    rejectReason: details?.rejectReason ?? null,
+    proposalId: details?.proposalId?.value ?? null,
+    grantId: details?.grantId?.value ?? null,
+    answersThreadId: details?.answersThreadId?.value ?? null,
+    requestedById: details?.requestedById?.value ?? null,
+  };
+}
+
+/**
+ * Builds the row of a review item.
+ *
+ * @param comment - The item as it should be stored.
+ * @returns Every column.
+ */
+export function toPersistenceReviewComment(comment: ReviewComment): Prisma.ReviewCommentUncheckedCreateInput {
   const anchor = comment.anchor;
   const quote = anchor?.quote ?? null;
   const relativePos = anchor?.relPos ?? null;
@@ -260,7 +589,7 @@ function toPersistenceReviewComment(comment: ReviewComment): Prisma.ReviewCommen
   return {
     id: comment.id.value,
     projectId: comment.projectId.value,
-    documentId: comment.documentId.value,
+    documentId: comment.documentId?.value ?? null,
     parentId: comment.parentId?.value ?? null,
     kind: toPrismaKind(comment.kind),
     body: comment.body,
@@ -279,5 +608,9 @@ function toPersistenceReviewComment(comment: ReviewComment): Prisma.ReviewCommen
     anchorState: toPrismaAnchorState(anchor?.state ?? 'located'),
     createdAt: comment.createdAt,
     updatedAt: comment.updatedAt,
+    ...suggestionColumns(comment.suggestion),
+    assigneeGrantId: comment.assigneeGrantId?.value ?? null,
+    // One column names the originating agent, of a suggestion as of a reply.
+    grantId: (comment.authorGrantId ?? comment.suggestion?.grantId)?.value ?? null,
   };
 }

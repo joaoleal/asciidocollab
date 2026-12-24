@@ -19,8 +19,10 @@ import {
   PrismaRepositoryWebhookRepository,
   PrismaPendingWebhookDeregistrationRepository,
   createWebhookProviderAdapterRegistry,
+  MagicByteMediaTypeSniffer,
+  StrictSvgValidator,
 } from '@asciidocollab/infrastructure';
-import type { EmailSender } from '@asciidocollab/domain';
+import type { EmailSender, UploadContentChecks } from '@asciidocollab/domain';
 import type { getConfig } from '../config';
 import { GitCredentialRenewal } from '../lib/git-credential-renewal';
 import type { AppContainer } from '..';
@@ -163,8 +165,18 @@ export function createServices(input: CreateServicesInput): AppContainer['servic
   // be a static singleton shared by every server in the process instead.
   const activeCloneRegistry = new InMemoryActiveCloneRegistry();
 
+  const uploadChecks: UploadContentChecks = {
+    sniffer: new MagicByteMediaTypeSniffer(),
+    svgValidator: new StrictSvgValidator({
+      maxBytes: appConfig.storage.maxUploadSizeBytes,
+      maxDepth: appConfig.agent.svg.maxDepth,
+      maxElements: appConfig.agent.svg.maxElements,
+    }),
+  };
+
   return {
     passwordHasher,
+    uploadChecks,
     breachChecker,
     commonPasswordChecker,
     emailSender,

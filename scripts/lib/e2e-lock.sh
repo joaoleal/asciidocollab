@@ -3,8 +3,8 @@
 #
 # ─── The invariant ───────────────────────────────────────────────────────────
 # The `asciidocollab-e2e` Compose project and its fixed host ports (5433, 1126,
-# 8126, 3100, 4100, 4101, 4102, 4103) are ONE machine-wide resource; a script may
-# create, use or destroy that stack only while it holds the machine-scoped e2e
+# 8126, 3100, 4100-4103, 4105, 4110, 4120) are ONE machine-wide resource; a script
+# may create, use or destroy that stack only while it holds the machine-scoped e2e
 # lock, and it must never destroy a stack whose recorded owner process is still
 # alive.
 #

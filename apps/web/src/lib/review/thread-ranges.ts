@@ -7,7 +7,7 @@
 import * as Y from 'yjs';
 import type { AnchorState, ThreadDto } from '@asciidocollab/shared';
 import type { ReviewAnchorRange } from '@/lib/codemirror/review-decorations';
-import { resolveAnchor, resolveAnchorWithDegradation, type DegradationOptions } from './anchor';
+import { resolveAnchor, resolveAnchorWithDegradation, resolveSuggestionRange, type DegradationOptions } from './anchor';
 
 /** One thread's id paired with its resolved passage range, or `null` when it cannot be resolved. */
 export interface ThreadRange {
@@ -21,6 +21,8 @@ export interface ThreadRange {
 export interface ThreadAnchor extends ThreadRange {
   /** How the range resolved: `located` (passage), `section` (structural), `detached` (lost). */
   state: AnchorState;
+  /** On a suggestion that replaces text, what stands at its place now; null when the place is gone. */
+  currentText?: string | null;
 }
 
 /**
@@ -42,7 +44,8 @@ export function resolveThreadRanges(threads: ThreadDto[], ytext: Y.Text, ydoc: Y
  * {@link resolveAnchorWithDegradation}, surfacing both the live range and its
  * {@link AnchorState} (`located` / `section` / `detached`, T040). A root with no anchor is treated
  * as `detached` with a `null` range. `options` supplies the optional text-quote (`documentText`)
- * and section (`findSectionRange`) fallback tiers. Order matches the input `threads`.
+ * and section (`findSectionRange`) fallback tiers. A suggestion has no fallback: it changes the text at
+ * its own place or none. Order matches the input `threads`.
  */
 export function resolveThreadAnchors(
   threads: ThreadDto[],
@@ -51,8 +54,15 @@ export function resolveThreadAnchors(
   options: DegradationOptions = {},
 ): ThreadAnchor[] {
   return threads.map((thread): ThreadAnchor => {
-    const anchor = thread.root.anchor;
-    if (!anchor) return { id: thread.root.id, range: null, state: 'detached' };
+    const { id, anchor, suggestion } = thread.root;
+    if (suggestion) {
+      const insertion = suggestion.op === 'INSERT';
+      const range = anchor ? resolveSuggestionRange(anchor, ydoc, insertion) : null;
+      const state = range === null ? 'detached' : 'located';
+      if (insertion) return { id, range, state };
+      return { id, range, state, currentText: range === null ? null : (options.documentText ?? ytext.toString()).slice(range.from, range.to) };
+    }
+    if (!anchor) return { id, range: null, state: 'detached' };
     const resolution = resolveAnchorWithDegradation(anchor, ytext, ydoc, options);
     return { id: thread.root.id, range: resolution.range, state: resolution.state };
   });

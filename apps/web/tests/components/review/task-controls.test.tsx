@@ -2,12 +2,14 @@ import React from 'react';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { ReviewItemDto } from '@asciidocollab/shared';
 import { ReviewStatusControl, ReviewTaskControls, RevertTaskAction } from '@/components/review/task-controls';
-import { assignTask, convertReviewItem, setTaskStatus } from '@/lib/api/review';
+import { assignTask, convertReviewItem, listMentionCandidates, setTaskStatus } from '@/lib/api/review';
+import { ApiError } from '@/lib/api/transport';
 
 jest.mock('@/lib/api/review', () => ({
   assignTask: jest.fn().mockResolvedValue({}),
   convertReviewItem: jest.fn().mockResolvedValue({}),
   setTaskStatus: jest.fn().mockResolvedValue({}),
+  listMentionCandidates: jest.fn(),
 }));
 
 jest.mock('@/components/avatar', () => ({
@@ -29,7 +31,11 @@ jest.mock('@/components/ui/dropdown-menu', () => ({
 
 const mockSetStatus = setTaskStatus as jest.MockedFunction<typeof setTaskStatus>;
 const mockAssign = assignTask as jest.MockedFunction<typeof assignTask>;
+const mockCandidates = jest.mocked(listMentionCandidates);
+const writer = { grantId: 'g1', agentName: 'Writer', userName: 'Ana' };
 const mockConvert = convertReviewItem as jest.MockedFunction<typeof convertReviewItem>;
+
+const SHOWN = '2026-12-01T10:00:00.123Z';
 
 const task = (overrides: Partial<ReviewItemDto> = {}): ReviewItemDto => ({
   id: 't1',
@@ -41,12 +47,13 @@ const task = (overrides: Partial<ReviewItemDto> = {}): ReviewItemDto => ({
   author: { id: 'u1', displayName: 'Alice', avatarKey: null },
   reactions: [],
   createdAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString(),
+  updatedAt: SHOWN,
   ...overrides,
 });
 
 describe('ReviewTaskControls', () => {
   beforeEach(() => {
+    mockCandidates.mockReset().mockResolvedValue({ members: [], agents: [] });
     mockSetStatus.mockClear();
     mockAssign.mockClear();
     mockConvert.mockClear();
@@ -195,6 +202,93 @@ describe('ReviewTaskControls', () => {
       throw new Error('requires user activation');
     };
     expect(() => fireEvent.click(input)).not.toThrow();
+  });
+});
+
+describe('ReviewTaskControls with agents', () => {
+  beforeEach(() => {
+    mockAssign.mockClear();
+    mockCandidates.mockReset().mockResolvedValue({ members: [], agents: [writer] });
+  });
+
+  test('a task can be assigned to a connected agent, named with the member it acts for', async () => {
+    render(<ReviewTaskControls projectId="p1" item={task({ dueDate: '2026-09-15' })} members={[{ id: 'u2', displayName: 'Bob' }]} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Writer for Ana' }));
+    expect(screen.getByText('AI agents')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockAssign).toHaveBeenCalledWith('p1', 't1', { assigneeId: null, assigneeGrantId: 'g1', dueDate: '2026-09-15', seenUpdatedAt: SHOWN }),
+    );
+  });
+
+  test('changing only the due date keeps the agent', async () => {
+    render(<ReviewTaskControls projectId="p1" item={task({ assigneeAgent: writer })} />);
+    expect(screen.getByTestId('task-controls-assignee')).toHaveAttribute('aria-label', 'Assignee: Writer for Ana');
+    fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '2026-09-15' } });
+    await waitFor(() =>
+      expect(mockAssign).toHaveBeenCalledWith('p1', 't1', { assigneeId: null, assigneeGrantId: 'g1', dueDate: '2026-09-15', seenUpdatedAt: SHOWN }),
+    );
+  });
+
+  test.each([
+    ['a person', 'Bob', { id: 'u2', displayName: 'Bob', avatarKey: null }, 'u2'],
+    ['nobody', 'Unassigned', undefined, null],
+  ])('a task moved from an agent to %s stops showing the agent, and the next due date goes to whoever has it', async (_case, pick, assignee, assigneeId) => {
+    const listed = task({ assigneeAgent: writer, updatedAt: '2026-01-01T00:00:00.000Z' });
+    // The API leaves the agent out of its answer once a person, or nobody, has the task.
+    mockAssign.mockResolvedValueOnce(task({ ...(assignee && { assignee }), updatedAt: '2026-01-01T00:00:01.000Z' }));
+    render(<ReviewTaskControls projectId="p1" item={listed} members={[{ id: 'u2', displayName: 'Bob' }]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: pick }));
+    await waitFor(() => expect(screen.getByTestId('task-controls-assignee')).toHaveAttribute('aria-label', `Assignee: ${pick}`));
+    fireEvent.change(screen.getByTestId('task-controls-due-date'), { target: { value: '2026-09-15' } });
+
+    await waitFor(() => expect(mockAssign).toHaveBeenLastCalledWith('p1', 't1', { assigneeId, dueDate: '2026-09-15' }));
+  });
+
+  test('a task that changed since it was shown is read again, and the person is told to look before assigning', async () => {
+    mockAssign.mockRejectedValueOnce(new ApiError(409, 'ITEM_CHANGED', 'changed'));
+    const onChanged = jest.fn();
+    render(<ReviewTaskControls projectId="p1" item={task()} onChanged={onChanged} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Writer for Ana' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This task changed after you opened it. Read it again, then give it to the agent.');
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  test('a retry after reading the new text gives the task to the agent and clears the notice', async () => {
+    mockAssign.mockRejectedValueOnce(new ApiError(409, 'ITEM_CHANGED', 'changed'));
+    const { rerender } = render(<ReviewTaskControls projectId="p1" item={task()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Writer for Ana' }));
+    await screen.findByRole('alert');
+    const NEWER = '2026-12-01T10:05:00.000Z';
+    rerender(<ReviewTaskControls projectId="p1" item={task({ body: 'Do the other thing', updatedAt: NEWER })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Writer for Ana' }));
+    await waitFor(() =>
+      expect(mockAssign).toHaveBeenLastCalledWith('p1', 't1', { assigneeId: null, assigneeGrantId: 'g1', dueDate: null, seenUpdatedAt: NEWER }),
+    );
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
+
+  test.each([
+    ['the server refuses', new ApiError(500, 'INTERNAL_ERROR', 'boom')],
+    ['the network fails', new TypeError('Failed to fetch')],
+  ])('an assignment that fails because %s says nothing about a changed task', async (_case, failure) => {
+    mockAssign.mockRejectedValueOnce(failure);
+    const onChanged = jest.fn();
+    render(<ReviewTaskControls projectId="p1" item={task()} onChanged={onChanged} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Writer for Ana' }));
+    await waitFor(() => expect(mockAssign).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['the server refuses', new Error('500')],
+    ['the network fails', new TypeError('Failed to fetch')],
+  ])('people can still be picked when the agents do not load because %s', async (_case, failure) => {
+    mockCandidates.mockRejectedValue(failure);
+    render(<ReviewTaskControls projectId="p1" item={task()} members={[{ id: 'u2', displayName: 'Bob' }]} />);
+    expect(await screen.findByText('The AI agents could not be loaded.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Bob' })).toBeInTheDocument();
   });
 });
 

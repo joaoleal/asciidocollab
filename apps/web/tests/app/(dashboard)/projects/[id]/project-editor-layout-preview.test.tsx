@@ -212,6 +212,7 @@ const MAIN = '= Main\n\ninclude::other.adoc[]\n\n== Tail\n';
 const OTHER = '== Included\n\nbody\n';
 let mockFiles: Record<string, string> = {};
 const mockRefreshIndex = jest.fn().mockResolvedValue(undefined);
+const mockLoadDocument = jest.fn();
 const mockGetFiles = jest.fn(() => mockFiles);
 let mockIndexPresent = true;
 const projectIndex = {
@@ -230,6 +231,7 @@ jest.mock('@/hooks/use-project-symbol-index', () => ({
     getIndex: () => (mockIndexPresent ? projectIndex : null),
     getFiles: mockGetFiles,
     refresh: mockRefreshIndex,
+    loadDocument: mockLoadDocument,
     resolvedScopeOf: () => new Map<string, string>(),
     fileIdForPath: (path: string) => (path === 'main.adoc' ? 'main' : 'other'),
     reachableDocVersion: 0,
@@ -240,7 +242,7 @@ let mockSelectedFile: { nodeId: string; nodeName: string; path: string; nodeType
 jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: () => ({
     selectedFile: mockSelectedFile,
-    contentState: { content: MAIN, etag: null, isLoading: false, error: null, isBinary: false, notFound: false },
+    contentState: { content: MAIN, isLoading: false, error: null, isBinary: false, notFound: false },
     selectFile: jest.fn(),
     clearSelection: jest.fn(),
   }),
@@ -310,6 +312,8 @@ beforeEach(() => {
   mockExportPdf.mockClear();
   mockExportHtml.mockClear();
   mockRefreshIndex.mockClear();
+  mockLoadDocument.mockReset();
+  mockLoadDocument.mockResolvedValue({ unreadable: [], fileListRead: true });
   mockGetFiles.mockClear();
 });
 
@@ -556,16 +560,74 @@ describe('ProjectEditorLayout — exports', () => {
   });
 
   test('waits for a transiently-absent render root before dispatching', async () => {
-    // The root is missing at click time and arrives only after the forced rebuild + one poll.
+    // The root is missing at click time and arrives only once the whole document has been loaded.
     mockFiles = { 'other.adoc': OTHER };
     mockGetFiles.mockImplementation(() => mockFiles);
-    mockRefreshIndex.mockImplementation(async () => {
-      setTimeout(() => { mockFiles = { 'main.adoc': MAIN, 'other.adoc': OTHER }; }, 20);
+    mockLoadDocument.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      mockFiles = { 'main.adoc': MAIN, 'other.adoc': OTHER };
+      return { unreadable: [], fileListRead: true };
     });
     render(<ProjectEditorLayout {...defaultProps} />);
     fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
-    await waitFor(() => expect(mockRefreshIndex).toHaveBeenCalled());
+    await waitFor(() => expect(mockLoadDocument).toHaveBeenCalled());
     await waitFor(() => expect(mockExportPdf).toHaveBeenCalled());
+    expect(Object.keys(mockExportPdf.mock.calls[0][0].files).toSorted()).toEqual(['main.adoc', 'other.adoc']);
+  });
+
+  test('waits for an included file still loading, so the PDF never renders an unresolved include', async () => {
+    // The main file is there at click time; its include arrives only once the document has loaded.
+    mockFiles = { 'main.adoc': MAIN };
+    mockGetFiles.mockImplementation(() => mockFiles);
+    mockLoadDocument.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      mockFiles = { 'main.adoc': MAIN, 'other.adoc': OTHER };
+      return { unreadable: [], fileListRead: true };
+    });
+    render(<ProjectEditorLayout {...defaultProps} />);
+    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    await waitFor(() => expect(mockExportPdf).toHaveBeenCalled());
+    expect(mockExportPdf.mock.calls[0][0].files['other.adoc']).toBe(OTHER);
+
+    fireEvent.click(screen.getByRole('button', { name: /export html/i }));
+    await waitFor(() => expect(mockExportHtml).toHaveBeenCalled());
+    expect(mockExportHtml.mock.calls[0][0].files['other.adoc']).toBe(OTHER);
+  });
+
+  test('exports nothing and names the included files it could not load', async () => {
+    mockFiles = { 'main.adoc': MAIN };
+    mockGetFiles.mockImplementation(() => mockFiles);
+    mockLoadDocument.mockResolvedValue({ unreadable: ['other.adoc'], fileListRead: true });
+    render(<ProjectEditorLayout {...defaultProps} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    const pdfAlert = await screen.findByRole('alert');
+    expect(pdfAlert).toHaveTextContent(/PDF/);
+    expect(pdfAlert).toHaveTextContent('other.adoc');
+    expect(mockExportPdf).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /export html/i }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/HTML/));
+    expect(screen.getByRole('alert')).toHaveTextContent('other.adoc');
+    expect(mockExportHtml).not.toHaveBeenCalled();
+  });
+
+  test('exports nothing and says so when the project file list could not be read', async () => {
+    mockLoadDocument.mockResolvedValue({ unreadable: [], fileListRead: false });
+    render(<ProjectEditorLayout {...defaultProps} />);
+    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/file list/i);
+    expect(mockExportPdf).not.toHaveBeenCalled();
+  });
+
+  test('clears the notice once a later export finds the whole document', async () => {
+    mockLoadDocument.mockResolvedValueOnce({ unreadable: ['other.adoc'], fileListRead: true });
+    render(<ProjectEditorLayout {...defaultProps} />);
+    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
+    await waitFor(() => expect(mockExportPdf).toHaveBeenCalled());
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   test('does not dispatch an export while no file is open to root it at', async () => {
@@ -575,6 +637,7 @@ describe('ProjectEditorLayout — exports', () => {
     fireEvent.click(screen.getByRole('button', { name: /export pdf/i }));
     fireEvent.click(screen.getByRole('button', { name: /export html/i }));
     await waitFor(() => expect(mockRefreshIndex).not.toHaveBeenCalled());
+    expect(mockLoadDocument).not.toHaveBeenCalled();
     expect(mockExportPdf).not.toHaveBeenCalled();
     expect(mockExportHtml).not.toHaveBeenCalled();
   });

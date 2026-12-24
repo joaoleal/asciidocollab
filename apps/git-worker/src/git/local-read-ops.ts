@@ -431,9 +431,9 @@ export class LocalReadOps {
    * `git diff --name-only -z refs/remotes/origin/<branch>..HEAD`. Purely local — no network, no
    * credential; a caller wanting a fresh comparison against the remote should fetch first.
    *
-   * When the branch has no remote-tracking ref yet (never fetched or pushed), this degrades
-   * gracefully to an empty preview (`{outgoing: [], changedPaths: []}`) rather than failing — there
-   * is nothing yet to compare against, which is not itself an error.
+   * When the branch has no remote-tracking ref yet (created here and never pushed), the preview holds
+   * the commits no `origin` remote-tracking ref contains and the paths they touch, which is what a
+   * first push would publish; it is empty for a branch without a commit.
    *
    * @param projectId - The project whose outgoing changes to preview.
    * @param input - The branch to preview.
@@ -454,9 +454,7 @@ export class LocalReadOps {
     })
       .then(() => true)
       .catch(() => false);
-    if (!hasRemoteTrackingReference) {
-      return { success: true, value: { outgoing: [], changedPaths: [] } };
-    }
+    if (!hasRemoteTrackingReference) return this.previewFirstPush(cwd);
 
     const range = `${remoteReference}..HEAD`;
     try {
@@ -474,6 +472,35 @@ export class LocalReadOps {
         success: true,
         value: { outgoing: parseLogOutput(logStdout), changedPaths: parseNameOnlyOutput(diffStdout) },
       };
+    } catch {
+      return { success: false, error: new GitCommandFailedError('The outgoing changes could not be previewed.') };
+    }
+  }
+
+  /**
+   * Previews the first push of the current branch: every commit no `origin` remote-tracking ref
+   * contains. The second `--not` restores `HEAD` itself to a positive revision.
+   *
+   * @param cwd - The project's working tree.
+   * @returns The commits (newest first) and the paths they touch; a `GitCommandFailedError` when git
+   *   cannot list them.
+   */
+  private async previewFirstPush(cwd: string): Promise<Result<GitPreviewPushResult, GitCommandFailedError>> {
+    const onNoRemoteBranch = ['--not', '--remotes=origin', '--not'];
+    try {
+      if ((await readUnbornBranch(cwd)) !== null) return { success: true, value: { outgoing: [], changedPaths: [] } };
+      const log = await runGitCommand(cwd, {
+        command: 'log',
+        flags: ['-z', `--format=${LOG_FORMAT}`, ...onNoRemoteBranch],
+        positionals: ['HEAD', '--'],
+      });
+      const paths = await runGitCommand(cwd, {
+        command: 'log',
+        flags: ['-z', '--format=', '--name-only', ...onNoRemoteBranch],
+        positionals: ['HEAD', '--'],
+      });
+      const changedPaths = [...new Set(parseNameOnlyOutput(paths.stdout))].toSorted();
+      return { success: true, value: { outgoing: parseLogOutput(log.stdout), changedPaths } };
     } catch {
       return { success: false, error: new GitCommandFailedError('The outgoing changes could not be previewed.') };
     }

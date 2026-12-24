@@ -2,6 +2,7 @@ import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { FilePath } from '../../value-objects/files/file-path';
+import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
@@ -22,8 +23,14 @@ import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
 import { FileNode } from '../../entities/file-node';
 import { Timestamps } from '../../value-objects/common/timestamps';
-import { cascadePathUpdate, buildParentPath } from './file-tree-helpers';
-import { rewriteReferencesForPathChanges, capturePathChanges, type RenderAttributesOf } from './reference-rewrite';
+import { cascadePathUpdate, buildParentPath, pathForNewName } from './file-tree-helpers';
+import {
+  rewriteReferencesForPathChanges,
+  capturePathChanges,
+  clearMainFileIfMatches,
+  type RenderAttributesOf,
+  type ReferenceWarning,
+} from './reference-rewrite';
 
 /** Moves a file or folder to a different parent folder within the same project. */
 export class MoveFileUseCase {
@@ -43,20 +50,32 @@ export class MoveFileUseCase {
     private readonly collaborativeContentReader?: CollaborativeContentReader,
     // Optional: the main file and the project-wide `imagesdir` render option, so an image reference
     // is found where it is rendered from (the main file's `:imagesdir:` reaches the files it includes).
-    private readonly projectRepo?: Pick<ProjectRepository, 'findById'>,
+    private readonly projectRepo?: Pick<ProjectRepository, 'findById' | 'save'>,
     private readonly renderConfigRepo?: Pick<ProjectRenderConfigRepository, 'findByProjectId'>,
     // Optional: the attributes a render configuration sets, so conditions on any option are decided as rendered.
     private readonly renderAttributes?: RenderAttributesOf,
   ) {}
 
-  /** Validates membership, moves the file on disk to its new parent path, and updates the database record. */
+  /**
+   * Validates membership, moves the file on disk to its new parent path, and updates the database record.
+   *
+   * @param actorId - The user who moves it.
+   * @param projectId - The project it is in.
+   * @param fileNodeId - The file or folder.
+   * @param newParentId - The folder it goes into.
+   * @param context - The request origin.
+   * @param newName - Its name there; left out, it keeps its own.
+   * @returns Where it is now and what references could not be rewritten, or why it did not move.
+   * @throws {Error} Only on a storage failure.
+   */
   async execute(
     actorId: UserId,
     projectId: ProjectId,
     fileNodeId: FileNodeId,
     newParentId: FileNodeId,
     context?: RequestContext,
-  ): Promise<Result<{ fileNodeId: FileNodeId; newPath: FilePath; mainFileCleared: boolean; referenceWarnings: string[] }, DomainError>> {
+    newName?: string,
+  ): Promise<Result<{ fileNodeId: FileNodeId; newPath: FilePath; mainFileCleared: boolean; referenceWarnings: ReferenceWarning[] }, DomainError>> {
     // Moving a file mutates the project's structure, so it requires write access
     // (editor or owner). A viewer — including every member of a read-only shared
     // project such as the bundled demo — is denied here.
@@ -89,7 +108,12 @@ export class MoveFileUseCase {
     }
 
     const parentPath = buildParentPath(newParent.path.value);
-    const newPath = FilePath.create(`${parentPath}${fileNode.name}`);
+    const name = newName ?? fileNode.name;
+    // A name the node already has is kept as it is, whatever today's rules for new names say.
+    const named: Result<FilePath, DomainError> =
+      name === fileNode.name ? { success: true, value: FilePath.create(`${parentPath}${name}`) } : pathForNewName(parentPath, name);
+    if (!named.success) return named;
+    const newPath = named.value;
 
     const moveResult = await this.fileStore.move(projectId, fileNode.path, newPath);
     if (!moveResult.success) {
@@ -100,7 +124,7 @@ export class MoveFileUseCase {
       fileNode.id,
       fileNode.projectId,
       newParentId,
-      fileNode.name,
+      name,
       fileNode.type,
       newPath,
       new Timestamps(fileNode.createdAt, new Date()),
@@ -119,7 +143,7 @@ export class MoveFileUseCase {
     // Best-effort: the move has already persisted to disk + DB, so a
     // reference-rewrite I/O failure must not fail the move — log and continue,
     // mirroring how audit-write failures are handled.
-    let referenceWarnings: string[] = [];
+    let referenceWarnings: ReferenceWarning[] = [];
     try {
       ({ warnings: referenceWarnings } = await rewriteReferencesForPathChanges(
         {
@@ -140,6 +164,13 @@ export class MoveFileUseCase {
       this.logger?.warn('Cross-file reference rewrite failed after move', { error, fileNodeId: fileNodeId.value });
     }
 
+    // A move keeps the file's identity, so a configured main file keeps pointing at it, unless its new
+    // name is no AsciiDoc document's.
+    const mainFileCleared =
+      this.projectRepo !== undefined && fileNode.type.value === 'file' && name !== fileNode.name && !isAsciiDocumentFileName(name)
+        ? await clearMainFileIfMatches(this.projectRepo, projectId, (mainFileNodeId) => mainFileNodeId.equals(fileNodeId))
+        : false;
+
     await recordAuditSuccess(this.auditLogRepo, {
       actorId,
       projectId,
@@ -150,8 +181,6 @@ export class MoveFileUseCase {
       context,
     }, this.logger);
 
-    // A move never changes the file's identity, so a configured main file keeps
-    // pointing at it — nothing to clear.
-    return { success: true, value: { fileNodeId, newPath, mainFileCleared: false, referenceWarnings } };
+    return { success: true, value: { fileNodeId, newPath, mainFileCleared, referenceWarnings } };
   }
 }

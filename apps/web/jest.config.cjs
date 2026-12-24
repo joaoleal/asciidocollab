@@ -48,7 +48,14 @@ const coveragePathIgnorePatterns = ['/node_modules/', '<rootDir>/e2e/', '<rootDi
 // suites / 18753 tests, and reported six failures that existed only in the stale copy. Silent
 // triplication that fails on code nobody edited is a hard bug to read, so exclude it everywhere.
 // (During a real Stryker run the sandbox IS the rootDir, so nothing here interferes with it.)
-const testPathIgnorePatterns = ['/node_modules/', '<rootDir>/.stryker-tmp/'];
+// The tests that put a limit on elapsed time need the machine to themselves. The gate sets this variable to
+// leave them out of its parallel run, and then runs the files of that list alone (scripts/ci/unit.sh).
+const timingTestPatterns =
+  process.env.ASCIIDOCOLLAB_TIMING_TESTS === 'separate'
+    ? require('../../scripts/ci/timing-tests.json').files['apps/web'].map((file) => `<rootDir>/${file.replaceAll('.', '\\.')}$`)
+    : [];
+
+const testPathIgnorePatterns = ['/node_modules/', '<rootDir>/.stryker-tmp/', ...timingTestPatterns];
 
 // `testPathIgnorePatterns` alone is NOT enough, and the difference is easy to miss: it stops jest
 // COLLECTING tests from the sandbox, but haste-map still SCANS it and finds a second copy of every
@@ -94,6 +101,11 @@ const collectCoverageFrom = [
 
 const config = {
   collectCoverageFrom,
+  // Jest keeps every finished suite's module context reachable, so a worker's heap only grows; run in
+  // band, the ~560 suites pass the default 2 GB heap limit near the end of a coverage run and the process
+  // dies out of memory. The worker is replaced once its heap passes this limit between suites. Jest
+  // ignores the limit under --runInBand; use --maxWorkers=1 for a serial run.
+  workerIdleMemoryLimit: '1GB',
   projects: [
     {
       displayName: 'node',

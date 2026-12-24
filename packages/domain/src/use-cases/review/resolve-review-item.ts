@@ -13,6 +13,7 @@ import { ReviewItemNotFoundError } from '../../errors/review/review-item-not-fou
 import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
 import { AUDIT_REVIEW_RESOLVED, AUDIT_REVIEW_REOPENED } from '../../audit-actions';
 import { recordAuditSuccess } from '../audit-recording';
+import { changeReviewItem } from './change-review-item';
 import { requireProjectEditor } from './review-authorization';
 
 /** Result of {@link ResolveReviewItemUseCase.execute}. */
@@ -62,27 +63,20 @@ export class ResolveReviewItemUseCase {
     );
     if (denial) return { success: false, error: denial };
 
-    const item = await this.reviewCommentRepo.findById(projectId, reviewItemId);
-    if (item === null) {
+    const found = await this.reviewCommentRepo.findById(projectId, reviewItemId);
+    if (found === null) {
       return { success: false, error: new ReviewItemNotFoundError(reviewItemId.value) };
     }
-    if (item.isTask()) {
-      return {
-        success: false,
-        error: new ReviewOperationInvalidError(`a task is ${reopen ? 'reopened' : 'resolved'} via its status`),
-      };
-    }
-    // Resolution is a thread-level concept — only a root can be resolved, never a reply.
-    if (!item.isRoot()) {
-      return {
-        success: false,
-        error: new ReviewOperationInvalidError(`only a thread root can be ${reopen ? 'reopened' : 'resolved'}`),
-      };
-    }
-
-    if (reopen) item.reopenAsComment();
-    else item.resolveAsComment(actorId);
-    await this.reviewCommentRepo.update(item);
+    const changed = await changeReviewItem(this.reviewCommentRepo, found, (item) => {
+      if (item.isTask()) return new ReviewOperationInvalidError(`a task is ${reopen ? 'reopened' : 'resolved'} via its status`);
+      // Resolution is a thread-level concept — only a root can be resolved, never a reply.
+      if (!item.isRoot()) return new ReviewOperationInvalidError(`only a thread root can be ${reopen ? 'reopened' : 'resolved'}`);
+      if (reopen) item.reopenAsComment();
+      else item.resolveAsComment(actorId);
+      return null;
+    });
+    if (!changed.success) return changed;
+    const item = changed.value;
     await recordAuditSuccess(
       this.auditLogRepo,
       {
@@ -91,7 +85,7 @@ export class ResolveReviewItemUseCase {
         action: reopen ? AUDIT_REVIEW_REOPENED : AUDIT_REVIEW_RESOLVED,
         resourceType: 'ReviewComment',
         resourceId: item.id.value,
-        metadata: { documentId: item.documentId.value },
+        metadata: { documentId: item.documentId?.value ?? null },
         context,
       },
       this.logger,

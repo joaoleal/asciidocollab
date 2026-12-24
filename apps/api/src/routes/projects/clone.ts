@@ -14,6 +14,7 @@ import {
 import type { CloneProjectDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId, requireAuth } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
+import { projectAgentsSummaryDto } from '../../lib/project-agents-summary';
 import { requestLogger } from '../../lib/request-logger';
 
 /** Longest name a copy may be given, matching what the project name itself allows. */
@@ -61,7 +62,7 @@ function mapCloneError(error: DomainError): CloneRefusal {
 /**
  * Reads the display names of a project's owners, or none if they cannot be read.
  *
- * This is the only cosmetic read in a description: everything else the body
+ * Like the agent summary, this read is cosmetic: everything else the body
  * carries is already in hand by the time it runs. A failure here therefore costs
  * the card its owner line and nothing more — the counts, the caller's role and
  * the stored row's own fields stay true — so it is logged and answered around
@@ -99,6 +100,25 @@ async function readOwnerNames(
 }
 
 /**
+ * Reads a copy's agent policy and active agents, which the dashboard's card shows.
+ *
+ * @param request - The current request, used to reach the use case and the log.
+ * @param projectId - The committed copy.
+ * @returns The summary, or undefined when it cannot be read, so the card shows no agent line.
+ */
+async function readAgentsSummary(request: FastifyRequest, projectId: ProjectId) {
+  try {
+    return projectAgentsSummaryDto(await request.server.agent.summarizeProjectAgents.execute(projectId));
+  } catch (error) {
+    requestLogger(request).warn("Could not read the finished clone's agent policy; answering without it", {
+      projectId: projectId.value,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return;
+  }
+}
+
+/**
  * Describes a project exactly as `GET /api/projects` describes one, so the copy
  * can be inserted into the dashboard's list without a second request.
  *
@@ -109,7 +129,8 @@ async function readOwnerNames(
  * Only the counts and the stored row are load-bearing enough to fail on. The
  * owner names are fetched separately and absorb their own failure, so a blip
  * while looking them up costs the description its owner list and leaves every
- * other field, the counts included, read and true.
+ * other field, the counts included, read and true. The agent summary does the
+ * same, and is left out when it cannot be read.
  *
  * @param request - The current request, used to reach the repositories.
  * @param project - The project to describe.
@@ -117,7 +138,7 @@ async function readOwnerNames(
  * @returns The project in the list route's shape.
  */
 async function describeProject(request: FastifyRequest, project: Project, actorId: UserId) {
-  const [stored, members, fileNodes] = await Promise.all([
+  const [stored, members, fileNodes, agents] = await Promise.all([
     // Described from the row as it now reads, not from the entity the clone just built in memory.
     // The two are not the same: `rootFolderId` is set on a freshly built project but has no column
     // to be stored in, so the entity reports one and every later read reports none. Describing the
@@ -126,6 +147,7 @@ async function describeProject(request: FastifyRequest, project: Project, actorI
     request.server.repos.project.findById(project.id),
     request.server.repos.projectMember.findByProjectId(project.id),
     request.server.repos.fileNode.findByProjectId(project.id),
+    readAgentsSummary(request, project.id),
   ]);
   const described = stored ?? project;
 
@@ -149,6 +171,7 @@ async function describeProject(request: FastifyRequest, project: Project, actorI
     memberCount: members.length,
     fileCount: fileNodes.filter((node) => node.type.value === 'file').length,
     role: membership?.role.value ?? 'viewer',
+    agents,
     createdAt: described.createdAt.toISOString(),
     updatedAt: described.updatedAt.toISOString(),
   };
@@ -178,6 +201,9 @@ async function describeProject(request: FastifyRequest, project: Project, actorI
  *   there will ever be — it has no column to be stored in. The entity built by
  *   the clone does carry one, and answering with it would put a value here that
  *   the dashboard's next refresh contradicts.
+ *
+ * `agents` is read again here, since a copy keeps its source's agent policy and
+ * nothing the clone returns says which; that read absorbs its own failure.
  *
  * `fileCount` is the one value that is neither known nor derivable here, and it
  * is the one field this body does not carry. `ProjectDto` declares it optional
@@ -212,6 +238,7 @@ async function describeCommittedClone(request: FastifyRequest, project: Project,
       archivedAt: project.archivedAt?.toISOString() ?? null,
       memberCount: 1,
       role: 'owner',
+      agents: await readAgentsSummary(request, project.id),
       createdAt: project.createdAt.toISOString(),
       updatedAt: project.updatedAt.toISOString(),
     };
@@ -279,6 +306,7 @@ export async function cloneRoutes(app: FastifyInstance): Promise<void> {
         request.server.stores.collaborativeContentEditor,
         request.server.repos.projectRenderConfig,
         request.server.repos.projectDictionary,
+        request.server.repos.projectAgentPolicy,
         requestLogger(request),
       );
 

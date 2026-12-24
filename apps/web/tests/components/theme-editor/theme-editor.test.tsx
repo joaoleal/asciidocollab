@@ -11,13 +11,6 @@ import { useThemePreview } from '@/components/theme-editor/use-theme-preview';
 // `use-theme-preview.test.tsx`.
 jest.mock('@/components/theme-editor/use-theme-preview', () => ({ useThemePreview: jest.fn() }));
 
-// Autosave is mocked so the persistence WIRING can be asserted without a network: what matters is
-// that every edit reaches a save, and that it is disabled wherever the collaboration server owns
-// persistence instead.
-const mockSave = jest.fn();
-const mockAutoSave = jest.fn((_options: unknown) => ({ saveState: 'saved' as const, save: mockSave }));
-jest.mock('@/hooks/use-auto-save', () => ({ useAutoSave: (options: unknown) => mockAutoSave(options) }));
-
 // Editor preferences sync to the account over `fetch`, which jsdom does not provide. The behaviour
 // under test is that this editor READS the shared preferences rather than inventing its own, so a
 // stub with recorded setters is the right level of fidelity.
@@ -61,8 +54,6 @@ jest.mock('@/components/pdf-preview-panel', () => ({
 const mockPreview = useThemePreview as jest.MockedFunction<typeof useThemePreview>;
 
 beforeEach(() => {
-  mockSave.mockReset();
-  mockAutoSave.mockClear();
   mockPreview.mockReset();
   mockPreview.mockReturnValue({ isRendering: false, diagnostics: [] });
 });
@@ -74,18 +65,12 @@ function renderEditor(overrides: Partial<React.ComponentProps<typeof ThemeEditor
       canEdit={overrides.canEdit ?? true}
       path={overrides.path ?? 'branding/corporate-theme.yml'}
       projectId={overrides.projectId ?? 'p1'}
-      fileNodeId={overrides.fileNodeId ?? 'f1'}
       collab={overrides.collab}
       connectionState={overrides.connectionState}
       collabUnavailable={overrides.collabUnavailable}
       onChange={overrides.onChange}
     />,
   );
-}
-
-/** The options the editor handed to `useAutoSave` on its most recent render. */
-function autoSaveOptions(): { enabled: boolean; projectId: string; fileNodeId: string } {
-  return mockAutoSave.mock.calls.at(-1)?.[0] as never;
 }
 
 describe('ThemeEditor', () => {
@@ -196,7 +181,7 @@ function binding(text: string) {
   const doc = new Y.Doc();
   // The same shared text key `collabExtensions` binds to, so yCollab actually populates the view.
   if (text !== '') doc.getText(COLLAB_YTEXT_KEY).insert(0, text);
-  return { doc, awareness: new Awareness(doc) };
+  return { doc, awareness: new Awareness(doc), yjsStateId: 'document-1' };
 }
 
 describe('ThemeEditor — collaboration is passed through', () => {
@@ -261,38 +246,6 @@ describe('ThemeEditor — external content changes', () => {
   });
 });
 
-describe('ThemeEditor — edits are persisted', () => {
-  it('writes through REST autosave off the collab path', () => {
-    // THE disappearing-content bug: this editor accepted edits, reported them upward and wrote
-    // nothing. A refetch — the project-wide `content-changed` bus fires on any save — then pulled the
-    // server's copy back over the author's work, and a reload lost it entirely.
-    renderEditor({ collab: null });
-    expect(autoSaveOptions().enabled).toBe(true);
-    expect(autoSaveOptions().projectId).toBe('p1');
-    expect(autoSaveOptions().fileNodeId).toBe('f1');
-  });
-
-  it('disables autosave wherever the collaboration server owns persistence', () => {
-    // Two writers for one document would fight over it.
-    renderEditor({ collab: binding('') });
-    expect(autoSaveOptions().enabled).toBe(false);
-
-    mockAutoSave.mockClear();
-    renderEditor({ collab: null, connectionState: 'connecting' });
-    expect(autoSaveOptions().enabled).toBe(false);
-
-    mockAutoSave.mockClear();
-    renderEditor({ collab: null, collabUnavailable: true });
-    expect(autoSaveOptions().enabled).toBe(false);
-  });
-
-  it('disables autosave when it has no file to write to', () => {
-    mockAutoSave.mockClear();
-    render(<ThemeEditor content="page:" canEdit path="t-theme.yml" collab={null} />);
-    expect(autoSaveOptions().enabled).toBe(false);
-  });
-});
-
 describe('ThemeEditor — content survives the collab lifecycle', () => {
   it('does not seed REST content while the document is on the collab path with no binding yet', () => {
     // A reconnecting document has no binding for that moment. Treating it as non-collaborative seeds
@@ -315,7 +268,7 @@ describe('ThemeEditor — content survives the collab lifecycle', () => {
     // looking at a blank editor until the new binding finished syncing.
     const doc = new Y.Doc();
     doc.getText(COLLAB_YTEXT_KEY).insert(0, 'page:\n  layout: landscape\n');
-    const first = { doc, awareness: new Awareness(doc) };
+    const first = { doc, awareness: new Awareness(doc), yjsStateId: 'document-1' };
     const { container, rerender } = render(
       <ThemeEditor content="" canEdit path="t-theme.yml" collab={first} />,
     );
@@ -327,7 +280,7 @@ describe('ThemeEditor — content survives the collab lifecycle', () => {
         content=""
         canEdit
         path="t-theme.yml"
-        collab={{ doc, awareness: new Awareness(doc) }}
+        collab={{ doc, awareness: new Awareness(doc), yjsStateId: 'document-1' }}
       />,
     );
     expect(container.querySelector('.cm-editor')).toBe(view);
@@ -342,7 +295,7 @@ describe('ThemeEditor — content survives the collab lifecycle', () => {
     // (which cannot duplicate — it IS what Yjs holds) makes the recreation lossless.
     const doc = new Y.Doc();
     doc.getText(COLLAB_YTEXT_KEY).insert(0, 'page:\n  layout: landscape\n');
-    const collab = { doc, awareness: new Awareness(doc) };
+    const collab = { doc, awareness: new Awareness(doc), yjsStateId: 'document-1' };
 
     const { container, rerender } = render(
       <ThemeEditor content="" canEdit path="t-theme.yml" collab={collab} connectionState="synced" />,
@@ -372,18 +325,18 @@ describe('ThemeEditor — content survives the collab lifecycle', () => {
     expect(shown()).toContain('portrait');
   });
 
-  it('treats a document with no collaborative backing as the non-collab path', () => {
+  it('shows the text of a theme with no collaborative document, and why it is read-only', () => {
     const { container } = render(
       <ThemeEditor
         content="page:\n  layout: landscape"
-        canEdit
+        canEdit={false}
         path="t-theme.yml"
         collab={null}
         collabUnavailable
       />,
     );
-    // collabUnavailable means no Yjs will ever populate it, so nothing may overwrite it either.
-    expect(container.querySelector('.cm-content')?.textContent ?? '').toBe('');
+    expect(container.querySelector('.cm-content')?.textContent ?? '').toContain('landscape');
+    expect(screen.getByTestId('collab-banner-unavailable')).toBeInTheDocument();
   });
 });
 

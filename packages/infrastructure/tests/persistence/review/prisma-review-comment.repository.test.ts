@@ -10,7 +10,7 @@ import {
   FilePath,
   Timestamps,
 } from '@asciidocollab/domain';
-import type { ReviewItemKind, ReviewItemStatus, AnchorState } from '@asciidocollab/domain';
+import type { ReviewItemKind, ReviewItemStatus, AnchorState, SuggestionDetails } from '@asciidocollab/domain';
 import { PrismaClient } from '@prisma/client';
 import { PrismaReviewCommentRepository } from '../../../src/persistence/review/prisma-review-comment.repository';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
@@ -30,7 +30,7 @@ import {
 function stubbed(): { calls: Record<string, jest.Mock>; stubRepo: PrismaReviewCommentRepository } {
   const calls = {
     create: jest.fn().mockResolvedValue(undefined),
-    update: jest.fn().mockResolvedValue(undefined),
+    updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     findFirst: jest.fn().mockResolvedValue(null),
     findMany: jest.fn().mockResolvedValue([]),
     deleteMany: jest.fn().mockResolvedValue({ count: 7 }),
@@ -322,7 +322,7 @@ describe('PrismaReviewCommentRepository', () => {
 
     const onSecond = await repo.listByProject(projectId, { documentId: second });
     expect(onSecond.map((c) => c.body)).toEqual(['on the second']);
-    expect(onSecond[0].documentId.value).toBe(second.value);
+    expect(onSecond[0].documentId?.value).toBe(second.value);
 
     const unfiltered = await repo.listByProject(projectId, {});
     expect(unfiltered.map((c) => c.body).toSorted()).toEqual(['on the first', 'on the second']);
@@ -420,6 +420,55 @@ describe('PrismaReviewCommentRepository', () => {
       const found = await repo.findById(projectId, comment.id);
       expect(found!.anchor!.state).toBe(domain);
     });
+
+    it('stores and reads back the suggestion kind as SUGGESTION', async () => {
+      const { projectId, documentId, authorId } = await setupDocument();
+      const thread = await createTestReviewComment(client, {
+        projectId: projectId.value,
+        documentId: documentId.value,
+        authorId: authorId.value,
+      });
+      const details: SuggestionDetails = {
+        operation: 'REPLACE',
+        text: 'a better passage',
+        assetId: null,
+        targetPath: null,
+        targetFileNodeId: null,
+        baseAssetSha256: null,
+        outcome: 'OUTDATED',
+        rejectReason: 'not now',
+        proposalId: null,
+        grantId: null,
+        answersThreadId: ReviewCommentId.create(thread.id),
+        requestedById: authorId,
+      };
+      const suggestion = new ReviewComment(
+        ReviewCommentId.create(randomUUID()),
+        projectId,
+        documentId,
+        null,
+        'suggestion',
+        'tighter wording',
+        authorId,
+        null,
+        null,
+        null,
+        null,
+        null,
+        new ReviewAnchor(null, { prefix: '', exact: 'passage', suffix: '' }, 5, null, 'located'),
+        new Timestamps(),
+        details,
+      );
+      await repo.create(suggestion);
+
+      const row = await client.reviewComment.findUniqueOrThrow({ where: { id: suggestion.id.value } });
+      expect(row.kind).toBe('SUGGESTION');
+
+      const found = await repo.findById(projectId, suggestion.id);
+      expect(found!.kind).toBe('suggestion');
+      expect(found!.isSuggestion()).toBe(true);
+      expect(found!.suggestion).toEqual(details);
+    });
   });
 
   it('maps a comment with neither author nor anchor to all-null columns and back', async () => {
@@ -462,11 +511,38 @@ describe('PrismaReviewCommentRepository', () => {
     const commentId = ReviewCommentId.create('33333333-3333-4333-8333-333333333333');
     const userId = UserId.create('44444444-4444-4444-8444-444444444444');
 
+    /** The suggestion columns, which only a suggestion fills. */
+    const noSuggestion = {
+      suggestionOp: null,
+      suggestionText: null,
+      suggestionAssetId: null,
+      suggestionTargetPath: null,
+      targetFileNodeId: null,
+      baseAssetSha256: null,
+      outcome: null,
+      rejectReason: null,
+      proposalId: null,
+      grantId: null,
+      answersThreadId: null,
+      requestedById: null,
+    };
+
+    /** Leaves out suggestions with what was said about them, and items whose file is gone. */
+    const discussion = {
+      documentId: { not: null },
+      kind: { not: 'SUGGESTION' },
+      OR: [{ parentId: null }, { parent: { kind: { not: 'SUGGESTION' } } }],
+    };
+
     it('scopes findById by id and project, and returns null on a miss', async () => {
       const { calls, stubRepo } = stubbed();
       expect(await stubRepo.findById(projectId, commentId)).toBeNull();
       expect(calls.findFirst).toHaveBeenCalledWith({
-        where: { id: commentId.value, projectId: projectId.value },
+        where: {
+          id: commentId.value,
+          projectId: projectId.value,
+          OR: [{ documentId: { not: null } }, { kind: 'SUGGESTION' }],
+        },
       });
     });
 
@@ -493,7 +569,7 @@ describe('PrismaReviewCommentRepository', () => {
     it('builds a project-only where clause when no filter is supplied', async () => {
       const { calls, stubRepo } = stubbed();
       await stubRepo.listByProject(projectId, {});
-      expect(calls.findMany).toHaveBeenCalledWith({ where: { projectId: projectId.value } });
+      expect(calls.findMany).toHaveBeenCalledWith({ where: { projectId: projectId.value, AND: [discussion] } });
     });
 
     it('maps every supplied filter onto its own column', async () => {
@@ -505,6 +581,7 @@ describe('PrismaReviewCommentRepository', () => {
           assigneeId: userId.value,
           status: 'IN_PROGRESS',
           documentId: documentId.value,
+          AND: [discussion],
         },
       });
     });
@@ -518,22 +595,22 @@ describe('PrismaReviewCommentRepository', () => {
 
       expect(await stubRepo.deleteByDocument(projectId, documentId)).toBe(7);
       expect(calls.deleteMany).toHaveBeenLastCalledWith({
-        where: { projectId: projectId.value, documentId: documentId.value },
+        where: { projectId: projectId.value, documentId: documentId.value, AND: [discussion] },
       });
 
       expect(await stubRepo.deleteByProject(projectId)).toBe(7);
-      expect(calls.deleteMany).toHaveBeenLastCalledWith({ where: { projectId: projectId.value } });
+      expect(calls.deleteMany).toHaveBeenLastCalledWith({ where: { projectId: projectId.value, AND: [discussion] } });
     });
 
     it('counts with the same keys it deletes with', async () => {
       const { calls, stubRepo } = stubbed();
       expect(await stubRepo.countByDocument(projectId, documentId)).toBe(4);
       expect(calls.count).toHaveBeenLastCalledWith({
-        where: { projectId: projectId.value, documentId: documentId.value },
+        where: { projectId: projectId.value, documentId: documentId.value, AND: [discussion] },
       });
 
       expect(await stubRepo.countByProject(projectId)).toBe(4);
-      expect(calls.count).toHaveBeenLastCalledWith({ where: { projectId: projectId.value } });
+      expect(calls.count).toHaveBeenLastCalledWith({ where: { projectId: projectId.value, AND: [discussion] } });
     });
 
     it('writes every column of a fully populated task', async () => {
@@ -571,6 +648,7 @@ describe('PrismaReviewCommentRepository', () => {
           authorId: userId.value,
           status: 'WONTFIX',
           assigneeId: userId.value,
+          assigneeGrantId: null,
           dueDate,
           resolvedAt,
           resolvedById: userId.value,
@@ -583,11 +661,12 @@ describe('PrismaReviewCommentRepository', () => {
           anchorState: 'SECTION',
           createdAt,
           updatedAt,
+          ...noSuggestion,
         },
       });
     });
 
-    it('collapses a reply with no anchor to nulls and keys the update by id', async () => {
+    it('collapses a reply with no anchor to nulls and stores it only over the version it was read in', async () => {
       const { calls, stubRepo } = stubbed();
       const parentId = ReviewCommentId.create('55555555-5555-4555-8555-555555555555');
       const createdAt = new Date('2026-01-02T03:04:05.000Z');
@@ -608,9 +687,9 @@ describe('PrismaReviewCommentRepository', () => {
         new Timestamps(createdAt, createdAt),
       );
 
-      await stubRepo.update(reply);
-      expect(calls.update).toHaveBeenCalledWith({
-        where: { id: commentId.value },
+      expect(await stubRepo.update(reply)).toBe(true);
+      expect(calls.updateMany).toHaveBeenCalledWith({
+        where: { id: commentId.value, projectId: projectId.value, updatedAt: createdAt, anchorLineHint: null },
         data: {
           id: commentId.value,
           projectId: projectId.value,
@@ -621,6 +700,7 @@ describe('PrismaReviewCommentRepository', () => {
           authorId: null,
           status: null,
           assigneeId: null,
+          assigneeGrantId: null,
           dueDate: null,
           resolvedAt: null,
           resolvedById: null,
@@ -633,6 +713,7 @@ describe('PrismaReviewCommentRepository', () => {
           anchorState: 'LOCATED',
           createdAt,
           updatedAt: createdAt,
+          ...noSuggestion,
         },
       });
     });
@@ -711,6 +792,18 @@ describe('PrismaReviewCommentRepository', () => {
           ReviewCommentId.create(rowId),
         ),
       ).rejects.toThrow('Unknown anchor state: FLOATING');
+    });
+
+    it('fails loudly on a comment row without a document rather than inventing one', async () => {
+      await expect(repoOver(row({ documentId: null })).findById(projectId, ReviewCommentId.create(rowId))).rejects.toThrow(
+        'must have a document',
+      );
+    });
+
+    it('fails loudly on a suggestion row without its operation', async () => {
+      await expect(
+        repoOver(row({ kind: 'SUGGESTION', suggestionOp: null, outcome: 'OPEN' })).findById(projectId, ReviewCommentId.create(rowId)),
+      ).rejects.toThrow(`Suggestion ${rowId} has no operation or outcome`);
     });
   });
 });

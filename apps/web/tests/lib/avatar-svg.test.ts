@@ -132,3 +132,26 @@ describe('a display name longer than DiceBear accepts as a seed', () => {
   });
 });
 
+
+describe('a display name a peer or a git author chose', () => {
+  // The avatar is written into the page as markup (`innerHTML`) in the remote cursor and the blame
+  // gutter, and the name comes from another person, so nothing in it may become markup.
+  const HOSTILE_NAMES = [
+    '<img src=x onerror=alert(1)>',
+    '"><script>alert(1)</script>',
+    "' onload='alert(1)",
+    '</text><script>alert(1)</script>',
+    '&lt;b&gt; & <b>',
+    '<<svg onload=alert(1)>',
+  ];
+
+  test.each(ALL_AVATAR_KEYS)('lets no name inject markup into %s', (avatarKey) => {
+    for (const name of HOSTILE_NAMES) {
+      const svg = buildAvatarSvg(avatarKey, name, 'token');
+
+      expect(svg).not.toMatch(/<(?:script|img|b)\b/i);
+      expect(svg).not.toMatch(/\son\w+=/i);
+      expect(svg.match(/<svg\b/g)).toHaveLength(1);
+    }
+  });
+});

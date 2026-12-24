@@ -31,8 +31,6 @@ export interface SelectedFile {
 export interface FileContentState {
   /** The file's text with `\n` line breaks; null while loading or on error. */
   content: string | null;
-  /** ETag from the GET /content response; null before first load or on error. */
-  etag: string | null;
   /** True while a content fetch is in-flight. */
   isLoading: boolean;
   /** Error message if the last fetch failed; null otherwise. */
@@ -44,7 +42,7 @@ export interface FileContentState {
   /**
    * Collaboration room info when the file is a collaborative document. When set,
    * the editor binds to Yjs and the REST `GET /content` fetch is skipped (the
-   * collaboration server owns load/save); `null` for assets and the legacy path.
+   * collaboration server owns load/save); `null` for a file without one.
    */
   collab: SelectedFileCollab | null;
   /**
@@ -52,16 +50,14 @@ export interface FileContentState {
    * `GET /collab`). For an AsciiDoc document or a theme, which are always collaborative, that is an
    * anomaly such as a stale or misconfigured API; any other text file (a Markdown README imported
    * from git, an uploaded `.txt`) is stored as a plain file and has none by design — the editor says
-   * which. Either way it MUST open read-only rather than silently falling back to the legacy REST
-   * autosave — uncoordinated PUTs would let two clients overwrite each other (no Yjs merge, no
-   * active-session lock).
+   * which. Either way it MUST open read-only: typing is saved through the shared document alone.
    */
   collabUnavailable: boolean;
 }
 
 const initialContentState: FileContentState = {
   content: null,
-  etag: null,
+ 
   isLoading: false,
   error: null,
   isBinary: false,
@@ -92,19 +88,17 @@ export function useFileSelection(projectId: string) {
 
       const controller = new AbortController();
       abortReference.current = controller;
-      setContentState({ content: null, etag: null, isLoading: true, error: null, isBinary: false, notFound: false, collab: null, collabUnavailable: false });
+      setContentState({ content: null, isLoading: true, error: null, isBinary: false, notFound: false, collab: null, collabUnavailable: false });
 
       // Collab path (B3/M2): if the file backs a collaborative document, the editor binds to Yjs
       // and the collaboration server owns load/save — so skip the REST content fetch entirely. A
-      // 404 (null) means a binary asset / no document → fall through to the legacy fetch below.
-      // Any OTHER failure (401/403/5xx) is NOT treated as legacy: silently opening the editable
-      // REST editor for a collaborative file would let autosave PUTs bypass the Yjs document (a
-      // split-brain write), so surface the error instead.
+      // 404 (null) means a binary asset / no document → fall through to the read-only fetch below.
+      // Any OTHER failure (401/403/5xx) says nothing about the file, so surface the error instead.
       try {
         const collab = await getCollabDocumentInfo(projectId, nodeId);
         if (controller.signal.aborted) return;
         if (collab) {
-          setContentState({ content: null, etag: null, isLoading: false, error: null, isBinary: false, notFound: false, collab, collabUnavailable: false });
+          setContentState({ content: null, isLoading: false, error: null, isBinary: false, notFound: false, collab, collabUnavailable: false });
           return;
         }
       } catch (error_) {
@@ -117,7 +111,7 @@ export function useFileSelection(projectId: string) {
         }
         setContentState({
           content: null,
-          etag: null,
+         
           isLoading: false,
           error: error_ instanceof Error ? error_.message : 'Failed to open the document.',
           isBinary: false,
@@ -138,27 +132,25 @@ export function useFileSelection(projectId: string) {
         // forbidden. Surface a `notFound` signal — no body read, no error UI — so the caller can
         // clear stale memory and fall back gracefully.
         if (!response.ok) {
-          setContentState({ content: null, etag: null, isLoading: false, error: null, isBinary: false, notFound: true, collab: null, collabUnavailable: false });
+          setContentState({ content: null, isLoading: false, error: null, isBinary: false, notFound: true, collab: null, collabUnavailable: false });
           return;
         }
 
         const contentType = response.headers.get('Content-Type') ?? '';
         if (!contentType.startsWith('text/')) {
-          setContentState({ content: null, etag: null, isLoading: false, error: null, isBinary: true, notFound: false, collab: null, collabUnavailable: false });
+          setContentState({ content: null, isLoading: false, error: null, isBinary: true, notFound: false, collab: null, collabUnavailable: false });
           return;
         }
 
-        const etag = response.headers.get('ETag');
         const text = await readContentText(response);
-        // Reaching the legacy fetch means GET /collab returned 404 (no collaborative document): a
-        // text file stored as a plain file, or an anomaly for an AsciiDoc document. Either way open
-        // it read-only (collabUnavailable) instead of enabling the clobbering legacy autosave path.
-        setContentState({ content: text, etag, isLoading: false, error: null, isBinary: false, notFound: false, collab: null, collabUnavailable: true });
+        // Getting here means GET /collab returned 404 (no collaborative document): a text file stored
+        // as a plain file, or an anomaly for an AsciiDoc document. Either way it opens read-only.
+        setContentState({ content: text, isLoading: false, error: null, isBinary: false, notFound: false, collab: null, collabUnavailable: true });
       } catch (error_) {
         if (error_ instanceof DOMException && error_.name === 'AbortError') return;
         setContentState({
           content: null,
-          etag: null,
+         
           isLoading: false,
           error: error_ instanceof Error ? error_.message : 'An error occurred.',
           isBinary: false,

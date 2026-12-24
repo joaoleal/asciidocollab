@@ -119,8 +119,8 @@ describe('useFileSelection', () => {
   });
 
   // Guard B: a TEXT file with no collaborative document (GET /collab 404) must be flagged
-  // collabUnavailable so the editor opens read-only instead of the clobbering legacy autosave path.
-  it('text file with no collab document sets collabUnavailable=true (read-only, never legacy edit)', async () => {
+  // collabUnavailable so the editor opens read-only: nothing would save an edit.
+  it('text file with no collab document sets collabUnavailable=true (read-only)', async () => {
     mockGetCollabInfo.mockResolvedValue(null); // 404 → no collaborative document
     globalThis.fetch = jest.fn().mockResolvedValue(makeFetchResponse('= Title\n\nbody', 'text/asciidoc'));
 
@@ -395,11 +395,9 @@ describe('useFileSelection — collab path (REST-skip refactor guard)', () => {
     expect(result.current.contentState.content).toBe('= Legacy');
   });
 
-  it('surfaces an error and does NOT silently open the legacy editor when collab discovery throws', async () => {
+  it('surfaces an error and does NOT silently open the file without its document when collab discovery throws', async () => {
     // A non-404 failure (401/403/5xx) means the file IS a collaborative document but we could not
-    // confirm it. Falling through to the legacy REST GET/PUT path would mount an editable editor
-    // whose autosave PUTs bypass the Yjs document — a split-brain write. So surface an error and
-    // do NOT fetch /content.
+    // confirm it. So surface an error and do NOT fetch /content.
     mockGetCollabInfo.mockRejectedValue(new Error('api down'));
     const fetchMock = jest.fn().mockResolvedValue(makeFetchResponse('= Fallback', 'text/plain'));
     globalThis.fetch = fetchMock;

@@ -101,19 +101,23 @@ describe('PersistenceExtension', () => {
       sourceDocument.getText('codemirror').insert(0, 'existing content');
       const existingState = Buffer.from(Y.encodeStateAsUpdate(sourceDocument));
 
+      // The file says something else, but this state was saved before documents kept the bytes of their
+      // file: nothing tells which is newer, so the state stays as it is, and is not seeded from the file.
       const { yjsStateStore, projectFileStore, documentRepository, fileNodeRepository } =
-        makeStores({ yjsState: existingState });
+        makeStores({ yjsState: existingState, fileContent: Buffer.from('file content') });
       const extension = new PersistenceExtension(yjsStateStore, projectFileStore, documentRepository, fileNodeRepository);
 
       const document = makeDocument();
       await extension.onLoadDocument({ documentName, document: document, context: {} } as never);
+      await extension.afterLoadDocument({ documentName, document });
 
       expect(yjsStateStore.load).toHaveBeenCalledWith(
         expect.objectContaining({ value: projectId.value }),
         expect.objectContaining({ value: yjsStateIdValue }),
       );
       expect(document.getText('codemirror').toString()).toBe('existing content');
-      expect(projectFileStore.read).not.toHaveBeenCalled();
+      expect(projectFileStore.write).not.toHaveBeenCalled();
+      expect(yjsStateStore.save).not.toHaveBeenCalled();
     });
 
     it('(b) bootstraps from file content when no Yjs state exists and immediately persists', async () => {

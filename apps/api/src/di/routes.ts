@@ -5,6 +5,7 @@ import { healthRoute } from '../routes/health';
 import { loginRoute } from '../routes/auth/login';
 import { registerRoute } from '../routes/auth/register';
 import { logoutRoute } from '../routes/auth/logout';
+import { reauthenticateRoute } from '../routes/auth/reauthenticate';
 import { meRoute } from '../routes/auth/me';
 import { passwordChangeRoute } from '../routes/auth/password/change';
 import { profileUpdateRoute } from '../routes/auth/me/profile';
@@ -22,6 +23,22 @@ import { usersInviteRoute } from '../routes/admin/users-invite';
 import { usersRoute } from '../routes/admin/users';
 import { usersAdminStatusRoute } from '../routes/admin/users-admin-status';
 import { usersRemoveRoute } from '../routes/admin/users-remove';
+import { adminAgentsRoute } from '../routes/admin/agents';
+import { projectAgentPolicyRoutes } from '../routes/projects/agent-policy';
+import { projectAgentsRoutes } from '../routes/projects/agents';
+import { agentChangeRoutes } from '../routes/projects/agent-changes';
+import { pendingActionRoutes } from '../routes/projects/pending-actions';
+import { reviewQueueRoutes, suggestionRoutes } from '../routes/projects/suggestions';
+import { notificationRoutes } from '../routes/auth/me/notifications';
+import { projectAgentEventsRoutes } from '../routes/auth/me/project-agent-events';
+import { oauthRoutes, oauthDecisionRoute } from '../routes/oauth';
+import { agentV1Routes } from '../routes/agent/v1';
+import { agentExchangeRoute } from '../routes/internal/agent-exchange';
+import { agentConnectRoute } from '../routes/auth/me/agent-connect';
+import { agentRequestRoutes } from '../routes/auth/me/agent-request';
+import { agentConsentRoutes } from '../routes/auth/me/agent-consent';
+import { ownAgentsRoutes } from '../routes/auth/me/agents';
+import { agentWaitingItemsRoutes } from '../routes/auth/me/agent-waiting-items';
 import { verifyEmailRoute } from '../routes/auth/verify-email';
 import { resendVerificationRoute } from '../routes/auth/resend-verification';
 import { openRegistrationStatusRoute } from '../routes/auth/open-registration-status';
@@ -122,6 +139,15 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // per-repository secret the git-worker registered — see the route's own docs.
   await app.register(gitWebhookRoutes);
 
+  // The authorization server's public endpoints: agents and their clients hold no session. The
+  // token endpoint authenticates its client; `authorize` sends a person to sign in first.
+  await app.register(oauthRoutes);
+
+  // The MCP server's token exchange and the agent interface: outside the browser routes, so a session never
+  // reaches them, and an unknown route to anyone without the MCP server's secret.
+  await app.register(agentExchangeRoute);
+  await app.register(agentV1Routes);
+
   // Protected routes — require authentication
   await app.register(async function protectedRoutes(scopedApp: FastifyInstance) {
     scopedApp.addHook('preHandler', requireAuth);
@@ -135,6 +161,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       innerApp.addHook('preHandler', requireEmailVerified);
       await innerApp.register(meRoute);
       await innerApp.register(passwordChangeRoute);
+      await innerApp.register(reauthenticateRoute);
       await innerApp.register(profileUpdateRoute);
       await innerApp.register(emailChangeRequestRoute);
       await innerApp.register(projectRoutes);
@@ -199,6 +226,21 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(accessDeniedRoute);
       await innerApp.register(auditLogsRoute);
       await innerApp.register(failedSignInsRoute);
+      await innerApp.register(adminAgentsRoute);
+      await innerApp.register(oauthDecisionRoute);
+      await innerApp.register(agentConsentRoutes);
+      await innerApp.register(agentConnectRoute);
+      await innerApp.register(agentRequestRoutes);
+      await innerApp.register(ownAgentsRoutes);
+      await innerApp.register(agentWaitingItemsRoutes);
+      await innerApp.register(projectAgentPolicyRoutes);
+      await innerApp.register(projectAgentsRoutes);
+      await innerApp.register(reviewQueueRoutes);
+      await innerApp.register(suggestionRoutes);
+      await innerApp.register(pendingActionRoutes);
+      await innerApp.register(agentChangeRoutes);
+      await innerApp.register(notificationRoutes);
+      await innerApp.register(projectAgentEventsRoutes);
       await innerApp.register(projectDownloadRoute);
       await innerApp.register(fileDownloadRoute);
     });

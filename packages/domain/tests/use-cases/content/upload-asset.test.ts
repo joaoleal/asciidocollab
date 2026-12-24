@@ -1,3 +1,5 @@
+import { BinaryVersionMismatchError } from '../../../src/errors/content/binary-version-mismatch';
+import { createHash } from 'node:crypto';
 import { UploadAssetUseCase } from '../../../src/use-cases/content/upload-asset';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
 import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
@@ -24,6 +26,15 @@ import { FileConflictError } from '../../../src/errors/file-tree/file-conflict';
 import { ValidationError } from '../../../src/errors/common/validation-error';
 import { UnsupportedFileNameError } from '../../../src/errors/file-tree/unsupported-file-name';
 import { SETTING_MAX_UPLOAD_SIZE_BYTES } from '../../../src/constants';
+import { UnsupportedMediaTypeError } from '../../../src/errors/content/unsupported-media-type';
+import { UploadTooLargeError } from '../../../src/errors/content/upload-too-large';
+import { Asset } from '../../../src/entities/asset';
+import { Document } from '../../../src/entities/document';
+import { DocumentId } from '../../../src/value-objects/ids/document-id';
+import { ContentId } from '../../../src/value-objects/ids/content-id';
+import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
+import { FakeMediaTypeSniffer } from '../../ports/content/fake-media-type-sniffer';
+import { FakeSvgValidator } from '../../ports/content/fake-svg-validator';
 
 const DEFAULT_MAX = 20_971_520;
 
@@ -37,6 +48,9 @@ describe('UploadAssetUseCase', () => {
   let systemSettingRepo: InMemorySystemSettingRepository;
   let auditLogRepo: InMemoryAuditLogRepository;
   let useCase: UploadAssetUseCase;
+  let sniffer: FakeMediaTypeSniffer;
+  let svgValidator: FakeSvgValidator;
+  let checks: { sniffer: FakeMediaTypeSniffer; svgValidator: FakeSvgValidator };
 
   const actorId = UserId.create('550e8400-e29b-41d4-a716-446655440001');
   const nonMemberId = UserId.create('550e8400-e29b-41d4-a716-446655440009');
@@ -53,8 +67,11 @@ describe('UploadAssetUseCase', () => {
     fileStore = new InMemoryProjectFileStore();
     systemSettingRepo = new InMemorySystemSettingRepository();
     auditLogRepo = new InMemoryAuditLogRepository();
+    sniffer = new FakeMediaTypeSniffer();
+    svgValidator = new FakeSvgValidator();
+    checks = { sniffer, svgValidator };
 
-    useCase = new UploadAssetUseCase(projectMemberRepo, fileNodeRepo, assetRepo, documentRepo, fileStore, systemSettingRepo, DEFAULT_MAX, auditLogRepo);
+    useCase = new UploadAssetUseCase(projectMemberRepo, fileNodeRepo, assetRepo, documentRepo, fileStore, systemSettingRepo, DEFAULT_MAX, auditLogRepo, checks);
 
     const project = new Project(projectId, ProjectName.create('Test'), null, [], rootFolderId);
     await projectRepo.save(project);
@@ -71,6 +88,13 @@ describe('UploadAssetUseCase', () => {
     expect(result.success).toBe(true);
   });
 
+  it('stores the digest of the uploaded bytes with the asset', async () => {
+    const result = await useCase.execute(actorId, projectId, rootFolderId, 'photo.png', MimeType.create('image/png'), smallBytes);
+    if (!result.success) throw result.error;
+    const asset = await assetRepo.findById(result.value.fileNodeId);
+    expect(asset?.sha256).toBe(createHash('sha256').update(smallBytes).digest('hex'));
+  });
+
   it('creates FileNode + Image for CSV', async () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'data.csv', MimeType.create('text/csv'), smallBytes);
     expect(result.success).toBe(true);
@@ -81,30 +105,30 @@ describe('UploadAssetUseCase', () => {
     expect(result.success).toBe(true);
   });
 
-  it('rejects bytes over the DB-configured limit with ValidationError (generic message)', async () => {
+  it('rejects bytes over the DB-configured limit, saying only that the file is too large', async () => {
     await systemSettingRepo.set(SETTING_MAX_UPLOAD_SIZE_BYTES, '50');
     const tooBig = Buffer.alloc(100, 0x00);
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'big.png', MimeType.create('image/png'), tooBig);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UploadTooLargeError);
       expect(result.error.message).not.toContain('50');
     }
   });
 
   it('rejects bytes over defaultMaxUploadSizeBytes when no DB setting', async () => {
-    const smallMax = new UploadAssetUseCase(projectMemberRepo, fileNodeRepo, assetRepo, documentRepo, fileStore, systemSettingRepo, 50, auditLogRepo);
+    const smallMax = new UploadAssetUseCase(projectMemberRepo, fileNodeRepo, assetRepo, documentRepo, fileStore, systemSettingRepo, 50, auditLogRepo, checks);
     const tooBig = Buffer.alloc(100, 0x00);
     const result = await smallMax.execute(actorId, projectId, rootFolderId, 'big.png', MimeType.create('image/png'), tooBig);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UploadTooLargeError);
     }
   });
 
   it('admin-set limit overrides the default', async () => {
     await systemSettingRepo.set(SETTING_MAX_UPLOAD_SIZE_BYTES, '200');
-    const smallDefault = new UploadAssetUseCase(projectMemberRepo, fileNodeRepo, assetRepo, documentRepo, fileStore, systemSettingRepo, 50, auditLogRepo);
+    const smallDefault = new UploadAssetUseCase(projectMemberRepo, fileNodeRepo, assetRepo, documentRepo, fileStore, systemSettingRepo, 50, auditLogRepo, checks);
     const medBytes = Buffer.alloc(150, 0x00);
     const result = await smallDefault.execute(actorId, projectId, rootFolderId, 'med.png', MimeType.create('image/png'), medBytes);
     expect(result.success).toBe(true);
@@ -167,7 +191,7 @@ describe('UploadAssetUseCase', () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'evil.bin', MimeType.create('text/html'), binary);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UnsupportedMediaTypeError);
     }
   });
 
@@ -176,7 +200,7 @@ describe('UploadAssetUseCase', () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'evil.bin', MimeType.create('text/javascript'), binary);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UnsupportedMediaTypeError);
     }
   });
 
@@ -251,7 +275,7 @@ describe('UploadAssetUseCase', () => {
     const result = await useCase.execute(actorId, projectId, rootFolderId, 'over.png', MimeType.create('image/png'), overBytes);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UploadTooLargeError);
     }
   });
 
@@ -277,6 +301,7 @@ describe('UploadAssetUseCase', () => {
       systemSettingRepo,
       50, // tiny default — any file > 50 bytes must be rejected
       auditLogRepo,
+      checks,
     );
     const tooBig = Buffer.alloc(100, 0x42);
     const result = await smallMax.execute(
@@ -289,7 +314,7 @@ describe('UploadAssetUseCase', () => {
     );
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UploadTooLargeError);
     }
   });
 
@@ -306,6 +331,7 @@ describe('UploadAssetUseCase', () => {
       systemSettingRepo,
       50,
       auditLogRepo,
+      checks,
     );
     const tooBig = Buffer.alloc(100, 0x42);
     const result = await smallMax.execute(
@@ -318,7 +344,7 @@ describe('UploadAssetUseCase', () => {
     );
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeInstanceOf(ValidationError);
+      expect(result.error).toBeInstanceOf(UploadTooLargeError);
     }
   });
 
@@ -460,6 +486,7 @@ describe('UploadAssetUseCase', () => {
       systemSettingRepo,
       DEFAULT_MAX,
       throwingAudit,
+      checks,
       logger,
     );
 
@@ -467,5 +494,130 @@ describe('UploadAssetUseCase', () => {
 
     expect(result.success).toBe(true);
     expect(logger.warn).toHaveBeenCalled();
+  });
+  describe('checking the content', () => {
+    it('refuses bytes that are not what their type says, and stores nothing', async () => {
+      sniffer.refuseType('image/png');
+      const result = await useCase.execute(actorId, projectId, rootFolderId, 'evil.png', MimeType.create('image/png'), Buffer.from([0x3C, 0x68, 0x00]));
+      expect(result).toEqual({ success: false, error: new UnsupportedMediaTypeError(['its content is not image/png']) });
+      expect(await fileNodeRepo.findByProjectId(projectId)).toHaveLength(1);
+      expect(await fileStore.read(projectId, FilePath.create('/evil.png'))).toBeNull();
+    });
+
+    it('refuses an SVG outside the safe subset with the reasons, and stores nothing', async () => {
+      const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+      const result = await useCase.execute(actorId, projectId, rootFolderId, 'chart.svg', MimeType.create('image/svg+xml'), svg);
+      expect(result).toEqual({ success: false, error: new UnsupportedMediaTypeError(['a script element']) });
+      expect(await fileStore.read(projectId, FilePath.create('/chart.svg'))).toBeNull();
+    });
+
+    it('keeps a safe SVG byte for byte', async () => {
+      const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>');
+      const result = await useCase.execute(actorId, projectId, rootFolderId, 'chart.svg', MimeType.create('image/svg+xml'), svg);
+      expect(result.success).toBe(true);
+      expect(await fileStore.read(projectId, FilePath.create('/chart.svg'))).toEqual(svg);
+      expect(svgValidator.checked).toEqual([svg.toString('utf8')]);
+    });
+
+    it('says the limit when a file is too large', async () => {
+      await systemSettingRepo.set(SETTING_MAX_UPLOAD_SIZE_BYTES, '50');
+      const result = await useCase.execute(actorId, projectId, rootFolderId, 'big.png', MimeType.create('image/png'), Buffer.alloc(51));
+      expect(result).toEqual({ success: false, error: new UploadTooLargeError(50) });
+    });
+
+    it('does not sniff editable text, which is kept as a document whatever it was declared as', async () => {
+      sniffer.refuseType('text/markdown');
+      const result = await useCase.execute(actorId, projectId, rootFolderId, 'README.md', MimeType.create('text/markdown'), Buffer.from('# Hi\n'));
+      expect(result.success).toBe(true);
+      expect(sniffer.asked).toEqual([]);
+    });
+  });
+
+  describe('replacing the bytes of a binary file', () => {
+    const imageId = FileNodeId.create('990e8400-e29b-41d4-a716-446655440005');
+    const textId = FileNodeId.create('990e8400-e29b-41d4-a716-446655440006');
+    const oldBytes = Buffer.from('old image');
+    const newBytes = Buffer.from('new image bytes');
+    const oldDigest = createHash('sha256').update(oldBytes).digest('hex');
+
+    beforeEach(async () => {
+      await fileNodeRepo.save(new FileNode(imageId, projectId, rootFolderId, 'logo.png', FileNodeType.create('file'), FilePath.create('/logo.png')));
+      await fileStore.write(projectId, FilePath.create('/logo.png'), oldBytes);
+      await assetRepo.save(new Asset(imageId, MimeType.create('image/png'), BigInt(oldBytes.length), undefined, null, oldDigest));
+      await fileNodeRepo.save(new FileNode(textId, projectId, rootFolderId, 'a.adoc', FileNodeType.create('file'), FilePath.create('/a.adoc')));
+      await documentRepo.save(new Document(DocumentId.create('990e8400-e29b-41d4-a716-446655440007'), textId, ContentId.create('990e8400-e29b-41d4-a716-446655440008'), YjsStateId.create('990e8400-e29b-41d4-a716-446655440009'), MimeType.create('text/asciidoc')));
+    });
+
+    it('writes the new bytes and records their type, size and digest', async () => {
+      const result = await useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/webp'), newBytes, oldDigest);
+      expect(result).toEqual({ success: true, value: { fileNodeId: imageId, storagePath: '/logo.png' } });
+      expect(await fileStore.read(projectId, FilePath.create('/logo.png'))).toEqual(newBytes);
+      const asset = await assetRepo.findById(imageId);
+      expect(asset?.mimeType.value).toBe('image/webp');
+      expect(asset?.sizeBytes).toBe(BigInt(newBytes.length));
+      expect(asset?.sha256).toBe(createHash('sha256').update(newBytes).digest('hex'));
+      const [entry] = await auditLogRepo.findAll();
+      expect(entry.action).toBe('file.replaced');
+      expect(entry.metadata).toEqual({ path: '/logo.png', sizeBytes: newBytes.length });
+    });
+
+    it('refuses new bytes that fail the upload checks and leaves the file as it was', async () => {
+      sniffer.refuseType('image/png');
+      const result = await useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/png'), newBytes, oldDigest);
+      expect(result).toEqual({ success: false, error: new UnsupportedMediaTypeError(['its content is not image/png']) });
+      expect(await fileStore.read(projectId, FilePath.create('/logo.png'))).toEqual(oldBytes);
+    });
+
+    it('refuses a viewer', async () => {
+      const viewerId = UserId.create('550e8400-e29b-41d4-a716-44665544000a');
+      await projectMemberRepo.addMember(new ProjectMember(projectId, viewerId, Role.create('viewer')));
+      const result = await useCase.replaceContent(viewerId, projectId, imageId, MimeType.create('image/png'), newBytes, oldDigest);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(PermissionDeniedError);
+    });
+
+    it('refuses a text file, whose changes are edits', async () => {
+      const result = await useCase.replaceContent(actorId, projectId, textId, MimeType.create('text/plain'), newBytes, oldDigest);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(ValidationError);
+    });
+
+    it('answers not found for a file of another project or none', async () => {
+      const otherProject = ProjectId.create('ff0e8400-e29b-41d4-a716-446655440099');
+      await projectMemberRepo.addMember(new ProjectMember(otherProject, actorId, Role.create('editor')));
+      const result = await useCase.replaceContent(actorId, otherProject, imageId, MimeType.create('image/png'), newBytes, oldDigest);
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBeInstanceOf(FileNodeNotFoundError);
+    });
+
+    it('refuses new bytes sent against a digest the file no longer has, naming the one it has, and leaves it as it was', async () => {
+      const result = await useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/png'), newBytes, 'f'.repeat(64));
+
+      expect(result).toEqual({ success: false, error: new BinaryVersionMismatchError(`sha256:${oldDigest}`) });
+      const asset = await assetRepo.findById(imageId);
+      expect(await fileStore.read(projectId, FilePath.create('/logo.png'))).toEqual(oldBytes);
+      expect(asset?.sha256).toBe(oldDigest);
+      expect(await auditLogRepo.findAll()).toEqual([]);
+    });
+
+    it('lets one of two replacements sent against the same digest land, refuses the other, and keeps the bytes of the one that landed', async () => {
+      const first = Buffer.from('first new image');
+      const second = Buffer.from('second new image');
+
+      const results = await Promise.all([
+        useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/png'), first, oldDigest),
+        useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/png'), second, oldDigest),
+      ]);
+
+      expect(results.filter((result) => result.success)).toHaveLength(1);
+      const refused = results.find((result) => !result.success);
+      expect(refused?.success === false ? refused.error : null).toBeInstanceOf(BinaryVersionMismatchError);
+      const landed = results[0]?.success === true ? first : second;
+      const asset = await assetRepo.findById(imageId);
+      const entries = await auditLogRepo.findAll();
+      expect(await fileStore.read(projectId, FilePath.create('/logo.png'))).toEqual(landed);
+      expect(asset?.sha256).toBe(createHash('sha256').update(landed).digest('hex'));
+      expect(entries.map((entry) => entry.action)).toEqual(['file.replaced']);
+    });
   });
 });

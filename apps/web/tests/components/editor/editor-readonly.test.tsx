@@ -14,7 +14,7 @@ function mountReadOnly(doc: Y.Doc, awareness: Awareness) {
     state: EditorState.create({
       doc: '',
       extensions: [
-        collabExtensions(doc, awareness),
+        collabExtensions(doc, awareness, 'document-1'),
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
       ],

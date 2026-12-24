@@ -98,7 +98,7 @@ test.describe('Persist & restore file selection', () => {
     await page.getByTestId('tree-node-intro.adoc').click();
     await expect(editorContent(page)).toBeVisible({ timeout: 10_000 });
 
-    // Type the document directly into the editor (drives the real auto-save path).
+    // Type the document directly into the editor (saved by the collaboration server).
     await editorContent(page).click();
     await page.keyboard.type(
       [
@@ -138,9 +138,9 @@ test.describe('Persist & restore file selection', () => {
     await expect(page.getByTestId('asciidoc-output')).toContainText('Third line is where the cursor lands.', { timeout: 15_000 });
   });
 
-  // Distinct behaviour: edits must be saved when leaving the page, not only after the autosave
-  // debounce. Navigating away immediately after typing must NOT lose the work.
-  test('saves edits made just before navigating away (faster than the autosave debounce)', async ({ page }) => {
+  // Distinct behaviour: edits must be saved when leaving the page, not only after a pause
+  // in typing. Navigating away immediately after typing must NOT lose the work.
+  test('saves edits made just before navigating away', async ({ page }) => {
     // Headroom for the collaborative Yjs re-sync after navigating back under heavy parallel load.
     test.setTimeout(75_000);
     const fileNodeId = await createTestFile(page, projectId, null, 'draft.adoc');
@@ -150,10 +150,9 @@ test.describe('Persist & restore file selection', () => {
     await page.getByTestId('tree-node-draft.adoc').click();
     await expect(editorContent(page)).toContainText('Starting point.', { timeout: 10_000 });
 
-    // Type a new line and leave the page well within the 4s autosave debounce, without waiting for
+    // Type a new line and leave the page soon after, without waiting for
     // "Saved". Give the collaborative Yjs update a brief moment to reach the server before the provider
-    // disconnects on navigation (the edit lives in the live Yjs doc, synced over the socket — not the
-    // REST autosave this test deliberately beats); under heavy parallel load that round-trip can lag.
+    // disconnects on navigation (the edit lives in the live Yjs doc, synced over the socket); under heavy parallel load that round-trip can lag.
     await editorContent(page).click();
     await page.keyboard.press('Control+End');
     await page.keyboard.type('\nLast-second edit before leaving.');

@@ -1,8 +1,9 @@
 import type { DocumentRepository } from '@asciidocollab/domain';
 import pino from 'pino';
+import { COLLAB_LOG_REDACT_PATHS } from './log-redaction.js';
 import { parseRoomName } from './server.js';
 
-const logger = pino({ redact: ['req.headers.cookie', 'req.headers.Cookie'] });
+const logger = pino({ redact: [...COLLAB_LOG_REDACT_PATHS] });
 
 interface HocuspocusServer {
   documents: Map<string, { destroy(): void }>;

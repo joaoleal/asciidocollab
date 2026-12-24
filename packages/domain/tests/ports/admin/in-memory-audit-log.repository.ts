@@ -42,13 +42,30 @@ export class InMemoryAuditLogRepository implements AuditLogRepository {
       items = items.filter((log) => log.timestamp <= filters.toDate!);
     }
     if (filters.userId) {
-      items = items.filter((log) => log.userId?.value === filters.userId);
+      items = items.filter((log) => log.userId?.value === filters.userId || (filters.includeSystem === true && log.userId === null));
     }
     if (filters.actionType) {
       items = items.filter((log) => log.action === filters.actionType);
     }
+    const { actionTypes, excludedActionTypes, projectId } = filters;
+    if (actionTypes) {
+      items = items.filter((log) => actionTypes.includes(log.action));
+    }
+    if (excludedActionTypes) {
+      items = items.filter((log) => !excludedActionTypes.includes(log.action));
+    }
+    if (projectId) {
+      items = items.filter((log) => log.projectId?.value === projectId);
+    }
+    if (filters.agentGrantId) {
+      items = items.filter(
+        (log) =>
+          (log.resourceType === 'AgentGrant' && log.resourceId === filters.agentGrantId) ||
+          log.metadata.grantId === filters.agentGrantId,
+      );
+    }
 
-    items.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+    items.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime() || b.id.value.localeCompare(a.id.value));
 
     const total = items.length;
     const start = (pagination.page - 1) * pagination.limit;

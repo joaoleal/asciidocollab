@@ -21,6 +21,18 @@ function anchorStatesEqual(previous: Map<string, AnchorState>, anchors: ThreadAn
   return anchors.every((anchor) => previous.get(anchor.id) === anchor.state);
 }
 
+/** What stands at the place of each suggestion that replaces text. */
+function currentTextsOf(anchors: ThreadAnchor[]): Map<string, string | null> {
+  const texts = new Map<string, string | null>();
+  for (const { id, currentText } of anchors) if (currentText !== undefined) texts.set(id, currentText);
+  return texts;
+}
+
+/** True when both maps hold the same texts. */
+function currentTextsEqual(a: ReadonlyMap<string, string | null>, b: ReadonlyMap<string, string | null>): boolean {
+  return a.size === b.size && [...a].every(([id, text]) => b.has(id) && b.get(id) === text);
+}
+
 /** Inputs for {@link useReviewItems}. */
 export interface UseReviewItemsOptions {
   /** The owning project id. */
@@ -62,6 +74,11 @@ export interface UseReviewItemsResult {
    * is ready) means the item has not been resolved yet.
    */
   anchorStates: Map<string, AnchorState>;
+  /**
+   * The text now at the place of each suggestion that replaces text, by its id; null when the place is
+   * gone. A suggestion whose text differs from the one it expects cannot be accepted any more.
+   */
+  currentTexts: ReadonlyMap<string, string | null>;
   /** True while a fetch is in flight. */
   loading: boolean;
   /** The last fetch error, or null. */
@@ -97,6 +114,7 @@ export function useReviewItems(options: UseReviewItemsOptions): UseReviewItemsRe
   const [threads, setThreads] = useState<ThreadDto[]>([]);
   const [ranges, setRanges] = useState<ReviewAnchorRange[]>([]);
   const [anchorStates, setAnchorStates] = useState<Map<string, AnchorState>>(new Map());
+  const [currentTexts, setCurrentTexts] = useState<ReadonlyMap<string, string | null>>(new Map());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [includeResolved, setIncludeResolved] = useState(initialIncludeResolvedReference.current);
@@ -121,6 +139,7 @@ export function useReviewItems(options: UseReviewItemsOptions): UseReviewItemsRe
           rangesReference.current = [];
           setRanges([]);
           setAnchorStates(new Map());
+          setCurrentTexts(new Map());
         }
         return;
       }
@@ -137,6 +156,8 @@ export function useReviewItems(options: UseReviewItemsOptions): UseReviewItemsRe
       setAnchorStates((previous) =>
         anchorStatesEqual(previous, anchors) ? previous : new Map(anchors.map((anchor) => [anchor.id, anchor.state])),
       );
+      const nextTexts = currentTextsOf(anchors);
+      setCurrentTexts((previous) => (currentTextsEqual(previous, nextTexts) ? previous : nextTexts));
     },
     [ydoc, findSectionRange],
   );
@@ -168,6 +189,7 @@ export function useReviewItems(options: UseReviewItemsOptions): UseReviewItemsRe
     setThreads([]);
     setRanges([]);
     setAnchorStates(new Map());
+    setCurrentTexts(new Map());
   }, [projectId, documentId]);
 
   // Initial load and re-load whenever the identity/filter/gate changes.
@@ -210,5 +232,5 @@ export function useReviewItems(options: UseReviewItemsOptions): UseReviewItemsRe
     void fetchThreads();
   }, [fetchThreads]);
 
-  return { threads, ranges, anchorStates, loading, error, refetch, includeResolved, setIncludeResolved };
+  return { threads, ranges, anchorStates, currentTexts, loading, error, refetch, includeResolved, setIncludeResolved };
 }

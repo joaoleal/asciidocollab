@@ -66,6 +66,7 @@ function buildApp(auditSave: jest.Mock, logger: FastifyBaseLogger) {
     passwordHasher: { hash: jest.fn().mockResolvedValue('new-hash'), verify: jest.fn().mockResolvedValue(false) },
     tokenGenerator: { hashToken: jest.fn().mockReturnValue(TOKEN_HASH) },
   });
+  decorateApp(app, 'agent', { endAgentGrant: { revokeAllForUser: jest.fn().mockResolvedValue([]) } });
   app.register(passwordResetRoute);
   return app;
 }

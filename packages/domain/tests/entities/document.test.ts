@@ -38,6 +38,16 @@ describe('Document entity', () => {
     expect(document2.mimeType.value).toBe('text/markdown');
   });
 
+  test('records a type a browser could run as a page as plain text, whoever builds it', () => {
+    const document = new Document(documentId, fileNodeId, contentId, yjsStateId, MimeType.create('text/xml'));
+    expect(document.mimeType.value).toBe('text/plain');
+  });
+
+  test('keeps the instance of a type that is already one a document may have', () => {
+    const mimeType = MimeType.create('text/csv');
+    expect(new Document(documentId, fileNodeId, contentId, yjsStateId, mimeType).mimeType).toBe(mimeType);
+  });
+
   test('two documents can share the same fileNodeId', () => {
     const document1 = new Document(documentId, fileNodeId, contentId, yjsStateId, MimeType.create('text/asciidoc'));
     const document2 = new Document(

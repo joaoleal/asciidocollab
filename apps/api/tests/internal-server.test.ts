@@ -30,7 +30,7 @@ function buildDeps(internalTls: { cert: string; key: string; clientCa: string })
     projectMember: { findByCompositeKey: jest.fn(async () => null) },
   });
   decorateApp(carrier, 'services', {});
-  decorateApp(carrier, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn() });
+  decorateApp(carrier, 'fileTreeEventBus', { emit: jest.fn(), subscribe: jest.fn(), subscribeAll: jest.fn() });
 
   return {
     prisma: carrier.prisma,

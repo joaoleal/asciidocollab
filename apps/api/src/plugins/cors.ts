@@ -9,7 +9,10 @@ async function corsPlugin(app: FastifyInstance): Promise<void> {
     origin: origins.length > 0 ? origins : false,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    // A text save names the version it was made against, and the content routes answer the version of
+    // the text they serve or saved, which a page on another origin reads only when it is exposed.
+    allowedHeaders: ['Content-Type', 'Authorization', 'If-Text-Version'],
+    exposedHeaders: ['Text-Version'],
   });
 }
 

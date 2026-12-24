@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg"><use href="#a"><set attributeName="href" to="javascript:alert(1)"/></use><rect id="a" width="1" height="1"/></svg>

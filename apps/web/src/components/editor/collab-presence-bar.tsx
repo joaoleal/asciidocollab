@@ -2,6 +2,9 @@
 
 import { useState } from 'react';
 import { useCollabPresence, type AwarenessLike, type ParticipantPresence } from '@/hooks/use-collab-presence';
+import { useAgentsAtWork } from '@/hooks/use-agents-at-work';
+import { activityWords } from '@/components/agents/agent-activity-words';
+import { AgentBadge } from '@/components/agents/agent-badge';
 import { ParticipantAvatar } from '@/components/collab/participant-avatar';
 import { useLingeringParticipants } from '@/hooks/use-lingering-participants';
 import { cn } from '@/lib/utilities';
@@ -48,10 +51,11 @@ function useRoomKey(awareness: AwarenessLike | null): number {
 
 /**
  * Shows the other collaborators currently in the document: one chip per
- * distinct user with their DiceBear avatar, plus a count. A collaborator stays
- * for a few seconds after leaving, so a dropped connection does not flicker.
- * Renders nothing when alone or off the collab path. Opening another document
- * starts afresh: nobody from the previous one lingers, as if they had just left.
+ * distinct user with their DiceBear avatar, one badge per agent at work, plus a
+ * count. A collaborator stays for a few seconds after leaving, so a dropped
+ * connection does not flicker. Renders nothing when alone or off the collab path.
+ * Opening another document starts afresh: nobody from the previous one lingers,
+ * as if they had just left.
  */
 export function CollabPresenceBar({ awareness }: CollabPresenceBarProperties) {
   return <RoomPresence key={useRoomKey(awareness)} awareness={awareness} />;
@@ -60,9 +64,11 @@ export function CollabPresenceBar({ awareness }: CollabPresenceBarProperties) {
 /** The presence of one room; it is mounted anew for each room, so nothing carries over. */
 function RoomPresence({ awareness }: CollabPresenceBarProperties) {
   const shown = useLingeringParticipants(useCollabPresence(awareness));
-  const staying = shown.filter((entry) => !entry.leaving).length;
+  // An agent with several edit sessions here is one agent; its latest says what it does.
+  const agents = new Map(useAgentsAtWork(awareness).map((agent) => [JSON.stringify([agent.user.agentName, agent.user.onBehalfOf]), agent]));
+  const present = shown.filter((entry) => !entry.leaving).length + agents.size;
 
-  if (shown.length === 0) return null;
+  if (shown.length + agents.size === 0) return null;
 
   return (
     <div
@@ -73,10 +79,13 @@ function RoomPresence({ awareness }: CollabPresenceBarProperties) {
       {shown.map(({ participant, leaving }) => (
         <ParticipantChip key={participant.userId} participant={participant} leaving={leaving} />
       ))}
+      {[...agents].map(([key, { user, activity }]) => (
+        <AgentBadge key={key} agentName={user.agentName} userName={user.onBehalfOf} doing={activityWords(activity)} />
+      ))}
       {/* While the last collaborator fades out, nobody is left to count. */}
-      {staying > 0 && (
+      {present > 0 && (
         <span data-testid="collab-presence-count" className="ml-1 text-xs tabular-nums">
-          {staying}
+          {present}
         </span>
       )}
     </div>

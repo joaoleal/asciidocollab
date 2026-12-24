@@ -1,4 +1,5 @@
 import convict from 'convict';
+import { DEFAULT_MAX_JOURNAL_BYTES_PER_DOCUMENT } from '@asciidocollab/infrastructure';
 import { COLLAB_INTERNAL_PORT_DEFAULT, COLLAB_CONTENT_CHANGED_PATH } from '@asciidocollab/shared';
 
 /** Builds a convict format that rejects anything other than a positive integer (>= 1). */
@@ -39,6 +40,10 @@ export interface CollabConfig {
   contentChangedDebounceMs: number;
   /** Orphaned-room watchdog polling interval in milliseconds. */
   watchdogIntervalMs: number;
+  /** How often, in milliseconds, unused revision journals are released. */
+  journalReleaseIntervalMs: number;
+  /** Bytes one document's revision journal may hold before its oldest revisions are dropped. */
+  journalMaxBytesPerDocument: number;
   /** Comma-separated list of allowed WebSocket-handshake Origins, used instead of the site address; empty means that address alone. */
   allowedOrigins: string;
   /** Address people open the app on (shared with apps/api); the allowed Origin unless a list is given. */
@@ -144,6 +149,18 @@ export function createCollabConfig() {
       format: positiveInteger('watchdogIntervalMs'),
       default: 30_000,
       env: 'ASCIIDOCOLLAB_COLLAB_WATCHDOG_INTERVAL_MS',
+    },
+    journalReleaseIntervalMs: {
+      doc: 'How often, in milliseconds, the revision journals of documents no longer loaded or used by an agent are released, and agents that went silent and claims that lapsed stop being shown.',
+      format: positiveInteger('journalReleaseIntervalMs'),
+      default: 10_000,
+      env: 'ASCIIDOCOLLAB_COLLAB_JOURNAL_RELEASE_INTERVAL_MS',
+    },
+    journalMaxBytesPerDocument: {
+      doc: 'Bytes one document\'s revision journal may hold in memory before its oldest revisions are dropped; an agent that far behind reads the file again.',
+      format: positiveInteger('journalMaxBytesPerDocument'),
+      default: DEFAULT_MAX_JOURNAL_BYTES_PER_DOCUMENT,
+      env: 'ASCIIDOCOLLAB_COLLAB_JOURNAL_MAX_BYTES_PER_DOCUMENT',
     },
     allowedOrigins: {
       doc: 'Comma-separated list of allowed WebSocket-handshake Origins, used instead of the site address. Empty means the site address alone.',

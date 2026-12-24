@@ -57,6 +57,17 @@ describe('useGitAutoRefresh — content changes', () => {
     expect(capturedProjectId).toBe('proj1');
   });
 
+  test('refreshes once shortly after an agent wrote files', () => {
+    const onRefresh = jest.fn();
+    renderHook(() => useGitAutoRefresh({ projectId: 'proj1', enabled: true, onRefresh }));
+    act(() => {
+      for (const fileNodeId of ['n1', 'n2']) capturedHandlers?.onAgentFileChanged?.({ type: 'agent-file-changed', change: 'created', fileNodeId, grantId: 'g1', approved: false });
+    });
+    expect(onRefresh).not.toHaveBeenCalled();
+    act(() => jest.advanceTimersByTime(GIT_REFRESH_TREE_SETTLE_MS));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
   test('refreshes at once when a git operation finished, and on return when the tab was hidden', () => {
     const onRefresh = jest.fn();
     renderHook(() => useGitAutoRefresh({ projectId: 'proj1', enabled: true, onRefresh }));

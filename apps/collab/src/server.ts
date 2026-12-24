@@ -11,11 +11,12 @@ import { YjsStateId, ProjectId, DocumentId } from '@asciidocollab/domain';
 import type { Result } from '@asciidocollab/domain';
 import { PRESENCE_ROOM_PREFIX, isPresenceRoom, parseContentRoom } from '@asciidocollab/shared';
 import pino from 'pino';
+import { COLLAB_LOG_REDACT_PATHS } from './log-redaction.js';
 import { UnloadGuardExtension } from './extensions/unload-guard.js';
 import { AwarenessGuardExtension } from './extensions/awareness-guard.js';
 import { RoomSessions } from './room-sessions.js';
 
-const defaultLogger = pino({ redact: ['req.headers.cookie', 'req.headers.Cookie'] });
+const defaultLogger = pino({ redact: [...COLLAB_LOG_REDACT_PATHS] });
 
 /** The single document lookup the session-lifecycle hooks need (ISP: narrower than DocumentRepository). */
 export type DocumentByYjsStateLookup = Pick<DocumentRepository, 'findByYjsStateId'>;

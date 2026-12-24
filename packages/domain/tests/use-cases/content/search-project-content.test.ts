@@ -112,6 +112,22 @@ describe('SearchProjectContentUseCase', () => {
     expect(skippedFiles).toBe(0);
   });
 
+  it('never reads a file the path filter refuses', async () => {
+    await seedFile(alphaId, 'alpha.adoc', 'foo here\n');
+    await seedFile(betaId, 'beta.adoc', 'foo there\n');
+    const seen: string[] = [];
+    const includePath = (path: string): boolean => {
+      seen.push(path);
+      return path === '/alpha.adoc';
+    };
+
+    const result = await build().execute(memberId, projectId, { query: literal('foo'), limits: LIMITS, includePath });
+    if (!result.success) throw result.error;
+    expect(result.value.groups.map((g) => g.path)).toEqual(['alpha.adoc']);
+    expect(result.value.totalMatches).toBe(1);
+    expect(seen.toSorted()).toEqual(['/alpha.adoc', '/beta.adoc']);
+  });
+
   it('locates matches with line/column/lineText for navigation', async () => {
     await seedFile(alphaId, 'alpha.adoc', 'first line\nsecond has foo in it\n');
     const result = await build().execute(memberId, projectId, { query: literal('foo'), limits: LIMITS });

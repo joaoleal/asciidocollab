@@ -6,8 +6,8 @@ export interface ServerApiConfig {
   port: number;
   /** Host to bind the HTTP server. */
   host: string;
-  /** Trust X-Forwarded-For headers from reverse proxy. */
-  trustProxy: boolean;
+  /** Whose `X-Forwarded-*` headers to believe: everyone, no one, or only callers from these addresses and ranges. */
+  trustProxy: boolean | string[];
   /** Comma-separated list of allowed CORS origins. */
   corsOrigins: string;
   /** Base URL for frontend (used in password reset links). */
@@ -31,8 +31,8 @@ export const apiSchema: convict.Schema<ServerApiConfig> = {
     env: 'ASCIIDOCOLLAB_API_HOST',
   },
   trustProxy: {
-    doc: 'Trust X-Forwarded-For headers from reverse proxy.',
-    format: Boolean,
+    doc: 'Whose X-Forwarded-* headers to believe: true (every caller), false (none), or the comma-separated addresses and CIDR ranges of the proxies in front of the API.',
+    format: 'trust-proxy',
     default: false,
     env: 'ASCIIDOCOLLAB_API_TRUST_PROXY',
   },

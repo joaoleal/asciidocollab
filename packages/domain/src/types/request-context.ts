@@ -11,4 +11,18 @@ export interface RequestContext {
   readonly ipAddress?: string;
   /** Client identifier (user-agent) of the request, when available. */
   readonly userAgent?: string;
+  /** Set when an agent's request reached the agent interface through the MCP server of this instance. */
+  readonly via?: 'mcp';
+  /** The agent that made the request, for every audit entry the request leads to; absent for a person. */
+  readonly agent?: ActingAgent;
+}
+
+/** The agent behind a request, as the audit log names it. */
+export interface ActingAgent {
+  /** The grant it acts under. */
+  readonly grantId: string;
+  /** Its registered client's id. */
+  readonly clientId: string;
+  /** The name its client goes by. */
+  readonly agentName: string;
 }

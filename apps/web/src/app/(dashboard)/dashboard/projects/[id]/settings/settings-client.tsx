@@ -37,6 +37,7 @@ import {
 } from "@/components/render-config-settings";
 import { ExtensionsSection } from "@/components/settings/extensions-section";
 import { RepositorySection } from "@/components/git/repository-section";
+import { AgentPolicySection } from "@/components/agents/agent-policy-section";
 import { GitignoreSection } from "@/components/git/gitignore-section";
 import { SectionNav } from "@/components/settings/section-nav";
 import {
@@ -230,6 +231,7 @@ function SectionedSettings({
             />
           </>
         )}
+        {section === "agents" && isOwner && <AgentPolicySection projectId={project.id} canEdit={!isArchived} />}
         {section === "danger" && isOwner && <DangerSection project={project} router={router} />}
       </div>
 

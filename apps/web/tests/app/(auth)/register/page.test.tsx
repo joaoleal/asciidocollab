@@ -34,6 +34,10 @@ jest.mock('@/lib/api', () => ({
   },
 }));
 
+jest.mock('@/lib/api/forwarded-client', () => ({
+  forwardedClientHeaders: jest.fn().mockResolvedValue({ 'X-Forwarded-For': '203.0.113.7' }),
+}));
+
 jest.mock('@/lib/auth', () => ({
   getSession: jest.fn().mockResolvedValue(null),
 }));
@@ -308,6 +312,16 @@ describe('RegisterPage redirect behavior', () => {
     await RegisterPage();
 
     expect(redirect).toHaveBeenCalledWith('/login');
+  });
+
+  test('asks for the registration status on behalf of the visitor, not the web server', async () => {
+    (authApi.setupStatus as jest.Mock).mockResolvedValue({ configured: true, passwordPolicy: defaultPolicy });
+    (getSession as jest.Mock).mockResolvedValue(null);
+    (adminApi.getOpenRegistrationStatus as jest.Mock).mockResolvedValue({ openRegistration: true });
+
+    await RegisterPage();
+
+    expect(adminApi.getOpenRegistrationStatus).toHaveBeenCalledWith({ 'X-Forwarded-For': '203.0.113.7' });
   });
 
   test('falls back to closed registration when the status lookup fails', async () => {

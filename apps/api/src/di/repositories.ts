@@ -13,6 +13,7 @@ import {
   PrismaAssetRepository,
   PrismaAuditLogRepository,
   PrismaAuthAttemptTelemetryRepository,
+  PrismaExpiredRecords,
   PrismaPasswordResetTokenRepository,
   PrismaEmailChangeTokenRepository,
   PrismaUserInvitationRepository,
@@ -26,6 +27,7 @@ import {
   PrismaReviewReactionRepository,
   PrismaProjectRenderConfigRepository,
   PrismaProjectDictionaryRepository,
+  PrismaProjectAgentPolicyRepository,
   PrismaIgnoredLintRepository,
 } from '@asciidocollab/infrastructure';
 import type { AppContainer } from '..';
@@ -51,6 +53,7 @@ export function createRepositories(prisma: PrismaClient): AppContainer['repos'] 
     template: new PrismaTemplateRepository(prisma),
     asset: new PrismaAssetRepository(prisma),
     auditLog: new PrismaAuditLogRepository(prisma),
+    expiredRecords: new PrismaExpiredRecords(prisma),
     authAttemptTelemetry: new PrismaAuthAttemptTelemetryRepository(prisma),
     passwordResetToken: new PrismaPasswordResetTokenRepository(prisma),
     emailChangeToken: new PrismaEmailChangeTokenRepository(prisma),
@@ -65,6 +68,7 @@ export function createRepositories(prisma: PrismaClient): AppContainer['repos'] 
     reviewReaction: new PrismaReviewReactionRepository(prisma),
     projectRenderConfig: new PrismaProjectRenderConfigRepository(prisma),
     projectDictionary: new PrismaProjectDictionaryRepository(prisma),
+    projectAgentPolicy: new PrismaProjectAgentPolicyRepository(prisma),
     ignoredLint: new PrismaIgnoredLintRepository(prisma),
   };
 }

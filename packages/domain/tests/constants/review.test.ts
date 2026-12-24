@@ -8,6 +8,7 @@ import {
   isReviewItemKind,
   isReviewItemStatus,
   isResolvedStatus,
+  isDiscussionItemKind,
 } from '../../src/constants/review';
 
 describe('review constants', () => {
@@ -16,7 +17,7 @@ describe('review constants', () => {
   });
 
   it('lists the kinds, statuses and anchor states the domain recognises', () => {
-    expect(REVIEW_ITEM_KINDS).toEqual(['comment', 'task']);
+    expect(REVIEW_ITEM_KINDS).toEqual(['comment', 'task', 'suggestion']);
     expect(REVIEW_ITEM_STATUSES).toEqual(['open', 'in_progress', 'resolved', 'wontfix']);
     expect(ANCHOR_STATES).toEqual(['located', 'section', 'detached']);
     expect(RESOLVED_TASK_STATUSES).toEqual(['resolved', 'wontfix']);
@@ -31,7 +32,7 @@ describe('isReviewItemKind', () => {
   });
 
   it('rejects an unknown token', () => {
-    expect(isReviewItemKind('suggestion')).toBe(false);
+    expect(isReviewItemKind('SUGGESTION')).toBe(false);
     expect(isReviewItemKind('')).toBe(false);
     expect(isReviewItemKind('Comment')).toBe(false);
   });
@@ -72,5 +73,18 @@ describe('isResolvedStatus', () => {
   it('treats open and in-progress as unresolved', () => {
     expect(isResolvedStatus('open')).toBe(false);
     expect(isResolvedStatus('in_progress')).toBe(false);
+  });
+});
+
+describe('isDiscussionItemKind', () => {
+  it('accepts the kinds a person creates directly', () => {
+    expect(isDiscussionItemKind('comment')).toBe(true);
+    expect(isDiscussionItemKind('task')).toBe(true);
+  });
+
+  it('rejects a suggestion, which is proposed rather than created as a comment', () => {
+    expect(isDiscussionItemKind('suggestion')).toBe(false);
+    expect(isDiscussionItemKind('TASK')).toBe(false);
+    expect(isDiscussionItemKind(undefined)).toBe(false);
   });
 });

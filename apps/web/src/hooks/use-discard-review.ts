@@ -131,6 +131,7 @@ export function useDiscardReview(projectId: string, restore?: RestoreTarget): Di
     onContentChanged: recheck,
     onFileTreeEvent: recheck,
     onTreeChanged: recheck,
+    onAgentFileChanged: recheck,
     onGitStateChanged: recheck,
     // Events sent while the stream was down are gone for good, so a reconnection counts as a change.
     onConnected: recheck,

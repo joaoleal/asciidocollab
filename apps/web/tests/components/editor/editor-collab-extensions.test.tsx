@@ -15,7 +15,7 @@ function mountCollabEditor(doc: Y.Doc, awareness: Awareness) {
   document.body.append(parent);
   const view = new EditorView({
     // B3: collab editor mounts with an EMPTY doc; content arrives via Yjs.
-    state: EditorState.create({ doc: '', extensions: [collabExtensions(doc, awareness)] }),
+    state: EditorState.create({ doc: '', extensions: [collabExtensions(doc, awareness, 'document-1')] }),
     parent,
   });
   return view;

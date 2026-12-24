@@ -43,7 +43,26 @@ export { InMemorySystemSettingRepository } from './admin/in-memory-system-settin
 
 // review/
 export { InMemoryReviewCommentRepository } from './review/in-memory-review-comment.repository';
+export { InMemoryProposalRepository } from './review/in-memory-proposal.repository';
 export { InMemoryReviewReactionRepository } from './review/in-memory-review-reaction.repository';
 
 // project/
 export { InMemoryProjectRenderConfigRepository } from './project/in-memory-project-render-config.repository';
+
+// agent/
+export { InMemoryAgentClientRepository } from './agent/in-memory-agent-client.repository';
+export { InMemoryAgentGrantRepository } from './agent/in-memory-agent-grant.repository';
+export { InMemoryProjectAgentPolicyRepository } from './agent/in-memory-project-agent-policy.repository';
+export { InMemoryPendingActionRepository } from './agent/in-memory-pending-action.repository';
+export { InMemoryAgentUsageRepository } from './agent/in-memory-agent-usage.repository';
+
+// events/
+export { InMemoryProjectEventPublisher } from './events/in-memory-project-event-publisher';
+export { InMemoryStreamRegistry } from './events/in-memory-stream-registry';
+export { InMemoryProjectContentWrites } from './git/in-memory-project-content-writes';
+export { InMemoryNotificationRepository } from './notification/in-memory-notification.repository';
+
+// content/
+export { FakeMediaTypeSniffer } from './content/fake-media-type-sniffer';
+export { FakeSvgValidator } from './content/fake-svg-validator';
+export { InMemoryStagedAssetRepository, InMemoryStagedAssetStore } from './agent/in-memory-staged-asset.repository';

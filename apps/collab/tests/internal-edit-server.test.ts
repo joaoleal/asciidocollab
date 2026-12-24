@@ -4,6 +4,8 @@ import { PassThrough } from 'node:stream';
 import * as Y from 'yjs';
 import { Server as CollabServer, type Extension } from '@hocuspocus/server';
 import type { Logger } from 'pino';
+import { AgentGrantId, DeadlineExceededError, FileNodeId } from '@asciidocollab/domain';
+import type { ActiveAgent, AgentFileActivityReport, LiveDocumentKey, ProjectId } from '@asciidocollab/domain';
 import { Re2RegexEngine } from '@asciidocollab/infrastructure';
 import {
   APPLY_EDITS_PATH,
@@ -11,6 +13,8 @@ import {
   APPLY_FULL_CONTENT_PATH,
   READ_CONTENT_PATH,
   FLUSH_WRITEBACKS_PATH,
+  READ_VERSIONED_PATH,
+  AGENT_ACTIVITY_PATH,
   createApplyEditsRequestHandler,
   parseApplyEditsBody,
   parseStructuredApplyBody,
@@ -20,6 +24,8 @@ import {
   startInternalEditServer,
   type ApplyEditsHandlerDeps,
 } from '../src/internal-edit-server';
+import { AGENT_PRESENCE_PATH } from '../src/presence-endpoints';
+import { ANCHOR_PLACES_PATH } from '../src/suggestion-endpoints';
 
 const PROJECT_ID = '770e8400-e29b-41d4-a716-446655440003';
 const YJS_STATE_ID = '11111111-e29b-41d4-a716-446655440111';
@@ -50,6 +56,9 @@ interface HandlerDoubles {
   applyFullContent: jest.Mock;
   readContent: jest.Mock;
   flushWritebacks: jest.Mock;
+  readVersioned: jest.Mock;
+  listActiveAgents: jest.Mock;
+  liveEdits: ReturnType<typeof idleLiveEdits>;
   logger: { info: jest.Mock; error: jest.Mock };
   secret?: string;
 }
@@ -96,9 +105,12 @@ function handlerDoubles(): HandlerDoubles {
   return {
     applyEdits: jest.fn(async () => 3),
     applyStructuredReplacement: jest.fn(async () => 2),
-    applyFullContent: jest.fn(async () => {}),
+    applyFullContent: jest.fn(async () => ({ kind: 'applied' })),
     readContent: jest.fn(async () => 'live-text'),
     flushWritebacks: jest.fn(async () => 2),
+    readVersioned: jest.fn(async () => ({ success: true, value: { content: 'live-text', version: 1_797_768_000_000 } })),
+    listActiveAgents: jest.fn(async () => []),
+    liveEdits: idleLiveEdits(),
     logger: fakeLogger(),
   };
 }
@@ -122,6 +134,40 @@ async function handle(
   request.end(body);
   await done;
   return response;
+}
+
+const deadlineExceeded = async () => ({ success: false as const, error: new DeadlineExceededError() });
+
+// Use cases on live text, whose endpoints have tests of their own.
+function idleLiveEdits() {
+  return {
+    anchorPlaces: { execute: async () => ({ success: true as const, value: { kind: 'evaluated' as const, places: [] } }) },
+    applySuggestions: { execute: deadlineExceeded },
+    undoAcceptedChanges: { execute: deadlineExceeded },
+    applyAnchoredEdits: { execute: deadlineExceeded },
+    recordAgentFileActivity: { execute: jest.fn(async (_report: AgentFileActivityReport) => undefined) },
+    updatePresence: { execute: async () => ({ success: true as const, value: { refused: [] } }) },
+    readChanges: { execute: async () => ({ success: true as const, value: { kind: 'changes' as const, version: 1, changes: [] } }) },
+    reportSessions: { execute: deadlineExceeded },
+    readFilePresence: { execute: async () => ({ agents: [], people: [] }) },
+  };
+}
+
+// Live use cases that are never reached by the tests that start the whole server.
+function idleLive() {
+  return {
+    ...idleLiveEdits(),
+    readVersioned: { execute: jest.fn(async (_document: LiveDocumentKey) => ({ success: true as const, value: { content: '', version: 1 } })) },
+    listActiveAgents: {
+      execute: jest.fn(async (_projectId: ProjectId): Promise<readonly ActiveAgent[]> => [
+        {
+          grantId: AgentGrantId.create('550e8400-e29b-41d4-a716-446655440061'),
+          fileNodeIds: [FileNodeId.create('550e8400-e29b-41d4-a716-446655440062')],
+          lastActivityAt: new Date('2026-12-20T12:00:00.000Z'),
+        },
+      ]),
+    },
+  };
 }
 
 // A YjsStateStore stub — used by the read endpoint for dormant rooms; the apply-edits tests below
@@ -153,7 +199,10 @@ function fakeHocuspocus(initial = 'a', loadedRooms: Map<string, Y.Doc> = new Map
 }
 
 /** Stands in for the files: all of them have `\n` line breaks. */
-const plainTexts = { fileText: async (_room: string, document: Y.Doc) => document.getText('codemirror').toString() };
+const plainTexts = {
+  fileText: async (_room: string, document: Y.Doc) => document.getText('codemirror').toString(),
+  matchesFile: async () => true,
+};
 
 describe('parseApplyEditsBody', () => {
   const valid = JSON.stringify({
@@ -325,6 +374,20 @@ describe('parseApplyFullContentBody', () => {
     expect(parseApplyFullContentBody(JSON.stringify({ ...body, base: 5 }))).toBeNull();
   });
 
+  it('takes a save whose file the collaboration server writes itself, which brings no base', () => {
+    const body = { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, content: 'hello', saved: true };
+    expect(parseApplyFullContentBody(JSON.stringify(body))).toEqual(body);
+    expect(parseApplyFullContentBody(JSON.stringify({ ...body, saved: 'yes' }))).toBeNull();
+    expect(parseApplyFullContentBody(JSON.stringify({ ...body, base: '' }))).toBeNull();
+  });
+
+  it('takes the version of the text a save was made against along, and only with a save', () => {
+    const body = { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, content: 'hello', saved: true, baseVersion: 'sha256:abc' };
+    expect(parseApplyFullContentBody(JSON.stringify(body))).toEqual(body);
+    expect(parseApplyFullContentBody(JSON.stringify({ ...body, baseVersion: 5 }))).toBeNull();
+    expect(parseApplyFullContentBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, content: 'hello', baseVersion: 'sha256:abc' }))).toBeNull();
+  });
+
   // An empty target legitimately clears the document — must NOT be rejected as "missing".
   it('accepts an empty content string', () => {
     expect(
@@ -375,6 +438,7 @@ describe('internal edit server (HTTP)', () => {
     server = await startInternalEditServer({
       hocuspocus: fakeHocuspocus(),
       yjsStateStore: fakeStateStore(),
+      live: idleLive(),
       fileTexts: plainTexts,
       regexEngine,
       host: '127.0.0.1',
@@ -528,6 +592,7 @@ describe('internal edit server (HTTP)', () => {
       startInternalEditServer({
         hocuspocus: fakeHocuspocus(),
         yjsStateStore: fakeStateStore(),
+      live: idleLive(),
         fileTexts: plainTexts,
         regexEngine,
         host: '127.0.0.1',
@@ -545,6 +610,7 @@ describe('internal edit server (HTTP)', () => {
     server = await startInternalEditServer({
       hocuspocus: fakeHocuspocus('a', rooms),
       yjsStateStore: fakeStateStore(),
+      live: idleLive(),
       fileTexts: plainTexts,
       regexEngine,
       host: '127.0.0.1',
@@ -570,7 +636,7 @@ describe('internal edit server (HTTP)', () => {
   it('returns 500 when applying the edits throws', async () => {
     // openDirectConnection rejects → applyEditsToDocument throws → 500 (no secret required here).
     const hocuspocus = { openDirectConnection: jest.fn().mockRejectedValue(new Error('room boom')), documents: new Map() } as never;
-    server = await startInternalEditServer({ hocuspocus, yjsStateStore: fakeStateStore(), fileTexts: plainTexts, regexEngine, host: '127.0.0.1', port: 0, logger: silentLogger });
+    server = await startInternalEditServer({ hocuspocus, yjsStateStore: fakeStateStore(), live: idleLive(), fileTexts: plainTexts, regexEngine, host: '127.0.0.1', port: 0, logger: silentLogger });
     await waitListening(server);
     const address = server.address() as AddressInfo;
     const response = await fetch(`http://127.0.0.1:${address.port}${APPLY_EDITS_PATH}`, { method: 'POST', body });
@@ -679,6 +745,20 @@ describe('createApplyEditsRequestHandler', () => {
       yjsStateId: YJS_STATE_ID,
       content: 'new content',
     });
+  });
+
+  it('answers apply-full-content with the live version when the text moved on from the one the save was made against', async () => {
+    const doubles = handlerDoubles();
+    doubles.applyFullContent = jest.fn(async () => ({ kind: 'changed', version: 'sha256:live' }));
+    const response = await handle(
+      doubles,
+      fakeRequest('POST', APPLY_FULL_CONTENT_PATH),
+      recordingResponse(),
+      fullContentBody,
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.headers).toEqual(JSON_HEADERS);
+    expect(response.body).toBe('{"changed":true,"version":"sha256:live"}');
   });
 
   it('answers apply-full-content with a JSON error object on an invalid body', async () => {
@@ -933,6 +1013,7 @@ describe('startInternalEditServer wiring', () => {
     const server = await startInternalEditServer({
       hocuspocus: fakeHocuspocus(),
       yjsStateStore: fakeStateStore(),
+      live: idleLive(),
       fileTexts: plainTexts,
       regexEngine,
       host: '127.0.0.1',
@@ -967,6 +1048,7 @@ describe('startInternalEditServer wiring', () => {
       const server = await startInternalEditServer({
         hocuspocus: collab.hocuspocus,
         yjsStateStore: fakeStateStore(),
+      live: idleLive(),
         fileTexts: plainTexts,
         regexEngine,
         host: '127.0.0.1',
@@ -1000,6 +1082,7 @@ describe('startInternalEditServer wiring', () => {
       started = startInternalEditServer({
         hocuspocus: fakeHocuspocus(),
         yjsStateStore: fakeStateStore(),
+      live: idleLive(),
         fileTexts: plainTexts,
         regexEngine,
         host: '127.0.0.1',
@@ -1018,5 +1101,122 @@ describe('startInternalEditServer wiring', () => {
     }
     expect(started).toBeUndefined();
     expect((thrown as NodeJS.ErrnoException | undefined)?.code).toBe('ERR_OSSL_PEM_NO_START_LINE');
+  });
+});
+
+describe('agent endpoints', () => {
+  const GRANT_ID = '550e8400-e29b-41d4-a716-446655440061';
+  const FILE_ID = '550e8400-e29b-41d4-a716-446655440062';
+  const NOW = 1_797_768_000_000;
+  const readBody = JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+  const touchBody = (deadline: number) => JSON.stringify({ projectId: PROJECT_ID, touch: { grantId: GRANT_ID, fileNodeId: FILE_ID }, deadline });
+
+  it('answers read-versioned with the text and its version', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', READ_VERSIONED_PATH), recordingResponse(), readBody);
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body ?? '')).toEqual({ content: 'live-text', version: NOW });
+    expect(doubles.readVersioned).toHaveBeenCalledWith({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
+  });
+
+  it('answers read-versioned with 503 when the text kept changing under the read', async () => {
+    const doubles = handlerDoubles();
+    doubles.readVersioned = jest.fn(async () => ({ success: false, error: new Error('unavailable') }));
+    const response = await handle(doubles, fakeRequest('POST', READ_VERSIONED_PATH), recordingResponse(), readBody);
+    expect(response.statusCode).toBe(503);
+    expect(response.body).toBe('{"error":"unavailable"}');
+  });
+
+  it('refuses a read-versioned body without valid ids', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', READ_VERSIONED_PATH), recordingResponse(), JSON.stringify({ projectId: 'x' }));
+    expect(response.statusCode).toBe(400);
+    expect(doubles.readVersioned).not.toHaveBeenCalled();
+  });
+
+  it('logs and answers 500 when read-versioned throws', async () => {
+    const doubles = handlerDoubles();
+    doubles.readVersioned = jest.fn(async () => {
+      throw new Error('load failed');
+    });
+    const response = await handle(doubles, fakeRequest('POST', READ_VERSIONED_PATH), recordingResponse(), readBody);
+    expect(response.statusCode).toBe(500);
+    expect(doubles.logger.error).toHaveBeenCalled();
+  });
+
+  it("lists the project's active agents with their files and last request", async () => {
+    const doubles = handlerDoubles();
+    doubles.listActiveAgents = jest.fn(async () => [{ grantId: GRANT_ID, fileNodeIds: [FILE_ID], lastActivityAt: '2026-12-20T12:00:00.000Z' }]);
+    const response = await handle(doubles, fakeRequest('POST', AGENT_ACTIVITY_PATH), recordingResponse(), JSON.stringify({ projectId: PROJECT_ID }));
+    expect(response.statusCode).toBe(200);
+    expect(JSON.parse(response.body ?? '')).toEqual({
+      agents: [{ grantId: GRANT_ID, fileNodeIds: [FILE_ID], lastActivityAt: '2026-12-20T12:00:00.000Z' }],
+    });
+    expect(doubles.listActiveAgents).toHaveBeenCalledWith({ projectId: PROJECT_ID });
+  });
+
+  it('refuses an agent-activity body without a valid project id', async () => {
+    const doubles = handlerDoubles();
+    const response = await handle(doubles, fakeRequest('POST', AGENT_ACTIVITY_PATH), recordingResponse(), JSON.stringify({ projectId: 'p' }));
+    expect(response.statusCode).toBe(400);
+    expect(doubles.listActiveAgents).not.toHaveBeenCalled();
+  });
+
+  it('logs and answers 500 when listing the active agents fails', async () => {
+    const doubles = handlerDoubles();
+    doubles.listActiveAgents = jest.fn(async () => {
+      throw new Error('store down');
+    });
+    const response = await handle(doubles, fakeRequest('POST', AGENT_ACTIVITY_PATH), recordingResponse(), JSON.stringify({ projectId: PROJECT_ID }));
+    expect(response.statusCode).toBe(500);
+    expect(doubles.logger.error).toHaveBeenCalled();
+  });
+
+  it('logs and answers 500 when a suggestion use case fails', async () => {
+    const doubles = handlerDoubles();
+    doubles.liveEdits.anchorPlaces.execute = async () => {
+      throw new Error('store down');
+    };
+    const body = JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, baseVersion: 1, places: [] });
+    const response = await handle(doubles, fakeRequest('POST', ANCHOR_PLACES_PATH), recordingResponse(), body);
+    expect(response.statusCode).toBe(500);
+    expect(doubles.logger.error).toHaveBeenCalled();
+  });
+
+  it('passes domain ids to the live use cases', async () => {
+    const live = idleLive();
+    const server = await startInternalEditServer({
+      hocuspocus: fakeHocuspocus(),
+      yjsStateStore: fakeStateStore(),
+      live,
+      fileTexts: plainTexts,
+      regexEngine,
+      host: '127.0.0.1',
+      port: 0,
+      logger: silentLogger,
+    });
+    try {
+      const address = server.address() as AddressInfo;
+      const base = `http://127.0.0.1:${address.port}`;
+      const read = await fetch(`${base}${READ_VERSIONED_PATH}`, { method: 'POST', body: readBody });
+      expect(read.status).toBe(200);
+      const touched = await fetch(`${base}${AGENT_PRESENCE_PATH}`, { method: 'POST', body: touchBody(Date.now() + 60_000) });
+      expect(touched.status).toBe(200);
+      const readArgument = live.readVersioned.execute.mock.calls[0]?.[0];
+      expect([readArgument?.projectId.value, readArgument?.yjsStateId.value]).toEqual([PROJECT_ID, YJS_STATE_ID]);
+      const touchArgument = live.recordAgentFileActivity.execute.mock.calls[0]?.[0];
+      expect([touchArgument?.grantId.value, touchArgument?.fileNodeId?.value]).toEqual([GRANT_ID, FILE_ID]);
+      const wholeProject = JSON.stringify({ projectId: PROJECT_ID, touch: { grantId: GRANT_ID }, deadline: Date.now() + 60_000 });
+      const touchedProject = await fetch(`${base}${AGENT_PRESENCE_PATH}`, { method: 'POST', body: wholeProject });
+      expect(touchedProject.status).toBe(200);
+      expect(live.recordAgentFileActivity.execute.mock.calls[1]?.[0].fileNodeId).toBeNull();
+      const listed = await fetch(`${base}${AGENT_ACTIVITY_PATH}`, { method: 'POST', body: JSON.stringify({ projectId: PROJECT_ID }) });
+      expect(await listed.json()).toEqual({
+        agents: [{ grantId: GRANT_ID, fileNodeIds: [FILE_ID], lastActivityAt: '2026-12-20T12:00:00.000Z' }],
+      });
+      expect(live.listActiveAgents.execute.mock.calls[0]?.[0].value).toBe(PROJECT_ID);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

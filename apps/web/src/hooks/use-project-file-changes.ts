@@ -12,8 +12,8 @@ export interface ProjectFileChangeHandlers {
    */
   onFileChanged: (path: string) => void;
   /**
-   * Handles a change that may have touched any file: a git operation, a rename or move (the event does
-   * not say where the file was before), a removed folder, or an interruption of the event stream.
+   * Handles a change that may have touched any file: a git operation, an agent's file, a rename or
+   * move (the event does not say where the file was before), a removed folder, or an interruption of the event stream.
    */
   onAllFilesChanged: () => void;
 }
@@ -41,6 +41,8 @@ export function useProjectFileChanges(projectId: string, handlers: ProjectFileCh
       handlers.onAllFilesChanged();
     },
     onTreeChanged: () => handlers.onAllFilesChanged(),
+    // The event names the file by its id only, and a moved one was somewhere else before.
+    onAgentFileChanged: () => handlers.onAllFilesChanged(),
     onReconnect: () => {
       streamWasInterrupted.current = true;
     },

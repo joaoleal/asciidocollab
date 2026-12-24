@@ -1,6 +1,6 @@
 # Architecture model
 
-A [LikeC4](https://likec4.dev) model of this repository: what runs and where state lives, the twelve workspaces and how they may depend on each other, the ports and their adapters, the paths an edit, a pull and a PDF take, the production stack, and CI.
+A [LikeC4](https://likec4.dev) model of this repository: what runs and where state lives, the thirteen workspaces and how they may depend on each other, the ports and their adapters, the paths an edit, a pull, a PDF and an agent's edit take, the production stack, and CI.
 
 ## Viewing it
 
@@ -32,35 +32,55 @@ The renderer runs through `npx` at a version pinned in the `Makefile`, so nothin
 
 ## The views
 
-**What runs**
+In the order LikeC4 lists them, from overview to detail. The numbers are part of the titles; *Order of the views* below says why.
 
-- **`index`**: level 1, context. Who uses AsciiDoCollab, and what it touches from outside.
-- **`containers`** and **`state`**: level 2. Which process calls which, then which process uses which store.
-- **`production`**: the same processes as containers on one Docker host.
+**1 Overview**
 
-**The source**
+- **`index`**: C4 level 1, context. Who uses AsciiDoCollab, people and AI agents, and what it touches from outside.
+- **`layers`**: the source. The thirteen workspaces in stacked bands, outermost at the top, and every dependency between them.
+- **`containers`** and **`state`**: C4 level 2. Which process calls which, then which process uses which store.
 
-- **`layers`**: the twelve workspaces in stacked bands, outermost at the top, and every dependency between them.
-
-**Inside the apps**, level 3
+**2 Apps**, C4 level 3
 
 - **`browser`** and **`browserServers`**: the parts of the browser application, then what each asks of the servers.
 - **`api`**, **`apiUseCases`** and **`apiGit`**: who calls the API and how a change is announced, the use cases each route runs, and the git routes.
 - **`collab`**: the collaboration server.
 - **`gitWorker`**, **`gitWorkerRemote`** and **`gitWorkerPorts`**: how work comes in, how git and a git host are reached, and the ports implemented there.
+- **`mcp`**: the MCP server, which agents talk to.
 
-**Inside the packages**, level 3
+**3 Packages**, C4 level 3
 
 - **`domainAccounts`**, **`domainProjects`**, **`domainFiles`** and **`domainGit`**: the use cases and the ports they reach through.
 - **`portsDatabase`** and **`portsServices`**: the infrastructure adapter behind each port.
 - **`infrastructure`**: what those adapters reach.
 - **`asciidocPdf`**: the PDF engine.
 
-**Step by step**, as sequences: **`coEdit`**, **`renameFile`**, **`pull`**, **`remotePush`**, **`htmlPreview`** and **`exportPdf`**.
+**4 Agents**, each small enough to lay out automatically
 
-**`ci`**: which job waits for which, and which can block a merge.
+- **`agentContainers`**: how an agent, the MCP app and a member's browser reach the API.
+- **`agentUseCases`**: which route runs which use case.
+- **`agentPortsUsed`**, **`agentReviewPorts`**, **`agentSweeps`** and **`agentPortsOther`**: what the agent, review, sweep and other use cases reach.
+- **`agentPortsImplemented`** and **`agentAdaptersReach`**: the adapters behind the API-side ports, and what they reach.
+- **`agentLiveState`** and **`agentLiveAdapters`**: the live-side ports collab runs, and their adapters.
+- **`collabAgents`**: the parts of collab agents added.
+
+**5 Flows**, step by step as sequences: **`coEdit`**, **`renameFile`**, **`pull`**, **`remotePush`**, **`htmlPreview`**, **`exportPdf`**, **`agentSignInFlow`**, **`agentEditFlow`** and **`acceptSuggestionFlow`**.
+
+**6 Deployment**: **`production`**, the same processes as containers on one Docker host.
+
+**7 CI**: **`ci`**, which job waits for which, and which can block a merge.
 
 Each layer has one colour, the same in every view: apps blue, adapters green, contracts indigo, the domain red, the core brown, test tooling purple. Ports and use cases take the domain's colour, and an adapter takes the colour of the workspace it is in and has its own shape. Supporting modules are dark grey, stores teal, and things outside the repository light grey. The question mark in the corner of a view opens its key.
+
+## Order of the views
+
+Every title is `'<folder> / <number> <name>'`, as in `'2 Apps / 2.05 The API: git routes'`. LikeC4 sorts by text, so the numbers are what makes the order:
+
+- The landing page sorts all views by title and ignores folders, so the number starts with the folder's own.
+- It compares character by character, which puts `2.10` before `2.9`. Write two digits: `2.09`, `2.10`.
+- The view menu sorts folders by name, and views within a folder by their order in the source, so keep the source in the order of the numbers.
+
+To add a view, put it in the folder it belongs to, after the more general ones, and renumber those behind it. Do not start a folder for one view that fits another. Refer to a view by its id, never by its title or number: ids do not change, and the links to a view are made of them. The zoom link of an element goes to the first view `of` it in the source, so check it, and set `navigateTo`, when you move or add one. A `/` in a title starts a folder; write `\/` for a plain one.
 
 ## Rules for the diagrams
 
@@ -89,7 +109,7 @@ Nothing checks these rules for you. After an edit:
 
 ## Saved layouts
 
-Automatic layout cannot always avoid a crossing, so most views have their positions and connectors saved in `.likec4/<view>.likec4.snap`. Titles, descriptions and colours still come from the sources. `index`, `gitWorkerPorts` and the sequences are laid out automatically.
+Automatic layout cannot always avoid a crossing, so most views have their positions and connectors saved in `.likec4/<view>.likec4.snap`. Titles, descriptions and colours still come from the sources. `index`, `gitWorkerPorts`, `mcp`, the agent views and the sequences are laid out automatically.
 
 When an element or a relationship in a saved view changes:
 
@@ -104,12 +124,12 @@ When an element or a relationship in a saved view changes:
 
 The colour of a line says which workspace it leaves; the view's description lists them. The style says what kind of dependency it is:
 
-- **Solid (`depends`)**: declared in `dependencies`. There are twenty-six.
-- **Dashed, "tests only" (`devdepends`)**: declared only in `devDependencies`. There are five.
+- **Solid (`depends`)**: declared in `dependencies`. There are twenty-nine.
+- **Dashed, "tests only" (`devdepends`)**: declared only in `devDependencies`. There are six.
 
 `onion.config.json` sets what each layer may import, and `scripts/ci/architecture-guard.mjs` fails the build on anything else. Two things it does not tell you:
 
-- It covers nine of the twelve workspaces. `git-worker`, `db` and `testing` are not layers in that file, and have a dashed border here.
+- It covers ten of the thirteen workspaces. `git-worker`, `db` and `testing` are not layers in that file, and have a dashed border here.
 - `api`, `collab`, `git-worker` and `infrastructure` declare `@asciidocollab/db`, but only `testing` imports it. The others import `@prisma/client`, which that package generates.
 
 `shared` and `domain` share a band because neither may depend on the other. `shared` has to work in a browser, so it mirrors a value the domain owns instead of importing it, and a test holds the two equal.

@@ -19,6 +19,14 @@ export { UserId } from './ids/user-id';
 export { ProjectId } from './ids/project-id';
 export { FileNodeId } from './ids/file-node-id';
 export { DocumentId } from './ids/document-id';
+export { AgentClientId } from './ids/agent-client-id';
+export { AgentGrantId } from './ids/agent-grant-id';
+export { PendingActionId } from './ids/pending-action-id';
+export { StagedAssetId } from './ids/staged-asset-id';
+export { AgentEditSessionId } from './ids/agent-edit-session-id';
+export { AgentChangeMarkerId } from './ids/agent-change-marker-id';
+export { ProposalId } from './ids/proposal-id';
+export { NotificationId } from './ids/notification-id';
 export { GitRepositoryId } from './ids/git-repository-id';
 export { GitOperationId } from './ids/git-operation-id';
 export { GitConflictId } from './ids/git-conflict-id';
@@ -62,5 +70,18 @@ export { ToolbarRows } from './editor/toolbar-rows';
 export type { ToolbarRowsValue } from './editor/toolbar-rows';
 export { ReviewCommentId } from './ids/review-comment-id';
 export { ReviewReactionId } from './ids/review-reaction-id';
+export { ReviewMentionId } from './ids/review-mention-id';
+export { AgentRequestId } from './ids/agent-request-id';
 export { ReviewAnchor } from './review/review-anchor';
 export type { AnchorQuote } from './review/review-anchor';
+export {
+  REJECT_REASON_MAX_LENGTH,
+  SUGGESTION_TEXT_MAX_BYTES,
+  type SuggestionDetails,
+} from './review/suggestion-details';
+
+// agent/
+export * from './agent';
+
+// live/
+export * from './live';

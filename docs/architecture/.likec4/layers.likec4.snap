@@ -6,9 +6,9 @@
   "_stage": "layouted",
   "sourcePath": "views.c4",
   "description": {
-    "md": "Every workspace and every dependency between them, in layers: outermost at\nthe top, the innermost ring at the bottom. A line points at the workspace\nthat is depended on, down or sideways and never up.\n\n**Line style** says what kind of dependency it is:\n\n- solid: the workspace uses it (twenty-six)\n- dashed: only its tests and tooling use it (five)\n\n**Line colour** says which workspace it leaves: web blue, api orange,\ncollab purple, git-worker pink, infrastructure green, asciidoc-pdf teal,\nshared indigo, domain red, testing grey. This many lines cannot all avoid\neach other, so some cross, always at a right angle and always in different\ncolours.\n\nThe guard in CI enforces the rule for nine of the twelve. A dashed border\nmarks the three it does not cover."
+    "md": "Every workspace and every dependency between them, in layers: outermost at\nthe top, the innermost ring at the bottom. A line points at the workspace\nthat is depended on, down or sideways and never up.\n\n**Line style** says what kind of dependency it is:\n\n- solid: the workspace uses it (twenty-nine)\n- dashed: only its tests and tooling use it (six)\n\n**Line colour** says which workspace it leaves: web blue, api orange,\ncollab purple, git-worker pink, mcp yellow, infrastructure green,\nasciidoc-pdf teal, shared indigo, domain red, testing grey. This many lines cannot all avoid\neach other, so some cross, always at a right angle and always in different\ncolours.\n\nThe guard in CI enforces the rule for ten of the thirteen. A dashed border\nmarks the three it does not cover."
   },
-  "title": "The twelve workspaces, in layers",
+  "title": "The thirteen workspaces, in layers",
   "id": "layers",
   "routing": "ortho",
   "autoLayout": {
@@ -75,7 +75,8 @@
         "asciidocollab.web",
         "asciidocollab.api",
         "asciidocollab.collab",
-        "asciidocollab.gitWorker"
+        "asciidocollab.gitWorker",
+        "asciidocollab.mcp"
       ]
     },
     {
@@ -102,12 +103,12 @@
       ]
     }
   ],
-  "hash": "qDyjXJRkwIDl-wmx7V9_flkNXfH-5TlaPCuLjoD-D3M",
+  "hash": "MuxAK1tIM17iixhQHz9Yj2DyURJ9b7YTs4m4pUF9VZs",
   "bounds": {
-    "x": -270,
-    "y": -190,
-    "width": 2180,
-    "height": 1490
+    "x": -760,
+    "y": -200,
+    "width": 2670,
+    "height": 1500
   },
   "nodes": [
     {
@@ -121,7 +122,8 @@
         "asciidocollab.web",
         "asciidocollab.api",
         "asciidocollab.collab",
-        "asciidocollab.gitWorker"
+        "asciidocollab.gitWorker",
+        "asciidocollab.mcp"
       ],
       "inEdges": [],
       "outEdges": [
@@ -131,6 +133,7 @@
         "1qjxmf5",
         "16ciox0",
         "wefhpv",
+        "hb50kw",
         "1p4g5dg",
         "1fzen5v",
         "49sd9c",
@@ -138,13 +141,15 @@
         "zzoqcb",
         "1xr42b0",
         "1yelxsf",
+        "dyqe4d",
         "1c9i1v6",
         "1lmffnp",
         "1kxwwkm",
         "og4ae0",
         "guteb4",
         "q9sg7c",
-        "fj3u8w"
+        "fj3u8w",
+        "1a6ojdj"
       ],
       "level": 0,
       "depth": 1,
@@ -153,9 +158,9 @@
         "border": "solid",
         "opacity": 15
       },
-      "x": -210,
+      "x": -750,
       "y": -130,
-      "width": 2040,
+      "width": 2580,
       "height": 280,
       "labelBBox": {
         "x": 6,
@@ -258,7 +263,8 @@
         "wefhpv",
         "1fzen5v",
         "1xr42b0",
-        "1lmffnp"
+        "1lmffnp",
+        "1a6ojdj"
       ],
       "title": "collab",
       "modelRef": "asciidocollab.collab",
@@ -296,6 +302,7 @@
       "inEdges": [],
       "outEdges": [
         "1qjxmf5",
+        "hb50kw",
         "49sd9c",
         "1yelxsf",
         "1kxwwkm"
@@ -314,8 +321,7 @@
       },
       "tags": [
         "ring-delivery",
-        "unguarded",
-        "operator-supplied"
+        "unguarded"
       ],
       "notation": "App (apps/*)",
       "technology": "Node.js, git, git-lfs",
@@ -329,6 +335,43 @@
         "y": 55,
         "width": 205,
         "height": 67
+      }
+    },
+    {
+      "id": "asciidocollab.mcp",
+      "parent": "@gr1",
+      "level": 1,
+      "children": [],
+      "inEdges": [],
+      "outEdges": [
+        "dyqe4d"
+      ],
+      "title": "mcp",
+      "modelRef": "asciidocollab.mcp",
+      "shape": "rectangle",
+      "color": "delivery",
+      "style": {
+        "opacity": 12,
+        "size": "md"
+      },
+      "description": {
+        "txt": "MCP front for agents; a plain client of the agent API."
+      },
+      "tags": [
+        "ring-delivery"
+      ],
+      "notation": "App (apps/*)",
+      "technology": "MCP TypeScript SDK, Streamable HTTP, Node.js",
+      "kind": "app",
+      "x": -700,
+      "y": -80,
+      "width": 320,
+      "height": 180,
+      "labelBBox": {
+        "x": 14,
+        "y": 46,
+        "width": 292,
+        "height": 85
       }
     },
     {
@@ -351,6 +394,7 @@
         "1qjxmf5",
         "16ciox0",
         "wefhpv",
+        "hb50kw",
         "1p4g5dg",
         "1fzen5v",
         "49sd9c"
@@ -359,7 +403,8 @@
         "l6bfs",
         "n8radg",
         "ayxyul",
-        "1jaui4j"
+        "1jaui4j",
+        "fku8jj"
       ],
       "level": 0,
       "depth": 1,
@@ -368,9 +413,9 @@
         "border": "solid",
         "opacity": 15
       },
-      "x": -210,
+      "x": -750,
       "y": 250,
-      "width": 2040,
+      "width": 2580,
       "height": 280,
       "labelBBox": {
         "x": 6,
@@ -433,7 +478,8 @@
         "1tfrcnv",
         "13ntdgr",
         "n8radg",
-        "ayxyul"
+        "ayxyul",
+        "fku8jj"
       ],
       "title": "infrastructure",
       "modelRef": "asciidocollab.infrastructure",
@@ -457,9 +503,9 @@
       "width": 320,
       "height": 180,
       "labelBBox": {
-        "x": 59,
+        "x": 45,
         "y": 56,
-        "width": 202,
+        "width": 229,
         "height": 66
       }
     },
@@ -471,6 +517,7 @@
       "inEdges": [
         "16ciox0",
         "wefhpv",
+        "hb50kw",
         "1tfrcnv"
       ],
       "outEdges": [
@@ -522,6 +569,7 @@
         "zzoqcb",
         "1xr42b0",
         "1yelxsf",
+        "dyqe4d",
         "l6bfs",
         "n8radg",
         "1c9i1v6",
@@ -542,9 +590,9 @@
         "border": "solid",
         "opacity": 15
       },
-      "x": -210,
+      "x": -750,
       "y": 630,
-      "width": 2040,
+      "width": 2580,
       "height": 280,
       "labelBBox": {
         "x": 6,
@@ -606,6 +654,7 @@
         "zzoqcb",
         "1xr42b0",
         "1yelxsf",
+        "dyqe4d",
         "l6bfs",
         "n8radg"
       ],
@@ -703,6 +752,8 @@
         "1aai38o",
         "q9sg7c",
         "fj3u8w",
+        "1a6ojdj",
+        "fku8jj",
         "tqcttd",
         "1gztge0"
       ],
@@ -714,9 +765,9 @@
         "border": "solid",
         "opacity": 15
       },
-      "x": -210,
+      "x": -750,
       "y": 1010,
-      "width": 2040,
+      "width": 2580,
       "height": 280,
       "labelBBox": {
         "x": 6,
@@ -774,6 +825,8 @@
       "inEdges": [
         "q9sg7c",
         "fj3u8w",
+        "1a6ojdj",
+        "fku8jj",
         "tqcttd",
         "1gztge0"
       ],
@@ -810,147 +863,162 @@
   "edges": [
     {
       "id": "1c3fb8x",
+      "parent": null,
       "source": "asciidocollab.web",
       "target": "asciidocollab.asciidocPdf",
       "label": null,
-      "points": [
-        [
-          0,
-          100
-        ],
-        [
-          0,
-          100
-        ],
-        [
-          0,
-          292
-        ],
-        [
-          0,
-          292
-        ]
-      ],
-      "labelBBox": null,
-      "parent": null,
       "relations": [
-        "1l002xx"
+        "xnpp4o"
       ],
       "color": "fromWeb",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "njntg5",
-      "source": "asciidocollab.api",
-      "target": "asciidocollab.infrastructure",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          380,
-          80
+          0,
+          100
         ],
         [
-          380,
-          80
+          0,
+          100
         ],
         [
-          340,
-          80
+          0,
+          292
         ],
         [
-          340,
-          80
-        ],
-        [
-          340,
-          80
-        ],
-        [
-          340,
-          520
-        ],
-        [
-          340,
-          520
-        ],
-        [
-          340,
-          520
-        ],
-        [
-          940,
-          520
-        ],
-        [
-          940,
-          520
-        ],
-        [
-          940,
-          520
-        ],
-        [
-          940,
-          488
-        ],
-        [
-          940,
-          488
+          0,
+          292
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "njntg5",
       "parent": null,
+      "source": "asciidocollab.api",
+      "target": "asciidocollab.infrastructure",
+      "label": null,
       "relations": [
-        "178g56t"
+        "45325u"
       ],
       "color": "fromApi",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "185tj4y",
-      "source": "asciidocollab.collab",
-      "target": "asciidocollab.infrastructure",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          1080,
-          100
+          380,
+          80
         ],
         [
-          1080,
-          100
+          380,
+          80
         ],
         [
-          1080,
-          292
+          340,
+          80
         ],
         [
-          1080,
-          292
+          340,
+          80
+        ],
+        [
+          340,
+          80
+        ],
+        [
+          340,
+          520
+        ],
+        [
+          340,
+          520
+        ],
+        [
+          340,
+          520
+        ],
+        [
+          940,
+          520
+        ],
+        [
+          940,
+          520
+        ],
+        [
+          940,
+          520
+        ],
+        [
+          940,
+          488
+        ],
+        [
+          940,
+          488
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "185tj4y",
       "parent": null,
+      "source": "asciidocollab.collab",
+      "target": "asciidocollab.infrastructure",
+      "label": null,
       "relations": [
-        "oxok4"
+        "39cabx"
       ],
       "color": "fromCollab",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
+      "isCustomized": true,
+      "points": [
+        [
+          1080,
+          100
+        ],
+        [
+          1080,
+          100
+        ],
+        [
+          1080,
+          292
+        ],
+        [
+          1080,
+          292
+        ]
+      ],
+      "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "1qjxmf5",
+      "parent": null,
       "source": "asciidocollab.gitWorker",
       "target": "asciidocollab.infrastructure",
       "label": null,
+      "relations": [
+        "lxs6jp"
+      ],
+      "color": "fromGitWorker",
+      "line": "solid",
+      "head": "normal",
+      "kind": "depends",
+      "isCustomized": true,
       "points": [
         [
           1780,
@@ -1006,21 +1074,23 @@
         ]
       ],
       "labelBBox": null,
-      "parent": null,
-      "relations": [
-        "x6n2lv"
-      ],
-      "color": "fromGitWorker",
-      "line": "solid",
-      "head": "normal",
-      "kind": "depends",
-      "isCustomized": true
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "16ciox0",
+      "parent": null,
       "source": "asciidocollab.api",
       "target": "asciidocollab.testing",
       "label": "tests only",
+      "relations": [
+        "avdrq9"
+      ],
+      "color": "fromApi",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "devdepends",
+      "isCustomized": true,
       "points": [
         [
           540,
@@ -1045,21 +1115,23 @@
         "width": 73,
         "height": 25
       },
-      "parent": null,
-      "relations": [
-        "krhq44"
-      ],
-      "color": "fromApi",
-      "line": "dashed",
-      "head": "normal",
-      "kind": "devdepends",
-      "isCustomized": true
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "wefhpv",
+      "parent": null,
       "source": "asciidocollab.collab",
       "target": "asciidocollab.testing",
       "label": "tests only",
+      "relations": [
+        "1u5djuf"
+      ],
+      "color": "fromCollab",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "devdepends",
+      "isCustomized": true,
       "points": [
         [
           960,
@@ -1108,21 +1180,88 @@
         "width": 73,
         "height": 25
       },
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "hb50kw",
       "parent": null,
+      "source": "asciidocollab.gitWorker",
+      "target": "asciidocollab.testing",
+      "label": "tests only",
       "relations": [
-        "1qpslog"
+        "1tzwxzu"
       ],
-      "color": "fromCollab",
+      "color": "fromGitWorker",
       "line": "dashed",
       "head": "normal",
       "kind": "devdepends",
+      "points": [
+        [
+          1480,
+          100
+        ],
+        [
+          1480,
+          100
+        ],
+        [
+          1480,
+          230
+        ],
+        [
+          1480,
+          230
+        ],
+        [
+          1480,
+          230
+        ],
+        [
+          620,
+          230
+        ],
+        [
+          620,
+          230
+        ],
+        [
+          620,
+          230
+        ],
+        [
+          620,
+          292
+        ],
+        [
+          620,
+          292
+        ]
+      ],
+      "labelBBox": {
+        "x": 1488,
+        "y": 160,
+        "width": 73,
+        "height": 25
+      },
+      "controlPoints": null,
+      "isLabelCustomized": false,
       "isCustomized": true
     },
     {
       "id": "1tfrcnv",
+      "parent": "@gr2",
       "source": "asciidocollab.infrastructure",
       "target": "asciidocollab.testing",
       "label": "tests only",
+      "relations": [
+        "1tzas9c"
+      ],
+      "color": "fromInfrastructure",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "devdepends",
+      "isCustomized": true,
       "points": [
         [
           920,
@@ -1147,437 +1286,455 @@
         "width": 73,
         "height": 25
       },
-      "parent": "@gr2",
-      "relations": [
-        "bt4n61"
-      ],
-      "color": "fromInfrastructure",
-      "line": "dashed",
-      "head": "normal",
-      "kind": "devdepends",
-      "isCustomized": true
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "1p4g5dg",
+      "parent": null,
       "source": "asciidocollab.api",
       "target": "asciidocollab.db",
       "label": null,
-      "points": [
-        [
-          680,
-          -80
-        ],
-        [
-          680,
-          -80
-        ],
-        [
-          680,
-          -140
-        ],
-        [
-          680,
-          -140
-        ],
-        [
-          680,
-          -140
-        ],
-        [
-          1420,
-          -140
-        ],
-        [
-          1420,
-          -140
-        ],
-        [
-          1420,
-          -140
-        ],
-        [
-          1420,
-          320
-        ],
-        [
-          1420,
-          320
-        ],
-        [
-          1420,
-          320
-        ],
-        [
-          1452,
-          320
-        ],
-        [
-          1452,
-          320
-        ]
-      ],
-      "labelBBox": null,
-      "parent": null,
       "relations": [
-        "161pzy8"
+        "90vwah"
       ],
       "color": "fromApi",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "1fzen5v",
-      "source": "asciidocollab.collab",
-      "target": "asciidocollab.db",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          1240,
-          80
+          680,
+          -80
         ],
         [
-          1240,
-          80
+          680,
+          -80
         ],
         [
-          1400,
-          80
+          680,
+          -140
         ],
         [
-          1400,
-          80
+          680,
+          -140
         ],
         [
-          1400,
-          80
+          680,
+          -140
         ],
         [
-          1400,
-          340
+          1420,
+          -140
         ],
         [
-          1400,
-          340
+          1420,
+          -140
         ],
         [
-          1400,
-          340
+          1420,
+          -140
+        ],
+        [
+          1420,
+          320
+        ],
+        [
+          1420,
+          320
+        ],
+        [
+          1420,
+          320
         ],
         [
           1452,
-          340
+          320
         ],
         [
           1452,
-          340
+          320
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "1fzen5v",
       "parent": null,
+      "source": "asciidocollab.collab",
+      "target": "asciidocollab.db",
+      "label": null,
       "relations": [
-        "12qz38z"
+        "1bgzk15"
       ],
       "color": "fromCollab",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "49sd9c",
-      "source": "asciidocollab.gitWorker",
-      "target": "asciidocollab.db",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          1620,
-          100
+          1240,
+          80
         ],
         [
-          1620,
-          100
+          1240,
+          80
         ],
         [
-          1620,
-          292
+          1400,
+          80
         ],
         [
-          1620,
-          292
+          1400,
+          80
+        ],
+        [
+          1400,
+          80
+        ],
+        [
+          1400,
+          340
+        ],
+        [
+          1400,
+          340
+        ],
+        [
+          1400,
+          340
+        ],
+        [
+          1452,
+          340
+        ],
+        [
+          1452,
+          340
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "49sd9c",
       "parent": null,
+      "source": "asciidocollab.gitWorker",
+      "target": "asciidocollab.db",
+      "label": null,
       "relations": [
-        "azk4c"
+        "18klnt9"
       ],
       "color": "fromGitWorker",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "13ntdgr",
-      "source": "asciidocollab.infrastructure",
-      "target": "asciidocollab.db",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          1240,
-          380
+          1620,
+          100
         ],
         [
-          1240,
-          380
+          1620,
+          100
         ],
         [
-          1452,
-          380
+          1620,
+          292
         ],
         [
-          1452,
-          380
+          1620,
+          292
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "13ntdgr",
       "parent": "@gr2",
+      "source": "asciidocollab.infrastructure",
+      "target": "asciidocollab.db",
+      "label": null,
       "relations": [
-        "ddh33t"
+        "1y2twip"
       ],
       "color": "fromInfrastructure",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "pf32fu",
-      "source": "asciidocollab.testing",
-      "target": "asciidocollab.db",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          680,
-          300
+          1240,
+          380
         ],
         [
-          680,
-          300
-        ],
-        [
-          680,
-          260
-        ],
-        [
-          680,
-          260
-        ],
-        [
-          680,
-          260
-        ],
-        [
-          1380,
-          260
-        ],
-        [
-          1380,
-          260
-        ],
-        [
-          1380,
-          260
-        ],
-        [
-          1380,
-          360
-        ],
-        [
-          1380,
-          360
-        ],
-        [
-          1380,
-          360
+          1240,
+          380
         ],
         [
           1452,
-          360
+          380
         ],
         [
           1452,
-          360
+          380
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "pf32fu",
       "parent": "@gr2",
+      "source": "asciidocollab.testing",
+      "target": "asciidocollab.db",
+      "label": null,
       "relations": [
-        "1541cb0"
+        "10f2ylt"
       ],
       "color": "fromTesting",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "41h6r7",
-      "source": "asciidocollab.web",
-      "target": "asciidocollab.shared",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          160,
-          80
+          680,
+          300
         ],
         [
-          160,
-          80
+          680,
+          300
         ],
         [
-          260,
-          80
+          680,
+          260
         ],
         [
-          260,
-          80
+          680,
+          260
         ],
         [
-          260,
-          80
+          680,
+          260
         ],
         [
-          260,
-          672
+          1380,
+          260
         ],
         [
-          260,
-          672
+          1380,
+          260
+        ],
+        [
+          1380,
+          260
+        ],
+        [
+          1380,
+          360
+        ],
+        [
+          1380,
+          360
+        ],
+        [
+          1380,
+          360
+        ],
+        [
+          1452,
+          360
+        ],
+        [
+          1452,
+          360
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "41h6r7",
       "parent": null,
+      "source": "asciidocollab.web",
+      "target": "asciidocollab.shared",
+      "label": null,
       "relations": [
-        "3v0rqm"
+        "hrq6e4"
       ],
       "color": "fromWeb",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "zzoqcb",
-      "source": "asciidocollab.api",
-      "target": "asciidocollab.shared",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          380,
-          60
+          160,
+          80
         ],
         [
-          380,
-          60
+          160,
+          80
         ],
         [
-          300,
-          60
+          260,
+          80
         ],
         [
-          300,
-          60
+          260,
+          80
         ],
         [
-          300,
-          60
+          260,
+          80
         ],
         [
-          300,
+          260,
           672
         ],
         [
-          300,
+          260,
           672
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "zzoqcb",
       "parent": null,
+      "source": "asciidocollab.api",
+      "target": "asciidocollab.shared",
+      "label": null,
       "relations": [
-        "1e5fkmc"
+        "byzw9p"
       ],
       "color": "fromApi",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "1xr42b0",
-      "source": "asciidocollab.collab",
-      "target": "asciidocollab.shared",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          940,
-          100
+          380,
+          60
         ],
         [
-          940,
-          100
+          380,
+          60
         ],
         [
-          940,
-          220
+          300,
+          60
         ],
         [
-          940,
-          220
+          300,
+          60
         ],
         [
-          940,
-          220
+          300,
+          60
         ],
         [
-          320,
-          220
-        ],
-        [
-          320,
-          220
-        ],
-        [
-          320,
-          220
-        ],
-        [
-          320,
+          300,
           672
         ],
         [
-          320,
+          300,
           672
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "1xr42b0",
       "parent": null,
+      "source": "asciidocollab.collab",
+      "target": "asciidocollab.shared",
+      "label": null,
       "relations": [
-        "1r4v1ln"
+        "w93rwk"
       ],
       "color": "fromCollab",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
+      "isCustomized": true,
+      "points": [
+        [
+          940,
+          100
+        ],
+        [
+          940,
+          100
+        ],
+        [
+          940,
+          220
+        ],
+        [
+          940,
+          220
+        ],
+        [
+          940,
+          220
+        ],
+        [
+          320,
+          220
+        ],
+        [
+          320,
+          220
+        ],
+        [
+          320,
+          220
+        ],
+        [
+          320,
+          672
+        ],
+        [
+          320,
+          672
+        ]
+      ],
+      "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "1yelxsf",
+      "parent": null,
       "source": "asciidocollab.gitWorker",
       "target": "asciidocollab.shared",
       "label": null,
+      "relations": [
+        "a09qa2"
+      ],
+      "color": "fromGitWorker",
+      "line": "solid",
+      "head": "normal",
+      "kind": "depends",
+      "isCustomized": true,
       "points": [
         [
           1780,
@@ -1645,21 +1802,71 @@
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "dyqe4d",
       "parent": null,
+      "source": "asciidocollab.mcp",
+      "target": "asciidocollab.shared",
+      "label": null,
       "relations": [
-        "1h4fvks"
+        "q938dt"
       ],
-      "color": "fromGitWorker",
+      "color": "fromMcp",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
+      "points": [
+        [
+          -540,
+          100
+        ],
+        [
+          -540,
+          100
+        ],
+        [
+          -540,
+          780
+        ],
+        [
+          -540,
+          780
+        ],
+        [
+          -540,
+          780
+        ],
+        [
+          232,
+          780
+        ],
+        [
+          232,
+          780
+        ]
+      ],
+      "labelBBox": null,
+      "controlPoints": null,
+      "isLabelCustomized": false,
       "isCustomized": true
     },
     {
       "id": "l6bfs",
+      "parent": null,
       "source": "asciidocollab.asciidocPdf",
       "target": "asciidocollab.shared",
       "label": "tests only",
+      "relations": [
+        "436z28"
+      ],
+      "color": "fromPdf",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "devdepends",
+      "isCustomized": true,
       "points": [
         [
           140,
@@ -1696,299 +1903,311 @@
         "width": 73,
         "height": 25
       },
-      "parent": null,
-      "relations": [
-        "1nysi51"
-      ],
-      "color": "fromPdf",
-      "line": "dashed",
-      "head": "normal",
-      "kind": "devdepends",
-      "isCustomized": true
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "n8radg",
+      "parent": null,
       "source": "asciidocollab.infrastructure",
       "target": "asciidocollab.shared",
       "label": null,
-      "points": [
-        [
-          960,
-          480
-        ],
-        [
-          960,
-          480
-        ],
-        [
-          960,
-          700
-        ],
-        [
-          960,
-          700
-        ],
-        [
-          960,
-          700
-        ],
-        [
-          568,
-          700
-        ],
-        [
-          568,
-          700
-        ]
-      ],
-      "labelBBox": null,
-      "parent": null,
       "relations": [
-        "qw5npz"
+        "vigcb3"
       ],
       "color": "fromInfrastructure",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "1c9i1v6",
-      "source": "asciidocollab.api",
-      "target": "asciidocollab.domain",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          660,
-          -80
+          960,
+          480
         ],
         [
-          660,
-          -80
+          960,
+          480
         ],
         [
-          660,
-          -160
+          960,
+          700
         ],
         [
-          660,
-          -160
+          960,
+          700
         ],
         [
-          660,
-          -160
+          960,
+          700
         ],
         [
-          1880,
-          -160
+          568,
+          700
         ],
         [
-          1880,
-          -160
-        ],
-        [
-          1880,
-          -160
-        ],
-        [
-          1880,
-          740
-        ],
-        [
-          1880,
-          740
-        ],
-        [
-          1880,
-          740
-        ],
-        [
-          1388,
-          740
-        ],
-        [
-          1388,
-          740
+          568,
+          700
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "1c9i1v6",
       "parent": null,
+      "source": "asciidocollab.api",
+      "target": "asciidocollab.domain",
+      "label": null,
       "relations": [
-        "m1jy6b"
+        "17eqwze"
       ],
       "color": "fromApi",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "1lmffnp",
-      "source": "asciidocollab.collab",
-      "target": "asciidocollab.domain",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          1220,
+          660,
           -80
         ],
         [
-          1220,
+          660,
           -80
         ],
         [
-          1220,
-          -120
+          660,
+          -160
         ],
         [
-          1220,
-          -120
+          660,
+          -160
         ],
         [
-          1220,
-          -120
+          660,
+          -160
         ],
         [
-          1860,
-          -120
+          1880,
+          -160
         ],
         [
-          1860,
-          -120
+          1880,
+          -160
         ],
         [
-          1860,
-          -120
+          1880,
+          -160
         ],
         [
-          1860,
-          720
+          1880,
+          740
         ],
         [
-          1860,
-          720
+          1880,
+          740
         ],
         [
-          1860,
-          720
-        ],
-        [
-          1388,
-          720
+          1880,
+          740
         ],
         [
           1388,
-          720
+          740
+        ],
+        [
+          1388,
+          740
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "1lmffnp",
       "parent": null,
+      "source": "asciidocollab.collab",
+      "target": "asciidocollab.domain",
+      "label": null,
       "relations": [
-        "kqnwc0"
+        "18pvmz"
       ],
       "color": "fromCollab",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "1kxwwkm",
-      "source": "asciidocollab.gitWorker",
-      "target": "asciidocollab.domain",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          1780,
-          40
+          1220,
+          -80
         ],
         [
-          1780,
-          40
+          1220,
+          -80
         ],
         [
-          1840,
-          40
+          1220,
+          -120
         ],
         [
-          1840,
-          40
+          1220,
+          -120
         ],
         [
-          1840,
-          40
+          1220,
+          -120
         ],
         [
-          1840,
-          700
+          1860,
+          -120
         ],
         [
-          1840,
-          700
+          1860,
+          -120
         ],
         [
-          1840,
-          700
+          1860,
+          -120
+        ],
+        [
+          1860,
+          720
+        ],
+        [
+          1860,
+          720
+        ],
+        [
+          1860,
+          720
         ],
         [
           1388,
-          700
+          720
         ],
         [
           1388,
-          700
+          720
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "1kxwwkm",
       "parent": null,
+      "source": "asciidocollab.gitWorker",
+      "target": "asciidocollab.domain",
+      "label": null,
       "relations": [
-        "cbvdmf"
+        "iq7fu5"
       ],
       "color": "fromGitWorker",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "ayxyul",
-      "source": "asciidocollab.infrastructure",
-      "target": "asciidocollab.domain",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          1140,
-          480
+          1780,
+          40
         ],
         [
-          1140,
-          480
+          1780,
+          40
         ],
         [
-          1140,
-          672
+          1840,
+          40
         ],
         [
-          1140,
-          672
+          1840,
+          40
+        ],
+        [
+          1840,
+          40
+        ],
+        [
+          1840,
+          700
+        ],
+        [
+          1840,
+          700
+        ],
+        [
+          1840,
+          700
+        ],
+        [
+          1388,
+          700
+        ],
+        [
+          1388,
+          700
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "ayxyul",
       "parent": null,
+      "source": "asciidocollab.infrastructure",
+      "target": "asciidocollab.domain",
+      "label": null,
       "relations": [
-        "1wp4249"
+        "1glhcbl"
       ],
       "color": "fromInfrastructure",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
+      "isCustomized": true,
+      "points": [
+        [
+          1140,
+          480
+        ],
+        [
+          1140,
+          480
+        ],
+        [
+          1140,
+          672
+        ],
+        [
+          1140,
+          672
+        ]
+      ],
+      "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "og4ae0",
+      "parent": null,
       "source": "asciidocollab.web",
       "target": "asciidocollab.asciidocCore",
       "label": null,
+      "relations": [
+        "kbt5hy"
+      ],
+      "color": "fromWeb",
+      "line": "solid",
+      "head": "normal",
+      "kind": "depends",
+      "isCustomized": true,
       "points": [
         [
           -160,
@@ -2032,21 +2251,23 @@
         ]
       ],
       "labelBBox": null,
-      "parent": null,
-      "relations": [
-        "1jdhy5p"
-      ],
-      "color": "fromWeb",
-      "line": "solid",
-      "head": "normal",
-      "kind": "depends",
-      "isCustomized": true
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "guteb4",
+      "parent": null,
       "source": "asciidocollab.api",
       "target": "asciidocollab.asciidocCore",
       "label": "tests only",
+      "relations": [
+        "1u3eptm"
+      ],
+      "color": "fromApi",
+      "line": "dashed",
+      "head": "normal",
+      "kind": "devdepends",
+      "isCustomized": true,
       "points": [
         [
           400,
@@ -2107,369 +2328,503 @@
         "width": 73,
         "height": 25
       },
-      "parent": null,
-      "relations": [
-        "91g8ap"
-      ],
-      "color": "fromApi",
-      "line": "dashed",
-      "head": "normal",
-      "kind": "devdepends",
-      "isCustomized": true
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "1jaui4j",
+      "parent": null,
       "source": "asciidocollab.asciidocPdf",
       "target": "asciidocollab.asciidocCore",
       "label": null,
-      "points": [
-        [
-          120,
-          480
-        ],
-        [
-          120,
-          480
-        ],
-        [
-          120,
-          1020
-        ],
-        [
-          120,
-          1020
-        ],
-        [
-          120,
-          1020
-        ],
-        [
-          260,
-          1020
-        ],
-        [
-          260,
-          1020
-        ],
-        [
-          260,
-          1020
-        ],
-        [
-          260,
-          1052
-        ],
-        [
-          260,
-          1052
-        ]
-      ],
-      "labelBBox": null,
-      "parent": null,
       "relations": [
-        "1biz7xy"
+        "1iiw832"
       ],
       "color": "fromPdf",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "1y3w4rl",
-      "source": "asciidocollab.shared",
-      "target": "asciidocollab.asciidocCore",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          400,
-          860
+          120,
+          480
         ],
         [
-          400,
-          860
+          120,
+          480
         ],
         [
-          400,
+          120,
+          1020
+        ],
+        [
+          120,
+          1020
+        ],
+        [
+          120,
+          1020
+        ],
+        [
+          260,
+          1020
+        ],
+        [
+          260,
+          1020
+        ],
+        [
+          260,
+          1020
+        ],
+        [
+          260,
           1052
         ],
         [
-          400,
+          260,
           1052
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "1y3w4rl",
       "parent": null,
+      "source": "asciidocollab.shared",
+      "target": "asciidocollab.asciidocCore",
+      "label": null,
       "relations": [
-        "1r4crjq"
+        "wdeeem"
       ],
       "color": "fromShared",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "1aai38o",
-      "source": "asciidocollab.domain",
-      "target": "asciidocollab.asciidocCore",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          1060,
-          840
+          400,
+          860
         ],
         [
-          1060,
-          840
+          400,
+          860
         ],
         [
-          600,
-          840
+          400,
+          1052
         ],
         [
-          600,
-          840
-        ],
-        [
-          600,
-          840
-        ],
-        [
-          600,
-          1080
-        ],
-        [
-          600,
-          1080
-        ],
-        [
-          600,
-          1080
-        ],
-        [
-          568,
-          1080
-        ],
-        [
-          568,
-          1080
+          400,
+          1052
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "1aai38o",
       "parent": null,
+      "source": "asciidocollab.domain",
+      "target": "asciidocollab.asciidocCore",
+      "label": null,
       "relations": [
-        "19zf90m"
+        "eg6ida"
       ],
       "color": "fromDomain",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "q9sg7c",
-      "source": "asciidocollab.web",
-      "target": "asciidocollab.primitives",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          -160,
-          60
+          1060,
+          840
         ],
         [
-          -160,
-          60
+          1060,
+          840
         ],
         [
-          -240,
-          60
+          600,
+          840
         ],
         [
-          -240,
-          60
+          600,
+          840
         ],
         [
-          -240,
-          60
+          600,
+          840
         ],
         [
-          -240,
-          1280
+          600,
+          1080
         ],
         [
-          -240,
-          1280
+          600,
+          1080
         ],
         [
-          -240,
-          1280
+          600,
+          1080
         ],
         [
-          1080,
-          1280
+          568,
+          1080
         ],
         [
-          1080,
-          1280
-        ],
-        [
-          1080,
-          1280
-        ],
-        [
-          1080,
-          1248
-        ],
-        [
-          1080,
-          1248
+          568,
+          1080
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "q9sg7c",
       "parent": null,
+      "source": "asciidocollab.web",
+      "target": "asciidocollab.primitives",
+      "label": null,
       "relations": [
-        "1fik9j3"
+        "gy84ao"
       ],
       "color": "fromWeb",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "fj3u8w",
-      "source": "asciidocollab.api",
-      "target": "asciidocollab.primitives",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          640,
-          -80
+          -160,
+          60
         ],
         [
-          640,
-          -80
+          -160,
+          60
         ],
         [
-          640,
-          -180
+          -240,
+          60
         ],
         [
-          640,
-          -180
+          -240,
+          60
         ],
         [
-          640,
-          -180
+          -240,
+          60
         ],
         [
-          1900,
-          -180
+          -240,
+          1280
         ],
         [
-          1900,
-          -180
+          -240,
+          1280
         ],
         [
-          1900,
-          -180
+          -240,
+          1280
         ],
         [
-          1900,
-          1080
+          1080,
+          1280
         ],
         [
-          1900,
-          1080
+          1080,
+          1280
         ],
         [
-          1900,
-          1080
+          1080,
+          1280
         ],
         [
-          1388,
-          1080
+          1080,
+          1248
         ],
         [
-          1388,
-          1080
+          1080,
+          1248
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "fj3u8w",
       "parent": null,
+      "source": "asciidocollab.api",
+      "target": "asciidocollab.primitives",
+      "label": null,
       "relations": [
-        "11niou6"
+        "16rxmh8"
       ],
       "color": "fromApi",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
-    },
-    {
-      "id": "tqcttd",
-      "source": "asciidocollab.shared",
-      "target": "asciidocollab.primitives",
-      "label": null,
+      "isCustomized": true,
       "points": [
         [
-          560,
-          820
+          640,
+          -80
         ],
         [
-          560,
-          820
+          640,
+          -80
         ],
         [
-          1020,
-          820
+          640,
+          -180
         ],
         [
-          1020,
-          820
+          640,
+          -180
         ],
         [
-          1020,
-          820
+          640,
+          -180
         ],
         [
-          1020,
+          1900,
+          -180
+        ],
+        [
+          1900,
+          -180
+        ],
+        [
+          1900,
+          -180
+        ],
+        [
+          1900,
           1080
         ],
         [
-          1020,
+          1900,
           1080
         ],
         [
-          1020,
+          1900,
           1080
         ],
         [
-          1052,
+          1388,
           1080
         ],
         [
-          1052,
+          1388,
           1080
         ]
       ],
       "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
+    },
+    {
+      "id": "1a6ojdj",
       "parent": null,
+      "source": "asciidocollab.collab",
+      "target": "asciidocollab.primitives",
+      "label": null,
       "relations": [
-        "hp4lev"
+        "rxeany"
+      ],
+      "color": "fromCollab",
+      "line": "solid",
+      "head": "normal",
+      "kind": "depends",
+      "points": [
+        [
+          1210,
+          -80
+        ],
+        [
+          1210,
+          -80
+        ],
+        [
+          1210,
+          -130
+        ],
+        [
+          1210,
+          -130
+        ],
+        [
+          1210,
+          -130
+        ],
+        [
+          1870,
+          -130
+        ],
+        [
+          1870,
+          -130
+        ],
+        [
+          1870,
+          -130
+        ],
+        [
+          1870,
+          1100
+        ],
+        [
+          1870,
+          1100
+        ],
+        [
+          1870,
+          1100
+        ],
+        [
+          1388,
+          1100
+        ],
+        [
+          1388,
+          1100
+        ]
+      ],
+      "labelBBox": null,
+      "controlPoints": null,
+      "isLabelCustomized": false,
+      "isCustomized": true
+    },
+    {
+      "id": "fku8jj",
+      "parent": null,
+      "source": "asciidocollab.infrastructure",
+      "target": "asciidocollab.primitives",
+      "label": null,
+      "relations": [
+        "1t6kody"
+      ],
+      "color": "fromInfrastructure",
+      "line": "solid",
+      "head": "normal",
+      "kind": "depends",
+      "points": [
+        [
+          1000,
+          480
+        ],
+        [
+          1000,
+          480
+        ],
+        [
+          1000,
+          1100
+        ],
+        [
+          1000,
+          1100
+        ],
+        [
+          1000,
+          1100
+        ],
+        [
+          1052,
+          1100
+        ],
+        [
+          1052,
+          1100
+        ]
+      ],
+      "labelBBox": null,
+      "controlPoints": null,
+      "isLabelCustomized": false,
+      "isCustomized": true
+    },
+    {
+      "id": "tqcttd",
+      "parent": null,
+      "source": "asciidocollab.shared",
+      "target": "asciidocollab.primitives",
+      "label": null,
+      "relations": [
+        "102gsf"
       ],
       "color": "fromShared",
       "line": "solid",
       "head": "normal",
       "kind": "depends",
-      "isCustomized": true
+      "isCustomized": true,
+      "points": [
+        [
+          560,
+          820
+        ],
+        [
+          560,
+          820
+        ],
+        [
+          1020,
+          820
+        ],
+        [
+          1020,
+          820
+        ],
+        [
+          1020,
+          820
+        ],
+        [
+          1020,
+          1080
+        ],
+        [
+          1020,
+          1080
+        ],
+        [
+          1020,
+          1080
+        ],
+        [
+          1052,
+          1080
+        ],
+        [
+          1052,
+          1080
+        ]
+      ],
+      "labelBBox": null,
+      "isLabelCustomized": false,
+      "controlPoints": null
     },
     {
       "id": "1gztge0",
+      "parent": null,
       "source": "asciidocollab.domain",
       "target": "asciidocollab.primitives",
       "label": null,
+      "relations": [
+        "8h4y5r"
+      ],
+      "color": "fromDomain",
+      "line": "solid",
+      "head": "normal",
+      "kind": "depends",
+      "isCustomized": true,
       "points": [
         [
           1220,
@@ -2489,16 +2844,10 @@
         ]
       ],
       "labelBBox": null,
-      "parent": null,
-      "relations": [
-        "70xm9j"
-      ],
-      "color": "fromDomain",
-      "line": "solid",
-      "head": "normal",
-      "kind": "depends",
-      "isCustomized": true
+      "isLabelCustomized": false,
+      "controlPoints": null
     }
   ],
+  "edgeEnds": "corner",
   "_layout": "manual"
 }

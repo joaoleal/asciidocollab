@@ -3,7 +3,7 @@ import { usualLineEnding, withUnixLineEndings, type LineEnding } from '@asciidoc
 import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 
 /** The Y.Map, next to the text, for what a document has to know about its file. */
-const FILE_PROPERTIES = 'file';
+export const FILE_PROPERTIES = 'file';
 const LINE_ENDING = 'lineEnding';
 
 /**

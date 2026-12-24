@@ -27,6 +27,10 @@ jest.mock('@/hooks/use-pdf-preview', () => ({
 jest.mock('@/components/pdf-preview-panel', () => ({
   PdfPreviewPanel: () => <div data-testid="pdf-preview-panel-mock" />,
 }));
+// The agents active now are read from the server; their list has its own suite.
+jest.mock('@/hooks/use-active-agents', () => ({
+  useActiveAgents: () => ({ agents: [], status: 'ready', complete: true, reload: jest.fn() }),
+}));
 jest.mock('@/hooks/use-project-render-config', () => ({
   useProjectRenderConfig: () => ({ config: {}, loading: false, saving: false, error: null, save: jest.fn() }),
 }));
@@ -248,7 +252,7 @@ jest.mock('@/hooks/use-project-symbol-index', () => ({
 jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: () => ({
     selectedFile: { nodeId: 'f1', nodeName: 'doc.adoc', path: '/doc.adoc', nodeType: 'file' },
-    contentState: { content: '= Doc', etag: null, isLoading: false, error: null, isBinary: false, notFound: false },
+    contentState: { content: '= Doc', isLoading: false, error: null, isBinary: false, notFound: false },
     selectFile: jest.fn(),
     clearSelection: jest.fn(),
   }),

@@ -13,8 +13,31 @@ import {
   PrismaProjectContentWrites,
   Re2RegexEngine,
   verifyDatabaseCredentials,
+  InMemoryAgentFileActivityStore,
+  DEFAULT_MAX_REVISIONS_PER_DOCUMENT,
+  InMemoryRegionClaimStore,
+  InMemoryRevisionJournalStore,
+  SystemClock,
 } from '@asciidocollab/infrastructure';
-import { OpenCollaborationSessionUseCase, CloseCollaborationSessionUseCase } from '@asciidocollab/domain';
+import {
+  OpenCollaborationSessionUseCase,
+  CloseCollaborationSessionUseCase,
+  AnchorPlacesUseCase,
+  ApplyAnchoredEditsUseCase,
+  ApplySuggestionsUseCase,
+  ReadVersionedDocumentUseCase,
+  UndoAcceptedChangesUseCase,
+  RecordAgentFileActivityUseCase,
+  ListActiveAgentsUseCase,
+  ReadChangesSinceUseCase,
+  ReadFilePresenceUseCase,
+  RecordRevisionUseCase,
+  ReleaseIdleJournalsUseCase,
+  ReportAgentSessionsUseCase,
+  TakeRegionClaimsUseCase,
+  UpdateAgentPresenceUseCase,
+} from '@asciidocollab/domain';
+import { AgentPresenceExtension, AwarenessAgentPresencePublisher } from './agent-presence.js';
 import { PersistenceExtension } from './extensions/persistence.js';
 import { resolveAllowedOrigins } from './extensions/allowed-origins.js';
 import { AuthHookExtension } from './extensions/auth-hook.js';
@@ -22,9 +45,12 @@ import { ConnectionLimitExtension } from './extensions/connection-limit.js';
 import { ChangeNotifierExtension } from './extensions/change-notifier.js';
 import { ReviewAnchorHintExtension } from './extensions/review-anchor-hints.js';
 import { createMtlsFetch } from './extensions/mtls-fetch.js';
+import { RevisionRecorderExtension } from './extensions/revision-recorder.js';
+import { YjsLiveDocumentGateway } from './yjs-live-document-gateway.js';
 import { createCollabServer } from './server.js';
 import { createCollabConfig } from './config/collab-config.js';
 import pino from 'pino';
+import { COLLAB_LOG_REDACT_PATHS } from './log-redaction.js';
 
 /** Wires up all dependencies and returns the configured server and its supporting objects. */
 export async function compositionRoot() {
@@ -53,7 +79,7 @@ export async function compositionRoot() {
   // re-matches live content with exactly the same semantics as the API search.
   const regexEngine = new Re2RegexEngine();
 
-  const logger = pino({ redact: ['req.headers.cookie', 'req.headers.Cookie'] });
+  const logger = pino({ redact: [...COLLAB_LOG_REDACT_PATHS] });
 
   const tlsCert = config.get('apiInternalTls.cert');
   const tlsKey = config.get('apiInternalTls.key');
@@ -112,6 +138,15 @@ export async function compositionRoot() {
     ...(mtlsFetch && { fetch: mtlsFetch }),
   });
 
+  // The live side: the revision journal, agent activity and region claims in this process's memory, fed by the
+  // recorder from every change of a loaded room, behind the domain's ports.
+  const clock = new SystemClock();
+  const revisionJournal = new InMemoryRevisionJournalStore(DEFAULT_MAX_REVISIONS_PER_DOCUMENT, config.get('journalMaxBytesPerDocument'));
+  const agentFileActivity = new InMemoryAgentFileActivityStore();
+  const regionClaims = new InMemoryRegionClaimStore();
+  const agentPresence = new AwarenessAgentPresencePublisher(() => server.hocuspocus);
+  const revisionRecorder = new RevisionRecorderExtension({ recordRevision: new RecordRevisionUseCase(revisionJournal, clock), logger });
+
   const server = await createCollabServer(
     { port: config.get('port'), maxPayloadBytes: config.get('maxPayloadBytes'), logger },
     [
@@ -120,6 +155,8 @@ export async function compositionRoot() {
       persistenceExtension,
       reviewAnchorHintExtension,
       changeNotifierExtension,
+      revisionRecorder,
+      new AgentPresenceExtension(agentPresence),
     ],
     systemSettingRepo,
     {
@@ -132,8 +169,39 @@ export async function compositionRoot() {
     documentRepository,
   );
 
+  const liveGateway = new YjsLiveDocumentGateway(server.hocuspocus, yjsStateStore, persistenceExtension);
+  const liveSide = {
+    journal: revisionJournal,
+    gateway: liveGateway,
+    claims: regionClaims,
+    publisher: agentPresence,
+    activity: agentFileActivity,
+    documents: documentRepository,
+    clock,
+  };
+  const updatePresence = new UpdateAgentPresenceUseCase({ ...liveSide, takeRegionClaims: new TakeRegionClaimsUseCase(liveSide) });
+  const readChanges = new ReadChangesSinceUseCase(liveSide);
+  const live = {
+    readVersioned: new ReadVersionedDocumentUseCase(liveSide),
+    recordAgentFileActivity: new RecordAgentFileActivityUseCase(liveSide),
+    anchorPlaces: new AnchorPlacesUseCase(liveSide),
+    applySuggestions: new ApplySuggestionsUseCase(liveSide),
+    undoAcceptedChanges: new UndoAcceptedChangesUseCase(liveSide),
+    applyAnchoredEdits: new ApplyAnchoredEditsUseCase(liveSide),
+    listActiveAgents: new ListActiveAgentsUseCase(liveSide),
+    updatePresence,
+    readChanges,
+    reportSessions: new ReportAgentSessionsUseCase({ updatePresence, readChanges, clock }),
+    readFilePresence: new ReadFilePresenceUseCase(liveSide),
+    releaseIdleJournals: new ReleaseIdleJournalsUseCase(liveSide),
+  };
+
   return {
     server,
+    // Exposed so the internal endpoints and the release timer call the live use cases.
+    live,
+    // Exposed so shutdown stops the clients that repeat agents' presence.
+    agentPresence,
     prisma,
     collaborationSessionRepo,
     documentRepository,

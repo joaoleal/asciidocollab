@@ -8,6 +8,8 @@ import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { useEditorMount } from '@/hooks/use-editor-mount';
 import { collabExtensions } from '@/components/editor/editor-collab-extensions';
+import { answerSuggestionCommand } from '@/lib/codemirror/suggestion-bar';
+import { setSuggestionsEffect } from '@/lib/codemirror/suggestion-decorations';
 
 // The generated lezer parser (`asciidoc-parser.js`) ships as ESM and is not loadable under the
 // commonjs ts-jest transform, so importing the real AsciiDoc language throws at module load. The
@@ -616,7 +618,7 @@ describe('useEditorMount getProjectIndex accessor', () => {
 function collabOptions(doc: Y.Doc, awareness: Awareness, overrides: Partial<MountOptions> = {}): MountOptions {
   return baseOptions({
     content: 'rest content that must be ignored\n',
-    collabExtension: collabExtensions(doc, awareness),
+    collabExtension: collabExtensions(doc, awareness, 'document-1'),
     ...overrides,
   });
 }
@@ -1406,6 +1408,41 @@ describe('useEditorMount decides regions from where the project index says the f
       getProjectIndex: () => index,
     }));
     expect(rendered.getView().contentDOM.querySelector('.cm-ad-conditional-dimmed') !== null).toBe(dimmed);
+    rendered.unmount();
+  });
+});
+
+describe('useEditorMount suggested changes', () => {
+  test('answers a suggestion in the text with the handler of the moment', () => {
+    const [first, second] = [jest.fn(), jest.fn()];
+    const rendered = mount(baseOptions({ onDecideSuggestion: first }));
+    rendered.rerender(baseOptions({ onDecideSuggestion: second }));
+    const view = rendered.getView();
+    const change = { before: 'one', after: 'two' };
+    act(() => {
+      view.dispatch({
+        effects: setSuggestionsEffect.of({ canDecide: true, suggestions: [{ id: 's1', version: 'v1', from: 5, to: 8, change, author: 'Writer', state: 'open' }] }),
+      });
+    });
+    act(() => {
+      view.dispatch({ selection: { anchor: 6 } });
+      expect(answerSuggestionCommand(view)).toBe(true);
+    });
+    view.dom.querySelector<HTMLButtonElement>('[data-testid="suggestion-inline-accept"]')?.click();
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledWith('s1', 'accept');
+    rendered.unmount();
+  });
+
+  test('starts a change to the current line from the keyboard', () => {
+    const onSuggestFromSelection = jest.fn();
+    const rendered = mount(baseOptions({ onSuggestFromSelection }));
+    const view = rendered.getView();
+    act(() => {
+      view.dispatch({ selection: { anchor: 11 } });
+      view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(onSuggestFromSelection).toHaveBeenCalledWith(9, 17);
     rendered.unmount();
   });
 });

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+  <defs><linearGradient id="fade"><stop offset="0" stop-color="#fff"/></linearGradient></defs>
+  <style><![CDATA[
+    /* don't load "https://example.org/x.png" from here: image-set("https://example.org/x.png") */
+    .a { fill: var(--ink, #000); font-family: 'DejaVu Sans', "image-set('https://example.org/a.png')"; }
+    .b { background-image: image-set("#fade" 1x, url(#fade) 2x); }
+    .c { background-image: cross-fade(url(#fade), url('#fade') 50%); mask-image: src("#fade"); }
+    .d { background-image: image-set(linear-gradient(rgb(0 0 0), hsl(0 0% 100%)) 1x); }
+  ]]></style>
+  <rect class="a b c d" width="10" height="10" style="background-image: -webkit-image-set('#fade' 1x)"/>
+</svg>

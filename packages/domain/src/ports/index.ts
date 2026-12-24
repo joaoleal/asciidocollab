@@ -21,6 +21,18 @@ export type { ActiveCloneRegistry } from './project/active-clone-registry';
 // git/
 export type { GitContentChangeMonitor } from './git/git-content-change-monitor';
 export type { ProjectContentWrites } from './git/project-content-writes';
+export type {
+  ProjectGitAccess,
+  ProjectGitChange,
+  ProjectGitChangeState,
+  ProjectGitChangedFile,
+  ProjectGitCommit,
+  ProjectGitDiffQuery,
+  ProjectGitHistoryPage,
+  ProjectGitHistoryQuery,
+  ProjectGitOutgoing,
+  ProjectGitStatus,
+} from './git/project-git-access';
 export type { GitCredentialStore, GitCredentialRecord, GitCredentialSaveInput } from './git/git-credential-store';
 export type { ConflictStageStore, ConflictStages, ConflictUndoSnapshot, GitOperationOutcomeState } from './git/conflict-stage-store';
 export type {
@@ -142,13 +154,56 @@ export type { DocumentRepository } from './file-tree/document.repository';
 export type { AssetRepository } from './file-tree/asset.repository';
 
 // storage/
-export type { ProjectFileStore } from './storage/project-file-store';
+export type { PlacedFile, ProjectFileStore, StagedFile } from './storage/project-file-store';
 export type { YjsStateStore } from './storage/yjs-state-store';
 export type { CollaborativeContentEditor, ContentReplacement } from './storage/collaborative-content-editor';
 export type { CollaborativeContentReader } from './storage/collaborative-content-reader';
 export type { CollaborativeContentWriter } from './storage/collaborative-content-writer';
+export type { CollaborativeContentSaver, SaveHandOffError } from './storage/collaborative-content-saver';
 export type { CollaborativeWritebackFlusher, FlushWritebacksOptions } from './storage/collaborative-writeback-flusher';
 export type { StructuredCollaborativeEditor, StructuredReplacementSpec } from './storage/structured-collaborative-editor';
+export { MAX_PLACES_TO_FOLLOW } from './storage/collaborative-document-service';
+export type {
+  CollaborativeDocumentService,
+  LiveDocumentKey,
+  ContentVersionNumber,
+  CollaborativeReadError,
+  CollaborativeWriteError,
+  VersionedContent,
+  RevisionAuthor,
+  DocumentChange,
+  LineSpan,
+  AgentSessionPresence,
+  SessionToReport,
+  SessionDocumentChanges,
+  AgentInFile,
+  PersonInFile,
+  FilePresence,
+  ChangesSince,
+  EditAnchor,
+  HeldChange,
+  LiveEditAnchor,
+  AnchoredEdit,
+  ChangeAttribution,
+  DeletionThreshold,
+  ApplyAnchoredEditsRequest,
+  FollowingRange,
+  AnchoredEditOutcome,
+  ClaimHolder,
+  ApplyAnchoredEditsResult,
+  SuggestionApplication,
+  AnchorPlacesRequest,
+  AnchorPlacesResult,
+  AnchoredPlace,
+  PlaceToFollow,
+  ApplySuggestionsRequest,
+  SuggestionApplicationOutcome,
+  ApplySuggestionsResult,
+  RegionClaimRequest,
+  RefusedClaim,
+  AgentPresenceRequest,
+  AgentPresenceResult,
+} from './storage/collaborative-document-service';
 
 // text/
 export type { RegexEngine, RegexFlags, MatchBudget, MatchSpan, CompiledMatcher } from './text/regex-engine';
@@ -161,14 +216,35 @@ export type { PasswordResetTokenRepository } from './auth-tokens/password-reset-
 // admin/
 export type { AuditLogRepository, AuditLogFilters, PaginationOptions, PagedResult } from './admin/audit-log.repository';
 export type { AuthAttemptTelemetryRepository, AuthAttemptTelemetryFilters, RecordAuthAttemptInput } from './admin/auth-attempt-telemetry.repository';
+export { EXPIRED_RECORD_KINDS, GIT_OPERATIONS_KEPT_PER_KIND } from './admin/expired-records';
+export type { ExpiredRecordKind, ExpiredRecords } from './admin/expired-records';
 export type { SystemSettingRepository } from './admin/system-setting.repository';
 
 // observability/
 export type { Logger } from './observability/logger';
 
 // review/
-export type { ReviewCommentRepository, ListByDocumentOptions, ListByProjectFilters } from './review/review-comment.repository';
+export type {
+  ReviewCommentRepository,
+  ListByDocumentOptions,
+  ListByProjectFilters,
+  SuggestionExpiry,
+  SuggestionFilters,
+  SuggestionKey,
+  SuggestionVersion,
+} from './review/review-comment.repository';
+export type {
+  AgentWaitingItem,
+  AgentWaitingItemKind,
+  AgentWaitingItemsRepository,
+  AgentWaitingItemVersion,
+  AgentWaitingScope,
+  DeclinedAgentItems,
+} from './review/agent-waiting-items.repository';
+export type { ProposalRepository, ProposalWrite, SuggestionReplacement } from './review/proposal.repository';
 export type { ReviewReactionRepository } from './review/review-reaction.repository';
+export type { ReviewMentionRepository } from './review/review-mention.repository';
+export type { AgentRequestRepository } from './agent/agent-request.repository';
 
 // pdf-extensions/
 export type {
@@ -177,3 +253,59 @@ export type {
   DiscoveredPdfExtension,
   ExcludedPdfExtension,
 } from './pdf-extensions/pdf-extension-source.port';
+
+// agent/
+export type { AgentClientRepository, ClientRequestLimits, ClientRequestOutcome } from './agent/agent-client.repository';
+export type { AgentGrantRepository } from './agent/agent-grant.repository';
+export type { ProjectAgentPolicyRepository } from './agent/project-agent-policy.repository';
+export type {
+  OpenActionFilter,
+  PendingActionDecision,
+  PendingActionKey,
+  PendingActionRepository,
+  PendingActionSummary,
+  WaitingLimits,
+} from './agent/pending-action.repository';
+export type { AgentChangeMarkerRepository, LastDirectChange } from './agent/agent-change-marker.repository';
+export type { AgentEditIntentRepository } from './agent/agent-edit-intent.repository';
+export type { AgentEditSessionRepository } from './agent/agent-edit-session.repository';
+export type { AgentUsageRepository, AgentUsageConsumption } from './agent/agent-usage.repository';
+export type { AgentTokenRepository, AgentTokenRecord, RefreshRotation } from './agent/agent-token.repository';
+export type {
+  AgentAuthorizationCodeRepository,
+  AgentAuthorizationCodeRecord,
+  AgentConsentedAccess,
+  AuthorizationCodeConsumption,
+} from './agent/agent-authorization-code.repository';
+export type { AgentConsentRequests, AuthorizationQuery } from './agent/agent-consent-requests';
+export type { ClientMetadata, ClientMetadataFetcher } from './agent/client-metadata-fetcher';
+export type { AgentConsentDecisions } from './agent/agent-consent-decisions';
+export { utcDay } from './agent/agent-usage.repository';
+
+// notification/
+export type {
+  NotificationRepository,
+  NotificationCursor,
+  NotificationListOptions,
+} from './notification/notification.repository';
+
+// events/
+export type { AgentFileChangeKind, ProjectEvent, ProjectEventPublisher } from './events/project-event-publisher';
+export type { AgentStreamCredential, AgentStreamEntry, StreamRegistry, AgentStreamSelector, AgentWorkSelector } from './events/stream-registry';
+export { streamMatches } from './events/stream-registry';
+
+// time/
+export type { Clock } from './time/clock';
+
+// live/
+export type { RevisionJournalStore, JournalChange, JournalSince } from './live/revision-journal-store';
+export type { AgentFileActivityStore, AgentFileTouch, ActiveAgent } from './live/agent-file-activity-store';
+export type { LiveDocumentGateway, LiveTextDocument, LiveRange, LivePerson } from './live/live-document-gateway';
+export { selectsClaim } from './live/region-claim-store';
+export type { RegionClaimStore, ClaimAttempt, ClaimSelection } from './live/region-claim-store';
+export type { AgentPresencePublisher, AgentPresenceEntry, PublishedClaim, PublishedPlace } from './live/agent-presence-publisher';
+
+// content/
+export type { MediaTypeSniffer } from './content/media-type-sniffer';
+export type { SvgValidator, SvgVerdict } from './content/svg-validator';
+export type { StagedAssetRepository, StagedAssetStore } from './agent/staged-asset.repository';

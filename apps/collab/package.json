@@ -16,12 +16,14 @@
     "@asciidocollab/db": "workspace:*",
     "@asciidocollab/domain": "workspace:*",
     "@asciidocollab/infrastructure": "workspace:*",
+    "@asciidocollab/primitives": "workspace:*",
     "@asciidocollab/shared": "workspace:*",
     "@hocuspocus/server": "^4.5.0",
     "@prisma/adapter-pg": "^7.9.1",
     "convict": "^6.2.5",
     "pino": "^10.3.1",
     "re2": "^1.26.1",
+    "y-protocols": "^1.0.7",
     "yjs": "^13.6.32"
   },
   "devDependencies": {
@@ -35,7 +37,6 @@
     "@types/node": "^24.13.3",
     "jest": "^30.5.2",
     "testcontainers": "^12.2.3",
-    "ts-jest": "^29.4.12",
-    "y-protocols": "^1.0.7"
+    "ts-jest": "^29.4.12"
   }
 }

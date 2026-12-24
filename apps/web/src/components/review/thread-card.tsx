@@ -10,6 +10,7 @@ import type {
 } from '@asciidocollab/shared';
 import { resolveReviewItem } from '@/lib/api/review';
 import { STATUS_LABELS, STATUS_VARIANTS } from '@/lib/review/status';
+import { AgentBadge } from '@/components/agents/agent-badge';
 import { Avatar } from '@/components/avatar';
 import { cn } from '@/lib/utilities';
 import { formatRelativeTime } from '@/lib/format-relative-time';
@@ -20,6 +21,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { AgentRequestLine } from './agent-request-line';
 import { CommentComposer } from './composer';
 import { ReactionBar } from './reaction-bar';
 
@@ -68,17 +70,28 @@ export function ReviewAvatar({
 }
 
 /** A single item's header row: a small avatar, author name, and a relative timestamp inline. */
-function ItemHeader({ item }: { item: ReviewItemDto }) {
+export function ItemHeader({ item }: { item: ReviewItemDto }) {
   const name = item.author?.displayName ?? DELETED_USER_LABEL;
   return (
     <div className="flex min-w-0 items-center gap-1.5">
-      <ReviewAvatar user={item.author} size={20} />
-      <span className="truncate text-xs font-semibold text-foreground">{name}</span>
+      {item.agent ? (
+        <AgentBadge agentName={item.agent.agentName} userName={item.agent.userName} />
+      ) : (
+        <>
+          <ReviewAvatar user={item.author} size={20} />
+          <span className="truncate text-xs font-semibold text-foreground">{name}</span>
+        </>
+      )}
       <time className="shrink-0 text-[11px] text-muted-foreground" dateTime={item.createdAt}>
         · {formatRelativeTime(item.createdAt)}
       </time>
     </div>
   );
+}
+
+/** Says of each agent an item addresses whether it was asked. */
+export function AgentRequests({ item }: { item: ReviewItemDto }) {
+  return item.agentRequests?.map((request) => <AgentRequestLine key={request.agent.grantId} request={request} />);
 }
 
 /** Properties for {@link ReviewThreadCard}. */
@@ -170,9 +183,10 @@ export function ReviewThreadCard({
   // The id of the item (root or a reply) currently open in the inline edit composer, or null.
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  // Only the author may edit their own item's body, and never in read-only mode.
+  // Only the author may edit their own item's body, and never in read-only mode. What their agent wrote
+  // for them stays as it was written.
   const canEdit = (item: ReviewItemDto) =>
-    !readOnly && !!currentUserId && item.author?.id === currentUserId;
+    !readOnly && !item.agent && !!currentUserId && item.author?.id === currentUserId;
 
   /** Renders an item's body, swapping in the inline edit composer while it is being edited. */
   const renderBody = (item: ReviewItemDto, className: string) =>
@@ -290,6 +304,7 @@ export function ReviewThreadCard({
 
         {/* Root body — plain text + emoji; React escapes it, so no sanitizer is needed. */}
         {renderBody(root, 'whitespace-pre-wrap break-words text-sm text-foreground')}
+        <AgentRequests item={root} />
 
         {/* Structural-fallback indicator: the exact passage is gone but its section survives (T040). */}
         {anchorState === 'section' && (
@@ -310,6 +325,7 @@ export function ReviewThreadCard({
               <li key={reply.id} className="flex flex-col gap-1">
                 <ItemHeader item={reply} />
                 {renderBody(reply, 'whitespace-pre-wrap break-words text-sm text-foreground')}
+                <AgentRequests item={reply} />
                 <div className="flex flex-wrap items-center gap-1">
                   <ReactionBar
                     projectId={projectId}

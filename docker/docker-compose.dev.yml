@@ -1,25 +1,24 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # Development / trial environment
 #
-# This file is intended for local development and testing only.
-# It is NOT hardened for production use:
+# For local development and testing only. Not hardened for production:
 #   - Credentials are hard-coded and world-readable
 #   - No TLS, no resource limits, no restart policies
 #   - Postgres data is stored in a named Docker volume (easy to wipe)
 #
-# Usage (not the default compose filename, so -f is required):
+# Usage (-f is required, because this is not the default compose filename):
 #   Start:   docker compose -f docker/docker-compose.dev.yml up -d --wait
 #   Stop:    docker compose -f docker/docker-compose.dev.yml down
 #   Wipe DB: docker compose -f docker/docker-compose.dev.yml down -v
 #
-# The recommended way to start everything (DB + app) is:
+# To start the database and the app together:
 #   ./scripts/dev.sh
 # ─────────────────────────────────────────────────────────────────────────────
 name: asciidocollab
 
 services:
 
-  # Primary database — credentials match .env.example defaults
+  # Primary database. The credentials match the .env.example defaults.
   postgres:
     image: postgres:18-alpine
     environment:
@@ -31,14 +30,13 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
-      # pg_isready only returns 0 after the POSTGRES_DB init script completes,
-      # so --wait on `docker compose up` is safe to use as a readiness gate.
+      # `docker compose up --wait` waits for this check before the schema is applied.
       test: ["CMD-SHELL", "pg_isready -U asciidocollab"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  # Local SMTP trap — captures all outbound email, sends nothing real.
+  # Local SMTP trap: captures all outbound email and sends none of it.
   # Web UI: http://localhost:8025
   # SMTP endpoint for the app: localhost:1025 (no auth, no TLS)
   mailpit:

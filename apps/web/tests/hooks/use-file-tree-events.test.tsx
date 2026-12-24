@@ -65,6 +65,16 @@ describe('useFileTreeEvents', () => {
     expect(onMainFileChanged).not.toHaveBeenCalled();
   });
 
+  it('routes a file write of an agent to onAgentFileChanged only', () => {
+    const onAgentFileChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentFileChanged }));
+    const event = { type: 'agent-file-changed', change: 'deleted', fileNodeId: 'node-7', grantId: 'g1', approved: false };
+    act(() => triggerMessage({ type: 'project-event', event }));
+    expect(onAgentFileChanged).toHaveBeenCalledWith(event);
+    expect(onFileTreeEvent).not.toHaveBeenCalled();
+    expect(onContentChanged).not.toHaveBeenCalled();
+  });
+
   it('routes a content-changed event to onContentChanged only', () => {
     renderHook(() => useFileTreeEvents(projectId, handlers));
     const event = { type: 'content-changed', fileNodeId: 'node-7' };
@@ -79,6 +89,21 @@ describe('useFileTreeEvents', () => {
     act(() => triggerMessage({ type: 'project-event', event }));
     expect(onMainFileChanged).toHaveBeenCalledWith(event);
     expect(onFileTreeEvent).not.toHaveBeenCalled();
+  });
+
+  it('ignores what the worker says of another project the page also listens to', () => {
+    const onAgentsChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentsChanged }));
+    act(() => {
+      triggerMessage({ type: 'project-event', projectId: 'project-other', event: { type: 'agents-changed' } });
+      triggerMessage({ type: 'reconnect', projectId: 'project-other' });
+      triggerMessage({ type: 'sse-connected', projectId: 'project-other' });
+    });
+    expect(onAgentsChanged).not.toHaveBeenCalled();
+    expect(onReconnect).not.toHaveBeenCalled();
+    expect(onConnected).not.toHaveBeenCalled();
+    act(() => triggerMessage({ type: 'project-event', projectId, event: { type: 'agents-changed' } }));
+    expect(onAgentsChanged).toHaveBeenCalledTimes(1);
   });
 
   it('calls onReconnect when reconnect message received', () => {
@@ -120,6 +145,35 @@ describe('useFileTreeEvents', () => {
     expect(onGitStateChanged).toHaveBeenCalledWith({ type: 'git-state-changed' });
     expect(onTreeChanged).not.toHaveBeenCalled();
     expect(onFileTreeEvent).not.toHaveBeenCalled();
+  });
+
+  it('routes an agent-policy-changed event to onAgentPolicyChanged only', () => {
+    const onAgentPolicyChanged = jest.fn();
+    const onAgentWorkChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentPolicyChanged, onAgentWorkChanged }));
+    act(() => triggerMessage({ type: 'project-event', event: { type: 'agent-policy-changed' } }));
+    expect(onAgentPolicyChanged).toHaveBeenCalledTimes(1);
+    expect(onAgentWorkChanged).not.toHaveBeenCalled();
+    expect(onFileTreeEvent).not.toHaveBeenCalled();
+  });
+
+  it('routes an agents-changed event to onAgentsChanged only', () => {
+    const onAgentsChanged = jest.fn();
+    const onAgentWorkChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentsChanged, onAgentWorkChanged }));
+    act(() => triggerMessage({ type: 'project-event', event: { type: 'agents-changed' } }));
+    expect(onAgentsChanged).toHaveBeenCalledTimes(1);
+    expect(onAgentWorkChanged).not.toHaveBeenCalled();
+    expect(onFileTreeEvent).not.toHaveBeenCalled();
+  });
+
+  it.each(['proposal-changed', 'pending-action-changed', 'agent-request'])('routes a %s event to onAgentWorkChanged', (type) => {
+    const onAgentPolicyChanged = jest.fn();
+    const onAgentWorkChanged = jest.fn();
+    renderHook(() => useFileTreeEvents(projectId, { ...handlers, onAgentPolicyChanged, onAgentWorkChanged }));
+    act(() => triggerMessage({ type: 'project-event', event: { type } }));
+    expect(onAgentWorkChanged).toHaveBeenCalledTimes(1);
+    expect(onAgentPolicyChanged).not.toHaveBeenCalled();
   });
 
   it('ignores an event type it does not know instead of treating it as a file-tree change', () => {

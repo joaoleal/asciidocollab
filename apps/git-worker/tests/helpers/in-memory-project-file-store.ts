@@ -1,5 +1,5 @@
 import { Readable } from 'stream';
-import type { FileConflictError, FilePath, ProjectFileStore, ProjectId, Result } from '@asciidocollab/domain';
+import type { FileConflictError, FilePath, ProjectFileStore, ProjectId, Result, StagedFile } from '@asciidocollab/domain';
 
 /**
  * A local, minimal in-memory `ProjectFileStore` fake for this app's tests. See
@@ -19,6 +19,25 @@ export class InMemoryProjectFileStore implements ProjectFileStore {
 
   async write(projectId: ProjectId, filePath: FilePath, content: Buffer): Promise<void> {
     this.storage.set(this.key(projectId, filePath), content);
+  }
+
+  /** Keeps the bytes aside; placing swaps them in and remembers what was there for an undo. */
+  async stage(projectId: ProjectId, filePath: FilePath, content: Buffer): Promise<StagedFile> {
+    const key = this.key(projectId, filePath);
+    return {
+      place: async () => {
+        const previous = this.storage.get(key);
+        this.storage.set(key, content);
+        return {
+          keep: async () => undefined,
+          undo: async () => {
+            if (previous === undefined) this.storage.delete(key);
+            else this.storage.set(key, previous);
+          },
+        };
+      },
+      discard: async () => undefined,
+    };
   }
 
   async createExclusive(

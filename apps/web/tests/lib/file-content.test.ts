@@ -1,5 +1,5 @@
 // Tests for apps/web/src/lib/api/file-content.ts
-import { saveDocumentContent, getDocumentContent } from '@/lib/api/file-content';
+import { ContentNotSavedError, saveDocumentContent, getDocumentContent } from '@/lib/api/file-content';
 
 const mockFetch = jest.fn();
 globalThis.fetch = mockFetch;
@@ -8,10 +8,6 @@ beforeEach(() => {
   mockFetch.mockReset();
 });
 
-// Issue 6: saveDocumentContent must return the ETag from the PUT response so
-// callers can seed storedEtag for external-change polling. Previously it
-// returned void and discarded the header, making any caller that used this
-// helper instead of raw fetch blind to concurrent edits.
 describe('saveDocumentContent', () => {
   test('sends PUT with credentials include and Content-Type text/plain', async () => {
     mockFetch.mockResolvedValueOnce({
@@ -26,32 +22,6 @@ describe('saveDocumentContent', () => {
     expect((options.headers as Record<string, string>)['Content-Type']).toBe('text/plain');
   });
 
-  test('returns the ETag from the PUT response when the save succeeds', async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      status: 204,
-      headers: { get: (name: string) => name === 'ETag' ? '"abc-uuid-123"' : null },
-      json: () => Promise.resolve({}),
-    });
-
-    const result = await saveDocumentContent('proj-1', 'file-1', 'content');
-
-    expect(result).toEqual({ etag: '"abc-uuid-123"' });
-  });
-
-  test('returns null etag when the response has no ETag header', async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: true,
-      status: 204,
-      headers: { get: () => null },
-      json: () => Promise.resolve({}),
-    });
-
-    const result = await saveDocumentContent('proj-1', 'file-1', 'content');
-
-    expect(result).toEqual({ etag: null });
-  });
-
   test('throws on non-ok response', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: false,
@@ -61,6 +31,39 @@ describe('saveDocumentContent', () => {
     });
 
     await expect(saveDocumentContent('proj-1', 'file-1', 'content')).rejects.toThrow('Forbidden');
+  });
+});
+
+describe('saveDocumentContent against the version of the text the editor loaded', () => {
+  test('names that version, and leaves it out when there is none', async () => {
+    mockFetch.mockResolvedValue({ ok: true, status: 204, headers: { get: () => null } });
+
+    await saveDocumentContent('proj-1', 'file-1', 'content', 'sha256:loaded');
+    await saveDocumentContent('proj-1', 'file-1', 'content');
+
+    const [[, named], [, unnamed]] = mockFetch.mock.calls as [string, RequestInit][];
+    expect(named.headers).toEqual({ 'Content-Type': 'text/plain', 'If-Text-Version': 'sha256:loaded' });
+    expect(unnamed.headers).toEqual({ 'Content-Type': 'text/plain' });
+  });
+
+  test('throws with the version the text is at when it changed since it was loaded', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      headers: { get: () => null },
+      json: () => Promise.resolve({ error: { code: 'TEXT_CHANGED', message: 'The file changed since it was opened.', currentVersion: 'sha256:agent' } }),
+    });
+
+    const refused = saveDocumentContent('proj-1', 'file-1', 'content', 'sha256:loaded');
+
+    await expect(refused).rejects.toBeInstanceOf(ContentNotSavedError);
+    await expect(refused).rejects.toMatchObject({ code: 'TEXT_CHANGED', currentVersion: 'sha256:agent', status: 409 });
+  });
+
+  test('throws with the status the server answered, which tells a save that may have been made from one refused', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 502, headers: { get: () => null }, json: () => Promise.reject(new SyntaxError('not JSON')) });
+
+    await expect(saveDocumentContent('proj-1', 'file-1', 'content', 'sha256:loaded')).rejects.toMatchObject({ code: 'ERROR', status: 502 });
   });
 });
 
@@ -164,20 +167,5 @@ describe('API helpers use the same base URL', () => {
     // Both should share the same base URL (host + path prefix)
     expect(new URL(getUrl).host).toBe(new URL(putUrl).host);
     expect(new URL(getUrl).pathname).toBe(new URL(putUrl).pathname);
-  });
-});
-
-// Issue 3: use-auto-save must not define its own API base URL — it must import
-// from lib/api/file-content so polling/keepalive and saves share one constant.
-describe('use-auto-save must not duplicate the API base URL constant', () => {
-  test('use-auto-save.ts does not define its own API_BASE constant', () => {
-    const fs = require('node:fs');
-    const source: string = fs.readFileSync(
-      require.resolve('@/hooks/use-auto-save'),
-      'utf8',
-    );
-    // After the fix the hook must import contentUrl or API_BASE_URL from file-content,
-    // not declare its own NEXT_PUBLIC_API_URL expression.
-    expect(source).not.toContain('process.env.NEXT_PUBLIC_API_URL');
   });
 });

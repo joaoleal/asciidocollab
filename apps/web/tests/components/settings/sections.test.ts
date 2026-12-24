@@ -16,6 +16,7 @@ describe('settings section registry', () => {
       'extensions',
       'html',
       'repository',
+      'agents',
       'danger',
     ]);
   });
@@ -42,6 +43,12 @@ describe('visibleSettingsSections', () => {
   it('offers the danger zone only to owners', () => {
     expect(visibleSettingsSections(true).map((s) => s.id)).toContain('danger');
     expect(visibleSettingsSections(false).map((s) => s.id)).not.toContain('danger');
+  });
+
+  it('offers the AI agents section only to owners', () => {
+    expect(visibleSettingsSections(true).map((s) => s.id)).toContain('agents');
+    expect(visibleSettingsSections(false).map((s) => s.id)).not.toContain('agents');
+    expect(resolveSettingsSection('agents', false)).toBe(DEFAULT_SETTINGS_SECTION);
   });
 
   it('offers the git repository section only to owners', () => {

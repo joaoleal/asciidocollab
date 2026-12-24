@@ -67,7 +67,7 @@ export function SessionRefusedNotice(properties: SessionRefusedNoticeProperties)
       </span>
       {keepsTyping && getText && refusal !== 'git-operation' && <CopyTextButton getText={getText} />}
       {awaitsDecision && onOpenConflicts && (
-        <Button size="compact" variant="outline" onClick={onOpenConflicts}>Open conflicts</Button>
+        <Button size="compact" variant="outline" opens="dialog" onClick={onOpenConflicts}>Open conflicts</Button>
       )}
     </>
   );

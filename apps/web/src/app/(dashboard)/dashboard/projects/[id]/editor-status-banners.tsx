@@ -14,7 +14,7 @@ interface EditorStatusBannersProperties {
  */
 export function EditorStatusBanners({ git, pipeline }: EditorStatusBannersProperties) {
   const { pull, push, branches, undoMessage, remoteRefresh } = git;
-  const { exportError, exportDiagnostics, htmlExportError, htmlExportFailures, handleDiagnosticLocation } = pipeline;
+  const { documentLoadFailure, exportError, exportDiagnostics, htmlExportError, htmlExportFailures, handleDiagnosticLocation } = pipeline;
   return (
     <>
       {/* Pull outcome: a synchronous start failure, or the polled operation settling into something
@@ -75,6 +75,13 @@ export function EditorStatusBanners({ git, pipeline }: EditorStatusBannersProper
       {undoMessage && undoMessage.tone === 'error' && (
         <div role="alert" className="shrink-0 border-b border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {undoMessage.text}
+        </div>
+      )}
+
+      {/* An export stopped before it rendered because part of the document could not be loaded. */}
+      {documentLoadFailure && (
+        <div role="alert" className="shrink-0 border-b border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          {`Export to ${documentLoadFailure.format} failed: ${documentLoadFailure.message}`}
         </div>
       )}
 

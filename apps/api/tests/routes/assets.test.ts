@@ -9,6 +9,8 @@ import {
   ValidationError,
   ContentNotFoundError,
   UnsupportedFileNameError,
+  UnsupportedMediaTypeError,
+  UploadTooLargeError,
   FileNode,
   FileNodeId,
   FileNodeType,
@@ -18,6 +20,13 @@ import {
 import { assetsRoutes } from '../../src/routes/projects/assets';
 import { decorateApp } from '../helpers/decorate-app';
 import { gitActivity } from '../helpers/git-activity';
+import { MagicByteMediaTypeSniffer, StrictSvgValidator } from '@asciidocollab/infrastructure';
+
+/** The content checks the server runs, real ones. */
+const UPLOAD_CHECKS = {
+  sniffer: new MagicByteMediaTypeSniffer(),
+  svgValidator: new StrictSvgValidator({ maxBytes: 20_971_520, maxDepth: 64, maxElements: 50_000 }),
+};
 
 jest.mock('../../src/plugins/require-auth', () => ({
   requireAuth: jest.fn((_request: unknown, _reply: unknown, done: () => void) => done()),
@@ -42,6 +51,7 @@ async function buildTestServer() {
     fileStore: { write: jest.fn().mockResolvedValue(undefined), read: jest.fn().mockResolvedValue(Buffer.from('img')) },
   });
   decorateApp(app, 'config', { storage: { maxUploadSizeBytes: 20_971_520 } });
+  decorateApp(app, 'services', { uploadChecks: UPLOAD_CHECKS });
   decorateApp(app, 'fileTreeEventBus', { emit: jest.fn() });
   await app.register(assetsRoutes);
   await app.ready();
@@ -121,10 +131,10 @@ describe('POST /projects/:projectId/assets', () => {
     await app.close();
   });
 
-  it('returns 415 on ValidationError mentioning MIME type', async () => {
+  it('returns 415 with the reasons when the content is refused', async () => {
     jest.spyOn(UploadAssetUseCase.prototype, 'execute').mockResolvedValue({
       success: false,
-      error: new ValidationError('Unsupported MIME type: application/x-executable'),
+      error: new UnsupportedMediaTypeError(['a script element', 'a link that leaves the file (javascript:x)']),
     });
 
     const app = await buildTestServer();
@@ -136,14 +146,18 @@ describe('POST /projects/:projectId/assets', () => {
     });
 
     expect(response.statusCode).toBe(415);
-    expect(JSON.parse(response.body).error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
+    expect(JSON.parse(response.body).error).toEqual({
+      code: 'UNSUPPORTED_MEDIA_TYPE',
+      message: 'The file was refused: a script element; a link that leaves the file (javascript:x)',
+      reasons: ['a script element', 'a link that leaves the file (javascript:x)'],
+    });
     await app.close();
   });
 
-  it('returns 413 on ValidationError for file too large', async () => {
+  it('returns 413 when the file is larger than the limit', async () => {
     jest.spyOn(UploadAssetUseCase.prototype, 'execute').mockResolvedValue({
       success: false,
-      error: new ValidationError('File exceeds maximum size limit'),
+      error: new UploadTooLargeError(1024),
     });
 
     const app = await buildTestServer();
@@ -156,6 +170,25 @@ describe('POST /projects/:projectId/assets', () => {
 
     expect(response.statusCode).toBe(413);
     expect(JSON.parse(response.body).error.code).toBe('FILE_TOO_LARGE');
+    await app.close();
+  });
+
+  it('returns 400 for any other invalid upload', async () => {
+    jest.spyOn(UploadAssetUseCase.prototype, 'execute').mockResolvedValue({
+      success: false,
+      error: new ValidationError('Something else is wrong'),
+    });
+
+    const app = await buildTestServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/projects/${PROJECT_ID}/assets?parentId=${PARENT_ID}`,
+      headers: multipartHeaders,
+      payload: multipartBody('image.png'),
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(JSON.parse(response.body).error.code).toBe('VALIDATION_ERROR');
     await app.close();
   });
 
@@ -309,6 +342,7 @@ describe('POST /projects/:projectId/assets stores a file by what it holds', () =
       fileStore: { createExclusive: jest.fn().mockResolvedValue({ success: true, value: undefined }), remove: jest.fn() },
     });
     decorateApp(app, 'config', { storage: { maxUploadSizeBytes: 20_971_520 } });
+    decorateApp(app, 'services', { uploadChecks: UPLOAD_CHECKS });
     decorateApp(app, 'fileTreeEventBus', { emit: jest.fn() });
     await app.register(assetsRoutes);
     await app.ready();
@@ -359,6 +393,25 @@ describe('POST /projects/:projectId/assets stores a file by what it holds', () =
 
     expect(response.statusCode).toBe(201);
     expect(assetSave).toHaveBeenCalledTimes(1);
+    expect(documentSave).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it.each([
+    ['page.png', 'image/png', '<!doctype html><script>alert(1)</script>', /its content is not image\/png/],
+    ['chart.svg', 'image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', /a script element/],
+  ])('refuses a person’s %s whose content is unsafe or not its type, storing nothing', async (name, type, content, reason) => {
+    const { app, documentSave, assetSave } = await buildUploadServer();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/projects/${PROJECT_ID}/assets?parentId=${PARENT_ID}`,
+      headers: multipartHeaders,
+      payload: upload(name, type, Buffer.from(content)),
+    });
+
+    expect(response.statusCode).toBe(415);
+    expect(JSON.parse(response.body).error.message).toMatch(reason);
+    expect(assetSave).not.toHaveBeenCalled();
     expect(documentSave).not.toHaveBeenCalled();
     await app.close();
   });
@@ -493,8 +546,42 @@ describe('GET /projects/:projectId/images/*', () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-type']).toContain('image/png');
     expect(response.headers['content-disposition']).toBe('inline');
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.headers['content-security-policy']).toBeUndefined();
     // The wildcard path is forwarded to the use case.
     expect(spy).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'img/diagram.png');
+    await app.close();
+  });
+
+  it('serves an SVG inline but sandboxed, so opening it directly runs nothing', async () => {
+    jest.spyOn(GetAssetContentByPathUseCase.prototype, 'execute').mockResolvedValue({
+      success: true,
+      value: { bytes: Buffer.from('<svg/>'), mimeType: { value: 'image/svg+xml' }, filename: 'chart.svg' } as never,
+    });
+
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/images/chart.svg` });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toContain('image/svg+xml');
+    expect(response.headers['content-security-policy']).toBe("sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.body).toBe('<svg/>');
+    await app.close();
+  });
+
+  it('downloads a file in a format a browser runs as a page instead of showing it', async () => {
+    jest.spyOn(GetAssetContentByPathUseCase.prototype, 'execute').mockResolvedValue({
+      success: true,
+      value: { bytes: Buffer.from('<script>alert(1)</script>'), mimeType: { value: 'text/html' }, filename: 'big.html' } as never,
+    });
+
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `/projects/${PROJECT_ID}/images/big.html` });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-disposition']).toMatch(/^attachment; filename="big\.html"/);
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
     await app.close();
   });
 

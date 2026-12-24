@@ -8,6 +8,7 @@ import { cn } from '@/lib/utilities';
 import { Button } from '@/components/ui/button';
 import { Pressable } from '@/components/ui/pressable';
 import { ReviewAvatar } from './thread-card';
+import { SuggestionCard } from './suggestion-card';
 
 /** One tray entry: a root item whose anchor no longer resolves cleanly, plus its degraded state. */
 export interface DetachedTrayEntry {
@@ -15,6 +16,8 @@ export interface DetachedTrayEntry {
   item: ReviewItemDto;
   /** The item's current anchor state (`detached`, or `section` when only the structure survived). */
   state: AnchorState;
+  /** What was replied to it, oldest first. */
+  replies: ReviewItemDto[];
 }
 
 /** Properties for {@link DetachedTray}. */
@@ -163,7 +166,12 @@ export function DetachedTray({
       </Pressable>
       {open && (
         <ul className="flex flex-col gap-1.5 p-2 pt-0">
-          {entries.map((entry) => (
+          {entries.map((entry) => entry.item.suggestion ? (
+            <li key={entry.item.id}>
+              {/* A change has no other place to go to: it is rejected here, or replaced by its agent. */}
+              <SuggestionCard suggestion={entry.item.suggestion} currentText={null} replies={entry.replies} />
+            </li>
+          ) : (
             <TrayRow
               key={entry.item.id}
               projectId={projectId}

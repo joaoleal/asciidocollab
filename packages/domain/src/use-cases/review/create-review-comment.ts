@@ -6,7 +6,7 @@ import { ProjectId } from '../../value-objects/ids/project-id';
 import { DocumentId } from '../../value-objects/ids/document-id';
 import { UserId } from '../../value-objects/ids/user-id';
 import { ReviewAnchor, AnchorQuote } from '../../value-objects/review/review-anchor';
-import { ReviewItemKind, REVIEW_BODY_MAX_LEN } from '../../constants/review';
+import { DiscussionItemKind, REVIEW_BODY_MAX_LEN } from '../../constants/review';
 import { ReviewCommentRepository } from '../../ports/review/review-comment.repository';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -18,6 +18,7 @@ import { AnchorInvalidError } from '../../errors/review/anchor-invalid';
 import { AUDIT_REVIEW_ITEM_CREATED } from '../../audit-actions';
 import { recordAuditSuccess } from '../audit-recording';
 import { requireProjectEditor } from './review-authorization';
+import { NO_MENTIONS, type AddressReviewItem, type ReviewMentionTargets } from './address-review-item';
 
 /** The passage anchor supplied when creating a root item (already boundary-decoded). */
 export interface CreateAnchorCommand {
@@ -34,11 +35,13 @@ export interface CreateAnchorCommand {
 /** Command to create a root review comment or task. */
 export interface CreateReviewItemCommand {
   /** Whether to create a comment or a task. */
-  kind: ReviewItemKind;
+  kind: DiscussionItemKind;
   /** The body text. */
   body: string;
   /** The passage anchor. */
   anchor: CreateAnchorCommand;
+  /** Members and connected agents the body names; absent for none. */
+  mentions?: ReviewMentionTargets;
 }
 
 /** Result of {@link CreateReviewCommentUseCase.execute}. */
@@ -53,11 +56,12 @@ export interface CreateReviewItemResult {
  * a valid anchor; persists the item and records a success audit entry.
  */
 export class CreateReviewCommentUseCase {
-  /** Injects the repositories (and optional logger) this use case depends on. */
+  /** Injects the repositories, whom an item addresses, and an optional logger. */
   constructor(
     private readonly reviewCommentRepo: ReviewCommentRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly addressees: AddressReviewItem,
     private readonly logger?: Logger,
   ) {}
 
@@ -93,6 +97,10 @@ export class CreateReviewCommentUseCase {
     if (command.anchor.quote.exact.trim().length === 0) {
       return { success: false, error: new AnchorInvalidError('anchor quote.exact is required') };
     }
+
+    const mentions = command.mentions ?? NO_MENTIONS;
+    const problem = await this.addressees.problem(projectId, mentions);
+    if (problem !== null) return { success: false, error: problem };
 
     const anchor = new ReviewAnchor(
       command.anchor.relPos,
@@ -131,6 +139,7 @@ export class CreateReviewCommentUseCase {
       },
       this.logger,
     );
+    await this.addressees.mention(item, { userId: actorId, agentName: null }, mentions, context);
     return { success: true, value: { item } };
   }
 }

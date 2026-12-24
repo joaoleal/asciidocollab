@@ -4,7 +4,18 @@ import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Hocuspocus } from '@hocuspocus/server';
 import type { Logger } from 'pino';
-import type { ContentReplacement, YjsStateStore, RegexEngine, ReplaceSelection } from '@asciidocollab/domain';
+import { ProjectId, YjsStateId } from '@asciidocollab/domain';
+import type {
+  CollaborativeDocumentUnavailableError,
+  ContentReplacement,
+  ListActiveAgentsUseCase,
+  ReadVersionedDocumentUseCase,
+  RegexEngine,
+  ReplaceSelection,
+  Result,
+  VersionedContent,
+  YjsStateStore,
+} from '@asciidocollab/domain';
 import {
   applyEditsToDocument,
   applyStructuredReplacementToDocument,
@@ -13,10 +24,15 @@ import {
   type ApplyEditsRequest,
   type ApplyFullContentRequest,
   type FileTexts,
+  type FullContentOutcome,
   type HeldWritebacks,
   type ReadContentRequest,
   type StructuredApplyRequest,
 } from './apply-edits.js';
+import { answerApplyAnchoredEdits, APPLY_ANCHORED_EDITS_PATH, type AnchoredEditUseCases } from './anchored-edit-endpoint.js';
+import type { EndpointAnswer } from './endpoint-body.js';
+import { PRESENCE_ENDPOINTS, type PresenceUseCases } from './presence-endpoints.js';
+import { SUGGESTION_ENDPOINTS, type SuggestionUseCases } from './suggestion-endpoints.js';
 import { flushProjectWritebacks, type FlushWritebacksRequest } from './flush-writebacks.js';
 
 /** Path of the internal endpoint the API calls to rewrite references in live documents. */
@@ -36,6 +52,53 @@ export const READ_CONTENT_PATH = '/internal/collab/read-content';
  * write-backs reach the working tree before it is read.
  */
 export const FLUSH_WRITEBACKS_PATH = '/internal/collab/flush-writebacks';
+
+/** Path of the internal endpoint the API calls to read a live document with the version covering it. */
+export const READ_VERSIONED_PATH = '/internal/collab/read-versioned';
+
+/** Path of the internal endpoint the API calls to list the agents active in a project now. */
+export const AGENT_ACTIVITY_PATH = '/internal/collab/agent-activity';
+
+/** The use cases behind the endpoints of agents' work on live text and of accepted suggestions. */
+type LiveEditUseCases = SuggestionUseCases & AnchoredEditUseCases & PresenceUseCases;
+
+/** One of those endpoints: reads the raw body and answers. */
+type LiveEditEndpoint = (raw: string, useCases: LiveEditUseCases) => Promise<EndpointAnswer>;
+
+/** Those endpoints by path; each only translates between the wire and one use case. */
+const LIVE_EDIT_ENDPOINTS: ReadonlyMap<string, LiveEditEndpoint> = new Map<string, LiveEditEndpoint>([
+  ...SUGGESTION_ENDPOINTS,
+  ...PRESENCE_ENDPOINTS,
+  [APPLY_ANCHORED_EDITS_PATH, answerApplyAnchoredEdits],
+]);
+
+/** Every path the internal server answers. */
+const KNOWN_PATHS: ReadonlySet<string> = new Set([
+  APPLY_EDITS_PATH,
+  APPLY_STRUCTURED_REPLACEMENT_PATH,
+  APPLY_FULL_CONTENT_PATH,
+  READ_CONTENT_PATH,
+  FLUSH_WRITEBACKS_PATH,
+  READ_VERSIONED_PATH,
+  AGENT_ACTIVITY_PATH,
+  ...LIVE_EDIT_ENDPOINTS.keys(),
+]);
+
+/** Which project's active agents the API asks for. */
+export interface AgentActivityRequest {
+  /** The project. */
+  projectId: string;
+}
+
+/** One agent active in a project, as the agent-activity endpoint answers. */
+export interface AgentActivityWire {
+  /** The grant the agent acts under. */
+  grantId: string;
+  /** The files it used, most recent first. */
+  fileNodeIds: string[];
+  /** Its last request in the project, as an ISO timestamp. */
+  lastActivityAt: string;
+}
 
 /** Header carrying the optional shared secret. */
 const SECRET_HEADER = 'x-collab-internal-secret';
@@ -175,12 +238,24 @@ export function parseApplyFullContentBody(raw: string): ApplyFullContentRequest 
     return null;
   }
   if (!isRecord(json)) return null;
-  const { projectId, yjsStateId, content, base } = json;
+  const { projectId, yjsStateId, content, base, saved, baseVersion } = json;
   if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
   if (typeof yjsStateId !== 'string' || !UUID_REGEX.test(yjsStateId)) return null;
   if (typeof content !== 'string') return null;
   if (base !== undefined && typeof base !== 'string') return null;
-  return { projectId, yjsStateId, content, ...(base === undefined ? {} : { base }) };
+  if (saved !== undefined && typeof saved !== 'boolean') return null;
+  // A save replaces the whole text; it was not worked out on an earlier one.
+  if (saved === true && base !== undefined) return null;
+  // Only a save names the version of the text it was made against.
+  if (baseVersion !== undefined && (typeof baseVersion !== 'string' || saved !== true)) return null;
+  return {
+    projectId,
+    yjsStateId,
+    content,
+    ...(base === undefined ? {} : { base }),
+    ...(saved === true ? { saved } : {}),
+    ...(typeof baseVersion === 'string' ? { baseVersion } : {}),
+  };
 }
 
 /**
@@ -201,6 +276,25 @@ export function parseFlushWritebacksBody(raw: string): FlushWritebacksRequest | 
   const { projectId, forRunningGitAction } = json;
   if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
   return { projectId, ...(forRunningGitAction === true ? { forRunningGitAction } : {}) };
+}
+
+/**
+ * Validates an agent-activity request body.
+ *
+ * @param raw - The raw JSON request body.
+ * @returns The parsed request, or null if invalid.
+ */
+export function parseAgentActivityBody(raw: string): AgentActivityRequest | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(json)) return null;
+  const { projectId } = json;
+  if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
+  return { projectId };
 }
 
 function readBody(request: IncomingMessage, maxBytes: number): Promise<string> {
@@ -245,8 +339,9 @@ export interface ApplyEditsHandlerDeps {
    * Replaces the entire content of the live document identified by the request via a minimal diff.
    *
    * @param request - The validated apply-full-content request.
+   * @returns Applied, or for a save made against a version the document moved on from, the version it is at.
    */
-  applyFullContent: (request: ApplyFullContentRequest) => Promise<void>;
+  applyFullContent: (request: ApplyFullContentRequest) => Promise<FullContentOutcome>;
   /**
    * Reads the live text of the document identified by the request.
    *
@@ -261,6 +356,22 @@ export interface ApplyEditsHandlerDeps {
    * @returns How many document rooms had store work that was run or awaited.
    */
   flushWritebacks: (request: FlushWritebacksRequest) => Promise<number>;
+  /**
+   * Reads a live document with the version that covers its text.
+   *
+   * @param request - The validated read request.
+   * @returns The text and version, or "unavailable" when the text kept changing under the read.
+   */
+  readVersioned: (request: ReadContentRequest) => Promise<Result<VersionedContent, CollaborativeDocumentUnavailableError>>;
+  /**
+   * Lists the agents with a request in the project within the activity window.
+   *
+   * @param request - The validated request.
+   * @returns One entry per grant, most recently active first.
+   */
+  listActiveAgents: (request: AgentActivityRequest) => Promise<AgentActivityWire[]>;
+  /** The use cases behind the endpoints of agents' work on live text and of accepted suggestions. */
+  liveEdits: LiveEditUseCases;
   /** Optional shared secret; when set, requests without a matching header are rejected (401). */
   secret?: string;
   /** Logger for failures. */
@@ -279,15 +390,8 @@ export function createApplyEditsRequestHandler(
   deps: ApplyEditsHandlerDeps,
 ): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
   return async (request, response) => {
-    const path = (request.url ?? '').split('?')[0];
-    if (
-      request.method !== 'POST' ||
-      (path !== APPLY_EDITS_PATH &&
-        path !== APPLY_STRUCTURED_REPLACEMENT_PATH &&
-        path !== APPLY_FULL_CONTENT_PATH &&
-        path !== READ_CONTENT_PATH &&
-        path !== FLUSH_WRITEBACKS_PATH)
-    ) {
+    const path = (request.url ?? '').split('?')[0] ?? '';
+    if (request.method !== 'POST' || !KNOWN_PATHS.has(path)) {
       request.resume(); // drain any body so the keep-alive connection stays healthy
       response.writeHead(404).end();
       return;
@@ -326,6 +430,54 @@ export function createApplyEditsRequestHandler(
       return;
     }
 
+    if (path === READ_VERSIONED_PATH) {
+      const parsed = parseReadContentBody(raw);
+      if (!parsed) {
+        response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Invalid body' }));
+        return;
+      }
+      try {
+        const read = await deps.readVersioned(parsed);
+        if (read.success) {
+          response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(read.value));
+        } else {
+          response.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'unavailable' }));
+        }
+      } catch (error) {
+        deps.logger.error({ err: error }, 'read-versioned failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'read-versioned failed' }));
+      }
+      return;
+    }
+
+    if (path === AGENT_ACTIVITY_PATH) {
+      const parsed = parseAgentActivityBody(raw);
+      if (!parsed) {
+        response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Invalid body' }));
+        return;
+      }
+      try {
+        const agents = await deps.listActiveAgents(parsed);
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ agents }));
+      } catch (error) {
+        deps.logger.error({ err: error }, 'agent-activity failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'agent-activity failed' }));
+      }
+      return;
+    }
+
+    const liveEditEndpoint = LIVE_EDIT_ENDPOINTS.get(path);
+    if (liveEditEndpoint) {
+      try {
+        const { status, body } = await liveEditEndpoint(raw, deps.liveEdits);
+        response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+      } catch (error) {
+        deps.logger.error({ err: error, path }, 'live edit endpoint failed');
+        response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'live edit endpoint failed' }));
+      }
+      return;
+    }
+
     if (path === FLUSH_WRITEBACKS_PATH) {
       const parsed = parseFlushWritebacksBody(raw);
       if (!parsed) {
@@ -349,8 +501,9 @@ export function createApplyEditsRequestHandler(
         return;
       }
       try {
-        await deps.applyFullContent(parsed);
-        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }));
+        const outcome = await deps.applyFullContent(parsed);
+        const answer = outcome.kind === 'changed' ? { changed: true, version: outcome.version } : { ok: true };
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
       } catch (error) {
         deps.logger.error({ err: error }, 'apply-full-content failed');
         response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'apply-full-content failed' }));
@@ -405,6 +558,13 @@ export interface InternalEditServerOptions {
   fileTexts: FileTexts;
   /** Linear-time (RE2) engine used by the structured-apply endpoint to re-match a regex query. */
   regexEngine: RegexEngine;
+  /** The live use cases the agent endpoints call into. */
+  live: LiveEditUseCases & {
+    /** Reads a document with its version. */
+    readVersioned: Pick<ReadVersionedDocumentUseCase, 'execute'>;
+    /** Lists the agents active in a project now. */
+    listActiveAgents: Pick<ListActiveAgentsUseCase, 'execute'>;
+  };
   /** Interface to bind to — defaults to loopback for safety. */
   host: string;
   /** Port to listen on. */
@@ -433,6 +593,17 @@ export function startInternalEditServer(options: InternalEditServerOptions): Pro
     applyFullContent: (request) => replaceDocumentContent(options.hocuspocus, request, options.heldWritebacks),
     readContent: (request) => readDocumentContent(options.hocuspocus, options.yjsStateStore, request, options.fileTexts),
     flushWritebacks: (request) => flushProjectWritebacks(options.hocuspocus, request, options.heldWritebacks),
+    readVersioned: (request) =>
+      options.live.readVersioned.execute({ projectId: ProjectId.create(request.projectId), yjsStateId: YjsStateId.create(request.yjsStateId) }),
+    listActiveAgents: async (request) => {
+      const agents = await options.live.listActiveAgents.execute(ProjectId.create(request.projectId));
+      return agents.map((agent) => ({
+        grantId: agent.grantId.value,
+        fileNodeIds: agent.fileNodeIds.map((id) => id.value),
+        lastActivityAt: agent.lastActivityAt.toISOString(),
+      }));
+    },
+    liveEdits: options.live,
     ...(options.secret ? { secret: options.secret } : {}),
     logger: options.logger,
   });

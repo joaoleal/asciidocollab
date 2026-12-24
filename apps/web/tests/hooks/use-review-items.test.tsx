@@ -245,4 +245,21 @@ describe('useReviewItems', () => {
     // The switch synchronously drops the prior document's threads before the new fetch resolves.
     expect(result.current.threads).toHaveLength(0);
   });
+
+  test('knows the text now at the place of each suggestion that replaces text', async () => {
+    mockList.mockResolvedValue([thread('s1')]);
+    mockResolveAnchors.mockReturnValue([{ id: 's1', range: { from: 0, to: 3 }, state: 'located', currentText: 'odd' }]);
+    const ydoc = ydocWithText('odd text');
+    const { result } = renderHook(() => useReviewItems({ projectId: 'p1', documentId: 'd1', ydoc }));
+    await waitFor(() => expect(result.current.currentTexts.get('s1')).toBe('odd'));
+    const known = result.current.currentTexts;
+
+    act(() => result.current.refetch());
+    await waitFor(() => expect(mockList).toHaveBeenCalledTimes(2));
+    expect(result.current.currentTexts).toBe(known);
+
+    mockResolveAnchors.mockReturnValue([{ id: 's1', range: null, state: 'detached', currentText: null }]);
+    act(() => result.current.refetch());
+    await waitFor(() => expect(result.current.currentTexts.get('s1')).toBeNull());
+  });
 });

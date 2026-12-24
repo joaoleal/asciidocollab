@@ -1,14 +1,61 @@
+import {
+  ApplyOutcomeUnknownError,
+  CollaborativeDocumentUnavailableError,
+  DeadlineExceededError,
+  TextChangedError,
+} from '@asciidocollab/domain';
 import type {
+  ActiveAgent,
+  AgentGrantId,
+  AgentPresenceRequest,
+  AgentPresenceResult,
+  ApplyAnchoredEditsRequest,
+  ApplyAnchoredEditsResult,
+  AnchorPlacesRequest,
+  AnchorPlacesResult,
+  ApplySuggestionsRequest,
+  ApplySuggestionsResult,
+  ChangesSince,
   CollaborativeContentEditor,
   CollaborativeContentReader,
   CollaborativeContentWriter,
+  CollaborativeContentSaver,
+  CollaborativeDocumentService,
+  CollaborativeReadError,
   CollaborativeWritebackFlusher,
+  CollaborativeWriteError,
   ContentReplacement,
+  ContentVersionNumber,
+  FileNodeId,
+  FilePresence,
   FlushWritebacksOptions,
+  LiveDocumentKey,
   ProjectId,
-  YjsStateId,
+  SaveHandOffError,
   Result,
+  SessionDocumentChanges,
+  SessionToReport,
+  VersionedContent,
+  YjsStateId,
 } from '@asciidocollab/domain';
+import {
+  activeAgentsFromWire,
+  anchoredEditsResultFromWire,
+  anchoredEditsToWire,
+  changesSinceFromWire,
+  filePresenceFromWire,
+  isDeadlineExceeded,
+  presenceQueryToWire,
+  presenceResultFromWire,
+  presenceToWire,
+  sessionsResultFromWire,
+  sessionsToWire,
+  suggestionsResultFromWire,
+  placesResultFromWire,
+  placesToWire,
+  suggestionsToWire,
+  versionedContentFromWire,
+} from './collaborative-document-wire';
 import { createMtlsFetch } from './mtls-fetch';
 
 /** Path of the internal apply-edits endpoint on the collaboration server. */
@@ -22,6 +69,74 @@ export const COLLAB_APPLY_FULL_CONTENT_PATH = '/internal/collab/apply-full-conte
 
 /** Path of the internal flush-writebacks endpoint on the collaboration server. */
 export const COLLAB_FLUSH_WRITEBACKS_PATH = '/internal/collab/flush-writebacks';
+
+/** Path of the internal versioned-read endpoint on the collaboration server. */
+export const COLLAB_READ_VERSIONED_PATH = '/internal/collab/read-versioned';
+
+/** Path of the internal changes-since endpoint on the collaboration server. */
+export const COLLAB_CHANGES_SINCE_PATH = '/internal/collab/changes-since';
+
+/** Path of the internal anchored-edits endpoint on the collaboration server. */
+export const COLLAB_APPLY_ANCHORED_EDITS_PATH = '/internal/collab/apply-anchored-edits';
+
+/** Path of the internal anchor-places endpoint on the collaboration server. */
+export const COLLAB_ANCHOR_PLACES_PATH = '/internal/collab/anchor-places';
+
+/** Path of the internal apply-suggestions endpoint on the collaboration server. */
+export const COLLAB_APPLY_SUGGESTIONS_PATH = '/internal/collab/apply-suggestions';
+
+/** Path of the internal agent-activity endpoint on the collaboration server. */
+export const COLLAB_AGENT_ACTIVITY_PATH = '/internal/collab/agent-activity';
+
+/** Path of the internal agent-presence endpoint on the collaboration server. */
+export const COLLAB_AGENT_PRESENCE_PATH = '/internal/collab/agent-presence';
+
+/** Path of the internal session-changes endpoint on the collaboration server. */
+export const COLLAB_SESSION_CHANGES_PATH = '/internal/collab/session-changes';
+
+/** Path of the internal presence-read endpoint on the collaboration server. */
+export const COLLAB_PRESENCE_READ_PATH = '/internal/collab/presence-read';
+
+/**
+ * How long past a write's deadline the answer is still awaited: the live side drops work at the deadline
+ * and answers "deadline exceeded", which needs a moment to come back.
+ */
+export const COLLAB_WRITE_ANSWER_GRACE_MS = 1000;
+
+/** Connection errors that mean the request never reached the collaboration server. */
+const NOT_SENT_CODES: ReadonlySet<string> = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
+
+/**
+ * How one call to the live side went: answered, refused before anything ran, or lost on the way (it may
+ * have run).
+ */
+type Exchange = { readonly kind: 'answered'; readonly body: unknown } | { readonly kind: 'refused' } | { readonly kind: 'lost' };
+
+/**
+ * Tells whether a fetch failure happened before the request was sent.
+ *
+ * @param error - What fetch threw.
+ * @returns True when the connection was never made.
+ */
+function neverSent(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const cause: unknown = error.cause;
+  const code: unknown = typeof cause === 'object' && cause !== null ? Reflect.get(cause, 'code') : undefined;
+  return typeof code === 'string' && NOT_SENT_CODES.has(code);
+}
+
+/**
+ * Reads the version a save's answer names when the live text moved on from the version it was made against.
+ *
+ * @param body - The collaboration server's answer to a save.
+ * @returns The live text's version, or null when the save was taken.
+ */
+function changedTextVersion(body: unknown): string | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const changed: unknown = Reflect.get(body, 'changed');
+  const version: unknown = Reflect.get(body, 'version');
+  return changed === true && typeof version === 'string' ? version : null;
+}
 
 /**
  * Timeout for a flush-writebacks request. Deliberately far shorter than the general request timeout:
@@ -54,7 +169,8 @@ export interface HttpCollaborativeContentEditorConfig {
 
 /**
  * {@link CollaborativeContentEditor} + {@link CollaborativeContentReader} +
- * {@link CollaborativeContentWriter} + {@link CollaborativeWritebackFlusher} implementation that
+ * {@link CollaborativeContentWriter} + {@link CollaborativeContentSaver} +
+ * {@link CollaborativeWritebackFlusher} implementation that
  * delegates to the collaboration server over an internal HTTP call. The collab server owns the live
  * Yjs documents, so it is the only process that can apply an edit to — read the current text of, or
  * force the write-back of — the source of truth; this adapter is the client that asks it to.
@@ -65,7 +181,9 @@ export class HttpCollaborativeContentEditor
     CollaborativeContentEditor,
     CollaborativeContentReader,
     CollaborativeContentWriter,
-    CollaborativeWritebackFlusher
+    CollaborativeContentSaver,
+    CollaborativeWritebackFlusher,
+    CollaborativeDocumentService
 {
   private readonly fetchImpl: typeof globalThis.fetch;
 
@@ -173,6 +291,32 @@ export class HttpCollaborativeContentEditor
     return { success: true, value: undefined };
   }
 
+  /**
+   * Posts a whole-file save to the collab server's apply-full-content endpoint, marked as one whose file
+   * the collab server writes itself, byte for byte.
+   *
+   * @param projectId - The project that owns the document.
+   * @param yjsStateId - The document's room.
+   * @param content - The saved text, with the line endings the file is to have.
+   * @param baseVersion - The version of the text the save was made against, if any.
+   * @returns Success once the collab server answered; "unavailable" when it refused or could not be
+   *   reached, nothing written; "text changed" with the live version when the live text moved on from
+   *   `baseVersion`, nothing written; "outcome unknown" when the answer was lost and the save may have
+   *   landed. Never a throw.
+   */
+  async saveContent(projectId: ProjectId, yjsStateId: YjsStateId, content: string, baseVersion?: string): Promise<Result<void, SaveHandOffError>> {
+    const exchanged = await this.exchange(
+      COLLAB_APPLY_FULL_CONTENT_PATH,
+      { projectId: projectId.value, yjsStateId: yjsStateId.value, content, saved: true, ...(baseVersion === undefined ? {} : { baseVersion }) },
+      this.config.timeoutMs ?? 5000,
+    );
+    if (exchanged.kind === 'refused') return { success: false, error: new CollaborativeDocumentUnavailableError() };
+    if (exchanged.kind === 'lost') return { success: false, error: new ApplyOutcomeUnknownError() };
+    const changed = changedTextVersion(exchanged.body);
+    if (changed !== null) return { success: false, error: new TextChangedError(changed) };
+    return { success: true, value: undefined };
+  }
+
   /** Asks the collab server to run the project's pending write-backs now (short, best-effort timeout). */
   async flushPendingWritebacks(projectId: ProjectId, options: FlushWritebacksOptions = {}): Promise<Result<void, Error>> {
     const posted = await this.post(
@@ -184,5 +328,187 @@ export class HttpCollaborativeContentEditor
     if (!posted.success) return posted;
 
     return { success: true, value: undefined };
+  }
+
+  /**
+   * POSTs a JSON body to an agent endpoint and sorts the outcome: answered (2xx with JSON), refused
+   * before anything ran (no connection, a 4xx or a 503), or lost (a timeout, a broken connection, another
+   * 5xx, or an unreadable answer), after which a write may or may not have landed.
+   *
+   * @param path - The endpoint path.
+   * @param body - The JSON-serialisable request body.
+   * @param timeoutMs - How long to wait for the answer.
+   * @returns The sorted outcome.
+   */
+  private async exchange(path: string, body: unknown, timeoutMs: number): Promise<Exchange> {
+    const url = `${stripTrailingSlashes(this.config.baseUrl)}${path}`;
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (this.config.secret) headers['x-collab-internal-secret'] = this.config.secret;
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    } catch (error) {
+      return neverSent(error) ? { kind: 'refused' } : { kind: 'lost' };
+    }
+    if (response.status === 503 || (response.status >= 400 && response.status < 500)) return { kind: 'refused' };
+    if (!response.ok) return { kind: 'lost' };
+    try {
+      const answer: unknown = await response.json();
+      return { kind: 'answered', body: answer };
+    } catch {
+      return { kind: 'lost' };
+    }
+  }
+
+  /**
+   * Sends a write with its deadline and maps the transport outcome to the domain's write errors.
+   *
+   * @param path - The endpoint path.
+   * @param body - The JSON body, carrying `deadline`.
+   * @param deadline - When the live side drops the work.
+   * @param read - Reads the answer, null when malformed.
+   * @returns The answer, or "unavailable", "deadline exceeded" or "outcome unknown".
+   */
+  private async write<T>(path: string, body: unknown, deadline: Date, read: (answer: unknown) => T | null): Promise<Result<T, CollaborativeWriteError>> {
+    const timeoutMs = Math.max(1, deadline.getTime() - Date.now()) + COLLAB_WRITE_ANSWER_GRACE_MS;
+    const exchanged = await this.exchange(path, body, timeoutMs);
+    if (exchanged.kind === 'refused') return { success: false, error: new CollaborativeDocumentUnavailableError() };
+    if (exchanged.kind === 'lost') return { success: false, error: new ApplyOutcomeUnknownError() };
+    if (isDeadlineExceeded(exchanged.body)) return { success: false, error: new DeadlineExceededError() };
+    const value = read(exchanged.body);
+    return value === null ? { success: false, error: new ApplyOutcomeUnknownError() } : { success: true, value };
+  }
+
+  /**
+   * Sends a read and maps every failure to "unavailable".
+   *
+   * @param path - The endpoint path.
+   * @param body - The JSON body.
+   * @param read - Reads the answer, null when malformed.
+   * @returns The answer, or "unavailable".
+   */
+  private async read<T>(path: string, body: unknown, read: (answer: unknown) => T | null): Promise<Result<T, CollaborativeReadError>> {
+    const exchanged = await this.exchange(path, body, this.config.timeoutMs ?? 5000);
+    const value = exchanged.kind === 'answered' ? read(exchanged.body) : null;
+    return value === null ? { success: false, error: new CollaborativeDocumentUnavailableError() } : { success: true, value };
+  }
+
+  /**
+   * Reads a live document with the version covering its text.
+   *
+   * @param document - Document to read.
+   * @returns The text and version, or "unavailable".
+   * @throws {Error} Never; failures are returned.
+   */
+  async readVersioned(document: LiveDocumentKey): Promise<Result<VersionedContent, CollaborativeReadError>> {
+    return this.read(COLLAB_READ_VERSIONED_PATH, { projectId: document.projectId.value, yjsStateId: document.yjsStateId.value }, versionedContentFromWire);
+  }
+
+  /**
+   * Lists what was changed in a live document since a version.
+   *
+   * @param document - Document whose journal is read.
+   * @param since - The version the caller has.
+   * @param excludeGrantId - A grant whose own changes are left out, or null.
+   * @returns The changes or "too old", or "unavailable".
+   * @throws {Error} Never; failures are returned.
+   */
+  async changesSince(
+    document: LiveDocumentKey,
+    since: ContentVersionNumber,
+    excludeGrantId: AgentGrantId | null,
+  ): Promise<Result<ChangesSince, CollaborativeReadError>> {
+    return this.read(
+      COLLAB_CHANGES_SINCE_PATH,
+      {
+        projectId: document.projectId.value,
+        yjsStateId: document.yjsStateId.value,
+        since,
+        ...(excludeGrantId === null ? {} : { excludeGrantId: excludeGrantId.value }),
+      },
+      changesSinceFromWire,
+    );
+  }
+
+  /**
+   * Sends an agent's anchored edit batch.
+   *
+   * @param request - The batch with its deadline.
+   * @returns The outcomes, or a write error.
+   * @throws {Error} Never; failures are returned.
+   */
+  async applyAnchoredEdits(request: ApplyAnchoredEditsRequest): Promise<Result<ApplyAnchoredEditsResult, CollaborativeWriteError>> {
+    return this.write(COLLAB_APPLY_ANCHORED_EDITS_PATH, anchoredEditsToWire(request), request.deadline, anchoredEditsResultFromWire);
+  }
+
+  /**
+   * Asks for anchors that follow places in a live document.
+   *
+   * @param request - The places, at the version they were read at.
+   * @returns The anchors, the text now at places that changed, "too old", or "unavailable".
+   * @throws {Error} Never; failures are returned.
+   */
+  async anchorPlaces(request: AnchorPlacesRequest): Promise<Result<AnchorPlacesResult, CollaborativeReadError>> {
+    return this.read(COLLAB_ANCHOR_PLACES_PATH, placesToWire(request), (answer) => {
+      const result = placesResultFromWire(answer);
+      return result?.kind === 'evaluated' && result.places.length !== request.places.length ? null : result;
+    });
+  }
+
+  /**
+   * Sends accepted suggestions, or an undo of accepted ones.
+   *
+   * @param request - The items with their deadline.
+   * @returns The outcomes, or a write error.
+   * @throws {Error} Never; failures are returned.
+   */
+  async applySuggestions(request: ApplySuggestionsRequest): Promise<Result<ApplySuggestionsResult, CollaborativeWriteError>> {
+    return this.write(COLLAB_APPLY_SUGGESTIONS_PATH, suggestionsToWire(request), request.deadline, suggestionsResultFromWire);
+  }
+
+  /**
+   * Reports an agent's file use, or its edit session's presence and claims.
+   *
+   * @param request - The touch, upsert or removal with its deadline.
+   * @returns The claims refused, or a write error.
+   * @throws {Error} Never; failures are returned.
+   */
+  async updateAgentPresence(request: AgentPresenceRequest): Promise<Result<AgentPresenceResult, CollaborativeWriteError>> {
+    return this.write(COLLAB_AGENT_PRESENCE_PATH, presenceToWire(request), request.deadline, presenceResultFromWire);
+  }
+
+  /**
+   * Renews an agent's open edit sessions and asks what others changed in their documents, in one call.
+   *
+   * @param sessions - The sessions, with the versions the agent last saw.
+   * @param deadline - After which the live side does nothing.
+   * @returns The changes of each document, or a write error.
+   * @throws {Error} Never; failures are returned.
+   */
+  async reportSessions(sessions: readonly SessionToReport[], deadline: Date): Promise<Result<readonly SessionDocumentChanges[], CollaborativeWriteError>> {
+    return this.write(COLLAB_SESSION_CHANGES_PATH, sessionsToWire(sessions, deadline), deadline, sessionsResultFromWire);
+  }
+
+  /**
+   * Asks who is in a file now.
+   *
+   * @param projectId - The project the file is in.
+   * @param fileNodeId - Whose readers and writers are asked for.
+   * @returns The agents and the people, or "unavailable".
+   * @throws {Error} Never; failures are returned.
+   */
+  async presence(projectId: ProjectId, fileNodeId: FileNodeId): Promise<Result<FilePresence, CollaborativeReadError>> {
+    return this.read(COLLAB_PRESENCE_READ_PATH, presenceQueryToWire(projectId, fileNodeId), filePresenceFromWire);
+  }
+
+  /**
+   * Lists the agents with a request in a project within the activity window.
+   *
+   * @param projectId - The project asked about.
+   * @returns Each agent's grant, files and last request, or "unavailable".
+   * @throws {Error} Never; failures are returned.
+   */
+  async activeAgents(projectId: ProjectId): Promise<Result<readonly ActiveAgent[], CollaborativeReadError>> {
+    return this.read(COLLAB_AGENT_ACTIVITY_PATH, { projectId: projectId.value }, activeAgentsFromWire);
   }
 }

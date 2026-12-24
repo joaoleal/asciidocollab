@@ -20,9 +20,13 @@ secrets and the compose file derives the URLs from your domain.
 | `ASCIIDOCOLLAB_API_FRONTEND_URL`              | Address people open the app on ([Public address](#public-address))   |
 | `ASCIIDOCOLLAB_AUTH_EMAIL_FROM`               | From address for outbound email; the API refuses to start without it |
 | `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY` | Encryption key for stored git tokens (`openssl rand -base64 32`)     |
+| `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`         | Shared by the API and the MCP server (`openssl rand -base64 32`)     |
 
 The API refuses to start without `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`, even if nobody uses git sync. The git
 worker needs the same value. See [Git repository sync](#git-repository-sync).
+
+In production the API and the MCP server both refuse to start without `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`, even while
+agents are switched off. Give both the same value: at least 32 printable characters, without spaces. See [AI assistants](#ai-assistants).
 
 ## Public address
 
@@ -58,8 +62,10 @@ If `NEXT_PUBLIC_COLLAB_URL` is not set, the web app uses `ws://localhost:4002`. 
 `same-origin`.
 
 With `same-origin`, the browser calls the address of the page it has open, so a reverse proxy has to serve everything
-there. Send `/api*`, `/auth*`, `/admin*` and `/projects*` to the API, `/collab*` to the collab server with the `/collab`
-prefix removed, and the rest to the web app. `docker/Caddyfile` does this. Set `INTERNAL_API_URL` too, because the web
+there. Send `/api*`, `/auth*`, `/admin*`, `/projects*`, `/oauth*` and `/.well-known/oauth-*` to the API,
+`/mcp*` to the [MCP server](#mcp-server), `/collab*` to the collab server with the `/collab` prefix removed, and the rest
+to the web app. `docker/Caddyfile` does this. Never route `/agent/v1` or `/internal`: the MCP server calls them on the
+API directly, and nothing else may. Set `INTERNAL_API_URL` too, because the web
 server has no open page to take an address from.
 
 If the API has its own address instead, also set `ASCIIDOCOLLAB_API_CORS_ORIGINS` to `https://docs.example.com`, so that
@@ -781,8 +787,8 @@ What it needs:
 - **The API's `/api/git/webhooks/` path reachable from the provider**, over HTTPS. The endpoint takes
   no session; each delivery is checked against a random per-repository secret, stored encrypted with
   `ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY`. Every refused delivery gets the same `401`. Behind
-  a reverse proxy, set `ASCIIDOCOLLAB_API_TRUST_PROXY` so the rate limit keys on the real client
-  address.
+  a reverse proxy, set `ASCIIDOCOLLAB_API_TRUST_PROXY` to the proxy's address so the rate limit keys
+  on the real client address.
 - **The provider API hosts reachable at the network layer**: `api.github.com` and
   `api.bitbucket.org` are hosts git itself never contacts. GitLab, GitHub Enterprise and Data
   Center use the remote's host. Do not add the API hosts to `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`.
@@ -984,13 +990,163 @@ Startup refusals, in the process log:
 | git-worker | `Another git worker is running as "<id>" (ASCIIDOCOLLAB_GIT_WORKER_ID)`                                                 | Give this process its own identity, or stop the other one           |
 | git-worker | a configuration error naming a setting (for example `userDataCenterDenyCidrs: must be a list of IPv4/IPv6 CIDR blocks`) | Fix that value                                                      |
 
+## AI assistants
+
+People connect assistants such as Claude Code to their projects. Agents are off until an administrator turns them on
+on the **AI Agents** page of the user menu; after that each project's owners decide for their project. An assistant needs
+one address, `<public address>/mcp`. The person signs in through the browser and chooses what it may do. **Connect an
+assistant**, on the account page, shows the exact settings for each program.
+
+These programs are allowed from the start:
+
+| Program            | How it identifies itself                                   |
+|--------------------|------------------------------------------------------------|
+| Claude Code        | A page its maker publishes                                 |
+| Visual Studio Code | A page its maker publishes                                 |
+| GitHub Copilot CLI | A page its maker publishes, or `asciidocollab-copilot-cli` |
+| Codex              | A page its maker publishes                                 |
+| Google Antigravity | A page its maker publishes                                 |
+| OpenCode           | A page its maker publishes                                 |
+| Cursor             | `asciidocollab-cursor`                                     |
+| Gemini CLI         | `asciidocollab-gemini-cli`                                 |
+| JetBrains Junie    | `asciidocollab-junie`                                      |
+
+A name starting with `asciidocollab-` is a client ID the person puts in the program's settings. It is public, so the
+sign-in page says that the program's name is not verified.
+
+**Changing the list.** On the **AI Agents** page an administrator can suspend or remove any program, and add others by
+hand. When someone tries to connect an unlisted program that publishes a page about itself, they can ask for it, and the
+request appears there. **Review** reads the program's page; **Approve** allows the program for everyone.
+
+**Updates keep your changes.** The API adds a program from the list above only if the instance has never had it. A
+program you suspended or removed stays that way after a restart or an update.
+
+**Self-registration** lets a program add itself as a request, for an administrator to approve. It is off by default; the
+switch is on the **AI Agents** page.
+
+**Internet access.** The API reads those pages itself, over HTTPS. It reads a page when an administrator reviews the
+program, and later at most once a day when someone connects it. The listed programs come with a copy of their page, so
+they also work on an instance without internet access. A new program can't be reviewed there; add it by hand.
+
+| Variable                                     | Read by  | Default   | Purpose                                                     |
+|----------------------------------------------|----------|-----------|-------------------------------------------------------------|
+| `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`        | api, mcp | none      | Proves to the API that the caller is the MCP server         |
+| `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES`   | api      | empty     | The MCP server's addresses and CIDR ranges, comma-separated |
+| `ASCIIDOCOLLAB_AGENT_DEFAULT_READ_MAX_BYTES` | api      | `1048576` | Largest file or text an assistant reads at once             |
+
+The API answers its agent interface to nobody but the MCP server. Without the right secret a caller gets the 404 of an
+address that doesn't exist. The MCP server never starts without the secret. The API starts without it outside
+production, but then no assistant can connect; `scripts/dev.sh` sets one.
+
+Raising `ASCIIDOCOLLAB_AGENT_DEFAULT_READ_MAX_BYTES`, or the same limit on the **AI Agents** page, helps up to about 6
+MiB: the MCP server passes on no answer over 8 MiB as it is sent, and tells the assistant to read a part.
+
+The rate limits, lifetimes and defaults are listed in `.env.example`.
+
+## MCP server
+
+`apps/mcp` serves the assistants at `<public address>/mcp`. It holds no data: every tool call becomes one call to the
+agent interface, with a short-lived token it exchanges for the assistant's own and keeps in memory.
+
+In development, `scripts/dev.sh` starts it on port 4005 and the web app passes `/mcp`, `/oauth` and
+`/.well-known/oauth-*` on, so an assistant connects to `http://localhost:3000/mcp`.
+
+| Variable                                 | Default                 | Purpose                                                                |
+|------------------------------------------|-------------------------|------------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_MCP_PUBLIC_URL`           | none, required          | The public address, the same as `ASCIIDOCOLLAB_API_FRONTEND_URL`       |
+| `ASCIIDOCOLLAB_MCP_AGENT_API_URL`        | `http://localhost:4000` | Where it reaches the API                                               |
+| `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`    | none                    | The same value as the API's ([AI assistants](#ai-assistants))          |
+| `ASCIIDOCOLLAB_MCP_ALLOWED_ORIGINS`      | the public address      | Origins whose web pages may call it, comma-separated                   |
+| `ASCIIDOCOLLAB_MCP_TRUST_PROXY`          | `false`                 | Addresses and CIDR ranges of the proxy in front of it, comma-separated |
+| `ASCIIDOCOLLAB_STORAGE_MAX_UPLOAD_BYTES` | `20971520`              | The upload limit it shares with the API                                |
+
+Assistants learn the public address from both the API and the MCP server, so the two settings must agree. Only requests
+from an address in `ASCIIDOCOLLAB_MCP_TRUST_PROXY` have the first entry of their `X-Forwarded-For` believed; `true` is
+refused. `docker/` sets it to Caddy's fixed address, and the API's address to `http://api:4000`.
+
+An assistant can send files up to the upload limit, the same as a person in the browser. A message without a file holds
+at most 8 MiB, or more when the upload limit needs it. If you raise the upload limit, raise the `/mcp` limit in
+`docker/Caddyfile` too: a file grows by a third on its way.
+
+It checks the token before it reads any of a body, and reads at most 1 MiB of a request that opens a session. A body is
+held in memory whole while it is read, so bodies over 64 KiB take turns for a number of places, one for every 10 MiB.
+Smaller ones, which nearly all calls are, have fixed places of their own (512 in all, 64 per address, 8 per person):
+
+| Variable                                       | Default | Purpose                                                              |
+|------------------------------------------------|---------|----------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS`             | `8`     | Places in all                                                        |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS` | `6`     | From one client address (for IPv6, one /64)                          |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON`  | `3`     | For one person; a file of 20 MiB takes all three                     |
+| `ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_PERSON`    | `50`    | Sessions one person holds open, over all their connections           |
+
+Past a body limit a request waits up to 5 seconds, then gets `503` or `429` with `Retry-After`. Requests that open a
+session have places of their own, as many again. A body over 64 KiB keeps its place until its request is answered. A
+body on a session must bring at least 32 KiB a second, or it gets `408`. The defaults suit the 1 GB container of
+`docker/`; raise them together with its memory.
+
+It serves 6 requests at once for one person (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`), over all their
+assistants, each request of a batch counted; past that a request waits up to 5 seconds, then gets `429`. Each holds its
+answer in memory until the assistant has read it, so raise this with the container's memory in mind. The connection of
+an assistant that stops reading for 30 seconds is closed.
+
+An assistant that starts when its connection holds 10 sessions already (`ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_GRANT`), or
+its person 50, takes the place of the one of theirs idle longest, and gets `503` only when all are in use.
+
+Its limits (sessions, sessions per grant and per person, requests in progress per person, subscriptions,
+idle time, stream age, failed authentications, bodies read at once) are listed with their defaults in `.env.example`.
+
+It names the assistant's address, the one it counts failures under, in `X-Forwarded-For` on every call to the API.
+The API believes it only from the addresses in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` (comma-separated addresses
+and CIDR ranges, empty by default; `docker/` sets it to the MCP server's fixed address), and only for its failed
+authentication limit and the token endpoint's limit, so one assistant whose tokens fail cannot lock out the others.
+List the MCP server alone: whoever controls a listed address can name any address to those two limits.
+
+## Cleaning up old records
+
+The API deletes records nobody needs any more, once an hour. Each kind is kept for its own number of days:
+
+| Variable                                               | Default | Days it keeps                                                  |
+|--------------------------------------------------------|---------|----------------------------------------------------------------|
+| `ASCIIDOCOLLAB_CLEAN_UP_AGENT_READS_DAYS`              | `90`    | Assistants' reads, sign-ins and edit sessions in the audit log |
+| `ASCIIDOCOLLAB_CLEAN_UP_READ_NOTIFICATIONS_DAYS`       | `30`    | Notifications, counted from when they were read                |
+| `ASCIIDOCOLLAB_CLEAN_UP_NOTIFICATIONS_DAYS`            | `90`    | All notifications, read or not                                 |
+| `ASCIIDOCOLLAB_CLEAN_UP_DECIDED_ACTIONS_DAYS`          | `90`    | Approval requests that were decided or expired                 |
+| `ASCIIDOCOLLAB_CLEAN_UP_EMPTY_PROPOSALS_DAYS`          | `90`    | Proposals with no suggestion left                              |
+| `ASCIIDOCOLLAB_CLEAN_UP_AGENT_USAGE_DAYS`              | `90`    | How many edits an assistant made each day                      |
+| `ASCIIDOCOLLAB_CLEAN_UP_AGENT_CHANGE_MARKERS_DAYS`     | `30`    | Marks in the editor on text an assistant changed               |
+| `ASCIIDOCOLLAB_CLEAN_UP_UNAPPROVED_AGENT_CLIENTS_DAYS` | `30`    | Programs that asked to be let in and got no answer             |
+| `ASCIIDOCOLLAB_CLEAN_UP_INVITATIONS_DAYS`              | `90`    | Invitations, counted from when they expired                    |
+| `ASCIIDOCOLLAB_CLEAN_UP_GIT_OPERATIONS_DAYS`           | `90`    | Finished git operations                                        |
+
+| Variable                                  | Default | Purpose                                      |
+|-------------------------------------------|---------|----------------------------------------------|
+| `ASCIIDOCOLLAB_CLEAN_UP_INTERVAL_MINUTES` | `60`    | Minutes between two clean-ups                |
+| `ASCIIDOCOLLAB_CLEAN_UP_BATCH_SIZE`       | `1000`  | Most records deleted at a time, up to 10,000 |
+
+Every value is a whole number from 1. To keep something for good, set a very large number of days.
+
+- **Never deleted:** changes, decisions and refusals in the audit log, and everything people did there.
+- **Deleted as soon as they expire:** sign-in sessions, and the links that reset a password, change an email address or
+  verify one.
+- **Git operations:** the newest 20 of each kind in each project stay, because undoing a pull needs them.
+
+Failed sign-ins have their own setting, `ASCIIDOCOLLAB_FAILED_SIGN_IN_RETENTION_DAYS` (90 days).
+
 ## Behind a reverse proxy
 
-| Variable                           | Purpose                                                                                                                                                                |
-|------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_API_TRUST_PROXY`    | Trust `X-Forwarded-*` headers. Enable only when the API is reachable exclusively through your proxy                                                                    |
-| `ASCIIDOCOLLAB_API_HTTPS_REDIRECT` | Redirect HTTP to HTTPS at the application. Leave off when the proxy already does it — otherwise internal plaintext callers get redirected into a failing TLS handshake |
-| `ASCIIDOCOLLAB_API_CORS_ORIGINS`   | Allowed browser origins. Unnecessary when the app and API share one origin                                                                                             |
+| Variable                           | Default | Purpose                                                            |
+|------------------------------------|---------|--------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_API_TRUST_PROXY`    | `false` | Whose `X-Forwarded-For` and `X-Forwarded-Proto` headers to believe |
+| `ASCIIDOCOLLAB_API_HTTPS_REDIRECT` | `false` | Whether the API itself redirects HTTP to HTTPS                     |
+| `ASCIIDOCOLLAB_API_CORS_ORIGINS`   | empty   | Browser origins allowed to call the API                            |
+
+`ASCIIDOCOLLAB_API_TRUST_PROXY` takes `false` for nobody, or the addresses and CIDR ranges of your proxies, separated by
+commas. `true` believes every caller, so use it only when nothing but your proxy can reach the API. `docker/` sets it to
+the fixed addresses of Caddy and of the web server, whose server rendering forwards the visitor's address.
+
+Leave `ASCIIDOCOLLAB_API_HTTPS_REDIRECT` off when the proxy already redirects. Otherwise calls inside the network are
+redirected into a failing TLS handshake. `ASCIIDOCOLLAB_API_CORS_ORIGINS` is unnecessary when the app and the API share
+one address.
 
 ## Everything else
 

@@ -2,6 +2,8 @@ import { Document } from '../../entities/document';
 import { DocumentId } from '../../value-objects/ids/document-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { YjsStateId } from '../../value-objects/ids/yjs-state-id';
+import { ContentId } from '../../value-objects/ids/content-id';
+import type { StagedFile } from '../storage/project-file-store';
 
 /**
  * Repository interface for managing Document persistence.
@@ -39,6 +41,21 @@ export interface DocumentRepository {
    * @returns A promise that resolves when the operation completes.
    */
   save(document: Document): Promise<void>;
+
+  /**
+   * Stores a document's new content id and puts its file's new bytes in place together, only while its stored
+   * content id is still the one the writer read, as an asset's bytes are replaced on its digest: the record is
+   * matched on that content id and held while `stage` writes the new bytes beside the file; they are then put
+   * in place and the record stored. A writer who read the same content id and comes second finds another and is
+   * refused without staging, wherever it runs. When the record cannot be stored, the old bytes are put back.
+   *
+   * @param document - The record as it should be stored once the new bytes are in place, with a new content id.
+   * @param expectedContentId - The content id the writer read, which the stored one must still be.
+   * @param stage - Writes the new bytes beside the file; run only when the content id still matches.
+   * @returns True when replaced; false, with nothing written, when the content id is another or the document is gone.
+   * @throws {Error} Whatever `stage` throws, or a storage failure; the record and the bytes are then unchanged.
+   */
+  replaceIfContentId(document: Document, expectedContentId: ContentId, stage: () => Promise<StagedFile>): Promise<boolean>;
 
   /**
    * Removes a document by its unique identifier.

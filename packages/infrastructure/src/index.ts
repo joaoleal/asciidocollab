@@ -2,6 +2,9 @@
  * @packageDocumentation Barrel file for the infrastructure package.
  */
 
+// database contention, answered as "retry"
+export { DatabaseContentionError } from './persistence/database-contention';
+
 // user/
 export { PrismaUserRepository } from './persistence/user/prisma-user.repository';
 export { PrismaSessionRepository } from './persistence/user/prisma-session.repository';
@@ -63,6 +66,28 @@ export { PrismaAssetRepository } from './persistence/file-tree/prisma-asset.repo
 // review/
 export { PrismaReviewCommentRepository } from './persistence/review/prisma-review-comment.repository';
 export { PrismaReviewReactionRepository } from './persistence/review/prisma-review-reaction.repository';
+export { PrismaProposalRepository } from './persistence/review/prisma-proposal.repository';
+export { PrismaAgentWaitingItemsRepository } from './persistence/review/prisma-agent-waiting-items.repository';
+export { PrismaReviewMentionRepository } from './persistence/review/prisma-review-mention.repository';
+
+// persistence/agent/
+export { PrismaAgentClientRepository } from './persistence/agent/prisma-agent-client.repository';
+export { PrismaAgentGrantRepository } from './persistence/agent/prisma-agent-grant.repository';
+export { PrismaProjectAgentPolicyRepository } from './persistence/agent/prisma-project-agent-policy.repository';
+export { PrismaPendingActionRepository } from './persistence/agent/prisma-pending-action.repository';
+export { PrismaStagedAssetRepository } from './persistence/agent/prisma-staged-asset.repository';
+export { FilesystemStagedAssetStore } from './persistence/storage/filesystem-staged-asset-store';
+export { PrismaAgentEditIntentRepository } from './persistence/agent/prisma-agent-edit-intent.repository';
+export { PrismaAgentChangeMarkerRepository } from './persistence/agent/prisma-agent-change-marker.repository';
+export { PrismaAgentEditSessionRepository } from './persistence/agent/prisma-agent-edit-session.repository';
+export { PrismaAgentRequestRepository } from './persistence/agent/prisma-agent-request.repository';
+export { PrismaAgentUsageRepository } from './persistence/agent/prisma-agent-usage.repository';
+export { PrismaAgentTokenRepository } from './persistence/agent/prisma-agent-token.repository';
+export { PrismaAgentAuthorizationCodeRepository } from './persistence/agent/prisma-agent-authorization-code.repository';
+export { PrismaAgentConsentDecisions } from './persistence/agent/prisma-agent-consent-decisions';
+
+// persistence/notification/
+export { PrismaNotificationRepository } from './persistence/notification/prisma-notification.repository';
 
 // storage/
 export { FilesystemProjectFileStore } from './persistence/storage/filesystem-project-file-store';
@@ -75,6 +100,7 @@ export { PrismaPasswordResetTokenRepository } from './persistence/auth-tokens/pr
 
 // admin/
 export { PrismaAuditLogRepository } from './persistence/admin/prisma-audit-log.repository';
+export { PrismaExpiredRecords } from './persistence/admin/prisma-expired-records';
 export { PrismaAuthAttemptTelemetryRepository } from './persistence/admin/prisma-auth-attempt-telemetry.repository';
 export { PrismaSystemSettingRepository } from './persistence/admin/prisma-system-setting.repository';
 
@@ -90,3 +116,13 @@ export {
   DATABASE_PASSWORD_MISSING_MESSAGE,
   type DatabaseProbe,
 } from './persistence/database/database-credentials';
+
+// live/
+export { SystemClock } from './live/system-clock';
+export {
+  InMemoryRevisionJournalStore,
+  DEFAULT_MAX_JOURNAL_BYTES_PER_DOCUMENT,
+  DEFAULT_MAX_REVISIONS_PER_DOCUMENT,
+} from './live/in-memory-revision-journal-store';
+export { InMemoryAgentFileActivityStore } from './live/in-memory-agent-file-activity-store';
+export { InMemoryRegionClaimStore } from './live/in-memory-region-claim-store';

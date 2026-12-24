@@ -59,6 +59,8 @@ describe('a git route on a project whose guard another process holds', () => {
     decorateApp(app, 'stores', {
       gitWorkerClient: { deregisterWebhook: jest.fn(async () => ({ ok: true, data: { deregistered: false } })) },
     });
+    // A disconnect turns the project's review-free agent choices back to review; no policy is stored here.
+    decorateApp(app, 'agent', { policyGitFallback: { afterDisconnect: jest.fn(async () => false) } });
     await app.register(gitPullRoutes);
     await app.register(gitDisconnectRoutes);
     await app.ready();

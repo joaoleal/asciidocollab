@@ -15,7 +15,7 @@ function buildTestServer(options: { document?: unknown | null } = {}) {
   decorateApp(app, 'repos', {
     document: { findByYjsStateId: jest.fn().mockResolvedValue(document) },
   });
-  decorateApp(app, 'fileTreeEventBus', { emit, subscribe: jest.fn() });
+  decorateApp(app, 'fileTreeEventBus', { emit, subscribe: jest.fn(), subscribeAll: jest.fn() });
 
   app.register(collabContentChangedRoute);
   return { app, emit };

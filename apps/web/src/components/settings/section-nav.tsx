@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * @file Navigation between the project options page's sections.
+ * @file Navigation between a settings page's sections (the project options and the account page).
  *
  * Each entry is a real link to `?section=<id>` so a section can be copied, bookmarked and opened in a
  * new tab (FR-003) — the affordances a button would silently remove. Activation is nonetheless
@@ -14,13 +14,24 @@
  * pile.
  */
 import Link from 'next/link';
-import type { SettingsSection, SettingsSectionId } from './sections';
 
-interface SectionNavProperties {
+/** What the navigation needs to know about one section. */
+export interface NavigableSection<Id extends string> {
+  /** Stable identifier used in the URL. */
+  id: Id;
+  /** The entry's text. */
+  label: string;
+  /** Marks a section only owners are offered, drawn in the destructive colour. */
+  ownerOnly?: boolean;
+}
+
+interface SectionNavProperties<Id extends string> {
   /** The sections to offer, already filtered for this viewer. */
-  sections: readonly SettingsSection[];
+  sections: readonly NavigableSection<Id>[];
   /** The currently selected section. */
-  current: SettingsSectionId;
+  current: Id;
+  /** Names the navigation for assistive technology. */
+  label?: string;
   /** Base path of the options page, used to build each entry's href. */
   basePath: string;
   /**
@@ -28,7 +39,7 @@ interface SectionNavProperties {
    *
    * @param id - The section the viewer asked for.
    */
-  onSelect: (id: SettingsSectionId) => void;
+  onSelect: (id: Id) => void;
 }
 
 /** True for a click the browser should handle itself (new tab/window, download, non-primary button). */
@@ -38,16 +49,17 @@ function isModifiedClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
   );
 }
 
-/** The project options page's section navigation. */
-export function SectionNav({
+/** A settings page's section navigation: the project options and the account page share it. */
+export function SectionNav<Id extends string>({
   sections,
   current,
+  label = 'Project settings sections',
   basePath,
   onSelect,
-}: SectionNavProperties): React.JSX.Element {
+}: SectionNavProperties<Id>): React.JSX.Element {
   return (
     <nav
-      aria-label="Project settings sections"
+      aria-label={label}
       className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-2 sm:mx-0 sm:w-52 sm:shrink-0 sm:flex-col sm:overflow-visible sm:px-0 sm:pb-0"
     >
       {sections.map((section) => {

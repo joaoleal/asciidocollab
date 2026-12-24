@@ -1,4 +1,4 @@
-import * as Y from 'yjs';
+import type * as Y from 'yjs';
 import type { Extension, onStoreDocumentPayload } from '@hocuspocus/server';
 import type { Logger } from 'pino';
 import type {
@@ -6,7 +6,8 @@ import type {
   ProjectId,
   ReviewCommentRepository,
 } from '@asciidocollab/domain';
-import { isPresenceRoom, unpackRelativePositionPair, COLLAB_TEXT_NAME } from '@asciidocollab/shared';
+import { isPresenceRoom, COLLAB_TEXT_NAME } from '@asciidocollab/shared';
+import { resolveAnchorRange } from '../anchor-positions.js';
 import { parseRoomName, type DocumentByYjsStateLookup } from '../server.js';
 
 /**
@@ -46,17 +47,8 @@ export function lineNumberAt(text: string, offset: number): number {
  * @returns The 1-based line number, or null when either endpoint no longer resolves.
  */
 export function resolveAnchorLine(relativePos: Uint8Array, ydoc: Y.Doc, text: string): number | null {
-  const unpacked = unpackRelativePositionPair(relativePos);
-  if (!unpacked) return null;
-  try {
-    const start = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(unpacked.start), ydoc);
-    const end = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(unpacked.end), ydoc);
-    if (!start || !end) return null;
-    return lineNumberAt(text, Math.min(start.index, end.index));
-  } catch {
-    // Corrupt bytes: Y.decodeRelativePosition throws rather than returning null.
-    return null;
-  }
+  const range = resolveAnchorRange(relativePos, ydoc);
+  return range === null ? null : lineNumberAt(text, range.from);
 }
 
 /** Dependencies for {@link ReviewAnchorHintExtension}. */
@@ -148,8 +140,8 @@ export class ReviewAnchorHintExtension implements Extension {
       const line = resolveAnchorLine(relativePos, ydoc, text);
       if (line === null) continue;
       if (!item.refreshAnchorLineHint(line)) continue;
-      await this.reviewCommentRepo.update(item);
-      updated += 1;
+      // Only the hint, and only on the version read: a reviewer may decide this item at the same moment.
+      if (await this.reviewCommentRepo.saveLineHint(item)) updated += 1;
     }
     return updated;
   }

@@ -49,7 +49,8 @@ function startOptions(logger: { info: jest.Mock; error: jest.Mock }) {
   return {
     hocuspocus: { openDirectConnection: jest.fn(), documents: new Map() } as never,
     yjsStateStore: {} as never,
-    fileTexts: { fileText: async () => '' },
+    live: {} as never,
+    fileTexts: { fileText: async () => '', matchesFile: async () => true },
     regexEngine: {} as never,
     host: '127.0.0.1',
     port: 4321,

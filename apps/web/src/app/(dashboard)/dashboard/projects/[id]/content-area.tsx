@@ -1,5 +1,5 @@
 'use client';
-import type { CreateAnchorInput } from '@asciidocollab/shared';
+import type { ComponentProps } from 'react';
 import { isThemeFilePath } from '@asciidocollab/shared';
 import { AsciiDocEditor, type EditorGrammarState } from '@/components/editor/asciidoc-editor';
 import type { CollabBinding } from '@/components/editor/asciidoc-editor';
@@ -16,6 +16,9 @@ import type { ProjectAssetCache } from '@/hooks/use-project-asset-cache';
 import type { ReviewAnchorRange } from '@/lib/codemirror/review-decorations';
 import type { XrefTarget } from '@/lib/codemirror/asciidoc-link-handler';
 import type { CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
+
+/** What the editor takes for reviewing, passed through as it is. */
+type EditorReviewProperties = ComponentProps<typeof AsciiDocEditor>;
 
 interface ContentAreaProperties {
   selectedFile: SelectedFile | null;
@@ -83,7 +86,7 @@ interface ContentAreaProperties {
    * @param entries - The current section outline entries, including the level-0 title.
    */
   onOutlineChange?: (entries: SectionOutlineEntry[]) => void;
-  /** Live collaboration binding for the selected file, or null on the legacy path. */
+  /** Live collaboration binding for the selected file, or null while there is none. */
   collab?: CollabBinding | null;
   /** True when the file is collaborative but the provider/Y.Doc is not ready yet. */
   collabPending?: boolean;
@@ -95,7 +98,7 @@ interface ContentAreaProperties {
   contentError?: string | null;
   /** Content to render instead of contentState.content (offline read-only fallback). */
   contentOverride?: string | null;
-  /** True when the file is editable text with no collaborative document — read-only, no autosave. */
+  /** True when the file is editable text with no collaborative document — shown read-only. */
   collabUnavailable?: boolean;
   /** Live accessor for the cross-file symbol index; powers cross-file diagnostics + completion. */
   getProjectIndex?: () => ProjectSymbolIndex | null;
@@ -121,12 +124,18 @@ interface ContentAreaProperties {
    * @param id - The hovered review item id, or null.
    */
   onReviewMarkerHover?: (id: string | null) => void;
-  /**
-   * Called when a comment is started from the editor selection (feature 038).
-   *
-   * @param anchor - The captured anchor for the selected passage.
-   */
-  onCreateCommentFromSelection?: (anchor: CreateAnchorInput) => void;
+  /** Called when a comment or a suggested change is started from the editor selection. */
+  onCreateCommentFromSelection?: EditorReviewProperties['onCreateCommentFromSelection'];
+  /** The document's suggested changes, shown in the text. */
+  suggestions?: EditorReviewProperties['suggestions'];
+  /** Called when a suggestion shown in the text is accepted or rejected there. */
+  onDecideSuggestion?: EditorReviewProperties['onDecideSuggestion'];
+  /** The text agents changed directly, marked with who changed it. */
+  agentChanges?: EditorReviewProperties['agentChanges'];
+  /** That an agent deleted or moved the open file without approval, or null. */
+  agentFileNotice?: EditorReviewProperties['agentFileNotice'];
+  /** Puts the agent's notice away. */
+  onDismissAgentFileNotice?: EditorReviewProperties['onDismissAgentFileNotice'];
 }
 
 /**
@@ -175,13 +184,19 @@ export function ContentArea({
   onReviewMarkerClick,
   onReviewMarkerHover,
   onCreateCommentFromSelection,
+  suggestions,
+  agentChanges,
+  agentFileNotice,
+  onDismissAgentFileNotice,
+  onDecideSuggestion,
   onGrammarStateChange,
 }: ContentAreaProperties) {
   // Called before the early returns below, because a hook cannot be conditional. The result is only
   // consumed on the theme-file branch, but computing it here keeps the branch a plain render.
   const { settings: themeSettings, enabledExtensions } = useThemeSettings(projectId);
 
-  if (selectedFile === null) {
+  // A file that is gone (its selection is about to be cleared) or a folder has no text to edit.
+  if (selectedFile === null || selectedFile.nodeType === 'folder' || contentState.notFound) {
     return <p className="text-muted-foreground text-sm p-4">Select a file from the tree to view its content.</p>;
   }
   if (contentState.isLoading || collabPending) {
@@ -225,9 +240,7 @@ export function ContentArea({
         canEdit={canEdit}
         path={selectedFile.path}
         projectId={projectId}
-        fileNodeId={selectedFile.nodeId}
-        initialEtag={contentState.etag}
-        collab={collab ? { doc: collab.doc, awareness: collab.awareness } : null}
+        collab={collab ? { doc: collab.doc, awareness: collab.awareness, yjsStateId: collab.yjsStateId } : null}
         connectionState={connectionState}
         refusalNotice={refusalNotice}
         collabUnavailable={collabUnavailable}
@@ -247,7 +260,6 @@ export function ContentArea({
       openPath={openPath ?? selectedFile.path}
       gitConnected={gitConnected}
       onGrammarStateChange={onGrammarStateChange}
-      initialEtag={contentState.etag}
       isAsciiDoc={isAsciiDocFile(selectedFile.nodeName)}
       spellcheckLanguage={projectLanguage}
       onScrollLine={onScrollLine}
@@ -278,6 +290,11 @@ export function ContentArea({
       scrollToReviewId={scrollToReviewId}
       onReviewMarkerClick={onReviewMarkerClick}
       onCreateCommentFromSelection={onCreateCommentFromSelection}
+      suggestions={suggestions}
+      agentChanges={agentChanges}
+      agentFileNotice={agentFileNotice}
+      onDismissAgentFileNotice={onDismissAgentFileNotice}
+      onDecideSuggestion={onDecideSuggestion}
     />
   );
 }

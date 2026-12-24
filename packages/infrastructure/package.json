@@ -7,12 +7,13 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
-    "test": "jest",
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
     "typecheck": "tsc --noEmit -p tsconfig.eslint.json"
   },
   "dependencies": {
     "@asciidocollab/db": "workspace:*",
     "@asciidocollab/domain": "workspace:*",
+    "@asciidocollab/primitives": "workspace:*",
     "@asciidocollab/shared": "workspace:*",
     "@fastify/session": "^11.1.2",
     "@prisma/client": "^7.9.1",
@@ -20,7 +21,8 @@
     "fastify": "^5.12.9",
     "nodemailer": "^10.6.7",
     "pino": "^10.3.1",
-    "re2": "^1.26.1"
+    "re2": "^1.26.1",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@asciidocollab/testing": "workspace:*",

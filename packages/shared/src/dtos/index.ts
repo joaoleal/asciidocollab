@@ -15,6 +15,8 @@ export type {
   RequestPasswordResetDto,
   AuthSuccessResponseDto,
   AuthErrorResponseDto,
+  ReauthenticateDto,
+  ReauthenticatedDto,
   UserProfileDto,
   PasswordPolicyDto,
   SetupStatusDto,
@@ -37,7 +39,7 @@ export type {
   UserRemovalPreviewDto,
 } from './admin.dto';
 export type { FileTreeEventDto } from './file-tree-event.dto';
-export type { ContentChangedEventDto, MainFileChangedEventDto, ReviewItemsChangedEventDto, GitStateChangedEventDto, TreeChangedEventDto, ProjectEventDto } from './project-event.dto';
+export type { ContentChangedEventDto, MainFileChangedEventDto, ReviewItemsChangedEventDto, GitStateChangedEventDto, TreeChangedEventDto, ProposalChangedEventDto, PendingActionChangedEventDto, AgentRequestEventDto, AgentPolicyChangedEventDto, AgentsChangedEventDto, AgentFileWriteEventDto, ProjectEventDto } from './project-event.dto';
 export type { KeyBindingDto } from './key-binding.dto';
 export type { EditorPreferencesDto, SpellcheckLanguageDto } from './editor-preferences.dto';
 export type { AuditLogDto, AuditLogPageDto } from './audit-log.dto';

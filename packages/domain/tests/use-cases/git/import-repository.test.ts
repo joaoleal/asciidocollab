@@ -288,6 +288,23 @@ describe('ImportRepositoryUseCase', () => {
     expect(paths.some((value) => value.startsWith('/drafts'))).toBe(false);
   });
 
+  test('records an imported binary file without a digest, so the next read computes it', async () => {
+    const harness = buildHarness();
+    const projectId = ProjectId.create(randomUUID());
+    await seedPendingImport(harness, projectId, OWNER_ID);
+    harness.commandRunner.seedClone(REMOTE_URL, CLONED_REPOSITORY);
+
+    const result = await harness.useCase.execute({ actorId: OWNER_ID, projectId, provider: 'github', remoteUrl: REMOTE_URL, token: TOKEN });
+
+    expect(result.success).toBe(true);
+    const imported = await harness.fileNodeRepo.findByProjectId(projectId);
+    const logo = imported.find((node) => node.path.value === '/images/logo.png');
+    expect(logo).toBeDefined();
+    const asset = await harness.assetRepo.findById(logo!.id);
+    expect(asset).not.toBeNull();
+    expect(asset?.sha256).toBeNull();
+  });
+
   test('builds the tree correctly: fresh ids, .git/.collab excluded', async () => {
     const harness = buildHarness();
     const projectId = ProjectId.create(randomUUID());

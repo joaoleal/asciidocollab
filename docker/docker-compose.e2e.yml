@@ -1,26 +1,24 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # Isolated stack for local end-to-end tests.
 #
-# Everything here is deliberately separate from the development stack
-# (docker/docker-compose.dev.yml) so running the e2e suite never touches your dev
-# containers or data:
-#   - distinct Compose project name  (asciidocollab-e2e)
-#   - distinct host ports            (5433 / 1126 / 8126 instead of 5432 / 1025 / 8025)
-#   - a throwaway database           (no named volume — wiped on `down`)
+# Separate from the development stack (docker/docker-compose.dev.yml), so an e2e
+# run never touches your dev containers or data:
+#   - its own Compose project name  (asciidocollab-e2e)
+#   - its own host ports            (5433 / 1126 / 8126 instead of 5432 / 1025 / 8025)
+#   - a throwaway database          (no named volume, wiped on `down`)
 #
 # Driven by scripts/ci/e2e-local.sh, which also runs the API on :4100 and web on
-# :3100. Because each run starts from a fresh, empty database, the suite only
-# needs a plain `prisma db push` (no destructive `--force-reset`).
+# :3100. Every run starts from an empty database, so a plain `prisma db push` is
+# enough (no destructive `--force-reset`).
 # ─────────────────────────────────────────────────────────────────────────────
 #
-# `name:` makes this project unique per Docker DAEMON, and the host ports below
-# are fixed — so this stack is a single machine-wide resource, however many
-# checkouts or worktrees exist. Every script that brings it up stamps its own
-# identity into ASCIIDOCOLLAB_E2E_OWNER, which lands on the containers as a
-# label; a script about to run `down -v` reads that label back and refuses when
-# the owner process is still alive. See scripts/lib/e2e-lock.sh. Empty when
-# somebody ran `docker compose` by hand — such a stack counts as unowned debris
-# and is destroyed as before.
+# The project name is unique per Docker daemon and the host ports are fixed, so
+# one machine can run only one such stack, however many checkouts exist. Every
+# script that starts it writes its identity into ASCIIDOCOLLAB_E2E_OWNER, which
+# becomes a label on the containers. Before `down -v`, a script reads that label
+# and refuses if the owner process is still alive; see scripts/lib/e2e-lock.sh,
+# which also names the project and the label. The label is empty when `docker
+# compose` was run by hand. Such a stack has no owner, and the next run destroys it.
 name: asciidocollab-e2e
 
 services:
@@ -34,8 +32,8 @@ services:
       POSTGRES_DB: asciidocollab_e2e
     ports:
       - "5433:5432"
-    # No volume on purpose: data lives in the container layer and is destroyed
-    # on `docker compose down`, guaranteeing a clean database every run.
+    # No volume: the data lives in the container and is destroyed on
+    # `docker compose down`, so every run gets a clean database.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U asciidocollab"]
       interval: 5s

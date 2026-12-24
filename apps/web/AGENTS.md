@@ -13,14 +13,13 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Loaded when an agent reads files under `apps/web/`. The collaboration server side is in
 `apps/collab/AGENTS.md`; e2e-spec rules are in `apps/web/e2e/AGENTS.md`.
 
-## Editor: collab vs legacy mode
+## Editor: one way to save
 
 On opening a file the editor calls `GET /projects/:projectId/files/:fileNodeId/collab` (→ `{ yjsStateId, role }`, or 404
 for binary assets). The result selects one of two paths:
 
 - **Collab mode** (text document): binds CodeMirror to a shared `Y.Text` over Hocuspocus (`use-collab-document` owns the
-  provider+Y.Doc), mounts an **empty** doc populated by sync, and **disables** the legacy REST machinery — no
-  `useAutoSave` PUT, ETag polling, localStorage drafts, or `beforeunload` keepalive. The collaboration server owns
+  provider+Y.Doc), mounts an **empty** doc populated by sync. The collaboration server owns
   persistence (write-back + room-teardown flush). Observers get a read-only editor; if the WS never syncs within the
   timeout, the editor opens **offline read-only** seeded from `GET /content`. Per-user undo is a Yjs `UndoManager` (
   native CM history is dropped on this path).
@@ -28,8 +27,8 @@ for binary assets). The result selects one of two paths:
   one per document. Closing a file or leaving the project keeps its session until the server has acknowledged everything,
   and reopening returns to the same `Y.Doc`. A refused session shows the text read-only and retries by itself. No
   document text goes into browser storage.
-- **Legacy mode** (binary assets, non-collaborative files, offline fallback): unchanged `GET`/`PUT /content` REST
-  load/save.
+- **No shared document** (a text file without one, or no session): the text comes from `GET /content` and is read-only.
+  The editor never writes through `PUT /content`; only creating a theme file does, with its first text.
 - **Any text file is a document**, not only AsciiDoc (the server's rule is in `apps/git-worker/AGENTS.md`, *What a file
   is*). A non-AsciiDoc one opens in the same editor without the AsciiDoc language and features
   (`asciidocEditing: false`), highlighted by `lib/codemirror/file-language.ts` or as plain text; spelling, grammar and

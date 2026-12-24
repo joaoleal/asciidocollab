@@ -1,5 +1,11 @@
 import { PrismaClient } from '@prisma/client';
 import { Document, DocumentId, FileNodeId, ContentId, YjsStateId, MimeType, Timestamps, DocumentRepository } from '@asciidocollab/domain';
+import type { StagedFile } from '@asciidocollab/domain';
+import pino from 'pino';
+import { DEFAULT_REPLACE_HOLD, replaceWhileMatched } from './replace-while-matched';
+import type { ReplaceHold } from './replace-while-matched';
+
+const logger = pino({ name: 'prisma-document-repository' });
 
 /**
  * Prisma-backed implementation of the `DocumentRepository` interface.
@@ -11,6 +17,8 @@ export class PrismaDocumentRepository implements DocumentRepository {
   constructor(
     /** The Prisma client used for database operations. */
     private readonly prisma: PrismaClient,
+    /** How long a conditional replacement may hold its row. */
+    private readonly hold: ReplaceHold = DEFAULT_REPLACE_HOLD,
   ) {}
 
   /**
@@ -54,6 +62,31 @@ export class PrismaDocumentRepository implements DocumentRepository {
       create: toPersistenceDocument(document),
       update: toPersistenceDocument(document),
     });
+  }
+
+  /**
+   * Matches the row on the content id the writer read in a conditional update, which locks it, and stages and
+   * places the file's new bytes while it is locked, as an asset is replaced on its digest; a writer in another
+   * API process waits for the same lock and is then refused.
+   *
+   * @param document - The record as it should be stored, with the new content id.
+   * @param expectedContentId - The content id the writer read.
+   * @param stage - Writes the new bytes beside the file.
+   * @returns Whether the record was replaced.
+   * @throws {Error} Whatever `stage` throws, or a database failure; the record and the bytes are then as they were.
+   */
+  async replaceIfContentId(document: Document, expectedContentId: ContentId, stage: () => Promise<StagedFile>): Promise<boolean> {
+    const { id, contentId, updatedAt } = toPersistenceDocument(document);
+    return replaceWhileMatched(
+      this.prisma,
+      this.hold,
+      async (transaction) => {
+        const { count } = await transaction.document.updateMany({ where: { id, contentId: expectedContentId.value }, data: { contentId, updatedAt } });
+        return count > 0;
+      },
+      stage,
+      (error) => logger.warn({ err: error, documentId: id }, 'The saved bytes were committed but their old copy could not be dropped; a backup is left beside the file'),
+    );
   }
 
   /**

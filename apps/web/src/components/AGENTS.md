@@ -23,8 +23,11 @@ component cannot do what you need, extend it there; never add an exception.
 - **Size says where it sits.** `form` (36px) in dialogs, forms and pages; `toolbar` (32px) in the editor
   header, toolbars and banners; `compact` (24px) in side panels and list rows. One size per row. Icon size
   and spacing follow from it. `layout` places the button: `hug`, `fill` or `end`.
-- **The button shows what pressing it does.** `opens="menu"` draws a chevron, `opens="dialog"` adds "…"
-  (never type it yourself), and a plain action has neither. Menu entries take `opens="dialog"` too.
+- **The button shows what pressing it does.** `opens="menu"` and `opens="panel"` (an
+  `AnchoredPanel` under the button) draw a chevron, `opens="dialog"` draws
+  three light dots set apart from the name (never type "…" yourself: it reads as a name cut short), and a plain action
+  has neither. Every button and menu entry that opens a dialog takes `opens="dialog"`; an icon-only one says it in its
+  tooltip.
 - **Every button has a tooltip.** It defaults to the name; pass `tooltip` to say more. A native `title` on a
   control is a second tooltip.
 - **A disabled button says why**: `disabledReason="Enter a message first"`. Use `busy` while its own action

@@ -2,7 +2,7 @@
 export type { Result } from './result';
 export type { SearchQuery, SearchMode, ReplaceSelection, PositionalEdit } from './search';
 export type { RegistrationMethod } from './registration-method';
-export type { RequestContext } from './request-context';
+export type { ActingAgent, RequestContext } from './request-context';
 export type { GitOperationKind } from './git-operation-kind';
 export { CONTENT_CHANGING_GIT_OPERATION_KINDS } from './git-operation-kind';
 export type { GitOperationState } from './git-operation-state';
@@ -28,3 +28,4 @@ export type {
   DocumentTree,
   MainFileClearedOutcome,
 } from './asciidoc';
+export type { JsonValue, JsonObject } from './json';

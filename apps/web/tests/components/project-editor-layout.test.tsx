@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
+import * as Y from 'yjs';
 
 // ── Heavy dependency mocks ───────────────────────────────────────────────────
 
@@ -101,6 +102,13 @@ jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: jest.fn(),
 }));
 
+// A shared document that is connected and in step, for the specs whose file has one.
+const mockCollabSession = {
+  doc: new Y.Doc(), awareness: {}, connectionState: 'synced', refusal: null, hasSynced: true,
+};
+jest.mock('@/hooks/use-collab-document', () => ({ useCollabDocument: () => mockCollabSession }));
+jest.mock('@/hooks/use-unsent-text', () => ({ useUnsentState: () => null }));
+
 // Whether the preview panel starts shown: open, as for a user who never closed it, unless a spec
 // starts from one who did. Real state on top of each spec's stubbed preferences, so the layout's own
 // collapse and expand calls take effect.
@@ -137,7 +145,7 @@ const imageFile = { nodeId: 'img-1', nodeName: 'photo.png', nodePath: '/photo.pn
 const noFile = null;
 
 function makeContentState(overrides = {}) {
-  return { isLoading: false, isBinary: false, error: null, content: '= Hello', etag: null, ...overrides };
+  return { isLoading: false, isBinary: false, error: null, content: '= Hello', ...overrides };
 }
 
 beforeEach(() => {
@@ -202,7 +210,9 @@ describe('ProjectEditorLayout — ContentArea states', () => {
   it('opens a .gitignore that is a text document in the editor, editable, as text that is not AsciiDoc, with no preview', () => {
     mockUseFileSelection.mockReturnValue({
       selectedFile: { nodeId: 'ignore-1', nodeName: '.gitignore', path: '/.gitignore', nodeType: 'file' as const },
-      contentState: makeContentState({ content: 'node_modules/\n' }),
+      contentState: makeContentState({
+        content: 'node_modules/\n', collab: { yjsStateId: 'yjs-1', role: 'editor' },
+      }),
       selectFile: jest.fn(),
     });
 

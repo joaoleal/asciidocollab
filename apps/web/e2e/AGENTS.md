@@ -3,8 +3,8 @@
 How to run the suite (isolated stack, the machine-wide lock, local gotchas) is in the `quality-gate`
 skill (`.claude/skills/quality-gate/SKILL.md`).
 
-**No spec skips.** Every stack starts what the specs need, the git worker and a local git remote included
-(`helpers/git.ts` finds the remote). Something a run cannot be given (the wasm engine, poppler) is asked for with
+**No spec skips.** Every stack starts what the specs need, the git worker, a local git remote and the MCP server
+included (`helpers/git.ts` finds the remote, `helpers/mcp.ts` the MCP server). Something a run cannot be given (the wasm engine, poppler) is asked for with
 `requirePrerequisite` (`helpers/prerequisites.ts`), which fails the test. A tool that checks nothing (measuring,
 capturing, emptying a stack) is a `*.tool.ts`, run by its `tool:*` script.
 
@@ -36,3 +36,19 @@ measurements. A spec that needs a layout answers the preferences itself: `page.r
 `toolbarRows` overridden, and the PUT with what was sent (`stubPreferences` in `editor-ribbon.spec.ts`). That spec
 therefore stays out of `PREFERENCE_SPECS`.
 
+**The instance agent setting is shared state too.** A spec that changes `/admin/agents/settings` (turning agents on,
+off, or back to what it found) belongs in `AGENT_SETTING_SPECS` (`playwright.config.ts`), whose project runs its
+members one at a time: one spec turning agents off refuses the agent another spec is driving. Client
+self-registration is part of the same setting.
+
+**The client list is shared state as well.** A spec removes the programs it added. It never removes a preconfigured
+one, because removal is final: suspend it and reinstate it.
+
+**An assistant knows the public URL, and its requests go to the server behind it.** No edge joins them in an e2e stack:
+advertised addresses name the web origin, while `/oauth` and `/.well-known` are served by the API and `/mcp` by the MCP
+server. `edgeAddress` and `edgeFetch` (`helpers/mcp.ts`) map one to the other for the real MCP SDK client.
+
+**Every test agent signs in the real way** (`signIn`, `helpers/agent.ts`): consent page, PKCE, a listener on a free port
+of this machine. Specs about the agent interface's behaviour use `connectAgent` and `agentRequest`, which then stand in
+for the MCP server: they exchange the token at `/internal/agent/exchange` and call `/agent/v1` with the service secret.
+They read it from `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`, which must be the value the API was started with.

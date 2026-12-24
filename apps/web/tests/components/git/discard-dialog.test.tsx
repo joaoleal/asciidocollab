@@ -346,6 +346,7 @@ describe('DiscardDialog when the project changes while it is open', () => {
     ['a file being created, moved or deleted', () => projectEvents.onFileTreeEvent?.({
       type: 'deleted', fileNodeId: 'n1', nodeType: 'file', name: 'a.adoc', path: '/a.adoc', parentId: null,
     })],
+    ['an agent’s file', () => projectEvents.onAgentFileChanged?.({ type: 'agent-file-changed', change: 'replaced', fileNodeId: 'n1', grantId: 'g1', approved: true })],
     ['a commit', () => projectEvents.onGitStateChanged?.({ type: 'git-state-changed' })],
     ['the event stream coming back after a gap', () => projectEvents.onConnected?.()],
   ])('checks again after %s', async (_name, announce) => {

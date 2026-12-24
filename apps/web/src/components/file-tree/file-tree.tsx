@@ -16,7 +16,7 @@ import { useFileTreeKeyHandler } from '@/hooks/use-file-tree-key-handler';
 import { useFileTreeUIState } from '@/hooks/use-file-tree-ui-state';
 import type { FileTreeNode as FileTreeNodeType, NodeActionKind, NodeActionRequest } from './types';
 import type { ParticipantPresence } from '@/hooks/use-collab-presence';
-import type { FileGitStatus, FileTreeEventDto } from '@asciidocollab/shared';
+import type { ActiveProjectAgentDto, FileGitStatus, FileTreeEventDto } from '@asciidocollab/shared';
 import { API_BASE_URL } from '@/lib/api/base-url';
 import { compareFileNames } from '@/lib/file-name-order';
 
@@ -42,6 +42,8 @@ interface Properties {
   selectedNodeId: string | null;
   /** Feature 024: other users currently editing each file, keyed by file node id (for the marker). */
   presenceByFile?: ReadonlyMap<string, ParticipantPresence[]>;
+  /** AI agents working in each file now, keyed by file node id (for the marker beside the avatars). */
+  agentsByFile?: ReadonlyMap<string, ActiveProjectAgentDto[]>;
   /**
    * Current git status per file, keyed by file node id, for the per-node status badge (folders show a
    * roll-up of their descendants). Absent for a project with no connected git repository, in which
@@ -173,7 +175,7 @@ function findNodeByPath(node: FileTreeNodeType, path: string): FileTreeNodeType 
 }
 
 /** Renders the full file tree for a project, with real-time SSE updates and keyboard shortcut support. */
-export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, presenceByFile, statusByFileNodeId, onCollapse, openPathRequest, autoSelectNodeId, refreshSignal }: Properties) {
+export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, presenceByFile, agentsByFile, statusByFileNodeId, onCollapse, openPathRequest, autoSelectNodeId, refreshSignal }: Properties) {
   const [tree, setTree] = useState<FileTreeNodeType | null>(null);
   const [fetchError, setFetchError] = useState(false);
   const [draggedNodeId, setDraggedNodeId] = useState<string | null>(null);
@@ -332,7 +334,8 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     fetchTree();
   }, [fetchTree]);
 
-  useFileTreeEvents(projectId, { onFileTreeEvent: onEvent, onTreeChanged: fetchTree, onReconnect, onConnected });
+  // An agent's file write comes with no tree event of its own, so the tree is read again.
+  useFileTreeEvents(projectId, { onFileTreeEvent: onEvent, onTreeChanged: fetchTree, onAgentFileChanged: fetchTree, onReconnect, onConnected });
 
   // Resolve a Ctrl+click navigation request (project-relative path) to a node and select it.
   // Selecting a file updates `selectedNodeId`, which drives the auto-reveal/scroll effect above.
@@ -609,6 +612,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
                   expandedState={expandedState}
                   onFolderDrop={handleFolderDrop}
                   presenceByFile={presenceByFile}
+                  agentsByFile={agentsByFile}
                   statusByFileNodeId={statusByFileNodeId}
                   actionRequest={actionRequest}
                 />

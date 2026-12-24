@@ -7,6 +7,9 @@ describe('apps/collab graceful shutdown', () => {
   let mockCollaborationSessionRepo: { closeAll: jest.Mock };
   let mockPrisma: { $disconnect: jest.Mock };
   let mockEditServerClose: jest.Mock;
+  let mockReleaseIdleJournals: jest.Mock;
+  let mockExpirePresence: jest.Mock;
+  let mockClosePresence: jest.Mock;
   let shutdownFns: Array<() => Promise<void>>;
 
   beforeEach(() => {
@@ -22,6 +25,9 @@ describe('apps/collab graceful shutdown', () => {
     mockCollaborationSessionRepo = { closeAll: jest.fn().mockResolvedValue(undefined) };
     mockPrisma = { $disconnect: jest.fn().mockResolvedValue(undefined) };
     mockEditServerClose = jest.fn((callback: () => void) => callback());
+    mockExpirePresence = jest.fn().mockResolvedValue({ sessions: 0, claims: 0 });
+    mockClosePresence = jest.fn().mockResolvedValue(undefined);
+    mockReleaseIdleJournals = jest.fn().mockResolvedValue({ journals: 0, activity: 0 });
 
     jest.unstable_mockModule('../src/composition-root.js', () => ({
       compositionRoot: jest.fn().mockResolvedValue({
@@ -29,7 +35,15 @@ describe('apps/collab graceful shutdown', () => {
         collaborationSessionRepo: mockCollaborationSessionRepo,
         prisma: mockPrisma,
         documentRepository: { findByYjsStateId: jest.fn() },
-        config: { get: jest.fn((key: string) => (key === 'internalEditHost' ? '127.0.0.1' : 0)) },
+        live: { releaseIdleJournals: { execute: mockReleaseIdleJournals }, updatePresence: { expire: mockExpirePresence } },
+        agentPresence: { close: mockClosePresence },
+        config: {
+          get: jest.fn((key: string) => {
+            if (key === 'internalEditHost') return '127.0.0.1';
+            if (key === 'journalReleaseIntervalMs') return 10;
+            return 0;
+          }),
+        },
         mtlsFetch: undefined,
       }),
     }));
@@ -76,5 +90,28 @@ describe('apps/collab graceful shutdown', () => {
       expect(destroyOrder).toBeLessThan(closeAllOrder);
       expect(closeAllOrder).toBeLessThan(disconnectOrder);
     }
+  });
+
+  it('takes silent agents and lapsed claims out of sight on the same timer, also when releasing journals fails', async () => {
+    mockReleaseIdleJournals.mockRejectedValue(new Error('memory gone'));
+    await import('../src/index.js');
+    await waitUntil(() => mockExpirePresence.mock.calls.length > 1);
+    // Shut down before asserting: the running timers would keep a failed test's process alive.
+    await shutdownFns[0]();
+    const calls = mockExpirePresence.mock.calls.length;
+    expect(calls).toBeGreaterThan(1);
+    expect(mockClosePresence).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockExpirePresence.mock.calls.length).toBe(calls);
+  });
+
+  it('releases idle journals on a timer until shutdown', async () => {
+    await import('../src/index.js');
+    await waitUntil(() => mockReleaseIdleJournals.mock.calls.length > 0);
+
+    await shutdownFns[0]();
+    const calls = mockReleaseIdleJournals.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockReleaseIdleJournals.mock.calls.length).toBe(calls);
   });
 });

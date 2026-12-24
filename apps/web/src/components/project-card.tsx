@@ -12,6 +12,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
+import { ProjectCardAgents } from "@/components/agents/project-card-agents";
 import { CloneProjectDialog } from "@/components/clone-project-dialog";
 import type { CloneFailure } from "@/components/clone-project-dialog";
 import { Project } from "@/lib/api";
@@ -125,6 +126,7 @@ export function ProjectCard({
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
+                  opens="dialog"
                   onSelect={(event) => {
                     // Suppress the menu's own dismissal so it cannot race the dialog for focus,
                     // then close the menu explicitly. Without the second step the menu stays
@@ -165,6 +167,11 @@ export function ProjectCard({
         )}
       </CardHeader>
       <CardContent className="mt-auto pb-3">
+        {project.agents && (
+          <div className="pb-2 text-xs text-muted-foreground">
+            <ProjectCardAgents summary={project.agents} />
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-3">
             {project.fileCount !== undefined && (

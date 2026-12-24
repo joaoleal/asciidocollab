@@ -1,5 +1,6 @@
 import { cache } from 'react';
 import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { API_BASE_URL } from '@/lib/api/base-url';
 
 /** Minimal session data returned by /auth/me. */
@@ -26,6 +27,15 @@ export interface ProfileData {
   appTheme: string;
 }
 
+/** The browser's cookies as one header, to ask the API on its behalf. */
+async function cookieHeader(): Promise<string> {
+  const cookieStore = await cookies();
+  return cookieStore
+    .getAll()
+    .map(({ name, value }) => `${name}=${value}`)
+    .join('; ');
+}
+
 /**
  * Fetches /auth/me and parses the JSON body, forwarding the browser's session cookies.
  * Memoized with React.cache() so layout and page share a single HTTP round-trip per render.
@@ -33,13 +43,8 @@ export interface ProfileData {
  */
 const fetchMeData = cache(async (): Promise<ProfileData | null> => {
   try {
-    const cookieStore = await cookies();
-    const cookieHeader = cookieStore
-      .getAll()
-      .map(({ name, value }) => `${name}=${value}`)
-      .join('; ');
     const response = await fetch(`${API_BASE_URL}/auth/me`, {
-      headers: { Cookie: cookieHeader },
+      headers: { Cookie: await cookieHeader() },
       cache: 'no-store',
     });
     if (!response.ok) return null;
@@ -65,4 +70,33 @@ export async function getSession(): Promise<SessionData | null> {
  */
 export async function getProfile(): Promise<ProfileData | null> {
   return fetchMeData();
+}
+
+/** How far a visitor has signed in; an API that cannot say counts as signed out. */
+async function signInState(): Promise<'signed-out' | 'unverified' | 'verified'> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/auth/session-status`, {
+      headers: { Cookie: await cookieHeader() },
+      cache: 'no-store',
+    });
+    if (!response.ok) return 'signed-out';
+    const status: { authenticated: boolean; emailVerified?: boolean } = await response.json();
+    if (!status.authenticated) return 'signed-out';
+    return status.emailVerified === true ? 'verified' : 'unverified';
+  } catch {
+    return 'signed-out';
+  }
+}
+
+/**
+ * Lets only a signed-in person with a confirmed email address see a page. Anybody else is sent to sign in
+ * or to confirm the address first, and back afterwards. For use in Next.js Server Components only.
+ *
+ * @param back - The page's own address, to come back to.
+ * @returns Once the visitor may see the page.
+ */
+export async function requireVerifiedSession(back: string): Promise<void> {
+  const state = await signInState();
+  if (state === 'verified') return;
+  redirect(`${state === 'unverified' ? '/verify-email-required' : '/login'}?redirect=${encodeURIComponent(back)}`);
 }

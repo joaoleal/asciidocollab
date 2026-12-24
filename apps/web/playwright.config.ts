@@ -1,5 +1,7 @@
 import { availableParallelism } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
+import { availableBytes } from '../../scripts/lib/machine-memory.cjs';
+import { projectsOfPart } from './playwright-parts';
 import { suiteWorkerCount } from './playwright-workers';
 
 const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? 'http://localhost:3000';
@@ -48,6 +50,8 @@ const STACK_FREE_SUITES = ['**/pdf-parity/**', '**/render-equivalence/**'];
 const PDF_ENGINE_SPECS = [
   '**/pdf-preview-responsive.spec.ts',
   '**/pdf-image-embed.spec.ts',
+  // Exports a real PDF, waiting on an include the test holds back.
+  '**/pdf-export-includes.spec.ts',
   // Exports a real PDF per assertion, so it boots the same engine — and additionally shares one
   // administrator drop folder across its tests, which only a single worker can be trusted with.
   // Left in the default project it failed all three retries under gate load while passing alone,
@@ -82,6 +86,22 @@ const PREFERENCE_SPECS = [
   '**/preview-morph-preservation.spec.ts',
   '**/editor-line-wrap.spec.ts',
   '**/git-gitignore.spec.ts',
+];
+
+// The specs that change the instance's agent setting. It is one value for the whole stack, so a spec
+// turning agents off (or back to what it found) while another is mid-flow refuses the other's agent and
+// fails it. Same remedy as the preferences: one worker over the group, alongside `chromium`.
+const AGENT_SETTING_SPECS = [
+  '**/agent-connect.spec.ts',
+  '**/agent-edits.spec.ts',
+  '**/agent-files.spec.ts',
+  '**/agent-mcp.spec.ts',
+  '**/agent-oversight.spec.ts',
+  '**/agent-policy.spec.ts',
+  '**/agent-presence.spec.ts',
+  '**/agent-requests.spec.ts',
+  '**/agent-suggestions.spec.ts',
+  '**/agent-visibility.spec.ts',
 ];
 
 // The preview TIMING specs, for the same reason and in their own project below: they measure how
@@ -133,7 +153,12 @@ export default defineConfig({
   // 4-core runner three workers made typing 10-20× slower than on a desktop, so the two-browser
   // specs ran out of time. See `playwright-workers.ts`. Override with PLAYWRIGHT_WORKERS when you
   // know the run won't contend (e.g. a single spec).
-  workers: suiteWorkerCount({ cores: availableParallelism(), requested: process.env.PLAYWRIGHT_WORKERS }),
+  workers: suiteWorkerCount({
+    cores: availableParallelism(),
+    // What the machine has left, or the container or scope this runs in when that is less.
+    freeBytes: availableBytes(),
+    requested: process.env.PLAYWRIGHT_WORKERS,
+  }),
   // `line` for readable console output everywhere; in CI also emit the self-contained HTML report
   // (traces/screenshots are copied into playwright-report/) that the workflow uploads as an artifact
   // for debugging failures. `open: 'never'` so a failing CI run doesn't try to launch a browser.
@@ -142,7 +167,8 @@ export default defineConfig({
     baseURL: WEB_URL,
     trace: 'on-first-retry',
   },
-  projects: [
+  // E2E_PART picks one of the two parts CI runs on separate machines; the whole suite without it.
+  projects: projectsOfPart([
     // Phase 1: First-run test must run before any other test creates users.
     // auth-first-run.spec.ts checks isConfigured() and registers the first admin
     // user (TEST_USER) on an empty database. All other projects depend on this so
@@ -181,6 +207,7 @@ export default defineConfig({
         ...PDF_ENGINE_SPECS,
         ...PREVIEW_TIMING_SPECS,
         ...PREFERENCE_SPECS,
+        ...AGENT_SETTING_SPECS,
       ],
       dependencies: ['setup'],
     },
@@ -196,6 +223,17 @@ export default defineConfig({
       name: 'chromium-prefs',
       use: { ...devices['Desktop Chrome'] },
       testMatch: PREFERENCE_SPECS,
+      workers: 1,
+      fullyParallel: false,
+      dependencies: ['setup'],
+    },
+
+    // Phase 2c-ter: the specs that change the instance's agent setting, one at a time (see
+    // AGENT_SETTING_SPECS above). No other spec reads that setting, so the group runs alongside `chromium`.
+    {
+      name: 'chromium-agents',
+      use: { ...devices['Desktop Chrome'] },
+      testMatch: AGENT_SETTING_SPECS,
       workers: 1,
       fullyParallel: false,
       dependencies: ['setup'],
@@ -225,7 +263,9 @@ export default defineConfig({
       // `chromium-prefs` is in the chain too, and not for contention: `preview-adaptive-delay.spec.ts`
       // (in `chromium-timing`, below) selects the Print style, which is stored on the same shared
       // account those specs depend on. Ordering the two phases is what keeps them from overlapping.
-      dependencies: process.env.CI ? ['chromium', 'chromium-prefs', 'chromium-registration'] : ['setup'],
+      // `chromium-agents` is there for the same contention: without it the agent specs could still be
+      // running when the timing phase, which needs the machine to itself, begins.
+      dependencies: process.env.CI ? ['chromium', 'chromium-prefs', 'chromium-agents', 'chromium-registration'] : ['setup'],
     },
 
     // Phase 2e: the preview TIMING specs, run last and alone.
@@ -270,5 +310,5 @@ export default defineConfig({
       // serialized path CI does, which is what makes it a rehearsal rather than a different run.
       dependencies: process.env.CI ? ['chromium-pdf'] : ['setup'],
     },
-  ],
+  ], process.env.E2E_PART),
 });

@@ -13,7 +13,7 @@ import {
 
 // Toggling the HTML preview must never blank, reset, or lose
 // editor content — and the cursor/scroll position must be preserved — on both
-// the collab and offline/REST paths. The root cause was a remount: the editor
+// with the collaboration server and without it. The root cause was a remount: the editor
 // lived in a PanelGroup>Panel when the preview was open and a bare <div> when it
 // was closed, so toggling changed the parent element type and remounted CM.
 
@@ -63,19 +63,18 @@ test.describe('preview toggle preserves editor content', () => {
     expect(await cursorLocator.textContent(), 'cursor (Ln, Col) must be preserved across toggles').toBe(cursorBefore);
   });
 
-  test('content survives toggling on the offline/REST path', async ({ page }) => {
-    // Force the offline/REST path by blocking the collab websocket upgrade so the
-    // editor falls back to REST autosave instead of the Yjs document.
-    await page.route('**/collab/**', (route) => route.abort());
+  test('content survives toggling without the collaboration server', async ({ page }) => {
+    // Refuse every collaboration connection, so the file opens read-only with its saved text.
+    const collabHost = new URL(process.env.NEXT_PUBLIC_COLLAB_URL ?? 'ws://localhost:4002').host;
+    await page.routeWebSocket((url) => url.host === collabHost, (socket) => socket.close());
 
-    await createAdocFile(page, projectId, 'rest.adoc', SEED);
+    await createAdocFile(page, projectId, 'saved.adoc', SEED);
     await openProject(page, projectId);
-    await openFile(page, 'rest.adoc');
-
-    await editorContent(page).click();
-    await page.keyboard.press('Control+End');
-    await page.keyboard.type(TYPED);
+    await openFile(page, 'saved.adoc');
+    await expect(page.getByTestId('collab-banner-offline')).toBeVisible({ timeout: 20_000 });
+    await expect(editorContent(page)).toHaveAttribute('contenteditable', 'false');
     const before = await getEditorText(page);
+    expect(before).toContain('Second paragraph.');
 
     for (let index = 0; index < 3; index++) {
       await expandPreview(page);

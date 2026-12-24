@@ -119,6 +119,7 @@
   },
   "devDependencies": {
     "@lezer/generator": "^1.8.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@napi-rs/canvas": "^1.0.3",
     "@playwright/test": "^1.62.1",
     "@stryker-mutator/core": "^9.6.1",

@@ -17,6 +17,8 @@ export async function auditLogsRoute(app: FastifyInstance): Promise<void> {
       userId?: string;
       /** Filter by action type string. */
       actionType?: string;
+      /** Filter by the agent grant an entry is about or came from. */
+      agentGrantId?: string;
       /** 1-based page number (default 1). */
       page?: number;
       /** Results per page (default 50). */
@@ -31,7 +33,7 @@ export async function auditLogsRoute(app: FastifyInstance): Promise<void> {
       },
     },
   }, async (request, reply) => {
-    const { fromDate, toDate, userId, actionType, page = 1, limit = 50 } = request.query;
+    const { fromDate, toDate, userId, actionType, agentGrantId, page = 1, limit = 50 } = request.query;
 
     const actorId = UserId.create(getAuthenticatedUserId(request));
     const useCase = new ListAuditLogsUseCase(
@@ -44,6 +46,7 @@ export async function auditLogsRoute(app: FastifyInstance): Promise<void> {
       toDate: toDate ? new Date(toDate) : undefined,
       userId,
       actionType,
+      agentGrantId,
     };
 
     const result = await useCase.execute(actorId, filters, { page: Number(page), limit: Number(limit) });

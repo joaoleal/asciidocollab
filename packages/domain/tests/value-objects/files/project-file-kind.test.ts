@@ -122,5 +122,19 @@ describe('the rule deciding whether a project file is an editable document or an
       expect(documentMimeType('text/html')).toBe('text/plain');
       expect(documentMimeType('TEXT/HTML; charset=utf-8')).toBe('text/plain');
     });
+
+    it('keeps only the text types the app shows, so no other text type a browser runs as a page survives', () => {
+      expect(documentMimeType('text/xml')).toBe('text/plain');
+      expect(documentMimeType('text/xsl')).toBe('text/plain');
+      expect(documentMimeType('text/javascript')).toBe('text/plain');
+      expect(documentMimeType('text/vtt')).toBe('text/plain');
+      expect(documentMimeType('text/csv')).toBe('text/csv');
+      expect(documentMimeType('text/plain')).toBe('text/plain');
+    });
+
+    it('records a kept type without its parameters, in lower case', () => {
+      expect(documentMimeType('Text/Markdown; charset=utf-8')).toBe('text/markdown');
+      expect(documentMimeType('text/asciidoc;charset=ISO-8859-1')).toBe('text/asciidoc');
+    });
   });
 });

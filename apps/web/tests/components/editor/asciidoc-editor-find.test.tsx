@@ -47,6 +47,9 @@ jest.mock('@codemirror/view', () => ({
   gutter: () => ({}),
 }));
 
+jest.mock('@/lib/codemirror/suggestion-bar', () => ({ answerSuggestionCommand: () => false }));
+jest.mock('@/lib/codemirror/suggestion-decorations', () => ({ suggestionDecorations: () => ({}), setSuggestionsEffect: { of: () => ({}) } }));
+jest.mock('@/lib/codemirror/agent-change-markers', () => ({ agentChangeMarkers: () => ({}), setAgentChangesEffect: { of: () => ({}) } }));
 jest.mock('@codemirror/language-data', () => ({ languages: [] }));
 
 jest.mock('@codemirror/lint', () => ({ linter: () => ({}), lintGutter: () => ({}) }));
@@ -138,10 +141,6 @@ jest.mock('@/lib/codemirror/asciidoc-theme', () => ({ asciidocTheme: [] }));
 jest.mock('@/lib/codemirror/search-panel-theme', () => ({ searchPanelTheme: [] }));
 jest.mock('@/lib/codemirror/asciidoc-fold', () => ({ asciidocFold: {} }));
 jest.mock('@/lib/codemirror/asciidoc-table-context', () => ({ tableContextField: { field: true } }));
-jest.mock('@/hooks/use-auto-save', () => ({
-  useAutoSave: () => ({ saveState: 'saved', save: jest.fn() }),
-}));
-
 import { AsciiDocEditor } from '@/components/editor/asciidoc-editor';
 
 describe('AsciiDocEditor — Find and Replace', () => {

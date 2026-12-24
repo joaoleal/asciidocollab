@@ -38,6 +38,9 @@ import { loadFileLanguage } from '@/lib/codemirror/file-language';
 import { DEFAULT_GRAMMAR_DIALECT, type GrammarDialect } from '@/lib/codemirror/harper/dialect';
 import { grammarDiagnosticsListener, type PositionedGrammarDiagnostic } from '@/lib/codemirror/harper/grammar-diagnostics';
 import type { LintScope } from '@/lib/codemirror/harper/harper-linter-source';
+import { agentChangeMarkers } from '@/lib/codemirror/agent-change-markers';
+import { suggestionDecorations } from '@/lib/codemirror/suggestion-decorations';
+import type { SuggestionDecider } from '@/lib/codemirror/suggestion-widgets';
 import { reviewDecorations } from '@/lib/codemirror/review-decorations';
 import { reviewMarkerClickHandler, reviewMarkerHoverHandler } from '@/lib/codemirror/review-interaction';
 import { editorShortcutCommands, editorShortcutsKeymap } from '@/lib/codemirror/editor-shortcuts';
@@ -266,7 +269,7 @@ interface UseEditorMountOptions {
   renameRefreshNonce?: number;
   /**
    * Forces the editor to recreate when it changes, such as the Yjs room id on a file switch, so
-   * the collab binding rebinds to the new document. Stays undefined on the legacy path.
+   * the collab binding rebinds to the new document. Stays undefined without a binding.
    */
   remountKey?: string;
   /**
@@ -292,6 +295,16 @@ interface UseEditorMountOptions {
    * @param to - The selection's end offset.
    */
   onCommentFromSelection?: (from: number, to: number) => void;
+  /**
+   * Called when the author starts to suggest a change to the selection, or to the current line without
+   * one, with its raw offsets. Undefined where nothing can be suggested.
+   *
+   * @param from - The passage's start offset.
+   * @param to - The passage's end offset.
+   */
+  onSuggestFromSelection?: (from: number, to: number) => void;
+  /** Called when a suggestion shown in the text is accepted or rejected there. */
+  onDecideSuggestion?: SuggestionDecider;
 }
 
 /** How long the grammar engine may load before the plain spell checker covers for it meanwhile. */
@@ -345,6 +358,8 @@ export function useEditorMount({
   onReviewMarkerClick,
   onReviewMarkerHover,
   onCommentFromSelection,
+  onSuggestFromSelection,
+  onDecideSuggestion,
 }: UseEditorMountOptions) {
   const collabActive = collabExtension !== undefined;
   const containerReference = useRef<HTMLDivElement>(null);
@@ -408,6 +423,10 @@ export function useEditorMount({
   useEffect(() => { onReviewMarkerHoverReference.current = onReviewMarkerHover; }, [onReviewMarkerHover]);
   const onCommentFromSelectionReference = useRef(onCommentFromSelection);
   useEffect(() => { onCommentFromSelectionReference.current = onCommentFromSelection; }, [onCommentFromSelection]);
+  const onSuggestFromSelectionReference = useRef(onSuggestFromSelection);
+  useEffect(() => { onSuggestFromSelectionReference.current = onSuggestFromSelection; }, [onSuggestFromSelection]);
+  const onDecideSuggestionReference = useRef(onDecideSuggestion);
+  useEffect(() => { onDecideSuggestionReference.current = onDecideSuggestion; }, [onDecideSuggestion]);
   const getProjectIndexReference = useRef(getProjectIndex);
   useEffect(() => { getProjectIndexReference.current = getProjectIndex; }, [getProjectIndex]);
   // Cross-file navigation seam, reused by the Writing panel to open an issue found in another file.
@@ -625,6 +644,10 @@ export function useEditorMount({
           ),
           reviewMarkerClickHandler(() => onReviewMarkerClickReference.current),
           reviewMarkerHoverHandler(() => onReviewMarkerHoverReference.current),
+          // Suggested changes, drawn over the text they change. Inert until some are pushed.
+          suggestionDecorations(() => onDecideSuggestionReference.current),
+          // Text agents changed directly. Inert until some is pushed.
+          agentChangeMarkers(),
           // Surface grammar issues to the panel + status bar. Inert (fires with an empty set) until the
           // grammar lint source produces diagnostics, so it is safe to register on every editor instance.
           grammarDiagnosticsListener((diagnostics) => onGrammarDiagnosticsReference.current?.(diagnostics)),
@@ -826,7 +849,7 @@ export function useEditorMount({
     view.dispatch({
       effects: shortcutsCompartment.current.reconfigure(
         editorShortcutsKeymap(
-          editorShortcutCommands(() => onCommentFromSelectionReference.current),
+          editorShortcutCommands(() => onCommentFromSelectionReference.current, () => onSuggestFromSelectionReference.current),
           shortcutBindings,
         ),
       ),

@@ -18,6 +18,23 @@ import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
 /** Shared, stable empty scope returned before the index has built (avoids a new identity per call). */
 const EMPTY_RESOLVED_SCOPE: ReadonlyMap<string, string> = new Map();
 
+/**
+ * How many times {@link UseProjectSymbolIndexResult.loadDocument} starts a build before it gives up.
+ * A build is only ever abandoned for a newer one, which fetches the same files, so a second
+ * attempt nearly always completes; the bound keeps an export from waiting on an endless stream of edits.
+ */
+const DOCUMENT_LOAD_ATTEMPTS = 5;
+
+/** What {@link UseProjectSymbolIndexResult.loadDocument} found once it had loaded what it could. */
+export interface DocumentLoad {
+  /** Paths of the files the document includes, the root among them, whose content could not be read. */
+  readonly unreadable: readonly string[];
+  /** False when the project's file list could not be read, so no include could be followed at all. */
+  readonly fileListRead: boolean;
+  /** Set when newer builds overtook every attempt, so what is loaded may be older than what was asked for. */
+  readonly overtaken?: true;
+}
+
 /** Options for {@link useProjectSymbolIndex}. */
 interface UseProjectSymbolIndexOptions {
   /** The project whose files form the include tree. */
@@ -67,6 +84,15 @@ interface UseProjectSymbolIndexResult {
    * rebuild (and its content fetch) has settled, so a caller can await the refreshed content.
    */
   refresh: () => Promise<void>;
+  /**
+   * Loads every file the root includes, at any depth, and resolves only once they have all arrived or
+   * failed. An export calls this first: the background build may still be fetching, and a render taken
+   * before it finishes prints "Unresolved directive" where each missing include should be. Files whose
+   * earlier read failed are read again, and so is an open file whose editor has not produced its text.
+   *
+   * @returns The files that still could not be read, which an export must not silently leave out.
+   */
+  loadDocument: () => Promise<DocumentLoad>;
   /**
    * Looks up the file node id for a project-relative path (reverse of pathOf).
    *
@@ -167,13 +193,16 @@ export function useProjectSymbolIndex({
     [],
   );
 
-  const build = useCallback(async () => {
+  // Resolves whether this build ran to the end rather than being abandoned for a newer one. Normally the
+  // open file is never fetched (its editor holds it); `readOpenFileWithoutText` lifts that while the
+  // editor has produced no text yet, for a caller that needs the whole document now.
+  const build = useCallback(async (readOpenFileWithoutText = false): Promise<boolean> => {
     const root = rootFileId;
     if (!root) {
       buildToken.current += 1;
       indexReference.current = null;
       setIndex(null);
-      return;
+      return true;
     }
     buildToken.current += 1;
     const token = buildToken.current;
@@ -182,7 +211,7 @@ export function useProjectSymbolIndex({
     if (!treeLoaded.current) {
       try {
         const tree = await fetchProjectFileTree(projectId);
-        if (isCancelled()) return;
+        if (isCancelled()) return false;
         const paths = buildFilePathIndex(tree);
         pathById.current = paths.pathById;
         idByPath.current = paths.idByPath;
@@ -214,14 +243,15 @@ export function useProjectSymbolIndex({
       // before the editor produces content), a file the open file was switched FROM is already in the
       // cache (it was a reachable non-open file, or was committed on switch), so the assembled outline
       // still reads it; only a brand-new open file's headings wait for its editor to sync.
-      overlayFileId: liveOverlay.current.id,
+      overlayFileId:
+        readOpenFileWithoutText && liveOverlay.current.text === null ? null : liveOverlay.current.id,
       isCancelled,
       // Both renders read the files the index answers for (the PDF's image scopes too), each opening the
       // regions it opens with the project's render options.
       gatingSeeds: [RENDER_INTRINSIC_ATTRIBUTES, PDF_RENDER_INTRINSIC_ATTRIBUTES]
         .map((intrinsics) => renderGatingAttributes(intrinsics, projectAttributesReference.current)),
     });
-    if (!completed) return;
+    if (!completed) return false;
 
     const built = buildProjectSymbolIndex(
       root,
@@ -244,6 +274,7 @@ export function useProjectSymbolIndex({
     // signature rather than bumped on every build, because a build also runs shortly after every edit
     // settles, and bumping there would re-post a render for a snapshot that had not changed.
     if (reachableSignature() !== before) setReachableDocumentVersion((v) => v + 1);
+    return true;
   }, [projectId, rootFileId, readContent, reachableSignature]);
 
   // Rebuild when the project or root (main-file) changes.
@@ -336,18 +367,35 @@ export function useProjectSymbolIndex({
     onFileTreeEvent: handleEvent,
     onContentChanged: handleContentChanged,
     onTreeChanged: handleReconnect,
+    onAgentFileChanged: handleReconnect,
     onReconnect: handleReconnect,
   });
 
   // Discard all cached content + the tree and rebuild from the server (used after a symbol rename
   // rewrites persisted files without emitting a file-tree event). Mirrors the reconnect path.
-  // Returns the rebuild's promise so a caller that needs the refreshed content (e.g. an export that
-  // must not dispatch before the render root is loaded) can await it.
-  const refresh = useCallback((): Promise<void> => {
+  // Resolves when the rebuild has settled, so a caller can await the refreshed content.
+  const refresh = useCallback(async (): Promise<void> => {
     treeLoaded.current = false;
     contentCache.current.clear();
-    return build();
+    await build();
   }, [build]);
+
+  const loadDocument = useCallback(async (): Promise<DocumentLoad> => {
+    // A failed read is cached as null so the background build never retries it; an export does.
+    for (const [id, text] of contentCache.current) {
+      if (text === null) contentCache.current.delete(id);
+    }
+    let complete = false;
+    for (let attempt = 0; attempt < DOCUMENT_LOAD_ATTEMPTS && !complete; attempt += 1) {
+      complete = await build(true);
+    }
+    if (!complete) return { unreadable: [], fileListRead: treeLoaded.current, overtaken: true };
+    const nodes = indexReference.current?.tree.nodes ?? [];
+    const unreadable = nodes
+      .filter((id) => readContent(id) === null)
+      .map((id) => pathById.current.get(id) ?? id);
+    return { unreadable, fileListRead: treeLoaded.current };
+  }, [build, readContent]);
 
   const getIndex = useCallback(() => indexReference.current, []);
   // The resolved cross-document scope (inherited from ancestors + the file's own definitions, the
@@ -383,5 +431,14 @@ export function useProjectSymbolIndex({
     (path: string): string | null => idByPath.current.get(path) ?? null,
     [],
   );
-  return { index, getIndex, getFiles, resolvedScopeOf, refresh, fileIdForPath, reachableDocVersion: reachableDocumentVersion };
+  return {
+    index,
+    getIndex,
+    getFiles,
+    resolvedScopeOf,
+    refresh,
+    loadDocument,
+    fileIdForPath,
+    reachableDocVersion: reachableDocumentVersion,
+  };
 }

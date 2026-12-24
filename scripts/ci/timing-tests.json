@@ -1,0 +1,23 @@
+{
+  "files": {
+    "apps/api": [
+      "tests/routes/agent/v1/events.test.ts",
+      "tests/routes/auth/me/project-agent-events.test.ts",
+      "tests/routes/events.test.ts"
+    ],
+    "apps/git-worker": ["tests/git/discard-reviewed-changes.test.ts"],
+    "apps/web": [
+      "tests/components/git/pending-changes-model.test.ts",
+      "tests/helpers/stall-tolerant-wait.test.tsx",
+      "tests/lib/codemirror/asciidoc-grammar-us7-inline.test.ts",
+      "tests/lib/codemirror/asciidoc-grammar.test.ts",
+      "tests/lib/print-preview/font-metrics.test.ts",
+      "tests/workers/asciidoc-render.worker.test.ts"
+    ],
+    "packages/infrastructure": [
+      "tests/persistence/serializable-transaction.test.ts",
+      "tests/services/re2-regex-engine.test.ts"
+    ]
+  },
+  "wholePackages": ["apps/collab", "apps/mcp", "packages/asciidoc-core"]
+}

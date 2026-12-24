@@ -1,6 +1,6 @@
 import { renderHook, waitFor, act } from '@testing-library/react';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
-import { useProjectSymbolIndex } from '@/hooks/use-project-symbol-index';
+import { useProjectSymbolIndex, type DocumentLoad } from '@/hooks/use-project-symbol-index';
 import { getDocumentContent } from '@/lib/api/file-content';
 import { fetchProjectFileTree } from '@/lib/api/file-tree';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
@@ -34,6 +34,7 @@ function latestSseHandlers(): {
   onContentChanged: (event: { type: 'content-changed'; fileNodeId: string }) => void;
   onReconnect: () => void;
   onTreeChanged: () => void;
+  onAgentFileChanged: () => void;
 } {
   const calls = mockFileTreeEvents.mock.calls;
   const handlers = calls.at(-1)![1];
@@ -42,6 +43,7 @@ function latestSseHandlers(): {
     onContentChanged: handlers.onContentChanged!,
     onReconnect: handlers.onReconnect!,
     onTreeChanged: () => handlers.onTreeChanged!({ type: 'tree-changed' }),
+    onAgentFileChanged: () => handlers.onAgentFileChanged!({ type: 'agent-file-changed', change: 'replaced', fileNodeId: 'n1', grantId: 'g1', approved: true }),
   };
 }
 
@@ -492,13 +494,13 @@ describe('useProjectSymbolIndex', () => {
     expect(result.current.index!.resolveXref('anchor-a')).not.toBe('unresolved'); // still resolves safely
   });
 
-  test.each(['onReconnect', 'onTreeChanged'] as const)('clears the entire cache and rebuilds on %s', async (signal) => {
+  test.each(['onReconnect', 'onTreeChanged', 'onAgentFileChanged'] as const)('clears the entire cache and rebuilds on %s', async (signal) => {
     const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
     await waitFor(() => expect(result.current.index).not.toBeNull());
     await new Promise((resolve) => setTimeout(resolve, 300)); // let the debounced rebuild settle
     const before = mockGetContent.mock.calls.length;
 
-    // Either one may hide any number of changes, so it drops the whole cache + tree and re-reads the full reachable set.
+    // Each of them may hide any number of changes, so it drops the whole cache + tree and re-reads the full reachable set.
     const handlers = latestSseHandlers();
     act(() => {
       handlers[signal]();
@@ -609,5 +611,110 @@ describe('useProjectSymbolIndex', () => {
       await firstContent.promise;
     });
     expect(result.current.index).toBe(built); // superseded build left the index untouched
+  });
+});
+
+describe('useProjectSymbolIndex — loading the whole document for an export', () => {
+  test('resolves only once every included file has arrived, even while the first build is still fetching', async () => {
+    const slowA = makeDeferred<string>();
+    mockGetContent.mockImplementation((_projectId: string, fileId: string) =>
+      fileId === 'a' ? slowA.promise : Promise.resolve(CONTENT[fileId] ?? ''),
+    );
+    const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
+    await waitFor(() => expect(mockGetContent.mock.calls.map((call) => call[1])).toContain('a'));
+
+    let settled = false;
+    let loading: Promise<DocumentLoad> = Promise.resolve({ unreadable: [], fileListRead: true });
+    act(() => {
+      loading = result.current.loadDocument().then((load) => {
+        settled = true;
+        return load;
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(settled).toBe(false);
+
+    slowA.resolve(CONTENT.a);
+    const load = await act(() => loading);
+    expect(load).toEqual({ unreadable: [], fileListRead: true });
+    expect(Object.keys(result.current.getFiles()).toSorted()).toEqual(['a.adoc', 'b.adoc', 'main.adoc']);
+  });
+
+  test('says so when newer builds overtook every attempt, instead of passing older files as loaded', async () => {
+    const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
+    await waitFor(() => expect(result.current.index).not.toBeNull());
+    const tree = await mockFetchTree('p1');
+    const reads: { resolve: (value: typeof tree) => void }[] = [];
+    mockFetchTree.mockClear();
+    mockFetchTree.mockImplementation(() => {
+      const read = makeDeferred<typeof tree>();
+      reads.push(read);
+      return read.promise;
+    });
+    const { refresh, loadDocument } = result.current;
+    const load = await act(async () => {
+      const overtaking = [refresh()];
+      let isLoading = true;
+      const loading = loadDocument().finally(() => {
+        isLoading = false;
+      });
+      // Before any build but the newest reads the file list, a newer one has started.
+      while (isLoading) {
+        const overtaken = reads.length;
+        overtaking.push(refresh());
+        for (const read of reads.slice(0, overtaken)) read.resolve(tree);
+        await waitFor(() => expect(!isLoading || reads.length > overtaken + 1).toBe(true));
+      }
+      const loaded = await loading;
+      for (const read of reads) read.resolve(tree);
+      await Promise.all(overtaking);
+      return loaded;
+    });
+    expect(load.overtaken).toBe(true);
+  });
+
+  test('names the included files whose content could not be read', async () => {
+    mockGetContent.mockImplementation((_projectId: string, fileId: string) =>
+      fileId === 'b' ? Promise.reject(new Error('boom')) : Promise.resolve(CONTENT[fileId] ?? ''),
+    );
+    const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
+    await waitFor(() => expect(result.current.index).not.toBeNull());
+    const load = await act(() => result.current.loadDocument());
+    expect(load.unreadable).toEqual(['b.adoc']);
+  });
+
+  test('tries again a file whose earlier read failed', async () => {
+    let failedOnce = false;
+    mockGetContent.mockImplementation((_projectId: string, fileId: string) => {
+      if (fileId === 'b' && !failedOnce) {
+        failedOnce = true;
+        return Promise.reject(new Error('boom'));
+      }
+      return Promise.resolve(CONTENT[fileId] ?? '');
+    });
+    const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
+    await waitFor(() => expect(result.current.index).not.toBeNull());
+    expect(result.current.getFiles()['b.adoc']).toBeUndefined();
+
+    const load = await act(() => result.current.loadDocument());
+    expect(load.unreadable).toEqual([]);
+    expect(result.current.getFiles()['b.adoc']).toBe(CONTENT.b);
+  });
+
+  test('reads an open included file whose editor has not produced its text yet', async () => {
+    const { result } = renderHook(() =>
+      useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main', openFileId: 'a', liveContent: null }),
+    );
+    await waitFor(() => expect(result.current.index).not.toBeNull());
+    const load = await act(() => result.current.loadDocument());
+    expect(load.unreadable).toEqual([]);
+    expect(result.current.getFiles()['a.adoc']).toBe(CONTENT.a);
+  });
+
+  test('says so when the project file list itself could not be read', async () => {
+    mockFetchTree.mockRejectedValue(new Error('down'));
+    const { result } = renderHook(() => useProjectSymbolIndex({ projectId: 'p1', rootFileId: 'main' }));
+    const load = await act(() => result.current.loadDocument());
+    expect(load.fileListRead).toBe(false);
   });
 });

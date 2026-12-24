@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import type { AnchorDto, ReviewItemDto, ThreadDto } from '@asciidocollab/shared';
-import { captureAnchor } from '@/lib/review/anchor';
+import { captureAnchor, captureSuggestionAnchor, MAX_ANCHOR_LEN } from '@/lib/review/anchor';
+import { suggestionDto, untrusted } from '../../helpers/suggestions';
 import {
   resolveThreadAnchors,
   resolveThreadRanges,
@@ -143,5 +144,56 @@ describe('toReviewAnchorRanges', () => {
       { id: 'a', from: 2, to: 5 },
       { id: 'c', from: 8, to: 10 },
     ]);
+  });
+});
+
+/** A thread of a suggestion for `[from, to)` of a text. */
+function suggested(ytext: Y.Text, from: number, to: number, op: 'REPLACE' | 'INSERT' = 'REPLACE'): ThreadDto {
+  const text = ytext.toString();
+  const { relPos, quote } = captureSuggestionAnchor(ytext, from, to, text, 1);
+  const thread = threadWith('s1', { relPos, quote, state: 'located' });
+  thread.root.suggestion = suggestionDto({ op, expected: untrusted(quote.exact) });
+  return thread;
+}
+
+describe('where a suggested change stands', () => {
+  test('follows its text and tells what stands there now', () => {
+    const { ydoc, ytext } = makeDocument('The old text.');
+    const thread = suggested(ytext, 4, 7);
+    ytext.insert(0, 'Hi. ');
+    expect(resolveThreadAnchors([thread], ytext, ydoc)).toEqual([{ id: 's1', range: { from: 8, to: 11 }, state: 'located', currentText: 'old' }]);
+    ytext.insert(9, 'X');
+    expect(resolveThreadAnchors([thread], ytext, ydoc)[0]).toMatchObject({ currentText: 'oXld' });
+  });
+
+  test('is gone when its text is deleted, even if the same words stand elsewhere', () => {
+    const { ydoc, ytext } = makeDocument('old and old');
+    const thread = suggested(ytext, 0, 3);
+    ytext.delete(0, 3);
+    expect(resolveThreadAnchors([thread], ytext, ydoc, { documentText: ytext.toString() })).toEqual([
+      { id: 's1', range: null, state: 'detached', currentText: null },
+    ]);
+  });
+
+  test('takes in nothing typed right before or behind it', () => {
+    const { ydoc, ytext } = makeDocument('one\ntwo\nthree');
+    const thread = suggested(ytext, 4, 7);
+    ytext.insert(7, '\nnext line');
+    ytext.insert(4, '>');
+    expect(resolveThreadAnchors([thread], ytext, ydoc)[0]).toMatchObject({ range: { from: 5, to: 8 }, currentText: 'two' });
+  });
+
+  test('keeps an insertion between its two characters', () => {
+    const { ydoc, ytext } = makeDocument('ab');
+    const thread = suggested(ytext, 1, 1, 'INSERT');
+    ytext.insert(0, '__');
+    expect(resolveThreadAnchors([thread], ytext, ydoc)).toEqual([{ id: 's1', range: { from: 3, to: 3 }, state: 'located' }]);
+  });
+
+  test('covers all of a long selection, where a comment keeps only its start', () => {
+    const { ytext } = makeDocument('x'.repeat(MAX_ANCHOR_LEN + 50));
+    const text = ytext.toString();
+    expect(captureSuggestionAnchor(ytext, 0, text.length, text, 1).quote.exact).toBe(text);
+    expect(captureAnchor(ytext, 0, text.length, text, 1).quote.exact).toHaveLength(MAX_ANCHOR_LEN);
   });
 });

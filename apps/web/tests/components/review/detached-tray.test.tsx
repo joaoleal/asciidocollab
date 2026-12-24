@@ -30,7 +30,7 @@ const item = (overrides: Partial<ReviewItemDto> = {}): ReviewItemDto => ({
   ...overrides,
 });
 
-const entries: DetachedTrayEntry[] = [{ item: item(), state: 'detached' }];
+const entries: DetachedTrayEntry[] = [{ item: item(), state: 'detached', replies: [] }];
 
 describe('DetachedTray', () => {
   beforeEach(() => mockResolve.mockClear());
@@ -65,14 +65,14 @@ describe('DetachedTray', () => {
   });
 
   test('a section-degraded entry shows the "On section" indicator instead of "Detached"', () => {
-    render(<DetachedTray projectId="p1" entries={[{ item: item(), state: 'section' }]} />);
+    render(<DetachedTray projectId="p1" entries={[{ item: item(), state: 'section', replies: [] }]} />);
     expect(screen.getByText('On section')).toBeInTheDocument();
     expect(screen.queryByText('Detached', { selector: 'span' })).not.toBeInTheDocument();
   });
 
   test('truncates a long body to a single-line preview', () => {
     const longBody = `${'word '.repeat(40)}tail`;
-    render(<DetachedTray projectId="p1" entries={[{ item: item({ body: longBody }), state: 'detached' }]} />);
+    render(<DetachedTray projectId="p1" entries={[{ item: item({ body: longBody }), state: 'detached', replies: [] }]} />);
 
     const preview = screen.getByText(/^word word/);
     expect(preview.textContent).toHaveLength(80);

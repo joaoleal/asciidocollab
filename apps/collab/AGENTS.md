@@ -25,10 +25,33 @@ clobbered on write-back. Default is loopback HTTP; harden with `ASCIIDOCOLLAB_CO
 its Jest specs cannot use `jest.mock`/`require` — use `jest.unstable_mockModule` + dynamic `import` (the `jest` global
 is provided by `apps/collab/tests/jest-setup.ts`); collab unit tests run in Job 2 (`scripts/ci/unit.sh`).
 
+**Agents' live side:** versions and the revision journal are domain rules (`packages/domain/src/use-cases/live/`)
+behind ports; collab only translates. `extensions/revision-recorder.ts` journals every change of a loaded room with
+its author, read off the transaction origin: a WebSocket connection's `userId`, or the attribution a
+`YjsLiveDocumentGateway` write carries in its direct connection's context. A change with no author (a reference
+rewrite, a git landing) drops the document's journal, so agents re-read instead of carrying edits over a change the
+journal does not hold; give a new server-side writer an attribution if agents should keep their versions across it.
+A gateway read of a dormant room decodes its saved state without loading the room. Agent endpoints serve the
+`\n`-only `Y.Text`, never the file's line endings, because versions and edits are in its coordinates.
+
 **Sessions and git:** while git holds the write lock a connection is refused with the shared reason
 `git_operation_in_progress`; the web shows the saved text read-only and asks again by itself. Plain-text write-backs
 wait until git is done, the Yjs state is still saved. Every such write is announced (`ProjectContentWrites`) before
 the lock is looked up, because git waits for announced writes.
+
+**A file saved while its room is closed:** the file is the document's text while its room is closed. The document's
+`file` map keeps the SHA-256 of the bytes it last took from or wrote to its file, and of their `\n` text
+(`src/file-digest.ts`). A load whose file holds other bytes takes the file in, in `afterLoadDocument`, as a change
+nobody made (the revision recorder runs first, `priority` 1000, so the journal drops); a gateway read and
+`read-content` of such a dormant state load the room or answer `null` instead of serving the stale state; and a
+write-back that finds its file changed takes it in first, then writes both. Taking a file in (`src/file-take-in.ts`)
+never drops a side: with the text both started from known, `carryOver`; with it lost, the lines of both, logged as an
+error. Writes that waited for git and loads while git is at work are git's: its landing (`replaceDocumentContent`)
+adopts the file it wrote. A REST save arrives as `apply-full-content` with `saved: true`: collab writes its file byte
+for byte (`writeSaved`) once the document holds it, and the API writes nothing when collab cannot take it. A save
+with a `baseVersion` (the domain's `textVersion` of the text the editor loaded) lands only while the live text is at
+that version or already holds the save; otherwise it changes nothing and answers `{ changed: true, version }`. A digest
+change made by a store uses `SAVED_BY_CALLER`, so it schedules no second store that would keep the room loaded.
 
 **Line endings:** the shared `Y.Text` holds `\n` only, because CodeMirror counts a line break as one character; a `\r`
 in it shifts every offset behind it. Text that enters a document goes through `seedFromFile` or

@@ -17,11 +17,14 @@ import { ReviewOperationInvalidError } from '../../errors/review/review-operatio
 import { AUDIT_REVIEW_REPLIED } from '../../audit-actions';
 import { recordAuditSuccess } from '../audit-recording';
 import { requireProjectEditor } from './review-authorization';
+import { NO_MENTIONS, type AddressReviewItem, type ReviewMentionTargets } from './address-review-item';
 
 /** Command to reply to a review thread. */
 export interface ReplyToThreadCommand {
   /** The reply body text. */
   body: string;
+  /** Members and connected agents the body names; absent for none. */
+  mentions?: ReviewMentionTargets;
 }
 
 /** Result of {@link ReplyToThreadUseCase.execute}. */
@@ -37,11 +40,12 @@ export interface ReplyToThreadResult {
  * persists the reply and records a success audit entry.
  */
 export class ReplyToThreadUseCase {
-  /** Injects the repositories (and optional logger) this use case depends on. */
+  /** Injects the repositories, whom an item addresses, and an optional logger. */
   constructor(
     private readonly reviewCommentRepo: ReviewCommentRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly addressees: AddressReviewItem,
     private readonly logger?: Logger,
   ) {}
 
@@ -78,6 +82,11 @@ export class ReplyToThreadUseCase {
       };
     }
 
+    const { documentId } = root;
+    if (documentId === null) {
+      return { success: false, error: new ReviewOperationInvalidError('a suggestion without a document has no thread') };
+    }
+
     const body = command.body.trim();
     if (body.length === 0) {
       return { success: false, error: new ValidationError('review body must be non-empty') };
@@ -86,10 +95,14 @@ export class ReplyToThreadUseCase {
       return { success: false, error: new ValidationError(`review body exceeds ${REVIEW_BODY_MAX_LEN} characters`) };
     }
 
+    const mentions = command.mentions ?? NO_MENTIONS;
+    const problem = await this.addressees.problem(projectId, mentions);
+    if (problem !== null) return { success: false, error: problem };
+
     const reply = new ReviewComment(
       ReviewCommentId.create(randomUUID()),
       projectId,
-      root.documentId,
+      documentId,
       root.id,
       'comment',
       body,
@@ -105,11 +118,12 @@ export class ReplyToThreadUseCase {
         action: AUDIT_REVIEW_REPLIED,
         resourceType: 'ReviewComment',
         resourceId: reply.id.value,
-        metadata: { rootId: root.id.value, documentId: root.documentId.value },
+        metadata: { rootId: root.id.value, documentId: documentId.value },
         context,
       },
       this.logger,
     );
+    await this.addressees.mention(reply, { userId: actorId, agentName: null }, mentions, context);
     return { success: true, value: { reply } };
   }
 }

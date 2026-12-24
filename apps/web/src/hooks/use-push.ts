@@ -56,7 +56,7 @@ function describeStartFailure(caught: unknown): string {
 /**
  * Human wording for a queued push that finished in `FAILED`, keyed by its typed error code. The
  * first three keys are `GitErrorCode` members (`@asciidocollab/shared`), lower_snake by
- * convention; `PUSH_CREDENTIAL_NOT_FOUND` and `PUSH_REPOSITORY_NOT_FOUND` are the git worker's own
+ * convention; `PUSH_CREDENTIAL_NOT_FOUND`, `PUSH_REPOSITORY_NOT_FOUND` and `PUSH_CHANGED_SINCE_APPROVAL` are the git worker's own
  * upper-snake constants (see `apps/git-worker/src/dispatch/push-handler.ts`) for pre-conditions the
  * handler checks before ever attempting the push, so they carry no `GitErrorCode` of their own —
  * the operation's `errorCode` is passed through to the client unchanged either way (see the
@@ -69,6 +69,9 @@ const OPERATION_FAILURE_MESSAGES: Record<string, string> = {
   ...CONNECTED_REMOTE_FAILURE_MESSAGES,
   PUSH_CREDENTIAL_NOT_FOUND: 'No stored credential was found for this repository. Connect one and try again.',
   PUSH_REPOSITORY_NOT_FOUND: "This project's repository could not be found on the remote.",
+  // A push approved for an agent runs only if the branch and its commits are still what the person approved.
+  PUSH_CHANGED_SINCE_APPROVAL:
+    'Nothing was pushed, because the branch or its commits changed after the push was approved. Ask for the push again so a person approves what it would send now.',
 };
 
 /** Said for a `FAILED` push operation whose error code carries no specific wording of its own. */

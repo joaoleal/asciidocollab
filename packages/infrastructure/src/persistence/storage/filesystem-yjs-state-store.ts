@@ -2,6 +2,7 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { YjsStateStore } from '@asciidocollab/domain';
 import { ProjectId, YjsStateId } from '@asciidocollab/domain';
+import { removeTree } from './remove-tree';
 import { writeFileAtomically } from './write-file-atomically';
 
 /** Filesystem implementation of YjsStateStore. States stored under storageRoot/<projectId>/.collab/<yjsStateId>. */
@@ -45,7 +46,7 @@ export class FilesystemYjsStateStore implements YjsStateStore {
   /** Removes all Yjs states for the project, called on project deletion. */
   async deleteAllForProject(projectId: ProjectId): Promise<void> {
     const collabDirectory = this.collabDirectory(projectId);
-    await rm(collabDirectory, { recursive: true, force: true });
+    await removeTree(collabDirectory);
   }
 }
 

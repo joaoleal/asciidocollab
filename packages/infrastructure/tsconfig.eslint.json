@@ -3,7 +3,7 @@
   "compilerOptions": {
     "composite": false,
     "isolatedModules": true,
-    "rootDir": ".",
+    "rootDir": "..",
     "types": ["jest", "node"]
   },
   "include": ["src", "tests"]

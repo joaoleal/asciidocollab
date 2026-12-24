@@ -9,7 +9,7 @@ function mount(doc: Y.Doc, awareness: Awareness) {
   const parent = document.createElement('div');
   document.body.append(parent);
   return new EditorView({
-    state: EditorState.create({ doc: '', extensions: [collabExtensions(doc, awareness)] }),
+    state: EditorState.create({ doc: '', extensions: [collabExtensions(doc, awareness, 'document-1')] }),
     parent,
   });
 }

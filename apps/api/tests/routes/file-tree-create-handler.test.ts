@@ -85,6 +85,7 @@ function buildTestServer(options: BuildOptions = {}) {
   decorateApp(app, 'fileTreeEventBus', {
     emit: jest.fn(),
     subscribe: jest.fn(),
+    subscribeAll: jest.fn(),
   });
 
   app.register(fileTreeCreateRoutes);

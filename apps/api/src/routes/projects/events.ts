@@ -1,67 +1,52 @@
-import type { ServerResponse } from 'node:http';
 import type { FastifyInstance } from 'fastify';
 import {
   UserId,
   ProjectId,
 } from '@asciidocollab/domain';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
+import { toBrowserEvent } from '../../plugins/project-event-publisher';
 import type { ProjectEventDto } from '@asciidocollab/shared';
-import { flushFastifyHeadersToRaw } from '../../lib/flush-fastify-headers';
+import { browserEventStreams } from '../../lib/browser-event-stream';
 
-const KEEPALIVE_INTERVAL_MS = 30_000;
-
-/** Registers the SSE endpoint for file tree events. */
+/**
+ * Registers a project's browser event stream, for its members. A membership is checked again with every
+ * keepalive and whenever the project's members change, so a removed member's stream ends; what is published
+ * from that check on, the members change itself included, waits for a check that confirms the membership, so
+ * a removed member hears none of it and the others hear it in order.
+ *
+ * @param app - The verified-session scope the route joins.
+ */
 export async function eventsRoutes(app: FastifyInstance): Promise<void> {
-  // A stream never ends by itself, so without this a shutdown would wait for every client to leave.
-  const openStreams = new Set<ServerResponse>();
-  app.addHook('preClose', async () => {
-    for (const stream of openStreams) {
-      stream.once('finish', () => stream.socket?.destroy());
-      stream.end();
-    }
-  });
+  // Every ProjectEventDto union member is sent; the client discriminates on `type`.
+  const serveStream = browserEventStreams<ProjectEventDto>(app);
 
   app.get<{ Params: { projectId: string } }>(
     '/projects/:projectId/events',
+    { schema: { params: { type: 'object', required: ['projectId'], properties: { projectId: { type: 'string', format: 'uuid' } } } } },
     async (request, reply) => {
       const actorId = UserId.create(getAuthenticatedUserId(request));
       const projectId = ProjectId.create(request.params.projectId);
+      const { repos, fileTreeEventBus, gitOperationWatcher } = request.server;
+      const isMember = async (): Promise<boolean> => (await repos.projectMember.findByCompositeKey(projectId, actorId)) !== null;
 
-      const member = await request.server.repos.projectMember.findByCompositeKey(projectId, actorId);
-      if (!member) {
+      if (!(await isMember())) {
         return reply.status(403).send({ error: { code: 'FORBIDDEN', message: 'Not a project member' } });
       }
 
-      reply.raw.setHeader('Content-Type', 'text/event-stream');
-      reply.raw.setHeader('Cache-Control', 'no-cache');
-      reply.raw.setHeader('Connection', 'keep-alive');
-      reply.raw.setHeader('X-Accel-Buffering', 'no');
-
-      flushFastifyHeadersToRaw(reply);
-
-      reply.raw.flushHeaders();
-      openStreams.add(reply.raw);
-
-      // Serialize every ProjectEventDto union member verbatim; the client discriminates on `type`.
-      const sendEvent = (event: ProjectEventDto) => {
-        reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
-      };
-
-      const unsubscribe = request.server.fileTreeEventBus.subscribe(projectId.value, sendEvent);
-      void request.server.gitOperationWatcher.watchActive(projectId);
-
-      const keepalive = setInterval(() => {
-        reply.raw.write(': keepalive\n\n');
-      }, KEEPALIVE_INTERVAL_MS).unref();
-
-      request.raw.on('close', () => {
-        clearInterval(keepalive);
-        unsubscribe();
-        openStreams.delete(reply.raw);
-      });
-
-      await new Promise<void>((resolve) => request.raw.on('close', resolve));
-      return reply;
+      return serveStream(
+        request,
+        reply,
+        (stream) => {
+          const unsubscribe = fileTreeEventBus.subscribe(projectId.value, (event) => {
+            // Asked first, so this event and every later one wait for the answer.
+            if (event.type === 'members-changed') stream.recheck();
+            stream.send(toBrowserEvent(event));
+          });
+          void gitOperationWatcher.watchActive(projectId);
+          return unsubscribe;
+        },
+        { mayListen: isMember },
+      );
     },
   );
 }

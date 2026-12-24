@@ -146,16 +146,6 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
   return titles;
 }
 
-/**
- * Offsets (line starts) of the genuine section titles, as {@link realSectionTitles} finds them.
- *
- * @param content - The document text.
- * @returns The offset of each title's first line.
- */
-export function realHeadingOffsets(content: string): Set<number> {
-  return new Set(realSectionTitles(content).keys());
-}
-
 /** Escapes a string for literal use inside a `RegExp`. */
 function escapeRegExp(value: string): string {
   return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);

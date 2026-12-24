@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Local pre-merge gate runner — runs the CI jobs in order and stops on the first
-# failure. Two are opt-in because they are slow: RUN_WASM=1 (the CRuby→wasm
-# engine compile) and RUN_DOCKER=1 (the production image build).
+# failure. Jobs 2-4 run together, and all of them finish before a failure stops the
+# gate. Two are opt-in because they are slow: RUN_WASM=1 (the CRuby→wasm engine
+# compile) and RUN_DOCKER=1 (the production image build).
 #
 # The e2e job (scripts/ci/e2e-local.sh) is a fully ISOLATED stack: its own
 # containers, ports 4100-4120/3100/5433 and a throwaway database. So you can run
@@ -13,7 +14,7 @@
 # message naming the persistent stack rather than tearing it down. Ctrl-C that
 # stack first. See scripts/lib/e2e-lock.sh.
 #
-# Safe to run alongside scripts/dev.sh. Every job runs `pnpm -r build`, which includes
+# Safe to run alongside scripts/dev.sh. Several jobs run `pnpm -r build`, which includes
 # a web `next build` into apps/web/.next — but dev.sh points `next dev` at .next-dev
 # (NEXT_DIST_DIR), so the two no longer share a directory. They used to, and it was not
 # survivable: a production build rewrote .next/server and .next/static under the live
@@ -45,14 +46,24 @@ fi
 gate "Job 1/10 — Quality (build · lint · types · architecture · audit)"
 "$ROOT/scripts/ci/quality.sh"
 
-gate "Job 2/10 — Unit tests + coverage"
-"$ROOT/scripts/ci/unit.sh"
+# Jobs 2 to 4 read what Job 1 built, must not build themselves (CI_ALREADY_BUILT) and write nothing the
+# others read, so they share the machine: side by
+# side when enough of it is free, otherwise in turn (scripts/lib/test-workers.mjs decides). The tests
+# that measure time come after, with nothing beside them.
+gate "Jobs 2-4/10 — Unit tests + coverage · integration tests (Testcontainers) · security scan"
+source "$ROOT/scripts/lib/run-together.sh"
+export CI_ALREADY_BUILT=1
+run_together \
+  "api:5:$ROOT/scripts/ci/unit.sh api" \
+  "web:3:$ROOT/scripts/ci/unit.sh web" \
+  "packages:2:$ROOT/scripts/ci/unit.sh packages" \
+  "integration:2:$ROOT/scripts/ci/integration.sh tests" \
+  "security:1:$ROOT/scripts/ci/security.sh"
 
-gate "Job 3/10 — Integration tests (Testcontainers)"
-"$ROOT/scripts/ci/integration.sh"
-
-gate "Job 4/10 — Security scan (SAST · secrets · dep CVEs · workflows · dead code)"
-"$ROOT/scripts/ci/security.sh"
+gate "Jobs 2-3/10, last part — The tests that measure time, alone"
+"$ROOT/scripts/ci/unit.sh" timing
+"$ROOT/scripts/ci/integration.sh" timing
+unset CI_ALREADY_BUILT
 
 gate "Job 5/10 — E2E (isolated stack — safe alongside scripts/dev.sh)"
 "$ROOT/scripts/ci/e2e-local.sh"

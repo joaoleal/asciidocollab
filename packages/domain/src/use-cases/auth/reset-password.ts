@@ -1,3 +1,4 @@
+import type { EndAgentGrant } from '../../services/end-agent-grant';
 import { UserId } from '../../value-objects/ids/user-id';
 import { UserRepository } from '../../ports/user/user.repository';
 import { SessionRepository } from '../../ports/user/session.repository';
@@ -38,6 +39,7 @@ export class ResetPasswordUseCase {
    * @param passwordPolicy - Password policy to validate the new password against.
    * @param auditLogRepo - Repository the reset is recorded in.
    * @param sessionRepo - Repository used to end the user's sessions.
+   * @param endAgentGrant - Revokes every agent grant of the user, closing streams and notifying them.
    * @param logger - Reports an audit entry that could not be written.
    */
   constructor(
@@ -48,6 +50,7 @@ export class ResetPasswordUseCase {
     private readonly passwordPolicy: PasswordPolicy,
     private readonly auditLogRepo: AuditLogRepository,
     private readonly sessionRepo: SessionRepository,
+    private readonly endAgentGrant: EndAgentGrant,
     private readonly logger?: Logger,
   ) {}
 
@@ -109,6 +112,7 @@ export class ResetPasswordUseCase {
     }
     // Before the token is used up, so that a failure here can be retried with the same link.
     await this.sessionRepo.deleteByUserId(user.id);
+    await this.endAgentGrant.revokeAllForUser(user.id, 'PASSWORD_RESET', { actorId: user.id, ...(context === undefined ? {} : { context }) });
 
     await this.tokenRepo.markAsUsed(resetToken.id.value, new Date());
 

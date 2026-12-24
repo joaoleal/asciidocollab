@@ -13,8 +13,12 @@ import { DomainError } from '../../errors/domain-error';
 import { ValidationError } from '../../errors/common/validation-error';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import { ReviewItemNotFoundError } from '../../errors/review/review-item-not-found';
+import { ReviewOperationInvalidError } from '../../errors/review/review-operation-invalid';
+import { ReviewItemChangedError } from '../../errors/review/review-item-changed';
 import { AUDIT_REVIEW_EDITED } from '../../audit-actions';
 import { recordAuditSuccess, recordAuthorizationDenial } from '../audit-recording';
+import type { AddressReviewItem } from './address-review-item';
+import { changeReviewItem } from './change-review-item';
 import { requireProjectEditor, REVIEW_RESOURCE_TYPE } from './review-authorization';
 
 /** Command to edit a review item's body. */
@@ -35,7 +39,8 @@ export interface EditReviewItemResult {
  * author — an editor may resolve, assign, or delete another person's item, but
  * rewriting the words attributed to someone else is disallowed (audited as
  * `not_author`). Validates a non-empty body within {@link REVIEW_BODY_MAX_LEN},
- * persists the change, and records a success audit entry.
+ * persists the change, and records a success audit entry. An agent that somebody else asked to act on the
+ * item no longer counts as asked, since the words are not the ones that member asked for.
  */
 export class EditReviewItemUseCase {
   /** Injects the repositories (and optional logger) this use case depends on. */
@@ -43,6 +48,7 @@ export class EditReviewItemUseCase {
     private readonly reviewCommentRepo: ReviewCommentRepository,
     private readonly projectMemberRepo: ProjectMemberRepository,
     private readonly auditLogRepo: AuditLogRepository,
+    private readonly addressees: Pick<AddressReviewItem, 'reword'>,
     private readonly logger?: Logger,
   ) {}
 
@@ -68,19 +74,26 @@ export class EditReviewItemUseCase {
     );
     if (denial) return { success: false, error: denial };
 
-    const item = await this.reviewCommentRepo.findById(projectId, reviewItemId);
-    if (item === null) {
+    const found = await this.reviewCommentRepo.findById(projectId, reviewItemId);
+    if (found === null) {
       return { success: false, error: new ReviewItemNotFoundError(reviewItemId.value) };
     }
 
     // Editors can manage any item, but only the author may rewrite its body.
-    if (item.authorId?.value !== actorId.value) {
+    if (found.authorId?.value !== actorId.value) {
       await recordAuthorizationDenial(
         this.auditLogRepo,
         { actorId, projectId, resourceType: REVIEW_RESOURCE_TYPE, resourceId: reviewItemId.value, reason: 'not_author', context },
         this.logger,
       );
       return { success: false, error: new PermissionDeniedError('Only the author can edit this item', REVIEW_RESOURCE_TYPE, reviewItemId.value, 'not_author') };
+    }
+
+    if (found.isSuggestion()) {
+      return { success: false, error: new ReviewOperationInvalidError('a suggestion is replaced, not edited') };
+    }
+    if (found.authorGrantId !== null) {
+      return { success: false, error: new ReviewOperationInvalidError("an agent's reply is not edited") };
     }
 
     const body = command.body.trim();
@@ -91,8 +104,20 @@ export class EditReviewItemUseCase {
       return { success: false, error: new ValidationError(`review body exceeds ${REVIEW_BODY_MAX_LEN} characters`) };
     }
 
-    item.editBody(body);
-    await this.reviewCommentRepo.update(item);
+    const reworded = body !== found.body;
+    const changed = await changeReviewItem(
+      this.reviewCommentRepo,
+      found,
+      (item) => {
+        // Whether others' requests end was decided on the text first read; text changed since then decides anew.
+        if ((body !== item.body) !== reworded) return new ReviewItemChangedError(item.id.value);
+        item.editBody(body);
+        return null;
+      },
+      (item) => (reworded ? this.addressees.reword(item, actorId, () => this.reviewCommentRepo.update(item)) : this.reviewCommentRepo.update(item)),
+    );
+    if (!changed.success) return changed;
+    const item = changed.value;
     await recordAuditSuccess(
       this.auditLogRepo,
       {
@@ -101,7 +126,7 @@ export class EditReviewItemUseCase {
         action: AUDIT_REVIEW_EDITED,
         resourceType: 'ReviewComment',
         resourceId: item.id.value,
-        metadata: { documentId: item.documentId.value },
+        metadata: { documentId: item.documentId?.value ?? null },
         context,
       },
       this.logger,

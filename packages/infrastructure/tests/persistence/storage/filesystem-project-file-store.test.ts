@@ -85,6 +85,85 @@ describe('FilesystemProjectFileStore', () => {
     });
   });
 
+  /** Lists the project's folder. */
+  async function projectEntries(): Promise<string[]> {
+    return fsPromises.readdir(path.join(storageRoot, projectId.value));
+  }
+
+  /** Reads the file's bytes as text. */
+  async function text(): Promise<string | undefined> {
+    const bytes = await store.read(projectId, filePath);
+    return bytes?.toString();
+  }
+
+  describe('stage', () => {
+    it('writes the bytes beside the file and leaves the file as it was until they are placed', async () => {
+      await store.write(projectId, filePath, Buffer.from('old'));
+      const staged = await store.stage(projectId, filePath, Buffer.from('new'));
+      expect(await text()).toBe('old');
+
+      const placed = await staged.place();
+      expect(await text()).toBe('new');
+      await placed.keep();
+      expect(await projectEntries()).toEqual(['hello.txt']);
+    });
+
+    it('keeps the old bytes, until they are dropped, under a name git never tracks, so a leftover is never committed', async () => {
+      await store.write(projectId, filePath, Buffer.from('old'));
+      const staged = await store.stage(projectId, filePath, Buffer.from('new'));
+      await staged.place();
+
+      const entries = await projectEntries();
+      const leftovers = entries.filter((name) => name !== 'hello.txt');
+      expect(leftovers).toHaveLength(1);
+      expect(leftovers[0]).toMatch(/^hello\.txt\..+\.tmp$/);
+    });
+
+    it('puts the old bytes back on an undo, leaving nothing else behind', async () => {
+      await store.write(projectId, filePath, Buffer.from('old'));
+      const staged = await store.stage(projectId, filePath, Buffer.from('new'));
+      const placed = await staged.place();
+
+      await placed.undo();
+      expect(await text()).toBe('old');
+      expect(await projectEntries()).toEqual(['hello.txt']);
+    });
+
+    it('removes a file that was not there before on an undo', async () => {
+      const staged = await store.stage(projectId, filePath, Buffer.from('new'));
+      const placed = await staged.place();
+
+      await placed.undo();
+      expect(await store.read(projectId, filePath)).toBeNull();
+      expect(await projectEntries()).toEqual([]);
+    });
+
+    it('discards the staged bytes without touching the file', async () => {
+      await store.write(projectId, filePath, Buffer.from('old'));
+      const staged = await store.stage(projectId, filePath, Buffer.from('new'));
+
+      await staged.discard();
+      expect(await text()).toBe('old');
+      expect(await projectEntries()).toEqual(['hello.txt']);
+    });
+
+    it('leaves nothing staged behind when writing the bytes fails partway', async () => {
+      await store.write(projectId, filePath, Buffer.from('old'));
+      jest.mocked(fsPromises.writeFile).mockImplementationOnce(async (target) => {
+        await fsPromises.appendFile(target, Buffer.from('partial bytes'));
+        throw Object.assign(new Error('simulated disk full'), { code: 'ENOSPC' });
+      });
+
+      await expect(store.stage(projectId, filePath, Buffer.from('new'))).rejects.toMatchObject({ code: 'ENOSPC' });
+      expect(await text()).toBe('old');
+      expect(await projectEntries()).toEqual(['hello.txt']);
+    });
+
+    it('refuses a path outside the project before writing anything', async () => {
+      await expect(store.stage(projectId, FilePath.create('/.git/config'), Buffer.from('new'))).rejects.toThrow('Path traversal detected');
+    });
+  });
+
   describe('createExclusive', () => {
     it('creates file when path is free', async () => {
       const result = await store.createExclusive(projectId, filePath, content);

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { API_BASE_URL } from '@/lib/api/base-url';
+import { forwardedClientHeaders } from '@/lib/api/forwarded-client';
 
 interface EmailConfirmPageProperties {
   searchParams: Promise<{ token?: string }>;
@@ -29,6 +30,8 @@ export default async function EmailConfirmPage({ searchParams }: EmailConfirmPag
   try {
     const response = await fetch(`${API_BASE_URL}/auth/email/confirm?token=${encodeURIComponent(token)}`, {
       cache: 'no-store',
+      // The api limits confirmations per address: name the visitor, not this server.
+      headers: await forwardedClientHeaders(),
     });
 
     if (!response.ok) {

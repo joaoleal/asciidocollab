@@ -1,0 +1,341 @@
+<<<
+
+[#ai-agents]
+== Working with AI agents
+
+An AI agent, such as a coding assistant or a writing tool, can work in your
+projects on your behalf: it can read files, search them and propose changes. It
+only ever does so through a *grant* that you approve, in projects whose owners
+allow agents.
+
+NOTE: This tour is read-only (you are a <<roles,viewer>>) and agents are off in
+it, so the agent controls described here are visible but disabled. In a project
+of your own, an owner switches them on.
+
+[#ai-grants]
+=== What a grant is
+
+A grant is your permission for one agent to work for you. You approve it in your
+own signed-in browser, and it records:
+
+* the agent it is for;
+* what the agent may do, such as read files, or suggest changes and comment;
+* the projects it covers (you always choose them; a grant never means "all my
+  projects") and, if you like, only some folders;
+* when it ends. Grants expire, and one unused for a month is revoked on its own.
+
+The agent never receives your password or your session. Its access expires within
+ten minutes and is renewed only while the grant lasts. If somebody copies the key it
+renews with and uses it too, the grant ends and you are told.
+
+[#ai-never]
+=== What an agent can never do
+
+Whatever the grant says, an agent can never do more than *you* can do in the
+project right now. Your role is checked on every request, so if you lose access to
+a project, your agents lose it too, at once. And whatever its scopes, an agent can
+never:
+
+* change members, invitations, roles or the project's settings;
+* connect, disconnect or switch the project's git repository, pull, or push
+  without a person approving;
+* clone, archive or delete a project, or touch your account;
+* use an instance administrator's rights;
+* see a project or folder outside its grant. To the agent, those do not exist.
+
+[#ai-connect]
+=== Connecting an assistant
+
+You connect an assistant from the program you already use, such as Claude Code or
+Cursor. {product-name} calls such a program an agent.
+
+. Open your *Account* page. Under *Connected agents*, choose
+*Connect an assistant*.
+. Pick your program. The page shows the exact command or settings for it, with the
+address of this {product-name} filled in and a button that copies them.
+. Add them to the program and start the connection there. Your browser opens
+{product-name}; sign in if needed.
+. Choose the projects, the folders, what the agent may do and when its access ends,
+then select *Allow*.
+
+NOTE: If your program is not on the list, choose *Another assistant*. It shows the
+address to add to the program as a remote MCP server, such as
+`https://docs.example.com/mcp`. If the program is new to this
+server, the page that opens says so: select *Ask an administrator*, and connect
+again once it is approved.
+
+[#ai-consent]
+=== Before you select Allow
+
+The page where you approve the agent tells you two things to check:
+
+Who it is:: *Verified* means the program's maker published a page that identifies
+it, and names the site that page is on. *Name not verified* means that the program
+only says what it is called.
+Where access is sent:: Either a website, or a program on your own computer.
+
+IMPORTANT: Select *Allow* only if you started this connection yourself. If the page
+opened without you asking for it, select *Deny*.
+
+[#ai-mcp]
+=== What a connected assistant can use
+
+Assistants reach {product-name} through the Model Context Protocol (MCP). Yours
+sees what an agent can do as tools, such as `read_file`, `propose_changes` or
+`edit_file`, and your files as resources it can read and follow. The tools that
+delete, move or replace a file, and the one that asks for a push, are marked as
+destructive, so an assistant that checks with you before a risky step does so for
+these. File text and comments reach it marked as untrusted text that people wrote,
+which a well-behaved assistant reads as material and does not obey.
+
+Pausing or revoking the grant on your *Connected agents* page cuts the assistant
+off at once.
+
+[#ai-connected]
+=== Your connected agents
+
+The *Connected agents* section of your *Account* page lists every grant you gave.
+Search it by agent name, or filter it by the state of the grant or by the policy
+of its projects. *Connect an assistant* at the top <<ai-connect,connects another
+one>>.
+
+Each agent's card shows what it may do, the folders it may see, when the grant
+ends, when the agent last used it, and how many changes it made today out of its
+daily allowance. Below that you can:
+
+* show its projects, and its activity: what it is doing now, how much of each
+  limit it has used, and what it did, newest first;
+* *Change access*: add or take away permissions, projects and folders, or move the
+  date it ends. Adding asks for your password. The change takes effect at once, and
+  the agent is told what changed;
+* allow the other editors of its projects to ask it for work, or stop them;
+* *Decline all it proposed*: the dialog lists every suggestion and request of the
+  agent that still waits for a decision in the projects where you may decide, and
+  declines them together. No document changes;
+* *Pause* it, and *Resume* it later. A paused agent can do nothing, and its open
+  connections close at once;
+* *Revoke* it, which ends the grant for good.
+
+*Revoke all* ends every grant on the list at once. It names the agents it revokes
+first, and it stays disabled until the list is complete and current.
+
+[#ai-policy]
+=== The project's agent policy
+
+Each project's owners decide what agents may do there. The policy is shown to every
+member in the project header, and it is one of three modes:
+
+Off:: Agents can do nothing in the project. *This is the default*: no agent
+works in a project until an owner chooses otherwise.
+Suggest only:: Agents may read and propose changes; a person accepts or rejects
+every one.
+Allowed:: Agents may act within the switches the owners turn on: creating files,
+committing, asking for a push (which a person always approves), and how agents
+may delete and move files.
+
+Owners set the policy in the *AI Agents* section of the project's settings, which
+also lists the agents connected to the project and lets an owner disconnect any
+of them. Every member is notified when the policy changes.
+
+[IMPORTANT]
+====
+Two choices apply changes *without review*: editing text directly, and deleting
+or moving files without approval. {product-name} cannot undo those changes; git
+is the only way back. So they are available only while the project is connected
+to a <<git,git repository>>, and if the repository is disconnected they turn back
+into choices a person reviews.
+====
+
+[#ai-suggestions]
+=== Suggestions and proposals
+
+An agent that may suggest changes sends them as *suggestions*. Each one replaces,
+inserts or deletes one passage, and changes nothing in the document until a person
+accepts it. Suggestions that belong together arrive as one *proposal*, which has a
+title and the agent's reason.
+
+You find them in two places:
+
+* in the file, where the passage is marked in the editor and the comments rail
+  shows a card with the old and new wording;
+* in the list behind the *Waiting for review* button in the project header, which
+  collects the suggestions of every file and filters them by agent and by file.
+
+Every member sees suggestions. Editors and owners decide on them:
+
+Accept:: The tick on the card puts the new text into the document in one click.
+You do not have to open the file.
+Reject:: The cross closes the suggestion. *Reject with a reason* also tells the
+agent why, so its next attempt can take that into account.
+Accept or reject several:: The bar above the cards decides on all the suggestions
+shown, or on one proposal. It covers only what is on your screen; a suggestion
+that arrives while you read is left alone.
+Undo:: After you accept, a notice offers *Undo* for 20 seconds. It puts the old
+text back; the suggestion stays closed.
+
+If somebody edits the passage before you decide, the suggestion is marked
+*Outdated* and cannot be accepted. The card shows the text as it is now, so that
+you can still make the change by hand.
+
+[#ai-ask]
+=== Asking an agent for work
+
+You can ask a connected agent for work where the work is. Select a passage, write a
+comment and type `@`. The list offers the people in the project and, apart from
+them, the agents, each named with the member it works for, such as "Writer for
+Ana". A task can also be assigned to an agent, like to any member. The agent
+works from the text you read: if someone changed the task after you opened it,
+the assignment is refused, the new text is shown, and you assign it again.
+
+The comment then says whether the agent was asked. By default an agent takes
+requests only from the member it works for. That member can let the project's
+other editors ask it too, when approving the agent. An agent cannot ask another
+agent, and one that is paused or has no access to the file is not asked; the
+comment gives the reason.
+
+The agent answers in the same thread and links its suggestions to it. Accepting the
+last open suggestion that answers a task closes the task.
+
+[#ai-edits]
+=== Direct edits
+
+In a project whose owners allow it, an agent you gave the permission *Edit files
+directly* changes the text without asking first. The change goes through the same
+live document you type in, so you see it arrive as you would a colleague's typing.
+
+It never overwrites anyone's work. With each change the agent sends the exact text
+it means to replace, and {product-name} compares that with the document at the
+moment of the change:
+
+* If you edited another passage since the agent read the file, both changes stay.
+* If you edited the passage the agent wants to change, the agent is refused and
+  gets the text as it is now. Your wording stays.
+
+A change that removes a large part of a file waits for a person. It appears behind
+*Waiting for review* with the text it would remove. You can approve it if the agent
+works for you or you own the project, and any editor can reject it. Undecided, it
+expires after 24 hours.
+
+Text an agent changed keeps a mark for 30 days; point at it to read which agent
+changed it, for whom and when. To get an old text back, use
+<<git,the project's git history>>.
+
+[#ai-pending]
+=== Requests waiting for approval
+
+Some things an agent does wait for a person. They appear behind *Waiting for
+review*, next to the suggestions, as *requests*: a large deletion of text, a file
+to delete or move when the project asks for approval, a commit when the instance
+requires approval for every write, and every push.
+
+A request lists everything it would do, word for word: the files it deletes, the
+review comments that go with them, the commits a push sends. The agent's user or
+a project owner can approve it, and any editor can reject it. Undecided, it
+expires after 24 hours.
+
+When you approve, {product-name} checks the agent's grant, your role and the
+project's policy again, and that the files are still as the agent saw them. If something changed in between, nothing happens and the
+notice says why.
+
+[#ai-files]
+=== Files: creating, deleting and moving
+
+An agent with the permission *Create and upload files* can add text files and
+upload images, PDFs and other files, in a project whose owners switched on
+*Create files*.
+
+Deleting and moving files is the owners' choice, under *Delete and move files*:
+
+Never:: Agents cannot delete or move files at all.
+After a person approves:: Every delete or move waits as a request.
+Without approval:: The agent deletes or moves the file at once. The project's
+activity and audit log record it with the agent's name, and if you have the file
+open, the editor tells you which agent deleted or moved it.
+
+[#ai-binary]
+=== Images and other binary files
+
+An agent can upload files as large as you can.
+Every file an agent uploads passes the same checks as yours. Its content must be
+what its name and type say, so an HTML page named `photo.png` is refused. An SVG
+must stick to drawing: one with a script, an event handler or a link that leaves
+the file is refused, and the agent is told why. {product-name} never changes the
+file to make it pass.
+
+When an agent wants to replace an image, its request shows the current image
+beside the new one, so you see what you approve.
+
+[#ai-git-agents]
+=== Commits and pushes
+
+With *Commit to git* switched on, an agent with the permission *Commit, and ask
+for pushes* can commit the files it may see. With *Ask for a push* switched on, it can also
+ask for a push, and a person always decides on it.
+
+Approving a push asks for your password again, unless you entered it in the last
+five minutes. A wrong password counts toward the sign-in lockout like one on the
+sign-in page, and a lockout signs you out. A push never forces: if the remote has
+moved on, it fails and nothing on the remote changes.
+
+[#ai-no-revert]
+=== Why there is no revert button
+
+{product-name} has no button that undoes what an agent did. A file deleted
+without approval is gone from the project, and a direct edit replaces the text.
+The way back is <<git,the project's git history>>, which keeps every committed
+version of every file. That is why the choices that skip review are available
+only while the project is connected to a git repository.
+
+[#ai-presence]
+=== Seeing agents at work
+
+Before a longer piece of work an agent can open an *edit session*: it names the
+files it works on. An agent that may edit or suggest can also claim the lines or
+sections it is about to change. You then see it in several places:
+
+In the editor:: A badge such as "Writer for Ana" stands among the people in the
+file and says what the agent does. A claimed region has a coloured band with the
+same name, and a dashed cursor stands where the agent last changed the text.
+In the file tree:: A robot icon marks the files an agent is working in. Point at
+it, or move the keyboard focus to it, for the names.
+In the project header:: A button counts the agents active now and lists what each
+one is doing.
+In the review panel:: Suggestions, comments and requests carry the badge of the
+agent that made them.
+
+A claim keeps other agents out of the region, except for a change you approve
+yourself. You can type inside it as anywhere else, and the agent is told what you
+changed with the next answer it gets.
+
+The band goes away when the agent closes its session, or five minutes after its last
+request. The session itself ends ten minutes after that request. Pausing or revoking
+the grant ends both at once.
+
+[#ai-safety]
+=== The safety model
+
+Several locks stand between an agent and your work, and every one must allow an
+action before it happens:
+
+. The instance: an administrator can turn agents off for the whole installation,
+or require a person's approval for every write.
+. The project: its owners' policy, off by default.
+. Your role in the project, read again on every request.
+. The grant: its permissions, projects, folders and expiry.
+
+Every grant also has a daily allowance of changes. An agent that spends it is
+paused until the day ends (in UTC), and the notification centre tells you. Large deletions wait
+for a person, whatever the grant says.
+
+Text written by an agent is always shown as plain text, never as markup or
+links, and what agents do is recorded in the audit log with the agent and the
+person it works for. The *notification centre* in the header tells you when
+something happens to your agents or a project's policy changes.
+
+=== That's the tour
+
+You now know how to write in AsciiDoc, collaborate in real time, export a polished
+PDF, keep it all in a Git repository, and let AI agents help within limits you
+set. Jump back to <<welcome,the welcome chapter>> to recap the map — or better yet:
+create your own project, connect it to a remote, invite a teammate, and start
+writing together. Welcome aboard {product-name}.

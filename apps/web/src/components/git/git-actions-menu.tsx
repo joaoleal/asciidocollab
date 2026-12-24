@@ -2,7 +2,7 @@
 
 import { Fragment } from 'react';
 import { Workflow, type LucideIcon } from 'lucide-react';
-import { Button, OPENS_DIALOG_MARK } from '@/components/ui/button';
+import { Button, OpensDialogMark } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -78,9 +78,9 @@ export function GitActionsMenu({ actions }: GitActionsMenuProperties): React.JSX
               >
                 <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${action.iconClassName ?? ''}`} aria-hidden="true" />
                 <span className="flex flex-col">
-                  <span>
+                  <span className="flex items-center gap-2">
                     {action.label}
-                    {action.opens === 'dialog' && <span aria-hidden="true">{OPENS_DIALOG_MARK}</span>}
+                    {action.opens === 'dialog' && <OpensDialogMark />}
                   </span>
                   {action.hint && <span className="text-xs text-muted-foreground">{action.hint}</span>}
                 </span>

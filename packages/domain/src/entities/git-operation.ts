@@ -50,6 +50,11 @@ export class GitOperation {
      * operation was taken over can tell that it is no longer its own. Null while nobody claimed it.
      */
     public readonly claimId: string | null = null,
+    /**
+     * For a push a person approved, the exact commits it was approved to send, newest first; the push
+     * runs only while they are still what is outgoing on `branch`. Empty for every other operation.
+     */
+    public readonly expectedCommits: readonly string[] = [],
   ) {}
 
   /**

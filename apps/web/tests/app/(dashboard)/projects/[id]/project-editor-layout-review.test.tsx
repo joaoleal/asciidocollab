@@ -1,5 +1,7 @@
+import type { SuggestionDto } from '@asciidocollab/shared';
+import { suggestionDto } from '../../../../helpers/suggestions';
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { ProjectEditorLayout } from '@/app/(dashboard)/dashboard/projects/[id]/project-editor-layout';
 
 // Coverage suite for the layout's review wiring: the editor↔rail linkage (marker clicks, hover,
@@ -22,6 +24,10 @@ jest.mock('@/hooks/use-pdf-preview', () => ({
 jest.mock('@/components/pdf-preview-panel', () => ({
   PdfPreviewPanel: () => <div data-testid="pdf-preview-panel-mock" />,
 }));
+// The agents active now are read from the server; their list has its own suite.
+jest.mock('@/hooks/use-active-agents', () => ({
+  useActiveAgents: () => ({ agents: [], status: 'ready', complete: true, reload: jest.fn() }),
+}));
 jest.mock('@/hooks/use-project-render-config', () => ({
   useProjectRenderConfig: () => ({ config: {}, loading: false, saving: false, error: null, save: jest.fn() }),
 }));
@@ -33,7 +39,10 @@ type EditorProperties = {
   scrollToReviewId?: string | null;
   onReviewMarkerClick?: (id: string) => void;
   onReviewMarkerHover?: (id: string | null) => void;
-  onCreateCommentFromSelection?: (anchor: unknown) => void;
+  onCreateCommentFromSelection?: (anchor: unknown, changed: unknown, answer: 'comment' | 'suggestion') => void;
+  suggestions?: { suggestions: { id: string }[]; canDecide: boolean };
+  onDecideSuggestion?: (id: string, decision: 'accept' | 'reject') => void;
+  agentChanges?: readonly { id: string }[];
   onGrammarStateChange?: (state: unknown) => void;
 };
 jest.mock('@/components/editor/asciidoc-editor', () => ({
@@ -53,10 +62,17 @@ jest.mock('@/components/editor/asciidoc-editor', () => ({
         </>
       )}
       {properties.onCreateCommentFromSelection && (
-        <button onClick={() => properties.onCreateCommentFromSelection?.({ quote: 'q', start: 0, end: 1 })}>
+        <button onClick={() => properties.onCreateCommentFromSelection?.({ quote: 'q', start: 0, end: 1 }, 'whole passage', 'comment')}>
           comment on selection
         </button>
       )}
+      <button onClick={() => properties.onCreateCommentFromSelection?.({ quote: 'q', start: 0, end: 1 }, 'whole passage', 'suggestion')}>
+        suggest for selection
+      </button>
+      <span data-testid="shown-suggestions">{JSON.stringify(properties.suggestions ?? null)}</span>
+      <span data-testid="shown-agent-changes">{(properties.agentChanges ?? []).map(({ id }) => id).join(' ')}</span>
+      <button onClick={() => properties.onDecideSuggestion?.('s1', 'accept')}>accept in text</button>
+      <button onClick={() => properties.onDecideSuggestion?.('s1', 'reject')}>reject in text</button>
       {properties.onGrammarStateChange && (
         <button
           onClick={() =>
@@ -90,12 +106,14 @@ jest.mock('@/components/editor/asciidoc-editor', () => ({
 
 // Comment/writing panel stubs exposing every callback the layout supplies as a button.
 jest.mock('@/components/editor/comments-panel-view', () => ({
-  CommentsPanelView: ({ onStepThread, onNavigateToItem, onReattach, onPendingResolved, pendingAnchor, activeThreadId, view, onViewChange, canStepThreads }: {
+  CommentsPanelView: ({ onStepThread, onNavigateToItem, onReattach, onPendingResolved, pendingAnchor,
+    pendingSuggestion, activeThreadId, view, onViewChange, canStepThreads }: {
     onStepThread: (delta: number) => void;
     onNavigateToItem: (item: { id: string; documentId: string; fileNodeId: string | null }) => void;
     onReattach: (itemId: string) => void;
     onPendingResolved: () => void;
     pendingAnchor: unknown;
+    pendingSuggestion: unknown;
     activeThreadId: string | null;
     view: string;
     onViewChange: (view: string) => void;
@@ -106,6 +124,7 @@ jest.mock('@/components/editor/comments-panel-view', () => ({
       data-active-thread={activeThreadId ?? ''}
       data-pending-anchor={pendingAnchor === null ? 'none' : 'set'}
       data-view={view}
+      data-pending-suggestion={JSON.stringify(pendingSuggestion)}
       data-can-step={String(canStepThreads)}
     >
       <button onClick={() => onStepThread(1)}>next thread</button>
@@ -171,14 +190,15 @@ jest.mock('@/app/(dashboard)/dashboard/projects/[id]/use-managed-collab', () => 
 }));
 
 const mockRefetchReview = jest.fn();
-let mockThreads: { root: { id: string; resolvedAt: string | null } }[] = [];
-let mockRanges: { id: string }[] = [];
+let mockThreads: { root: { id: string; resolvedAt: string | null; suggestion?: SuggestionDto } }[] = [];
+let mockRanges: { id: string; from?: number; to?: number }[] = [];
 let mockAnchorStates = new Map<string, string>();
 jest.mock('@/hooks/use-review-items', () => ({
   useReviewItems: () => ({
     threads: mockThreads,
     ranges: mockRanges,
     anchorStates: mockAnchorStates,
+    currentTexts: new Map(),
     loading: false,
     error: null,
     refetch: mockRefetchReview,
@@ -186,6 +206,8 @@ jest.mock('@/hooks/use-review-items', () => ({
     setIncludeResolved: jest.fn(),
   }),
 }));
+const mockAgentChanges = jest.fn();
+jest.mock('@/hooks/use-agent-changes', () => ({ useAgentChanges: (...asked: unknown[]) => mockAgentChanges(...asked) }));
 // Document order is asserted through the layout's stepping, not through the sorter itself.
 jest.mock('@/lib/review/order', () => ({
   sortThreadsByDocumentOrder: (threads: { root: { id: string } }[]) => threads,
@@ -222,7 +244,7 @@ let mockSelectedFile: { nodeId: string; nodeName: string; path: string; nodeType
 jest.mock('@/hooks/use-file-selection', () => ({
   useFileSelection: () => ({
     selectedFile: mockSelectedFile,
-    contentState: { content: '= Doc', etag: null, isLoading: false, error: null, isBinary: false, notFound: false },
+    contentState: { content: '= Doc', isLoading: false, error: null, isBinary: false, notFound: false },
     selectFile: jest.fn(),
     clearSelection: jest.fn(),
   }),
@@ -281,6 +303,7 @@ beforeEach(() => {
   mockRanges = [{ id: 't1' }, { id: 't2' }];
   mockAnchorStates = new Map<string, string>();
   mockMembersResponse = Promise.resolve({ data: { members: [] } });
+  mockAgentChanges.mockReset().mockReturnValue([]);
   mockRefetchReview.mockClear();
   mockReanchor.mockClear();
   sessionStorage.clear();
@@ -484,5 +507,99 @@ describe('ProjectEditorLayout — project members', () => {
     render(<ProjectEditorLayout {...defaultProps} />);
     openCommentsPanel();
     await waitFor(() => expect(screen.getByTestId('comments-panel-view')).toBeInTheDocument());
+  });
+});
+
+const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+
+/** The answers the page gets, by the end of the path asked for. */
+function serve(answers: Record<string, unknown>): jest.Mock {
+  const fetchMock = jest.fn(async (url: string) => {
+    const path = Object.keys(answers).find((end) => String(url).endsWith(end));
+    return path === undefined ? { ok: false, status: 404, json: async () => ({}) } : answer(answers[path]);
+  });
+  globalThis.fetch = fetchMock as never;
+  return fetchMock;
+}
+
+describe('ProjectEditorLayout — text agents changed', () => {
+  test('hands the editor the changes in the open file', () => {
+    mockAgentChanges.mockReturnValue([{ id: 'a1' }]);
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('shown-agent-changes')).toHaveTextContent('a1');
+    expect(mockAgentChanges).toHaveBeenCalledWith('p1', 'f1', mockManaged.editorCollab?.doc);
+  });
+});
+
+describe('ProjectEditorLayout — suggested changes', () => {
+  beforeEach(() => {
+    mockThreads = [thread('t1'), { root: { id: 's1', resolvedAt: null, suggestion: suggestionDto() } }];
+    mockRanges = [{ id: 't1', from: 0, to: 2 }, { id: 's1', from: 4, to: 16 }];
+  });
+
+  test('shows the editor the suggestions among the review items, to decide on for editors', () => {
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(JSON.parse(screen.getByTestId('shown-suggestions').textContent ?? '')).toEqual({
+      canDecide: true,
+      suggestions: [
+        {
+          id: 's1',
+          version: '2026-12-20T12:00:00.000Z',
+          from: 4,
+          to: 16,
+          change: { before: 'The old text', after: 'The new text' },
+          author: 'Writer',
+          state: 'open',
+        },
+      ],
+    });
+  });
+
+  test('decides in the text like anywhere else, says so on the page and reads the threads again', async () => {
+    const fetchMock = serve({ '/suggestions/accept': { accepted: [], acceptedFiles: [], outdated: [{ id: 's1', current: null }], skipped: [] }, '/suggestions/reject': { rejected: ['s1'], skipped: [] } });
+    render(<ProjectEditorLayout {...defaultProps} />);
+    fireEvent.click(screen.getByRole('button', { name: 'accept in text' }));
+    expect(await screen.findByText(/1 outdated because the text changed/)).toBeInTheDocument();
+    expect(mockRefetchReview).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'reject in text' }));
+    expect(await screen.findByText('1 suggestion rejected.')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/suggestions/'))).toHaveLength(2);
+  });
+
+  test('opens the rail’s composer for a change to the passage, and not for viewers', () => {
+    const { unmount } = render(<ProjectEditorLayout {...defaultProps} />);
+    fireEvent.click(screen.getByRole('button', { name: 'suggest for selection' }));
+    expect(JSON.parse(screen.getByTestId('comments-panel-view').dataset.pendingSuggestion ?? '')).toEqual({
+      target: { fileId: 'f1', anchor: 'whole passage' },
+      answer: 'suggestion',
+    });
+    unmount();
+    render(<ProjectEditorLayout {...defaultProps} canEdit={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'suggest for selection' }));
+    expect(screen.getByTestId('comments-panel-view')).toHaveAttribute('data-pending-suggestion', 'null');
+  });
+
+  test('suggests a change even while a lost comment waits for its new passage', () => {
+    render(<ProjectEditorLayout {...defaultProps} />);
+    openCommentsPanel();
+    fireEvent.click(screen.getByRole('button', { name: 'reattach t1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'suggest for selection' }));
+    expect(mockReanchor).not.toHaveBeenCalled();
+    expect(screen.getByTestId('comments-panel-view')).toHaveAttribute('data-pending-anchor', 'set');
+  });
+
+  test('ends the wait for a lost comment’s new passage once a change is suggested instead, so a later comment never moves it', async () => {
+    render(<ProjectEditorLayout {...defaultProps} />);
+    openCommentsPanel();
+    fireEvent.click(screen.getByRole('button', { name: 'reattach t1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'suggest for selection' }));
+    expect(screen.queryByText(/Select the new passage/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /comment on selection/i }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockReanchor).not.toHaveBeenCalled();
+    expect(screen.getByTestId('comments-panel-view')).toHaveAttribute('data-pending-anchor', 'set');
   });
 });

@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   CreateReviewCommentUseCase,
   ReplyToThreadUseCase,
@@ -15,23 +15,28 @@ import {
   BulkDeleteForDocumentUseCase,
   BulkDeleteForProjectUseCase,
   ReviewItemNotFoundError,
+  AgentGrantId,
   UserId,
   ProjectId,
   DocumentId,
   ReviewCommentId,
-  isReviewItemKind,
+  isDiscussionItemKind,
   isReviewItemStatus,
   // The body limit is a business rule, and the API is a layer that may read the domain directly. The
   // route's `maxLength` rejects an over-long body early, but it is enforcing the DOMAIN's rule, so it
   // cites the owner rather than the browser-facing mirror in `@asciidocollab/shared`.
   REVIEW_BODY_MAX_LEN,
+  REVIEW_MENTIONS_MAX,
   type ReviewComment,
+  type ReviewMentionTargets,
 } from '@asciidocollab/domain';
 import { isAllowedReactionEmoji } from '@asciidocollab/shared';
+import type { MentionCandidatesDto, MentionTargetInput } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { sendReviewError } from './errors';
-import { toReviewItemDto, toThreads, toReactionSummaries, type ReviewItemFileReference } from './dto';
+import { toSuggestionDto } from './suggestion-dto';
+import { toReviewAgentDto, toReviewItemDto, toThreads, toReactionSummaries, type ReviewItemFileReference } from './dto';
 import { buildUserLookup, collectUserIds } from './user-lookup';
 
 /** Decodes a base64 relative-position string to bytes, or null when absent/blank. */
@@ -58,7 +63,8 @@ function emitReviewChanged(request: FastifyRequest, projectId: string, documentI
 async function singleItemDto(request: FastifyRequest, item: ReviewComment, callerId: string) {
   const reactions = await request.server.repos.reviewReaction.listForItems([item.id]);
   const lookup = await buildUserLookup(request.server.repos.user, collectUserIds([item], reactions));
-  return toReviewItemDto(item, reactions, lookup, callerId);
+  const addressees = await request.server.agent.describeAddressees([item]);
+  return toReviewItemDto(item, reactions, lookup, callerId, undefined, addressees.get(item.id.value));
 }
 
 const anchorSchema = {
@@ -88,6 +94,25 @@ interface AnchorBody {
   sectionId?: string;
 }
 
+/** A UUID v4, the only form an id takes here. */
+const UUID_V4 = String.raw`^[\da-fA-F]{8}-[\da-fA-F]{4}-4[\da-fA-F]{3}-[89abAB][\da-fA-F]{3}-[\da-fA-F]{12}$`;
+
+const ID = { type: 'string', pattern: UUID_V4 } as const;
+
+const mentionsSchema = {
+  type: 'array',
+  maxItems: REVIEW_MENTIONS_MAX,
+  items: { type: 'object', minProperties: 1, maxProperties: 1, properties: { userId: ID, grantId: ID } },
+} as const;
+
+/** Sorts whom a request names into people and agents. */
+function toMentionTargets(mentions: readonly MentionTargetInput[] = []): ReviewMentionTargets {
+  return {
+    userIds: mentions.flatMap((mention) => ('userId' in mention ? [UserId.create(mention.userId)] : [])),
+    grantIds: mentions.flatMap((mention) => ('grantId' in mention ? [AgentGrantId.create(mention.grantId)] : [])),
+  };
+}
+
 /** Extracts the authenticated actor's UserId from a request. */
 function actorOf(request: FastifyRequest): UserId {
   return UserId.create(getAuthenticatedUserId(request));
@@ -104,7 +129,7 @@ async function buildDocumentFileReferences(
   items: ReviewComment[],
 ): Promise<Map<string, ReviewItemFileReference>> {
   const references = new Map<string, ReviewItemFileReference>();
-  const distinctDocumentIds = [...new Set(items.map((item) => item.documentId.value))];
+  const distinctDocumentIds = [...new Set(items.flatMap((item) => item.documentId?.value ?? []))];
   await Promise.all(
     distinctDocumentIds.map(async (documentId) => {
       const document = await request.server.repos.document.findById(DocumentId.create(documentId));
@@ -144,6 +169,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       kind: string;
       body: string;
       anchor: AnchorBody;
+      mentions?: MentionTargetInput[];
     };
   }>(
     '/projects/:projectId/documents/:documentId/review-items',
@@ -162,6 +188,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
             kind: { type: 'string', enum: ['comment', 'task'] },
             body: { type: 'string', minLength: 1, maxLength: REVIEW_BODY_MAX_LEN },
             anchor: anchorSchema,
+            mentions: mentionsSchema,
           },
         },
       },
@@ -170,12 +197,13 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       const projectId = ProjectId.create(request.params.projectId);
       const documentId = DocumentId.create(request.params.documentId);
       const { kind, body, anchor } = request.body;
-      if (!isReviewItemKind(kind)) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'invalid kind' } });
+      if (!isDiscussionItemKind(kind)) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'invalid kind' } });
 
       const useCase = new CreateReviewCommentUseCase(
         request.server.repos.reviewComment,
         request.server.repos.projectMember,
         request.server.repos.auditLog,
+        request.server.agent.addressees,
       );
       const result = await useCase.execute(
         actorOf(request),
@@ -190,6 +218,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
             lineHint: anchor.lineHint ?? null,
             sectionId: anchor.sectionId ?? null,
           },
+          mentions: toMentionTargets(request.body.mentions),
         },
         requestContextFrom(request),
       );
@@ -226,12 +255,18 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       if (!result.success) return sendReviewError(reply, result.error);
       const { items, reactions } = result.value;
       const lookup = await buildUserLookup(request.server.repos.user, collectUserIds(items, reactions));
-      return reply.status(200).send({ data: { threads: toThreads(items, reactions, lookup, actorOf(request).value) } });
+      const suggested = items.filter((item) => item.isSuggestion());
+      const described = suggested.length === 0 ? [] : await request.server.agent.describeSuggestions(projectId, suggested);
+      const suggestions = new Map(described.map((item) => [item.suggestion.id.value, toSuggestionDto(item)]));
+      const addressees = await request.server.agent.describeAddressees(items);
+      return reply
+        .status(200)
+        .send({ data: { threads: toThreads(items, reactions, lookup, actorOf(request).value, suggestions, addressees) } });
     },
   );
 
   // ── Reply in a thread ─────────────────────────────────────────────────────
-  app.post<{ Params: { projectId: string; id: string }; Body: { body: string } }>(
+  app.post<{ Params: { projectId: string; id: string }; Body: { body: string; mentions?: MentionTargetInput[] } }>(
     '/projects/:projectId/review-items/:id/replies',
     {
       config: { rateLimit: writeLimit },
@@ -244,7 +279,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         body: {
           type: 'object',
           required: ['body'],
-          properties: { body: { type: 'string', minLength: 1, maxLength: REVIEW_BODY_MAX_LEN } },
+          properties: { body: { type: 'string', minLength: 1, maxLength: REVIEW_BODY_MAX_LEN }, mentions: mentionsSchema },
         },
       },
     },
@@ -254,16 +289,17 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         request.server.repos.reviewComment,
         request.server.repos.projectMember,
         request.server.repos.auditLog,
+        request.server.agent.addressees,
       );
       const result = await useCase.execute(
         actorOf(request),
         projectId,
         ReviewCommentId.create(request.params.id),
-        { body: request.body.body },
+        { body: request.body.body, mentions: toMentionTargets(request.body.mentions) },
         requestContextFrom(request),
       );
       if (!result.success) return sendReviewError(reply, result.error);
-      emitReviewChanged(request, projectId.value, result.value.reply.documentId.value);
+      emitReviewChanged(request, projectId.value, result.value.reply.documentId?.value ?? null);
       const dto = await singleItemDto(request, result.value.reply, actorOf(request).value);
       return reply.status(201).send({ data: dto });
     },
@@ -298,7 +334,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         request.body?.reopen === true,
       );
       if (!result.success) return sendReviewError(reply, result.error);
-      emitReviewChanged(request, projectId.value, result.value.item.documentId.value);
+      emitReviewChanged(request, projectId.value, result.value.item.documentId?.value ?? null);
       const dto = await singleItemDto(request, result.value.item, actorOf(request).value);
       return reply.status(200).send({ data: dto });
     },
@@ -334,7 +370,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       if (!result.success) return sendReviewError(reply, result.error);
       // The item is unchanged by a reaction; fetch it once for the change event's documentId.
       const item = await request.server.repos.reviewComment.findById(projectId, reviewItemId);
-      if (item) emitReviewChanged(request, projectId.value, item.documentId.value);
+      if (item) emitReviewChanged(request, projectId.value, item.documentId?.value ?? null);
       return reply.status(200).send({ data: { reactions: toReactionSummaries(result.value.reactions, actorOf(request).value) } });
     },
   );
@@ -342,7 +378,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
   // ── Patch an item (edit body / convert / assign / set-status / reopen) ─────
   app.patch<{
     Params: { projectId: string; id: string };
-    Body: { op: string; body?: string; kind?: string; assigneeId?: string | null; dueDate?: string | null; status?: string };
+    Body: { op: string; body?: string; kind?: string; assigneeId?: string | null; assigneeGrantId?: string | null; dueDate?: string | null; seenUpdatedAt?: string | null; status?: string };
   }>(
     '/projects/:projectId/review-items/:id',
     {
@@ -361,7 +397,9 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
             body: { type: 'string', minLength: 1, maxLength: REVIEW_BODY_MAX_LEN },
             kind: { type: 'string', enum: ['comment', 'task'] },
             assigneeId: { type: ['string', 'null'] },
+            assigneeGrantId: { type: ['string', 'null'], pattern: UUID_V4 },
             dueDate: { type: ['string', 'null'] },
+            seenUpdatedAt: { type: ['string', 'null'], maxLength: 40 },
             status: { type: 'string', enum: ['open', 'in_progress', 'resolved', 'wontfix'] },
           },
         },
@@ -383,12 +421,13 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
             request.server.repos.reviewComment,
             request.server.repos.projectMember,
             request.server.repos.auditLog,
+            request.server.agent.addressees,
           ).execute(actor, projectId, reviewItemId, { body }, context);
           break;
         }
         case 'convert': {
           const kind = request.body.kind;
-          if (!kind || !isReviewItemKind(kind)) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'invalid kind' } });
+          if (!kind || !isDiscussionItemKind(kind)) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'invalid kind' } });
           result = await new ConvertToTaskUseCase(
             request.server.repos.reviewComment,
             request.server.repos.projectMember,
@@ -397,11 +436,13 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
           break;
         }
         case 'assign': {
+          const { assigneeId = null, assigneeGrantId = null, dueDate = null, seenUpdatedAt = null } = request.body;
           result = await new AssignTaskUseCase(
             request.server.repos.reviewComment,
             request.server.repos.projectMember,
             request.server.repos.auditLog,
-          ).execute(actor, projectId, reviewItemId, { assigneeId: request.body.assigneeId ?? null, dueDate: request.body.dueDate ?? null }, context);
+            request.server.agent.addressees,
+          ).execute(actor, projectId, reviewItemId, { assigneeId, assigneeGrantId, dueDate, seenUpdatedAt }, context);
           break;
         }
         default: {
@@ -415,7 +456,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         }
       }
       if (!result.success) return sendReviewError(reply, result.error);
-      emitReviewChanged(request, projectId.value, result.value.item.documentId.value);
+      emitReviewChanged(request, projectId.value, result.value.item.documentId?.value ?? null);
       const dto = await singleItemDto(request, result.value.item, actor.value);
       return reply.status(200).send({ data: dto });
     },
@@ -461,7 +502,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
         requestContextFrom(request),
       );
       if (!result.success) return sendReviewError(reply, result.error);
-      emitReviewChanged(request, projectId.value, result.value.item.documentId.value);
+      emitReviewChanged(request, projectId.value, result.value.item.documentId?.value ?? null);
       const dto = await singleItemDto(request, result.value.item, actorOf(request).value);
       return reply.status(200).send({ data: dto });
     },
@@ -500,13 +541,47 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       // The list spans documents, so resolve each item's backing file (id + name) once per distinct
       // document, letting the cross-document view label items by file and open them.
       const fileReferenceByDocumentId = await buildDocumentFileReferences(request, items);
+      const addressees = await request.server.agent.describeAddressees(items);
       return reply.status(200).send({
         data: {
           items: items.map((item) =>
-            toReviewItemDto(item, [], lookup, actorOf(request).value, fileReferenceByDocumentId.get(item.documentId.value)),
+            toReviewItemDto(
+              item,
+              [],
+              lookup,
+              actorOf(request).value,
+              fileReferenceByDocumentId.get(item.documentId?.value ?? ''),
+              addressees.get(item.id.value),
+            ),
           ),
         },
       });
+    },
+  );
+
+  // ── Whom a comment or task can be addressed to (read, member-only, no rate limit) ──
+  app.get<{ Params: { projectId: string }; Querystring: { q?: string } }>(
+    '/projects/:projectId/mention-candidates',
+    {
+      schema: {
+        params: { type: 'object', required: ['projectId'], properties: { projectId: ID } },
+        querystring: { type: 'object', properties: { q: { type: 'string', maxLength: 100 } } },
+      },
+    },
+    async (request, reply): Promise<{ data: MentionCandidatesDto } | FastifyReply> => {
+      const result = await request.server.agent.listMentionCandidates.execute({
+        actorId: actorOf(request),
+        projectId: ProjectId.create(request.params.projectId),
+        query: request.query.q ?? '',
+      });
+      if (!result.success) return sendReviewError(reply, result.error);
+      const { members, agents } = result.value;
+      return {
+        data: {
+          members: members.map(({ id, displayName, avatarKey, email }) => ({ id: id.value, displayName, avatarKey, email: email.value })),
+          agents: agents.map((agent) => toReviewAgentDto(agent)),
+        },
+      };
     },
   );
 
@@ -535,7 +610,7 @@ export async function reviewRoutes(app: FastifyInstance): Promise<void> {
       );
       const result = await useCase.execute(actorOf(request), projectId, reviewItemId, requestContextFrom(request));
       if (!result.success) return sendReviewError(reply, result.error);
-      if (existing) emitReviewChanged(request, projectId.value, existing.documentId.value);
+      if (existing) emitReviewChanged(request, projectId.value, existing.documentId?.value ?? null);
       return reply.status(200).send({ data: { deleted: true } });
     },
   );

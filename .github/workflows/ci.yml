@@ -122,12 +122,26 @@ jobs:
       - name: Quality gate (build · lint · types · architecture · audit · dead-code)
         run: bash scripts/ci/quality.sh
 
-  # ── Domain unit tests with coverage ────────────────────────────────────────
-  unit:
-    name: Unit tests + coverage
+  # ── Unit tests with coverage ───────────────────────────────────────────────
+  # The groups scripts/ci/unit.sh divides the unit tests into, each on a machine of its own: that is what
+  # makes them finish sooner, not more workers on one machine. The script picks its workers from the
+  # cores and memory the runner has free.
+  unit-tests:
+    name: Unit tests (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: quality
+    strategy:
+      # Every group reports, so one run shows everything there is to fix.
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            groups: api
+          - name: web
+            groups: web
+          - name: packages
+            groups: packages timing
 
     steps:
       - uses: actions/checkout@v5
@@ -146,17 +160,20 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # SINGLE SOURCE OF TRUTH: identical to the local `pnpm gate` (scripts/ci/gate.sh → unit.sh),
-      # which runs coverage for EVERY package. Inlining per-package steps here let a package (e.g.
+      # which runs coverage for EVERY package; the groups above add up to what it runs. Inlining per-package steps here let a package (e.g.
       # asciidoc-core) be enforced in CI but missing from the local gate, so a coverage regression
       # passed `pnpm gate` and only failed in CI. The script now owns the package list for both.
-      - name: Unit tests + coverage (every package)
-        run: bash scripts/ci/unit.sh
+      - name: Unit tests + coverage
+        env:
+          GROUPS_TO_RUN: ${{ matrix.groups }}
+        # Unquoted on purpose: one argument per group.
+        run: bash scripts/ci/unit.sh $GROUPS_TO_RUN
 
       - name: Upload coverage reports
         uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: coverage-report
+          name: coverage-report-${{ matrix.name }}
           path: |
             packages/asciidoc-core/coverage/
             packages/primitives/coverage/
@@ -164,8 +181,26 @@ jobs:
             packages/domain/coverage/
             apps/api/coverage/
             apps/collab/coverage/
+            apps/mcp/coverage/
             apps/web/coverage/
           retention-days: 7
+          if-no-files-found: ignore
+
+  # The one check the branch protection of main asks for. It fails unless EVERY group passed: a skipped
+  # required check counts as passed on GitHub, so this job always runs and looks at the result itself.
+  unit:
+    name: Unit tests + coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: unit-tests
+    if: ${{ always() }}
+    steps:
+      - name: Every group of unit tests passed
+        env:
+          RESULT: ${{ needs.unit-tests.result }}
+        run: |
+          echo "Unit tests: $RESULT"
+          [ "$RESULT" = success ]
 
   # ── Infrastructure integration tests (testcontainers manages its own DB) ───
   integration:
@@ -197,15 +232,23 @@ jobs:
         run: bash scripts/ci/integration.sh
 
   # ── End-to-end tests (full stack) ──────────────────────────────────────────
-  e2e:
-    name: E2E tests (Playwright)
+  # In two parts, each on a machine with a whole stack of its own (apps/web/playwright-parts.ts says which
+  # specs are in which). Not more browsers per machine: at three, typing was 10-20 times slower than on a
+  # desktop. Neither part waits for the unit tests, so the run is as long as its longest line of jobs.
+  e2e-tests:
+    name: E2E tests (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [parallel, serial]
     # Also `needs` pdf-wasm so — when it runs (a wasm-input change) — its freshly built engine is ready
     # to download here and the live-PDF specs run for real. pdf-wasm is conditional, so the `if` below
-    # keeps e2e running (via always()) whether pdf-wasm succeeded, was skipped, or failed.
-    needs: [unit, integration, pdf-wasm]
-    if: ${{ always() && needs.unit.result == 'success' && needs.integration.result == 'success' }}
+    # keeps e2e running whether pdf-wasm succeeded, was skipped, or failed. `!cancelled()`, not `always()`:
+    # a job that ignores the cancellation would hold up the run a newer push has started.
+    needs: [quality, pdf-wasm]
+    if: ${{ !cancelled() && needs.quality.result == 'success' }}
     env:
       # Read by the API, the git worker, the local git remote and the specs alike.
       # Test only: base64 of a 32-byte string. The API refuses to start without a key.
@@ -217,6 +260,10 @@ jobs:
       ASCIIDOCOLLAB_DEV_GIT_REMOTE_ROOT: ${{ github.workspace }}/.local/e2e/git-remotes
       ASCIIDOCOLLAB_DEV_GIT_REMOTE_PORT: 4020
       ASCIIDOCOLLAB_DEV_GIT_REMOTE_TOKEN: e2e-git-token
+      # Where the MCP server listens, and where apps/web/e2e/helpers/mcp.ts looks for it.
+      ASCIIDOCOLLAB_MCP_PORT: 4005
+      # Shared by the API and the MCP server, and read by the e2e helpers that call the agent interface.
+      ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET: e2e-ci-agent-internal-secret-not-for-production
       # The folder pdf-extensions.spec.ts drops extensions into, and how soon the API looks again.
       ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_PATH: ${{ github.workspace }}/.local/e2e/pdf-extensions
       ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SCAN_CACHE_TTL: 1000
@@ -343,6 +390,15 @@ jobs:
           ASCIIDOCOLLAB_PROJECT_PDF_EXTENSIONS_SOURCE_RATE_LIMIT_MAX: 10000
           # 20 clones per hour in production; the clone spec alone spends six per attempt.
           ASCIIDOCOLLAB_PROJECT_CLONE_RATE_LIMIT_MAX: 10000
+          # The agent specs connect back to back through the browser sign-in as one account from one
+          # address; production allows 30 sign-ins and 60 token requests a minute. Matches
+          # scripts/ci/e2e-local.sh.
+          ASCIIDOCOLLAB_AGENT_OAUTH_AUTHORIZE_RATE_LIMIT_MAX: 10000
+          ASCIIDOCOLLAB_AGENT_OAUTH_DECISION_RATE_LIMIT_MAX: 10000
+          ASCIIDOCOLLAB_AGENT_OAUTH_TOKEN_RATE_LIMIT_MAX: 10000
+          # The MCP spec registers a client per test, as an assistant does; production allows 5 an hour.
+          ASCIIDOCOLLAB_AGENT_OAUTH_REGISTER_RATE_LIMIT_MAX: 10000
+          ASCIIDOCOLLAB_AGENT_BROWSER_ADMIN_CLIENT_REGISTER_RATE_LIMIT_MAX: 10000
 
       - name: Wait for API to be ready
         run: |
@@ -401,6 +457,17 @@ jobs:
           # The worker edits open documents through the collaboration server.
           ASCIIDOCOLLAB_COLLAB_EDIT_URL: http://127.0.0.1:4003
 
+      # The functions the local stacks use, so both start the server alike. It names the API's frontend URL
+      # as its public address, and the step fails when it does not become healthy.
+      - name: Start the MCP server
+        run: |
+          ROOT="$GITHUB_WORKSPACE"
+          source scripts/lib/proc.sh
+          source scripts/lib/e2e-mcp.sh
+          e2e_mcp_env "$ASCIIDOCOLLAB_MCP_PORT" http://localhost:3000 http://localhost:4000
+          e2e_mcp_start
+          echo "MCP server is ready."
+
       - name: Build Next.js
         run: pnpm --filter @asciidocollab/web build
         env:
@@ -429,12 +496,13 @@ jobs:
           MAILPIT_URL: http://localhost:8025
           # The database starts empty here, so the first-run registration has to be what the first test finds.
           E2E_FRESH_DATABASE: 1
+          E2E_PART: ${{ matrix.part }}
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: apps/web/playwright-report/
           retention-days: 7
           # The E2E step can fail before Playwright emits a report (e.g. stack bring-up fails); with
@@ -445,10 +513,25 @@ jobs:
         uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: e2e-stack-logs
+          name: e2e-stack-logs-${{ matrix.part }}
           path: ${{ runner.temp }}/stack-logs/
           retention-days: 7
           if-no-files-found: ignore
+
+  # The check the branch protection of main asks for; see `unit` above.
+  e2e:
+    name: E2E tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: e2e-tests
+    if: ${{ always() }}
+    steps:
+      - name: Both parts of the E2E suite passed
+        env:
+          RESULT: ${{ needs.e2e-tests.result }}
+        run: |
+          echo "E2E tests: $RESULT"
+          [ "$RESULT" = success ]
 
   # ── PDF reference parity (fidelity oracle) ─────────────────────────────────
   # Compares the PDFs our in-browser pipeline produces against committed reference PDFs built by the
@@ -463,8 +546,8 @@ jobs:
     name: PDF reference parity
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [unit, pdf-wasm]
-    if: ${{ always() && needs.unit.result == 'success' }}
+    needs: [quality, pdf-wasm]
+    if: ${{ !cancelled() && needs.quality.result == 'success' }}
 
     steps:
       - uses: actions/checkout@v5
@@ -566,8 +649,8 @@ jobs:
     name: Render equivalence (web-format preview)
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    needs: [unit, pdf-wasm]
-    if: ${{ always() && needs.unit.result == 'success' }}
+    needs: [quality, pdf-wasm]
+    if: ${{ !cancelled() && needs.quality.result == 'success' }}
 
     steps:
       - uses: actions/checkout@v5
@@ -945,7 +1028,7 @@ jobs:
         run: ./scripts/ci/artifacts.sh
 
   # ── Production image build ─────────────────────────────────────────────────
-  # docker/Dockerfile builds the four runtime images the production stack ships, from a context that
+  # docker/Dockerfile builds the runtime images the production stack ships, from a context that
   # is the whole repository — so almost any source change can break it, while nothing else in CI
   # compiles it. Without this job a broken Dockerfile is found at deploy time, on the machine least
   # convenient to debug it on.
@@ -976,7 +1059,7 @@ jobs:
       # Cache `mode=min` (final layers only), NOT max: the GitHub cache is a single 10 GB per-repo
       # budget shared with pdf-wasm's rbwasm build cache and the built engine. Exporting every
       # intermediate layer could evict those, and an evicted engine now triggers a fresh 15-25 minute
-      # CRuby compile (see the `changes` probe). One scope for all five targets is deliberate — they
+      # CRuby compile (see the `changes` probe). One scope for every target is deliberate — they
       # share the base/toolchain/manifests/deps stages, so a shared scope is a cache hit, not a clash.
       - name: Build every production image and start the stack
         run: |

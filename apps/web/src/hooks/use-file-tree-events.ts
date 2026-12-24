@@ -1,7 +1,9 @@
 'use client';
 import { useEffect, useRef } from 'react';
 import { API_BASE_URL } from '@/lib/api/base-url';
+import { listenToEventsWorker } from '@/lib/events-worker';
 import type {
+  AgentFileWriteEventDto,
   ContentChangedEventDto,
   FileTreeEventDto,
   GitStateChangedEventDto,
@@ -10,42 +12,6 @@ import type {
   ReviewItemsChangedEventDto,
   TreeChangedEventDto,
 } from '@asciidocollab/shared';
-
-let workerInstance: SharedWorker | null = null;
-
-function getWorker(): SharedWorker | null {
-  if (typeof SharedWorker === 'undefined') return null;
-  if (!workerInstance) {
-    workerInstance = new SharedWorker('/workers/file-tree-events.worker.js', { type: 'classic', name: 'file-tree-events' });
-    workerInstance.port.start();
-  }
-  return workerInstance;
-}
-
-/** How many mounted hooks listen to each project. They share this page's one worker port. */
-const subscriberCounts = new Map<string, number>();
-
-/** Subscribes the page's port to the project when its first listener mounts. */
-function addSubscriber(worker: SharedWorker, projectId: string): void {
-  const count = subscriberCounts.get(projectId) ?? 0;
-  subscriberCounts.set(projectId, count + 1);
-  if (count === 0) worker.port.postMessage({ type: 'subscribe', projectId, apiBase: API_BASE_URL });
-}
-
-/**
- * Unsubscribes the page's port once its LAST listener unmounts. The worker drops the whole port on
- * `unsubscribe`, so doing it for every listener would leave the remaining ones without events, for
- * example the file tree after the task panel is closed.
- */
-function removeSubscriber(worker: SharedWorker, projectId: string): void {
-  const count = (subscriberCounts.get(projectId) ?? 1) - 1;
-  if (count > 0) {
-    subscriberCounts.set(projectId, count);
-    return;
-  }
-  subscriberCounts.delete(projectId);
-  worker.port.postMessage({ type: 'unsubscribe', projectId });
-}
 
 /** Per-type callbacks for the project SSE stream; every field is optional so a consumer opts into only what it needs. */
 export interface ProjectEventHandlers {
@@ -88,6 +54,22 @@ export interface ProjectEventHandlers {
    * @param event - The git-state-changed event.
    */
   onGitStateChanged?: (event: GitStateChangedEventDto) => void;
+  /** A project owner changed the agent policy; the consumer re-reads it. */
+  onAgentPolicyChanged?: () => void;
+  /** An agent started or stopped working in the project, or used another file; the consumer re-reads the active agents. */
+  onAgentsChanged?: () => void;
+  /**
+   * An agent's proposal or pending action changed state, or a member asked an agent something; the
+   * consumer re-reads what it shows of agent work, such as the notification centre.
+   */
+  onAgentWorkChanged?: () => void;
+  /**
+   * An agent created, replaced, deleted or moved a file, with or without a person's approval; the
+   * consumer re-reads the tree, or tells the reader of the file.
+   *
+   * @param event - The file write, ids only.
+   */
+  onAgentFileChanged?: (event: AgentFileWriteEventDto) => void;
   /** The SSE connection dropped (fires on error and on each failed retry); the consumer should resync. */
   onReconnect?: () => void;
   /** The SSE connection was (re)established; content is live again. */
@@ -106,13 +88,11 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
   handlersReference.current = handlers;
 
   useEffect(() => {
-    const worker = getWorker();
-    if (!worker) return;
-
-    addSubscriber(worker, projectId);
-
     const handleMessage = (message: MessageEvent) => {
       const data = message.data;
+      // One port carries every project this page listens to. A worker still running from before an
+      // update names no project; its page listened to one.
+      if (data?.projectId !== undefined && data.projectId !== projectId) return;
       if (data?.type === 'reconnect') {
         handlersReference.current.onReconnect?.();
         return;
@@ -145,6 +125,24 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
           current.onGitStateChanged?.(event);
           break;
         }
+        case 'agent-policy-changed': {
+          current.onAgentPolicyChanged?.();
+          break;
+        }
+        case 'agents-changed': {
+          current.onAgentsChanged?.();
+          break;
+        }
+        case 'agent-file-changed': {
+          current.onAgentFileChanged?.(event);
+          break;
+        }
+        case 'proposal-changed':
+        case 'pending-action-changed':
+        case 'agent-request': {
+          current.onAgentWorkChanged?.();
+          break;
+        }
         case 'created':
         case 'deleted':
         case 'renamed':
@@ -159,11 +157,13 @@ export function useFileTreeEvents(projectId: string, handlers: ProjectEventHandl
       }
     };
 
-    worker.port.addEventListener('message', handleMessage);
-
-    return () => {
-      worker.port.removeEventListener('message', handleMessage);
-      removeSubscriber(worker, projectId);
-    };
+    return listenToEventsWorker(
+      {
+        key: projectId,
+        subscribe: { type: 'subscribe', projectId, apiBase: API_BASE_URL },
+        unsubscribe: { type: 'unsubscribe', projectId },
+      },
+      handleMessage,
+    );
   }, [projectId]);
 }

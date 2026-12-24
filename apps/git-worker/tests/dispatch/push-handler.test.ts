@@ -20,6 +20,7 @@ import {
 import type { Logger } from '@asciidocollab/domain';
 import {
   createPushHandler,
+  PUSH_CHANGED_SINCE_APPROVAL_ERROR_CODE,
   PUSH_CREDENTIAL_NOT_FOUND_ERROR_CODE,
   PUSH_FAILED_ERROR_CODE,
   PUSH_REPOSITORY_NOT_FOUND_ERROR_CODE,
@@ -55,6 +56,11 @@ class SpyLogger implements Logger {
   warn(message: string, meta?: Record<string, unknown>): void {
     this.warnings.push({ message, meta });
   }
+}
+
+/** A commit as the outgoing list names it. */
+function entry(hash: string) {
+  return { hash, message: 'm', authorEmail: 'a@example.com', authorName: 'A', authoredAt: new Date('2024-01-01T00:00:00.000Z') };
 }
 
 function buildHarness() {
@@ -147,6 +153,45 @@ describe('createPushHandler', () => {
 
     const saved = await harness.gitRepositoryRepository.findByProjectId(projectId);
     expect(saved?.lastKnownRemoteHead).toBe(NEW_HEAD);
+  });
+
+  describe('a push a person approved for an agent', () => {
+    const APPROVED = ['c'.repeat(40), 'b'.repeat(40)];
+    const approvedPush = (projectId: ProjectId, branch = CURRENT_BRANCH) =>
+      new GitOperation(GitOperationId.create(randomUUID()), projectId, 'PUSH', 'RUNNING', ACTOR_ID, branch, 0, null, null, null, null, new Date(), null, null, APPROVED);
+
+    test('pushes when the branch and the outgoing commits are still the ones approved', async () => {
+      const harness = buildHarness();
+      const projectId = ProjectId.create(randomUUID());
+      await seedPendingPush(harness, projectId);
+      harness.commandRunner.seedPreviewPush(projectId, { outgoing: APPROVED.map(entry), changedPaths: [] });
+      harness.commandRunner.seedPush(projectId, { headCommit: NEW_HEAD });
+
+      expect(await harness.handler(approvedPush(projectId))).toEqual({ kind: 'succeeded' });
+      expect(harness.commandRunner.pushCalls).toHaveLength(1);
+    });
+
+    test('pushes nothing and fails with its own code when a commit was made since', async () => {
+      const harness = buildHarness();
+      const projectId = ProjectId.create(randomUUID());
+      await seedPendingPush(harness, projectId);
+      harness.commandRunner.seedPreviewPush(projectId, { outgoing: ['d'.repeat(40), ...APPROVED].map(entry), changedPaths: [] });
+      harness.commandRunner.seedPush(projectId, { headCommit: NEW_HEAD });
+
+      expect(await harness.handler(approvedPush(projectId))).toEqual({ kind: 'failed', errorCode: PUSH_CHANGED_SINCE_APPROVAL_ERROR_CODE });
+      expect(harness.commandRunner.pushCalls).toEqual([]);
+    });
+
+    test('pushes nothing when another branch is checked out', async () => {
+      const harness = buildHarness();
+      const projectId = ProjectId.create(randomUUID());
+      await seedPendingPush(harness, projectId);
+      harness.commandRunner.seedPreviewPush(projectId, { outgoing: APPROVED.map(entry), changedPaths: [] });
+      harness.commandRunner.seedPush(projectId, { headCommit: NEW_HEAD });
+
+      expect(await harness.handler(approvedPush(projectId, 'release'))).toEqual({ kind: 'failed', errorCode: PUSH_CHANGED_SINCE_APPROVAL_ERROR_CODE });
+      expect(harness.commandRunner.pushCalls).toEqual([]);
+    });
   });
 
   test('non-fast-forward rejection fails with the mapped safe code', async () => {

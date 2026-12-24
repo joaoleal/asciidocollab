@@ -115,4 +115,16 @@ describe('route registration', () => {
 
     await app.close();
   });
+
+  it('serves re-entering the password behind authentication', async () => {
+    const app = await buildServer();
+    await registerAllRoutes(app);
+    await app.ready();
+
+    expect(app.hasRoute({ method: 'POST', url: '/auth/reauthenticate' })).toBe(true);
+    const response = await app.inject({ method: 'POST', url: '/auth/reauthenticate', payload: { password: 'x' } });
+    expect(response.statusCode).toBe(401);
+
+    await app.close();
+  });
 });

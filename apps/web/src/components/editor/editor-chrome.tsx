@@ -6,6 +6,7 @@ import type { ToolbarRowsValue } from '@asciidocollab/primitives';
 import type { CursorSymbol } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
 import { EditorRibbon } from './ribbon/editor-ribbon';
 import { EditorSettingsControl } from './editor-settings-control';
+import { AgentAnnouncements } from './agent-announcements';
 import { CollabPresenceBar } from './collab-presence-bar';
 
 interface EditorChromeProperties {
@@ -33,6 +34,8 @@ interface EditorChromeProperties {
   setToolbarRows?: (rows: ToolbarRowsValue) => void;
   /** Awareness for the collab presence bar; null/undefined on the non-collab path. */
   awareness?: Awareness | null;
+  /** The open document, by which agents name the places they work at; goes with `awareness`. */
+  yjsStateId?: string;
   /**
    * Content rendered at the leading edge of the settings row, opposite the settings control.
    *
@@ -69,6 +72,7 @@ export function EditorChrome({
   toolbarRows,
   setToolbarRows,
   awareness,
+  yjsStateId,
   trailing,
   onGoToSymbol,
   onRefactor,
@@ -116,6 +120,7 @@ export function EditorChrome({
         />
       )}
       {awareness != null && <CollabPresenceBar awareness={awareness} />}
+      {awareness != null && yjsStateId !== undefined && <AgentAnnouncements awareness={awareness} yjsStateId={yjsStateId} />}
     </>
   );
 }

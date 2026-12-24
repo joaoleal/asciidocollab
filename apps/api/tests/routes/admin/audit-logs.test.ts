@@ -87,10 +87,10 @@ describe('GET /admin/audit-logs', () => {
 
   test('wires filter query params to repository', async () => {
     const app = buildTestServer();
-    await app.inject({ method: 'GET', url: '/admin/audit-logs?actionType=ACTION_A&page=2&limit=10' });
+    await app.inject({ method: 'GET', url: '/admin/audit-logs?actionType=ACTION_A&agentGrantId=g1&page=2&limit=10' });
     const repos = (app as unknown as { repos: { auditLog: { findWithFilters: jest.Mock } } }).repos;
     expect(repos.auditLog.findWithFilters).toHaveBeenCalledWith(
-      expect.objectContaining({ actionType: 'ACTION_A' }),
+      expect.objectContaining({ actionType: 'ACTION_A', agentGrantId: 'g1' }),
       expect.objectContaining({ page: 2, limit: 10 }),
     );
   });

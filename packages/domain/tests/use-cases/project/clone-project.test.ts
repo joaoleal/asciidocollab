@@ -10,6 +10,7 @@ import { InMemoryProjectFileStore } from '../../ports/storage/in-memory-project-
 import { InMemoryCollaborationSessionRepository } from '../../ports/project/in-memory-collaboration-session-repository';
 import { InMemoryProjectRenderConfigRepository } from '../../ports/project/in-memory-project-render-config.repository';
 import { InMemoryProjectDictionaryRepository } from '../../ports/grammar/in-memory-project-dictionary.repository';
+import { InMemoryProjectAgentPolicyRepository } from '../../ports/agent/in-memory-project-agent-policy.repository';
 import { AuditLogRepository } from '../../../src/ports/admin/audit-log.repository';
 import { CollaborativeContentReader } from '../../../src/ports/storage/collaborative-content-reader';
 import { Project } from '../../../src/entities/project';
@@ -22,6 +23,9 @@ import { ProjectDictionaryTerm } from '../../../src/entities/project-dictionary-
 import { AuditLog } from '../../../src/entities/audit-log';
 import { AuditLogId } from '../../../src/value-objects/ids/audit-log-id';
 import { ProjectRenderConfigId } from '../../../src/value-objects/ids/project-render-config-id';
+import { AgentClientId } from '../../../src/value-objects/ids/agent-client-id';
+import { ProjectAgentPolicy } from '../../../src/entities/agent/project-agent-policy';
+import type { ProjectAgentPolicyChange } from '../../../src/entities/agent/project-agent-policy';
 import { ProjectDictionaryTermId } from '../../../src/value-objects/ids/project-dictionary-term-id';
 import { UserId } from '../../../src/value-objects/ids/user-id';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
@@ -425,6 +429,23 @@ function failingAuditLogRepository(): AuditLogRepository {
   };
 }
 
+/**
+ * Stores the source's agent policy as an owner chose it with git connected.
+ *
+ * @param repo - The policy store the clone reads.
+ * @param change - The owner's choices.
+ */
+async function sourcePolicy(repo: InMemoryProjectAgentPolicyRepository, change: ProjectAgentPolicyChange): Promise<void> {
+  const thresholds = { deletionThresholdPercent: 20, deletionThresholdChars: 2000 };
+  await repo.save(
+    ProjectAgentPolicy.defaultFor(SOURCE_PROJECT_ID, thresholds).change(change, {
+      gitConnected: true,
+      by: OWNER_ID,
+      at: new Date('2026-12-01T10:00:00Z'),
+    }),
+  );
+}
+
 describe('CloneProjectUseCase', () => {
   let projectRepo: InMemoryProjectRepository;
   let projectMemberRepo: InMemoryProjectMemberRepository;
@@ -439,6 +460,7 @@ describe('CloneProjectUseCase', () => {
   let collaborativeContentReader: CollaborativeContentReader;
   let renderConfigRepo: InMemoryProjectRenderConfigRepository;
   let dictionaryRepo: InMemoryProjectDictionaryRepository;
+  let agentPolicyRepo: InMemoryProjectAgentPolicyRepository;
   let logger: { warn: jest.Mock };
   let dependencies: ConstructorParameters<typeof CloneProjectUseCase>;
   let useCase: CloneProjectUseCase;
@@ -459,6 +481,7 @@ describe('CloneProjectUseCase', () => {
     collaborativeContentReader = { readContent };
     renderConfigRepo = new InMemoryProjectRenderConfigRepository();
     dictionaryRepo = new InMemoryProjectDictionaryRepository();
+    agentPolicyRepo = new InMemoryProjectAgentPolicyRepository();
     logger = { warn: jest.fn() };
     dependencies = [
       projectRepo,
@@ -473,6 +496,7 @@ describe('CloneProjectUseCase', () => {
       collaborativeContentReader,
       renderConfigRepo,
       dictionaryRepo,
+      agentPolicyRepo,
       logger,
     ];
     useCase = new CloneProjectUseCase(...dependencies);
@@ -575,6 +599,7 @@ describe('CloneProjectUseCase', () => {
         collaborativeContentReader,
         renderConfigRepo,
         dictionaryRepo,
+        agentPolicyRepo,
         logger,
       );
 
@@ -887,6 +912,7 @@ describe('CloneProjectUseCase', () => {
         collaborativeContentReader,
         renderConfigRepo,
         dictionaryRepo,
+        agentPolicyRepo,
         logger,
       );
 
@@ -1127,6 +1153,70 @@ describe('CloneProjectUseCase', () => {
 
       expect(saveSpy).not.toHaveBeenCalled();
       expect(await renderConfigRepo.findByProjectId(result.value.project.id)).toBeNull();
+    });
+  });
+
+  describe('the agent policy', () => {
+    const CLIENT = AgentClientId.create('550e8400-e29b-41d4-a716-446655440f01');
+
+    beforeEach(async () => {
+      await seedNestedSource(fileNodeRepo, documentRepo, assetRepo, fileStore);
+    });
+
+    test('copies the owners\' choices to the copy before its owner row is written', async () => {
+      await sourcePolicy(agentPolicyRepo, { mode: 'SUGGEST_ONLY', allowNewFiles: false, deletionThresholdPercent: 35, allowedClientIds: [CLIENT] });
+      const policySave = jest.spyOn(agentPolicyRepo, 'save');
+      const ownerRow = jest.spyOn(projectMemberRepo, 'addMember');
+
+      const result = await useCase.execute(OWNER_ID, SOURCE_PROJECT_ID, 'Handbook copy');
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      const copied = await agentPolicyRepo.findByProject(result.value.project.id);
+      expect(copied).toMatchObject({ mode: 'SUGGEST_ONLY', allowNewFiles: false, deletionThresholdPercent: 35 });
+      expect(copied?.allowedClientIds?.map((id) => id.value)).toEqual([CLIENT.value]);
+      expect(copied?.updatedById?.equals(OWNER_ID)).toBe(true);
+      expect(policySave.mock.invocationCallOrder[0]).toBeLessThan(ownerRow.mock.invocationCallOrder[0] ?? Infinity);
+      const source = await agentPolicyRepo.findByProject(SOURCE_PROJECT_ID);
+      expect(source?.mode).toBe('SUGGEST_ONLY');
+    });
+
+    test('turns the choices that skip review back to review, since the copy has no git repository', async () => {
+      await sourcePolicy(agentPolicyRepo, { mode: 'ALLOWED', allowDirectEdits: true, deleteMove: 'WITHOUT_APPROVAL' });
+
+      const result = await useCase.execute(OWNER_ID, SOURCE_PROJECT_ID, 'Handbook copy');
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(await agentPolicyRepo.findByProject(result.value.project.id)).toMatchObject({
+        mode: 'ALLOWED',
+        allowDirectEdits: false,
+        deleteMove: 'WITH_APPROVAL',
+      });
+    });
+
+    test('writes no policy for a source on the default, so the copy starts disabled too', async () => {
+      const policySave = jest.spyOn(agentPolicyRepo, 'save');
+
+      const result = await useCase.execute(OWNER_ID, SOURCE_PROJECT_ID, 'Handbook copy');
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(policySave).not.toHaveBeenCalled();
+      expect(await agentPolicyRepo.findByProject(result.value.project.id)).toBeNull();
+    });
+
+    test('a policy that cannot be written fails the clone and leaves no project behind', async () => {
+      await sourcePolicy(agentPolicyRepo, { mode: 'SUGGEST_ONLY' });
+      const saveSpy = jest.spyOn(projectRepo, 'save');
+      jest.spyOn(agentPolicyRepo, 'save').mockRejectedValue(new Error('policy store unavailable'));
+
+      const result = await useCase.execute(OWNER_ID, SOURCE_PROJECT_ID, 'Handbook copy');
+
+      expect(result.success).toBe(false);
+      const cloneId = saveSpy.mock.calls[0][0].id;
+      expect(await projectRepo.findById(cloneId)).toBeNull();
+      expect(await projectMemberRepo.findByProjectId(cloneId)).toEqual([]);
     });
   });
 
@@ -1567,6 +1657,20 @@ describe('CloneProjectUseCase', () => {
       const copied = await assetRepo.findById(cloneLogoNode.id);
 
       expect(copied?.sizeBytes).toBe(BigInt(LOGO_BYTES.length));
+    });
+
+    test('records a copied binary file without a digest, so a read of the copy computes its own', async () => {
+      const logo = await assetRepo.findById(SOURCE_LOGO_ID);
+      if (logo === null) throw new Error('expected the source logo');
+      await assetRepo.recordSha256(logo, 'a'.repeat(64));
+
+      const result = await useCase.execute(OWNER_ID, SOURCE_PROJECT_ID, 'Handbook copy');
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      const cloneLogoNode = await nodeAt(fileNodeRepo, result.value.project.id, SOURCE_ASSET_PATH);
+      const stored1 = await assetRepo.findById(cloneLogoNode.id);
+      expect(stored1?.sha256).toBeNull();
     });
 
     test('makes a text file an older rule stored as an asset a document in the copy', async () => {

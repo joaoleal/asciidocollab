@@ -14,6 +14,8 @@ import {
   ValidationError,
   ContentNotFoundError,
   UnsupportedFileNameError,
+  UnsupportedMediaTypeError,
+  UploadTooLargeError,
   isReservedMetadataName,
 } from '@asciidocollab/domain';
 import type { FileTreeEventDto } from '@asciidocollab/shared';
@@ -21,7 +23,7 @@ import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
 import { requireProjectMembership, writeProjectFiles } from '../../lib/git-write-lock';
-import { buildAttachmentDisposition, sanitizeContentDispositionFilename } from '../../lib/sanitize-filename';
+import { setFileBytesHeaders } from '../../lib/file-bytes-headers';
 import { sendHiddenMetadataError } from './file-tree-errors';
 
 interface AssetContent {
@@ -50,13 +52,12 @@ function sendAssetContent(
     return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } });
   }
 
-  const disposition = options.disposition === 'attachment'
-    ? buildAttachmentDisposition(result.value.filename, sanitizeContentDispositionFilename(result.value.filename) || 'file')
-    : 'inline';
-  reply.status(200)
-    .header('Content-Type', result.value.mimeType.value)
-    .header('Content-Disposition', disposition);
-  if (options.cacheControl) reply.header('Cache-Control', options.cacheControl);
+  setFileBytesHeaders(reply.status(200), {
+    mediaType: result.value.mimeType.value,
+    filename: result.value.filename,
+    disposition: options.disposition,
+    ...(options.cacheControl === undefined ? {} : { cacheControl: options.cacheControl }),
+  });
   return reply.send(result.value.bytes);
 }
 
@@ -103,6 +104,7 @@ export async function assetsRoutes(app: FastifyInstance): Promise<void> {
           request.server.repos.systemSetting,
           request.server.config.storage.maxUploadSizeBytes,
           request.server.repos.auditLog,
+          request.server.services.uploadChecks,
           requestLogger(request),
         );
 
@@ -115,11 +117,15 @@ export async function assetsRoutes(app: FastifyInstance): Promise<void> {
           if (result.error instanceof UnsupportedFileNameError) {
             return reply.status(400).send({ error: { code: 'UNSUPPORTED_NAME', message: result.error.message } });
           }
-          if (result.error instanceof ValidationError) {
-            if (result.error.message.includes('MIME type')) {
-              return reply.status(415).send({ error: { code: 'UNSUPPORTED_MEDIA_TYPE', message: result.error.message } });
-            }
+          if (result.error instanceof UnsupportedMediaTypeError) {
+            const { message, reasons } = result.error;
+            return reply.status(415).send({ error: { code: 'UNSUPPORTED_MEDIA_TYPE', message, reasons } });
+          }
+          if (result.error instanceof UploadTooLargeError) {
             return reply.status(413).send({ error: { code: 'FILE_TOO_LARGE', message: 'File exceeds maximum permitted size' } });
+          }
+          if (result.error instanceof ValidationError) {
+            return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: result.error.message } });
           }
           if (result.error instanceof FileConflictError) {
             return reply.status(409).send({ error: { code: 'CONFLICT', message: result.error.message } });

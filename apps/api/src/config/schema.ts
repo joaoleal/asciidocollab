@@ -8,18 +8,22 @@ import { storageSchema, downloadsSchema } from './schema-storage';
 import type { StorageConfig, DownloadsConfig } from './schema-storage';
 import { projectSchema } from './schema-project';
 import type { ProjectConfig } from './schema-project';
+import { cleanUpSchema } from './schema-clean-up';
+import type { CleanUpConfig } from './schema-clean-up';
 import { adminSchema, failedSignInSchema } from './schema-admin';
 import type { AdminConfig, FailedSignInConfig } from './schema-admin';
 import { collabSchema } from './schema-collab';
 import type { CollabConfig } from './schema-collab';
 import { gitSchema } from './schema-git';
 import type { GitConfig } from './schema-git';
+import { agentSchema } from './schema-agent';
+import type { AgentConfig } from './schema-agent';
 
 /**
  * Convict schema definition for AsciiDoCollab API server.
  *
  * Single source of truth for all configuration fields. The schema is composed
- * from per-domain fragments (server, auth, storage, project, admin, collab, git),
+ * from per-domain fragments (server, auth, storage, project, admin, collab, git, agent),
  * each living in its own module. Each field maps to an environment variable for
  * override. Fields marked `sensitive: true` are redacted in logs/output.
  */
@@ -45,9 +49,11 @@ export function createConfig() {
     project: projectSchema,
     admin: adminSchema,
     failedSignIn: failedSignInSchema,
+    cleanUp: cleanUpSchema,
     downloads: downloadsSchema,
     collab: collabSchema,
     git: gitSchema,
+    agent: agentSchema,
   });
 }
 
@@ -67,10 +73,14 @@ export interface Config {
   admin: AdminConfig;
   /** Failed sign-in telemetry configuration. */
   failedSignIn: FailedSignInConfig;
+  /** Clean-up of old records. */
+  cleanUp: CleanUpConfig;
   /** Downloads configuration. */
   downloads: DownloadsConfig;
   /** Collaboration server configuration. */
   collab: CollabConfig;
   /** Git repository sync configuration. */
   git: GitConfig;
+  /** Agent interface, authorization server and agent browser route configuration. */
+  agent: AgentConfig;
 }

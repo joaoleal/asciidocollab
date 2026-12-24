@@ -183,6 +183,8 @@ describe('CreateFileUseCase', () => {
     expect(await documentRepo.findByFileNodeId(result.value.fileNodeId)).toBeNull();
     const asset = await assetRepo.findById(result.value.fileNodeId);
     expect(asset?.mimeType.value).toBe('application/octet-stream');
+    // Nobody computed the digest of the bytes written, so the next read does.
+    expect(asset?.sha256).toBeNull();
   });
 
   it('answers UnsupportedFileNameError for a name with a text-direction override, creating nothing', async () => {

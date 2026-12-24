@@ -29,6 +29,8 @@ import { CollaborationSessionRepository } from '../../ports/project/collaboratio
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { ProjectRenderConfigRepository } from '../../ports/project/project-render-config.repository';
+import type { ProjectAgentPolicyRepository } from '../../ports/agent/project-agent-policy.repository';
+import { ProjectAgentPolicy } from '../../entities/agent/project-agent-policy';
 import { ProjectDictionaryRepository } from '../../ports/grammar/project-dictionary.repository';
 import { ActiveCloneRegistry } from '../../ports/project/active-clone-registry';
 import { Logger } from '../../ports/observability/logger';
@@ -159,6 +161,7 @@ export class CloneProjectUseCase {
    * @param collaborativeContentReader - Reads that live text.
    * @param renderConfigRepo - Reads the source's render options and writes the copy's.
    * @param dictionaryRepo - Reads the source's accepted terms and writes the copy's.
+   * @param agentPolicyRepo - Reads the source's agent policy and writes the copy's.
    * @param logger - Optional sink for best-effort failures that must stay visible.
    */
   constructor(
@@ -174,6 +177,7 @@ export class CloneProjectUseCase {
     private readonly collaborativeContentReader: CollaborativeContentReader,
     private readonly renderConfigRepo: ProjectRenderConfigRepository,
     private readonly dictionaryRepo: ProjectDictionaryRepository,
+    private readonly agentPolicyRepo: ProjectAgentPolicyRepository,
     private readonly logger?: Logger,
   ) {}
 
@@ -380,6 +384,7 @@ export class CloneProjectUseCase {
     await this.pointCloneAtItsOwnNodes(build, fileTree);
     await this.copyRenderConfig(build);
     await this.copyDictionaryTerms(build);
+    await this.copyAgentPolicy(build);
 
     // No audit entry here. The trail is written past the commit point by the
     // caller, so a copy that is abandoned after this point leaves none.
@@ -463,6 +468,36 @@ export class CloneProjectUseCase {
         sourceConfig.config,
       ),
     );
+  }
+
+  /**
+   * Gives the copy the source's agent policy, if its owners chose one; a source on the default
+   * (disabled) gives a copy on the default. The copy has no git repository, so the choices that apply
+   * changes without review fall back to their reviewed equivalents, as for any project without one.
+   * It is written before the owner membership row, like every other part of the copy, so a clone that
+   * fails afterwards removes it with the project row.
+   *
+   * @param build - The copy being assembled, and the source it is copied from.
+   */
+  private async copyAgentPolicy(build: CloneBuild): Promise<void> {
+    const source = await this.agentPolicyRepo.findByProject(build.sourceProjectId);
+    if (source === null) return;
+    const now = new Date();
+    const copy = ProjectAgentPolicy.create({
+      projectId: build.clone.id,
+      mode: source.mode,
+      allowDirectEdits: source.allowDirectEdits,
+      allowNewFiles: source.allowNewFiles,
+      allowGitCommits: source.allowGitCommits,
+      allowPushRequests: source.allowPushRequests,
+      deleteMove: source.deleteMove,
+      deletionThresholdPercent: source.deletionThresholdPercent,
+      deletionThresholdChars: source.deletionThresholdChars,
+      allowedClientIds: source.allowedClientIds,
+      updatedById: build.actorId,
+      updatedAt: now,
+    });
+    await this.agentPolicyRepo.save(copy.resetForNoGit(now));
   }
 
   /**

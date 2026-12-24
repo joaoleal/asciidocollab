@@ -4,6 +4,7 @@ import { requestContextFrom } from '../../lib/request-context';
 import { requestLogger } from '../../lib/request-logger';
 import { ensureDemoProjectMembership } from '../../bootstrap/demo-project';
 import { startSession } from '../../lib/start-session';
+import { signInRateLimit } from '../../lib/sign-in-rate-limit';
 import type { LoginDto, AuthSuccessResponseDto, AuthErrorResponseDto } from '@asciidocollab/shared';
 
 const INVALID_CREDENTIALS: AuthErrorResponseDto = {
@@ -21,12 +22,7 @@ const INVALID_CREDENTIALS: AuthErrorResponseDto = {
  */
 export async function loginRoute(app: FastifyInstance): Promise<void> {
   app.post('/auth/login', {
-    config: {
-      rateLimit: {
-        max: app.config.auth.login.rateLimitMax,
-        timeWindow: app.config.auth.login.rateLimitWindow,
-      },
-    },
+    config: { rateLimit: signInRateLimit(app) },
     schema: {
       body: {
         type: 'object',

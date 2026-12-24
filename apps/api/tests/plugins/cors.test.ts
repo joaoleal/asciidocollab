@@ -53,4 +53,19 @@ describe('corsPlugin', () => {
     expect(response.headers['access-control-allow-origin']).toBeUndefined();
     await app.close();
   });
+
+  it('lets the page send the text version a save was made against, and read the one it answers', async () => {
+    const app = await buildApp({ corsOrigins: 'https://app.example.com' });
+
+    const preflight = await app.inject({
+      method: 'OPTIONS',
+      url: '/thing',
+      headers: { origin: 'https://app.example.com', 'access-control-request-method': 'PUT', 'access-control-request-headers': 'if-text-version' },
+    });
+    const answer = await app.inject({ method: 'GET', url: '/thing', headers: { origin: 'https://app.example.com' } });
+
+    expect(preflight.headers['access-control-allow-headers']).toContain('If-Text-Version');
+    expect(answer.headers['access-control-expose-headers']).toContain('Text-Version');
+    await app.close();
+  });
 });

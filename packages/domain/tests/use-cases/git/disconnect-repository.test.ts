@@ -230,4 +230,52 @@ describe('DisconnectRepositoryUseCase', () => {
       expect(deregister).not.toHaveBeenCalled();
     });
   });
+
+  test('resets the agent policy once the repository link is gone', async () => {
+    const harness = await buildHarness('owner');
+    await seedConnectedRepository(harness);
+    const linkAtReset: Array<GitRepository | null> = [];
+    const afterDisconnect = jest.fn(async (projectId: ProjectId) => {
+      linkAtReset.push(await harness.gitRepositoryRepo.findByProjectId(projectId));
+      return true;
+    });
+    const useCase = new DisconnectRepositoryUseCase(
+      harness.memberRepo,
+      harness.auditRepo,
+      harness.gitRepositoryRepo,
+      harness.credentialStore,
+      harness.gitOperationRepo,
+      undefined,
+      undefined,
+      { afterDisconnect },
+    );
+
+    const result = await useCase.execute({ actorId: OWNER_ID, projectId: PROJECT_ID });
+
+    expect(result.success).toBe(true);
+    expect(afterDisconnect).toHaveBeenCalledWith(PROJECT_ID);
+    expect(linkAtReset).toEqual([null]);
+  });
+
+  test('a policy reset that fails is logged and never fails the disconnect', async () => {
+    const harness = await buildHarness('owner');
+    await seedConnectedRepository(harness);
+    const logger = { warn: jest.fn() };
+    const useCase = new DisconnectRepositoryUseCase(
+      harness.memberRepo,
+      harness.auditRepo,
+      harness.gitRepositoryRepo,
+      harness.credentialStore,
+      harness.gitOperationRepo,
+      logger,
+      undefined,
+      { afterDisconnect: jest.fn().mockRejectedValue(new Error('policy store unavailable')) },
+    );
+
+    const result = await useCase.execute({ actorId: OWNER_ID, projectId: PROJECT_ID });
+
+    expect(result.success).toBe(true);
+    expect(await harness.gitRepositoryRepo.findByProjectId(PROJECT_ID)).toBeNull();
+    expect(logger.warn).toHaveBeenCalled();
+  });
 });

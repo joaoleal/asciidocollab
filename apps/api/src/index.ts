@@ -6,6 +6,7 @@ import type {
   PrismaSessionStore,
   GitWorkerClient,
 } from '@asciidocollab/infrastructure';
+import { GitWorkerProjectGitAccess } from '@asciidocollab/infrastructure';
 import type {
   UserRepository,
   ProjectRepository,
@@ -23,6 +24,7 @@ import type {
   AssetRepository,
   AuditLogRepository,
   AuthAttemptTelemetryRepository,
+  ExpiredRecords,
   PasswordResetTokenRepository,
   EmailChangeTokenRepository,
   UserInvitationRepository,
@@ -34,6 +36,7 @@ import type {
   CollaborationSessionRepository,
   ProjectRenderConfigRepository,
   ProjectDictionaryRepository,
+  ProjectAgentPolicyRepository,
   IgnoredLintRepository,
   ReviewCommentRepository,
   ReviewReactionRepository,
@@ -41,6 +44,8 @@ import type {
   YjsStateStore,
   CollaborativeContentEditor,
   CollaborativeContentReader,
+  CollaborativeContentWriter,
+  CollaborativeContentSaver,
   StructuredCollaborativeEditor,
   RegexEngine,
   PdfExtensionSourcePort,
@@ -54,6 +59,7 @@ import type {
   RegistrationInvitationNotifier,
   EmailVerificationNotifier,
   ActiveCloneRegistry,
+  UploadContentChecks,
 } from '@asciidocollab/domain';
 import { loadConfig, getConfig } from './config';
 import { createRepositories } from './di/repositories';
@@ -61,11 +67,16 @@ import { createStores } from './di/stores';
 import { createServices } from './di/services';
 import { registerPlugins } from './di/plugins';
 import { registerRoutes } from './di/routes';
+import { createAgentContainer } from './di/agent';
+import type { AgentContainer } from './di/agent';
+import { agentSweepsPlugin } from './plugins/agent-sweeps';
 import { createInternalServer } from './internal-server';
 import type { GitCredentialRenewal } from './lib/git-credential-renewal';
 import { createShutdown } from './lib/graceful-shutdown';
 import { provisionDemoProject } from './bootstrap/demo-project';
+import { addPreconfiguredAgentClients } from './bootstrap/preconfigured-agent-clients';
 import { openDatabase } from './bootstrap/database';
+import { API_LOG_REDACT_PATHS, API_LOG_SERIALIZERS } from './lib/log-redaction';
 
 /** Dependency container passed to `buildServer` to wire repositories and services. */
 export interface AppContainer {
@@ -97,6 +108,7 @@ export interface AppContainer {
     auditLog: AuditLogRepository;
     /** Repository for failed sign-in telemetry persistence. */
     authAttemptTelemetry: AuthAttemptTelemetryRepository;
+    expiredRecords: ExpiredRecords;
     /** Repository for password-reset-token persistence. */
     passwordResetToken: PasswordResetTokenRepository;
     /** Repository for email-change-token persistence. */
@@ -119,6 +131,8 @@ export interface AppContainer {
     projectRenderConfig: ProjectRenderConfigRepository;
     /** Repository for the project's shared grammar dictionary. */
     projectDictionary: ProjectDictionaryRepository;
+    /** Repository for the project's agent policy. */
+    projectAgentPolicy: ProjectAgentPolicyRepository;
     /** Repository for per-user, per-document ignored grammar lints. */
     ignoredLint: IgnoredLintRepository;
     /** Repository for review comments/tasks persistence. */
@@ -132,8 +146,8 @@ export interface AppContainer {
     fileStore: ProjectFileStore;
     /** Filesystem-backed store for Yjs collaborative state. */
     yjsStateStore: YjsStateStore;
-    /** Applies content edits to / reads live content from collaborative documents (Yjs source of truth). */
-    collaborativeContentEditor: CollaborativeContentEditor & CollaborativeContentReader;
+    /** Applies content edits to, reads live content from and lands saves in collaborative documents (Yjs source of truth). */
+    collaborativeContentEditor: CollaborativeContentEditor & CollaborativeContentReader & CollaborativeContentWriter & CollaborativeContentSaver;
     /** Applies selection-/regex-aware structured replacements to collaborative documents. */
     structuredCollaborativeEditor: StructuredCollaborativeEditor;
     /** Linear-time (RE2) engine for compiling and matching untrusted user regexes. */
@@ -169,6 +183,8 @@ export interface AppContainer {
     emailVerificationNotifier: EmailVerificationNotifier;
     /** Bounds each user to one clone in flight; shared by every request this server serves. */
     activeCloneRegistry: ActiveCloneRegistry;
+    /** The content checks every binary upload passes: the media-type sniffer and the SVG validator. */
+    uploadChecks: UploadContentChecks;
     /**
      * Store for the encrypted per-project git credential, keyed with the dedicated
      * `git.credentialEncryptionKey` (never the session encryption key). Undefined when no
@@ -199,6 +215,8 @@ export interface AppContainer {
     /** Per-provider signature verification and payload parsing for inbound webhook deliveries. */
     webhookProviderAdapters: WebhookProviderAdapterRegistry;
   };
+  /** The authorization server and agent services; built from the database when not supplied. */
+  agent?: AgentContainer;
 }
 
 /**
@@ -224,7 +242,8 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
     trustProxy: appConfig.api.trustProxy,
     logger: {
       level: 'info',
-      redact: ['req.headers.cookie', 'req.body.password', 'req.body.currentPassword', 'req.body.newPassword', 'req.body.token', 'req.body.email', 'req.body.accountUsername'],
+      redact: [...API_LOG_REDACT_PATHS],
+      serializers: API_LOG_SERIALIZERS,
     },
   });
 
@@ -260,6 +279,42 @@ export async function buildServer(overrides?: Partial<AppContainer>) {
   }
 
   await registerPlugins(app);
+
+  // After the plugins: the container closes this process's agent streams, which a plugin decorates.
+  if (overrides?.agent) {
+    app.decorate('agent', overrides.agent);
+  } else if (app.prisma) {
+    app.decorate(
+      'agent',
+      createAgentContainer({
+        config: appConfig,
+        prisma: app.prisma,
+        streams: app.agentStreams,
+        auditLogs: app.repos.auditLog,
+        members: app.repos.projectMember,
+        systemSettings: app.repos.systemSetting,
+        projects: app.repos.project,
+        fileNodes: app.repos.fileNode,
+        documents: app.repos.document,
+        assets: app.repos.asset,
+        gitRepositories: app.repos.gitRepository,
+        fileStore: app.stores.fileStore,
+        regexEngine: app.stores.regexEngine,
+        events: app.projectEvents,
+        users: app.repos.user,
+        reviews: app.repos.reviewComment,
+        contentWrites: app.repos.contentWrites,
+        gitOperations: app.repos.gitOperation,
+        yjsStateStore: app.stores.yjsStateStore,
+        contentEditor: app.stores.collaborativeContentEditor,
+        renderConfigs: app.repos.projectRenderConfig,
+        uploadChecks: app.services.uploadChecks,
+        onGitOperationQueued: (operation) => app.gitOperationWatcher.watch(operation),
+        projectGit: new GitWorkerProjectGitAccess(app.stores.gitWorkerClient),
+      }),
+    );
+    await app.register(agentSweepsPlugin);
+  }
 
   return app;
 }
@@ -306,6 +361,9 @@ async function start() {
     });
   }
 
+  // Before listening, so that no assistant's first attempt to connect is taken for an unknown program.
+  const stopAddingClients = await addPreconfiguredAgentClients({ seed: app.agent.seedClients, logger: app.log });
+
   await app.listen({ port: appConfig.api.port, host: appConfig.api.host });
 
   const internalServer = await createInternalServer({
@@ -323,7 +381,10 @@ async function start() {
 
   const shutdown = createShutdown({
     servers: [app, internalServer],
-    disconnect: () => prisma.$disconnect(),
+    disconnect: () => {
+      stopAddingClients();
+      return prisma.$disconnect();
+    },
     logger: app.log,
     exit: (code) => process.exit(code),
   });
@@ -343,6 +404,7 @@ declare module 'fastify' {
   interface FastifyInstance {
     config: ReturnType<typeof getConfig>;
     prisma: PrismaClient;
+    agent: AgentContainer;
     repos: {
       user: UserRepository;
       project: ProjectRepository;
@@ -356,6 +418,7 @@ declare module 'fastify' {
       asset: AssetRepository;
       auditLog: AuditLogRepository;
       authAttemptTelemetry: AuthAttemptTelemetryRepository;
+      expiredRecords: ExpiredRecords;
       passwordResetToken: PasswordResetTokenRepository;
       emailChangeToken: EmailChangeTokenRepository;
       userInvitation: UserInvitationRepository;
@@ -369,12 +432,13 @@ declare module 'fastify' {
       reviewReaction: ReviewReactionRepository;
       projectRenderConfig: ProjectRenderConfigRepository;
       projectDictionary: ProjectDictionaryRepository;
+      projectAgentPolicy: ProjectAgentPolicyRepository;
       ignoredLint: IgnoredLintRepository;
     };
     stores: {
       fileStore: ProjectFileStore;
       yjsStateStore: YjsStateStore;
-      collaborativeContentEditor: CollaborativeContentEditor & CollaborativeContentReader;
+      collaborativeContentEditor: CollaborativeContentEditor & CollaborativeContentReader & CollaborativeContentWriter & CollaborativeContentSaver;
       structuredCollaborativeEditor: StructuredCollaborativeEditor;
       regexEngine: RegexEngine;
     /** Reads administrator-provided PDF converter extensions; the only route to that folder. */
@@ -395,6 +459,7 @@ declare module 'fastify' {
       registrationInvitationNotifier: RegistrationInvitationNotifier;
       emailVerificationNotifier: EmailVerificationNotifier;
       activeCloneRegistry: ActiveCloneRegistry;
+      uploadChecks: UploadContentChecks;
       gitCredentialStore: GitCredentialStore | undefined;
       gitCredentialRenewal: GitCredentialRenewal | undefined;
       gitOAuthStateEncryption: SessionEncryption;

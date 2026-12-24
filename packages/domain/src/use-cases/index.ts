@@ -11,6 +11,8 @@ export { ResetPasswordUseCase } from './auth/reset-password';
 export { ChangePasswordUseCase } from './auth/change-password';
 export { RequestPasswordResetUseCase } from './auth/request-password-reset';
 export { LoginUseCase } from './auth/login';
+export { ReauthenticateUseCase } from './auth/reauthenticate';
+export type { ReauthenticateDependencies, ReauthenticateInput } from './auth/reauthenticate';
 export { LogoutUseCase } from './auth/logout';
 export { ListUserProjectsUseCase } from './project/list-user-projects';
 export { UpdateProjectUseCase } from './project/update-project';
@@ -151,6 +153,7 @@ export { SaveDocumentContentUseCase } from './content/save-document-content';
 export { CreateFileUseCase } from './file-tree/create-file';
 export { CreateFolderUseCase } from './file-tree/create-folder';
 export { MoveFileUseCase } from './file-tree/move-file';
+export type { ReferenceWarning } from './file-tree/reference-rewrite';
 export { FindReferencesUseCase } from './content/find-references';
 export type { ReferenceUsage } from './content/find-references';
 export { RenameSymbolUseCase } from './content/rename-symbol';
@@ -180,10 +183,12 @@ export {
   isBinaryFormatPath,
   fitsEditableTextSize,
   documentMimeType,
+  DOCUMENT_MEDIA_TYPES,
   MAX_EDITABLE_TEXT_BYTES,
 } from '../value-objects/files/project-file-kind';
 export type { ProjectFileKind } from '../value-objects/files/project-file-kind';
-export { UploadAssetUseCase } from './content/upload-asset';
+export { UploadAssetUseCase, type UploadContentChecks } from './content/upload-asset';
+export { UploadValidation, ALLOWED_UPLOAD_MEDIA_TYPES, mediaTypeEssence, type UploadValidationDependencies } from './content/upload-validation';
 export { GetAssetContentUseCase } from './content/get-asset-content';
 export { GetAssetContentByPathUseCase } from './content/get-asset-content-by-path';
 export { GetKeyBindingsUseCase } from './settings/get-key-bindings';
@@ -244,3 +249,21 @@ export {
 export { GetIgnoredLintsUseCase } from './grammar/get-ignored-lints';
 export { ReplaceIgnoredLintsUseCase } from './grammar/replace-ignored-lints';
 export { requireDocumentMember, IGNORED_LINT_RESOURCE_TYPE } from './grammar/ignored-lint-authorization';
+export {
+  NotifyUsersUseCase,
+  notificationText,
+  type AgentRevokedCause,
+  type NotificationContent,
+  type NotifyUsersCommand,
+} from './notifications/notify-users';
+export {
+  ListNotificationsUseCase,
+  MarkNotificationsReadUseCase,
+  type ListNotificationsInput,
+  type MarkNotificationsReadInput,
+  type MarkNotificationsReadOutcome,
+  type NotificationPage,
+} from './notifications/notification-centre';
+export * from './agent';
+export * from './sweeps';
+export * from './live';

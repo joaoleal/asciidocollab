@@ -321,9 +321,8 @@ export interface GitReadPort {
    *
    * Adapter contract (implemented later in the worker): `git log`/`git diff --name-only` over
    * `<remote-tracking ref>..HEAD`. When the branch has no remote-tracking ref yet (never fetched or
-   * pushed), degrades gracefully to an empty result (`{incoming: [], changedPaths: []}`-shaped, here
-   * `{outgoing: [], changedPaths: []}`) rather than failing — there is nothing yet to compare
-   * against, which is not itself an error.
+   * pushed), it previews the first push: the commits no remote branch has, and the paths they touch. A
+   * branch without a commit has nothing to push, which is not an error.
    *
    * @param projectId - The project whose outgoing changes to preview.
    * @param input - The branch to preview.

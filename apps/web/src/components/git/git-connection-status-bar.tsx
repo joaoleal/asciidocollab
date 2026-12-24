@@ -465,7 +465,7 @@ export function GitConnectionStatusBar({
           busy={pullPending}
           onClick={onPullClick}
         >
-          {pullPending ? 'Pulling' : 'Pull'}
+          {pullPending ? 'Pulling…' : 'Pull'}
         </Button>
       )}
       {primary === 'push' && (

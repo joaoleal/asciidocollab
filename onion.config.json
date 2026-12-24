@@ -8,7 +8,8 @@
     "infrastructure": "./packages/infrastructure/src",
     "api": "./apps/api/src",
     "web": "./apps/web/src",
-    "collab": "./apps/collab/src"
+    "collab": "./apps/collab/src",
+    "mcp": "./apps/mcp/src"
   },
   "rules": [
     { "from": "asciidoc-core", "allowedImports": [] },
@@ -16,9 +17,10 @@
     { "from": "asciidoc-pdf", "allowedImports": ["asciidoc-core"] },
     { "from": "domain", "allowedImports": ["asciidoc-core", "primitives"] },
     { "from": "shared", "allowedImports": ["asciidoc-core", "primitives"] },
-    { "from": "infrastructure", "allowedImports": ["domain", "shared"] },
+    { "from": "infrastructure", "allowedImports": ["domain", "shared", "primitives"] },
     { "from": "api", "allowedImports": ["domain", "infrastructure", "shared", "primitives"] },
-    { "from": "collab", "allowedImports": ["domain", "infrastructure", "shared"] },
-    { "from": "web", "allowedImports": ["shared", "asciidoc-core", "asciidoc-pdf", "primitives"] }
+    { "from": "collab", "allowedImports": ["domain", "infrastructure", "shared", "primitives"] },
+    { "from": "web", "allowedImports": ["shared", "asciidoc-core", "asciidoc-pdf", "primitives"] },
+    { "from": "mcp", "allowedImports": ["shared"] }
   ]
 }

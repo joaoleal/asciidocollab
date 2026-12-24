@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Slot, Slottable } from "@radix-ui/react-slot";
 import { cva } from "class-variance-authority";
-import { ChevronDown, Loader2, MoreHorizontal } from "lucide-react";
+import { ChevronDown, Ellipsis, Loader2, MoreHorizontal } from "lucide-react";
 import { PRESSED_INDICATOR } from "./pressed-indicator";
 import { Tooltip } from "./tooltip";
 import { useDelayedFlag } from "@/hooks/use-delayed-flag";
@@ -70,7 +70,7 @@ export type ButtonSize = "form" | "toolbar" | "compact";
 export type ButtonVariant = "default" | "destructive" | "outline" | "secondary" | "ghost" | "segment";
 
 /** What pressing a button opens, when it does not simply act. */
-export type ButtonOpens = "menu" | "dialog";
+export type ButtonOpens = "menu" | "panel" | "dialog";
 
 type NativeButtonAttributes = Omit<
   React.ButtonHTMLAttributes<HTMLButtonElement>,
@@ -80,7 +80,7 @@ type NativeButtonAttributes = Omit<
 interface SharedButtonProperties extends NativeButtonAttributes {
   size?: ButtonSize;
   variant?: ButtonVariant;
-  // Shows what pressing does before it is pressed: a menu gets a chevron, a dialog gets "…".
+  // Shows what pressing does before it is pressed: a menu or a panel below the button gets a chevron, a dialog gets three light dots.
   opens?: ButtonOpens;
   // Disables the button and says why, in its tooltip. A button cannot be disabled without a reason.
   disabledReason?: string | null | false;
@@ -101,7 +101,7 @@ interface SharedButtonProperties extends NativeButtonAttributes {
 
 /** A button with visible text. */
 export interface ButtonProperties extends SharedButtonProperties {
-  // The visible text. Never write "…" yourself: `opens="dialog"` adds it.
+  // The visible text. Never write "…" yourself: `opens="dialog"` adds the mark.
   children: React.ReactNode;
   // Shown before the text. The button sets its size.
   icon?: React.ReactElement;
@@ -183,7 +183,7 @@ const ButtonFrame = React.forwardRef<HTMLButtonElement, FrameProperties>(
     const shared = {
       ...rest,
       ...behaviour,
-      ...(opens !== undefined && { "aria-haspopup": opens }),
+      ...(opens !== undefined && { "aria-haspopup": opens === "panel" ? "dialog" as const : opens }),
       ...(pressed !== undefined && { "aria-pressed": pressed }),
       ...(busy && { "aria-busy": true }),
       ...(reason === null && repeatsName && { "aria-describedby": rest["aria-describedby"] }),
@@ -206,15 +206,22 @@ ButtonFrame.displayName = "ButtonFrame";
 
 const SPINNER = <Loader2 className="animate-spin" />;
 
-/** Marks a name that opens a dialog. Hidden from assistive tech, which hears `aria-haspopup` instead. */
-export const OPENS_DIALOG_MARK = "…";
+/** The dialog mark inside a tooltip's text, set apart from the name like the drawn one. */
+const DIALOG_MARK_TEXT = " \u22EF";
+
+/**
+ * Marks a button or menu entry that opens a dialog: three light dots, set apart from the name so they never read as
+ * a name cut short. Hidden from assistive tech, which hears `aria-haspopup` instead.
+ */
+export function OpensDialogMark() {
+  return <Ellipsis aria-hidden="true" data-opens-dialog="" className="h-3.5 w-3.5 shrink-0 opacity-60" />;
+}
 
 /** A button with text, and optionally an icon before it. */
 const Button = React.forwardRef<HTMLButtonElement, ButtonProperties>(
   ({ children, icon, tooltip, collapsible = false, ...properties }, reference) => {
     const { opens, busy } = properties;
     const name = properties["aria-label"] ?? textOf(children).trim();
-    const mark = opens === "dialog" ? OPENS_DIALOG_MARK : "";
     // The spinner waits out short work and then stays a moment, so a quick action never blinks it.
     const spinning = useDelayedFlag(busy === true);
     const shownIcon = spinning ? SPINNER : icon;
@@ -225,7 +232,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProperties>(
         ref={reference}
         aria-label={properties["aria-label"] ?? (collapses ? name : undefined)}
         shape="text"
-        tooltipText={tooltip ?? (name === "" ? "" : `${name}${mark}`)}
+        tooltipText={tooltip ?? (name === "" ? "" : `${name}${opens === "dialog" ? DIALOG_MARK_TEXT : ""}`)}
         repeatsName={tooltip === undefined || tooltip === name}
         child={children}
         renderContent={(slotted) => (
@@ -235,11 +242,18 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProperties>(
                 {shownIcon}
               </span>
             )}
-            <span className={collapses ? "hidden min-w-0 truncate 2xl:inline" : "min-w-0 truncate"}>
-              {slotted}
-              {mark !== "" && <span aria-hidden="true">{mark}</span>}
-            </span>
-            {opens === "menu" && <ChevronDown aria-hidden="true" data-opens-menu="" />}
+            {/* The mark belongs to the visible text, so a button that shows none has no lone dots. */}
+            {slotted !== null && slotted !== undefined && slotted !== "" && (
+              <>
+                <span className={collapses ? "hidden min-w-0 truncate 2xl:inline" : "min-w-0 truncate"}>{slotted}</span>
+                {opens === "dialog" && (
+                  <span className={collapses ? "hidden shrink-0 2xl:inline-flex" : "inline-flex shrink-0"}>
+                    <OpensDialogMark />
+                  </span>
+                )}
+              </>
+            )}
+            {(opens === "menu" || opens === "panel") && <ChevronDown aria-hidden="true" data-opens-menu="" />}
           </>
         )}
       />
@@ -254,7 +268,7 @@ const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProperties>(
     const { opens, busy } = properties;
     const spinning = useDelayedFlag(busy === true);
     const shownIcon = spinning ? SPINNER : (icon ?? <MoreHorizontal />);
-    const needsChevron = opens === "menu" && icon !== undefined;
+    const needsChevron = (opens === "menu" || opens === "panel") && icon !== undefined;
     return (
       <ButtonFrame
         variant="ghost"
@@ -262,7 +276,7 @@ const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProperties>(
         ref={reference}
         aria-label={label}
         shape={needsChevron ? "icon-menu" : "icon"}
-        tooltipText={`${tooltip ?? label}${opens === "dialog" ? OPENS_DIALOG_MARK : ""}`}
+        tooltipText={`${tooltip ?? label}${opens === "dialog" ? DIALOG_MARK_TEXT : ""}`}
         repeatsName={tooltip === undefined || tooltip === label}
         child={children}
         renderContent={() => (

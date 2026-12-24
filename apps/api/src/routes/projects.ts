@@ -18,6 +18,7 @@ import {
 } from "@asciidocollab/domain";
 import { getAuthenticatedUserId } from "../plugins/require-auth";
 import { requestContextFrom } from "../lib/request-context";
+import { projectAgentsSummaryDto } from "../lib/project-agents-summary";
 import { requestLogger } from "../lib/request-logger";
 
 /**
@@ -83,9 +84,10 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
 
     const projectsWithData = await Promise.all(
       result.value.projects.map(async (project) => {
-        const [members, fileNodes] = await Promise.all([
+        const [members, fileNodes, agents] = await Promise.all([
           request.server.repos.projectMember.findByProjectId(project.id),
           request.server.repos.fileNode.findByProjectId(project.id),
+          request.server.agent.summarizeProjectAgents.execute(project.id),
         ]);
         const memberCount = members.length;
         const fileCount = fileNodes.filter((node) => node.type.value === 'file').length;
@@ -113,6 +115,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
           memberCount,
           fileCount,
           role: userMembership?.role.value ?? 'viewer',
+          agents: projectAgentsSummaryDto(agents),
           createdAt: project.createdAt.toISOString(),
           updatedAt: project.updatedAt.toISOString(),
         };
@@ -405,6 +408,7 @@ export async function projectRoutes(app: FastifyInstance): Promise<void> {
       request.server.repos.project,
       request.server.repos.projectMember,
       request.server.repos.auditLog,
+      request.server.agent.endAgentGrant,
       request.server.stores.fileStore,
       request.server.stores.yjsStateStore,
       requestLogger(request),
