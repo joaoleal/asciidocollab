@@ -7,7 +7,7 @@ import type { Browser, Locator, Page } from '@playwright/test';
 import { clickGitAction, openConflictPanel } from '../../helpers/git';
 import { commentOnPassage, ensureCommentsPanelOpen } from '../../helpers/review';
 import { pushChangesTo } from '../teammate';
-import { ASSISTANT, allowAssistantsOnServer, allowSuggestions, assistantAsking, showPublicAddress } from './assistant';
+import { ASSISTANT, REWORDINGS, allowAssistantsOnServer, allowSuggestions, assistantAsking, showPublicAddress } from './assistant';
 import { CAST, PROJECT_NAME, addMember, backstage, clearProjects, fileIdOf, prepareCast, publishSampleProject, remoteFor, settleProject, stageProject, type Person } from './cast';
 import { VIDEO_ROOT } from './recorder';
 import { around, publish, shot, windowOf } from './screens';
@@ -310,12 +310,6 @@ test('themes', async ({ browser }) => {
   await expect(page.getByRole('option').first()).toBeVisible();
   await shot(page, 'themes-completion', { ...panes, width: 1280 - panes.x, height: 480 });
 });
-
-/** What the assistant suggests in the chapter about the first document. */
-const REWORDINGS = [
-  { line: 53, from: 'Do not skip a level.', to: 'Do not skip a level: go from two signs to three, not to four.' },
-  { line: 57, from: 'You never write it by hand.', to: 'It changes by itself when you change a heading.' },
-];
 
 test('assistants', async ({ browser }) => {
   await allowAssistantsOnServer(browser);

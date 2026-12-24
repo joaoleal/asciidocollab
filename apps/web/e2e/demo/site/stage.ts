@@ -226,3 +226,43 @@ export async function comment(actor: Actor, text: string, part: string, body: st
     await expect(page.getByTestId('review-thread-card').filter({ hasText: body })).toBeVisible({ timeout: 15_000 });
   });
 }
+
+/**
+ * Waits until the PDF preview has drawn the current text.
+ *
+ * @param page - The person's page, with the PDF preview open.
+ */
+export async function previewSettled(page: Page): Promise<void> {
+  const preview = page.getByRole('region', { name: 'PDF preview' });
+  await expect(preview.locator('canvas').first()).toBeVisible({ timeout: 90_000 });
+  // The render starts a moment after the last keystroke.
+  await page.waitForTimeout(2500);
+  await expect(preview).not.toHaveAttribute('aria-busy', 'true', { timeout: 90_000 });
+  await page.waitForTimeout(800);
+}
+
+/**
+ * Turns the PDF preview to a page.
+ *
+ * @param page - The person's page, with the PDF preview open.
+ * @param number - The page, counted from 1.
+ */
+export async function turnTo(page: Page, number: number): Promise<void> {
+  await page.getByTestId('pdf-page-jump').fill(String(number));
+  await page.getByTestId('pdf-page-jump').press('Enter');
+  await page.getByTestId('pdf-page-jump').blur();
+  await expect(page.getByTestId('pdf-page-current')).toHaveText(String(number));
+  await page.waitForTimeout(1200);
+}
+
+/**
+ * The part of the PDF preview an edit shows up in.
+ *
+ * @param page - The person's page, with the PDF preview open.
+ * @returns The area.
+ */
+export async function pdfArea(page: Page): Promise<Area> {
+  const box = await page.getByRole('region', { name: 'PDF preview' }).boundingBox();
+  if (!box) throw new Error('No PDF preview is open.');
+  return { x: box.x, y: box.y, width: box.width, height: 330 };
+}

@@ -90,6 +90,7 @@ const WARNINGS = [
   '[aria-label="PDF export diagnostics"]',
   '[class*="border-destructive"]',
   '[class*="bg-destructive/"]',
+  '[role="status"][class*="--warning-bg"]',
 ].join(', ');
 
 /**
@@ -105,7 +106,7 @@ export async function warningsOn(page: Page): Promise<string[]> {
         const box = element.getBoundingClientRect();
         return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight && element.checkVisibility();
       })
-      .map((element) => `${element.className.toString().slice(0, 60)}: ${(element.textContent ?? '').slice(0, 120)}`), WARNINGS)
+      .map((element) => `${element.className.toString().slice(0, 60)}: ${(element.textContent ?? '').slice(0, 300)}`), WARNINGS)
     // The window is between two pages: there is nothing to read, and the next check covers it.
     .catch(() => []);
 }
@@ -293,6 +294,18 @@ export class Actor {
   }
 
   /**
+   * Moves to `target` and shows a click on it without pressing: for a click whose result loads for a
+   * while, made inside the `cut` that follows.
+   *
+   * @param target - Element to point at.
+   */
+  async showClick(target: Locator): Promise<void> {
+    const point = await this.moveTo(target);
+    this.clicks.push({ t: this.clip.now(), ...point });
+    await sleep(random(300, 400));
+  }
+
+  /**
    * Moves to a page coordinate and clicks there.
    *
    * @param point - Where to click, in CSS pixels.
@@ -432,7 +445,7 @@ export class Clip {
     while (running) {
       const cutting = this.at(Date.now()) === null;
       const found = await Promise.all(onScreen.map((actor) => actor.warnings()));
-      if (!cutting) for (const warning of found.flat()) this.seenWarnings.add(warning);
+      if (!cutting) for (const warning of found.flat()) this.seenWarnings.add(`at ${(this.now() / 1000).toFixed(1)} s, ${warning}`);
       await sleep(GUARD_EVERY_MS);
     }
   }

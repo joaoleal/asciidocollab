@@ -27,6 +27,12 @@ export interface Rewording {
   readonly to: string;
 }
 
+/** What the assistant suggests in the chapter about the first document. */
+export const REWORDINGS: readonly Rewording[] = [
+  { line: 53, from: 'Do not skip a level.', to: 'Do not skip a level: go from two signs to three, not to four.' },
+  { line: 57, from: 'You never write it by hand.', to: 'It changes by itself when you change a heading.' },
+];
+
 /** An assistant that waits for a person to allow it. */
 export interface PendingAssistant {
   /** The page it opens in the person's browser. */

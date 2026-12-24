@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -21,8 +22,9 @@ const PASSAGE = [
 ].join('\n');
 
 const FILE = 'sentences.adoc';
-/** The still is converted to `site/ui/img/hero-still.webp` for the home page. */
 const OUT = path.resolve(__dirname, '../../../../../site/video/build');
+/** The still as the home page and the README show it. */
+const PUBLISHED = path.resolve(OUT, '../../ui/img/hero-still.webp');
 
 /**
  * Opens the still's file as one person, in a window the size of the still.
@@ -110,5 +112,8 @@ test('home page still', async ({ browser }) => {
   await wendy.waitForTimeout(600);
 
   mkdirSync(OUT, { recursive: true });
-  await wendy.screenshot({ path: path.join(OUT, 'hero-still.png') });
+  const png = path.join(OUT, 'hero-still.png');
+  await wendy.screenshot({ path: png });
+  // The top of the window: below it are only empty panels.
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-i', png, '-vf', 'crop=iw:iw*760/1600:0:0,scale=1600:-1:flags=lanczos', '-c:v', 'libwebp', '-quality', '82', '-compression_level', '6', PUBLISHED]);
 });
