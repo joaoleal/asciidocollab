@@ -30,14 +30,22 @@
   agent named. The API believes it from the addresses in `ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES` alone, and only to
   count failed authentication and the token endpoint's limit per agent, so one agent whose tokens fail cannot lock the
   others out ([oauth.md](./oauth.md)).
-- A request body is read only after its credential is established: on a session, once its token is the one the
-  session holds or an exchange the API accepted, up to the body limit derived from the instance upload
-  limit; on no session, where only a small `initialize` belongs, up to 1 MiB (`413` past it). A body announced
-  larger than the limit is refused before any of it is read. At most 8 bodies are read at once, 2 from one client
-  address (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`), counted apart for requests on a session and on none.
-  Past them a request waits its turn, its body unread, for up to 5 seconds, addresses taking turns; when none comes, or
-  64 of its address or 512 in all already wait, it answers `429` (its address is at its bound) or `503`, with
-  `Retry-After: 1`.
+- Nothing of a request body is read before the request's token is shown live: on a session, once its token is the one
+  the session holds or an exchange the API accepted; on none, once the exchange its new session will use is accepted. So
+  a bad token costs one counted exchange, and never a place. A token longer than any the API issues (512 characters) is
+  refused here, `401 invalid_token`, and counted. A body on a session is read up to the limit derived from the instance
+  upload limit and must bring at least 32 KiB a second in every 10 seconds; on none, where only a small `initialize`
+  belongs, up to 1 MiB within 10 seconds (`413` past the size, `408` past the time). A body announced larger than its
+  limit is refused before any of it is read.
+- At most 8 bodies are read at once, 4 from one client address and 2 for one person over all their grants
+  (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`, `…_PER_PERSON`), counted apart for requests on a session and on
+  none. Past them a request waits its turn, its body unread, for up to 5 seconds, people taking turns; when none comes,
+  or 32 of its person, 128 of its address or 512 in all already wait, it answers `429` (its address or person is at its
+  bound) or `503`, with `Retry-After: 1`.
+- Sessions are bounded in all, per grant and per person (`ASCIIDOCOLLAB_MCP_MAX_SESSIONS`, `…_PER_GRANT`,
+  `…_PER_PERSON`; 1000, 10 and 50): past any of them an `initialize` answers `503`. The person is the `personId` of the
+  exchange answer, used only to count; an answer without one is refused (`502`).
+- Wherever a client address is counted here, an IPv6 one counts as its /64.
 - Each tool result starts with the `changes` notice when the agent API returned one (US7 scenario 3).
 - A paused grant whose token needs a new exchange answers `503`, never `401`, and its sessions stay.
 - Errors: the agent API's Problem Details become tool errors with `isError: true`, keeping `refusal.reason`.

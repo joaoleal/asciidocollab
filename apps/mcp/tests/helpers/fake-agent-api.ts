@@ -80,8 +80,8 @@ export class FakeAgentApi {
   private readonly revoked = new Set<string>();
   /** The status exchanges are refused with for now, or null. */
   private refusedForNow: 503 | 429 | 403 | null = null;
-  /** The grant each issued MCP token acts under. */
-  private readonly mcpTokens = new Map<string, string>();
+  /** The grant each issued MCP token acts under, and whose it is. */
+  private readonly mcpTokens = new Map<string, { grantId: string; personId: string }>();
   private readonly exchanged = new Map<string, ExchangedRecord>();
   private readonly routes = new Map<string, RouteHandler>();
   private server: Server | undefined;
@@ -129,9 +129,10 @@ export class FakeAgentApi {
    *
    * @param token - The token.
    * @param grantId - The grant it acts under.
+   * @param personId - Whose grant it is; a person of that grant alone by default.
    */
-  issueMcpToken(token: string, grantId: string): void {
-    this.mcpTokens.set(token, grantId);
+  issueMcpToken(token: string, grantId: string, personId = `person-${grantId}`): void {
+    this.mcpTokens.set(token, { grantId, personId });
   }
 
   /**
@@ -236,15 +237,15 @@ export class FakeAgentApi {
       record.status = status;
       response.writeHead(status, { 'content-type': 'application/json', ...extra }).end(JSON.stringify(json));
     };
-    const grantId = this.mcpTokens.get(subject);
-    if (grantId === undefined || this.revoked.has(subject)) return answer(401, { error: 'invalid_token' });
+    const issued = this.mcpTokens.get(subject);
+    if (issued === undefined || this.revoked.has(subject)) return answer(401, { error: 'invalid_token' });
     if (this.refusedForNow !== null) {
       const error = this.refusedForNow === 403 ? 'access_denied' : 'temporarily_unavailable';
       return answer(this.refusedForNow, { error }, this.refusedForNow === 429 ? { 'retry-after': '17' } : {});
     }
     const token = `exchanged-${randomUUID()}`;
-    this.exchanged.set(token, { grantId, subject, expiresAt: Date.now() + this.exchangedLifetimeSeconds * 1000 });
-    return answer(200, { accessToken: token, expiresIn: this.exchangedLifetimeSeconds });
+    this.exchanged.set(token, { grantId: issued.grantId, subject, expiresAt: Date.now() + this.exchangedLifetimeSeconds * 1000 });
+    return answer(200, { accessToken: token, expiresIn: this.exchangedLifetimeSeconds, personId: issued.personId });
   }
 
   /**

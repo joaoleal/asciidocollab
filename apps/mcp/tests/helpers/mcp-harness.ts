@@ -29,9 +29,10 @@ export interface McpHarness {
    *
    * @param grantId - The grant the token acts under.
    * @param token - The token; a fresh one by default.
+   * @param personId - Whose grant it is; a person of that grant alone by default.
    * @returns The agent.
    */
-  agent(grantId: string, token?: string): TestAgent;
+  agent(grantId: string, token?: string, personId?: string): TestAgent;
   /**
    * Connects an agent with the MCP SDK client, every request carrying the token the agent then holds.
    *
@@ -70,6 +71,7 @@ export const TEST_SETTINGS: McpServerSettings = {
   allowedOrigins: [PUBLIC_URL],
   maxSessions: 50,
   maxSessionsPerGrant: 10,
+  maxSessionsPerPerson: 50,
   maxConcurrentRequestsPerSession: 8,
   maxSubscriptionsPerSession: 20,
   sessionIdleMs: 30 * 60_000,
@@ -77,7 +79,7 @@ export const TEST_SETTINGS: McpServerSettings = {
   failedAuthentication: { max: 30, windowMs: 60_000 },
   maxUploadBytes: 1_048_576,
   trustedProxies: [],
-  maxBodyReads: { total: 8, perAddress: 2 },
+  maxBodyReads: { total: 8, perAddress: 4, perPerson: 2 },
 };
 
 /** Holds the MCP server's reading of `/me` until a test lets it go. */
@@ -150,10 +152,10 @@ export async function startMcpHarness(overrides: Partial<McpServerSettings> = {}
     api,
     mcp,
     localUrl,
-    agent(grantId, token) {
+    agent(grantId, token, personId) {
       tokens += 1;
       const agent: TestAgent = { token: token ?? `mcp-token-${tokens}` };
-      api.issueMcpToken(agent.token, grantId);
+      api.issueMcpToken(agent.token, grantId, personId);
       return agent;
     },
     async connect(agent) {

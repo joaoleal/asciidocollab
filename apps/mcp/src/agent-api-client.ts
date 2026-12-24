@@ -91,6 +91,9 @@ export function secondsIn(value: string | null): number | undefined {
 /** The form of a Bearer token (RFC 6750). */
 export const BEARER_TOKEN = /^[\w\-.~+/]+=*$/;
 
+/** The form of a person's id, a UUID or the like. */
+const PERSON_ID = /^[\w-]{1,64}$/;
+
 /** An error code as OAuth words one; anything else is not repeated. */
 const ERROR_CODE = /^[a-z_]{1,64}$/;
 
@@ -107,6 +110,8 @@ interface HeldToken {
   readonly renewAt: number;
   /** SHA-256 of the MCP token it was exchanged for; the MCP token itself is not kept. */
   readonly subjectHash: Buffer;
+  /** Who granted the access, as an opaque id: one person's sessions and requests are counted together by it. */
+  readonly personId: string;
 }
 
 /**
@@ -198,6 +203,15 @@ export class AgentApiSession {
    */
   holdsFor(mcpToken: string): boolean {
     return this.held !== null && this.state.now() < this.held.renewAt && timingSafeEqual(this.held.subjectHash, tokenHash(mcpToken));
+  }
+
+  /**
+   * The person whose grant the token held acts under.
+   *
+   * @returns An opaque id, only to count by; null while no token is held.
+   */
+  get personId(): string | null {
+    return this.held?.personId ?? null;
   }
 
   /**
@@ -345,8 +359,9 @@ export class AgentApiSession {
     }
     const token = answer['accessToken'];
     const expiresIn = answer['expiresIn'];
+    const personId = answer['personId'];
     // A token no header can carry would be repeated in the error of the call that tries to send it.
-    if (typeof token !== 'string' || !BEARER_TOKEN.test(token) || typeof expiresIn !== 'number') {
+    if (typeof token !== 'string' || !BEARER_TOKEN.test(token) || typeof expiresIn !== 'number' || typeof personId !== 'string' || !PERSON_ID.test(personId)) {
       throw new ExchangeRefusedError(response.status, 'invalid_response');
     }
     const lifetime = expiresIn * 1000;
@@ -354,6 +369,7 @@ export class AgentApiSession {
       token,
       renewAt: this.state.now() + (lifetime > TOKEN_RENEWAL_MARGIN_MS ? lifetime - TOKEN_RENEWAL_MARGIN_MS : lifetime / 2),
       subjectHash,
+      personId,
     };
   }
 

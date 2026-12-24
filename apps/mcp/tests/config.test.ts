@@ -16,6 +16,7 @@ describe('the MCP server configuration', () => {
       allowedOrigins: ['https://docs.example.test'],
       maxSessions: 1000,
       maxSessionsPerGrant: 10,
+      maxSessionsPerPerson: 50,
       maxConcurrentRequestsPerSession: 8,
       maxSubscriptionsPerSession: 20,
       sessionIdleMs: 1_800_000,
@@ -23,7 +24,7 @@ describe('the MCP server configuration', () => {
       failedAuthentication: { max: 30, windowMs: 60_000 },
       maxUploadBytes: 20_971_520,
       trustedProxies: [],
-      maxBodyReads: { total: 8, perAddress: 2 },
+      maxBodyReads: { total: 8, perAddress: 4, perPerson: 2 },
     });
     expect(config).toMatchObject({ host: '127.0.0.1', port: 4005, agentApiUrl: 'http://localhost:4000', requestTimeoutMs: 30_000, agentInternalSecret: SECRET });
   });
@@ -37,6 +38,7 @@ describe('the MCP server configuration', () => {
       ASCIIDOCOLLAB_MCP_ALLOWED_ORIGINS: 'https://a.example.test, https://b.example.test',
       ASCIIDOCOLLAB_MCP_MAX_SESSIONS: '5',
       ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_GRANT: '2',
+      ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_PERSON: '4',
       ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION: '3',
       ASCIIDOCOLLAB_MCP_MAX_SUBSCRIPTIONS_PER_SESSION: '4',
       ASCIIDOCOLLAB_MCP_SESSION_IDLE_MS: '60000',
@@ -48,12 +50,14 @@ describe('the MCP server configuration', () => {
       ASCIIDOCOLLAB_MCP_REQUEST_TIMEOUT_MS: '10000',
       ASCIIDOCOLLAB_MCP_MAX_BODY_READS: '6',
       ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS: '3',
+      ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON: '1',
     });
 
     expect(config.server).toMatchObject({
       allowedOrigins: ['https://a.example.test', 'https://b.example.test'],
       maxSessions: 5,
       maxSessionsPerGrant: 2,
+      maxSessionsPerPerson: 4,
       maxConcurrentRequestsPerSession: 3,
       maxSubscriptionsPerSession: 4,
       sessionIdleMs: 60_000,
@@ -61,7 +65,7 @@ describe('the MCP server configuration', () => {
       failedAuthentication: { max: 7, windowMs: 120_000 },
       maxUploadBytes: 1_048_576,
       trustedProxies: ['172.16.103.2', '10.1.0.0/16'],
-      maxBodyReads: { total: 6, perAddress: 3 },
+      maxBodyReads: { total: 6, perAddress: 3, perPerson: 1 },
     });
     expect(config).toMatchObject({ host: '0.0.0.0', port: 4100, agentApiUrl: 'http://api:4000', requestTimeoutMs: 10_000 });
   });

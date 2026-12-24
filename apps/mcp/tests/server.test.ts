@@ -2,6 +2,7 @@ import { Agent, request } from 'node:http';
 import { connect } from 'node:net';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { TEST_INTERNAL_SECRET } from './helpers/fake-agent-api.js';
+import { AGENT_TOKEN_EXCHANGE_MAX_LENGTH } from '@asciidocollab/shared';
 import { startMcpHarness } from './helpers/mcp-harness.js';
 import type { McpHarness, MeGate } from './helpers/mcp-harness.js';
 
@@ -163,17 +164,39 @@ async function announceBody(url: string, headers: Record<string, string>): Promi
 }
 
 /**
- * Starts requests on no session whose bodies never end, one from each address.
+ * Sends a body one byte at a time until the server answers.
+ *
+ * @param url - Where to send it.
+ * @param headers - The request headers.
+ * @returns The status answered, or null when the server hung up first.
+ */
+async function trickle(url: string, headers: Record<string, string>): Promise<number | null> {
+  return new Promise((resolve) => {
+    const outgoing = request(url, { method: 'POST', headers: { ...MCP_POST, ...headers, 'transfer-encoding': 'chunked' } }, (incoming) => {
+      incoming.resume();
+      clearInterval(timer);
+      outgoing.destroy();
+      resolve(incoming.statusCode ?? null);
+    });
+    const timer = setInterval(() => outgoing.write(' '), 20);
+    outgoing.on('error', () => {
+      clearInterval(timer);
+      resolve(null);
+    });
+  });
+}
+
+/**
+ * Starts requests on no session whose bodies never end, one from each address, each of another person.
  *
  * @param h - The harness whose server is called.
  * @param addresses - The client addresses; two of them by default.
  * @returns The open requests, and the statuses they were answered with so far.
  */
 function holdBodies(h: McpHarness, addresses: readonly string[] = ['203.0.113.1', '203.0.113.2']) {
-  const stranger = { ...h.agent(GRANT), token: 'made-up' };
   const answered: number[] = [];
   const held = addresses.map((address) => {
-    const headers = { ...MCP_POST, ...h.authHeaders(stranger), 'x-forwarded-for': address, 'transfer-encoding': 'chunked' };
+    const headers = { ...MCP_POST, ...h.authHeaders(h.agent(GRANT, undefined, `person-${address.replaceAll('.', '-')}`)), 'x-forwarded-for': address, 'transfer-encoding': 'chunked' };
     const outgoing = request(h.localUrl, { method: 'POST', headers }, (response) => {
       answered.push(response.statusCode ?? 0);
       response.resume();
@@ -354,7 +377,7 @@ describe('the MCP server over Streamable HTTP', () => {
     const { client } = await h.connect(h.agent(GRANT));
     const tools = await client.listTools();
 
-    expect([...statuses].toSorted()).toEqual([400, 401]);
+    expect([...statuses]).toEqual([401]);
     expect(tools.tools.length).toBeGreaterThan(0);
     await client.close();
   });
@@ -455,7 +478,7 @@ describe('the MCP server over Streamable HTTP', () => {
 
   it('opens no more sessions for one grant than it allows when many open at once', async () => {
     await h.stop();
-    h = await startMcpHarness({ maxSessionsPerGrant: 2, maxBodyReads: { total: 40, perAddress: 40 } });
+    h = await startMcpHarness({ maxSessionsPerGrant: 2, maxBodyReads: { total: 40, perAddress: 40, perPerson: 40 } });
     meRoute(h);
     slowMe(h);
 
@@ -474,7 +497,7 @@ describe('the MCP server over Streamable HTTP', () => {
 
   it('opens no more sessions for one grant than it allows when their exchanges all answer at once', async () => {
     await h.stop();
-    h = await startMcpHarness({ maxSessionsPerGrant: 2, maxBodyReads: { total: 40, perAddress: 40 } }, meGateFor(20));
+    h = await startMcpHarness({ maxSessionsPerGrant: 2, maxBodyReads: { total: 40, perAddress: 40, perPerson: 40 } }, meGateFor(20));
     meRoute(h);
 
     const opened = Array.from({ length: 20 }, async () => {
@@ -489,9 +512,27 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(h.mcp.sessionCount()).toBe(2);
   });
 
+  it('opens no more sessions for one person than it allows when the exchanges of many grants all answer at once', async () => {
+    await h.stop();
+    h = await startMcpHarness({ maxSessionsPerPerson: 2, maxBodyReads: { total: 40, perAddress: 40, perPerson: 40 } }, meGateFor(20));
+    meRoute(h);
+
+    const statuses = await Promise.all(
+      Array.from({ length: 20 }, async (_, index) => {
+        const agent = h.agent(`550e8400-e29b-41d4-a716-4466554407${String(index).padStart(2, '0')}`, undefined, 'person-greedy');
+        const response = await post(h, h.authHeaders(agent));
+        await response.arrayBuffer();
+        return response.status;
+      }),
+    );
+
+    expect(statuses.filter((status) => status === 200)).toHaveLength(2);
+    expect(h.mcp.sessionCount()).toBe(2);
+  });
+
   it('opens no more sessions in all than it allows when many open at once', async () => {
     await h.stop();
-    h = await startMcpHarness({ maxSessions: 2, maxBodyReads: { total: 40, perAddress: 40 } });
+    h = await startMcpHarness({ maxSessions: 2, maxBodyReads: { total: 40, perAddress: 40, perPerson: 40 } });
     meRoute(h);
     slowMe(h);
 
@@ -589,9 +630,8 @@ describe('the MCP server over Streamable HTTP', () => {
       await h.stop();
       h = await startMcpHarness({ maxUploadBytes: 48 * MiB });
       meRoute(h);
-      const stranger = { ...h.agent(GRANT), token: 'made-up' };
 
-      const streamed = await streamBody(h.localUrl, h.authHeaders(stranger), h.mcp.bodyLimit);
+      const streamed = await streamBody(h.localUrl, h.authHeaders(h.agent(GRANT)), h.mcp.bodyLimit);
 
       expect(streamed.status === 413 || streamed.status === null).toBe(true);
       expect(streamed.sent).toBeLessThan(16 * MiB);
@@ -632,10 +672,13 @@ describe('the MCP server over Streamable HTTP', () => {
 
     it('reads only a few bodies at once from one address, and only so many in all', async () => {
       await h.stop();
-      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 3, perAddress: 2 }, bodyWaitMs: 200 });
+      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 3, perAddress: 2, perPerson: 2 }, bodyWaitMs: 200 });
       meRoute(h);
-      const stranger = { ...h.agent(GRANT), token: 'made-up' };
-      const from = (address: string) => ({ ...h.authHeaders(stranger), 'x-forwarded-for': address });
+      let people = 0;
+      const from = (address: string) => {
+        people += 1;
+        return { ...h.authHeaders(h.agent(GRANT, undefined, `person-${people}`)), 'x-forwarded-for': address };
+      };
       const held = ['203.0.113.1', '203.0.113.1', '203.0.113.2'].map((address) => {
         const outgoing = request(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...from(address), 'transfer-encoding': 'chunked' } });
         outgoing.on('error', () => undefined);
@@ -653,15 +696,16 @@ describe('the MCP server over Streamable HTTP', () => {
       expect([sameAddress, elsewhere, afterwards.status]).toEqual([429, 503, 200]);
     });
 
-    it('has a request wait for a place, and takes turns between addresses however many one has waiting', async () => {
+    it('has a request wait for a place, and takes turns between people however many one has waiting', async () => {
       await h.stop();
-      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 1, perAddress: 1 } });
+      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 1, perAddress: 1, perPerson: 1 } });
       meRoute(h);
       const { held } = holdBodies(h, ['203.0.113.1']);
       await new Promise((resolve) => setTimeout(resolve, 100));
       const order: string[] = [];
       const open = async (address: string): Promise<number> => {
-        const response = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': address }, TOOLS_LIST);
+        const agent = h.agent(GRANT, undefined, `person-${address.replaceAll('.', '-')}`);
+        const response = await post(h, { ...h.authHeaders(agent), 'x-forwarded-for': address }, TOOLS_LIST);
         await response.arrayBuffer();
         order.push(address);
         return response.status;
@@ -680,15 +724,15 @@ describe('the MCP server over Streamable HTTP', () => {
       expect(order.indexOf('203.0.113.2')).toBeLessThan(5);
     });
 
-    it('lets only so many wait for one address, and frees the place of one that leaves', async () => {
+    it('lets only so many wait for one person, and frees the place of one that leaves', async () => {
       await h.stop();
-      h = await startMcpHarness({ maxBodyReads: { total: 1, perAddress: 1 } });
+      h = await startMcpHarness({ maxBodyReads: { total: 1, perAddress: 1, perPerson: 1 } });
       meRoute(h);
       const { held } = holdBodies(h, ['203.0.113.1']);
       await new Promise((resolve) => setTimeout(resolve, 100));
       const headers = h.authHeaders(h.agent(GRANT));
       const leaving = new AbortController();
-      const waiting = Array.from({ length: 64 }, async () =>
+      const waiting = Array.from({ length: 32 }, async () =>
         fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers }, body: JSON.stringify(INITIALIZE), signal: leaving.signal }),
       );
       const left = Promise.allSettled(waiting);
@@ -710,7 +754,7 @@ describe('the MCP server over Streamable HTTP', () => {
 
     it('keeps serving open sessions while requests on no session take every place of theirs', async () => {
       await h.stop();
-      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 2, perAddress: 2 } });
+      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], maxBodyReads: { total: 2, perAddress: 2, perPerson: 2 } });
       meRoute(h);
       const agent = h.agent(GRANT);
       const opened = await post(h, h.authHeaders(agent));
@@ -733,7 +777,7 @@ describe('the MCP server over Streamable HTTP', () => {
       await h.stop();
       h = await startMcpHarness({
         trustedProxies: ['127.0.0.0/8'],
-        maxBodyReads: { total: 2, perAddress: 2 },
+        maxBodyReads: { total: 2, perAddress: 2, perPerson: 2 },
         sessionlessBodyTimeoutMs: 200,
         failedAuthentication: { max: 1, windowMs: 60_000 },
       });
@@ -1170,7 +1214,7 @@ describe('the MCP server over Streamable HTTP', () => {
 
   it('shares one exchange between requests that show a renewed token at once', async () => {
     await h.stop();
-    h = await startMcpHarness({ maxBodyReads: { total: 6, perAddress: 6 } });
+    h = await startMcpHarness({ maxBodyReads: { total: 6, perAddress: 6, perPerson: 6 } });
     meRoute(h);
     const agent = h.agent(GRANT);
     const { client, transport } = await h.connect(agent);
@@ -1304,6 +1348,145 @@ describe('the MCP server over Streamable HTTP', () => {
 
     expect([ended.status, answer.status]).toEqual([200, 404]);
     expect(h.mcp.sessionCount()).toBe(0);
+  });
+
+  describe('against one member, or many addresses, taking every place', () => {
+    it('ends a body on a session that arrives too slowly, counting no failure, while a slow but steady upload is served', async () => {
+      await h.stop();
+      h = await startMcpHarness({ sessionBodyPace: { windowMs: 200, minBytesPerSecond: 10_000 }, failedAuthentication: { max: 1, windowMs: 60_000 } });
+      meRoute(h);
+      const agent = h.agent(GRANT);
+      const { client, transport } = await h.connect(agent);
+      const headers = { ...h.authHeaders(agent), ...onSession(transport.sessionId) };
+
+      const slow = await trickle(h.localUrl, headers);
+      const steady = await new Promise<number | undefined>((resolve, reject) => {
+        const outgoing = request(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers, 'transfer-encoding': 'chunked' } }, (incoming) => {
+          incoming.resume();
+          resolve(incoming.statusCode);
+        });
+        outgoing.once('error', reject);
+        let pieces = 0;
+        const timer = setInterval(() => {
+          pieces += 1;
+          if (pieces < 20) outgoing.write(' '.repeat(2000));
+          else {
+            clearInterval(timer);
+            outgoing.end(JSON.stringify(TOOLS_LIST));
+          }
+        }, 50);
+      });
+
+      expect([slow, steady]).toEqual([408, 200]);
+      await client.close();
+    });
+
+    it('ends a body that came fast at first and then stalls', async () => {
+      await h.stop();
+      h = await startMcpHarness({ sessionBodyPace: { windowMs: 200, minBytesPerSecond: 10_000 } });
+      meRoute(h);
+      const agent = h.agent(GRANT);
+      const { client, transport } = await h.connect(agent);
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        const headers = { ...MCP_POST, ...h.authHeaders(agent), ...onSession(transport.sessionId), 'transfer-encoding': 'chunked' };
+        const outgoing = request(h.localUrl, { method: 'POST', headers }, (incoming) => {
+          incoming.resume();
+          resolve(incoming.statusCode);
+          outgoing.destroy();
+        });
+        outgoing.once('error', reject);
+        outgoing.write(' '.repeat(1_000_000));
+      });
+
+      expect(status).toBe(408);
+      await client.close();
+    });
+
+    it('serves another member, behind the same address too, while one feeds eight slow bodies through several grants', async () => {
+      const sessions: Record<string, string>[] = [];
+      for (let grant = 0; grant < 4; grant += 1) {
+        const agent = h.agent(`550e8400-e29b-41d4-a716-44665544050${grant}`, undefined, 'person-slow');
+        const { transport } = await h.connect(agent);
+        sessions.push({ ...h.authHeaders(agent), ...onSession(transport.sessionId) });
+      }
+      const slow = [...sessions, ...sessions].map(async (headers) => trickle(h.localUrl, headers));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const { client } = await h.connect(h.agent(GRANT));
+
+      const started = Date.now();
+      const tools = await client.listTools();
+      const waited = Date.now() - started;
+      await h.mcp.close();
+      await Promise.all(slow);
+
+      expect(tools.tools.length).toBeGreaterThan(0);
+      expect(waited).toBeLessThan(2000);
+    });
+
+    it('gives a bad token no place and reads none of its body, so junk from many addresses blocks no new connection', async () => {
+      await h.stop();
+      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'] });
+      meRoute(h);
+      const before = h.api.exchanges.length;
+      const junk = await Promise.all(
+        Array.from({ length: 24 }, async (_, index) =>
+          announceBody(h.localUrl, { authorization: `Bearer junk-${index}`, 'x-forwarded-for': `203.0.113.${index % 12}`, 'content-length': '1000' }),
+        ),
+      );
+      const opened = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': '198.51.100.1' });
+
+      expect(new Set(junk)).toEqual(new Set([401]));
+      expect(opened.status).toBe(200);
+      expect(h.api.exchanges.length - before).toBe(25);
+    });
+
+    it('holds no more sessions for one person than allowed, however many grants they gave, while another person opens theirs', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxSessionsPerPerson: 3, maxBodyReads: { total: 40, perAddress: 40, perPerson: 40 } });
+      meRoute(h);
+      slowMe(h);
+
+      const statuses = await Promise.all(
+        Array.from({ length: 12 }, async (_, index) => {
+          const response = await post(h, h.authHeaders(h.agent(`550e8400-e29b-41d4-a716-4466554406${String(index).padStart(2, '0')}`, undefined, 'person-greedy')));
+          const text = await response.text();
+          expect(text + JSON.stringify([...response.headers])).not.toContain('person-greedy');
+          return response.status;
+        }),
+      );
+      const other = await post(h, h.authHeaders(h.agent(GRANT)));
+
+      expect(statuses.filter((status) => status === 200)).toHaveLength(3);
+      expect(statuses.filter((status) => status === 503)).toHaveLength(9);
+      expect(other.status).toBe(200);
+      expect(h.mcp.sessionCount()).toBe(4);
+    });
+
+    it('counts IPv6 clients by their /64, and an IPv4 one written as IPv6 as itself', async () => {
+      await h.stop();
+      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'], failedAuthentication: { max: 1, windowMs: 60_000 } });
+      const statuses: number[] = [];
+      for (const address of ['2001:db8:1:2::1', '2001:db8:1:2:ffff::9', '2001:db8:1:3::1', '192.0.2.1', '::ffff:192.0.2.1', '::ffff:192.0.2.2']) {
+        const response = await post(h, { authorization: 'Bearer junk', 'x-forwarded-for': address });
+        statuses.push(response.status);
+      }
+
+      expect(statuses).toEqual([401, 429, 401, 401, 429, 401]);
+      expect(h.api.exchanges.map((exchange) => exchange.forwardedFor)).toEqual(['2001:db8:1:2::1', '2001:db8:1:3::1', '192.0.2.1', '::ffff:192.0.2.2']);
+    });
+
+    it('refuses a token longer than any issued itself, as a counted failure', async () => {
+      await h.stop();
+      h = await startMcpHarness({ failedAuthentication: { max: 1, windowMs: 60_000 } });
+      const long = { authorization: `Bearer ${'x'.repeat(AGENT_TOKEN_EXCHANGE_MAX_LENGTH + 1)}` };
+
+      const refused = await post(h, long);
+      const again = await post(h, long);
+
+      expect([refused.status, again.status]).toEqual([401, 429]);
+      expect(refused.headers.get('www-authenticate')).toContain('error="invalid_token"');
+      expect(h.api.exchanges).toEqual([]);
+    });
   });
 
   it('answers its health check without credentials', async () => {

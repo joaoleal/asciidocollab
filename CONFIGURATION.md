@@ -1062,15 +1062,21 @@ refused. `docker/` sets it to Caddy's fixed address, and the API's address to `h
 
 The largest request body it takes is the base64 size of the upload limit plus 64 KiB, and at least 4 MiB.
 
-That body limit applies only on a session whose token it holds or the API just exchanged: it checks the credential
-before reading a body, and reads at most 1 MiB of one that opens no session yet. A body is held in memory whole while
-it is read, so it reads at most `ASCIIDOCOLLAB_MCP_MAX_BODY_READS` (8) at once, and
-`ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS` (2) from one client address; past either it answers `503` or `429`
-with `Retry-After`. Bodies that open no session yet have places of their own, as many again, and must arrive within
-10 seconds, so a caller without a valid token can't hold up open sessions. With the default 20 MiB uploads this
-bounds the bodies it buffers to about 230 MiB.
+It checks the token before it reads any of a body, and reads at most 1 MiB of a request that opens a session. A body is
+held in memory whole while it is read, so these settings limit how many it reads at once:
 
-Its limits (sessions, sessions per grant, requests in progress, subscriptions, idle time, stream age, failed
+| Variable                                       | Default | Purpose                                                              |
+|------------------------------------------------|---------|----------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS`             | `8`     | Bodies read at once, in all                                          |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS` | `4`     | From one client address (for IPv6, one /64)                          |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON`  | `2`     | For one person, over all their connections; less than one address    |
+| `ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_PERSON`    | `50`    | Sessions one person holds open, over all their connections           |
+
+Past a body limit a request waits up to 5 seconds, then gets `503` or `429` with `Retry-After`. Requests that open a
+session have places of their own, as many again. A body on a session must bring at least 32 KiB a second, or it gets
+`408`. With the default 20 MiB uploads this bounds the bodies it buffers to about 230 MiB.
+
+Its limits (sessions, sessions per grant and per person, requests in progress, subscriptions, idle time, stream age, failed
 authentications, bodies read at once) are listed with their defaults in `.env.example`.
 
 It names the assistant's address, the one it counts failures under, in `X-Forwarded-For` on every call to the API.

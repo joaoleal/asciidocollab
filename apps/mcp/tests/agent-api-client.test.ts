@@ -204,9 +204,11 @@ describe('AgentApiClient', () => {
   });
 
   it.each([
-    ['a token no header can carry', 200, { accessToken: 'leaky-token\nx', expiresIn: 300 }],
+    ['a token no header can carry', 200, { accessToken: 'leaky-token\nx', expiresIn: 300, personId: 'p1' }],
     ['an error that holds the token', 401, { error: 'bad token leaky-token' }],
-    ['no lifetime', 200, { accessToken: 'leaky-token' }],
+    ['no lifetime', 200, { accessToken: 'leaky-token', personId: 'p1' }],
+    ['no person', 200, { accessToken: 'leaky-token', expiresIn: 300 }],
+    ['a person that is no id', 200, { accessToken: 'leaky-token', expiresIn: 300, personId: 'ana@example.test' }],
   ])('never words a token in an error when the exchange answers with %s', async (_what, status, body) => {
     const answering = createServer((_request, response) => {
       response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));

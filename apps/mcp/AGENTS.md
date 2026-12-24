@@ -31,20 +31,22 @@ from the exchange ends no session, since the token may only have run out. A sess
 refuses the exchanged token within its life and no newer one is held: access was revoked. A session that only listens
 learns that from the agent event stream (`accessEnded` in `src/server.ts`).
 
-**Bounded.** Sessions in total and per grant, requests in progress per session, subscriptions per session, idle time,
-stream age (two hours at most), failed authentications per address (a request naming no session counts as one), bodies
-read at once (in all and per address), and the request body (derived from the instance upload limit by `bodyLimitFor`)
-are all limits in `src/config.ts`. An open that has not registered its session yet holds its place in the session limits
-(in total from the start, for its grant from the moment the exchange names the grant) until it registers, fails or
-closes, so opens running at once cannot pass them. A body is read only once the credential is established: a request on
-a session is admitted first, and one on no session (an `initialize`, whose token is exchanged after it is read) is read
-to 1 MiB at most, from places of its own, so a caller without a live token cannot make the server buffer large bodies. A
-request with no place free for its body waits up to 5 seconds (64 per address, 512 in all, addresses taking turns), then
-gets `429` or `503`. A bad token costs one exchange, and an address has no more exchanges under way than the failures it
-has left; the rest wait their turn. A live token naming an unknown session gets `404` and is no failure, since every
-client does that after a restart; those have a count of their own, 20 times the failures allowed, then `429`.
-Subscriptions share one agent event stream per project; a stream that ends while no exchanged token is held waits for
-the next request's credentials.
+**Bounded.** Sessions in total, per grant and per person, requests in progress per session, subscriptions per session,
+idle time, stream age (two hours at most), failed authentications per address (a request naming no session counts as
+one), bodies read at once (in all, per address and per person), and the request body (derived from the instance upload
+limit by `bodyLimitFor`) are all limits in `src/config.ts`. An open that has not registered its session yet holds its
+place in the session limits (in total, for its grant and for its person) until it registers, fails or closes, so opens
+running at once cannot pass them. No body is read, and no place for one given, before the token is shown live: a request
+on a session is admitted first, and the token of one on no session is exchanged first, an exchange its session then
+uses; that body, an `initialize`, is read to 1 MiB and 10 seconds at most, from places of its own. A body on a session
+must bring 32 KiB a second in every 10 seconds, or gets `408`. A request with no place free for its body waits up to 5
+seconds (32 per person, 128 per address, 512 in all, people taking turns), then gets `429` or `503`. The person is the
+`personId` of the exchange answer: only to count by, never shown to an assistant or logged. Addresses are counted by
+`addressKey` (`src/client-address.ts`): an IPv6 one by its /64. A bad token costs one exchange, and an address has no
+more exchanges under way than the failures it has left; the rest wait their turn. A live token naming an unknown session
+gets `404` and is no failure, since every client does that after a restart; those have a count of their own, 20 times
+the failures allowed, then `429`. Subscriptions share one agent event stream per project; a stream that ends while no
+exchanged token is held waits for the next request's credentials.
 
 **Client address.** Failures are counted, and the API told, under the first `X-Forwarded-For` entry only when the
 peer connects from an address in `trustedProxies` (Caddy's fixed one in `docker/`); from anyone else, under the

@@ -148,6 +148,7 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
     },
     maxSessions: { doc: 'Sessions open at once.', format: positive, default: 1000, env: 'ASCIIDOCOLLAB_MCP_MAX_SESSIONS' },
     maxSessionsPerGrant: { doc: 'Sessions one grant may hold.', format: positive, default: 10, env: 'ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_GRANT' },
+    maxSessionsPerPerson: { doc: 'Sessions one person may hold, over all their grants.', format: positive, default: 50, env: 'ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_PERSON' },
     maxConcurrentRequestsPerSession: {
       doc: 'Requests in progress per session.',
       format: positive,
@@ -193,8 +194,14 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
     maxBodyReadsPerAddress: {
       doc: 'Request bodies read at once from one client address.',
       format: positive,
-      default: 2,
+      default: 4,
       env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS',
+    },
+    maxBodyReadsPerPerson: {
+      doc: 'Request bodies read at once for one person, over all their grants and sessions.',
+      format: positive,
+      default: 2,
+      env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON',
     },
     requestTimeoutMs: {
       doc: 'Longest agent-interface call, in ms.',
@@ -222,6 +229,7 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       allowedOrigins: listed.length === 0 ? [publicUrl] : listed,
       maxSessions: config.get('maxSessions'),
       maxSessionsPerGrant: config.get('maxSessionsPerGrant'),
+      maxSessionsPerPerson: config.get('maxSessionsPerPerson'),
       maxConcurrentRequestsPerSession: config.get('maxConcurrentRequestsPerSession'),
       maxSubscriptionsPerSession: config.get('maxSubscriptionsPerSession'),
       sessionIdleMs: config.get('sessionIdleMs'),
@@ -229,7 +237,7 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       failedAuthentication: { max: config.get('failedAuthMax'), windowMs: config.get('failedAuthWindowMs') },
       maxUploadBytes: config.get('maxUploadBytes'),
       trustedProxies: config.get('trustedProxies'),
-      maxBodyReads: { total: config.get('maxBodyReads'), perAddress: config.get('maxBodyReadsPerAddress') },
+      maxBodyReads: { total: config.get('maxBodyReads'), perAddress: config.get('maxBodyReadsPerAddress'), perPerson: config.get('maxBodyReadsPerPerson') },
     },
   };
 }
