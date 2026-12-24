@@ -41,7 +41,7 @@ test('a project starts with agents off; its owner allows suggestions, and turnin
       const policy = await required('read the policy', await page.request.get(`${API_URL}/projects/${bookId}/agent-policy`));
       expect(stringAt(policy, 'mode')).toBe('DISABLED');
       await page.goto(`/dashboard/projects/${bookId}`);
-      await expect(page.getByTestId('agent-policy-chip')).toContainText('Agents: off');
+      await expect(page.getByTestId('project-agents-button')).toHaveAccessibleName('Agents: off');
     });
 
     await test.step('the owner allows suggestions in the AI agents section', async () => {
@@ -79,7 +79,7 @@ test('a project starts with agents off; its owner allows suggestions, and turnin
         const refused = await editorPage.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'ALLOWED' } });
         expect(refused.status()).toBe(403);
         await editorPage.goto(`/dashboard/projects/${bookId}`);
-        await expect(editorPage.getByTestId('agent-policy-chip')).toContainText('Agents: suggest only');
+        await expect(editorPage.getByTestId('project-agents-button')).toHaveAccessibleName('Agents: suggest only');
       } finally {
         await editorContext.close();
       }

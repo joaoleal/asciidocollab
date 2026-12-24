@@ -3,6 +3,7 @@ import * as React from 'react';
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { Check, Dot } from 'lucide-react';
 import { cn } from '@/lib/utilities';
+import { OpensDialogMark } from './button';
 import { OVERLAY_MOTION } from './motion';
 
 const DropdownMenu = DropdownMenuPrimitive.Root;
@@ -42,7 +43,7 @@ const DropdownMenuItem = React.forwardRef<
   React.ComponentRef<typeof DropdownMenuPrimitive.Item>,
   Omit<React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item>, 'title'> & {
     inset?: boolean;
-    // Says the entry opens a dialog rather than acting at once: adds "…" after its text.
+    // Says the entry opens a dialog rather than acting at once: adds the dialog mark after its text.
     opens?: 'dialog';
     // Secondary text at the end of the entry, such as the markup it writes.
     hint?: string;
@@ -59,7 +60,11 @@ const DropdownMenuItem = React.forwardRef<
     ) : (
       <>
         {children}
-        {opens === 'dialog' && <span aria-hidden="true">…</span>}
+        {opens === 'dialog' && (
+          <span className="ml-2 inline-flex">
+            <OpensDialogMark />
+          </span>
+        )}
         <Hint text={hint} />
       </>
     )}

@@ -126,6 +126,7 @@ export function ProjectCard({
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
+                  opens="dialog"
                   onSelect={(event) => {
                     // Suppress the menu's own dismissal so it cannot race the dialog for focus,
                     // then close the menu explicitly. Without the second step the menu stays

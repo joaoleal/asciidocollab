@@ -2,7 +2,7 @@
 
 import { useCallback, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Bot, Plug, ShieldOff } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Plug, ShieldOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -242,19 +242,45 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button size="compact" variant="outline" onClick={() => setShowProjects((shown) => !shown)} aria-expanded={showProjects}>
-          {showProjects ? "Hide its projects" : "Show its projects"}
+        <Button
+          size="compact"
+          variant="outline"
+          icon={showProjects ? <ChevronDown /> : <ChevronRight />}
+          tooltip={showProjects ? "Hide the projects it can work in" : "Show the projects it can work in"}
+          onClick={() => setShowProjects((shown) => !shown)}
+          aria-expanded={showProjects}
+        >
+          Projects
         </Button>
-        <Button size="compact" variant="outline" onClick={() => setShowActivity((shown) => !shown)} aria-expanded={showActivity}>
-          {showActivity ? "Hide its activity" : "Show its activity"}
+        <Button
+          size="compact"
+          variant="outline"
+          icon={showActivity ? <ChevronDown /> : <ChevronRight />}
+          tooltip={showActivity ? "Hide what it is doing and did lately" : "Show what it is doing and did lately"}
+          onClick={() => setShowActivity((shown) => !shown)}
+          aria-expanded={showActivity}
+        >
+          Activity
         </Button>
         {!revoked && (
-          <Button size="compact" variant="outline" opens="dialog" onClick={() => setDialog("narrow")}>
-            Narrow
+          <Button
+            size="compact"
+            variant="outline"
+            opens="dialog"
+            tooltip="Take away permissions, projects, paths or time. Giving something back needs a new consent."
+            onClick={() => setDialog("narrow")}
+          >
+            Reduce access
           </Button>
         )}
         {grant.state === "ACTIVE" && (
-          <Button size="compact" variant="outline" busy={busy === "pause"} onClick={() => void change("pause")}>
+          <Button
+            size="compact"
+            variant="outline"
+            tooltip="Stop it for now. It keeps its access, and works again when you resume it."
+            busy={busy === "pause"}
+            onClick={() => void change("pause")}
+          >
             Pause
           </Button>
         )}
@@ -264,7 +290,13 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
           </Button>
         )}
         {!revoked && (
-          <Button size="compact" variant="outline" opens="dialog" onClick={() => setConfirmRevoke(true)}>
+          <Button
+            size="compact"
+            variant="outline"
+            opens="dialog"
+            tooltip="End its access for good. Using it again needs a new connection."
+            onClick={() => setConfirmRevoke(true)}
+          >
             Revoke
           </Button>
         )}
@@ -449,7 +481,7 @@ export function ConnectedAgentsSection() {
               Show more agents
             </Button>
           )}
-          <Button variant="destructive" disabledReason={revokeAllReason} onClick={() => setConfirmAll(true)}>
+          <Button variant="destructive" opens="dialog" disabledReason={revokeAllReason} onClick={() => setConfirmAll(true)}>
             Revoke all
           </Button>
         </div>

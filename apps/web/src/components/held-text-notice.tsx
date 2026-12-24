@@ -47,7 +47,7 @@ export function HeldTextNotice({ userId }: HeldTextNoticeProperties) {
           <span>{explain(held)}</span>
           {held.state !== 'waiting' && <CopyTextButton getText={() => readHeldText(held.id)} />}
           {held.state === 'blocked' && (
-            <Button size="compact" variant="outline" onClick={() => setDiscarding(held)}>Discard text</Button>
+            <Button size="compact" variant="outline" opens="dialog" onClick={() => setDiscarding(held)}>Discard text</Button>
           )}
           {held.state === 'deleted' && (
             <Button size="compact" variant="outline" onClick={() => discardHeldText(held.id)}>Dismiss</Button>

@@ -47,15 +47,16 @@ test('an agent’s first request shows to people already on the page, and it lea
     // The browser's clock is settable from here on, so ten minutes need not pass for real.
     await context.clock.install();
     const projects = await context.newPage();
-    const agentButton = page.getByRole('button', { name: '1 agent active' });
+    const agentsButton = page.getByTestId('project-agents-button');
+    const agentButton = page.getByRole('button', { name: 'Agents: suggest only, 1 active' });
     const waiting = page.getByTestId('review-queue-count').first();
     const bookCard = projects.locator('.group', { has: projects.getByRole('link', { name: bookName, exact: true }) });
     const mark = page.getByTestId('agent-activity-marker');
 
     await test.step('a person has the project and the project list open, with no agent active', async () => {
       await page.goto(`/dashboard/projects/${bookId}`);
-      await expect(page.getByTestId('agent-policy-chip')).toContainText('Agents: suggest only');
-      await expect(waiting).toHaveAccessibleName('Waiting for review: 0');
+      await expect(agentsButton).toHaveAccessibleName('Agents: suggest only');
+      await expect(waiting).toHaveCount(0);
       await expect(page.getByText('install.adoc').first()).toBeVisible();
       await expect(agentButton).toHaveCount(0);
       await projects.goto('/dashboard');
@@ -78,13 +79,13 @@ test('an agent’s first request shows to people already on the page, and it lea
       expect(read.status).toBe(200);
       await expect(mark).toBeVisible({ timeout: SHOWS_WITHIN_MS });
       await expect(mark).toHaveAccessibleName(new RegExp(String.raw`${clientName} for .+ \(reading\)`));
-      // Reading asks nobody for a decision, so the count people see stays at zero.
-      await expect(waiting).toHaveAccessibleName('Waiting for review: 0');
+      // Reading asks nobody for a decision, so nothing is offered for review.
+      await expect(waiting).toHaveCount(0);
     });
 
     await test.step('the header list names the agent, whom it acts for and what it does', async () => {
       await agentButton.click();
-      const list = page.getByTestId('project-agent-list');
+      const list = page.getByTestId('project-agents-panel');
       await expect(list.getByText(new RegExp(`${clientName} for .+`))).toBeVisible();
       await expect(list.getByText(/install\.adoc/)).toBeVisible();
       for (const action of ['Pause', 'Disconnect']) await expect(list.getByRole('button', { name: action })).toBeVisible();

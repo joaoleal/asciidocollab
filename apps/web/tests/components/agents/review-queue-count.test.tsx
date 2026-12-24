@@ -79,12 +79,19 @@ function renderCount(ui: React.ReactElement): void {
 }
 
 describe('ReviewQueueCount', () => {
-  it('shows how many items wait for a decision, zero included, in its accessible name too', async () => {
-    const fetchMock = serve(count(0));
+  it('says how many items wait for a decision', async () => {
+    const fetchMock = serve(count(2));
     renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
-    const button = await screen.findByRole('button', { name: /Waiting for review: 0/ });
-    expect(button).toHaveTextContent('0');
+    expect(await screen.findByRole('button', { name: 'Waiting for review: 2' })).toHaveTextContent('2 to review');
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/projects/p1/review-queue/count');
+  });
+
+  it('takes no room while nothing waits', async () => {
+    serve(count(0));
+    renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: /Waiting for review/ })).toBeNull();
   });
 
   it('says the count is unknown when the server answers an error, not stuck on loading', async () => {
@@ -100,13 +107,13 @@ describe('ReviewQueueCount', () => {
   });
 
   it('counts again when agent work or the policy changes, and after a reconnect', async () => {
-    const fetchMock = serve(count(0), count(1), count(0), count(2));
+    const fetchMock = serve(count(3), count(1), count(0), count(2));
     renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
-    await screen.findByRole('button', { name: /Waiting for review: 0/ });
+    await screen.findByRole('button', { name: /Waiting for review: 3/ });
     act(() => eventHandlers.onAgentWorkChanged?.());
     await screen.findByRole('button', { name: /Waiting for review: 1/ });
     act(() => eventHandlers.onAgentPolicyChanged?.());
-    await screen.findByRole('button', { name: /Waiting for review: 0/ });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Waiting for review/ })).toBeNull());
     act(() => eventHandlers.onConnected?.());
     await screen.findByRole('button', { name: /Waiting for review: 2/ });
     expect(fetchMock).toHaveBeenCalledTimes(4);
@@ -136,9 +143,9 @@ describe('ReviewQueueCount', () => {
   });
 
   it('says nothing waits when the queue is empty', async () => {
-    serve(count(0), { ok: true, status: 200, json: async () => ({ entries: [], total: 0, nextCursor: null }) });
+    serve(count(1), { ok: true, status: 200, json: async () => ({ entries: [], total: 0, nextCursor: null }) });
     renderCount(<ReviewQueueCount projectId="p1" size="compact" />);
-    fireEvent.click(await screen.findByRole('button', { name: /Waiting for review: 0/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Waiting for review: 1/ }));
     expect(await screen.findByText('Nothing waits for a decision.')).toBeInTheDocument();
   });
 
@@ -154,9 +161,9 @@ describe('ReviewQueueCount', () => {
   });
 
   it('counts again when a suggestion comes or goes', async () => {
-    serve(count(0), count(1));
+    serve(count(2), count(1));
     renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
-    await screen.findByRole('button', { name: /Waiting for review: 0/ });
+    await screen.findByRole('button', { name: /Waiting for review: 2/ });
     act(() => eventHandlers.onReviewItemsChanged?.({ type: 'review-items-changed', documentId: 'd1' }));
     await screen.findByRole('button', { name: /Waiting for review: 1/ });
   });

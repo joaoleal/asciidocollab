@@ -509,7 +509,7 @@ describe('GitConnectionStatusBar compact actions keep their accessible names', (
     );
     expect(screen.getByRole('menuitem', { name: 'Preview push' })).toBeInTheDocument();
     const commit = screen.getByRole('button', { name: 'Commit' });
-    expect(tooltipOf(commit)).toBe('Commit…');
+    expect(tooltipOf(commit)).toBe('Commit ⋯');
   });
 
   test('Push and Pull keep their count-bearing accessible names', () => {

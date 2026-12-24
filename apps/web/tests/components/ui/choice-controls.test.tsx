@@ -316,7 +316,7 @@ describe('DropdownMenuItem', () => {
       </DropdownMenu>,
     );
     const rename = screen.getByRole('menuitem', { name: 'Rename' });
-    expect(rename).toHaveTextContent('Rename…');
+    expect(rename.querySelector('[data-opens-dialog]')).not.toBeNull();
     expect(rename).toHaveAttribute('aria-haspopup', 'dialog');
     expect(screen.getByRole('menuitem', { name: 'Collapse all' })).toHaveTextContent(/^Collapse all$/);
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toHaveAttribute('href', '/settings');

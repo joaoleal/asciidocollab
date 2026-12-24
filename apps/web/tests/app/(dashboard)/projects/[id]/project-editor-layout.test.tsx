@@ -240,7 +240,7 @@ describe('ProjectEditorLayout', () => {
       ],
     });
     render(<ProjectEditorLayout {...defaultProps} />);
-    expect(screen.getByRole('button', { name: '1 agent active' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Agents: .*1 active$/ })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Waiting for review: 2' })).toBeInTheDocument();
     expect(await screen.findByTestId('node-install.adoc')).toHaveAttribute('data-agents', 'Writer');
     expect(screen.getByTestId('node-other.adoc')).not.toHaveAttribute('data-agents');

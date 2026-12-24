@@ -89,7 +89,7 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
       await expect(tree('draft.adoc')).toHaveCount(0, { timeout: 15_000 });
       await page.goto('/dashboard/account?section=agents');
       const card = page.getByRole('listitem', { name: clientName });
-      await card.getByRole('button', { name: 'Show its activity' }).click();
+      await card.getByRole('button', { name: 'Activity', exact: true }).click();
       await expect(card.getByRole('list', { name: 'What it did' }).getByText('Agent Deleted File').first()).toBeVisible();
     });
 

@@ -63,7 +63,7 @@ test('an agent past its limit is paused, everything it proposed is declined at o
     });
 
     await test.step('the account shows its use of the limit and what it did', async () => {
-      await card.getByRole('button', { name: 'Show its activity' }).click();
+      await card.getByRole('button', { name: 'Activity', exact: true }).click();
       await expect(card).toContainText(`${LIMIT} of ${LIMIT} (${bookName})`);
       const activity = card.getByRole('list', { name: 'What it did' });
       await expect(activity.getByText('Agent Proposed Changes').first()).toBeVisible();
@@ -98,7 +98,7 @@ test('an agent past its limit is paused, everything it proposed is declined at o
       await card.getByRole('button', { name: /^Narrow/ }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('checkbox', { name: 'Suggest changes and comment' }).uncheck();
-      await dialog.getByRole('button', { name: 'Narrow', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Reduce access', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       const narrowed = await propose([0]);
       expect(narrowed.status, narrowed.text).toBe(403);

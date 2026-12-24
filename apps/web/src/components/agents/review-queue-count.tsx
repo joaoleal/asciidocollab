@@ -1,79 +1,58 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ClipboardCheck } from "lucide-react";
 import { ReviewQueueDialog } from "@/components/agents/review-queue-dialog";
 import { Button } from "@/components/ui/button";
-import { useFileTreeEvents } from "@/hooks/use-file-tree-events";
-import { reviewQueueApi } from "@/lib/api/review-queue";
+import { useReviewQueueTotal, type ReviewQueueTotal } from "@/hooks/use-review-queue-total";
+
+/** Props of the button that opens what waits for review. */
+interface ReviewQueueButtonProperties {
+  /** How many items wait. */
+  total: ReviewQueueTotal;
+  /** The row it sits in: the editor header's toolbar, or the review panel's compact header. */
+  size: "toolbar" | "compact";
+  /** Opens the list. */
+  onOpen: () => void;
+}
+
+/**
+ * Says how many suggestions and agent actions wait for a decision, and opens them. It shows only when there is
+ * something to decide, or when the count could not be read and there may be.
+ */
+export function ReviewQueueButton({ total, size, onOpen }: ReviewQueueButtonProperties) {
+  if (total === null || total === 0) return null;
+  return (
+    <Button
+      size={size}
+      variant={size === "toolbar" ? "outline" : "ghost"}
+      opens="dialog"
+      icon={<ClipboardCheck />}
+      aria-label={`Waiting for review: ${total}`}
+      tooltip="Suggested changes and agent actions waiting for a decision"
+      data-testid="review-queue-count"
+      onClick={onOpen}
+    >
+      {total === "unknown" ? "To review" : `${total} to review`}
+    </Button>
+  );
+}
 
 /** Props of the review count. */
 interface ReviewQueueCountProperties {
   /** The project whose waiting items are counted. */
   projectId: string;
-  /** The row it sits in: the editor header's toolbar, or the review panel's compact header. */
+  /** The row it sits in. */
   size: "toolbar" | "compact";
 }
 
-/**
- * Counts the open suggestions and pending actions waiting for a decision, in the project header and the
- * review panel, and opens every one of them in one click. It counts again whenever a suggestion, an
- * agent's work or the project's agent policy changes.
- *
- * @param props - The project and the size of the row it sits in.
- * @returns The count button and the list it opens.
- */
+/** The review button with its own count and list, for a view that shows nothing else about agents. */
 export function ReviewQueueCount({ projectId, size }: ReviewQueueCountProperties) {
-  const [total, setTotal] = useState<number | "unknown" | null>(null);
+  const total = useReviewQueueTotal(projectId);
   const [open, setOpen] = useState(false);
-  const latest = useRef(0);
-
-  const count = useCallback(async () => {
-    // Only the newest answer counts, so an old read landing late never replaces a newer one.
-    const request = ++latest.current;
-    try {
-      const answer = await reviewQueueApi.count(projectId);
-      if (request === latest.current) setTotal(answer.total);
-    } catch {
-      if (request === latest.current) setTotal("unknown");
-    }
-  }, [projectId]);
-
-  useEffect(() => {
-    void count();
-  }, [count]);
-
-  useFileTreeEvents(projectId, {
-    onAgentWorkChanged: () => void count(),
-    onReviewItemsChanged: () => void count(),
-    onAgentPolicyChanged: () => void count(),
-    onConnected: () => void count(),
-  });
-
-  let shown = "…";
-  let spoken = "counting";
-  if (total === "unknown") {
-    shown = "?";
-    spoken = "unknown";
-  } else if (total !== null) {
-    shown = String(total);
-    spoken = shown;
-  }
-
   return (
     <>
-      <Button
-        size={size}
-        variant="ghost"
-        opens="dialog"
-        icon={<ClipboardCheck />}
-        aria-label={`Waiting for review: ${spoken}`}
-        tooltip="Suggested changes and agent actions waiting for a decision"
-        data-testid="review-queue-count"
-        onClick={() => setOpen(true)}
-      >
-        {shown}
-      </Button>
+      <ReviewQueueButton total={total} size={size} onOpen={() => setOpen(true)} />
       {open && <ReviewQueueDialog projectId={projectId} onClose={() => setOpen(false)} />}
     </>
   );

@@ -78,16 +78,19 @@ describe('Button', () => {
     expect(button.querySelector('[data-opens-menu]')).not.toBeNull();
   });
 
-  test('marks a button that opens a dialog with an ellipsis that is not part of its name', () => {
+  test('marks a button that opens a dialog with dots that are not part of its name or its text', () => {
     render(<Button opens="dialog">Commit</Button>);
     const button = screen.getByRole('button', { name: 'Commit' });
     expect(button).toHaveAttribute('aria-haspopup', 'dialog');
-    expect(button).toHaveTextContent('Commit…');
+    expect(button.querySelector('[data-opens-dialog]')).not.toBeNull();
+    expect(button.textContent).toBe('Commit');
   });
 
-  test('draws no ellipsis on a button that shows no text', () => {
+  test('draws no dots on a button that shows no text', () => {
     render(<Button opens="dialog" icon={<svg />} aria-label="Notices">{null}</Button>);
-    expect(screen.getByRole('button', { name: 'Notices' }).textContent).toBe('');
+    const button = screen.getByRole('button', { name: 'Notices' });
+    expect(button.textContent).toBe('');
+    expect(button.querySelector('[data-opens-dialog]')).toBeNull();
   });
 
   test('leaves a plain action without either mark', () => {
@@ -101,7 +104,7 @@ describe('Button', () => {
   test('shows its name as the tooltip by default, without announcing it twice', async () => {
     render(<Button opens="dialog">Commit</Button>);
     const button = screen.getByRole('button', { name: 'Commit' });
-    expect(await tooltipOf(button)).toBe('Commit…');
+    expect(await tooltipOf(button)).toBe('Commit ⋯');
     expect(button).not.toHaveAttribute('aria-describedby');
   });
 
@@ -213,7 +216,7 @@ describe('IconButton', () => {
   test('uses its label as name and tooltip', async () => {
     render(<IconButton label="Delete" icon={<Trash2 />} opens="dialog" />);
     const button = screen.getByRole('button', { name: 'Delete' });
-    expect(await tooltipOf(button)).toBe('Delete…');
+    expect(await tooltipOf(button)).toBe('Delete ⋯');
   });
 
   test('falls back to the "more" dots, themselves a menu cue, when it opens a menu without an icon', () => {

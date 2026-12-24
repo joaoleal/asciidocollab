@@ -147,7 +147,7 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
       const { data } = await agentsApi.narrowGrant(grant.id, change);
       onNarrowed(data, change.projects?.length ?? grant.projectCount);
     } catch (error_) {
-      setError(agentFailureMessage(error_, "narrow this agent"));
+      setError(agentFailureMessage(error_, "reduce its access"));
       setSaving(false);
     }
   }
@@ -160,7 +160,7 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
       }}
       icon={ShieldMinus}
       size="lg"
-      title={`Narrow what ${grant.agentName} may do`}
+      title={`Reduce what ${grant.agentName} may do`}
       description="Clear what it should lose. It takes effect at once; giving something back needs a new consent."
       error={error}
       footer={
@@ -169,7 +169,7 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
             Cancel
           </Button>
           <Button busy={saving} disabledReason={reason} onClick={() => void save()}>
-            Narrow
+            Reduce access
           </Button>
         </>
       }

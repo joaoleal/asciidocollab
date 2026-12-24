@@ -193,7 +193,7 @@ describe('ConnectedAgentsSection', () => {
       },
     });
     const writer = await writerCard();
-    fireEvent.click(within(writer).getByRole('button', { name: 'Show its projects' }));
+    fireEvent.click(within(writer).getByRole('button', { name: 'Projects' }));
     fireEvent.click(await within(writer).findByRole('button', { name: 'Show more of its projects' }));
     const search = within(writer).getByLabelText('Search its projects');
     fireEvent.change(search, { target: { value: 'b' } });
@@ -297,7 +297,7 @@ describe('ConnectedAgentsSection', () => {
     const fetchMock = serve();
     render(<ConnectedAgentsSection />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
-    fireEvent.click(within(writer).getByRole('button', { name: 'Show its projects' }));
+    fireEvent.click(within(writer).getByRole('button', { name: 'Projects' }));
     expect(await within(writer).findByText('Book')).toBeInTheDocument();
     expect(callsTo(fetchMock, '/auth/me/agents/g1/projects')[0].searchParams.get('coverage')).toBe('all');
     fireEvent.change(within(writer).getByLabelText('Search its projects'), { target: { value: 'bo' } });
@@ -310,7 +310,7 @@ describe('ConnectedAgentsSection', () => {
     serve({ '/auth/me/agents/g1/projects': async () => json({ error: 'Not found' }, 404) });
     const { unmount } = render(<ConnectedAgentsSection />);
     let writer = await screen.findByRole('listitem', { name: 'Writer' });
-    fireEvent.click(within(writer).getByRole('button', { name: 'Show its projects' }));
+    fireEvent.click(within(writer).getByRole('button', { name: 'Projects' }));
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/Could not load its projects/);
     expect(within(writer).queryByText(/Loading its projects/)).not.toBeInTheDocument();
     unmount();
@@ -322,7 +322,7 @@ describe('ConnectedAgentsSection', () => {
     });
     render(<ConnectedAgentsSection />);
     writer = await screen.findByRole('listitem', { name: 'Writer' });
-    fireEvent.click(within(writer).getByRole('button', { name: 'Show its projects' }));
+    fireEvent.click(within(writer).getByRole('button', { name: 'Projects' }));
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/offline/);
   });
 });
@@ -362,7 +362,7 @@ const projects: Route = async (url) =>
 
 /** Opens the dialog that narrows the first agent, with its projects read. */
 async function openNarrowing(): Promise<HTMLElement> {
-  fireEvent.click(within(await writerCard()).getByRole('button', { name: /^Narrow/ }));
+  fireEvent.click(within(await writerCard()).getByRole('button', { name: /^Reduce access/ }));
   const dialog = await screen.findByRole('dialog');
   await within(dialog).findByRole('checkbox', { name: 'Articles' });
   return dialog;
@@ -403,7 +403,7 @@ describe('an agent’s activity', () => {
           : json(PAGE),
     });
     const writer = await writerCard();
-    fireEvent.click(within(writer).getByRole('button', { name: 'Show its activity' }));
+    fireEvent.click(within(writer).getByRole('button', { name: 'Activity' }));
     expect(await within(writer).findByText('Now reading docs/intro.adoc in Book')).toBeInTheDocument();
     expect(within(writer).getByText('12 of 500 (Book)')).toBeInTheDocument();
     expect(within(writer).getByText('at most 200')).toBeInTheDocument();
@@ -423,7 +423,7 @@ describe('an agent’s activity', () => {
   ])('says so when %s, not stuck on loading', async (_case, route) => {
     serve({ [PATH]: route });
     const writer = await writerCard();
-    fireEvent.click(within(writer).getByRole('button', { name: 'Show its activity' }));
+    fireEvent.click(within(writer).getByRole('button', { name: 'Activity' }));
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/Could not load its activity/);
     expect(within(writer).queryByText(/Loading its activity/)).toBeNull();
   });
@@ -438,7 +438,7 @@ describe('taking access away from an agent', () => {
       [PATH]: async () => json({ data: { ...GRANT, scopes: ['files:read'], expiresAt: '2027-02-01T23:59:59.000Z' } }),
     });
     const dialog = await openNarrowing();
-    const save = within(dialog).getByRole('button', { name: 'Narrow' });
+    const save = within(dialog).getByRole('button', { name: 'Reduce access' });
     expect(save).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Suggest changes and comment' }));
     fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Articles' }));
@@ -458,7 +458,7 @@ describe('taking access away from an agent', () => {
     });
     const dialog = await openNarrowing();
     fireEvent.change(within(dialog).getByLabelText(/Only these paths/), { target: { value: 'docs/**\n\n images/** ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Narrow' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reduce access' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(bodyTo(fetchMock, PATH)).toEqual({ paths: ['docs/**', 'images/**'] });
   });
@@ -466,7 +466,7 @@ describe('taking access away from an agent', () => {
   it('does not let every permission, project or path go', async () => {
     serve({ '/auth/me/agents/g1/projects': projects });
     const dialog = await openNarrowing();
-    const save = within(dialog).getByRole('button', { name: 'Narrow' });
+    const save = within(dialog).getByRole('button', { name: 'Reduce access' });
     fireEvent.click(within(dialog).getByRole('checkbox', { name: 'docs/**' }));
     expect(tooltipOf(save)).toMatch(/Keep at least one path/);
     fireEvent.click(within(dialog).getByRole('checkbox', { name: 'docs/**' }));
@@ -484,17 +484,17 @@ describe('taking access away from an agent', () => {
     serve({ '/auth/me/agents/g1/projects': projects, [PATH]: route });
     const dialog = await openNarrowing();
     fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Read files' }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Narrow' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Could not narrow this agent/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reduce access' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Could not reduce its access/);
   });
 
   it('says its projects could not be read, and still narrows the rest', async () => {
     serve({ '/auth/me/agents/g1/projects': async () => json({}, 500) });
-    fireEvent.click(within(await writerCard()).getByRole('button', { name: /^Narrow/ }));
+    fireEvent.click(within(await writerCard()).getByRole('button', { name: /^Reduce access/ }));
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Could not load its projects/);
     fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Read files' }));
-    expect(within(dialog).getByRole('button', { name: 'Narrow' })).not.toHaveAttribute('aria-disabled', 'true');
+    expect(within(dialog).getByRole('button', { name: 'Reduce access' })).not.toHaveAttribute('aria-disabled', 'true');
   });
 });
 

@@ -6,9 +6,7 @@ import { resolveRenderAttributes, type CreateAnchorInput, type CreateSuggestionI
 import { PanelGroup, Panel, PanelResizeHandle } from 'react-resizable-panels';
 import { Button, IconButton } from '@/components/ui/button';
 import { ResizeHandle } from '@/components/ui/resize-handle';
-import { AgentPolicyChip } from '@/components/agents/agent-policy-chip';
-import { ProjectAgentList } from '@/components/agents/project-agent-list';
-import { ReviewQueueCount } from '@/components/agents/review-queue-count';
+import { ProjectAgents } from '@/components/agents/project-agents';
 import { agentsByFile } from '@/components/file-tree/agent-activity-marker';
 import { useActiveAgents } from '@/hooks/use-active-agents';
 import { BackButton } from '@/components/back-button';
@@ -537,9 +535,7 @@ export function ProjectEditorLayout({
           )}
         </div>
         <div className="flex min-w-0 items-center gap-2">
-          <AgentPolicyChip projectId={projectId} />
-          <ProjectAgentList projectId={projectId} state={activeAgents} />
-          <ReviewQueueCount projectId={projectId} size="toolbar" />
+          <ProjectAgents projectId={projectId} state={activeAgents} canManage={canManage} />
           <NonLiveIndicator active={nonLive} />
           <GitToolbar git={git} canEdit={canEdit} />
           <div className="flex items-center gap-1 shrink-0 border-l pl-2">
