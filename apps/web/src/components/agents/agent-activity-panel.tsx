@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type { AgentActivityEntryDto, AgentActivityPageDto } from "@asciidocollab/shared";
 import { agentActivityWords } from "@/components/agents/agent-activity-words";
 import { agentFailureMessage } from "@/components/agents/agent-failure-message";
 import { Button } from "@/components/ui/button";
+import { Pressable } from "@/components/ui/pressable";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select } from "@/components/ui/select";
 import { agentsApi, type OwnAgentGrant } from "@/lib/api/agents";
@@ -37,19 +39,45 @@ function wordsOf({ action, operation }: AgentActivityEntryDto): string {
 }
 
 /** Why it happened: a code such as `QUOTA` in lower case, a person's own words as they wrote them. */
-function reasonOf(reason: string): string {
+function reasonOf({ reason }: AgentActivityEntryDto): string | null {
+  if (reason === null || reason === "USER") return null;
   return /^[A-Z_]+$/.test(reason) ? reason.toLowerCase().replaceAll("_", " ") : reason;
 }
 
-/** The day and minute, with the year only where it is not this one; the full time is in the tooltip. */
-function shortTime(at: Date): string {
-  const year = at.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
-  return at.toLocaleString([], { year, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+/** The day a row is listed under: today, yesterday, or the date, with the year only where it is not this one. */
+function dayOf(at: Date): string {
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (at.toDateString() === today.toDateString()) return "Today";
+  if (at.toDateString() === yesterday.toDateString()) return "Yesterday";
+  const year = at.getFullYear() === today.getFullYear() ? undefined : "numeric";
+  return at.toLocaleDateString([], { year, weekday: "long", month: "long", day: "numeric" });
 }
 
-const ACTORS: Readonly<Record<AgentActivityEntryDto["by"], string>> = { agent: "Agent", user: "You", system: "Automatic" };
+/** Groups entries, already newest first, by the day they happened. */
+function byDay(entries: readonly AgentActivityEntryDto[]): { day: string; entries: AgentActivityEntryDto[] }[] {
+  const days: { day: string; entries: AgentActivityEntryDto[] }[] = [];
+  for (const entry of entries) {
+    const day = dayOf(new Date(entry.at));
+    const last = days.at(-1);
+    if (last?.day === day) last.entries.push(entry);
+    else days.push({ day, entries: [entry] });
+  }
+  return days;
+}
 
-const COLUMNS = ["When", "What", "File", "Project", "By"];
+/** The file's name and where it is. The name comes first, so a long folder path never pushes it out of sight. */
+function placeOf({ path, request, projectName }: AgentActivityEntryDto): { name: string; where: string | null } {
+  if (path === null) return request === null ? { name: projectName ?? "—", where: null } : { name: request, where: projectName };
+  const slash = path.lastIndexOf("/");
+  const where = [projectName, slash > 0 ? path.slice(0, slash) : null].filter((part) => part !== null);
+  return { name: path.slice(slash + 1), where: where.length === 0 ? null : where.join(" · ") };
+}
+
+const ACTORS: Readonly<Record<AgentActivityEntryDto["by"], string>> = { agent: "The agent", user: "You", system: "Automatic" };
+
+/** Who did it, said in a row only when it was not the agent. */
+const BY: Readonly<Record<AgentActivityEntryDto["by"], string | null>> = { agent: null, user: "by you", system: "automatically" };
 
 type Shown = "changes" | "all";
 
@@ -58,24 +86,77 @@ const SHOWN_OPTIONS: { value: Shown; label: string }[] = [
   { value: "all", label: "Everything, also reads and sign-ins" },
 ];
 
-/** One recorded action as a table row. File names and reasons are shown as plain text. */
-function ActivityRow({ entry }: { entry: AgentActivityEntryDto }) {
-  const at = new Date(entry.at);
+/** Everything recorded about one action, wrapped and never cut off. */
+function ActivityDetails({ entry }: { entry: AgentActivityEntryDto }) {
+  const facts: [string, string | null][] = [
+    ["When", new Date(entry.at).toLocaleString()],
+    ["Who", ACTORS[entry.by]],
+    ["Project", entry.projectName],
+    ["File", entry.path],
+    ["Request", entry.request],
+    ["Reason", reasonOf(entry)],
+  ];
   return (
-    <tr className="border-b align-top last:border-0">
-      <td className="whitespace-nowrap px-2 py-1 text-muted-foreground">
-        <time dateTime={entry.at} title={at.toLocaleString()}>
-          {shortTime(at)}
-        </time>
-      </td>
-      <td className="px-2 py-1">
-        {wordsOf(entry)}
-        {entry.reason !== null && <span className="block break-words text-muted-foreground">{reasonOf(entry.reason)}</span>}
-      </td>
-      <td className="break-words px-2 py-1">{entry.path ?? "—"}</td>
-      <td className="break-words px-2 py-1">{entry.projectName ?? "—"}</td>
-      <td className="whitespace-nowrap px-2 py-1 text-muted-foreground">{ACTORS[entry.by]}</td>
-    </tr>
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
+      {facts.map(([name, value]) =>
+        value === null ? null : (
+          <Fragment key={name}>
+            <dt className="text-muted-foreground">{name}</dt>
+            <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</dd>
+          </Fragment>
+        ),
+      )}
+    </dl>
+  );
+}
+
+/**
+ * One recorded action: a row that cuts long names and reasons off and opens to show them whole. File names
+ * and reasons are shown as plain text.
+ */
+function ActivityRow({ entry }: { entry: AgentActivityEntryDto }) {
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const { name, where } = placeOf(entry);
+  const note = [BY[entry.by], reasonOf(entry)].filter((part) => part !== null).join(": ");
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <>
+      <tr className="relative border-t align-top hover:bg-muted/40">
+        <td className="whitespace-nowrap py-2.5 pl-3 text-muted-foreground">
+          <time dateTime={entry.at}>{new Date(entry.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
+        </td>
+        <td className="px-3 py-2.5">
+          <Pressable
+            className="grid w-full gap-x-3 gap-y-1 after:absolute after:inset-0 sm:grid-cols-2"
+            aria-expanded={open}
+            aria-controls={open ? detailsId : undefined}
+            onClick={() => setOpen(!open)}
+          >
+            <span className="min-w-0">
+              <span className="block truncate">{wordsOf(entry)}</span>
+              {note !== "" && <span className="block truncate text-xs text-muted-foreground">{note}</span>}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate">{name}</span>
+              {where !== null && <span className="block truncate text-xs text-muted-foreground">{where}</span>}
+            </span>
+          </Pressable>
+        </td>
+        <td className="py-3 pr-3 text-muted-foreground">
+          <Chevron className="ml-auto h-4 w-4" aria-hidden="true" />
+        </td>
+      </tr>
+      {open && (
+        <tr id={detailsId}>
+          <td colSpan={3} className="px-3 pb-3 pt-1">
+            <div className="rounded-md bg-muted/40 p-3">
+              <ActivityDetails entry={entry} />
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
@@ -147,7 +228,7 @@ export function AgentActivityPanel({ grant }: AgentActivityPanelProperties) {
             <dd>{`at most ${suggestionsPerProposal}`}</dd>
           </dl>
           <div className="overflow-hidden rounded-md border">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2">
               <span role="status" className="text-muted-foreground">
                 {entries.length < total ? `Newest ${entries.length.toLocaleString()} of ${total.toLocaleString()}` : `${total.toLocaleString()} recorded`}
               </span>
@@ -158,22 +239,32 @@ export function AgentActivityPanel({ grant }: AgentActivityPanelProperties) {
             {entries.length === 0 ? (
               <p className="px-3 py-2 text-muted-foreground">{show === "all" ? "Nothing recorded yet." : "It has changed nothing yet."}</p>
             ) : (
-              <ScrollArea className="max-h-80 overflow-x-auto" tabIndex={0} role="region" aria-label="What it did, scrollable">
-                <table className="w-full min-w-[32rem] text-left text-xs" aria-label="What it did">
-                  <thead className="sticky top-0 z-10 bg-muted">
+              <ScrollArea className="max-h-[28rem]" tabIndex={0} role="region" aria-label="What it did, scrollable">
+                <table className="w-full table-fixed text-left text-sm" aria-label="What it did">
+                  <colgroup>
+                    <col className="w-20" />
+                    <col />
+                    <col className="w-9" />
+                  </colgroup>
+                  <thead className="sr-only">
                     <tr>
-                      {COLUMNS.map((column) => (
-                        <th key={column} scope="col" className="px-2 py-1 font-medium">
-                          {column}
-                        </th>
-                      ))}
+                      <th scope="col">Time</th>
+                      <th scope="col">What and where</th>
+                      <th scope="col">Details</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {entries.map((entry) => (
-                      <ActivityRow key={entry.id} entry={entry} />
-                    ))}
-                  </tbody>
+                  {byDay(entries).map(({ day, entries: ofDay }) => (
+                    <tbody key={day}>
+                      <tr>
+                        <th scope="rowgroup" colSpan={3} className="sticky top-0 z-10 bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                          {day}
+                        </th>
+                      </tr>
+                      {ofDay.map((entry) => (
+                        <ActivityRow key={entry.id} entry={entry} />
+                      ))}
+                    </tbody>
+                  ))}
                 </table>
               </ScrollArea>
             )}

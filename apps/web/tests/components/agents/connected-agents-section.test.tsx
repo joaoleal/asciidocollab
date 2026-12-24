@@ -400,6 +400,7 @@ function entry(id: string, more: object = {}) {
   projectName: 'Book',
   operation: null,
   path: 'docs/intro.adoc',
+  request: null,
   reason: null,
   ...more,
   };
@@ -467,6 +468,14 @@ async function openDeclining(): Promise<HTMLElement> {
   return screen.findByRole('dialog');
 }
 
+/** Noon some days ago, on the clock of whoever runs the test. */
+function noon(daysAgo: number): string {
+  const day = new Date();
+  day.setHours(12, 0, 0, 0);
+  day.setDate(day.getDate() - daysAgo);
+  return day.toISOString();
+}
+
 describe('an agent’s activity', () => {
   const PATH = '/auth/me/agents/g1/activity';
   const PAGE = {
@@ -495,14 +504,13 @@ describe('an agent’s activity', () => {
     expect(within(writer).getByText('12 of 500 (Book)')).toBeInTheDocument();
     expect(within(writer).getByText('at most 200')).toBeInTheDocument();
     const table = within(writer).getByRole('table', { name: 'What it did' });
-    const cells = (row: number) => within(within(table).getAllByRole('row')[row]).getAllByRole('cell').map(({ textContent }) => textContent);
-    expect(within(table).getAllByRole('columnheader').map(({ textContent }) => textContent)).toEqual(['When', 'What', 'File', 'Project', 'By']);
-    expect(cells(1).slice(1)).toEqual(['Proposed changes', 'docs/intro.adoc', 'Book', 'Agent']);
-    expect(cells(2).slice(1)).toEqual(['Pauseduser', '—', '—', 'You']);
+    const rows = () => within(table).getAllByRole('button').map((button) => button.closest('tr')?.textContent ?? '');
+    expect(rows()[0]).toMatch(/Proposed changesintro\.adocBook · docs$/);
+    expect(rows()[1]).toMatch(/Pausedby you—$/);
     expect(within(writer).getByText('Newest 2 of 3')).toBeInTheDocument();
     fireEvent.click(within(writer).getByRole('button', { name: 'Show older activity' }));
-    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(4));
-    expect(cells(3)[1]).toBe('Searched');
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(rows()[2]).toMatch(/SearchedBook$/);
     expect(within(writer).getByText('3 recorded')).toBeInTheDocument();
     expect(within(writer).getByText('Now reading docs/intro.adoc in Book')).toBeInTheDocument();
   });
@@ -522,11 +530,45 @@ describe('an agent’s activity', () => {
     const writer = await writerRow();
     openTab(writer, 'Activity');
     expect(await within(writer).findByText('Suggestion rejected')).toBeInTheDocument();
-    expect(within(writer).getByText('It depends on Ada.')).toBeInTheDocument();
+    expect(within(writer).getByText('by you: It depends on Ada.')).toBeInTheDocument();
     expect(within(writer).queryByText(/REPLACE/)).toBeNull();
     pickOption(within(writer).getByRole('combobox', { name: 'What to show' }), 'Everything, also reads and sign-ins');
     expect(await within(writer).findByText('Read file')).toBeInTheDocument();
     expect(shown).toEqual(['changes', 'all']);
+  });
+
+  it('opens a row to show a long path and a long reason whole', async () => {
+    const path = `${'installation-and-configuration/'.repeat(6)}troubleshooting.adoc`;
+    const reason = `First line.\n${'Because it repeats the chapter before. '.repeat(20)}end`;
+    serve({ [PATH]: async () => only({ action: 'agent.suggestion_rejected', by: 'user', path, reason }) });
+    const writer = await writerRow();
+    openTab(writer, 'Activity');
+    const row = await within(writer).findByRole('button', { name: /^Suggestion rejected/ });
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    expect(within(writer).getByText('troubleshooting.adoc')).toBeInTheDocument();
+    expect(within(writer).queryByText(path)).toBeNull();
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(fact(writer, 'File')).toHaveTextContent(path);
+    expect(fact(writer, 'Reason').textContent).toBe(reason);
+    expect(fact(writer, 'Who')).toHaveTextContent('You');
+    fireEvent.click(row);
+    expect(within(writer).queryByText(path)).toBeNull();
+  });
+
+  it('lists the newest day first, each under its own heading, and says what a request asked for', async () => {
+    const data = [
+      entry('e1', { at: noon(0), action: 'agent.pending_action_rejected', by: 'user', path: null, request: 'Deletes old-notes.adoc' }),
+      entry('e2', { at: noon(0) }),
+      entry('e3', { at: noon(1), by: 'system' }),
+      entry('e4', { at: '2019-03-04T12:00:00.000Z' }),
+    ];
+    serve({ [PATH]: async () => json({ ...PAGE, data, total: 4, nextCursor: null }) });
+    const writer = await writerRow();
+    openTab(writer, 'Activity');
+    expect(await within(writer).findByText('Deletes old-notes.adoc')).toBeInTheDocument();
+    expect(within(writer).getAllByRole('rowheader').map(({ textContent }) => textContent)).toEqual(['Today', 'Yesterday', expect.stringContaining('2019')]);
+    expect(within(writer).getByText('automatically')).toBeInTheDocument();
   });
 
   it.each<[string, Route]>([

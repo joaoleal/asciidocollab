@@ -17,9 +17,11 @@ export interface AgentActivityEntryDto {
   projectName: string | null;
   /** The kind of read, such as `search`, or null. */
   operation: string | null;
-  /** The file it was about, or null. */
+  /** The file it was about, or null when there is none or it is gone. */
   path: string | null;
-  /** Why it was refused or paused, or null. */
+  /** What the agent asked a person to decide, in one line, or null. Untrusted plain text. */
+  request: string | null;
+  /** Why it was refused, rejected or paused, or null. */
   reason: string | null;
 }
 

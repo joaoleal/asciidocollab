@@ -394,7 +394,7 @@ describe('GET /auth/me/agents/:grantId/activity', () => {
 
   it('answers a page and goes on from its cursor', async () => {
     const at = new Date('2026-12-20T11:00:00.000Z');
-    const entry = { id: 'e1', action: 'agent.read', at, by: 'agent', projectId: ProjectId.create(PROJECT_ID), projectName: 'Book', operation: 'file', path: 'a.adoc', reason: null };
+    const entry = { id: 'e1', action: 'agent.read', at, by: 'agent', projectId: ProjectId.create(PROJECT_ID), projectName: 'Book', operation: 'file', path: 'a.adoc', request: null, reason: null };
     listActivity.mockResolvedValue({
       success: true,
       value: { items: [entry], total: 80, next: { page: 2, until }, now: [], mostOpenSuggestions: { projectName: 'Book', count: 3 } },
@@ -404,7 +404,7 @@ describe('GET /auth/me/agents/:grantId/activity', () => {
     expect(response.statusCode).toBe(200);
     const body = response.json();
     expect(body).toEqual({
-      data: [{ id: 'e1', action: 'agent.read', at: at.toISOString(), by: 'agent', projectName: 'Book', operation: 'file', path: 'a.adoc', reason: null }],
+      data: [{ id: 'e1', action: 'agent.read', at: at.toISOString(), by: 'agent', projectName: 'Book', operation: 'file', path: 'a.adoc', request: null, reason: null }],
       total: 80,
       nextCursor: expect.any(String),
       now: [],

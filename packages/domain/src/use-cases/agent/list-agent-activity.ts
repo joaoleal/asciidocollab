@@ -12,14 +12,22 @@ import { AgentGrantNotFoundError } from '../../errors/agent/agent-grant-not-foun
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import type { AgentGrantRepository } from '../../ports/agent/agent-grant.repository';
 import type { StreamRegistry } from '../../ports/events/stream-registry';
+import type { PendingActionRepository } from '../../ports/agent/pending-action.repository';
+import type { DocumentRepository } from '../../ports/file-tree/document.repository';
+import type { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
+import type { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import type { ProjectRepository } from '../../ports/project/project.repository';
 import type { AgentWaitingItemsRepository } from '../../ports/review/agent-waiting-items.repository';
 import type { Clock } from '../../ports/time/clock';
 import type { Result } from '../../types/result';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
+import { DocumentId } from '../../value-objects/ids/document-id';
+import { PendingActionId } from '../../value-objects/ids/pending-action-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { AGENT_ACTIVITY_WINDOW_MS } from '../../value-objects/live/journal-retention';
+import { reviewItemFile } from './agent-review-support';
+import { agentPath } from './agent-read-support';
 import type { ActiveProjectAgentRow, ListActiveProjectAgentsUseCase } from './list-active-project-agents';
 import { AGENT_PAGE_MAX } from './list-granted-projects';
 
@@ -42,6 +50,14 @@ export interface ListAgentActivityDependencies {
   readonly grants: Pick<AgentGrantRepository, 'findById'>;
   /** Project names. */
   readonly projects: Pick<ProjectRepository, 'findById'>;
+  /** Whether the user still belongs to a project, before anything in it is looked up. */
+  readonly members: Pick<ProjectMemberRepository, 'findByCompositeKey'>;
+  /** The documents that decided suggestions were in. */
+  readonly documents: Pick<DocumentRepository, 'findById'>;
+  /** The files of those documents. */
+  readonly fileNodes: Pick<FileNodeRepository, 'findById'>;
+  /** What the agent asked a person to decide. */
+  readonly pendingActions: Pick<PendingActionRepository, 'findById'>;
   /** Everything recorded. */
   readonly auditLogs: Pick<AuditLogRepository, 'findWithFilters'>;
   /** Which projects the agent listens to. */
@@ -95,9 +111,11 @@ export interface AgentActivityEntry {
   readonly projectName: string | null;
   /** The kind of read, such as `search`, or null. */
   readonly operation: string | null;
-  /** The file it was about, or null. */
+  /** The file it was about, or null when there is none, or it is gone and was not recorded. */
   readonly path: string | null;
-  /** Why it was refused or paused, or null. */
+  /** What the agent asked a person to decide, in one line such as `Deletes a.adoc`, or null. */
+  readonly request: string | null;
+  /** Why it was refused, rejected or paused, or null. */
   readonly reason: string | null;
 }
 
@@ -131,6 +149,14 @@ export interface AgentActivityPage {
   readonly now: readonly AgentNow[];
   /** Where it has the most suggestions waiting, or null when none waits; read on the first page only. */
   readonly mostOpenSuggestions: AgentMostOpenSuggestions | null;
+}
+
+/** What an entry was about. */
+interface Subject {
+  /** The file, or null. */
+  readonly path: string | null;
+  /** The request a person decided, or null. */
+  readonly request: string | null;
 }
 
 /**
@@ -185,8 +211,10 @@ export class ListAgentActivityUseCase {
       { page, limit },
     );
     const names = new Map<string, string | null>();
+    const subjects = new Map<string, Subject>();
     const items: AgentActivityEntry[] = [];
     for (const entry of found.items) {
+      const subject = await this.subjectOf(entry, input.userId, subjects);
       items.push({
         id: entry.id.value,
         action: entry.action,
@@ -195,7 +223,8 @@ export class ListAgentActivityUseCase {
         projectId: entry.projectId,
         projectName: entry.projectId === null ? null : await this.nameOf(entry.projectId, names),
         operation: fact(entry, 'operation'),
-        path: fact(entry, 'path'),
+        path: subject.path,
+        request: subject.request,
         reason: fact(entry, 'reason'),
       });
     }
@@ -209,6 +238,39 @@ export class ListAgentActivityUseCase {
         mostOpenSuggestions: input.after === null ? await this.mostOpen(grant, names) : null,
       },
     };
+  }
+
+  /**
+   * Finds what an entry was about. A decision records only the document or the request it was on, so those
+   * are looked up, once per listing and only in a project the user still belongs to.
+   *
+   * @param entry - The recorded action.
+   * @param userId - Whose listing it is.
+   * @param known - What was found so far, by document or request.
+   * @returns The file and the request, each null when there is none or it is gone.
+   */
+  private async subjectOf(entry: AuditLog, userId: UserId, known: Map<string, Subject>): Promise<Subject> {
+    const { members, documents, fileNodes, pendingActions } = this.dependencies;
+    const { projectId, resourceType, resourceId } = entry;
+    const path = fact(entry, 'path');
+    const documentId = fact(entry, 'documentId');
+    const isRequest = resourceType === 'PendingAction';
+    const key = isRequest ? resourceId : documentId;
+    if (path !== null || projectId === null || key === null) return { path, request: null };
+    const found = known.get(key);
+    if (found !== undefined) return found;
+    let subject: Subject = { path: null, request: null };
+    if ((await members.findByCompositeKey(projectId, userId)) !== null) {
+      if (isRequest) {
+        const action = await pendingActions.findById(projectId, PendingActionId.create(key));
+        subject = { path: null, request: action?.effects[0] ?? null };
+      } else {
+        const file = await reviewItemFile({ documents, fileNodes }, projectId, { documentId: DocumentId.create(key) });
+        subject = { path: file === null ? null : agentPath(file), request: null };
+      }
+    }
+    known.set(key, subject);
+    return subject;
   }
 
   /**

@@ -215,7 +215,7 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
       const { items, total, next, now, mostOpenSuggestions } = result.value;
       reply.header('cache-control', 'no-store');
       return {
-        data: items.map(({ id, action, at, by, projectName, operation, path, reason }) => ({
+        data: items.map(({ id, action, at, by, projectName, operation, path, request: asked, reason }) => ({
           id,
           action,
           at: at.toISOString(),
@@ -223,6 +223,7 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
           projectName,
           operation,
           path,
+          request: asked,
           reason,
         })),
         total,

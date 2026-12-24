@@ -871,6 +871,10 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     listAgentActivity: new ListAgentActivityUseCase({
       grants,
       projects: input.projects,
+      members,
+      documents: input.documents,
+      fileNodes: input.fileNodes,
+      pendingActions,
       auditLogs,
       streams,
       waiting,

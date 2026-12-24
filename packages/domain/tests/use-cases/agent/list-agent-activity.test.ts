@@ -1,10 +1,16 @@
-import { AgentGrantNotFoundError, AuditLog, AuditLogId, FileNodeId, ListAgentActivityUseCase, PermissionDeniedError, Project, ProjectName } from '../../../src';
+import { AgentGrantNotFoundError, AuditLog, AuditLogId, ContentId, Document, DocumentId, FileNode, FileNodeId, FileNodeType, FilePath, ListAgentActivityUseCase, MimeType, PendingAction, PendingActionId, PermissionDeniedError, Project, ProjectName, YjsStateId } from '../../../src';
 import type { ActiveProjectAgentRow, AgentActivityCursor, AgentWaitingItem, ListActiveProjectAgentsInput, ProjectId } from '../../../src';
 import { InMemoryAuditLogRepository } from '../../ports/admin/in-memory-audit-log.repository';
+import { InMemoryPendingActionRepository } from '../../ports/agent/in-memory-pending-action.repository';
+import { InMemoryDocumentRepository } from '../../ports/file-tree/in-memory-document.repository';
+import { InMemoryFileNodeRepository } from '../../ports/file-tree/in-memory-file-node.repository';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
 import { connectedAgent, NOW, oauthWorld, OTHER_USER, PROJECT, SECOND_PROJECT, USER } from './oauth-world';
 
 const ROOT = FileNodeId.create('550e8400-e29b-41d4-a716-446655440111');
+const FILE = FileNodeId.create('550e8400-e29b-41d4-a716-446655440112');
+const DOCUMENT = DocumentId.create('550e8400-e29b-41d4-a716-446655440113');
+const REQUEST = PendingActionId.create('550e8400-e29b-41d4-a716-446655440114');
 const OTHER_GRANT = '550e8400-e29b-41d4-a716-446655440777';
 
 /** Something waiting in a project. */
@@ -20,15 +26,18 @@ async function setUp() {
   await projects.save(new Project(PROJECT, ProjectName.create('Book'), null, [], ROOT));
   await projects.save(new Project(SECOND_PROJECT, ProjectName.create('Articles'), null, [], ROOT));
   const auditLogs = new InMemoryAuditLogRepository();
+  const documents = new InMemoryDocumentRepository();
+  const fileNodes = new InMemoryFileNodeRepository();
+  const pendingActions = new InMemoryPendingActionRepository();
   let sequence = 0;
   const record = async (
     action: string,
     metadata: Record<string, unknown>,
-    { minutesAgo = 1, projectId = PROJECT, userId = USER }: { minutesAgo?: number; projectId?: ProjectId | null; userId?: typeof USER | null } = {},
+    { minutesAgo = 1, projectId = PROJECT, userId = USER, resource = ['ReviewComment', 'item'] }: { minutesAgo?: number; projectId?: ProjectId | null; userId?: typeof USER | null; resource?: [string, string] } = {},
   ): Promise<void> => {
     sequence += 1;
     const id = AuditLogId.create(`550e8400-e29b-41d4-a716-${String(sequence).padStart(12, '0')}`);
-    await auditLogs.save(new AuditLog(id, userId, projectId, action, 'ReviewComment', 'item', new Date(NOW.getTime() - minutesAgo * 60_000), metadata));
+    await auditLogs.save(new AuditLog(id, userId, projectId, action, resource[0], resource[1], new Date(NOW.getTime() - minutesAgo * 60_000), metadata));
   };
   const active: ActiveProjectAgentRow[] = [];
   const asked: string[] = [];
@@ -36,6 +45,10 @@ async function setUp() {
   const useCase = new ListAgentActivityUseCase({
     grants: world.grants,
     projects,
+    members: world.members,
+    documents,
+    fileNodes,
+    pendingActions,
     auditLogs,
     streams: world.streams,
     clock: world.clock,
@@ -52,6 +65,9 @@ async function setUp() {
   return {
     ...world,
     grant,
+    documents,
+    fileNodes,
+    pendingActions,
     record,
     active,
     asked,
@@ -80,6 +96,67 @@ describe('ListAgentActivityUseCase', () => {
         { action: 'agent.grant_paused', by: 'user', projectId: null, projectName: null, reason: 'USER', path: null },
         { action: 'agent.proposed', by: 'agent', projectName: 'Book', path: 'docs/intro.adoc', operation: null },
       ],
+    });
+  });
+
+  describe('what a decision was about', () => {
+    const DECIDED = { resource: ['PendingAction', REQUEST.value] satisfies [string, string] };
+
+    /** The world with a file whose suggestion was accepted and a request that was rejected. */
+    async function decided() {
+      const world = await setUp();
+      const grantId = world.grant.id.value;
+      await world.fileNodes.save(new FileNode(FILE, PROJECT, ROOT, 'intro.adoc', FileNodeType.create('file'), FilePath.create('/docs/intro.adoc')));
+      await world.documents.save(
+        new Document(DOCUMENT, FILE, ContentId.create('550e8400-e29b-41d4-a716-446655440115'), YjsStateId.create('550e8400-e29b-41d4-a716-446655440116'), MimeType.create('text/asciidoc')),
+      );
+      await world.pendingActions.save(
+        PendingAction.create({
+          id: REQUEST,
+          projectId: PROJECT,
+          grantId: world.grant.id,
+          requestedById: null,
+          kind: 'DELETE',
+          payload: { fileNodeId: FILE.value },
+          effects: ['Deletes intro.adoc'],
+          state: 'PENDING',
+          decidedById: null,
+          decidedAt: null,
+          failureReason: null,
+          expiresAt: new Date(NOW.getTime() + 60_000),
+          createdAt: NOW,
+        }),
+      );
+      await world.record('agent.pending_action_rejected', { grantId, kind: 'DELETE' }, { ...DECIDED, minutesAgo: 1 });
+      await world.record('agent.suggestion_accepted', { grantId, documentId: DOCUMENT.value }, { minutesAgo: 2 });
+      return world;
+    }
+
+    it('names the file of a suggestion and the request a person decided', async () => {
+      const world = await decided();
+      expect(await world.list()).toMatchObject({
+        value: { items: [{ path: null, request: 'Deletes intro.adoc' }, { path: 'docs/intro.adoc', request: null }] },
+      });
+    });
+
+    it('looks a file up once however many decisions were on it', async () => {
+      const world = await decided();
+      await world.record('agent.suggestion_rejected', { grantId: world.grant.id.value, documentId: DOCUMENT.value });
+      const lookups = jest.spyOn(world.documents, 'findById');
+      expect(await world.list()).toMatchObject({ success: true, value: { total: 3 } });
+      expect(lookups).toHaveBeenCalledTimes(1);
+    });
+
+    it('names nothing from a project the user has left, nor what is gone', async () => {
+      const world = await decided();
+      await world.members.removeMember(PROJECT, USER);
+      const nothing = { value: { items: [{ path: null, request: null }, { path: null, request: null }] } };
+      expect(await world.list()).toMatchObject(nothing);
+      const gone = await setUp();
+      const grantId = gone.grant.id.value;
+      await gone.record('agent.pending_action_rejected', { grantId }, DECIDED);
+      await gone.record('agent.suggestion_accepted', { grantId, documentId: DOCUMENT.value });
+      expect(await gone.list()).toMatchObject(nothing);
     });
   });
 
