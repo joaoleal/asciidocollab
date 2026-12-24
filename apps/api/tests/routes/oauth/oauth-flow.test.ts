@@ -544,6 +544,34 @@ describe('agent authorization server', () => {
     expect(after.headers['x-ratelimit-remaining']).toBe(fresh.headers['x-ratelimit-remaining']);
   });
 
+  it.each([
+    '/auth/me/agents/connect',
+    '/auth/me/agent-request?clientId=x',
+    '/auth/me/project-agent-events',
+    '/projects/550e8400-e29b-41d4-a716-446655440099/review-queue/count',
+  ])('refuses fetches of %s by another site without spending the limit of the address they come from', async (url) => {
+    const load = (remoteAddress: string, headers: Record<string, string>) => app.inject({ method: 'GET', url, remoteAddress, headers });
+    const fetched = { 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors' };
+    const fresh = await load('198.51.100.3', fetched);
+    for (const origin of ['https://evil.example', 'null', `${ISSUER}.evil.example`]) {
+      const foreign = await Promise.all(Array.from({ length: 15 }, () => load('198.51.100.4', { ...fetched, origin, 'sec-fetch-site': 'cross-site' })));
+      expect(new Set(foreign.map(({ statusCode }) => statusCode))).toEqual(new Set([403]));
+    }
+    const own = await load('198.51.100.4', { ...fetched, origin: ISSUER });
+    const sameOrigin = await load('198.51.100.4', fetched);
+    expect([own.statusCode, sameOrigin.statusCode]).toEqual([401, 401]);
+    expect(Number(fresh.headers['x-ratelimit-remaining'])).toBeGreaterThan(0);
+    expect(own.headers['x-ratelimit-remaining']).toBe(fresh.headers['x-ratelimit-remaining']);
+  });
+
+  it('lets a program that runs in a browser on another site read the discovery documents', async () => {
+    for (const url of ['/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource/mcp']) {
+      const headers = { origin: 'https://assistant.example', 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'cross-site' };
+      const response = await app.inject({ method: 'GET', url, headers });
+      expect(response.statusCode).toBe(200);
+    }
+  });
+
   it('starts from a page the person opens', async () => {
     const query = new URLSearchParams({ client_id: ID_PAGE });
     const response = await app.inject({ method: 'GET', url: `/oauth/authorize?${query}`, headers: { cookie: memberCookie, 'sec-fetch-dest': 'document' } });

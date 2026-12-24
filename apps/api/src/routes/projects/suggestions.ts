@@ -31,7 +31,7 @@ import type {
 import { sendGitOperationInProgressError } from '../../lib/git-write-lock';
 import { requestContextFrom } from '../../lib/request-context';
 import { UUID_V4 } from '../../lib/uuid-v4';
-import { refuseEmbeddedLoad } from '../../plugins/refuse-embedded-load';
+import { refuseForeignLoad } from '../../plugins/refuse-embedded-load';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { routeRateLimit } from '../oauth/oauth-http';
 import { toSuggestionDto } from '../review/suggestion-dto';
@@ -134,7 +134,7 @@ export async function reviewQueueRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { projectId: string } }>(
     '/projects/:projectId/review-queue/count',
     {
-      onRequest: refuseEmbeddedLoad,
+      onRequest: refuseForeignLoad,
       schema: { params: PROJECT_PARAMETERS },
       config: { rateLimit: routeRateLimit(app.config.agent.browser.reviewQueueCount) },
     },

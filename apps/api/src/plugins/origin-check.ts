@@ -4,16 +4,25 @@ import type { FastifyInstance } from 'fastify';
 const MUTATING_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 const PLACEHOLDER_URL = 'https://asciidocollab.example.com';
 
-async function originCheck(app: FastifyInstance): Promise<void> {
-  const allowedOrigin =
+/**
+ * Reads the one origin whose pages may act on this API: the web app's configured address.
+ *
+ * @param app - The server, whose configuration is read before the environment.
+ * @returns The origin, or null while no address is configured, when origins are not checked.
+ */
+export function allowedOriginOf(app: FastifyInstance): string | null {
+  const configured =
     app.config?.api?.frontendUrl ??
     process.env.ASCIIDOCOLLAB_API_FRONTEND_URL ??
     process.env.FRONTEND_URL;
+  return !configured || configured === PLACEHOLDER_URL ? null : configured;
+}
 
+async function originCheck(app: FastifyInstance): Promise<void> {
+  const allowedOrigin = allowedOriginOf(app);
   const isProduction = app.config?.env === 'production';
-  const unconfigured = !allowedOrigin || allowedOrigin === PLACEHOLDER_URL;
 
-  if (unconfigured) {
+  if (allowedOrigin === null) {
     if (isProduction) {
       throw new Error(
         'origin-check: ASCIIDOCOLLAB_API_FRONTEND_URL must be set in production. ' +

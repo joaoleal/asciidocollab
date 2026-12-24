@@ -2,7 +2,8 @@
 
 **Feature**: `050-llm-agent-api` | Session auth (`requireAuth`, email verified), origin check, today's error shape
 `{ error: { code, message } }`. Authorization in use cases. Agent credentials are refused here (research D4).
-A `GET` with a rate limit answers `403 EMBEDDED_LOAD`, uncounted, to an image, frame or `no-cors` load.
+A `GET` with a rate limit answers `403 EMBEDDED_LOAD`, uncounted, to an image, frame or `no-cors` load, and
+`403 FORBIDDEN_ORIGIN`, uncounted, to a page of another origin.
 Each write route has a configurable rate limit under `agent.browser.<route>` unless marked "no limit" with the reason.
 The agent lists (`/projects/:projectId/agents`, `/auth/me/agents`, a grant's `projects`, the consent picker and
 `/admin/agents/clients`) page with an opaque `nextCursor`: base64url, at most 1024 characters, carrying the sort key of
