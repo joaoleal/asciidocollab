@@ -107,8 +107,11 @@ test('assistants', async ({ browser }) => {
     const revoke = agent.getByRole('button', { name: 'Revoke' });
     const box = await revoke.boundingBox();
     if (!box) throw new Error('The assistant has no Revoke button on screen.');
-    // Zoomed in, the row of buttons is above the caption.
-    await ana.focusOn({ x: box.x - 250, y: box.y - 150, width: 500, height: 300 }, () => ana.moveTo(revoke).then(() => page.waitForTimeout(700)));
+    // Zoomed in, the row of buttons is above the caption. On the button, the pointer would open a tooltip behind it.
+    await ana.focusOn({ x: box.x - 250, y: box.y - 150, width: 500, height: 300 }, async () => {
+      await ana.glide({ x: box.x + box.width + 10, y: box.y + box.height / 2 });
+      await page.waitForTimeout(1200);
+    });
   });
   await clip.finish();
 });
