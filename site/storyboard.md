@@ -96,7 +96,7 @@ a diagram, and both previews update. No narration, no captions.
 | 4 | Ana Rita undoes the pull with one click; the files return to how they were | If a pull brings in something unexpected, one click undoes it. | Undo a pull |
 | 5 | A file's history, then blame showing who wrote each line | The history shows who changed each line, and when. | History and blame |
 
-## 8. AI assistants (about 80 s)
+## 8. AI assistants (about 75 s)
 
 Claude Code is the real program, in an empty profile without an account. It adds the server, signs in and calls the tools
 as it does for anyone. We wrote what the model answers, so the recording needs no AI account and comes out the same every
