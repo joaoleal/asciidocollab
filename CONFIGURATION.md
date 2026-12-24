@@ -1118,10 +1118,10 @@ The API deletes records nobody needs any more, once an hour. Each kind is kept f
 | `ASCIIDOCOLLAB_CLEAN_UP_INVITATIONS_DAYS`              | `90`    | Invitations, counted from when they expired                    |
 | `ASCIIDOCOLLAB_CLEAN_UP_GIT_OPERATIONS_DAYS`           | `90`    | Finished git operations                                        |
 
-| Variable                                  | Default | Purpose                        |
-|-------------------------------------------|---------|--------------------------------|
-| `ASCIIDOCOLLAB_CLEAN_UP_INTERVAL_MINUTES` | `60`    | Minutes between two clean-ups  |
-| `ASCIIDOCOLLAB_CLEAN_UP_BATCH_SIZE`       | `1000`  | Most records deleted at a time |
+| Variable                                  | Default | Purpose                                      |
+|-------------------------------------------|---------|----------------------------------------------|
+| `ASCIIDOCOLLAB_CLEAN_UP_INTERVAL_MINUTES` | `60`    | Minutes between two clean-ups                |
+| `ASCIIDOCOLLAB_CLEAN_UP_BATCH_SIZE`       | `1000`  | Most records deleted at a time, up to 10,000 |
 
 Every value is a whole number from 1. To keep something for good, set a very large number of days.
 

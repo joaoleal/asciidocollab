@@ -1,8 +1,6 @@
 import type { AgentChangeMarkerRepository } from '../../ports/agent/agent-change-marker.repository';
 import type { Clock } from '../../ports/time/clock';
-
-/** Milliseconds in a day. */
-const DAY_MS = 86_400_000;
+import { daysBefore } from './cutoff';
 
 /** What a sweep of the marks touches. */
 export interface SweepAgentChangeMarkersDependencies {
@@ -29,6 +27,6 @@ export class SweepAgentChangeMarkersUseCase {
    */
   async execute(): Promise<number> {
     const { markers, days, clock } = this.deps;
-    return markers.expireBefore(new Date(clock.now().getTime() - days * DAY_MS));
+    return markers.expireBefore(daysBefore(clock.now(), days));
   }
 }

@@ -29,3 +29,10 @@ it('deletes the marks of changes older than they are kept', async () => {
   expect(await sweep.execute()).toBe(1);
   expect(await markers.listForDocument(documentId, 10)).toEqual([]);
 });
+
+it.each([1_000_000, Number.MAX_SAFE_INTEGER])('keeps every mark when marks are kept for %d days', async (days) => {
+  const markers = new InMemoryAgentChangeMarkerRepository();
+  const expireBefore = jest.spyOn(markers, 'expireBefore');
+  await new SweepAgentChangeMarkersUseCase({ markers, days, clock: new InMemoryClock() }).execute();
+  expect(expireBefore).toHaveBeenCalledWith(new Date(0));
+});

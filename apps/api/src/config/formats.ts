@@ -173,6 +173,21 @@ convict.addFormat({
 });
 
 /**
+ * Custom convict format for how many records one statement handles, from 1 to 10,000.
+ *
+ * PostgreSQL takes at most 65,535 parameters in a statement and the driver may take fewer; a record needs up to two.
+ */
+convict.addFormat({
+  name: 'batch-size',
+  coerce: (value: unknown) => (typeof value === 'string' ? Number(value) : value),
+  validate: (value: unknown) => {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 10_000) {
+      throw new Error(`must be an integer from 1 to 10000, got ${String(value)}`);
+    }
+  },
+});
+
+/**
  * Custom convict format for the secret the MCP server proves itself with: empty (unset), or at least 32
  * characters an HTTP header can carry.
  *

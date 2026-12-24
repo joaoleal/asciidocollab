@@ -36,6 +36,19 @@ function fields(overrides: Partial<PendingActionData> = {}): PendingActionData {
 const pending = (): PendingAction => PendingAction.create(fields());
 
 describe('PendingAction', () => {
+  describe('summary', () => {
+    it('is the first line of the first effect, cut to 300 characters', () => {
+      expect(PendingAction.create(fields({ effects: ['Moves a.adoc\nto b.adoc', 'More'] })).summary).toBe('Moves a.adoc');
+      expect(PendingAction.create(fields({ effects: ['x'.repeat(301)] })).summary).toBe('x'.repeat(300));
+    });
+
+    it('stays text a database accepts when the cut falls inside an emoji', () => {
+      const { summary } = PendingAction.create(fields({ effects: [`${'x'.repeat(299)}\u{1F600} and more`] }));
+      expect(summary.isWellFormed()).toBe(true);
+      expect(summary.startsWith('x'.repeat(299))).toBe(true);
+    });
+  });
+
   describe('validation', () => {
     it('accepts a pending action', () => {
       const action = pending();

@@ -17,7 +17,7 @@ const RETENTION: RecordRetentionDays = {
 };
 
 /** A clean-up over records of every kind that ended the given milliseconds before or after their last day. */
-function setUp(offsets: readonly number[], batchSize = 100) {
+function setUp(offsets: readonly number[], batchSize = 100, retentionDays = RETENTION) {
   const clock = new InMemoryClock();
   const records = new InMemoryExpiredRecords();
   const daysOf: Record<ExpiredRecordKind, number> = { ...RETENTION, sessions: 0, accountTokens: 0 };
@@ -25,7 +25,7 @@ function setUp(offsets: readonly number[], batchSize = 100) {
     records.endedAt.set(kind, offsets.map((offset) => new Date(clock.now().getTime() - daysOf[kind] * DAY_MS + offset)));
   }
   const logger = { warn: jest.fn() };
-  return { records, logger, sweep: new SweepExpiredRecordsUseCase({ records, retentionDays: RETENTION, batchSize, clock, logger }) };
+  return { records, logger, sweep: new SweepExpiredRecordsUseCase({ records, retentionDays, batchSize, clock, logger }) };
 }
 
 describe('SweepExpiredRecordsUseCase', () => {
@@ -40,6 +40,14 @@ describe('SweepExpiredRecordsUseCase', () => {
     const batches = jest.spyOn(records, 'deleteBatch');
     expect(await sweep.execute()).toHaveProperty('sessions', 5);
     expect(batches.mock.calls.filter(([kind]) => kind === 'sessions').map((call) => call[2])).toEqual([2, 2, 2]);
+  });
+
+  it.each([1_000_000, Number.MAX_SAFE_INTEGER])('keeps a kind for good when it is kept for %d days', async (notifications) => {
+    const { records, logger, sweep } = setUp([-1], 100, { ...RETENTION, notifications });
+    const batches = jest.spyOn(records, 'deleteBatch');
+    expect(await sweep.execute()).not.toHaveProperty('notifications');
+    expect(batches).toHaveBeenCalledWith('notifications', new Date(0), 100);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('says nothing about kinds with nothing to delete', async () => {

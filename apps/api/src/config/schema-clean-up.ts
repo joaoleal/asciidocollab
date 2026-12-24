@@ -28,7 +28,7 @@ function positive(name: string, purpose: string, value: number): convict.SchemaO
 /** Convict schema fragment of the clean-up of old records. */
 export const cleanUpSchema: convict.Schema<CleanUpConfig> = {
   intervalMinutes: positive('INTERVAL_MINUTES', 'Minutes between two clean-ups of old records.', 60),
-  batchSize: positive('BATCH_SIZE', 'Most records one statement of the clean-up deletes.', 1000),
+  batchSize: { ...positive('BATCH_SIZE', 'Most records one statement of the clean-up deletes, up to 10,000.', 1000), format: 'batch-size' },
   retentionDays: {
     routineAgentActivity: positive('AGENT_READS_DAYS', "Days the record of agents' reads, sign-ins and edit sessions is kept.", 90),
     readNotifications: positive('READ_NOTIFICATIONS_DAYS', 'Days a notification is kept after it was read.', 30),

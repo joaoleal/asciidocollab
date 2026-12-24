@@ -116,6 +116,7 @@ describe('PrismaExpiredRecords', () => {
       data: [
         client('registered itself'),
         client('https://example.com/program', { createdVia: 'METADATA_DOCUMENT' }),
+        client('https://example.com/reviewed', { createdVia: 'METADATA_DOCUMENT', reviewedAt: CUTOFF }),
         client('new', { updatedAt: LATER }),
         client('added by hand', { createdVia: 'ADMIN' }),
         client('suspended', { state: 'SUSPENDED' }),
@@ -123,7 +124,7 @@ describe('PrismaExpiredRecords', () => {
       ],
     });
     expect(await records.deleteBatch('unapprovedAgentClients', CUTOFF, 10)).toBe(2);
-    expect(await sorted(prisma.agentClient.findMany({ select: { clientId: true } }), ({ clientId }) => clientId)).toEqual(['added by hand', 'approved', 'new', 'removed', 'suspended']);
+    expect(await sorted(prisma.agentClient.findMany({ select: { clientId: true } }), ({ clientId }) => clientId)).toEqual(['added by hand', 'approved', 'https://example.com/reviewed', 'new', 'removed', 'suspended']);
   });
 
   it('keeps the newest git operations of each project and kind, and any that has not ended', async () => {

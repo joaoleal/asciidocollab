@@ -50,6 +50,14 @@ describe('the clean-up of old records', () => {
     });
   });
 
+  it('refuses a batch so large that its statement would have too many parameters', () => {
+    const config = createConfig();
+    config.set('cleanUp.batchSize', 10_000);
+    expect(() => config.validate()).not.toThrow(/batchSize/);
+    config.set('cleanUp.batchSize', 10_001);
+    expect(() => config.validate()).toThrow(/batchSize/);
+  });
+
   it('reads the numbers from the environment and refuses one below 1', () => {
     process.env.ASCIIDOCOLLAB_CLEAN_UP_AGENT_READS_DAYS = '7';
     process.env.ASCIIDOCOLLAB_CLEAN_UP_AGENT_CHANGE_MARKERS_DAYS = '4';

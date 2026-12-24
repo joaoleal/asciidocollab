@@ -57,6 +57,8 @@ export class PrismaExpiredRecords implements ExpiredRecords {
       const where: Prisma.AgentClientWhereInput = {
         updatedAt: { lte: before },
         state: 'PENDING',
+        // An approved or suspended program waits again when a review finds its ID page changed.
+        reviewedAt: null,
         createdVia: { in: ['DYNAMIC_REGISTRATION', 'METADATA_DOCUMENT'] },
         grants: { none: {} },
       };

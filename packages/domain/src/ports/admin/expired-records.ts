@@ -34,7 +34,7 @@ export interface ExpiredRecords {
    * - `decidedActions`: approval requests that ended by then, never one that waits or runs.
    * - `emptyProposals`: created by then, with no suggestion left.
    * - `agentUsage`: daily counts of days up to then.
-   * - `unapprovedAgentClients`: programs that asked to be let in and wait since then, never one somebody decided about.
+   * - `unapprovedAgentClients`: programs that asked to be let in and wait since then, never one an administrator reviewed or decided about.
    * - `gitOperations`: ended by then, beyond the {@link GIT_OPERATIONS_KEPT_PER_KIND} newest of their project and kind.
    *
    * @param kind - Which records.
