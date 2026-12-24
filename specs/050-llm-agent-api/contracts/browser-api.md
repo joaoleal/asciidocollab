@@ -87,10 +87,10 @@ for an unknown, expired or other user's request). Its project picker uses
 | Route | Notes |
 |---|---|
 | `GET` / `PATCH /admin/agents/settings` | `{ mode, clientSelfRegistration, defaults }` (FR-086) |
-| `GET /admin/agents/clients?q=&state=&cursor=` | |
+| `GET /admin/agents/clients?q=&state=&cursor=` | without `state`, removed clients are left out of the items, `total` and paging; `state=REMOVED` returns them |
 | `POST /admin/agents/clients` | add by hand `{ name, redirectUris, confidential }` → client id (and secret once), `PENDING` |
 | `POST /admin/agents/clients/:id/review` | reads the ID page of a client that has one and stores what it says: `200` the client as listed; `422 { error: { code: 'client_page_refused', message } }` when the page cannot be used, with a general reason; `409` for a client with no ID page or a removed one. Audited. Own rate limit |
-| `POST /admin/agents/clients/:id/approve` / `suspend` / `reinstate` / `remove` | `approve` and `remove` take `{ updatedAt }` as shown (`remove` also `grantCount`); refused with `409` when the client or its live grant count changed; `approve` of a client whose ID page was never read is refused with `409` |
+| `POST /admin/agents/clients/:id/approve` / `suspend` / `reinstate` / `remove` | `approve`, `reinstate` and `remove` take `{ updatedAt }` as shown (`remove` also `grantCount`); refused with `409` when the client or its live grant count changed; `approve` of a client whose ID page was never read is refused with `409` |
 
 A listed client carries `{ id, clientId, name, state, createdVia, identity: 'verified' | 'claimed', idPageHost: string | null,
 redirectUris, reviewedAt: string | null, changedSinceReview: boolean, requestedBy, grantCount, createdAt, updatedAt }`.
@@ -103,6 +103,11 @@ requests first, with a count on the section.
 | Route | Notes |
 |---|---|
 | `GET /auth/me/agents/connect` | `{ enabled, serverUrl, clients: [{ clientId, name, identity }] }`: whether agents are on for the instance, the MCP address, and every approved client by name. Any signed-in, confirmed user. |
+| `GET /auth/me/agent-request?clientId=` | `{ data: { clientId, host: string \| null, name: string \| null, status: 'unknown' \| 'waiting' \| 'suspended' \| 'removed' \| 'approved' } }`. Stores nothing. `host` is the ID page's host; `name` is `null` until an administrator has reviewed the ID page. `400` for an id that is neither known nor an acceptable ID-page address; `403` while agents are off. Own rate limit (`agentRequestStatus`) |
+| `POST /auth/me/agent-request` | `{ clientId }` → the same shape. An unknown program is recorded for the administrators and answers `waiting`; a known one answers its status and stays as it is. `429 { error: { code: 'agent_requests_full', message } }` at 5 waiting requests of the person or 100 on the instance. JSON only, origin checked. Audited once. Own rate limit (`agentRequest`, 10 a minute) |
+
+The page at `/agent-request?client_id=` is where `GET /oauth/authorize` leads for a program that is not approved. Only its
+button sends the `POST`.
 
 The page at `/dashboard/account/agents/connect` (linked from Connected agents) lists the approved programs with exact, copyable
 settings for the ones this version has instructions for, by `clientId`, and the bare address for any other. While agents

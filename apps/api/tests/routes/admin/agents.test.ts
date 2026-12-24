@@ -349,7 +349,7 @@ describe.each([
   { action: 'review', useCase: reviewClient, state: 'PENDING', payload: undefined },
   { action: 'approve', useCase: approveClient, state: 'APPROVED', payload: { updatedAt: SHOWN_AT } },
   { action: 'suspend', useCase: suspendClient, state: 'SUSPENDED', payload: undefined },
-  { action: 'reinstate', useCase: reinstateClient, state: 'APPROVED', payload: undefined },
+  { action: 'reinstate', useCase: reinstateClient, state: 'APPROVED', payload: { updatedAt: SHOWN_AT } },
 ] as const)('POST /admin/agents/clients/:id/$action', ({ action, useCase, state, payload }) => {
   const send = async (id = CLIENT_ID) => {
     const app = await buildTestServer();
@@ -402,24 +402,27 @@ describe.each([
   });
 });
 
-describe('POST /admin/agents/clients/:id/approve, of what was shown', () => {
+describe.each([
+  { action: 'approve', useCase: approveClient },
+  { action: 'reinstate', useCase: reinstateClient },
+])('POST /admin/agents/clients/:id/$action, of what was shown', ({ action, useCase }) => {
   it('passes on the version the administrator was shown, and answers 409 when the client changed since', async () => {
-    approveClient.mockResolvedValue({ success: false, error: new AgentClientChangedError() });
+    useCase.mockResolvedValue({ success: false, error: new AgentClientChangedError() });
     const app = await buildTestServer();
-    const response = await app.inject({ method: 'POST', url: `/admin/agents/clients/${CLIENT_ID}/approve`, payload: { updatedAt: SHOWN_AT } });
+    const response = await app.inject({ method: 'POST', url: `/admin/agents/clients/${CLIENT_ID}/${action}`, payload: { updatedAt: SHOWN_AT } });
     expect(response.statusCode).toBe(409);
     expect(response.json().error.code).toBe('CLIENT_CHANGED');
-    expect(approveClient.mock.calls[0]?.[0].updatedAt).toEqual(new Date(SHOWN_AT));
+    expect(useCase.mock.calls[0]?.[0].updatedAt).toEqual(new Date(SHOWN_AT));
     await app.close();
   });
 
   it.each([['no body', undefined], ['no version', {}], ['a version that is no time', { updatedAt: 'yesterday' }]])(
-    'refuses an approval with %s before the use case',
+    'refuses the action with %s before the use case',
     async (_case, payload) => {
       const app = await buildTestServer();
-      const response = await app.inject({ method: 'POST', url: `/admin/agents/clients/${CLIENT_ID}/approve`, payload });
+      const response = await app.inject({ method: 'POST', url: `/admin/agents/clients/${CLIENT_ID}/${action}`, payload });
       expect(response.statusCode).toBe(400);
-      expect(approveClient).not.toHaveBeenCalled();
+      expect(useCase).not.toHaveBeenCalled();
       await app.close();
     },
   );

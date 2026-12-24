@@ -81,8 +81,10 @@ export class SignedAgentConsentRequests implements AgentConsentRequests {
   async find(requestId: string, userId: UserId, at: Date): Promise<AuthorizationQuery | null> {
     const [payload, mac, ...rest] = requestId.split('.');
     if (payload === undefined || mac === undefined || rest.length > 0) return null;
-    const presented = Buffer.from(mac, 'base64url');
-    const expected = this.mac(payload);
+    // Compared as text: decoding ignores padding, stray characters and unused bits, so one request would have many ids
+    // and could be decided once under each.
+    const presented = Buffer.from(mac);
+    const expected = Buffer.from(this.mac(payload).toString('base64url'));
     if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) return null;
     let parsed: unknown;
     try {

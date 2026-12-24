@@ -108,6 +108,7 @@ import {
   RefreshClientMetadataUseCase,
   ReinstateAgentClientUseCase,
   RequestAgentClientUseCase,
+  GetAgentRequestStatusUseCase,
   ReviewAgentClientUseCase,
   SeedPreconfiguredAgentClientsUseCase,
   ExchangeMcpTokenUseCase,
@@ -260,6 +261,10 @@ export interface AgentContainer {
   readonly listClients: ListAgentClientsUseCase;
   /** Lists the programs a person may connect now. */
   readonly listConnectableClients: ListConnectableAgentClientsUseCase;
+  /** Tells a person where the program they want to connect stands. */
+  readonly requestStatus: GetAgentRequestStatusUseCase;
+  /** Records that a person asks an administrator for a program. */
+  readonly requestClient: RequestAgentClientUseCase;
   /** Deletes expired credential rows. */
   readonly sweepCredentials: SweepAgentCredentialsUseCase;
   /** Expires, idles out and resumes grants. */
@@ -578,7 +583,6 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     clock,
     addresses,
     consentRequests,
-    requestClient: new RequestAgentClientUseCase({ clients, auditLogs, clock, logger }),
     refreshMetadata: new RefreshClientMetadataUseCase({ clients, pages, auditLogs, clock, logger }),
   });
   const manage = { users: input.users, clients, grants, endAgentGrant, work, events: input.events, auditLogs, clock, logger };
@@ -834,6 +838,8 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     removeClient: new RemoveAgentClientUseCase(manage),
     listClients: new ListAgentClientsUseCase({ clients, grants, users: input.users, auditLogs, logger }),
     listConnectableClients: new ListConnectableAgentClientsUseCase(clients, settings),
+    requestStatus: new GetAgentRequestStatusUseCase({ clients, settings }),
+    requestClient: new RequestAgentClientUseCase({ clients, settings, auditLogs, clock, logger }),
     sweepCredentials: new SweepAgentCredentialsUseCase({ codes, tokens, consentDecisions, clock }),
     sweepGrants: new SweepAgentGrantsUseCase({ grants, endAgentGrant, events: input.events, settings, auditLogs, clock, logger }),
     authorizer,

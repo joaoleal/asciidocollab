@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { InvalidAgentTokenError } from '@asciidocollab/domain';
 import { agentTokenExchangeSchema } from '@asciidocollab/shared';
 import type { AgentTokenExchangeDto } from '@asciidocollab/shared';
+import { addressKey } from '../../lib/client-address';
 import { installAgentInternalSecretGuard } from '../../plugins/agent-internal-secret';
 import { installOAuthErrorHandling, sendOAuthError } from '../../plugins/agent-problem-details';
 import { installFailedAuthenticationGuard } from '../../plugins/agent-rate-limit';
@@ -14,10 +15,10 @@ const BODY_LIMIT = 2048;
 export const AGENT_EXCHANGE_PATH = '/internal/agent/exchange';
 
 /**
- * Names the assistant an exchange is counted for: the address the MCP server forwards.
+ * Names where the assistant of an exchange is: the address the MCP server forwards.
  *
  * @param request - A call of the MCP server, which forwards the assistant's address in `X-Forwarded-For`.
- * @returns The key requests and failures are counted under, one for each assistant.
+ * @returns The address, in full.
  */
 function assistantAddress(request: FastifyRequest): string {
   return request.server.agent.failedAuthentication.clientAddressOf(request);
@@ -37,7 +38,7 @@ export async function agentExchangeRoute(app: FastifyInstance): Promise<void> {
     installAgentInternalSecretGuard(scope);
     installOAuthErrorHandling(scope);
     installFailedAuthenticationGuard(scope, (request) => request.server.agent.failedAuthentication);
-    const rateLimit = { ...routeRateLimit(app.config.agent.oauth.exchange), keyGenerator: assistantAddress };
+    const rateLimit = { ...routeRateLimit(app.config.agent.oauth.exchange), keyGenerator: (request: FastifyRequest) => addressKey(assistantAddress(request)) };
     scope.post<{ Body: unknown }>(AGENT_EXCHANGE_PATH, { bodyLimit: BODY_LIMIT, config: { rateLimit } }, async (request, reply) => {
       const body = agentTokenExchangeSchema.safeParse(request.body);
       if (!body.success) return sendOAuthError(reply, 400, 'invalid_request', 'Send the token as JSON: { "token": "…" }.');

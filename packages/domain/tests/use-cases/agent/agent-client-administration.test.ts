@@ -11,7 +11,6 @@ import {
   AUDIT_AGENT_CLIENT_REINSTATED,
   AUDIT_AGENT_CLIENT_SUSPENDED,
   AUDIT_AUTHZ_DENIED,
-  ClientIdPage,
   Email,
   ListAgentClientsUseCase,
   PermissionDeniedError,
@@ -155,7 +154,7 @@ describe('approving, suspending and removing a client', () => {
     const world = await oauthWorld();
     const { approve, reinstate, suspend } = administration(world);
     const action = { actorId: ADMIN, agentClientId: PENDING_CLIENT };
-    const early = await reinstate.execute(action);
+    const early = await reinstate.execute({ ...action, updatedAt: NOW });
     expect(early.success ? null : early.error).toBeInstanceOf(AgentStateTransitionError);
     const approved = await approve.execute({ ...action, updatedAt: NOW });
     expect(approved.success && approved.value.state).toBe('APPROVED');
@@ -164,7 +163,7 @@ describe('approving, suspending and removing a client', () => {
     await suspend.execute(action);
     const unsuspended = await approve.execute({ ...action, updatedAt: NOW });
     expect(unsuspended.success ? null : unsuspended.error).toBeInstanceOf(AgentStateTransitionError);
-    const reinstated = await reinstate.execute(action);
+    const reinstated = await reinstate.execute({ ...action, updatedAt: NOW });
     expect(reinstated.success && reinstated.value.state).toBe('APPROVED');
     const entries = await world.auditLogs.findAll();
     expect(entries.map((entry) => entry.action)).toEqual([AUDIT_AGENT_CLIENT_APPROVED, AUDIT_AGENT_CLIENT_SUSPENDED, AUDIT_AGENT_CLIENT_REINSTATED]);
@@ -174,8 +173,18 @@ describe('approving, suspending and removing a client', () => {
     const { approve, reinstate } = administration(await oauthWorld());
     const approved = await approve.execute({ actorId: ADMIN, agentClientId: MISSING, updatedAt: NOW });
     expect(approved.success ? null : approved.error).toBeInstanceOf(AgentClientNotFoundError);
-    const reinstated = await reinstate.execute({ actorId: ADMIN, agentClientId: MISSING });
+    const reinstated = await reinstate.execute({ actorId: ADMIN, agentClientId: MISSING, updatedAt: NOW });
     expect(reinstated.success ? null : reinstated.error).toBeInstanceOf(AgentClientNotFoundError);
+  });
+
+  it('refuses to reinstate a client that changed since it was shown, and leaves it suspended', async () => {
+    const world = await oauthWorld();
+    const { reinstate, suspend } = administration(world);
+    const action = { actorId: ADMIN, agentClientId: PUBLIC_CLIENT };
+    await suspend.execute(action);
+    const stale = await reinstate.execute({ ...action, updatedAt: new Date(NOW.getTime() - 1) });
+    expect(stale.success ? null : stale.error).toBeInstanceOf(AgentClientChangedError);
+    expect(await world.clients.findById(PUBLIC_CLIENT)).toMatchObject({ state: 'SUSPENDED' });
   });
 
   it('refuses to approve a client that changed since it was shown, and leaves it waiting', async () => {
@@ -206,7 +215,7 @@ describe('approving, suspending and removing a client', () => {
     if (change === 'reinstated') await suspend.execute(action);
     world.events.published.length = 0;
     if (change === 'suspended') await suspend.execute(action);
-    if (change === 'reinstated') await reinstate.execute(action);
+    if (change === 'reinstated') await reinstate.execute({ ...action, updatedAt: NOW });
     if (change === 'removed') {
       const client = await world.clients.findById(PUBLIC_CLIENT);
       await remove.execute({ ...action, updatedAt: client?.updatedAt ?? NOW, grantCount: 1 });
@@ -263,6 +272,21 @@ describe('listing clients', () => {
     expect(all.find((item) => item.client.id.equals(PUBLIC_CLIENT))?.grantCount).toBe(1);
   });
 
+  it('leaves removed clients out of the page, the total and the paging, unless they are asked for', async () => {
+    const world = await oauthWorld();
+    await world.clients.change(CONFIDENTIAL_CLIENT, (client) => client.remove(NOW));
+    const first = await listed(world, { limit: 1 });
+    expect(first.total).toBe(2);
+    const second = await listed(world, { limit: 1, cursor: first.nextCursor ?? '' });
+    expect(second.nextCursor).toBeNull();
+    expect([...first.items, ...second.items].map((item) => item.client.id)).toEqual([PENDING_CLIENT, PUBLIC_CLIENT]);
+    const searched = await listed(world, { q: 'confidential' });
+    expect(searched).toMatchObject({ items: [], total: 0 });
+    const removed = await listed(world, { state: 'REMOVED' });
+    expect(removed.items.map((item) => item.client.id)).toEqual([CONFIDENTIAL_CLIENT]);
+    expect(removed.total).toBe(1);
+  });
+
   it('continues after a client that left the list since the previous page, repeating none', async () => {
     const world = await oauthWorld();
     const whole = await listed(world, {});
@@ -297,7 +321,7 @@ describe('listing clients', () => {
   it('names the person who asked for a program, until their account is gone', async () => {
     const world = await oauthWorld();
     await world.users.save(new User(USER, Email.create('ada@example.com'), 'Ada', 'password-hash', [], null, null));
-    await world.requestClient.execute({ page: ClientIdPage.create('https://agent.example.com/id.json'), userId: USER });
+    await world.requestClient.execute({ clientId: 'https://agent.example.com/id.json', userId: USER });
     const asked = await listed(world, { q: 'agent.example.com' });
     expect(asked.items[0]?.requestedBy).toEqual({ id: USER, displayName: 'Ada' });
     await world.users.delete(USER);

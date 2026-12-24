@@ -284,8 +284,9 @@ export class AgentClient {
   }
 
   /**
-   * Stores what an administrator's review read from the ID page. An approved client whose name or return places
-   * changed waits for approval again, because nobody has seen the new values yet; until then its agents are refused.
+   * Stores what an administrator's review read from the ID page. An approved or suspended client whose name or return
+   * places changed waits for approval again, because nobody has agreed to the new values yet; reinstating a suspended
+   * one would otherwise let them in unseen.
    *
    * @param content - What the page says now.
    * @param at - When it was read.
@@ -295,7 +296,7 @@ export class AgentClient {
   review(content: AgentClientPageContent, at: Date): AgentClient {
     if (this.idPage === null) throw new AgentStateTransitionError('This program has no ID page to review');
     if (this.state === 'REMOVED') throw new AgentStateTransitionError('A removed agent client cannot be reviewed');
-    const state = this.state === 'APPROVED' && this.differsFrom(content) ? 'PENDING' : this.state;
+    const state = this.differsFrom(content) ? 'PENDING' : this.state;
     const seen = { reviewedAt: at, fetchedAt: at, fetchTriedAt: at, changedSinceReview: false };
     return this.with({ name: content.name, redirectUris: content.redirectUris, state, ...seen }, this.nextVersion(at));
   }

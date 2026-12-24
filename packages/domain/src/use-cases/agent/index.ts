@@ -14,6 +14,7 @@ export * from './revoke-agent-token';
 export * from './authenticate-agent-request';
 export * from './register-agent-client';
 export * from './seed-preconfigured-agent-clients';
+export * from './agent-request-status';
 export * from './request-agent-client';
 export * from './review-agent-client';
 export * from './refresh-client-metadata';

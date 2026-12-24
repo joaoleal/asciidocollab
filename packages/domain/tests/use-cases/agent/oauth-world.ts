@@ -13,6 +13,7 @@ import {
   EndAgentGrant,
   ExchangeAuthorizationCodeUseCase,
   ExchangeMcpTokenUseCase,
+  GetAgentRequestStatusUseCase,
   hashCredential,
   InstanceAgentSettings,
   IssueAgentTokensUseCase,
@@ -199,14 +200,13 @@ export async function oauthWorld() {
     clock,
   });
   const issueTokens = new IssueAgentTokensUseCase(tokens, auditLogs, clock, LIFETIMES, ADDRESSES);
-  const requestClient = new RequestAgentClientUseCase({ clients, auditLogs, clock });
+  const requestClient = new RequestAgentClientUseCase({ clients, settings, auditLogs, clock });
   const refreshMetadata = new RefreshClientMetadataUseCase({ clients, pages, auditLogs, clock });
   const startAuthorization = new StartAuthorizationUseCase({
     clients,
     settings,
     clock,
     addresses: ADDRESSES,
-    requestClient,
     refreshMetadata,
     consentRequests,
   });
@@ -216,6 +216,7 @@ export async function oauthWorld() {
     pages,
     users,
     requestClient,
+    requestStatus: new GetAgentRequestStatusUseCase({ clients, settings }),
     refreshMetadata,
     grants,
     tokens,

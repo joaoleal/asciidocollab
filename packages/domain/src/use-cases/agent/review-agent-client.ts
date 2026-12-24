@@ -24,7 +24,8 @@ export type ReviewAgentClientError = PermissionDeniedError | AgentClientNotFound
 /**
  * Reads a program's ID page because an administrator asked, and stores the name and return addresses it gives. The
  * administrator then approves what is shown. An approved program that now names itself differently or sends access
- * elsewhere waits for approval again: its agents are refused and its open work ends until then.
+ * elsewhere waits for approval again: its agents are refused and its open work ends until then. So does a suspended one,
+ * which can then only be approved, not reinstated.
  */
 export class ReviewAgentClientUseCase {
   /**

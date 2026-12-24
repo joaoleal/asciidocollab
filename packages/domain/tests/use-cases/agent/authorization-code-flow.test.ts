@@ -1,4 +1,4 @@
-import { AGENT_GRANT_MAX_PATH_PATTERNS, AgentOAuthError, AgentRefusedError, AUDIT_AGENT_CONSENT_DENIED, AUDIT_AGENT_GRANT_CREATED, AUDIT_AGENT_TOKEN_ISSUED, hashCredential } from '../../../src';
+import { AGENT_GRANT_MAX_PATH_PATTERNS, AgentClientNotApprovedError, AgentOAuthError, AgentRefusedError, AUDIT_AGENT_CONSENT_DENIED, AUDIT_AGENT_GRANT_CREATED, AUDIT_AGENT_TOKEN_ISSUED, hashCredential } from '../../../src';
 import type { ConsentDecision } from '../../../src';
 import {
   ADDRESSES,
@@ -143,7 +143,6 @@ describe('starting an authorization', () => {
   it.each([
     ['an unknown client', { clientId: 'nobody' }, 'invalid_client'],
     ['a missing client', { clientId: undefined }, 'invalid_client'],
-    ['a client not yet approved', { clientId: 'pending-agent' }, 'unauthorized_client'],
     ['a redirect URI that is not registered exactly', { redirectUri: `${REDIRECT_URI}/other` }, 'invalid_redirect_uri'],
     ['a redirect URI with a different query', { redirectUri: `${REDIRECT_URI}?x=1` }, 'invalid_redirect_uri'],
     ['another response type', { responseType: 'token' }, 'unsupported_response_type'],
@@ -162,6 +161,14 @@ describe('starting an authorization', () => {
     const world = await oauthWorld();
     const started = await world.startAuthorization.execute(authorizeQuery(overrides), USER);
     expect(failure(started)).toBe(code);
+  });
+
+  it('refuses a client not yet approved, and again when its request is decided', async () => {
+    const world = await oauthWorld();
+    const query = authorizeQuery({ clientId: 'pending-agent' });
+    const started = await world.startAuthorization.execute(query, USER);
+    expect(started.success ? null : started.error).toBeInstanceOf(AgentClientNotApprovedError);
+    expect(failure(await world.startAuthorization.validate(query))).toBe('unauthorized_client');
   });
 
   it('requires PKCE from a confidential client too', async () => {

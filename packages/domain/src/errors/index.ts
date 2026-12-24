@@ -65,6 +65,8 @@ export { PendingActionNotFoundError } from './agent/pending-action-not-found';
 export { AgentOAuthError, type AgentOAuthErrorCode } from './agent/agent-oauth-error';
 export { InvalidAgentTokenError } from './agent/invalid-agent-token';
 export { AgentClientChangedError } from './agent/agent-client-changed';
+export { AgentClientNotApprovedError } from './agent/agent-client-not-approved';
+export { AgentRequestsFullError } from './agent/agent-requests-full';
 export { AgentItemsChangedError } from './agent/agent-items-changed';
 export { AgentGrantsChangedError } from './agent/agent-grants-changed';
 export { ClientPageRefusedError, type ClientPageFailure } from './agent/client-page-refused';

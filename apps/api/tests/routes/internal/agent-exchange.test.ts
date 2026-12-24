@@ -133,6 +133,19 @@ describe('POST /internal/agent/exchange', () => {
     expect(exchange).toHaveBeenCalledTimes(3);
   });
 
+  it('counts the refused tokens of one IPv6 customer together', async () => {
+    exchange.mockResolvedValue({ success: false, error: new InvalidAgentTokenError() });
+    expect(await statuses(app, ['2001:db8:1:2::1', '2001:db8:1:2::2', '2001:db8:1:2::3', '2001:db8:1:3::1'])).toEqual([401, 401, 429, 401]);
+    expect(exchange.mock.calls[1]?.[0].context.ipAddress).toBe('2001:db8:1:2::2');
+  });
+
+  it('counts the requests of one IPv6 customer together', async () => {
+    const strict = await buildTestServer({ requests: 1 });
+    const answered = await statuses(strict, ['2001:db8:1:2::1', '2001:db8:1:2::2', '2001:db8:1:3::1']);
+    await strict.close();
+    expect(answered).toEqual([200, 429, 200]);
+  });
+
   it('believes the forwarded address only from a configured MCP server', async () => {
     exchange.mockResolvedValue({ success: false, error: new InvalidAgentTokenError() });
     expect(await statuses(app, ['203.0.113.1', '203.0.113.2', '203.0.113.3'], '172.16.103.9')).toEqual([401, 401, 429]);

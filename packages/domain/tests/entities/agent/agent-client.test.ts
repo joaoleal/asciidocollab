@@ -308,8 +308,18 @@ describe('AgentClient', () => {
       expect(approved().review({ ...content, redirectUris: ['https://other.example.com/cb'] }, later(1)).state).toBe('PENDING');
     });
 
-    it('stays suspended through a review', () => {
-      expect(approved().suspend(at).review({ ...content, name: 'Other' }, later(1))).toMatchObject({ state: 'SUSPENDED', name: 'Other' });
+    it('stays suspended through a review that finds nothing new', () => {
+      expect(approved().suspend(at).review(content, later(1)).state).toBe('SUSPENDED');
+    });
+
+    it.each([
+      ['name', { name: 'Other' }],
+      ['host', { redirectUris: ['https://other.example.com/cb'] }],
+      ['scheme', { redirectUris: ['https://127.0.0.1/cb', 'https://agent.example.com/cb'] }],
+    ])('waits for approval again when a review of a suspended client finds a new %s', (_change, change) => {
+      const reviewed = approved().suspend(at).review({ ...content, ...change }, later(1));
+      expect(reviewed.state).toBe('PENDING');
+      expect(() => reviewed.reinstate(later(2))).toThrow(AgentStateTransitionError);
     });
 
     it('refuses the review of a removed client and of one with no page', () => {

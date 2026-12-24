@@ -235,6 +235,18 @@ describe('FailedAuthenticationLimiter', () => {
     expect(limiter.retryAfterSeconds('203.0.113.9')).toBe(30);
     expect(limiter.retryAfterSeconds('198.51.100.1')).toBeNull();
   });
+
+  it('counts the IPv6 addresses of one customer together, and a mapped IPv4 address as itself', () => {
+    const limiter = new FailedAuthenticationLimiter({ rateLimitMax: 2, rateLimitWindow: MINUTE }, () => 0);
+    limiter.recordFailure('2001:db8:1:2::1');
+    limiter.recordFailure('2001:db8:1:2:ffff::9');
+    expect(limiter.retryAfterSeconds('2001:db8:1:2:3::4')).not.toBeNull();
+    expect(limiter.retryAfterSeconds('2001:db8:1:3::1')).toBeNull();
+    limiter.recordFailure('::ffff:192.0.2.1');
+    limiter.recordFailure('192.0.2.1');
+    expect(limiter.retryAfterSeconds('::ffff:c000:201')).not.toBeNull();
+    expect(limiter.retryAfterSeconds('192.0.2.2')).toBeNull();
+  });
 });
 
 /**

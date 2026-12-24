@@ -111,6 +111,14 @@ const idParameters = {
   properties: { id: { type: 'string', format: 'uuid' } },
 } as const;
 
+/** Body of an action on exactly the version of a client the administrator was shown. */
+const shownVersion = {
+  type: 'object',
+  required: ['updatedAt'],
+  additionalProperties: false,
+  properties: { updatedAt: { type: 'string', format: 'date-time' } },
+} as const;
+
 /**
  * Copies the settings view into the wire shape.
  *
@@ -124,8 +132,8 @@ function settingsDto(view: InstanceAgentSettingsView): InstanceAgentSettingsDto 
 /**
  * Registers the instance administrators' agent routes: the instance settings (mode, client
  * self-registration, default limits), and the clients' list, register, review, approve, suspend, reinstate and
- * remove. Approval carries the `updatedAt` the administrator was shown and removal the grant count too, and each is
- * refused when what was shown changed. A review reads the program's ID page.
+ * remove. Approval and reinstatement carry the `updatedAt` the administrator was shown and removal the grant count too, and
+ * each is refused when what was shown changed. A review reads the program's ID page.
  *
  * @param app - The Fastify instance.
  */
@@ -245,15 +253,7 @@ export async function adminAgentsRoute(app: FastifyInstance): Promise<void> {
     '/admin/agents/clients/:id/approve',
     {
       preHandler,
-      schema: {
-        params: idParameters,
-        body: {
-          type: 'object',
-          required: ['updatedAt'],
-          additionalProperties: false,
-          properties: { updatedAt: { type: 'string', format: 'date-time' } },
-        },
-      },
+      schema: { params: idParameters, body: shownVersion },
       config: { rateLimit: routeRateLimit(limits.adminClientApprove) },
     },
     async (request, reply) => {
@@ -268,10 +268,17 @@ export async function adminAgentsRoute(app: FastifyInstance): Promise<void> {
     async (request, reply) => sendChanged(request, reply, await request.server.agent.suspendClient.execute(clientAction(request))),
   );
 
-  app.post<{ Params: { id: string } }>(
+  app.post<{ Params: { id: string }; Body: { updatedAt: string } }>(
     '/admin/agents/clients/:id/reinstate',
-    { preHandler, schema: { params: idParameters }, config: { rateLimit: routeRateLimit(limits.adminClientReinstate) } },
-    async (request, reply) => sendChanged(request, reply, await request.server.agent.reinstateClient.execute(clientAction(request))),
+    {
+      preHandler,
+      schema: { params: idParameters, body: shownVersion },
+      config: { rateLimit: routeRateLimit(limits.adminClientReinstate) },
+    },
+    async (request, reply) => {
+      const command = { ...clientAction(request), updatedAt: new Date(request.body.updatedAt) };
+      return sendChanged(request, reply, await request.server.agent.reinstateClient.execute(command));
+    },
   );
 
   app.post<{ Params: { id: string }; Body: { updatedAt: string; grantCount: number } }>(

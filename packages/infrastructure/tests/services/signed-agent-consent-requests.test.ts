@@ -34,6 +34,20 @@ describe('SignedAgentConsentRequests', () => {
     for (const garbage of ['', 'x', 'x.y', 'x.y.z', `${payload}.`]) expect(await requests.find(garbage, USER, NOW)).toBeNull();
   });
 
+  it('finds a request under its one exact id, not under other spellings of the signature', async () => {
+    const requests = new SignedAgentConsentRequests(SECRET);
+    const id = await requests.open(USER, AUTHORIZE, LATER);
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    // 32 bytes leave two unused bits in the last character, so its neighbour decodes to the same signature.
+    const sameBytes = `${id.slice(0, -1)}${alphabet[alphabet.indexOf(id.slice(-1)) + 1]}`;
+    const signature = id.slice(id.indexOf('.') + 1);
+    expect(Buffer.from(sameBytes.slice(id.indexOf('.') + 1), 'base64url')).toEqual(Buffer.from(signature, 'base64url'));
+    for (const other of [`${id}=`, `${id}!`, `${id} `, `${id}\n`, ` ${id}`, `${id.slice(0, -3)}!${id.slice(-3)}`, sameBytes]) {
+      expect(await requests.find(other, USER, NOW)).toBeNull();
+    }
+    expect(await requests.find(id, USER, NOW)).toEqual(AUTHORIZE);
+  });
+
   it('refuses a secret shorter than 32 bytes', () => {
     expect(() => new SignedAgentConsentRequests('short')).toThrow('at least 32 bytes');
   });

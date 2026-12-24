@@ -35,6 +35,7 @@ import { oauthRoutes, oauthDecisionRoute } from '../routes/oauth';
 import { agentV1Routes } from '../routes/agent/v1';
 import { agentExchangeRoute } from '../routes/internal/agent-exchange';
 import { agentConnectRoute } from '../routes/auth/me/agent-connect';
+import { agentRequestRoutes } from '../routes/auth/me/agent-request';
 import { agentConsentRoutes } from '../routes/auth/me/agent-consent';
 import { ownAgentsRoutes } from '../routes/auth/me/agents';
 import { agentWaitingItemsRoutes } from '../routes/auth/me/agent-waiting-items';
@@ -229,6 +230,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(oauthDecisionRoute);
       await innerApp.register(agentConsentRoutes);
       await innerApp.register(agentConnectRoute);
+      await innerApp.register(agentRequestRoutes);
       await innerApp.register(ownAgentsRoutes);
       await innerApp.register(agentWaitingItemsRoutes);
       await innerApp.register(projectAgentPolicyRoutes);

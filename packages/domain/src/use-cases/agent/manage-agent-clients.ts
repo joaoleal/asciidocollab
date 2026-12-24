@@ -53,7 +53,7 @@ export interface AgentClientAction {
   readonly context?: RequestContext;
 }
 
-/** An approval of exactly what the administrator was shown. */
+/** An approval or reinstatement of exactly what the administrator was shown. */
 export interface ApproveAgentClientCommand extends AgentClientAction {
   /** The client's `updatedAt` as shown. */
   readonly updatedAt: Date;
@@ -156,7 +156,10 @@ export class ApproveAgentClientUseCase {
   }
 }
 
-/** Lets a suspended client be used again; its unrevoked grants apply once more. */
+/**
+ * Lets a suspended client be used again as the administrator was shown it; its unrevoked grants apply once more. A
+ * client that changed since is refused.
+ */
 export class ReinstateAgentClientUseCase {
   /**
    * @param deps - Clients, grants, project events, audit and clock.
@@ -166,13 +169,15 @@ export class ReinstateAgentClientUseCase {
   /**
    * Reinstates the client.
    *
-   * @param action - Who reinstates which client.
-   * @returns The approved client, a refusal for anyone but an administrator, "not found", or a transition error for a client not suspended.
+   * @param command - Who reinstates which client, and the version they were shown.
+   * @returns The approved client, a refusal for anyone but an administrator, "not found", "changed since shown", or a
+   *   transition error for a client not suspended.
    * @throws {Error} Only on a storage failure.
    */
-  async execute(action: AgentClientAction): Promise<Result<AgentClient, ClientChangeError>> {
-    const result = await changeClient(this.deps, action, (client, at) => client.reinstate(at), AUDIT_AGENT_CLIENT_REINSTATED);
-    if (result.success) announceAgentsChanged(this.deps.events, await this.deps.grants.listForClient(action.agentClientId));
+  async execute(command: ApproveAgentClientCommand): Promise<Result<AgentClient, ClientChangeError>> {
+    const reinstate = asShown(command.updatedAt, (client, at) => client.reinstate(at));
+    const result = await changeClient(this.deps, command, reinstate, AUDIT_AGENT_CLIENT_REINSTATED);
+    if (result.success) announceAgentsChanged(this.deps.events, await this.deps.grants.listForClient(command.agentClientId));
     return result;
   }
 }

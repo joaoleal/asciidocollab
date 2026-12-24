@@ -8,7 +8,8 @@ interface `/agent/v1` and the token exchange answer only the MCP server.
 
 Every endpoint has its own configurable limit in `apps/api/src/config/schema-agent.ts` (`agent.oauth.<endpoint>.
 rateLimitMax` / `rateLimitWindow`, env `ASCIIDOCOLLAB_AGENT_OAUTH_<ENDPOINT>_RATE_LIMIT_{MAX,WINDOW}`) and answers
-`429` with `Retry-After` when exceeded (SEC-007). Errors follow RFC 6749 §5.2 (`{ error, error_description }`). While
+`429` with `Retry-After` when exceeded (SEC-007). Every count by address takes an IPv6 `/64` as one address and a mapped
+IPv4 address as the IPv4 one. Errors follow RFC 6749 §5.2 (`{ error, error_description }`). While
 `agents.mode = off`, `authorize`, `decision`, `token`, the exchange and `register` refuse with `access_denied` /
 `temporarily_unavailable` as fits the endpoint; `revoke` and discovery stay available so people can end what they
 started.
@@ -31,7 +32,7 @@ No document describes `/agent/v1`: it is internal.
 |---|---|---|---|
 | Preconfigured, with an ID page | the program's published `https` address (Client ID Metadata Document) | `PRECONFIGURED` | ships approved |
 | Preconfigured, with a shipped ID | a fixed public id of ours, e.g. `asciidocollab-cursor`, which the person puts in the program's settings | `PRECONFIGURED` | ships approved |
-| Another program with an ID page | its published `https` address | `METADATA_DOCUMENT` | first use by a signed-in person records a request; an administrator reviews, then approves it |
+| Another program with an ID page | its published `https` address | `METADATA_DOCUMENT` | a signed-in person asks for it on our own page; an administrator reviews, then approves it |
 | Added by hand | `ac_…` | `ADMIN` | approved by an administrator |
 | Self-registered (RFC 7591) | `ac_…` | `DYNAMIC_REGISTRATION` | only while the instance setting is on (off by default); approved by an administrator |
 
@@ -61,11 +62,15 @@ Names and addresses of the programs with an ID page are those of the page itself
   no user information, query, fragment or dot segment; the host is a DNS name, never an IP address, `localhost`, or a
   name without a dot.
 - **An address nobody approved is never fetched because someone asked to connect.** `authorize` with an unknown address
-  records a `PENDING` client with no name and no return addresses, once per address, and only for a signed-in person with
-  a confirmed email address; at most 5 pending requests per person and 100 on the instance. The person sees that an
-  administrator must approve the program; nothing redirects to it.
+  stores nothing: any image, link or page can send a signed-in browser there. It leads the person to our page
+  `/agent-request`, where they press a button to ask (`POST /auth/me/agent-request`, [browser API](browser-api.md)).
+  That records a `PENDING` client with no name and no return addresses, once per address, and only for a signed-in
+  person with a confirmed email address; at most 5 pending requests per person and 100 on the instance. Nothing
+  redirects to the program.
 - An administrator's **Review** fetches the page and stores what it says. **Approve** is refused until that has
-  succeeded, and applies to the values the administrator was shown (`updatedAt`), like *remove*.
+  succeeded, and applies to the values the administrator was shown (`updatedAt`), like *reinstate* and *remove*. A review
+  that finds another name, host or scheme sends an approved **or suspended** client back to `PENDING`, so new values are
+  always approved and never let in by a reinstatement.
 - A page is accepted when it answers `200` with JSON, its `client_id` equals the address exactly, its
   `token_endpoint_auth_method` is `none` or absent, `client_name` passes the name rule (else the host is the name), and at
   least one of its `redirect_uris` passes the return-address rule; the others are left out. At most 20 are kept.
@@ -99,12 +104,17 @@ resource; absent means the same), optional `authorization_details` (RFC 9396):
 [{ "type": "asciidocollab_project", "projects": ["<uuid>"], "paths": ["chapters/**"], "expires_in": 2592000 }]
 ```
 
+- A request whose `Sec-Fetch-Dest` header is present and not `document` (an image, frame or script) → `403` error page,
+  before anything else is looked at.
 - Not signed in → redirect to sign-in (`/login?redirect=…`), then back. Signed in with an email address not yet
   confirmed (the session, or else the stored user, decides, so a confirmation in another browser counts) → redirect to
   `/verify-email-required?redirect=…`, which asks for the confirmation and offers to continue to the same authorization
   request; sign-in would only send a signed-in person on to the dashboard and lose it. Signed in and confirmed →
   redirect to the web consent page `/agent-consent` (outside `/oauth`, which the edge routes to the API).
-- Unknown client, unapproved client, or `redirect_uri` mismatch → an error page, **never** a redirect.
+- A program not approved: an unknown but acceptable ID-page address, or a `PENDING`, `SUSPENDED` or `REMOVED` client →
+  `302` to our own page `/agent-request?client_id=…`, storing nothing. **Never** a redirect to the program.
+- Any other unknown client, or a `redirect_uri` mismatch → an error page, **never** a redirect. The page loads nothing; its
+  one inline style is allowed by hash.
 - Otherwise renders the consent page (FR-003, FR-085). It shows, besides the choices: the program's name; for an ID page its
   host as the verified maker, for every other client that the name is **not verified**; and where access is sent: the
   return address's host, or for a loopback address "a program on this computer" with the advice to continue only if the

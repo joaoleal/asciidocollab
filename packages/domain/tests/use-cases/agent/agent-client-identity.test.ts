@@ -1,4 +1,5 @@
 import {
+  AgentClientChangedError,
   AgentClientNotFoundError,
   AgentOAuthError,
   AgentRefusedError,
@@ -9,16 +10,17 @@ import {
   AUDIT_AGENT_CLIENT_REQUESTED,
   AUDIT_AGENT_CLIENT_REVIEWED,
   CLIENT_REQUEST_LIMITS,
-  ClientIdPage,
   ClientPageRefusedError,
   ListConnectableAgentClientsUseCase,
+  ReinstateAgentClientUseCase,
+  RequestAgentClientUseCase,
   ReviewAgentClientUseCase,
   SeedPreconfiguredAgentClientsUseCase,
   UserId,
 } from '../../../src';
 import type { AgentClient, AuditLog, ClientMetadata } from '../../../src';
 import { AgentClientId } from '../../../src/value-objects/ids/agent-client-id';
-import { ADMIN, authorizeQuery, connectedAgent, DAY_MS, NOW, oauthWorld, OTHER_USER, PUBLIC_CLIENT, REDIRECT_URI, USER } from './oauth-world';
+import { ADMIN, authorizeQuery, connectedAgent, DAY_MS, makeClient, NOW, oauthWorld, OTHER_USER, PUBLIC_CLIENT, REDIRECT_URI, USER } from './oauth-world';
 import type { OAuthWorld } from './oauth-world';
 
 const PAGE = 'https://agent.example.com/id.json';
@@ -34,12 +36,28 @@ function administration(world: OAuthWorld) {
   const deps = { users, clients, grants, endAgentGrant, work, events, auditLogs, clock, pages };
   return {
     approve: new ApproveAgentClientUseCase(deps),
+    reinstate: new ReinstateAgentClientUseCase(deps),
     review: new ReviewAgentClientUseCase(deps),
     seed: new SeedPreconfiguredAgentClientsUseCase(deps),
   };
 }
 
 const authorize = (world: OAuthWorld, clientId = PAGE, userId = USER) => world.startAuthorization.execute(authorizeQuery({ clientId }), userId);
+
+const ask = (world: OAuthWorld, clientId = PAGE, userId = USER) => world.requestClient.execute({ clientId, userId });
+
+/** Where a program stands after a request, or the name of the refusal. */
+async function asked(attempt: ReturnType<typeof ask>): Promise<string> {
+  const result = await attempt;
+  return result.success ? result.value.status : result.error.name;
+}
+
+/** What a person sees of a program they may see. */
+async function status(world: OAuthWorld, clientId = PAGE) {
+  const result = await world.requestStatus.execute(clientId);
+  if (!result.success) throw result.error;
+  return result.value;
+}
 
 /** The OAuth error of a refused authorization request, as `code: message`. */
 async function refusal(attempt: ReturnType<typeof authorize>): Promise<string> {
@@ -64,7 +82,7 @@ async function audited(world: OAuthWorld, action: string): Promise<AuditLog[]> {
 /** Requests, reviews and approves the program at `PAGE`. */
 async function approveProgram(world: OAuthWorld): Promise<AgentClient> {
   world.pages.publish(PAGE, CONTENT);
-  await authorize(world);
+  await ask(world);
   const { approve, review } = administration(world);
   const requested = await stored(world);
   const reviewed = await review.execute({ actorId: ADMIN, agentClientId: requested.id });
@@ -75,13 +93,42 @@ async function approveProgram(world: OAuthWorld): Promise<AgentClient> {
   return approved.value;
 }
 
-const WAITING = 'unauthorized_client: An administrator must approve this program before you can connect it.';
+/** One of many people, each asking for five programs in a row. */
+const asker = (index: number) => UserId.create(`550e8400-e29b-41d4-a716-${String(446_655_500_000 + Math.floor(index / 5)).padStart(12, '0')}`);
 
-describe('connecting a program nobody knows', () => {
-  it('records it for an administrator, never reading its page', async () => {
+describe('connecting a program an administrator has not approved', () => {
+  it('stores and audits nothing for an unknown one, whoever opens the address and however often', async () => {
     const world = await oauthWorld();
     world.pages.publish(PAGE, CONTENT);
-    expect(await refusal(authorize(world))).toBe(WAITING);
+    const answers = await Promise.all([USER, OTHER_USER, USER].map((user) => refusal(authorize(world, PAGE, user))));
+    expect(answers).toEqual(answers.map(() => 'AgentClientNotApprovedError'));
+    expect(await world.clients.findByClientId(PAGE)).toBeNull();
+    expect(await world.auditLogs.findAll()).toEqual([]);
+    expect(world.pages.fetched).toEqual([]);
+  });
+
+  it.each(['PENDING', 'SUSPENDED', 'REMOVED'] as const)('names a %s one and leaves it as it is', async (state) => {
+    const world = await oauthWorld();
+    await world.clients.save(makeClient(PUBLIC_CLIENT, 'public-agent', { state }));
+    const refused = await authorize(world, 'public-agent');
+    expect(refused.success ? null : refused.error).toMatchObject({ name: 'AgentClientNotApprovedError', clientId: 'public-agent' });
+    expect(await stored(world, 'public-agent')).toMatchObject({ state });
+  });
+
+  it('answers an id that is no ID page as unknown', async () => {
+    const world = await oauthWorld();
+    expect(await refusal(authorize(world, 'nobody-agent'))).toBe('invalid_client: The client is unknown.');
+    expect(await refusal(authorize(world, 'https://localhost/id.json'))).toBe('invalid_client: The client is unknown.');
+  });
+});
+
+describe('asking an administrator for a program', () => {
+  it('records it, never reading its page', async () => {
+    const world = await oauthWorld();
+    world.pages.publish(PAGE, CONTENT);
+    expect(await status(world)).toEqual({ clientId: PAGE, host: 'agent.example.com', name: null, status: 'unknown' });
+    expect(await asked(ask(world))).toBe('waiting');
+    expect(await status(world)).toEqual({ clientId: PAGE, host: 'agent.example.com', name: null, status: 'waiting' });
     const client = await stored(world);
     expect(client).toMatchObject({ state: 'PENDING', createdVia: 'METADATA_DOCUMENT', name: 'agent.example.com', redirectUris: [], reviewedAt: null });
     expect(client.requestedByUserId).toEqual(USER);
@@ -93,25 +140,49 @@ describe('connecting a program nobody knows', () => {
 
   it('records it once, whoever asks and however often, at the same time too', async () => {
     const world = await oauthWorld();
-    const answers = await Promise.all([USER, OTHER_USER, USER, USER].map((user) => refusal(authorize(world, PAGE, user))));
-    expect(new Set(answers)).toEqual(new Set([WAITING]));
-    expect(await refusal(authorize(world))).toBe(WAITING);
+    const answers = await Promise.all([USER, OTHER_USER, USER, USER].map((user) => asked(ask(world, PAGE, user))));
+    expect(new Set(answers)).toEqual(new Set(['waiting']));
+    expect(await asked(ask(world))).toBe('waiting');
     expect(await audited(world, AUDIT_AGENT_CLIENT_REQUESTED)).toHaveLength(1);
     expect(world.pages.fetched).toEqual([]);
   });
 
-  it('answers a plain unknown id as before and records nothing', async () => {
+  it('answers with the state another request stored in between', async () => {
     const world = await oauthWorld();
-    expect(await refusal(authorize(world, 'nobody-agent'))).toBe('invalid_client: The client is unknown.');
-    expect(await refusal(authorize(world, 'https://localhost/id.json'))).toBe('invalid_client: The client is unknown.');
+    const other = await approveProgram(world);
+    await world.clients.change(other.id, (client) => client.suspend(NOW));
+    let lookups = 0;
+    const clients = new Proxy(world.clients, {
+      get(target, name) {
+        if (name === 'findByClientId') return async (id: string) => ((lookups += 1) === 1 ? null : target.findByClientId(id));
+        const member: unknown = Reflect.get(target, name);
+        return typeof member === 'function' ? member.bind(target) : member;
+      },
+    });
+    const { settings, auditLogs, clock } = world;
+    const late = new RequestAgentClientUseCase({ clients, settings, auditLogs, clock });
+    expect(await asked(late.execute({ clientId: PAGE, userId: USER }))).toBe('suspended');
+  });
+
+  it('refuses an id that is neither known nor an ID page, and records nothing', async () => {
+    const world = await oauthWorld();
+    for (const id of ['nobody-agent', 'https://localhost/id.json', 'http://agent.example.com/id.json', '']) {
+      const look = await world.requestStatus.execute(id);
+      expect(look.success ? null : look.error).toMatchObject({ code: 'invalid_client' });
+      expect(await asked(ask(world, id))).toBe('AgentOAuthError');
+    }
     expect(await world.clients.listAll()).toHaveLength(3);
   });
 
-  it('records nothing while agents are off', async () => {
+  it('records and tells nothing while agents are off', async () => {
     const world = await oauthWorld();
     await world.settings.setMode('off');
-    const refused = await authorize(world);
+    const refused = await ask(world);
     expect(refused.success ? null : refused.error).toBeInstanceOf(AgentRefusedError);
+    const look = await world.requestStatus.execute(PAGE);
+    expect(look.success ? null : look.error).toBeInstanceOf(AgentRefusedError);
+    const connect = await authorize(world);
+    expect(connect.success ? null : connect.error).toBeInstanceOf(AgentRefusedError);
     expect(await world.clients.findByClientId(PAGE)).toBeNull();
   });
 
@@ -119,31 +190,38 @@ describe('connecting a program nobody knows', () => {
     const world = await oauthWorld();
     const addresses = Array.from({ length: CLIENT_REQUEST_LIMITS.perUser + 1 }, (_, index) => `https://agent.example.com/${index}`);
     const answers: string[] = [];
-    for (const address of addresses) answers.push(await refusal(authorize(world, address)));
-    expect(answers.slice(0, -1)).toEqual(addresses.slice(1).map(() => WAITING));
-    expect(answers.at(-1)).toMatch(/^unauthorized_client: Too many programs/);
-    expect(await refusal(authorize(world, addresses.at(-1), OTHER_USER))).toBe(WAITING);
+    for (const address of addresses) answers.push(await asked(ask(world, address)));
+    expect(answers.slice(0, -1)).toEqual(addresses.slice(1).map(() => 'waiting'));
+    expect(answers.at(-1)).toBe('AgentRequestsFullError');
+    expect(await asked(ask(world, addresses[0]))).toBe('waiting');
+    expect(await asked(ask(world, addresses.at(-1), OTHER_USER))).toBe('waiting');
   });
 
   it('stops at the number of requests the instance may have waiting', async () => {
     const world = await oauthWorld();
-    const ask = (index: number) =>
-      world.requestClient.execute({
-        page: ClientIdPage.create(`https://agent.example.com/${index}`),
-        userId: UserId.create(`550e8400-e29b-41d4-a716-${String(446_655_500_000 + Math.floor(index / 5)).padStart(12, '0')}`),
-      });
-    for (let index = 0; index < CLIENT_REQUEST_LIMITS.inInstance; index += 1) expect(await ask(index)).toBe('added');
-    expect(await ask(CLIENT_REQUEST_LIMITS.inInstance)).toBe('limit');
-    expect(await ask(0)).toBe('exists');
+    const nth = (index: number) => asked(ask(world, `https://agent.example.com/${index}`, asker(index)));
+    for (let index = 0; index < CLIENT_REQUEST_LIMITS.inInstance; index += 1) expect(await nth(index)).toBe('waiting');
+    expect(await nth(CLIENT_REQUEST_LIMITS.inInstance)).toBe('AgentRequestsFullError');
+    expect(await world.clients.listAll()).toHaveLength(3 + CLIENT_REQUEST_LIMITS.inInstance);
+    expect(await nth(0)).toBe('waiting');
   });
 
-  it('cannot be asked for again once an administrator removed it', async () => {
+  it('does nothing for a program an administrator removed, suspended or approved', async () => {
     const world = await oauthWorld();
-    await authorize(world);
-    const { id } = await stored(world);
+    const { id } = await approveProgram(world);
+    expect(await status(world)).toEqual({ clientId: PAGE, host: 'agent.example.com', name: 'Agent', status: 'approved' });
+    expect(await asked(ask(world))).toBe('approved');
+    await world.clients.change(id, (client) => client.suspend(NOW));
+    expect(await asked(ask(world))).toBe('suspended');
     await world.clients.change(id, (client) => client.remove(NOW));
-    expect(await refusal(authorize(world))).toMatch(/^unauthorized_client/);
+    expect(await asked(ask(world))).toBe('removed');
     expect(await stored(world)).toMatchObject({ state: 'REMOVED' });
+    expect(await audited(world, AUDIT_AGENT_CLIENT_REQUESTED)).toHaveLength(1);
+  });
+
+  it('names a program without an ID page, which has no host', async () => {
+    const world = await oauthWorld();
+    expect(await status(world, 'pending-agent')).toEqual({ clientId: 'pending-agent', host: null, name: 'Agent pending-agent', status: 'waiting' });
   });
 });
 
@@ -159,7 +237,7 @@ describe('reviewing a program', () => {
 
   it('is needed before an approval', async () => {
     const world = await oauthWorld();
-    await authorize(world);
+    await ask(world);
     const client = await stored(world);
     const refused = await administration(world).approve.execute({ actorId: ADMIN, agentClientId: client.id, updatedAt: client.updatedAt });
     expect(refused.success ? null : refused.error).toBeInstanceOf(AgentStateTransitionError);
@@ -167,7 +245,7 @@ describe('reviewing a program', () => {
 
   it('leaves the program as it was when its page cannot be used, and audits why', async () => {
     const world = await oauthWorld();
-    await authorize(world);
+    await ask(world);
     const before = await stored(world);
     world.pages.publish(PAGE, 'needs_secret');
     const refused = await administration(world).review.execute({ actorId: ADMIN, agentClientId: before.id });
@@ -179,7 +257,7 @@ describe('reviewing a program', () => {
 
   it('refuses an unknown client, one without a page and a removed one, reading nothing', async () => {
     const world = await oauthWorld();
-    await authorize(world);
+    await ask(world);
     const requested = await stored(world);
     await world.clients.change(requested.id, (client) => client.remove(NOW));
     const { review } = administration(world);
@@ -194,7 +272,7 @@ describe('reviewing a program', () => {
 
   it('does not bring back a program removed while its page was read', async () => {
     const world = await oauthWorld();
-    await authorize(world);
+    await ask(world);
     world.pages.publish(PAGE, CONTENT);
     const { id } = await stored(world);
     const reviewing = administration(world).review.execute({ actorId: ADMIN, agentClientId: id });
@@ -223,6 +301,42 @@ describe('reviewing a program', () => {
     expect(world.events.published.length).toBeGreaterThan(0);
     await approve.execute({ actorId: ADMIN, agentClientId: id, updatedAt: reviewed.value.updatedAt });
     expect(await check()).toBe(true);
+  });
+});
+
+describe('reviewing a suspended program', () => {
+  it('sends it back for approval when its page now sends access elsewhere, so reinstating cannot let that in', async () => {
+    const world = await oauthWorld();
+    const { id } = await approveProgram(world);
+    const suspended = await world.clients.change(id, (client) => client.suspend(NOW));
+    if (suspended === null) throw new Error('missing program');
+    const evil = 'https://evil.example/cb';
+    world.pages.publish(PAGE, { ...CONTENT, redirectUris: [evil] });
+    const { approve, reinstate, review } = administration(world);
+    const reviewed = await review.execute({ actorId: ADMIN, agentClientId: id });
+    if (!reviewed.success) throw reviewed.error;
+    expect(reviewed.value).toMatchObject({ state: 'PENDING', redirectUris: [evil] });
+    const asShownBefore = await reinstate.execute({ actorId: ADMIN, agentClientId: id, updatedAt: suspended.after.updatedAt });
+    expect(asShownBefore.success ? null : asShownBefore.error).toBeInstanceOf(AgentClientChangedError);
+    const asShownNow = await reinstate.execute({ actorId: ADMIN, agentClientId: id, updatedAt: reviewed.value.updatedAt });
+    expect(asShownNow.success ? null : asShownNow.error).toBeInstanceOf(AgentStateTransitionError);
+    const approved = await approve.execute({ actorId: ADMIN, agentClientId: id, updatedAt: reviewed.value.updatedAt });
+    expect(approved.success).toBe(true);
+  });
+
+  it('refuses to reinstate a version shown before a review that changed only a path', async () => {
+    const world = await oauthWorld();
+    const { id } = await approveProgram(world);
+    const suspended = await world.clients.change(id, (client) => client.suspend(NOW));
+    world.pages.publish(PAGE, { ...CONTENT, redirectUris: ['https://agent.example.com/moved', 'http://127.0.0.1/cb'] });
+    const { reinstate, review } = administration(world);
+    const reviewed = await review.execute({ actorId: ADMIN, agentClientId: id });
+    if (!reviewed.success) throw reviewed.error;
+    expect(reviewed.value.state).toBe('SUSPENDED');
+    const stale = await reinstate.execute({ actorId: ADMIN, agentClientId: id, updatedAt: suspended?.after.updatedAt ?? NOW });
+    expect(stale.success ? null : stale.error).toBeInstanceOf(AgentClientChangedError);
+    const shown = await reinstate.execute({ actorId: ADMIN, agentClientId: id, updatedAt: reviewed.value.updatedAt });
+    expect(shown.success && shown.value.state).toBe('APPROVED');
   });
 });
 
@@ -318,7 +432,7 @@ describe('the programs that come with the installation', () => {
 
   it('leave a program somebody asked for before waiting for an administrator', async () => {
     const world = await oauthWorld();
-    await authorize(world);
+    await ask(world);
     expect(await administration(world).seed.execute(SHIPPED)).toBe(1);
     expect(await stored(world)).toMatchObject({ state: 'PENDING', createdVia: 'METADATA_DOCUMENT' });
   });

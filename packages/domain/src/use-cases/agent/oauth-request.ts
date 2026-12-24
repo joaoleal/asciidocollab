@@ -212,7 +212,7 @@ export async function authenticateClient(
  *
  * @returns An `unauthorized_client` error whose description tells the person what to wait for.
  */
-export function waitingForApproval(): AgentOAuthError {
+function waitingForApproval(): AgentOAuthError {
   return new AgentOAuthError('unauthorized_client', 'An administrator must approve this program before you can connect it.');
 }
 

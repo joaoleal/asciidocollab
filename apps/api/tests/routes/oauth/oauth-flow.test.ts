@@ -283,6 +283,8 @@ describe('agent authorization server', () => {
     setupTestEnvironment();
     process.env.ASCIIDOCOLLAB_API_FRONTEND_URL = ISSUER;
     process.env.ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET = INTERNAL_SECRET;
+    // Every test here opens the address from one peer within one window.
+    process.env.ASCIIDOCOLLAB_AGENT_OAUTH_AUTHORIZE_RATE_LIMIT_MAX = '200';
     testContext = await startTestContainer();
     app = await buildServer({ prisma: testContext.client });
     await registerAllRoutes(app);
@@ -376,10 +378,8 @@ describe('agent authorization server', () => {
     clientId = String(registered['client_id']);
 
     const authorize = await openAuthorize(adminCookie);
-    expect(authorize.statusCode).toBe(400);
-    expect(authorize.headers['content-type']).toContain('text/html');
-    expect(authorize.headers.location).toBeUndefined();
-    expect(authorize.body).toContain('An administrator must approve this program');
+    expect(authorize.statusCode).toBe(302);
+    expect(authorize.headers.location).toBe(`${ISSUER}/agent-request?client_id=${clientId}`);
   });
 
   it('refuses the client list to a user who does not administer the instance', async () => {
@@ -484,18 +484,57 @@ describe('agent authorization server', () => {
     expect(response.statusCode).toBe(400);
     expect(response.headers.location).toBeUndefined();
     expect(response.body).toContain('invalid_redirect_uri');
+    // The page loads nothing and may show its own style alone, by the hash of exactly that text.
+    const style = /<style>(.*)<\/style>/.exec(response.body)?.[1] ?? '';
+    const policy = response.headers['content-security-policy'];
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).toContain(`style-src 'sha256-${createHash('sha256').update(style).digest('base64')}'`);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['content-type']).toContain('text/html');
   });
 
-  it('records an unknown program with an ID page once for an administrator, without redirecting to it or reading its page', async () => {
-    const pages = [await openAuthorize(memberCookie, { client_id: ID_PAGE }), await openAuthorize(adminCookie, { client_id: ID_PAGE })];
-    for (const page of pages) {
-      expect(page.statusCode).toBe(400);
-      expect(page.headers.location).toBeUndefined();
-      expect(page.headers['content-type']).toContain('text/html');
-      expect(page.headers['cache-control']).toBe('no-store');
-      expect(page.headers['content-security-policy']).toContain("default-src 'none'");
-      expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'");
-      expect(page.body).toContain('An administrator must approve this program');
+  it('stores nothing when the address of an unknown program is opened, and leads the person to our own page', async () => {
+    const before = await testContext.client.auditLog.count();
+    for (const cookie of [memberCookie, adminCookie]) {
+      const opened = await openAuthorize(cookie, { client_id: ID_PAGE });
+      expect(opened.statusCode).toBe(302);
+      expect(opened.headers.location).toBe(`${ISSUER}/agent-request?client_id=${encodeURIComponent(ID_PAGE)}`);
+      expect(opened.headers['cache-control']).toBe('no-store');
+    }
+    expect(await testContext.client.agentClient.count({ where: { clientId: ID_PAGE } })).toBe(0);
+    expect(await testContext.client.auditLog.count()).toBe(before);
+  });
+
+  it.each(['image', 'iframe', 'embed', 'empty', 'script'])('refuses the address of a program named by an %s in a document', async (destination) => {
+    for (const cookie of [memberCookie, '']) {
+      const query = new URLSearchParams({ client_id: ID_PAGE, response_type: 'code' });
+      const response = await app.inject({
+        method: 'GET',
+        url: `/oauth/authorize?${query}`,
+        headers: { cookie, 'sec-fetch-dest': destination, 'sec-fetch-site': 'same-origin' },
+      });
+      expect(response.statusCode).toBe(403);
+      expect(response.headers.location).toBeUndefined();
+    }
+    expect(await testContext.client.agentClient.count({ where: { clientId: ID_PAGE } })).toBe(0);
+  });
+
+  it('starts from a page the person opens', async () => {
+    const query = new URLSearchParams({ client_id: ID_PAGE });
+    const response = await app.inject({ method: 'GET', url: `/oauth/authorize?${query}`, headers: { cookie: memberCookie, 'sec-fetch-dest': 'document' } });
+    expect(response.statusCode).toBe(302);
+  });
+
+  it('records an unknown program once for an administrator when people ask for it, without reading its page', async () => {
+    const waiting = { clientId: ID_PAGE, host: 'tool.example.test', name: null, status: 'waiting' };
+    const url = `/auth/me/agent-request?clientId=${encodeURIComponent(ID_PAGE)}`;
+    const before = await app.inject({ method: 'GET', url, headers: { cookie: memberCookie } });
+    expect(before.json()).toEqual({ data: { ...waiting, status: 'unknown' } });
+    for (const cookie of [memberCookie, adminCookie, memberCookie]) {
+      const answer = await app.inject({ method: 'POST', url: '/auth/me/agent-request', headers: { cookie }, payload: { clientId: ID_PAGE } });
+      expect(answer.statusCode).toBe(200);
+      expect(answer.json()).toEqual({ data: waiting });
     }
     expect(await testContext.client.agentClient.count({ where: { clientId: ID_PAGE } })).toBe(1);
     expect(await listed(ID_PAGE)).toMatchObject({
@@ -514,7 +553,7 @@ describe('agent authorization server', () => {
     expect(await listed(ID_PAGE)).toMatchObject({ state: 'PENDING' });
   });
 
-  it('answers the same page for a removed program, which is no new request', async () => {
+  it('leads to the same page for a removed program, which cannot be asked for again', async () => {
     const shown = await listed(ID_PAGE);
     const removed = await app.inject({
       method: 'POST',
@@ -524,13 +563,14 @@ describe('agent authorization server', () => {
     });
     expect(removed.statusCode).toBe(200);
     const page = await openAuthorize(memberCookie, { client_id: ID_PAGE });
-    expect(page.statusCode).toBe(400);
-    expect(page.headers.location).toBeUndefined();
+    expect(page.headers.location).toBe(`${ISSUER}/agent-request?client_id=${encodeURIComponent(ID_PAGE)}`);
+    const again = await app.inject({ method: 'POST', url: '/auth/me/agent-request', headers: { cookie: memberCookie }, payload: { clientId: ID_PAGE } });
+    expect(again.json()).toMatchObject({ data: { status: 'removed' } });
     const rows = await testContext.client.agentClient.findMany({ where: { clientId: ID_PAGE } });
     expect(rows.map(({ state }) => state)).toEqual(['REMOVED']);
   });
 
-  it('records nothing for a person who is not signed in, or an address that is no ID page', async () => {
+  it('keeps a person who is not signed in on our own sign-in page, and refuses an address that is no ID page', async () => {
     const before = await testContext.client.agentClient.count();
     const visitor = await openAuthorize('', { client_id: 'https://other.example.test/client.json' });
     expect(visitor.headers.location).toContain('/login?redirect=');
@@ -551,20 +591,21 @@ describe('agent authorization server', () => {
     expect(started.headers.location).toContain(`${ISSUER}/agent-consent?requestId=`);
 
     const shown = await listed(program.client_id);
-    const lifecycle = async (action: string) => {
+    const lifecycle = async (action: string, payload?: object) => {
       const response = await app.inject({
         method: 'POST',
         url: `/admin/agents/clients/${shown?.id ?? ''}/${action}`,
         headers: { cookie: adminCookie },
+        payload,
       });
       expect(response.statusCode).toBe(200);
     };
     await lifecycle('suspend');
     const suspended = await openAuthorize(memberCookie, program);
-    expect(suspended.statusCode).toBe(400);
-    expect(suspended.body).toContain('An administrator must approve this program');
+    expect(suspended.headers.location).toBe(`${ISSUER}/agent-request?client_id=${program.client_id}`);
     expect(await listed(program.client_id)).toMatchObject({ state: 'SUSPENDED' });
-    await lifecycle('reinstate');
+    const now = await listed(program.client_id);
+    await lifecycle('reinstate', { updatedAt: now?.updatedAt });
     const again = await openAuthorize(memberCookie, program);
     expect(again.statusCode).toBe(302);
   });

@@ -1,5 +1,6 @@
 import type { AgentScope, AgentTokenAudience } from '@asciidocollab/primitives';
 import type { AgentClient } from '../../entities/agent/agent-client';
+import { AgentClientNotApprovedError } from '../../errors/agent/agent-client-not-approved';
 import type { AgentOAuthError } from '../../errors/agent/agent-oauth-error';
 import type { AgentRefusedError } from '../../errors/agent/agent-refused';
 import type { AgentClientRepository } from '../../ports/agent/agent-client.repository';
@@ -11,7 +12,6 @@ import type { Result } from '../../types/result';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import { ClientIdPage } from '../../value-objects/agent/client-id-page';
 import type { UserId } from '../../value-objects/ids/user-id';
-import type { RequestContext } from '../../types/request-context';
 import {
   oauthFailure,
   parseAuthorizationDetails,
@@ -19,11 +19,9 @@ import {
   refuseOtherResource,
   refuseUnauthorizedClient,
   refuseWhileAgentsOff,
-  waitingForApproval,
 } from './oauth-request';
 import type { AgentServerAddresses } from './oauth-request';
 import type { RefreshClientMetadataUseCase } from './refresh-client-metadata';
-import type { RequestAgentClientUseCase } from './request-agent-client';
 
 /** Longest `state` accepted, in characters. */
 const MAX_STATE_LENGTH = 512;
@@ -68,8 +66,6 @@ export interface StartAuthorizationDependencies {
   readonly clock: Clock;
   /** The public addresses, for the resource check. */
   readonly addresses: AgentServerAddresses;
-  /** Records an attempt to connect an unknown program that has an ID page. */
-  readonly requestClient: Pick<RequestAgentClientUseCase, 'execute'>;
   /** Reads an approved program's ID page again when the stored copy is old. */
   readonly refreshMetadata: Pick<RefreshClientMetadataUseCase, 'execute'>;
   /** Where the request waits for the user's decision. */
@@ -89,8 +85,9 @@ export interface StartedAuthorization {
  * client is known and approved, the redirect URI matches a registered one exactly, PKCE with S256 is
  * present (for every client, confidential ones included), and the resource, scopes and authorization
  * details are well formed and within the instance's maximum lifetime. Every failure is an error result
- * the route shows as a page; nothing is ever redirected to an unverified client. An unknown program that
- * names its ID page is recorded for an administrator, and its page is not read.
+ * the route shows as a page; nothing is ever redirected to an unverified client. Any page on the
+ * internet can send a signed-in browser here, so a program an administrator has not approved changes nothing: the
+ * person is told, and asks for it in a step of their own.
  */
 export class StartAuthorizationUseCase {
   /**
@@ -103,40 +100,25 @@ export class StartAuthorizationUseCase {
    *
    * @param query - The query parameters as sent.
    * @param userId - The signed-in user who will decide, with a confirmed email address.
-   * @param context - Request origin, for the audit of a request for an unknown program.
-   * @returns The request id and the validated request, or the OAuth error or instance refusal to show.
+   * @returns The request id and the validated request, "not approved" for a program to ask an administrator for, or the
+   *   OAuth error or instance refusal to show.
    * @throws {Error} Only on a storage failure.
    */
   async execute(
     query: AuthorizationQuery,
     userId: UserId,
-    context?: RequestContext,
-  ): Promise<Result<StartedAuthorization, AgentOAuthError | AgentRefusedError>> {
+  ): Promise<Result<StartedAuthorization, AgentClientNotApprovedError | AgentOAuthError | AgentRefusedError>> {
     const off = await refuseWhileAgentsOff(this.deps.settings);
     if (off !== null) return { success: false, error: off };
     const known = query.clientId === undefined ? null : await this.deps.clients.findByClientId(query.clientId);
-    const page = query.clientId === undefined ? null : ClientIdPage.parse(query.clientId);
+    const clientId = known?.clientId ?? (query.clientId === undefined ? undefined : ClientIdPage.parse(query.clientId)?.value);
+    if (clientId !== undefined && known?.isUsable() !== true) return { success: false, error: new AgentClientNotApprovedError(clientId) };
     if (known !== null) await this.deps.refreshMetadata.execute(known);
-    else if (page !== null) return this.request(page, userId, context);
     const validated = await this.validate(query);
     if (!validated.success) return validated;
     const expiresAt = new Date(this.deps.clock.now().getTime() + CONSENT_REQUEST_TTL_MS);
     const requestId = await this.deps.consentRequests.open(userId, query, expiresAt);
     return { success: true, value: { requestId, request: validated.value } };
-  }
-
-  /**
-   * Records an unknown program for an administrator and tells the person so.
-   *
-   * @param page - The program's ID page.
-   * @param userId - The person who tried to connect it.
-   * @param context - Request origin.
-   * @returns The refusal to show; the program cannot be connected yet.
-   */
-  private async request(page: ClientIdPage, userId: UserId, context?: RequestContext): Promise<Result<never, AgentOAuthError>> {
-    const outcome = await this.deps.requestClient.execute({ page, userId, ...(context === undefined ? {} : { context }) });
-    if (outcome !== 'limit') return { success: false, error: waitingForApproval() };
-    return oauthFailure('unauthorized_client', 'Too many programs are waiting for approval. Ask an administrator to decide on them first.');
   }
 
   /**

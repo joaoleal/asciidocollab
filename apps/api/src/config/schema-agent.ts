@@ -47,6 +47,8 @@ export const AGENT_BROWSER_ROUTES = [
   'pendingActionReject',
   'reauthenticate',
   'connectPage',
+  'agentRequestStatus',
+  'agentRequest',
   'adminSettings',
   'adminClientRegister',
   'adminClientReview',
@@ -234,6 +236,8 @@ const BROWSER_OVERRIDES = {
   reviewQueueCount: { rateLimitMax: 300, rateLimitWindow: MINUTE_MS },
   grantRevokeAll: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
   reauthenticate: { rateLimitMax: 10, rateLimitWindow: 15 * MINUTE_MS },
+  // Each may put a line in front of an administrator.
+  agentRequest: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
   adminClientRegister: { rateLimitMax: 20, rateLimitWindow: HOUR_MS },
   // Each review reads a page on the internet.
   adminClientReview: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
@@ -296,6 +300,8 @@ export const agentSchema: convict.Schema<AgentConfig> = {
     pendingActionReject: rateLimitSchema('BROWSER', 'pendingActionReject', BROWSER_DEFAULT),
     reauthenticate: rateLimitSchema('BROWSER', 'reauthenticate', BROWSER_OVERRIDES.reauthenticate),
     connectPage: rateLimitSchema('BROWSER', 'connectPage', BROWSER_DEFAULT),
+    agentRequestStatus: rateLimitSchema('BROWSER', 'agentRequestStatus', BROWSER_DEFAULT),
+    agentRequest: rateLimitSchema('BROWSER', 'agentRequest', BROWSER_OVERRIDES.agentRequest),
     adminSettings: rateLimitSchema('BROWSER', 'adminSettings', BROWSER_DEFAULT),
     adminClientRegister: rateLimitSchema('BROWSER', 'adminClientRegister', BROWSER_OVERRIDES.adminClientRegister),
     adminClientReview: rateLimitSchema('BROWSER', 'adminClientReview', BROWSER_OVERRIDES.adminClientReview),

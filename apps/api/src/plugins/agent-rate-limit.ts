@@ -1,6 +1,7 @@
 import { BlockList, isIP } from 'node:net';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AgentApiFamily, AgentConfig, AgentRateLimit } from '../config/schema-agent';
+import { addressKey } from '../lib/client-address';
 import './agent-internal-secret';
 
 declare module 'fastify' {
@@ -168,6 +169,8 @@ function connectingAddress(address: string | undefined): { address: string; type
  * often, before any credential of its next request is looked up. One instance serves the token endpoint,
  * revocation, the MCP server's exchange and the agent interface, so guessing on one does not reset another.
  *
+ * IPv6 addresses are counted by /64, which one customer holds whole, as the request limits of the other endpoints do.
+ *
  * Every assistant that uses the MCP server reaches the API from that server's address, which would make
  * them one bucket: one assistant sending tokens that fail would lock out all the rest. The MCP server
  * limits failures per assistant address itself and forwards that address, so a request that connects from
@@ -192,12 +195,12 @@ export class FailedAuthenticationLimiter {
   }
 
   /**
-   * Names the address a request that may fail authentication is counted under: the
+   * Names the address a request that may fail authentication comes from: the
    * address the MCP server forwards when the request connects from one, else the client address as Fastify
    * resolved it.
    *
    * @param request - The arriving request.
-   * @returns The address to count it under.
+   * @returns The address, in full.
    */
   clientAddressOf(request: ArrivingRequest): string {
     const peer = connectingAddress(request.socket.remoteAddress);
@@ -214,7 +217,7 @@ export class FailedAuthenticationLimiter {
    * @param address - The client address as Fastify resolved it.
    */
   recordFailure(address: string): void {
-    this.limiter.hit(address, this.limit, this.now());
+    this.limiter.hit(addressKey(address), this.limit, this.now());
   }
 
   /**
@@ -224,7 +227,7 @@ export class FailedAuthenticationLimiter {
    * @returns Seconds to wait, or null when the address may try.
    */
   retryAfterSeconds(address: string): number | null {
-    const state = this.limiter.peek(address, this.limit, this.now());
+    const state = this.limiter.peek(addressKey(address), this.limit, this.now());
     return state.allowed ? null : state.resetSeconds;
   }
 }

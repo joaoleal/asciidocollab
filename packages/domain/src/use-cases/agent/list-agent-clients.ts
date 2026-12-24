@@ -19,7 +19,7 @@ export const AGENT_CLIENT_PAGE_MAX = 100;
 export interface ListAgentClientsQuery {
   /** Text matched, case-insensitively, against the name and the public client id. */
   readonly q?: string;
-  /** Only clients in this state. */
+  /** Only clients in this state; without it, every client that was not removed. */
   readonly state?: AgentClientState;
   /** The previous page's `nextCursor`. */
   readonly cursor?: string;
@@ -87,7 +87,7 @@ export class ListAgentClientsUseCase {
     const limit = Math.min(Math.max(query.limit ?? 50, 1), AGENT_CLIENT_PAGE_MAX);
     const all = await this.deps.clients.listAll();
     const matching = all
-      .filter((client) => query.state === undefined || client.state === query.state)
+      .filter((client) => (query.state === undefined ? client.state !== 'REMOVED' : client.state === query.state))
       .filter((client) => text === '' || client.name.toLowerCase().includes(text) || client.clientId.toLowerCase().includes(text));
     const { items: page, next } = keyedPage(
       matching,
