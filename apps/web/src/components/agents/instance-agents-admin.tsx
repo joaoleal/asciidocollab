@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import type { InstanceAgentSettingsDto, UpdateInstanceAgentSettingsInput } from "@asciidocollab/shared";
 import { AGENT_INSTANCE_DEFAULT_KEYS, type AgentInstanceDefaultKey, type AgentInstanceMode } from "@asciidocollab/primitives";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Pressable } from "@/components/ui/pressable";
 import { Select } from "@/components/ui/select";
 import { AgentClientsAdmin } from "@/components/agents/agent-clients-admin";
 import { agentFailureMessage } from "@/components/agents/agent-failure-message";
@@ -107,6 +109,8 @@ function InstanceSettings() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [showLimits, setShowLimits] = useState(false);
+  const limitsId = useId();
 
   useEffect(() => {
     let current = true;
@@ -162,7 +166,7 @@ function InstanceSettings() {
   const modeExplanation = MODE_OPTIONS.find((option) => option.value === draft.mode)?.description ?? "";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="space-y-2">
         <Select<AgentInstanceMode>
           aria-label="Agents on this instance"
@@ -187,20 +191,33 @@ function InstanceSettings() {
             this server can add itself to the list below. Its name is not verified, and nobody can connect it until you approve it.</span>
         </span>
       </label>
-      <fieldset className="grid gap-3 sm:grid-cols-2">
-        <legend className="mb-2 text-sm font-semibold">Limits and defaults</legend>
-        {AGENT_INSTANCE_DEFAULT_KEYS.map((key) => (
-          <div key={key} className="space-y-1">
-            <Label htmlFor={`agent-limit-${key}`}>{LIMIT_WORDS[key]}</Label>
-            <Input
-              id={`agent-limit-${key}`}
-              inputMode="numeric"
-              value={draft.limits[key]}
-              onChange={(event) => update({ limits: { ...draft.limits, [key]: event.target.value } })}
-            />
+      <section className="rounded-md border">
+        <Pressable
+          aria-expanded={showLimits}
+          aria-controls={limitsId}
+          onClick={() => setShowLimits((shown) => !shown)}
+          className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+        >
+          <ChevronRight aria-hidden="true" className={showLimits ? "h-4 w-4 rotate-90" : "h-4 w-4"} />
+          <span className="font-semibold">Limits and defaults</span>
+          <span className="text-muted-foreground">{AGENT_INSTANCE_DEFAULT_KEYS.length} settings</span>
+        </Pressable>
+        <div id={limitsId} role="group" aria-label="Limits and defaults" hidden={!showLimits} className="border-t p-3">
+          <div className="grid items-end gap-3 sm:grid-cols-2">
+            {AGENT_INSTANCE_DEFAULT_KEYS.map((key) => (
+              <div key={key} className="space-y-1">
+                <Label htmlFor={`agent-limit-${key}`}>{LIMIT_WORDS[key]}</Label>
+                <Input
+                  id={`agent-limit-${key}`}
+                  inputMode="numeric"
+                  value={draft.limits[key]}
+                  onChange={(event) => update({ limits: { ...draft.limits, [key]: event.target.value } })}
+                />
+              </div>
+            ))}
           </div>
-        ))}
-      </fieldset>
+        </div>
+      </section>
       {saveError !== null && (
         <p role="alert" className="text-sm text-destructive">
           {saveError}

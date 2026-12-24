@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bot, ShieldAlert, TriangleAlert } from "lucide-react";
 import type { AgentConsentDto } from "@asciidocollab/shared";
+import { PermissionChoices } from "@/components/agents/agent-permissions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -13,19 +14,6 @@ import { agentsApi } from "@/lib/api/agents";
 import type { ConsentableProject } from "@/lib/api/agents";
 import { navigateTo } from "@/lib/navigate";
 import { usePagedList } from "@/hooks/use-paged-list";
-
-/** Each scope said in plain words, in the order the page lists them. */
-export const SCOPE_WORDS: Readonly<Record<string, string>> = {
-  "projects:read": "See which projects it can work in",
-  "files:read": "Read files",
-  "review:read": "Read comments and suggestions",
-  "review:write": "Suggest changes and comment",
-  "files:write": "Edit files directly",
-  "files:create": "Create and upload files",
-  "files:delete": "Delete and move files",
-  "git:read": "See git history",
-  "git:commit": "Commit, and ask for pushes",
-};
 
 /** The scopes ticked before the user chooses: reading and suggesting only. */
 const PRESELECTED_SCOPES: ReadonlySet<string> = new Set(["projects:read", "files:read", "review:read", "review:write"]);
@@ -125,7 +113,7 @@ interface AgentIdentityProperties {
  */
 function AgentIdentity({ details: { agent, returnsTo } }: AgentIdentityProperties) {
   return (
-    <dl className="space-y-3 rounded-md border p-3 text-sm">
+    <dl className="grid gap-3 rounded-md border p-3 text-sm sm:grid-cols-2">
       <div>
         <dt className="font-medium">Who it is</dt>
         {agent.identity === "verified" ? (
@@ -297,39 +285,32 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
           It will act as {details.account.displayName} ({details.account.email}).
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-6">
+      {/* The margin keeps what the keyboard reaches clear of the decision bar at the bottom. */}
+      <CardContent className="space-y-4 [&_:is(a,button,input,textarea)]:scroll-mb-24">
         <AgentIdentity details={details} />
 
-        <p className="flex items-start gap-2 rounded-md border p-3 text-sm border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] text-[hsl(var(--warning))]">
+        <p className="flex items-start gap-2 rounded-md border px-3 py-2 text-sm border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] text-[hsl(var(--warning))]">
           <ShieldAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
           What the agent reads leaves this server for the agent&apos;s provider.
         </p>
 
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">What it may do</legend>
-          {details.scopes.map((scope) => (
-            <div key={scope} className="flex items-center gap-3">
-              <input
-                type="checkbox"
-                id={`scope-${scope}`}
-                checked={scopes.has(scope)}
-                onChange={(event) => setScopes((current) => toggle(current, scope, event.target.checked))}
-                className="h-4 w-4 rounded border"
-              />
-              <Label htmlFor={`scope-${scope}`}>{SCOPE_WORDS[scope] ?? scope}</Label>
-            </div>
-          ))}
-        </fieldset>
+        <PermissionChoices
+          offered={details.scopes}
+          chosen={scopes}
+          onToggle={(scope, on) => setScopes((current) => toggle(current, scope, on))}
+        />
 
-        <fieldset className="space-y-3">
-          <legend className="text-sm font-medium">Projects</legend>
+        <fieldset className="space-y-2">
+          <legend className="mb-2 text-sm font-medium">Projects</legend>
           <div className="flex flex-wrap items-center gap-3">
-            <Input
-              aria-label="Search projects"
-              placeholder="Search projects"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
+            <div className="min-w-48 flex-1">
+              <Input
+                aria-label="Search projects"
+                placeholder="Search projects"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </div>
             <SegmentedControl<PolicyFilter>
               label="Which projects"
               kind="radio"
@@ -359,7 +340,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
               {projectsError}
             </p>
           )}
-          <ul className="space-y-3" aria-label="Your projects">
+          <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2" aria-label="Your projects">
             {projects.map((project) => (
               <li key={project.id} className="flex items-start gap-3">
                 <input
@@ -422,51 +403,61 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
           )}
         </fieldset>
 
-        <div className="space-y-1">
-          <Label htmlFor="consent-paths">Only these paths (one pattern per line, empty for whole projects)</Label>
-          <textarea
-            id="consent-paths"
-            value={paths}
-            onChange={(event) => setPaths(event.target.value)}
-            rows={3}
-            className="w-full rounded-md border bg-background p-2 font-mono text-sm"
-          />
+        <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Label htmlFor="consent-paths">Only these paths</Label>
+            <textarea
+              id="consent-paths"
+              aria-describedby="consent-paths-help"
+              value={paths}
+              onChange={(event) => setPaths(event.target.value)}
+              rows={2}
+              className="w-full rounded-md border bg-background p-2 font-mono text-sm"
+            />
+            <p id="consent-paths-help" className="text-xs text-muted-foreground">
+              One pattern per line, such as docs/**. Empty means whole projects.
+            </p>
+          </div>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="consent-expiry">Access ends on</Label>
+              <Input
+                id="consent-expiry"
+                type="date"
+                value={expiry}
+                max={localDay(details.latestExpiry)}
+                onChange={(event) => setExpiry(event.target.value)}
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                id="consent-editors"
+                checked={allowEditors}
+                onChange={(event) => setAllowEditors(event.target.checked)}
+                className="h-4 w-4 shrink-0 rounded border"
+              />
+              <Label htmlFor="consent-editors" className="leading-5">Allow requests from other editors of these projects</Label>
+            </div>
+          </div>
         </div>
 
-        <div className="space-y-1">
-          <Label htmlFor="consent-expiry">Access ends on</Label>
-          <Input
-            id="consent-expiry"
-            type="date"
-            value={expiry}
-            max={localDay(details.latestExpiry)}
-            onChange={(event) => setExpiry(event.target.value)}
-          />
-        </div>
-
-        <div className="flex items-center gap-3">
-          <input
-            type="checkbox"
-            id="consent-editors"
-            checked={allowEditors}
-            onChange={(event) => setAllowEditors(event.target.checked)}
-            className="h-4 w-4 rounded border"
-          />
-          <Label htmlFor="consent-editors">Allow requests from other editors of these projects</Label>
-        </div>
-
-        {decisionError !== null && (
-          <p role="alert" className="text-sm text-destructive">
-            {decisionError}
-          </p>
-        )}
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" busy={deciding === "deny"} disabledReason={deciding === "allow" ? "Allowing…" : null} onClick={() => void decide(false)}>
-            Deny
-          </Button>
-          <Button busy={deciding === "allow"} disabledReason={allowReason ?? (deciding === "deny" ? "Denying…" : null)} onClick={() => void decide(true)}>
-            Allow
-          </Button>
+        {/* Stays in sight however long the list of projects is. */}
+        <div className="sticky bottom-0 -mx-6 -mb-6 space-y-2 rounded-b-lg border-t bg-card px-6 py-3">
+          {decisionError !== null && (
+            <p role="alert" className="text-sm text-destructive">
+              {decisionError}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {allowReason !== null && <p className="mr-auto text-sm text-muted-foreground">To allow it: {allowReason.toLowerCase()}.</p>}
+            <Button variant="outline" busy={deciding === "deny"} disabledReason={deciding === "allow" ? "Allowing…" : null} onClick={() => void decide(false)}>
+              Deny
+            </Button>
+            <Button busy={deciding === "allow"} disabledReason={allowReason ?? (deciding === "deny" ? "Denying…" : null)} onClick={() => void decide(true)}>
+              Allow
+            </Button>
+          </div>
         </div>
       </CardContent>
     </Card>

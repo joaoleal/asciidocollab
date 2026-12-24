@@ -50,7 +50,7 @@ export function UserMenu({ profile }: UserMenuProperties) {
             opens="menu"
             tooltip="Your account"
           >
-            {profile.displayName}
+            <span className="sr-only sm:not-sr-only">{profile.displayName}</span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent className="min-w-[200px]" align="end">

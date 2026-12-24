@@ -100,7 +100,22 @@ describe('ConnectedAgentsSection', () => {
     render(<ConnectedAgentsSection />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
     expect(within(writer).getByText('Active')).toBeInTheDocument();
-    expect(within(writer).getByText('Read files; Suggest changes and comment')).toBeInTheDocument();
+    expect(within(writer).getByText('Reads and suggests')).toBeInTheDocument();
+    const permissions = (group: string) =>
+      within(within(writer).getByRole('list', { name: `${group} permissions` })).getAllByRole('listitem').map((item) => item.textContent);
+    expect(permissions('Read')).toEqual([
+      'Not allowed:See which projects it can work in',
+      'Read files',
+      'Not allowed:Read comments and suggestions',
+      'Not allowed:See git history',
+    ]);
+    expect(permissions('Change')).toEqual([
+      'Suggest changes and comment',
+      'Not allowed:Edit files directly',
+      'Not allowed:Create and upload files',
+      'Not allowed:Delete and move files',
+      'Not allowed:Commit, and ask for pushes',
+    ]);
     expect(within(writer).getByText('docs/**')).toBeInTheDocument();
     expect(within(writer).getByText('7 of 2000')).toBeInTheDocument();
     expect(within(screen.getByRole('listitem', { name: 'Checker' })).getByRole('button', { name: 'Resume' })).toBeInTheDocument();
@@ -353,9 +368,15 @@ async function openNarrowing(): Promise<HTMLElement> {
   return dialog;
 }
 
+/** Opens a card's menu of rarer actions. */
+function openMore(card: HTMLElement): void {
+  fireEvent.keyDown(within(card).getByRole('button', { name: 'More' }), { key: 'Enter' });
+}
+
 /** Opens the dialog that declines everything the first agent proposed. */
 async function openDeclining(): Promise<HTMLElement> {
-  fireEvent.click(within(await writerCard()).getByRole('button', { name: /^Decline all it proposed/ }));
+  openMore(await writerCard());
+  fireEvent.click(await screen.findByRole('menuitem', { name: /^Decline all it proposed/ }));
   return screen.findByRole('dialog');
 }
 
@@ -424,7 +445,9 @@ describe('taking access away from an agent', () => {
     fireEvent.click(save);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(bodyTo(fetchMock, PATH)).toEqual({ scopes: ['files:read'], projects: ['p1'] });
-    expect(within(screen.getByRole('listitem', { name: 'Writer' })).getByText('Read files')).toBeInTheDocument();
+    const narrowed = screen.getByRole('listitem', { name: 'Writer' });
+    expect(within(narrowed).getByText('Only reads')).toBeInTheDocument();
+    expect(within(narrowed).getByText('Suggest changes and comment').closest('li')).toHaveTextContent(/^Not allowed:/);
   });
 
   it('limits a whole-project grant to paths, and lets a limited one only lose paths', async () => {
@@ -493,13 +516,16 @@ describe('who may ask an agent for work', () => {
     });
     const writer = await writerCard();
     expect(within(writer).getByText('Allowed')).toBeInTheDocument();
-    fireEvent.click(within(writer).getByRole('button', { name: 'Stop requests from others' }));
+    openMore(writer);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Stop requests from others/ }));
     expect(await within(writer).findByText('Only from you')).toBeInTheDocument();
     expect(bodyTo(fetchMock, PATH)).toEqual({ allowed: false });
-    expect(within(writer).queryByRole('button', { name: 'Stop requests from others' })).toBeNull();
 
     fetchMock.mockClear();
-    fireEvent.click(within(writer).getByRole('button', { name: 'Allow requests from others' }));
+    openMore(writer);
+    const allow = await screen.findByRole('menuitem', { name: /^Allow requests from others/ });
+    expect(screen.queryByRole('menuitem', { name: /^Stop requests from others/ })).toBeNull();
+    fireEvent.click(allow);
     expect(await within(writer).findByText('Allowed')).toBeInTheDocument();
     expect(bodyTo(fetchMock, PATH)).toEqual({ allowed: true });
   });
@@ -510,16 +536,21 @@ describe('who may ask an agent for work', () => {
   ])('says so and changes nothing when %s', async (_case, answer) => {
     serve({ '/auth/me/agents': listed(false), [PATH]: answer });
     const writer = await writerCard();
-    fireEvent.click(within(writer).getByRole('button', { name: 'Allow requests from others' }));
+    openMore(writer);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Allow requests from others/ }));
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/Could not change who may ask it for work/);
     expect(within(writer).getByText('Only from you')).toBeInTheDocument();
-    expect(within(writer).getByRole('button', { name: 'Allow requests from others' })).not.toHaveAttribute('aria-disabled', 'true');
+    openMore(writer);
+    expect(await screen.findByRole('menuitem', { name: /^Allow requests from others/ })).not.toHaveAttribute('aria-disabled', 'true');
   });
 
   it('is not offered for a revoked agent', async () => {
     serve({ '/auth/me/agents': listed(true, { state: 'REVOKED' }) });
     const writer = await writerCard();
+    expect(within(writer).queryByRole('button', { name: 'More' })).toBeNull();
     expect(within(writer).queryByRole('button', { name: /requests from others/ })).toBeNull();
+    expect(within(writer).queryByRole('list', { name: /permissions$/ })).toBeNull();
+    expect(within(writer).getByRole('button', { name: 'Decline all it proposed' })).toBeInTheDocument();
   });
 });
 

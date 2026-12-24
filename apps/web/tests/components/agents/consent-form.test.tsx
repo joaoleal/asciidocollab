@@ -104,6 +104,16 @@ describe('ConsentForm', () => {
     expect(screen.getByLabelText('Edit files directly')).not.toBeChecked();
   });
 
+  it('says in plain sight what is still missing before it can be allowed', async () => {
+    serve();
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByText('To allow it: choose at least one project.')).toBeInTheDocument();
+    const project = within(await screen.findByRole('list', { name: 'Your projects' })).getAllByRole('checkbox')[0];
+    fireEvent.click(project);
+    expect(screen.queryByText(/^To allow it:/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Only these paths')).toHaveAccessibleDescription(/Empty means whole projects/);
+  });
+
   it('names the host that proves a verified program, and warns about access sent to this computer', async () => {
     serve();
     render(<ConsentForm requestId="req-1" />);

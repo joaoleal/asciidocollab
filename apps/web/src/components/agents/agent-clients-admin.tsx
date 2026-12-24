@@ -104,6 +104,9 @@ function ClientRow({ client, onChanged, onRemoved }: ClientRowProperties) {
   const [busy, setBusy] = useState<ClientAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [detailed, setDetailed] = useState(false);
+  // Where a program receives access is what an approval rests on, so it is never folded away while one is to be given.
+  const alwaysDetailed = client.state !== "APPROVED" || client.changedSinceReview;
   const reviewable = client.identity === "verified" && client.state !== "REMOVED";
   const mustReview = reviewable && (client.reviewedAt === null || client.changedSinceReview);
   const needsReviewNow = mustReview && (client.state === "PENDING" || client.changedSinceReview);
@@ -126,85 +129,96 @@ function ClientRow({ client, onChanged, onRemoved }: ClientRowProperties) {
 
   return (
     <li className="space-y-2 rounded-md border p-3 text-sm" aria-label={client.name}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Bot aria-hidden="true" className="h-4 w-4" />
-        <span className="font-medium">{client.name}</span>
-        <Badge variant={client.state === "APPROVED" ? "default" : "secondary"}>{STATE_WORDS[client.state]}</Badge>
-        <Badge variant="outline">{ORIGIN_WORDS[client.createdVia]}</Badge>
-        {client.state !== "REMOVED" && <span className="text-muted-foreground">{connectionWords(client.grantCount)}</span>}
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-64 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Bot aria-hidden="true" className="h-4 w-4" />
+            <span className="font-medium">{client.name}</span>
+            <Badge variant={client.state === "APPROVED" ? "default" : "secondary"}>{STATE_WORDS[client.state]}</Badge>
+            <Badge variant="outline">{ORIGIN_WORDS[client.createdVia]}</Badge>
+            {client.state !== "REMOVED" && <span className="text-muted-foreground">{connectionWords(client.grantCount)}</span>}
+          </div>
+          <p className="text-muted-foreground">{identityWords(client)}</p>
+        </div>
+        {client.state !== "REMOVED" && (
+          <div className="flex flex-wrap gap-2">
+            {!alwaysDetailed && (
+              <Button size="compact" variant="ghost" aria-expanded={detailed} onClick={() => setDetailed((shown) => !shown)}>
+                {detailed ? "Hide details" : "Details"}
+              </Button>
+            )}
+            {reviewable && (
+              <Button
+                size="compact"
+                variant={needsReviewNow ? "default" : "outline"}
+                tooltip="Reads the program's ID page and shows what it says"
+                busy={busy === "review"}
+                disabledReason={waitFor("review")}
+                onClick={() => change("review")}
+              >
+                {client.reviewedAt === null ? "Review" : "Review again"}
+              </Button>
+            )}
+            {client.state === "PENDING" && (
+              <Button
+                size="compact"
+                variant={mustReview ? "outline" : "default"}
+                busy={busy === "approve"}
+                disabledReason={mustReview ? "Review it first" : waitFor("approve")}
+                onClick={() => void run("approve", () => agentPolicyApi.approveClient(client), onChanged)}
+              >
+                Approve
+              </Button>
+            )}
+            {client.state === "APPROVED" && (
+              <Button size="compact" variant="outline" busy={busy === "suspend"} disabledReason={waitFor("suspend")} onClick={() => change("suspend")}>
+                Suspend
+              </Button>
+            )}
+            {client.state === "SUSPENDED" && (
+              <Button size="compact" variant="outline" busy={busy === "reinstate"} disabledReason={waitFor("reinstate")} onClick={() => void run("reinstate", () => agentPolicyApi.reinstateClient(client), onChanged)}>
+                Reinstate
+              </Button>
+            )}
+            <Button size="compact" variant="outline" opens="dialog" disabledReason={waitFor("remove")} onClick={() => setConfirming(true)}>
+              Remove
+            </Button>
+          </div>
+        )}
       </div>
-      <p>{identityWords(client)}</p>
       {client.changedSinceReview && client.state !== "REMOVED" && (
         <p className="font-medium">Changed since its last review. What was approved stays in use until you review it.</p>
       )}
-      <dl className="grid gap-x-3 gap-y-1 text-muted-foreground sm:grid-cols-[auto_1fr]">
-        <dt>Client ID</dt>
-        <dd className="break-all font-mono text-xs leading-5 text-foreground">{client.clientId}</dd>
-        {client.redirectUris.length > 0 && (
-          <>
-            <dt>Return addresses</dt>
-            <dd>
-              <ul className="font-mono text-xs leading-5 text-foreground">
-                {client.redirectUris.map((address) => (
-                  <li key={address} className="break-all">
-                    {address}
-                  </li>
-                ))}
-              </ul>
-            </dd>
-          </>
-        )}
-        {client.requestedBy !== null && (
-          <>
-            <dt>Requested by</dt>
-            <dd className="text-foreground">{client.requestedBy.displayName}</dd>
-          </>
-        )}
-      </dl>
+      {(alwaysDetailed || detailed) && (
+        <dl className="grid gap-x-3 gap-y-1 text-muted-foreground sm:grid-cols-[auto_1fr]">
+          <dt>Client ID</dt>
+          <dd className="break-all font-mono text-xs leading-5 text-foreground">{client.clientId}</dd>
+          {client.redirectUris.length > 0 && (
+            <>
+              <dt>Return addresses</dt>
+              <dd>
+                <ul className="font-mono text-xs leading-5 text-foreground">
+                  {client.redirectUris.map((address) => (
+                    <li key={address} className="break-all">
+                      {address}
+                    </li>
+                  ))}
+                </ul>
+              </dd>
+            </>
+          )}
+          {client.requestedBy !== null && (
+            <>
+              <dt>Requested by</dt>
+              <dd className="text-foreground">{client.requestedBy.displayName}</dd>
+            </>
+          )}
+        </dl>
+      )}
       {error !== null && !confirming && (
         <p role="alert" className="text-destructive">
           {error}
         </p>
-      )}
-      {client.state !== "REMOVED" && (
-        <div className="flex flex-wrap gap-2">
-          {reviewable && (
-            <Button
-              size="compact"
-              variant={needsReviewNow ? "default" : "outline"}
-              tooltip="Reads the program's ID page and shows what it says"
-              busy={busy === "review"}
-              disabledReason={waitFor("review")}
-              onClick={() => change("review")}
-            >
-              {client.reviewedAt === null ? "Review" : "Review again"}
-            </Button>
-          )}
-          {client.state === "PENDING" && (
-            <Button
-              size="compact"
-              variant={mustReview ? "outline" : "default"}
-              busy={busy === "approve"}
-              disabledReason={mustReview ? "Review it first" : waitFor("approve")}
-              onClick={() => void run("approve", () => agentPolicyApi.approveClient(client), onChanged)}
-            >
-              Approve
-            </Button>
-          )}
-          {client.state === "APPROVED" && (
-            <Button size="compact" variant="outline" busy={busy === "suspend"} disabledReason={waitFor("suspend")} onClick={() => change("suspend")}>
-              Suspend
-            </Button>
-          )}
-          {client.state === "SUSPENDED" && (
-            <Button size="compact" variant="outline" busy={busy === "reinstate"} disabledReason={waitFor("reinstate")} onClick={() => void run("reinstate", () => agentPolicyApi.reinstateClient(client), onChanged)}>
-              Reinstate
-            </Button>
-          )}
-          <Button size="compact" variant="destructive" opens="dialog" disabledReason={waitFor("remove")} onClick={() => setConfirming(true)}>
-            Remove
-          </Button>
-        </div>
       )}
       <ConfirmationDialog
         open={confirming}

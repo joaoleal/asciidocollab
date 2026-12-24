@@ -313,7 +313,6 @@ function PolicyForm({ projectId, canEdit }: PolicyFormProperties) {
                   onChange={(deletionThresholdChars) => update({ deletionThresholdChars })}
                 />
               </Stepper>
-              <span>characters.</span>
             </div>
           </div>
         </fieldset>
@@ -404,12 +403,14 @@ function AgentRow({ projectId, agent, onDisconnected }: AgentRowProperties) {
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm" aria-label={`${agent.agentName}, connected by ${agent.userName}`}>
-      <Bot aria-hidden="true" className="h-4 w-4" />
-      <span className="font-medium">{agent.agentName}</span>
-      <span className="text-muted-foreground">connected by {agent.own ? "you" : agent.userName}</span>
-      <Badge variant={agent.state === "ACTIVE" ? "default" : "secondary"}>{agent.state === "ACTIVE" ? "Active" : "Paused"}</Badge>
-      <span className="text-xs text-muted-foreground">last used {new Date(agent.lastUsedAt).toLocaleString()}</span>
+    <li className="flex items-center gap-2 rounded-md border p-3 text-sm" aria-label={`${agent.agentName}, connected by ${agent.userName}`}>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <Bot aria-hidden="true" className="h-4 w-4" />
+        <span className="font-medium">{agent.agentName}</span>
+        <span className="text-muted-foreground">connected by {agent.own ? "you" : agent.userName}</span>
+        <Badge variant={agent.state === "ACTIVE" ? "default" : "secondary"}>{agent.state === "ACTIVE" ? "Active" : "Paused"}</Badge>
+        <span className="text-xs text-muted-foreground">last used {new Date(agent.lastUsedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</span>
+      </div>
       {agent.allowedActions.includes("disconnect") && (
         <Button size="compact" variant="outline" opens="dialog" layout="end" onClick={() => setConfirming(true)}>
           Disconnect
@@ -454,12 +455,14 @@ function ConnectedAgents({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label="Search connected agents"
-          placeholder="Search by agent or member"
-          value={filters.query}
-          onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))}
-        />
+        <div className="min-w-48 flex-1">
+          <Input
+            aria-label="Search connected agents"
+            placeholder="Search by agent or member"
+            value={filters.query}
+            onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))}
+          />
+        </div>
         <Select<ProjectAgentFilters["state"]>
           aria-label="State"
           layout="hug"

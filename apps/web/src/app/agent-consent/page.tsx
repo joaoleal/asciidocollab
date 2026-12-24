@@ -16,8 +16,8 @@ export default async function AgentConsentPage({ searchParams }: AgentConsentPag
   const { requestId } = await searchParams;
   await requireVerifiedSession(requestId === undefined ? "/agent-consent" : `/agent-consent?requestId=${encodeURIComponent(requestId)}`);
   return (
-    <main className="min-h-screen bg-background px-4 py-10">
-      <div className="mx-auto w-full max-w-2xl space-y-6">
+    <main className="min-h-screen bg-background px-4 py-6">
+      <div className="mx-auto w-full max-w-3xl space-y-4">
         <div className="flex justify-center">
           <Logo href="/dashboard" iconSize={38} />
         </div>

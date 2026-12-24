@@ -1,17 +1,18 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Bot, Plug, ShieldOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { AgentActivityPanel } from "@/components/agents/agent-activity-panel";
 import { agentFailureMessage } from "@/components/agents/agent-failure-message";
-import { SCOPE_WORDS } from "@/components/agents/consent-form";
+import { PermissionOverview, accessLevel } from "@/components/agents/agent-permissions";
 import { DeclineAllDialog } from "@/components/agents/decline-all-dialog";
 import { NarrowAgentDialog } from "@/components/agents/narrow-agent-dialog";
 import { agentsApi } from "@/lib/api/agents";
@@ -51,10 +52,30 @@ const STATE_WORDS: Readonly<Record<OwnAgentGrant["state"], string>> = {
  * Formats an ISO instant for a person in their own locale.
  *
  * @param iso - The instant.
- * @returns Date and time as the browser writes them.
+ * @returns Date and time, to the minute.
  */
 function when(iso: string): string {
-  return new Date(iso).toLocaleString();
+  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/**
+ * Formats the day of an ISO instant for a person in their own locale.
+ *
+ * @param iso - The instant.
+ * @returns The date alone.
+ */
+function day(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
+}
+
+/** One short fact about a grant: its name small above its value. */
+function Fact({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs text-muted-foreground">{name}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
 }
 
 /**
@@ -95,12 +116,14 @@ function GrantProjects({ grantId }: { grantId: string }) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label="Search its projects"
-          placeholder="Search its projects"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
+        <div className="min-w-48 flex-1">
+          <Input
+            aria-label="Search its projects"
+            placeholder="Search its projects"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
         <Select<GrantProjectCoverage>
           aria-label="Which of its projects"
           size="compact"
@@ -152,9 +175,9 @@ interface GrantCardProperties {
 }
 
 /**
- * One grant: its agent, state, scopes in words, path patterns, expiry, last use, today's edits against
- * their limit, projects and activity, with narrowing, who may ask it for work, pause, resume, revoke, and declining everything it
- * proposed. That last one stays after a revocation, since what an agent proposed outlives its access.
+ * One grant: its agent, state, how far its access goes, each permission it has or lacks, and the facts about it, with its
+ * projects, activity and what its owner can change. A revoked one keeps only what still matters: its projects, its activity
+ * and declining everything it proposed, since that outlives its access.
  */
 function GrantCard({ grant, onChanged }: GrantCardProperties) {
   const [busy, setBusy] = useState<"pause" | "resume" | "revoke" | "requests" | null>(null);
@@ -163,6 +186,7 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
   const [showProjects, setShowProjects] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
   const [dialog, setDialog] = useState<"narrow" | "decline-all" | null>(null);
+  const revoked = grant.state === "REVOKED";
 
   async function change(action: "pause" | "resume" | "revoke") {
     setBusy(action);
@@ -200,22 +224,22 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
           {STATE_WORDS[grant.state]}
           {grant.pauseReason === "QUOTA" ? " (limit reached)" : ""}
         </Badge>
+        {!revoked && <Badge variant="outline">{accessLevel(grant.scopes)}</Badge>}
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">May</dt>
-        <dd>{grant.scopes.map((scope) => SCOPE_WORDS[scope] ?? scope).join("; ")}</dd>
-        <dt className="text-muted-foreground">Paths</dt>
-        <dd className="font-mono text-xs">{grant.pathPatterns.length === 0 ? "Whole projects" : grant.pathPatterns.join(", ")}</dd>
-        <dt className="text-muted-foreground">Ends</dt>
-        <dd>{when(grant.expiresAt)}</dd>
-        <dt className="text-muted-foreground">Last used</dt>
-        <dd>{when(grant.lastUsedAt)}</dd>
-        <dt className="text-muted-foreground">Edits today</dt>
-        <dd>{`${grant.editsToday} of ${grant.quotas.editsPerDay}`}</dd>
-        <dt className="text-muted-foreground">Projects</dt>
-        <dd>{grant.projectCount}</dd>
-        <dt className="text-muted-foreground">Requests from other editors</dt>
-        <dd>{grant.allowRequestsFromEditors ? "Allowed" : "Only from you"}</dd>
+      {!revoked && <PermissionOverview scopes={grant.scopes} />}
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 border-t pt-3 text-sm sm:grid-cols-3">
+        {!revoked && (
+          <>
+            <Fact name="Projects">{grant.projectCount}</Fact>
+            <Fact name="Paths">
+              {grant.pathPatterns.length === 0 ? "Whole projects" : <span className="break-all font-mono text-xs">{grant.pathPatterns.join(", ")}</span>}
+            </Fact>
+            <Fact name="Access ends">{day(grant.expiresAt)}</Fact>
+            <Fact name="Edits today">{`${grant.editsToday} of ${grant.quotas.editsPerDay}`}</Fact>
+            <Fact name="Requests from other editors">{grant.allowRequestsFromEditors ? "Allowed" : "Only from you"}</Fact>
+          </>
+        )}
+        <Fact name="Last used">{when(grant.lastUsedAt)}</Fact>
       </dl>
       {error !== null && (
         <p role="alert" className="text-sm text-destructive">
@@ -229,29 +253,11 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
         <Button size="compact" variant="outline" onClick={() => setShowActivity((shown) => !shown)} aria-expanded={showActivity}>
           {showActivity ? "Hide its activity" : "Show its activity"}
         </Button>
-        {grant.state !== "REVOKED" && (
+        {!revoked && (
           <Button size="compact" variant="outline" opens="dialog" onClick={() => setDialog("narrow")}>
             Narrow
           </Button>
         )}
-        {grant.state !== "REVOKED" && (
-          <Button
-            size="compact"
-            variant="outline"
-            busy={busy === "requests"}
-            tooltip={
-              grant.allowRequestsFromEditors
-                ? "Then only you can ask it for work in comments and tasks"
-                : "Then other editors of its projects can ask it for work in comments and tasks; what it may do stays the same"
-            }
-            onClick={() => void switchRequests()}
-          >
-            {grant.allowRequestsFromEditors ? "Stop requests from others" : "Allow requests from others"}
-          </Button>
-        )}
-        <Button size="compact" variant="outline" opens="dialog" onClick={() => setDialog("decline-all")}>
-          Decline all it proposed
-        </Button>
         {grant.state === "ACTIVE" && (
           <Button size="compact" variant="outline" busy={busy === "pause"} onClick={() => void change("pause")}>
             Pause
@@ -262,10 +268,38 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
             Resume
           </Button>
         )}
-        {grant.state !== "REVOKED" && (
-          <Button size="compact" variant="destructive" onClick={() => setConfirmRevoke(true)}>
+        {!revoked && (
+          <Button size="compact" variant="outline" opens="dialog" onClick={() => setConfirmRevoke(true)}>
             Revoke
           </Button>
+        )}
+        {revoked ? (
+          <Button size="compact" variant="outline" opens="dialog" onClick={() => setDialog("decline-all")}>
+            Decline all it proposed
+          </Button>
+        ) : (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="compact" variant="outline" opens="menu" busy={busy === "requests"}>
+                More
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                hint={
+                  grant.allowRequestsFromEditors
+                    ? "Then only you can ask it for work in comments and tasks"
+                    : "Then other editors of its projects can ask it for work in comments and tasks; what it may do stays the same"
+                }
+                onSelect={() => void switchRequests()}
+              >
+                {grant.allowRequestsFromEditors ? "Stop requests from others" : "Allow requests from others"}
+              </DropdownMenuItem>
+              <DropdownMenuItem opens="dialog" onSelect={() => setDialog("decline-all")}>
+                Decline all it proposed
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
       {showProjects && <GrantProjects key={grant.updatedAt} grantId={grant.id} />}
@@ -360,21 +394,26 @@ export function ConnectedAgentsSection() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Connected agents</CardTitle>
-        <CardDescription>Agents you allowed to work in your projects, and what each may do.</CardDescription>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 basis-64 space-y-1.5">
+            <CardTitle>Connected agents</CardTitle>
+            <CardDescription>Agents you allowed to work in your projects, and what each may do. A project can allow less.</CardDescription>
+          </div>
+          <Button asChild icon={<Plug />}>
+            <Link href="/dashboard/account/agents/connect">Connect an assistant</Link>
+          </Button>
+        </div>
       </CardHeader>
-      <CardContent className="space-y-6">
-        <Button asChild icon={<Plug />}>
-          <Link href="/dashboard/account/agents/connect">Connect an assistant</Link>
-        </Button>
-
+      <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
-          <Input
-            aria-label="Search agents"
-            placeholder="Search agents"
-            value={filters.query}
-            onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))}
-          />
+          <div className="min-w-48 flex-1">
+            <Input
+              aria-label="Search agents"
+              placeholder="Search agents"
+              value={filters.query}
+              onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))}
+            />
+          </div>
           <Select<OwnAgentGrantFilters["state"]>
             aria-label="State"
             layout="hug"

@@ -5,7 +5,8 @@ import { ShieldMinus } from "lucide-react";
 import { AGENT_SCOPES } from "@asciidocollab/primitives";
 import type { NarrowAgentGrantInput } from "@asciidocollab/shared";
 import { agentFailureMessage } from "@/components/agents/agent-failure-message";
-import { SCOPE_WORDS, expiryInstant, localDay } from "@/components/agents/consent-form";
+import { PermissionChoices } from "@/components/agents/agent-permissions";
+import { expiryInstant, localDay } from "@/components/agents/consent-form";
 import { AppDialog } from "@/components/ui/app-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,6 +33,8 @@ interface KeepListProperties {
   options: readonly { value: string; label: string }[];
   /** What it loses. */
   removed: ReadonlySet<string>;
+  /** How many columns they take where there is room. */
+  columns: 1 | 2;
   /**
    * Called after a tick changed.
    *
@@ -41,30 +44,32 @@ interface KeepListProperties {
 }
 
 /** A tick per thing the agent has; clearing one takes it away. */
-function KeepList({ legend, options, removed, onChange }: KeepListProperties) {
+function KeepList({ legend, options, removed, columns, onChange }: KeepListProperties) {
   const prefix = useId();
   return (
-    <fieldset className="space-y-2">
-      <legend className="text-sm font-medium">{legend}</legend>
-      {options.map(({ value, label }) => (
-        <div key={value} className="flex items-center gap-3">
-          <input
-            type="checkbox"
-            id={`${prefix}-${value}`}
-            checked={!removed.has(value)}
-            onChange={(event) => {
-              const next = new Set(removed);
-              if (event.target.checked) next.delete(value);
-              else next.add(value);
-              onChange(next);
-            }}
-            className="h-4 w-4 rounded border"
-          />
-          <Label htmlFor={`${prefix}-${value}`} className="min-w-0 break-words">
-            {label}
-          </Label>
-        </div>
-      ))}
+    <fieldset>
+      <legend className="mb-2 text-sm font-medium">{legend}</legend>
+      <div className={columns === 2 ? "grid gap-x-6 gap-y-2 sm:grid-cols-2" : "space-y-2"}>
+        {options.map(({ value, label }) => (
+          <div key={value} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              id={`${prefix}-${value}`}
+              checked={!removed.has(value)}
+              onChange={(event) => {
+                const next = new Set(removed);
+                if (event.target.checked) next.delete(value);
+                else next.add(value);
+                onChange(next);
+              }}
+              className="h-4 w-4 rounded border"
+            />
+            <Label htmlFor={`${prefix}-${value}`} className="min-w-0 break-words">
+              {label}
+            </Label>
+          </div>
+        ))}
+      </div>
     </fieldset>
   );
 }
@@ -155,7 +160,7 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
         if (!open) onClose();
       }}
       icon={ShieldMinus}
-      size="md"
+      size="lg"
       title={`Narrow what ${grant.agentName} may do`}
       description="Clear what it should lose. It takes effect at once; giving something back needs a new consent."
       error={error}
@@ -170,29 +175,39 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
         </>
       }
     >
-      <KeepList
-        legend="What it may do"
-        options={grant.scopes.map((scope) => ({ value: scope, label: SCOPE_WORDS[scope] ?? scope }))}
-        removed={removedScopes}
-        onChange={setRemovedScopes}
+      <PermissionChoices
+        offered={grant.scopes}
+        chosen={new Set(grant.scopes.filter((scope) => !removedScopes.has(scope)))}
+        onToggle={(scope, on) => {
+          const next = new Set(removedScopes);
+          if (on) next.delete(scope);
+          else next.add(scope);
+          setRemovedScopes(next);
+        }}
       />
-      {limited ? (
-        <KeepList legend="Paths" options={grant.pathPatterns.map((path) => ({ value: path, label: path }))} removed={removedPaths} onChange={setRemovedPaths} />
-      ) : (
+      <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+        {limited ? (
+          <KeepList legend="Paths" options={grant.pathPatterns.map((path) => ({ value: path, label: path }))} removed={removedPaths} columns={1} onChange={setRemovedPaths} />
+        ) : (
+          <div className="space-y-1">
+            <Label htmlFor={`${id}-paths`}>Only these paths</Label>
+            <textarea
+              id={`${id}-paths`}
+              aria-describedby={`${id}-paths-help`}
+              value={paths}
+              onChange={(event) => setPaths(event.target.value)}
+              rows={2}
+              className="w-full rounded-md border bg-background p-2 font-mono text-sm"
+            />
+            <p id={`${id}-paths-help`} className="text-xs text-muted-foreground">
+              One pattern per line, such as docs/**. Empty means whole projects.
+            </p>
+          </div>
+        )}
         <div className="space-y-1">
-          <Label htmlFor={`${id}-paths`}>Only these paths (one pattern per line, empty for whole projects)</Label>
-          <textarea
-            id={`${id}-paths`}
-            value={paths}
-            onChange={(event) => setPaths(event.target.value)}
-            rows={3}
-            className="w-full rounded-md border bg-background p-2 font-mono text-sm"
-          />
+          <Label htmlFor={`${id}-expiry`}>Access ends on</Label>
+          <Input id={`${id}-expiry`} type="date" value={expiry} max={localDay(grant.expiresAt)} onChange={(event) => setExpiry(event.target.value)} />
         </div>
-      )}
-      <div className="space-y-1">
-        <Label htmlFor={`${id}-expiry`}>Access ends on</Label>
-        <Input id={`${id}-expiry`} type="date" value={expiry} max={localDay(grant.expiresAt)} onChange={(event) => setExpiry(event.target.value)} />
       </div>
       {projects === null && error === null && <p className="text-sm text-muted-foreground">Loading its projects…</p>}
       {projects !== null && (
@@ -200,6 +215,7 @@ export function NarrowAgentDialog({ grant, onClose, onNarrowed }: NarrowAgentDia
           legend="Projects"
           options={projects.map((project) => ({ value: project.id, label: project.name }))}
           removed={removedProjects}
+          columns={2}
           onChange={setRemovedProjects}
         />
       )}

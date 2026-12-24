@@ -143,6 +143,12 @@ describe('InstanceAgentsAdmin', () => {
     render(<InstanceAgentsAdmin />);
     expect(await screen.findByText(/Every agent is refused/)).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: /Let agents register themselves/ })).not.toBeChecked();
+    const fold = screen.getByRole('button', { name: /^Limits and defaults/ });
+    expect(fold).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByLabelText('Default edits per agent and day')).not.toBeVisible();
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Default edits per agent and day')).toBeVisible();
     expect(screen.getByLabelText('Default edits per agent and day')).toHaveValue('200');
     expect(screen.getByLabelText('Longest grant a person may give (days)')).toHaveValue('90');
   });
@@ -206,9 +212,14 @@ describe('InstanceAgentsAdmin', () => {
     const writer = within(await screen.findByRole('listitem', { name: 'Writer' }));
     expect(writer.getByText('Preconfigured')).toBeInTheDocument();
     expect(writer.getByText('Verified by its ID page on writer.example.com.')).toBeInTheDocument();
-    expect(writer.getByText('http://localhost/callback')).toBeInTheDocument();
     expect(writer.getByText('3 connections')).toBeInTheDocument();
-    expect(within(screen.getByRole('listitem', { name: 'Checker' })).getByText(/^Name not verified/)).toBeInTheDocument();
+    expect(writer.queryByText('http://localhost/callback')).not.toBeInTheDocument();
+    fireEvent.click(writer.getByRole('button', { name: 'Details' }));
+    expect(writer.getByText('http://localhost/callback')).toBeInTheDocument();
+    expect(writer.getByText(WRITER.clientId)).toBeInTheDocument();
+    const checker = within(screen.getByRole('listitem', { name: 'Checker' }));
+    expect(checker.getByText(/^Name not verified/)).toBeInTheDocument();
+    expect(checker.getByText('http://localhost/callback')).toBeInTheDocument();
     const requested = within(screen.getByRole('listitem', { name: 'tool.example.org' }));
     expect(requested.getByText(/ID page on tool.example.org has not been read yet/)).toBeInTheDocument();
     expect(requested.getByText('Ada')).toBeInTheDocument();
@@ -250,6 +261,7 @@ describe('InstanceAgentsAdmin', () => {
     render(<InstanceAgentsAdmin />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
     expect(within(writer).getByText(/Changed since its last review/)).toBeInTheDocument();
+    expect(within(writer).getByText('http://localhost/callback')).toBeInTheDocument();
     fireEvent.click(within(writer).getByRole('button', { name: 'Review again' }));
     await waitFor(() => expect(within(writer).queryByText(/Changed since its last review/)).not.toBeInTheDocument());
   });
