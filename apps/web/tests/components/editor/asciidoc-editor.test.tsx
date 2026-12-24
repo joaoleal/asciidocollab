@@ -266,10 +266,6 @@ jest.mock('@/hooks/use-include-completions', () => ({
   useImagePaths: () => [],
 }));
 
-jest.mock('@/hooks/use-section-outline', () => ({
-  useSectionOutline: jest.fn(() => ({ entries: [], effectiveScope: 'current', unresolved: [] })),
-}));
-
 jest.mock('@/lib/codemirror/asciidoc-outline', () => ({
   outlineField: { field: true },
   outlineResolvedScopeFacet: { of: () => ({}) },
@@ -430,14 +426,6 @@ describe('AsciiDocEditor', () => {
     expect(() => unmount()).not.toThrow();
   });
 
-  // The editor lifts outline state via onOutlineChange (028); it never calls useSectionOutline.
-  test('editor renders without calling useSectionOutline', () => {
-    const { useSectionOutline } = jest.requireMock('@/hooks/use-section-outline');
-    useSectionOutline.mockClear();
-    render(<AsciiDocEditor content="== Heading\n\nBody" canEdit={true} />);
-    expect(useSectionOutline).not.toHaveBeenCalled();
-  });
-
   // 028: the right-hand outline panel was removed; the outline now lives in the left panel, fed by
   // the lifted onOutlineChange callback.
   test('does not render an in-editor outline panel (collapse/expand controls absent)', () => {
@@ -465,7 +453,6 @@ describe('AsciiDocEditor', () => {
     expect(screen.getByTestId('cm-editor').getAttribute('contenteditable')).toBe('false');
   });
 
-  // Issue 5: outline must NOT depend on useSectionOutline being called during render.
   // Issue C8: when the content prop changes (e.g. external reload), the editor view must update
   test('updates editor content when content prop changes after mount', () => {
     const { rerender } = render(<AsciiDocEditor content="original content" canEdit={true} />);

@@ -422,6 +422,19 @@ describe('useEditorMount inherited heading offset', () => {
     expect(dispatchSpy).toHaveBeenCalled();
     rendered.unmount();
   });
+
+  test('re-publishes the outline at the new levels when inheritedOffset changes', () => {
+    const onOutlineChange = jest.fn();
+    const rendered = mount(baseOptions({ content: '== Sub\n', inheritedOffset: 0, onOutlineChange }));
+    expect(onOutlineChange).toHaveBeenLastCalledWith([expect.objectContaining({ title: 'Sub', level: 1 })]);
+
+    act(() => {
+      rendered.rerender(baseOptions({ content: '== Sub\n', inheritedOffset: 2, onOutlineChange }));
+    });
+
+    expect(onOutlineChange).toHaveBeenLastCalledWith([expect.objectContaining({ title: 'Sub', level: 3 })]);
+    rendered.unmount();
+  });
 });
 
 describe('useEditorMount inline-style emphasis', () => {

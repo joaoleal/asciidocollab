@@ -93,8 +93,13 @@ jest.mock('@/components/pdf-preview-panel', () => ({
 }));
 
 jest.mock('@/components/editor/asciidoc-editor', () => ({
-  AsciiDocEditor: ({ content, revealRequest }: { content: string; revealRequest?: { line: number } | null }) => (
-    <div data-testid="asciidoc-editor" data-reveal-line={revealRequest?.line ?? ''}>{content}</div>
+  AsciiDocEditor: ({ content, revealRequest, onChange }: {
+    content: string; revealRequest?: { line: number } | null; onChange?: (value: string) => void;
+  }) => (
+    <div>
+      <div data-testid="asciidoc-editor" data-reveal-line={revealRequest?.line ?? ''}>{content}</div>
+      <button onClick={() => onChange?.('== Typed\n')}>type in the editor</button>
+    </div>
   ),
 }));
 
@@ -148,7 +153,7 @@ jest.mock('@/components/editor/outline-view', () => ({
     entries: { title?: string }[];
     effectiveScope: string;
   }) => (
-    <div data-testid="outline-view" data-entry-count={entries.length} data-scope={effectiveScope}>
+    <div data-testid="outline-view" data-titles={entries.map((entry) => entry.title).join('|')} data-scope={effectiveScope}>
       <button onClick={() => onHeadingClick({ line: 5, sourceLine: 7, isOpenFile: true })}>
         outline heading here
       </button>
@@ -186,7 +191,12 @@ jest.mock('@/hooks/use-git-status', () => ({
 jest.mock('@/hooks/use-git-tree-status', () => ({
   useGitTreeStatus: () => ({ statusByFileNodeId: {}, loading: false, error: null, refetch: jest.fn() }),
 }));
-jest.mock('@/hooks/use-file-tree-events', () => ({ useFileTreeEvents: () => {} }));
+let mockChangeMainFile: ((event: { mainFileNodeId: string | null }) => void) | undefined;
+jest.mock('@/hooks/use-file-tree-events', () => ({
+  useFileTreeEvents: (_projectId: string, options: { onMainFileChanged?: typeof mockChangeMainFile }) => {
+    if (options?.onMainFileChanged) mockChangeMainFile = options.onMainFileChanged;
+  },
+}));
 jest.mock('@/hooks/use-collab-document', () => ({
   useCollabDocument: () => ({ doc: null, awareness: null, connectionState: 'synced' }),
 }));
@@ -218,6 +228,11 @@ let mockFiles: Record<string, string> = {};
 const mockRefreshIndex = jest.fn().mockResolvedValue(undefined);
 const mockLoadDocument = jest.fn();
 const mockGetFiles = jest.fn(() => mockFiles);
+// One identity each for the whole suite: a new one on each render would assemble the outline again
+// whatever changed, and hide a change it does not follow.
+const mockResolvedScope = new Map<string, string>();
+const mockFileIdForPath = (path: string) => (path === 'main.adoc' ? 'main' : 'other');
+let mockReachableDocumentVersion = 0;
 let mockIndexPresent = true;
 const projectIndex = {
   activeFileId: 'main',
@@ -236,9 +251,9 @@ jest.mock('@/hooks/use-project-symbol-index', () => ({
     getFiles: mockGetFiles,
     refresh: mockRefreshIndex,
     loadDocument: mockLoadDocument,
-    resolvedScopeOf: () => new Map<string, string>(),
-    fileIdForPath: (path: string) => (path === 'main.adoc' ? 'main' : 'other'),
-    reachableDocVersion: 0,
+    resolvedScopeOf: () => mockResolvedScope,
+    fileIdForPath: mockFileIdForPath,
+    reachableDocVersion: mockReachableDocumentVersion,
   }),
 }));
 
@@ -305,6 +320,7 @@ beforeEach(() => {
   mockFiles = { 'main.adoc': MAIN, 'other.adoc': OTHER };
   mockSelectedFile = { nodeId: 'main', nodeName: 'main.adoc', path: 'main.adoc', nodeType: 'file' };
   mockIndexPresent = true;
+  mockReachableDocumentVersion = 0;
   mockPreviewStyle = 'asciidoctor';
   mockScrollSync = true;
   mockOutlineScope = 'document';
@@ -574,6 +590,31 @@ describe('ProjectEditorLayout — outline and search navigation', () => {
     expect(screen.getByTestId('outline-view')).toHaveAttribute('data-scope', 'current');
     mockRenderConfig = { doctype: 'book' };
     rerender(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-scope', 'full');
+  });
+
+  test('assembles the outline again when an included file changes', () => {
+    const { rerender } = render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-titles', 'Main|Included|Tail');
+    mockFiles = { 'main.adoc': MAIN, 'other.adoc': '== Renamed\n' };
+    mockReachableDocumentVersion = 1;
+    rerender(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-titles', 'Main|Renamed|Tail');
+  });
+
+  test('assembles the outline again when the open file is edited', () => {
+    render(<ProjectEditorLayout {...defaultProps} />);
+    mockFiles = { 'main.adoc': '== Typed\n', 'other.adoc': OTHER };
+    fireEvent.click(screen.getByRole('button', { name: /type in the editor/i }));
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-titles', 'Typed');
+  });
+
+  test('assembles the outline from the new main document when it changes', () => {
+    mockSelectedFile = { nodeId: 'other', nodeName: 'other.adoc', path: 'other.adoc', nodeType: 'file' };
+    render(<ProjectEditorLayout {...defaultProps} />);
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-titles', 'Main|Included|Tail');
+    act(() => mockChangeMainFile?.({ mainFileNodeId: 'other' }));
+    expect(screen.getByTestId('outline-view')).toHaveAttribute('data-titles', 'Included');
     expect(screen.getByTestId('outline-view')).toHaveAttribute('data-scope', 'full');
   });
 

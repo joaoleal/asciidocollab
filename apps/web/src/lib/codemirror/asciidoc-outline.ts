@@ -158,7 +158,7 @@ export const outlineField = StateField.define<SectionOutlineEntry[]>({
   update(entries: SectionOutlineEntry[], tr: Transaction) {
     // Recompute on a doc edit, or when out-of-band state changed and the heading-levels refresh
     // effect is dispatched: the inherited offset OR the resolved cross-document
-    // scope changed (the outline hook routes both through refreshHeadingLevelsEffect, keeping
+    // scope changed (the editor mount hook routes both through refreshHeadingLevelsEffect, keeping
     // computeHeadingLevels the single recompute trigger). Either can change effective levels,
     // resolved titles, or inactive-branch marking without a document edit.
     const refreshed = tr.effects.some((effect) => effect.is(refreshHeadingLevelsEffect));
