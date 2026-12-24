@@ -8,6 +8,7 @@ import {
   applyLineAttributes,
   applyLevelOffsetEntry,
 } from '../extraction';
+import { TopLevelBlocks } from './top-level-blocks';
 import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, selectIncludedPart } from '../extraction/include-selectors';
 
 export { MAX_INCLUDED_CHARACTERS } from '../extraction/include-selectors';
@@ -386,6 +387,7 @@ export function assembleIncludes(
   // `emit` controls whether non-attribute lines are included in the output. When `false` (used for
   // hidden subtrees in hide mode), only attribute-entry lines are emitted so the attribute state
   // is preserved for downstream content while the body is suppressed.
+  // `blocks` follows the blocks of the output, and in a hidden subtree those of the text left out.
   const expand = (
     path: string,
     stack: readonly string[],
@@ -395,6 +397,7 @@ export function assembleIncludes(
     lineNumbers: readonly number[] | undefined,
     emit: boolean,
     sources: AssembledSourceMapEntry[] | null,
+    blocks: TopLevelBlocks,
   ): string => {
     const content = overrideContent ?? readFile(path);
     // The line of the file a line of `content` is, which differs from its index once a part was taken.
@@ -413,7 +416,8 @@ export function assembleIncludes(
     // wrong partner and turns each later placeholder into escaped text. A hidden include in the header
     // therefore contributes only its attribute entries. Only the root can have a header.
     const header = depth === 0 && overrideContent === undefined ? new HeaderWalk() : null;
-    const lines = content.split('\n');
+    // Asciidoctor strips the byte order mark a file may start with.
+    const lines = content.replace(/^\uFEFF/, '').split('\n');
 
     // Placeholders held back above the title until it is known whether a header follows: the title
     // drops them (they would sit in the header), the first body line lets them out just before it.
@@ -459,6 +463,7 @@ export function assembleIncludes(
         pending.push({ block, directiveLine, at: out.length });
         return [];
       }
+      blocks.read(block);
       if (sources !== null) for (let index = 0; index < block.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
       return [block];
     };
@@ -470,68 +475,36 @@ export function assembleIncludes(
     // `directiveLine` is the 1-based source line of the include directive in the current file, used
     // to attribute synthesized/placeholder lines in the source map.
     const expandIncludeLine = (rawTarget: string, attributeList: string, directiveLine: number): string[] => {
+      const refuse = (reason: string, shownTarget: string): string[] => {
+        unresolved.push({ from: path, target: rawTarget, reason });
+        if (!emit) return [];
+        if (hideMode) return placeholder(shownTarget, directiveLine);
+        const marker = `Unresolved directive in ${path} - include::${rawTarget}[]`;
+        blocks.read(marker);
+        if (sources !== null) sources.push({ path, sourceLine: directiveLine });
+        return [marker];
+      };
       const target = substitutePathAttributes(rawTarget, attributes);
       // Asciidoctor refuses to include a target it reads as a URL (`ch:one.adoc`), and so does the app.
       const resolved = readsAsUri(target) ? URI_TARGET : resolveSandboxedPath(path, target);
-      if (!resolved.ok) {
-        unresolved.push({ from: path, target: rawTarget, reason: resolved.reason });
-        if (!emit) return [];
-        if (hideMode) {
-          return placeholder(rawTarget, directiveLine);
-        }
-        if (sources !== null) sources.push({ path, sourceLine: directiveLine });
-        return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
-      }
-      if (stack.includes(resolved.path)) {
-        unresolved.push({ from: path, target: rawTarget, reason: 'cycle' });
-        if (!emit) return [];
-        if (hideMode) {
-          return placeholder(resolved.path, directiveLine);
-        }
-        if (sources !== null) sources.push({ path, sourceLine: directiveLine });
-        return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
-      }
-      if (depth + 1 > maxDepth) {
-        unresolved.push({ from: path, target: rawTarget, reason: 'depth' });
-        if (!emit) return [];
-        if (hideMode) {
-          return placeholder(resolved.path, directiveLine);
-        }
-        if (sources !== null) sources.push({ path, sourceLine: directiveLine });
-        return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
-      }
+      if (!resolved.ok) return refuse(resolved.reason, rawTarget);
+      if (stack.includes(resolved.path)) return refuse('cycle', resolved.path);
+      if (depth + 1 > maxDepth) return refuse('depth', resolved.path);
       const rawContent = readFile(resolved.path);
-      if (rawContent === null) {
-        unresolved.push({ from: path, target: rawTarget, reason: 'not-found' });
-        if (!emit) return [];
-        if (hideMode) {
-          return placeholder(resolved.path, directiveLine);
-        }
-        if (sources !== null) sources.push({ path, sourceLine: directiveLine });
-        return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
-      }
+      if (rawContent === null) return refuse('not-found', resolved.path);
       // Global fan-out budget: the cycle guard above only blocks an ancestor-chain repeat, so a file
       // re-included along many sibling/diamond paths would otherwise expand exponentially. Once the
       // total budget is spent, refuse further expansions so the worker cannot be driven to OOM by
       // attacker-authored content. Only a real expansion (a found target) counts — a not-found read
       // above expands nothing, so it must not deplete the budget and gate off later valid includes.
-      const refuseOverLimit = (): string[] => {
-        unresolved.push({ from: path, target: rawTarget, reason: 'limit' });
-        if (!emit) return [];
-        if (hideMode) {
-          return placeholder(resolved.path, directiveLine);
-        }
-        if (sources !== null) sources.push({ path, sourceLine: directiveLine });
-        return [`Unresolved directive in ${path} - include::${rawTarget}[]`];
-      };
-      if (expansions >= maxExpansions) return refuseOverLimit();
+      if (expansions >= maxExpansions) return refuse('limit', resolved.path);
       // Partial include: slice the RAW child source by `tags=`/`lines=` BEFORE expansion. A
       // non-matching or out-of-range selection inlines as no content.
       const part = selectIncludedPart(rawContent, attributeList);
       const childSource = part.text;
       // The size budget: what the include takes counts, so a large file included many times cannot
       // build an unbounded document.
-      if (includedCharacters + childSource.length > maxIncludedCharacters) return refuseOverLimit();
+      if (includedCharacters + childSource.length > maxIncludedCharacters) return refuse('limit', resolved.path);
       expansions += 1;
       includedCharacters += childSource.length;
       // The child renders at the offset in effect here plus its include's `leveloffset=` option.
@@ -544,20 +517,26 @@ export function assembleIncludes(
       const hasLevelOffsetOption = hasIncludeLevelOffsetOption(attributeList);
       const childOffset = offset + parseIncludeLevelOffset(attributeList);
 
+      const offsetEntry = (value: number): string => {
+        const entry = `:leveloffset: ${absolute(value)}`;
+        if (emit) {
+          blocks.read(entry);
+          if (sources !== null) sources.push({ path, sourceLine: directiveLine });
+        }
+        return entry;
+      };
+
       if (!emit || hideMode) {
         // Hidden subtree (emit:false) OR visible-but-hide-mode: expand child for attributes only.
         // In emit:false mode we are already inside a suppressed subtree — no placeholder emitted here.
         // In emit:true + hideMode: emit a placeholder for this top-level include, then scan the child
         // for attribute entries only (emit:false). Sources are NOT tracked inside emit:false scans —
         // the parent attributes all resulting lines to the include directive.
-        const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, part.lineNumbers, false, null);
+        const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, part.lineNumbers, false, null, emit ? blocks.copy() : blocks);
         const lines: string[] = [];
         // The placeholder block comes first, ending any paragraph above it before the child's entries.
         if (hideMode && emit) lines.push(...placeholder(resolved.path, directiveLine, childSource));
-        if (childOffset !== offset) {
-          lines.push(`:leveloffset: ${absolute(childOffset)}`);
-          if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });
-        }
+        if (childOffset !== offset) lines.push(offsetEntry(childOffset));
         // Attribute entries from the child are attributed to the include directive's line. A child that
         // defines none adds no line at all: an empty one would be a blank line, which ends a header.
         if (childAttributes !== '') {
@@ -565,11 +544,9 @@ export function assembleIncludes(
             for (let index = 0; index < childAttributes.split('\n').length; index++) sources.push({ path, sourceLine: directiveLine });
           }
           lines.push(childAttributes);
+          if (emit) blocks.read(childAttributes);
         }
-        if (hasLevelOffsetOption) {
-          lines.push(`:leveloffset: ${absolute(offset)}`);
-          if (emit && sources !== null) sources.push({ path, sourceLine: directiveLine });
-        }
+        if (hasLevelOffsetOption) lines.push(offsetEntry(offset));
         return lines;
       }
 
@@ -582,31 +559,37 @@ export function assembleIncludes(
       // by the recursive expand call (passed via `sources`). Push set BEFORE the child expand so the
       // order in `sources` matches the assembled output order.
       const lines: string[] = [];
-      if (childOffset !== offset) {
-        lines.push(`:leveloffset: ${absolute(childOffset)}`);
-        if (sources !== null) sources.push({ path, sourceLine: directiveLine });
-      }
-      const child = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, part.lineNumbers, true, sources);
+      if (childOffset !== offset) lines.push(offsetEntry(childOffset));
+      const child = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, part.lineNumbers, true, sources, blocks);
       lines.push(child);
-      if (hasLevelOffsetOption) {
-        lines.push(`:leveloffset: ${absolute(offset)}`);
-        if (sources !== null) sources.push({ path, sourceLine: directiveLine });
-      }
+      if (hasLevelOffsetOption) lines.push(offsetEntry(offset));
       return lines;
     };
 
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
       const line = lines[lineIndex];
-      // Asciidoctor never sees the lines of an inactive conditional region, so they do not move the walk.
-      if (header !== null && conditionals.isActive()) {
-        const wasAboveTitle = header.isAboveTitle();
-        // A single-line conditional (`ifdef::flag[text]`) is the text it holds when active, else nothing.
-        const held = SINGLE_LINE_CONDITIONAL_RE.exec(line.trimEnd());
-        if (held === null) header.advance(lines, lineIndex);
-        else {
-          const condition = parseConditional(`${held[1]}[]`);
-          if (condition !== null && evaluateConditional(condition, conditionScope)) header.advance([held[2]], 0);
+      // Asciidoctor skips a comment block whole, directives and attribute entries included.
+      const commentEnd = conditionals.isActive() ? blocks.commentEnd(lines, lineIndex) : -1;
+      if (commentEnd !== -1) {
+        for (; lineIndex <= commentEnd; lineIndex += 1) {
+          blocks.read(lines[lineIndex]);
+          if (!emit) continue;
+          out.push(lines[lineIndex]);
+          if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
         }
+        lineIndex = commentEnd;
+        continue;
+      }
+      // A single-line conditional (`ifdef::flag[text]`) is the text it holds when active, else nothing.
+      const held = SINGLE_LINE_CONDITIONAL_RE.exec(line.trimEnd());
+      const text = held === null ? line : held[2];
+      const condition = held === null ? null : parseConditional(`${held[1]}[]`);
+      // Asciidoctor never sees the lines of an inactive conditional region, so they do not move the walks.
+      const isRead = conditionals.isActive() && (held === null || (condition !== null && evaluateConditional(condition, conditionScope)));
+      if (header !== null && isRead) {
+        const wasAboveTitle = header.isAboveTitle();
+        if (held === null) header.advance(lines, lineIndex);
+        else header.advance([text], 0);
         if (wasAboveTitle && !header.isAboveTitle()) {
           if (header.isInHeader()) pending.length = 0;
           else releasePending();
@@ -625,6 +608,8 @@ export function assembleIncludes(
         }
         continue;
       }
+      const match = INCLUDE_LINE_RE.exec(line);
+      if (match === null && isRead) blocks.read(text);
       // The single-line form `ifdef::flag[include::target[]]` — the gating condition wraps an inline
       // include. Evaluate the condition against current attributes and only expand the inner include
       // when active (and the enclosing regions are too); the directive line is emitted verbatim in
@@ -636,12 +621,11 @@ export function assembleIncludes(
           out.push(line);
           if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
         }
-        const condition = parseConditional(inlineCond[1] + ']');
-        const active = condition !== null && evaluateConditional(condition, conditionScope);
+        const inlineCondition = parseConditional(inlineCond[1] + ']');
+        const active = inlineCondition !== null && evaluateConditional(inlineCondition, conditionScope);
         if (active && conditionals.isActive()) out.push(...expandIncludeLine(inlineCond[2], inlineCond[3], fileLine(lineIndex)));
         continue;
       }
-      const match = INCLUDE_LINE_RE.exec(line);
       if (!match && !conditionals.isActive()) {
         // Asciidoctor never reads a line of a region it skips, so it sets no attribute and moves no
         // offset here either. Shown, the line stays for the renderer, which skips it too; in a hidden
@@ -669,6 +653,7 @@ export function assembleIncludes(
             lineIndex += 1;
             const continuation = lines[lineIndex];
             out.push(continuation);
+            blocks.read(continuation);
             if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
             joined = joined.replace(VALUE_CONTINUATION_RE, '').trimEnd() + ' ' + continuation.trim();
           }
@@ -751,7 +736,7 @@ export function assembleIncludes(
   // include-point offset). Every absolute `:leveloffset:` set/restore the assembler emits around an
   // include is then computed relative to this base, so it composes with (rather than clobbers) the
   // inherited offset the caller separately seeds as a document attribute. 0 for a true root document.
-  const content = expand(rootPath, [rootPath], 0, options.baseOffset ?? 0, undefined, undefined, true, sources);
+  const content = expand(rootPath, [rootPath], 0, options.baseOffset ?? 0, undefined, undefined, true, sources, new TopLevelBlocks());
   if (!withSM) return { content, unresolved };
   return { content, unresolved, sourceMap: { lineToSource: sourceMapAccumulator } };
 }

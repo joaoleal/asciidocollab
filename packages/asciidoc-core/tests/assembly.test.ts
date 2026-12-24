@@ -823,7 +823,7 @@ describe('assembleIncludes hide mode without a provenance map', () => {
       'main.adoc': '////\ninclude::old.adoc[]\n////\n\nBody text.',
       'old.adoc': 'Old.',
     }), hide);
-    expect(result.content).toBe('////\n////\n\nBody text.');
+    expect(result.content).toBe('////\ninclude::old.adoc[]\n////\n\nBody text.');
   });
 
   it('emits a placeholder for a not-found target', () => {
@@ -1017,5 +1017,185 @@ describe('assembleIncludes decides doctype regions by the document\'s doctype', 
   it('treats a document no one gives a doctype as an article', () => {
     const { content } = assembleIncludes('main.adoc', deps(doctypeFiles('')), { seedAttributes: new Map([['backend', 'pdf']]) });
     expect(content).toContain('Article part');
+  });
+});
+
+// Each expectation is what Asciidoctor 4.0.8 does with the same files.
+describe('assembleIncludes reads no directive in a comment block', () => {
+  const files = {
+    'a.adoc': 'AAA',
+    'attribute.adoc': ':name: b',
+    'fence.adoc': '////',
+    'listing.adoc': '----',
+    'commented.adoc': '////\nifdef::nope[]\n////',
+  };
+  const below = '\n\ninclude::a.adoc[]';
+  const assemble = (main: string, more: Record<string, string> = {}) =>
+    assembleIncludes('main.adoc', deps({ ...files, ...more, 'main.adoc': main }), { withSourceMap: true, seedAttributes: new Map([['set', '']]) });
+
+  it.each([
+    ['ifdef', '////\nifdef::nope[]\n////'],
+    ['ifndef', '////\nifndef::set[]\n////'],
+    ['ifeval', '////\nifeval::[1 == 2]\n////'],
+    ['a directive under a shorter fence', '/////\n////\nifdef::nope[]\n////\n/////'],
+    ['a directive between fences with trailing spaces', '////  \nifdef::nope[]\n////\t'],
+    ['a directive in a comment under a title', '= Guide\n////\nifdef::nope[]\n////\n:name: b'],
+    ['a directive in a comment under a paragraph', 'Text\n////\nifdef::nope[]\n////'],
+    ['a directive in a comment under a list', '* item\n\n////\nifdef::nope[]\n////'],
+    ['a directive in a comment under a block joined to a list item', '* item\n+\n----\ncode\n----\n\n////\nifdef::nope[]\n////'],
+    ['a directive in a comment under a list item with text and a listing joined to it', '. Install:\n+\nRun this:\n+\n----\ncode\n----\n\n////\nifdef::nope[]\n////'],
+    ['a directive in a comment under a table with a long fence', '|=====\n|a\n|=====\n\n////\nifdef::nope[]\n////'],
+    ['a directive in a comment under an anchor and a two-line title', 'Text\n\n[[usage]]\nUsage\n-----\n////\nifdef::nope[]\n////'],
+    ['a directive in a comment at a byte order mark', '\uFEFF////\nifdef::nope[]\n////'],
+    ['a directive in a comment under Markdown code', '```js\ncode\n```\n\n////\nifdef::nope[]\n////'],
+    ['a directive in a comment under attributes and an ordinary paragraph', '[.lead]\nText\n----\ncode\n----\n\n////\nifdef::nope[]\n////'],
+    ['a directive in a comment under a title and the author line', '= Guide\nAna Rita\n////\nifdef::nope[]\n////'],
+    ['a directive in a comment under a two-line title', 'Title\n-----\n////\nifdef::nope[]\n////'],
+    ['a directive in an included comment', 'include::commented.adoc[]'],
+  ])('%s opens no region', (_name, comment) => {
+    const { content, sourceMap } = assemble(comment + below);
+    expect(content.endsWith('\n\nAAA')).toBe(true);
+    expect(sourceMap?.lineToSource).toHaveLength(content.split('\n').length);
+  });
+
+  it('keeps every line of a comment block as written, mapped to its own line', () => {
+    const comment = '////\ninclude::fence.adoc[]\nifdef::set[include::a.adoc[]]\ninclude::missing.adoc[]\n////';
+    const { content, sourceMap, unresolved } = assemble(comment);
+    expect(content).toBe(comment);
+    expect(sourceMap?.lineToSource.map((entry) => entry.sourceLine)).toEqual([1, 2, 3, 4, 5]);
+    expect(unresolved).toEqual([]);
+  });
+
+  it('a region the render skips hides the fences in it, so its endif is read', () => {
+    const main = 'ifdef::nope[]\n////\nendif::[]\n////\nendif::[]' + below;
+    expect(assemble(main).content).toBe(main.replace('include::a.adoc[]', 'AAA'));
+  });
+
+  it.each([
+    ['an entry', ':name: b'],
+    ['a wrapped entry over the fence', ':name: b \\'],
+    ['an inline assignment', '{set:name:b}'],
+    ['a single-line conditional', 'ifdef::set[{set:name:b}]'],
+    ['an include', 'include::attribute.adoc[]'],
+  ])('%s in a comment sets nothing', (_name, line) => {
+    expect(assemble(`:name: a\n\n////\n${line}\n////\n\ninclude::{name}.adoc[]`).content).toContain('AAA');
+  });
+
+  it('an offset in a comment moves nothing', () => {
+    const { content } = assemble('////\n:leveloffset: 2\n////\n\ninclude::a.adoc[leveloffset=+1]');
+    expect(content).toBe('////\n:leveloffset: 2\n////\n\n:leveloffset: 1\nAAA\n:leveloffset: 0');
+  });
+
+  it.each([
+    ['a listing', '----\n////\nifdef::nope[]\n////\n----'],
+    ['a listing an included file opens', 'include::listing.adoc[]\n////\nifdef::nope[]\n////\n----'],
+    ['an example', '====\n////\nifdef::nope[]\n////\n===='],
+    ['a table', '|===\n|a\n////\nifdef::nope[]\n////\n|==='],
+    ['a block joined to a list item', '* item\n+\n----\ncode\n----\n+\n////\nifdef::nope[]\n////'],
+    ['a block joined to a list item under a title and a blank line', '* item\n+\n\n.Title\n////\nifdef::nope[]\n////'],
+  ])('a directive between fences inside %s is read', (_name, block) => {
+    expect(assemble(block + below).content).toBe(`${block.replace('include::listing.adoc[]', '----')}${below}`);
+  });
+
+  it.each(['====', '****', '____', '--', '|==='])('the fence of a %s block ends a comment left open in it', (fence) => {
+    const block = `${fence}\n////\nnote\n${fence}`;
+    expect(assemble(`${block}\n\n:name: a\n\ninclude::{name}.adoc[]`).content).toBe(`${block}\n\n:name: a\n\nAAA`);
+  });
+
+  it('a fence in the indented paragraph of a list item is its text', () => {
+    expect(assemble('* item\n\n  code\n////\n:name: b' + below).content).toContain('AAA');
+  });
+
+  it.each(['include::missing.adoc[]', 'include::a.adoc[]'])('%s above a block leaves the include below it as it was', (line) => {
+    expect(assemble(`[comment]\n${line}\n\nText${below}`).content).toMatch(/\n\nText\n\nAAA$/);
+    expect(assemble(`${line}\nText\n----\n////\n----${below}`).content).toMatch(/\n\nAAA$/);
+  });
+
+  it('a fence in a region the render skips opens no comment', () => {
+    expect(assemble('ifdef::nope[]\n////\nendif::[]' + below).content).toContain('AAA');
+  });
+
+  it.each([
+    ['a comment left open', '////\nnote'],
+    ['a comment an included file leaves open', 'include::fence.adoc[]\nnote'],
+    ['a line of slashes in a listing', '----\n////\n----'],
+    ['a line of slashes in a [source] paragraph', '[source,js]\nfoo();\n////////////\nbar();'],
+  ])('%s leaves the includes below it expanded', (_name, above) => {
+    expect(assemble(above + below).content.endsWith('\n\nAAA')).toBe(true);
+  });
+
+  it.each(['source,js', 'listing', 'literal', 'verse'])('a [%s] paragraph holds lines of slashes, and its directives are read', (style) => {
+    expect(assemble(`[${style}]\n.Title\n\ncode\n////\nifdef::nope[]\n////${below}`).content).toContain('include::a.adoc[]');
+    expect(assemble(`[${style}]\ncode\n\n////\nifdef::nope[]\n////${below}`).content).toContain('AAA');
+  });
+
+  it.each([
+    ['a listing', '----\n:name: foo \\\n----'],
+    ['a paragraph', 'Text\n:name: foo \\\n----\ncode\n----'],
+  ])('a wrapped entry in %s is text, and takes in no fence', (_name, block) => {
+    const rest = '\n\n----\n////\nifdef::set[]\ninclude::a.adoc[]\nendif::[]\n////\n----';
+    expect(assemble(block + rest).content).toBe(block + rest.replace('include::a.adoc[]', 'AAA'));
+  });
+
+  // Whether a fence opens a block or is text is not always plain. From such a fence on, no `////` is taken
+  // for a comment: at worst its directives are read, but no include that Asciidoctor reads is left out.
+  it.each([
+    ['a wrapped line in a paragraph under a two-line title', 'Section\n-------\nText\n:name: foo \\\n----\ncode\n----\n\n----\n////\nINCLUDE\n////\n----'],
+    ['a wrapped entry under an example', '====\ntext\n====\n:name: v \\\n////\n\nINCLUDE\n\n////\nnote\n////'],
+    ['a table with a long fence', '|====\n|a\n////\nINCLUDE\n////\n|===='],
+    ['a paragraph under ["source"]', '["source"]\nfoo\n////\nINCLUDE\n////'],
+    ['a paragraph under [source , js]', '[source , js]\nfoo\n////\nINCLUDE\n////'],
+    ['a [source] paragraph under a comment', '[source]\n////\nnote\n////\nfoo\n////\nINCLUDE\n////'],
+    ['a listing under text and an include with an offset', 'Text\ninclude::listing.adoc[leveloffset=+1]\n////\nINCLUDE\n////\n----'],
+    ['a listing under a page break and a two-line title', '<<<\nUsage\n----\n\n----\n////\nINCLUDE\n////\n----'],
+    ['a listing under a two-line title in brackets', '[*b*]\n----\n\n----\n////\nINCLUDE\n////\n----'],
+    ['a listing under the text of a term', 'term::\n\nText\n----\n////\nINCLUDE\n////\n----'],
+    ['a listing under an item\'s text with a role', '* item\n[.lead]\nText\n----\n////\nINCLUDE\n////\n----'],
+    ['a listing under text right below a joined block', '* item\n+\n====\ntext\n====\nText\n----\n////\nINCLUDE\n////\n----'],
+    ['an indented paragraph with an item\'s marker, joined to an item', '* item\n+\n  * code\n////\nINCLUDE\n////'],
+    ['a [source] paragraph under an indented one', '  $ run\n[source]\n\ncode\n////\nINCLUDE\n////'],
+    ['a [source] paragraph with a title that starts with a dot', '[source]\n..profile\n\ncode\n////\nINCLUDE\n////'],
+    ['Markdown code whose first line underlines its fence', '```js\n----\n```\n\n////\nINCLUDE\n////'],
+    ['a listing under an author line with a title\'s marker', '= Guide\n== Ana\nText\n----\n////\nINCLUDE\n////\n----'],
+    ['a term whose text is a fence', 'term::\n\n\n////\nINCLUDE\n////'],
+    ['a fence that is the author line', '= Guide\n----\n\n----\n////\nINCLUDE\n////\n----'],
+    ['a fence that underlines a list item', '* item\n------\n\n------\n////\nINCLUDE\n////\n------'],
+  ])('an include between lines of slashes is expanded in %s', (_name, main) => {
+    const listing = ':leveloffset: 1\n----\n:leveloffset: 0';
+    expect(assemble(main.replace('INCLUDE', 'include::a.adoc[]')).content)
+      .toBe(main.replace('INCLUDE', 'AAA').replace('include::listing.adoc[leveloffset=+1]', listing));
+  });
+
+  it('a wrapped value a hidden include brings leaves the include below it expanded', () => {
+    const { content } = assembleIncludes('main.adoc', deps({
+      ...files, 'main.adoc': 'Text\n\ninclude::wrapped.adoc[]\n\n////\nifdef::nope[]\nendif::[]\n////' + below, 'wrapped.adoc': ':w: v \\\n----',
+    }), { showIncludes: false });
+    expect(content.endsWith('\n\n[placeholder a.adoc]')).toBe(true);
+  });
+
+  it.each(['a', 'missing'])('the placeholder of a hidden %s.adoc ends what a + above it joins', (target) => {
+    const main = `* item\n+\ninclude::${target}.adoc[]\n////\nifdef::nope[]\n////${below}`;
+    const { readFile, resolveSandboxedPath } = deps({ ...files, 'main.adoc': main });
+    const { content } = assembleIncludes('main.adoc', { readFile, resolveSandboxedPath, buildPlaceholder: () => '++++\nhidden\n++++' }, { showIncludes: false });
+    expect(content.endsWith('////\n\n++++\nhidden\n++++')).toBe(true);
+  });
+
+  it('a comment an included file opens ends at the fence of the file that includes it', () => {
+    expect(assemble('include::fence.adoc[]\n:name: b\n////' + below).content).toBe('////\n:name: b\n////\n\nAAA');
+    expect(assemble('include::fence.adoc[]\ninclude::fence.adoc[]' + below).content).toBe('////\n////\n\nAAA');
+  });
+
+  it.each(['lines=2..5', 'tag=part'])('reads the comments of the part %s takes', (selector) => {
+    const child = '////\n// tag::part[]\nifdef::nope[]\nendif::[]\ninclude::a.adoc[]\n// end::part[]\n////';
+    expect(assemble(`include::child.adoc[${selector}]`, { 'child.adoc': child }).content).toContain('AAA');
+  });
+
+  it('a hidden include brings no entry of its comments, and leaves none open', () => {
+    const result = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'Text\n\ninclude::child.adoc[]\ninclude::a.adoc[]',
+      'child.adoc': ':kept: yes\n////\n:skipped: yes\n{set:skipped:yes}\n////\n----',
+      'a.adoc': ':after: yes',
+    }), { showIncludes: false });
+    expect(result.content).toBe('Text\n\n[placeholder child.adoc]\n:kept: yes\n[placeholder a.adoc]\n:after: yes');
   });
 });
