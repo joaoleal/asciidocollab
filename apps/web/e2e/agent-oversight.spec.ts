@@ -32,9 +32,9 @@ test('an agent past its limit is paused, everything it proposed is declined at o
     projectIds.push(bookId);
     await required('allow suggestions', await page.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'SUGGEST_ONLY' } }));
     const fileId = await createAdocFile(page, bookId, 'overseen.adoc', SOURCE);
-    const { agent, accessToken } = await connectAgent(page, agentContext, agentName, bookName, 'projects:read files:read review:read review:write');
+    const { accessToken } = await connectAgent(page, agentContext, agentName, bookName, 'projects:read files:read review:read review:write');
     const propose = (indexes: number[]) =>
-      agentRequest(agentContext, agent, 'POST', `/agent/v1/projects/${bookId}/proposals`, {
+      agentRequest(agentContext, 'POST', `/agent/v1/projects/${bookId}/proposals`, {
         accessToken,
         json: {
           title: 'Reword',
@@ -90,7 +90,7 @@ test('an agent past its limit is paused, everything it proposed is declined at o
       await page.goto('/dashboard/account?section=agents');
       await card.getByRole('button', { name: 'Resume' }).click();
       await expect(card.getByText('Active', { exact: true })).toBeVisible();
-      const file = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
+      const file = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
       expect(file.text).toBe(SOURCE);
       const again = await propose([3]);
       expect(again.status, again.text).toBe(201);

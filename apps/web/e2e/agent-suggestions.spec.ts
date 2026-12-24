@@ -49,11 +49,11 @@ test('an agent’s suggestions show while the file is open, and people accept, r
     const installId = await createAdocFile(page, bookId, 'install.adoc', INSTALL);
     const usageId = await createAdocFile(page, bookId, 'usage.adoc', `= Using\n\n${USAGE}\n`);
     const scopes = 'projects:read files:read review:read review:write';
-    const { agent, accessToken } = await connectAgent(page, agentContext, clientName, bookName, scopes);
+    const { accessToken } = await connectAgent(page, agentContext, clientName, bookName, scopes);
 
     /** The text of a file as the agent reads it: what is in the live document. */
     const textOf = async (fileId: string): Promise<string> => {
-      const read = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
+      const read = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
       return read.text;
     };
 
@@ -67,7 +67,7 @@ test('an agent’s suggestions show while the file is open, and people accept, r
     const notice = page.getByTestId('suggestion-notice');
 
     await test.step('a proposal appears in the rail and in the open editor, without changing the text', async () => {
-      const proposed = await agentRequest(agentContext, agent, 'POST', `/agent/v1/projects/${bookId}/proposals`, {
+      const proposed = await agentRequest(agentContext, 'POST', `/agent/v1/projects/${bookId}/proposals`, {
         accessToken,
         json: {
           title: 'Clearer instructions',

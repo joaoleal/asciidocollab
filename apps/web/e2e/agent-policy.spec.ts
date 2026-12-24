@@ -1,8 +1,7 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test';
 import {
   agentRequest,
-  newDemoAgent,
-  pollForTokens,
+  connectAgent,
   removeClient,
   required,
   stringAt,
@@ -56,40 +55,12 @@ test('a project starts with agents off; its owner allows suggestions, and turnin
       expect(stringAt(policy, 'mode')).toBe('SUGGEST_ONLY');
     });
 
-    const registered = await required(
-      'register the client',
-      await page.request.post(`${API_URL}/admin/agents/clients`, {
-        data: { name: clientName, redirectUris: [], grantTypes: ['device_code', 'refresh_token'], confidential: false },
-      }),
-    );
-    const clientId = stringAt(registered, 'client', 'clientId');
-    if (stringAt(registered, 'client', 'state') !== 'APPROVED') {
-      await required(
-        'approve the client',
-        await page.request.post(`${API_URL}/admin/agents/clients/${stringAt(registered, 'client', 'id')}/approve`),
-      );
-    }
-    const agent = await newDemoAgent(agentContext, API_URL);
     let accessToken = '';
 
     await test.step('the owner connects an agent to the project, which can then read it', async () => {
-      const started = await required(
-        'start the device flow',
-        await agentContext.post(`${API_URL}/oauth/device_authorization`, {
-          form: { client_id: clientId, scope: 'projects:read files:read', resource: `${agent.issuer}/agent/v1` },
-        }),
-      );
-      await page.goto(`/device?user_code=${encodeURIComponent(stringAt(started, 'user_code'))}`);
-      await page.getByRole('button', { name: 'Continue' }).click();
-      await expect(page.getByText(`${clientName} wants to work in your projects`)).toBeVisible({ timeout: 15_000 });
-      await page.getByLabel('Search projects').fill(bookName);
-      await page.getByLabel(bookName, { exact: true }).check();
-      await page.getByRole('button', { name: 'Allow' }).click();
-      await expect(page).toHaveURL(/\/device\?status=approved/);
-      const tokens = await pollForTokens(agentContext, agent, clientId, stringAt(started, 'device_code'));
-      accessToken = tokens.access_token;
+      ({ accessToken } = await connectAgent(page, agentContext, clientName, bookName, 'projects:read files:read'));
 
-      const project = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}`, { accessToken });
+      const project = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}`, { accessToken });
       expect(project.status).toBe(200);
     });
 
@@ -115,7 +86,7 @@ test('a project starts with agents off; its owner allows suggestions, and turnin
     });
 
     await test.step('turning the project off closes the agent’s open stream and refuses its next request', async () => {
-      const stream = agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/events`, { accessToken });
+      const stream = agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/events`, { accessToken });
       // The stream has no event that says it is open; give it a moment, and the status below proves
       // it opened (a request after the change would be refused with 403 instead of streaming).
       await page.waitForTimeout(2000);
@@ -127,7 +98,7 @@ test('a project starts with agents off; its owner allows suggestions, and turnin
       expect(closed.status).toBe(200);
       expect(closed.text).toContain('event: access-revoked');
       expect(closed.text).toContain('"reason":"project_policy"');
-      const refused = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}`, { accessToken });
+      const refused = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}`, { accessToken });
       expect(refused.status).toBe(403);
       expect(JSON.stringify(refused.body)).toContain('project_policy');
     });
@@ -137,11 +108,11 @@ test('a project starts with agents off; its owner allows suggestions, and turnin
         'allow suggestions again',
         await page.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'SUGGEST_ONLY' } }),
       );
-      const allowed = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}`, { accessToken });
+      const allowed = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}`, { accessToken });
       expect(allowed.status).toBe(200);
       await required('turn agents off', await page.request.patch(`${API_URL}/admin/agents/settings`, { data: { mode: 'off' } }));
       for (const path of [`/agent/v1/projects/${bookId}`, `/agent/v1/projects/${bookId}/files`]) {
-        const refused = await agentRequest(agentContext, agent, 'GET', path, { accessToken });
+        const refused = await agentRequest(agentContext, 'GET', path, { accessToken });
         expect(refused.status, path).toBe(403);
         expect(JSON.stringify(refused.body), path).toContain('instance_setting');
       }

@@ -41,7 +41,7 @@ test('an agent’s first request shows to people already on the page, and it lea
       );
       await expect(card.getByText('Agents: suggest only')).toBeVisible({ timeout: SHOWS_WITHIN_MS });
     });
-    const { agent, accessToken } = await test.step('the user connects the agent to the project', () =>
+    const { accessToken } = await test.step('the user connects the agent to the project', () =>
       connectAgent(page, agentContext, clientName, bookName, 'projects:read files:read'));
 
     // The browser's clock is settable from here on, so ten minutes need not pass for real.
@@ -64,7 +64,7 @@ test('an agent’s first request shows to people already on the page, and it lea
     });
 
     await test.step('listing the files shows the agent in the header and on the project card, marking no file', async () => {
-      const listed = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files`, { accessToken });
+      const listed = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/files`, { accessToken });
       expect(listed.status).toBe(200);
       await Promise.all([
         expect(agentButton).toBeVisible({ timeout: SHOWS_WITHIN_MS }),
@@ -74,7 +74,7 @@ test('an agent’s first request shows to people already on the page, and it lea
     });
 
     await test.step('reading a file marks it in the file tree', async () => {
-      const read = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
+      const read = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
       expect(read.status).toBe(200);
       await expect(mark).toBeVisible({ timeout: SHOWS_WITHIN_MS });
       await expect(mark).toHaveAccessibleName(new RegExp(String.raw`${clientName} for .+ \(reading\)`));

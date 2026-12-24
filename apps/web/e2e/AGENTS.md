@@ -41,7 +41,14 @@ off, or back to what it found) belongs in `AGENT_SETTING_SPECS` (`playwright.con
 members one at a time: one spec turning agents off refuses the agent another spec is driving. Client
 self-registration is part of the same setting.
 
-**An agent signs for the public URL and sends to the server behind it.** No edge joins them in an e2e stack: proofs and
-advertised addresses name the web origin, while `/agent/v1`, `/oauth` and `/.well-known` are served by the API and `/mcp`
-by the MCP server. `connectAgent` and `agentRequest` (`helpers/agent.ts`) do this for the device code and the agent
-API; `agentFetch` and `edgeAddress` (`helpers/mcp.ts`) do it for the real MCP SDK client and the browser sign-in.
+**The client list is shared state as well.** A spec removes the programs it added. It never removes a preconfigured
+one, because removal is final: suspend it and reinstate it.
+
+**An assistant knows the public URL, and its requests go to the server behind it.** No edge joins them in an e2e stack:
+advertised addresses name the web origin, while `/oauth` and `/.well-known` are served by the API and `/mcp` by the MCP
+server. `edgeAddress` and `edgeFetch` (`helpers/mcp.ts`) map one to the other for the real MCP SDK client.
+
+**Every test agent signs in the real way** (`signIn`, `helpers/agent.ts`): consent page, PKCE, a listener on a free port
+of this machine. Specs about the agent interface's behaviour use `connectAgent` and `agentRequest`, which then stand in
+for the MCP server: they exchange the token at `/internal/agent/exchange` and call `/agent/v1` with the service secret.
+They read it from `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`, which must be the value the API was started with.

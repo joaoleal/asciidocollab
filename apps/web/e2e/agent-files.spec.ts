@@ -51,7 +51,7 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
         data: { mode: 'ALLOWED', allowNewFiles: true, allowGitCommits: true, allowPushRequests: true, deleteMove: 'WITH_APPROVAL' },
       }),
     );
-    const { agent, accessToken } = await connectAgent(page, agentContext, clientName, bookName, SCOPES, {
+    const { accessToken } = await connectAgent(page, agentContext, clientName, bookName, SCOPES, {
       alsoAllow: ['Create and upload files', 'Delete and move files', 'Commit, and ask for pushes'],
     });
     const base = `/agent/v1/projects/${bookId}`;
@@ -60,7 +60,7 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
     let notesId = '';
 
     await test.step('a new file is created at once and shows in the tree', async () => {
-      const created = await agentRequest(agentContext, agent, 'POST', `${base}/files`, {
+      const created = await agentRequest(agentContext, 'POST', `${base}/files`, {
         accessToken,
         json: { path: 'notes.adoc', content: '= Notes\n\nWritten by an agent.\n' },
       });
@@ -70,7 +70,7 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
     });
 
     await test.step('a delete waits for a person and happens once approved', async () => {
-      const asked = await agentRequest(agentContext, agent, 'DELETE', `${base}/files/${notesId}`, { accessToken });
+      const asked = await agentRequest(agentContext, 'DELETE', `${base}/files/${notesId}`, { accessToken });
       expect(asked.status, asked.text).toBe(202);
       await expect(tree('notes.adoc')).toBeVisible();
       const list = await openWaiting(page, 1);
@@ -84,7 +84,7 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
 
     await test.step('without approval, a delete happens at once and shows in the agent’s activity', async () => {
       await required('let deletes happen without approval', await page.request.put(policy, { data: { deleteMove: 'WITHOUT_APPROVAL' } }));
-      const deleted = await agentRequest(agentContext, agent, 'DELETE', `${base}/files/${draftId}`, { accessToken });
+      const deleted = await agentRequest(agentContext, 'DELETE', `${base}/files/${draftId}`, { accessToken });
       expect(deleted.status, deleted.text).toBe(204);
       await expect(tree('draft.adoc')).toHaveCount(0, { timeout: 15_000 });
       await page.goto('/dashboard/account?section=agents');
@@ -94,14 +94,14 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
     });
 
     await test.step('an HTML page named .png and an SVG with a script are refused, saying why', async () => {
-      const disguised = await agentRequest(agentContext, agent, 'POST', `${base}/uploads?path=images/photo.png`, {
+      const disguised = await agentRequest(agentContext, 'POST', `${base}/uploads?path=images/photo.png`, {
         accessToken,
         bytes: HTML_AS_PNG,
         contentType: 'image/png',
       });
       expect(disguised.status, disguised.text).toBe(415);
       expect(disguised.text).toContain('its content is not image/png');
-      const scripted = await agentRequest(agentContext, agent, 'POST', `${base}/uploads?path=images/logo.svg`, {
+      const scripted = await agentRequest(agentContext, 'POST', `${base}/uploads?path=images/logo.svg`, {
         accessToken,
         bytes: SVG_WITH_SCRIPT,
         contentType: 'image/svg+xml',
@@ -111,17 +111,17 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
     });
 
     await test.step('a push waits for a person, who enters the password again to approve it', async () => {
-      const created = await agentRequest(agentContext, agent, 'POST', `${base}/files`, {
+      const created = await agentRequest(agentContext, 'POST', `${base}/files`, {
         accessToken,
         json: { path: 'chapter.adoc', content: '= Chapter\n\nCommitted by an agent.\n' },
       });
       expect(created.status, created.text).toBe(201);
-      const committed = await agentRequest(agentContext, agent, 'POST', `${base}/git/commits`, {
+      const committed = await agentRequest(agentContext, 'POST', `${base}/git/commits`, {
         accessToken,
         json: { message: 'Add a chapter', files: ['chapter.adoc'] },
       });
       expect(committed.status, committed.text).toBe(201);
-      const asked = await agentRequest(agentContext, agent, 'POST', `${base}/git/push-requests`, { accessToken });
+      const asked = await agentRequest(agentContext, 'POST', `${base}/git/push-requests`, { accessToken });
       expect(asked.status, asked.text).toBe(202);
 
       await openProject(page, bookId);
@@ -134,7 +134,7 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
       await password.getByLabel('Password').fill(TEST_USER.password);
       await password.getByRole('button', { name: 'Confirm password' }).click();
       await expect(list.getByRole('status').filter({ hasText: 'Approved. The change is made.' })).toBeVisible({ timeout: 15_000 });
-      const answer = await agentRequest(agentContext, agent, 'GET', `${base}/pending-actions/${stringAt(asked.body, 'pendingActionId')}`, { accessToken });
+      const answer = await agentRequest(agentContext, 'GET', `${base}/pending-actions/${stringAt(asked.body, 'pendingActionId')}`, { accessToken });
       expect(stringAt(answer.body, 'state')).toBe('APPLIED');
     });
   } finally {

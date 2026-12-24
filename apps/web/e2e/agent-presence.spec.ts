@@ -41,8 +41,8 @@ test('a person sees where an agent works and keeps typing there, while another a
     const writer = await connectAgent(page, agentContext, writerName, bookName, CLAIMING);
     const rival = await connectAgent(page, agentContext, rivalName, bookName, CLAIMING);
     const sessions = `/agent/v1/projects/${bookId}/edit-sessions`;
-    const open = ({ agent, accessToken }: ConnectedAgent) =>
-      agentRequest(agentContext, agent, 'POST', sessions, {
+    const open = ({ accessToken }: ConnectedAgent) =>
+      agentRequest(agentContext, 'POST', sessions, {
         accessToken,
         json: { files: [fileId], regions: [{ fileId, lines: STEPS }], activity: 'EDITING' },
       });
@@ -76,20 +76,20 @@ test('a person sees where an agent works and keeps typing there, while another a
     await test.step('the person types inside the region, and the agent hears of it', async () => {
       await liveReplaceLine(page, SECOND, 'Run the new installer as root.');
       await expect(band.nth(1)).toContainText('Run the new installer as root.');
-      const { agent, accessToken } = writer;
+      const { accessToken } = writer;
       const reported = async () => {
-        const answer = await agentRequest(agentContext, agent, 'PATCH', session, { accessToken, json: { activity: 'EDITING' } });
+        const answer = await agentRequest(agentContext, 'PATCH', session, { accessToken, json: { activity: 'EDITING' } });
         expect(answer.status, answer.text).toBe(200);
         return answer.body;
       };
       await expect.poll(reported).toMatchObject({ changes: [{ fileId, path: 'install.adoc', overlapsClaim: true }] });
-      const read = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
+      const read = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
       expect(read.text).toBe(INSTALL.replace(SECOND, 'Run the new installer as root.'));
     });
 
     await test.step('closing the session takes the badge and the band away and frees the region', async () => {
-      const { agent, accessToken } = writer;
-      const closed = await agentRequest(agentContext, agent, 'DELETE', session, { accessToken });
+      const { accessToken } = writer;
+      const closed = await agentRequest(agentContext, 'DELETE', session, { accessToken });
       expect(closed.status, closed.text).toBe(204);
       await expect(band).toHaveCount(0, SOON);
       await expect(badge).toHaveCount(0, SOON);

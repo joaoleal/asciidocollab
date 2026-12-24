@@ -49,7 +49,7 @@ test('a comment or a task asks an agent for work, and its answer comes back to t
     const base = `/agent/v1/projects/${bookId}`;
     // Each stream ends when agents are turned off below, and its text then says what the agent was sent.
     const streams = Promise.all(
-      [helper, secluded].map(({ agent, accessToken }) => agentRequest(agentContext, agent, 'GET', `${base}/events`, { accessToken, timeout: 0 })),
+      [helper, secluded].map(({ accessToken }) => agentRequest(agentContext, 'GET', `${base}/events`, { accessToken, timeout: 0 })),
     );
     // An earlier step that fails closes the context under them; its error is the one to report.
     streams.catch(() => undefined);
@@ -72,7 +72,7 @@ test('a comment or a task asks an agent for work, and its answer comes back to t
       await page.getByTestId('review-composer-submit').click();
       await expect(thread.getByTestId('agent-request')).toContainText(`${openName} for Admin User was asked by Admin User`);
 
-      const listed = await agentRequest(agentContext, helper.agent, 'GET', `${base}/review-items`, { accessToken: helper.accessToken });
+      const listed = await agentRequest(agentContext, 'GET', `${base}/review-items`, { accessToken: helper.accessToken });
       const { items }: { items: { id: string; asksYou: boolean; body: { untrusted: boolean; text: string } }[] } = JSON.parse(listed.text);
       const asked = items.filter(({ asksYou }) => asksYou);
       expect(asked).toHaveLength(1);
@@ -81,7 +81,7 @@ test('a comment or a task asks an agent for work, and its answer comes back to t
     });
 
     await test.step('its reply joins the thread, and naming another agent there asks nobody', async () => {
-      const replied = await agentRequest(agentContext, helper.agent, 'POST', `${base}/review-items/${threadId}/replies`, {
+      const replied = await agentRequest(agentContext, 'POST', `${base}/review-items/${threadId}/replies`, {
         accessToken: helper.accessToken,
         json: { body: 'On it, <b>with help</b>.', mentions: [{ kind: 'agent', displayName: privateName }] },
       });
@@ -94,7 +94,7 @@ test('a comment or a task asks an agent for work, and its answer comes back to t
     await test.step('accepting the suggestion that answers the task closes it', async () => {
       await thread.getByTestId('task-controls-convert').click();
       await expect(thread.getByTestId('task-controls-status')).toHaveAccessibleName('Status: Open');
-      const proposed = await agentRequest(agentContext, helper.agent, 'POST', `${base}/proposals`, {
+      const proposed = await agentRequest(agentContext, 'POST', `${base}/proposals`, {
         accessToken: helper.accessToken,
         json: {
           title: 'Shorter',

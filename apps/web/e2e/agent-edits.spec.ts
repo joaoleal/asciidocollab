@@ -40,12 +40,12 @@ test('an agent edits an open file beside a person, and a person approves what re
       'allow direct edits',
       await page.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'ALLOWED', allowDirectEdits: true } }),
     );
-    const { agent, accessToken } = await connectAgent(page, agentContext, clientName, bookName, 'projects:read files:read files:write', {
+    const { accessToken } = await connectAgent(page, agentContext, clientName, bookName, 'projects:read files:read files:write', {
       alsoAllow: ['Edit files directly'],
     });
 
     const read = async () => {
-      const answer = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files/${installId}`, { accessToken });
+      const answer = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/files/${installId}`, { accessToken });
       expect(answer.status, answer.text).toBe(200);
       return { text: answer.text, version: Number((answer.headers['etag'] ?? '').replaceAll('"', '')) };
     };
@@ -54,7 +54,7 @@ test('an agent edits an open file beside a person, and a person approves what re
       return text;
     };
     const edit = (baseVersion: number, edits: object[]) =>
-      agentRequest(agentContext, agent, 'POST', `/agent/v1/projects/${bookId}/files/${installId}/edits`, { accessToken, json: { baseVersion, edits } });
+      agentRequest(agentContext, 'POST', `/agent/v1/projects/${bookId}/files/${installId}/edits`, { accessToken, json: { baseVersion, edits } });
 
     await openProject(page, bookId);
     await openFile(page, 'install.adoc', COMMAND);
@@ -102,7 +102,7 @@ test('an agent edits an open file beside a person, and a person approves what re
       const { text } = await read();
       expect(text).toContain('The server needs some memory.');
       expect(text).not.toContain('Release 12');
-      const asked = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/pending-actions/${actionId}`, { accessToken });
+      const asked = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/pending-actions/${actionId}`, { accessToken });
       expect(stringAt(asked.body, 'state')).toBe('APPLIED');
     });
   } finally {
@@ -137,11 +137,11 @@ test('a file a person saves while nobody has it open is what an agent then reads
       'allow direct edits',
       await page.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'ALLOWED', allowDirectEdits: true } }),
     );
-    const { agent, accessToken } = await connectAgent(page, agentContext, clientName, bookName, 'projects:read files:read files:write', {
+    const { accessToken } = await connectAgent(page, agentContext, clientName, bookName, 'projects:read files:read files:write', {
       alsoAllow: ['Edit files directly'],
     });
     const read = async () => {
-      const answer = await agentRequest(agentContext, agent, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
+      const answer = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
       expect(answer.status, answer.text).toBe(200);
       return { text: answer.text, version: Number((answer.headers['etag'] ?? '').replaceAll('"', '')) };
     };
@@ -170,7 +170,7 @@ test('a file a person saves while nobody has it open is what an agent then reads
 
     await test.step('the agent\'s change lands on the save, which the file keeps', async () => {
       const { version } = await read();
-      const answer = await agentRequest(agentContext, agent, 'POST', `/agent/v1/projects/${bookId}/files/${fileId}/edits`, {
+      const answer = await agentRequest(agentContext, 'POST', `/agent/v1/projects/${bookId}/files/${fileId}/edits`, {
         accessToken,
         json: { baseVersion: version, edits: [change(MEMORY, 'The server needs little memory.')] },
       });
