@@ -192,19 +192,19 @@ export function loadMcpConfig(environment: Readonly<Record<string, string | unde
       env: 'ASCIIDOCOLLAB_MCP_TRUST_PROXY',
     },
     maxBodyReads: {
-      doc: 'Request bodies read at once; each is held in memory whole while it is read.',
+      doc: 'Request bodies over 64 KiB read at once; each is held in memory whole while it is read.',
       format: positive,
       default: 8,
       env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS',
     },
     maxBodyReadsPerAddress: {
-      doc: 'Request bodies read at once from one client address.',
+      doc: 'Request bodies over 64 KiB read at once from one client address.',
       format: positive,
       default: 4,
       env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS',
     },
     maxBodyReadsPerPerson: {
-      doc: 'Request bodies read at once for one person, over all their grants and sessions.',
+      doc: 'Request bodies over 64 KiB read at once for one person, over all their grants and sessions.',
       format: positive,
       default: 2,
       env: 'ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON',

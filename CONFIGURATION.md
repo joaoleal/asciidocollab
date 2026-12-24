@@ -1063,7 +1063,8 @@ refused. `docker/` sets it to Caddy's fixed address, and the API's address to `h
 The largest request body it takes is the base64 size of the upload limit plus 64 KiB, and at least 4 MiB.
 
 It checks the token before it reads any of a body, and reads at most 1 MiB of a request that opens a session. A body is
-held in memory whole while it is read, so these settings limit how many it reads at once:
+held in memory whole while it is read, so these settings limit how many over 64 KiB it reads at once. Smaller ones, which
+nearly all calls are, have fixed places of their own (512 in all, 64 per address, 8 per person):
 
 | Variable                                       | Default | Purpose                                                              |
 |------------------------------------------------|---------|----------------------------------------------------------------------|
@@ -1074,7 +1075,8 @@ held in memory whole while it is read, so these settings limit how many it reads
 
 Past a body limit a request waits up to 5 seconds, then gets `503` or `429` with `Retry-After`. Requests that open a
 session have places of their own, as many again. A body on a session must bring at least 32 KiB a second, or it gets
-`408`. With the default 20 MiB uploads this bounds the bodies it buffers to about 230 MiB.
+`408`. With the default 20 MiB uploads this bounds the bodies it buffers to about 230 MiB, and
+64 MiB more for the small ones.
 
 It serves 8 requests at once on a session (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION`) and 32 for one person
 (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`), each message of a batch counted; past that it answers `429`.

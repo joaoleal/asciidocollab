@@ -54,8 +54,8 @@ export interface McpServerSettings {
    */
   readonly trustedProxies: readonly string[];
   /**
-   * Request bodies read at once, in all, from one address and for one person. A body is held in memory whole
-   * while it is read, so these bound what the server can be made to buffer. Bodies on an open session and
+   * Large request bodies (over 64 KiB, or of no announced length) read at once, in all, from one address and
+   * for one person; small ones have places of their own. A body is held in memory whole while it is read, so these bound what the server can be made to buffer. Bodies on an open session and
    * bodies on none are counted apart, each up to these numbers. The person's bound stays below the
    * address's, so that one person cannot hold up the others behind their address.
    */
@@ -114,6 +114,14 @@ const BODY_ENVELOPE = 65_536;
  * The most read of a body on no session yet: an `initialize` message is small.
  */
 const SESSIONLESS_BODY_LIMIT = 1_048_576;
+/**
+ * A body announced up to this size is small, and has places large ones cannot take: nearly every message is
+ * this small, and people feeding large bodies slowly would hold them up otherwise. The announced length is the
+ * most the HTTP parser hands on. One that announces none is taken for large.
+ */
+const SMALL_BODY_LIMIT = 65_536;
+/** Small bodies read at once: many, since all of them together hold no more than 32 MiB. */
+const MAX_SMALL_BODY_READS = { total: 512, perAddress: 64, perPerson: 8 };
 /** An `initialize` arrives in one go; one still arriving after this long is holding a place on purpose. */
 const SESSIONLESS_BODY_TIMEOUT_MS = 10_000;
 /** An upload over a poor mobile connection keeps to this; one fed a few bytes at a time soon does not. */
@@ -443,6 +451,17 @@ function refuseAnnounced(request: IncomingMessage, limit: number): void {
 }
 
 /**
+ * Tells which places a request body is read from.
+ *
+ * @param request - The incoming request, its body unread.
+ * @returns `small` only for a body whose announced length is.
+ */
+function announcedSize(request: IncomingMessage): 'small' | 'large' {
+  const declared = request.headers['content-length'];
+  return declared !== undefined && Number(declared) <= SMALL_BODY_LIMIT ? 'small' : 'large';
+}
+
+/**
  * Reads a request body within a limit.
  *
  * @param request - The incoming request, its body unread.
@@ -763,8 +782,12 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const inFlightByPerson = new Tally();
   /** What is in progress for each MCP request being served, found by the credentials attached to it. */
   const underWay = new WeakMap<AuthInfo, Work>();
-  const sessionBodies = new BodyReads(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS);
-  const sessionlessBodies = new BodyReads(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS);
+  const bodyPlaces = () => ({
+    small: new BodyReads(MAX_SMALL_BODY_READS, settings.bodyWaitMs ?? BODY_WAIT_MS),
+    large: new BodyReads(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS),
+  });
+  const sessionBodies = bodyPlaces();
+  const sessionlessBodies = bodyPlaces();
 
   const challenge = (error?: string): string =>
     `Bearer resource_metadata="${metadataUrl}"${error === undefined ? '' : `, error="${error}"`}`;
@@ -1058,8 +1081,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     let used = false;
     try {
       if (request.method !== 'POST') return refuse(noSession);
-      const body = await sessionlessBodies.read({ address: caller.countedAs, person: shown.personId }, response, () =>
-        readBodyWithin(request, SESSIONLESS_BODY_LIMIT, settings.sessionlessBodyTimeoutMs ?? SESSIONLESS_BODY_TIMEOUT_MS),
+      const size = announcedSize(request);
+      const body = await sessionlessBodies[size].read({ address: caller.countedAs, person: shown.personId }, response, () =>
+        readBodyWithin(request, size === 'small' ? SMALL_BODY_LIMIT : SESSIONLESS_BODY_LIMIT, settings.sessionlessBodyTimeoutMs ?? SESSIONLESS_BODY_TIMEOUT_MS),
       );
       const parsed = parsedJson(body);
       if (parsed === undefined) return refuse(PARSE_ERROR);
@@ -1181,8 +1205,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       await admit(session, caller);
       if (request.method === 'POST') {
         refuseAnnounced(request, bodyLimit);
-        const body = await sessionBodies.read({ address: countedAs, person: session.personId }, response, () =>
-          readBodyAtPace(request, bodyLimit, settings.sessionBodyPace ?? SESSION_BODY_PACE),
+        const size = announcedSize(request);
+        const body = await sessionBodies[size].read({ address: countedAs, person: session.personId }, response, () =>
+          readBodyAtPace(request, size === 'small' ? SMALL_BODY_LIMIT : bodyLimit, settings.sessionBodyPace ?? SESSION_BODY_PACE),
         );
         parsed = parsedJson(body);
         if (parsed === undefined) {

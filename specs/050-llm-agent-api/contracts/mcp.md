@@ -47,9 +47,11 @@
   an `initialize` gets `400` with a JSON-RPC error of code `-32000`. Current assistants do that on every connect: they
   first send `server/discover`, which asks whether the server speaks the MCP revision without sessions (2026-07-28),
   and go on with `initialize` when the `400` body holds none of that revision's own error codes (`-32020` to `-32022`).
-- At most 8 bodies are read at once, 4 from one client address and 2 for one person over all their grants
+- A body whose `Content-Length` announces 64 KiB or less is small and has places of its own: 512 in all, 64 from one
+  address, 8 for one person. No more than 64 KiB of it is read. So people sending large bodies slowly hold up nobody's
+  small calls. Of the others, which include a body that announces no length, at most 8 are read at once, 4 from one client address and 2 for one person over all their grants
   (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`, `…_PER_PERSON`), counted apart for requests on a session and on
-  none. Past them a request waits its turn, its body unread, for up to 5 seconds, people taking turns; when none comes,
+  none, as the small ones are. Past them a request waits its turn, its body unread, for up to 5 seconds, people taking turns; when none comes,
   or 32 of its person, 128 of its address or 512 in all already wait, it answers `429` (its address or person is at its
   bound) or `503`, with `Retry-After: 1`.
 - At most 8 requests are in progress on one session and 32 for one person over all their sessions

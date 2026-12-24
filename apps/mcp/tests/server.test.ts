@@ -97,6 +97,16 @@ async function post(h: McpHarness, headers: Record<string, string>, body: unknow
   return fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers }, body: JSON.stringify(body) });
 }
 
+/**
+ * Words a message as a body too large for the places small ones have.
+ *
+ * @param message - The JSON-RPC message.
+ * @returns Its JSON, padded.
+ */
+function padded(message: unknown): string {
+  return JSON.stringify(message) + ' '.repeat(70_000);
+}
+
 /** What became of a body sent in pieces: the status answered, and how many bytes went out before it came. */
 interface StreamedBody {
   readonly status: number | null;
@@ -774,8 +784,8 @@ describe('the MCP server over Streamable HTTP', () => {
       });
       await new Promise((resolve) => setTimeout(resolve, 200));
 
-      const sameAddress = await announceBody(h.localUrl, { ...from('203.0.113.1'), 'content-length': '10' });
-      const elsewhere = await announceBody(h.localUrl, { ...from('203.0.113.3'), 'content-length': '10' });
+      const sameAddress = await announceBody(h.localUrl, { ...from('203.0.113.1'), 'content-length': '100000' });
+      const elsewhere = await announceBody(h.localUrl, { ...from('203.0.113.3'), 'content-length': '100000' });
       for (const outgoing of held) outgoing.destroy();
       await new Promise((resolve) => setTimeout(resolve, 100));
       const afterwards = await post(h, { ...h.authHeaders(h.agent(GRANT)), 'x-forwarded-for': '203.0.113.2' });
@@ -792,7 +802,8 @@ describe('the MCP server over Streamable HTTP', () => {
       const order: string[] = [];
       const open = async (address: string): Promise<number> => {
         const agent = h.agent(GRANT, undefined, `person-${address.replaceAll('.', '-')}`);
-        const response = await post(h, { ...h.authHeaders(agent), 'x-forwarded-for': address }, TOOLS_LIST);
+        const headers = { ...MCP_POST, ...h.authHeaders(agent), 'x-forwarded-for': address };
+        const response = await fetch(h.localUrl, { method: 'POST', headers, body: padded(TOOLS_LIST) });
         await response.arrayBuffer();
         order.push(address);
         return response.status;
@@ -817,19 +828,20 @@ describe('the MCP server over Streamable HTTP', () => {
       meRoute(h);
       const { held } = holdBodies(h, ['203.0.113.1']);
       await new Promise((resolve) => setTimeout(resolve, 100));
-      const headers = h.authHeaders(h.agent(GRANT));
+      const headers = { ...MCP_POST, ...h.authHeaders(h.agent(GRANT)) };
+      const large = async () => fetch(h.localUrl, { method: 'POST', headers, body: padded(INITIALIZE) });
       const leaving = new AbortController();
       const waiting = Array.from({ length: 32 }, async () =>
-        fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers }, body: JSON.stringify(INITIALIZE), signal: leaving.signal }),
+        fetch(h.localUrl, { method: 'POST', headers, body: padded(INITIALIZE), signal: leaving.signal }),
       );
       const left = Promise.allSettled(waiting);
       await new Promise((resolve) => setTimeout(resolve, 300));
 
-      const oneTooMany = await post(h, headers);
+      const oneTooMany = await large();
       leaving.abort();
       await left;
       await new Promise((resolve) => setTimeout(resolve, 200));
-      const next = post(h, headers);
+      const next = large();
       await new Promise((resolve) => setTimeout(resolve, 100));
       for (const outgoing of held) outgoing.destroy();
       const served = await next;
@@ -1508,6 +1520,61 @@ describe('the MCP server over Streamable HTTP', () => {
 
       expect(tools.tools.length).toBeGreaterThan(0);
       expect(waited).toBeLessThan(2000);
+    });
+
+    it('serves small messages while four people from two addresses hold every place with large slow bodies, on a session or on none', async () => {
+      await h.stop();
+      h = await startMcpHarness({ trustedProxies: ['127.0.0.0/8'] });
+      meRoute(h);
+      const held: Promise<number | null>[] = [];
+      for (let person = 0; person < 4; person += 1) {
+        const agent = h.agent(`550e8400-e29b-41d4-a716-44665544060${person}`, undefined, `person-slow-${person}`);
+        const headers = { ...h.authHeaders(agent), 'x-forwarded-for': `203.0.113.${person % 2}` };
+        const onOne = { ...headers, ...(await openSession(h, agent)) };
+        held.push(trickle(h.localUrl, headers), trickle(h.localUrl, headers), trickle(h.localUrl, onOne), trickle(h.localUrl, onOne));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const agent = h.agent(GRANT);
+
+      const started = Date.now();
+      const { client } = await h.connect(agent);
+      const tools = await client.listTools();
+      const waited = Date.now() - started;
+      await h.mcp.close();
+      await Promise.all(held);
+
+      expect(tools.tools.length).toBeGreaterThan(0);
+      expect(waited).toBeLessThan(1000);
+    });
+
+    it('gives one person only eight of the places for small bodies, and a body that does not say its length none', async () => {
+      await h.stop();
+      h = await startMcpHarness({ bodyWaitMs: 200, maxBodyReads: { total: 1, perAddress: 1, perPerson: 1 } });
+      meRoute(h);
+      const slow = h.agent(GRANT, undefined, 'person-slow');
+      const headers = { ...h.authHeaders(slow), ...(await openSession(h, slow)) };
+      const other = h.agent(OTHER_GRANT, undefined, 'person-other');
+      const others = { ...h.authHeaders(other), ...(await openSession(h, other)) };
+      const held = Array.from({ length: 8 }, () => {
+        const outgoing = request(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers, 'content-length': '65536' } });
+        outgoing.on('error', () => undefined);
+        outgoing.write('{');
+        return outgoing;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      const ninth = await statusOn(h, headers);
+      const fromOther = await statusOn(h, others);
+      const large = trickle(h.localUrl, headers);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const unsaid = await trickle(h.localUrl, others);
+      const oneByteOver = await announceBody(h.localUrl, { ...others, 'content-length': '65537' });
+      for (const outgoing of held) outgoing.destroy();
+      await h.mcp.close();
+      await large;
+
+      expect([ninth, fromOther]).toEqual([429, 200]);
+      expect([unsaid, oneByteOver]).toEqual([429, 429]);
     });
 
     it('gives a bad token no place and reads none of its body, so junk from many addresses blocks no new connection', async () => {

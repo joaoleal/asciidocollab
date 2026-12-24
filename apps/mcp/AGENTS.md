@@ -46,13 +46,14 @@ the session limits (in total, for its grant and for its person) until it registe
 once cannot pass them. No body is read, and no place for one given, before the token is shown live: a request on a
 session is admitted first, and the token of one on no session is exchanged first, an exchange its session then uses;
 that body, an `initialize`, is read to 1 MiB and 10 seconds at most, from places of its own. A body on a session must
-bring 32 KiB a second in every 10 seconds, or gets `408`. A request with no place free for its body waits up to 5
-seconds (32 per person, 128 per address, 512 in all, people taking turns), then gets `429` or `503`. The person is the
-`personId` of the exchange answer: only to count by, never shown to an assistant or logged. Addresses are counted by
-`addressKey` (`src/client-address.ts`): an IPv6 one by its /64. A bad token costs one exchange, and an address has no
-more exchanges under way than the failures it has left; the rest wait their turn. A live token is never a failure:
-naming an unknown session gets `404`, as every client does after a restart, and a message on no session that is no
-`initialize` gets `400`, as current assistants do on every connect (`server/discover`, a newer protocol's probe; the
+bring 32 KiB a second in every 10 seconds, or gets `408`. Bodies announced at 64 KiB or less have places apart (512, 64
+per address, 8 per person), so slow large ones never hold up small calls. A request with no place free for its body
+waits up to 5 seconds (32 per person, 128 per address, 512 in all, people taking turns), then gets `429` or `503`. The
+person is the `personId` of the exchange answer: only to count by, never shown to an assistant or logged. Addresses are
+counted by `addressKey` (`src/client-address.ts`): an IPv6 one by its /64. A bad token costs one exchange, and an
+address has no more exchanges under way than the failures it has left; the rest wait their turn. A live token is never a
+failure: naming an unknown session gets `404`, as every client does after a restart, and a message on no session that is
+no `initialize` gets `400`, as current assistants do on every connect (`server/discover`, a newer protocol's probe; the
 `-32000` error body is what makes them fall back). Subscriptions share one agent event stream per project; a stream that
 ends while no exchanged token is held waits for the next request's credentials.
 
