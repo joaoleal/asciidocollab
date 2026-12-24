@@ -467,24 +467,6 @@ describe('the MCP server over Streamable HTTP', () => {
     expect(h.mcp.sessionCount()).toBe(40);
   });
 
-  it('exchanges only so many live tokens that keep naming unknown sessions, answering 429 past that and locking nobody out', async () => {
-    await h.stop();
-    h = await startMcpHarness({ failedAuthentication: { max: 1, windowMs: 60_000 } });
-    meRoute(h);
-    const agent = h.agent(GRANT);
-    const lost = { ...h.authHeaders(agent), ...onSession('550e8400-e29b-41d4-a716-446655440999') };
-    const statuses: number[] = [];
-    for (let attempt = 0; attempt < 22; attempt += 1) {
-      const response = await post(h, lost, TOOLS_LIST);
-      statuses.push(response.status);
-    }
-    const exchanges = h.api.exchanges.length;
-    const opened = await post(h, h.authHeaders(agent));
-
-    expect(statuses).toEqual([...Array.from({ length: 20 }, () => 404), 429, 429]);
-    expect(exchanges).toBe(20);
-    expect(opened.status).toBe(200);
-  });
 
 
   it('limits failed authentications per address', async () => {
@@ -1534,6 +1516,83 @@ describe('the MCP server over Streamable HTTP', () => {
       expect(refused.headers.get('www-authenticate')).toContain('error="invalid_token"');
       expect(h.api.exchanges).toEqual([]);
     });
+  });
+
+  it('costs the API one exchange for a client that asks for a newer protocol first and then opens its session', async () => {
+    const agent = h.agent(GRANT);
+    const probed = await post(h, h.authHeaders(agent), { jsonrpc: '2.0', id: 0, method: 'server/discover' });
+    const { client } = await h.connect(agent);
+    await client.callTool({ name: 'list_projects', arguments: {} });
+
+    expect(probed.status).toBe(400);
+    expect(h.api.exchanges).toHaveLength(1);
+    await client.close();
+  });
+
+  it('costs the API few exchanges however often one member shows live tokens, on no session, a lost one, or in turns on one', async () => {
+    const [first, second] = [h.agent(GRANT), h.agent(GRANT)];
+    const { client, transport } = await h.connect(first);
+    const lost = onSession('550e8400-e29b-41d4-a716-446655440999');
+    const statuses = new Set<number>();
+    for (let round = 0; round < 40; round += 1) {
+      const none = await post(h, h.authHeaders(first), TOOLS_LIST);
+      const unknown = await post(h, { ...h.authHeaders(first), ...lost }, TOOLS_LIST);
+      const turns = await post(h, { ...h.authHeaders(round % 2 === 0 ? second : first), ...onSession(transport.sessionId) }, TOOLS_LIST);
+      for (const response of [none, unknown, turns]) statuses.add(response.status);
+    }
+
+    expect([...statuses].toSorted()).toEqual([200, 400, 404]);
+    expect(h.api.exchanges).toHaveLength(2);
+    await client.close();
+  });
+
+  it('exchanges a live token only so often while the API refuses it for now, leaving others their exchanges', async () => {
+    const agent = h.agent(GRANT);
+    h.api.refuseForNow(503);
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const response = await post(h, h.authHeaders(agent));
+      statuses.push(response.status);
+    }
+    const exchanges = h.api.exchanges.length;
+    h.api.refuseForNow(null);
+    const other = await post(h, h.authHeaders(h.agent(OTHER_GRANT)));
+
+    expect(statuses).toEqual([...Array.from({ length: 20 }, () => 503), ...Array.from({ length: 5 }, () => 429)]);
+    expect(exchanges).toBe(20);
+    expect(other.status).toBe(200);
+  });
+
+  it('gives a revoked token nothing by the exchange kept for it: its first call is refused, and then so is the token', async () => {
+    const agent = h.agent(GRANT);
+    await post(h, h.authHeaders(agent), TOOLS_LIST);
+    h.api.revokeMcpToken(agent.token);
+
+    const { client } = await h.connect(agent);
+    const result = await client.callTool({ name: 'list_projects', arguments: {} });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const again = await post(h, h.authHeaders(agent));
+
+    expect(result.isError).toBe(true);
+    expect(h.mcp.sessionCount()).toBe(0);
+    expect(again.status).toBe(401);
+  });
+
+  it('exchanges anew for a session that outlives the exchange it was opened with', async () => {
+    h.api.exchangedLifetimeSeconds = 1;
+    const agent = h.agent(GRANT);
+    await post(h, h.authHeaders(agent), TOOLS_LIST);
+    const { client } = await h.connect(agent);
+    const opened = h.api.exchanges.length;
+    h.api.exchangedLifetimeSeconds = 300;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    const result = await client.callTool({ name: 'list_projects', arguments: {} });
+
+    expect(opened).toBe(1);
+    expect(result.isError).toBeUndefined();
+    expect(h.api.exchanges).toHaveLength(2);
+    await client.close();
   });
 
   it('answers its health check without credentials', async () => {

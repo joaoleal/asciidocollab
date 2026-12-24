@@ -10,7 +10,7 @@
   assistant renew and retry. Tokens carry audience `MCP` (FR-007).
 - The server exchanges the MCP token at `POST /internal/agent/exchange` for an `AGENT_API` token and calls `/agent/v1`
   with it as a Bearer token; both carry the service secret ([oauth.md](./oauth.md)). The exchanged token has the same rights, lives at
-  most 5 minutes, has no refresh token, is held only in memory for the session, and dies with the MCP token. The server
+  most 5 minutes, has no refresh token, is held only in memory (for the session, and for 30 seconds to be shared), and dies with the MCP token. The server
   has no database access and imports no domain use case: everything goes through the agent interface, so outcomes and
   audit records are identical (US7 scenario 2).
 - Each MCP request authenticates on its own; a session id only routes ([research D24](../research.md)). A token whose
@@ -24,6 +24,12 @@
   server then calls `GET /me` with the token it holds, and a `401` ends the session and every stream it holds. A listening
   stream does not end because its access token reached its 10 minutes while the grant lives: the assistant's next
   request brings the renewed one.
+- One exchange serves every request that shows the same token within 30 seconds, on a session or on none, and requests
+  that show it together wait for the same one, so connecting costs one exchange. Its result is kept in memory under the
+  token's SHA-256, for at most 1,000 tokens, and never used once the exchanged token is due. A refusal is not kept: a bad
+  token is exchanged, and counted, each time it is shown, and one refused for now (`403`, `429`, `503`) or unanswered at
+  most 20 times a minute, then `429`. Sharing gives a revoked grant nothing: the API checks the exchanged token and its
+  grant on every call, and a `401` there drops the shared result.
 - Every call to the API, the exchange included, carries `X-Forwarded-For` with the agent's address as this server
   worked it out (the first `X-Forwarded-For` entry of a request from the edge proxy's own address,
   `ASCIIDOCOLLAB_MCP_TRUST_PROXY`, else the connecting address), never one the

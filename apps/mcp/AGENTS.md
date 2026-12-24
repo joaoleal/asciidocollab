@@ -25,6 +25,13 @@ agent-interface session of its own, and `GET /me` must name the session's grant;
 exchanged token. So a renewed token goes on in the same session while older calls are in flight, a refused token or
 one of another grant gets `401` and changes nothing, and requests that show one new token together share one exchange.
 
+**One exchange per token.** Every path that shows a token live (no session, a lost session, a token new to a session)
+goes through `src/shared-exchanges.ts`: requests with the same token join the exchange under way and share an accepted
+one for 30 seconds, each adopting it on an agent-interface session of its own. So one member cannot use up the exchanges
+the API allows their address, and a connect costs one. Nothing refused is kept, and a token refused for now (`403`,
+`429`, `503`) costs at most 20 exchanges a minute. This gives a revoked token no access: the API checks the stored token
+and the grant on every call, and a refusal drops what is kept for the grant.
+
 **Only a refused token is a 401.** An assistant that gets `401` discards its token, so the exchange's `403` and `503`
 become `503`, `429` stays `429`, and anything else, a `404` for a wrong service secret included, becomes `502`. A `401`
 from the exchange ends no session, since the token may only have run out. A session ends when the agent interface
@@ -46,9 +53,8 @@ seconds (32 per person, 128 per address, 512 in all, people taking turns), then 
 more exchanges under way than the failures it has left; the rest wait their turn. A live token is never a failure:
 naming an unknown session gets `404`, as every client does after a restart, and a message on no session that is no
 `initialize` gets `400`, as current assistants do on every connect (`server/discover`, a newer protocol's probe; the
-`-32000` error body is what makes them fall back). Requests naming unknown sessions have a count of their own, 20 times
-the failures allowed, then `429`. Subscriptions share one agent event stream per project; a stream that ends while no
-exchanged token is held waits for the next request's credentials.
+`-32000` error body is what makes them fall back). Subscriptions share one agent event stream per project; a stream that
+ends while no exchanged token is held waits for the next request's credentials.
 
 **Client address.** Failures are counted, and the API told, under the first `X-Forwarded-For` entry only when the
 peer connects from an address in `trustedProxies` (Caddy's fixed one in `docker/`); from anyone else, under the

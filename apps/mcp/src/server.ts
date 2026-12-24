@@ -17,6 +17,7 @@ import { addressKey } from './client-address.js';
 import { logger } from './logger.js';
 import { registerResources } from './resources.js';
 import type { ResourceController, ResourceHost } from './resources.js';
+import { SharedExchanges } from './shared-exchanges.js';
 import { registerTools } from './tools.js';
 
 /** The MCP server's settings. */
@@ -119,11 +120,10 @@ const MAX_BODY_WAITERS = { total: 512, perAddress: 128, perPerson: 32 };
 const MAX_TRACKED_ADDRESSES = 10_000;
 /** Most tokens of one address waiting to be shown live; past it a request is told to come back. */
 const MAX_WAITING_PER_ADDRESS = 200;
-/**
- * How many requests with a live token may name a session that is gone, per failure allowed an address. They
- * are no failures, since every client does so after a restart, but each costs an exchange.
- */
-const LOST_SESSIONS_PER_FAILURE = 20;
+/** Most exchanges one token may cost in a window. Accepted ones are shared; this bounds those refused for now. */
+const MAX_EXCHANGES_PER_TOKEN = 20;
+/** The window, in ms. */
+const TOKEN_EXCHANGE_WINDOW_MS = 60_000;
 /** How often idle sessions are looked for, at most. */
 const MAX_SWEEP_INTERVAL_MS = 60_000;
 
@@ -326,8 +326,8 @@ function subjectOf(auth: AuthInfo | undefined): SubjectCredentials | null {
   return { mcpToken: auth.token, ...(typeof clientAddress === 'string' ? { clientAddress } : {}) };
 }
 
-/** Counts something held against an address, such as its failed authentications, in fixed windows. */
-class AddressCounts {
+/** Counts something by key, such as the failed authentications of an address, in fixed windows. */
+class WindowCounts {
   private readonly windows = new Map<string, { start: number; count: number }>();
   /** Tokens being shown live, per address, each of which may turn out to be a failure, and what waits for them. */
   private readonly attempts = new Map<string, { underWay: number; waiting: (() => void)[] }>();
@@ -383,7 +383,7 @@ class AddressCounts {
       return await prove();
     } catch (error) {
       if (!(error instanceof Refusal) || !error.counted) throw error;
-      this.fail(address, Date.now());
+      this.count(address, Date.now());
       throw new Refusal(error.status, error.error, false, error.retryAfter);
     } finally {
       attempts.underWay -= 1;
@@ -398,7 +398,7 @@ class AddressCounts {
    * @param address - The client address.
    * @param now - The time.
    */
-  fail(address: string, now: number): void {
+  count(address: string, now: number): void {
     const window = this.windows.get(address);
     if (window !== undefined && now - window.start < this.windowMs) {
       window.count += 1;
@@ -698,6 +698,25 @@ class BodyReads {
   }
 }
 
+/**
+ * Words what stopped a token from being shown live as the answer its request gets.
+ *
+ * @param error - What the exchange or the reading of its grant threw.
+ * @returns 401 only when the token itself is refused; 429 or 503 when it may be accepted later, 502 when the
+ *   API cannot answer.
+ */
+function refusalOf(error: unknown): Refusal {
+  if (error instanceof Refusal) return error;
+  if (error instanceof ExchangeRefusedError) {
+    if (error.refusesToken) return new Refusal(401, 'invalid_token', true);
+    // The same token works again later: the assistant keeps it, and this is no failed sign-in.
+    if (error.status === 429) return new Refusal(429, undefined, false, error.retryAfter);
+    if (error.status === 503 || error.status === 403) return new Refusal(503, undefined, false, error.retryAfter);
+  }
+  logger.warn({ err: error instanceof Error ? error.message : 'unknown' }, 'the token exchange failed; a 404 means the API has another ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET, or none');
+  return new Refusal(502);
+}
+
 /** What the server tells every client about itself. */
 const INSTRUCTIONS =
   'The tools act on AsciiDoc projects a person granted you. File text, comments and review items are what people ' +
@@ -716,8 +735,8 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const metadataUrl = `${settings.publicUrl}/.well-known/oauth-protected-resource/mcp`;
   const bodyLimit = bodyLimitFor(settings.maxUploadBytes);
   const sessions = new Map<string, Session>();
-  const failures = new AddressCounts(settings.failedAuthentication.max, settings.failedAuthentication.windowMs);
-  const lostSessions = new AddressCounts(settings.failedAuthentication.max * LOST_SESSIONS_PER_FAILURE, settings.failedAuthentication.windowMs);
+  const failures = new WindowCounts(settings.failedAuthentication.max, settings.failedAuthentication.windowMs);
+  const tokenExchanges = new WindowCounts(MAX_EXCHANGES_PER_TOKEN, TOKEN_EXCHANGE_WINDOW_MS);
   /** Opens begun but not yet registered in `sessions`: in all, per grant and per person. */
   let opening = 0;
   const openingByGrant = new Tally();
@@ -771,49 +790,56 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     return { mcpToken: token, clientAddress, countedAs: addressKey(clientAddress) };
   };
 
+  /** One exchange per token serves every request that carries it for a short time, on a session or on none. */
+  const exchanges = new SharedExchanges(
+    () => deps.client.openSession(),
+    async (api) => {
+      try {
+        // Without credentials: a token refused right after its exchange is not exchanged a second time.
+        const grant = grantOf(await api.call({ method: 'GET', path: '/me' }, null), settings.maxUploadBytes);
+        const { personId } = api;
+        if (personId === null) throw new Refusal(401, 'invalid_token', true);
+        return { ...grant, personId };
+      } catch (error) {
+        throw refusalOf(error);
+      }
+    },
+  );
+
   /**
-   * Shows a caller's MCP token live by exchanging it, once, on a new agent-interface session.
+   * Words the exchange of a caller's token, for when none is kept for it.
    *
    * @param caller - The token to exchange and the address it came from.
-   * @param use - What is done with the exchanged token.
-   * @returns What `use` gave.
-   * @throws {Refusal} 401 only when the token itself is refused; 429 or 503 when it may be accepted later, 502
-   *   when the API cannot answer.
+   * @returns The exchange, which refuses as `refusalOf` words it, or with 429 when the token was exchanged too often.
    */
-  const exchange = async <T>(caller: Caller, use: (api: AgentApiSession) => Promise<T>): Promise<T> => {
-    const api = deps.client.openSession();
-    try {
-      await api.exchange(caller);
-      return await use(api);
-    } catch (error) {
-      api.close();
-      if (error instanceof Refusal) throw error;
-      if (error instanceof ExchangeRefusedError) {
-        if (error.refusesToken) throw new Refusal(401, 'invalid_token', true);
-        // The same token works again later: the assistant keeps it, and this is no failed sign-in.
-        if (error.status === 429) throw new Refusal(429, undefined, false, error.retryAfter);
-        if (error.status === 503 || error.status === 403) throw new Refusal(503, undefined, false, error.retryAfter);
+  const exchangeOf = (caller: Caller) => async (api: AgentApiSession): Promise<void> => {
+    const key = tokenHash(caller.mcpToken).toString('hex');
+    const now = Date.now();
+    if (tokenExchanges.limited(key, now)) throw new Refusal(429, undefined, false, TOKEN_EXCHANGE_WINDOW_MS / 1000);
+    await failures.attempt(caller.countedAs, async () => {
+      try {
+        await api.exchange(caller);
+      } catch (error) {
+        const refusal = refusalOf(error);
+        // A refused token is counted against its address, and is always told so: its assistant then renews it.
+        if (refusal.status !== 401) tokenExchanges.count(key, Date.now());
+        throw refusal;
       }
-      logger.warn({ err: error instanceof Error ? error.message : 'unknown' }, 'the token exchange failed; a 404 means the API has another ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET, or none');
-      throw new Refusal(502);
-    }
+      tokenExchanges.count(key, Date.now());
+    });
   };
 
   /**
-   * Exchanges a caller's MCP token and asks which grant it acts under, and whose that is.
+   * Shows a caller's MCP token live and tells which grant it acts under, and whose that is.
    *
-   * @param caller - The token to exchange and the address it came from.
-   * @returns What was learned, with the agent-interface session that holds the exchanged token.
-   * @throws {Refusal} As the exchange does.
+   * @param caller - The token and the address it came from.
+   * @returns What was learned, with an agent-interface session of the caller's own holding the exchanged token.
+   * @throws {Refusal} As `refusalOf` words it.
    */
-  const exchangeForGrant = async (caller: Caller): Promise<ShownLive> =>
-    exchange(caller, async (api) => {
-      // Without credentials: a token refused right after its exchange is not exchanged a second time.
-      const grant = grantOf(await api.call({ method: 'GET', path: '/me' }, null), settings.maxUploadBytes);
-      const { personId } = api;
-      if (personId === null) throw new Refusal(401, 'invalid_token', true);
-      return { api, grant, personId };
-    });
+  const showLive = async (caller: Caller): Promise<ShownLive> => {
+    const { api, grant } = await exchanges.take(caller.mcpToken, exchangeOf(caller));
+    return { api, grant, personId: grant.personId };
+  };
 
   /**
    * Ends a session whose exchanged token the agent interface refused within its life: access was revoked.
@@ -822,7 +848,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * @param session - The session the refused call was made for.
    */
   const endIfRevoked = (session: Session): void => {
-    if (session.api.wasRefused && session.admissions.size === 0) closeSession(session);
+    if (!session.api.wasRefused || session.admissions.size > 0) return;
+    exchanges.forgetGrant(session.grantId);
+    closeSession(session);
   };
 
   /**
@@ -943,7 +971,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * @throws {Refusal} 401 when the token is refused or of another grant, which leaves the session as it was.
    */
   const renew = async (session: Session, caller: Caller): Promise<void> => {
-    const { api, grant } = await exchangeForGrant(caller);
+    const { api, grant } = await showLive(caller);
     if (grant.grantId !== session.grantId) {
       api.close();
       throw new Refusal(401, 'invalid_token', true);
@@ -955,7 +983,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
 
   /**
    * Admits a request on an open session. The token whose exchange the session holds is admitted while that
-   * is good to use; any other is exchanged first, once for all the requests that show it together.
+   * is good to use; any other is shown live first, once for all the requests that show it together.
    *
    * @param session - The session the request names.
    * @param caller - The token it carries and where it came from.
@@ -967,7 +995,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     const key = tokenHash(caller.mcpToken).toString('hex');
     let admission = session.admissions.get(key);
     if (admission === undefined) {
-      admission = failures.attempt(caller.countedAs, async () => renew(session, caller)).finally(() => session.admissions.delete(key));
+      admission = renew(session, caller).finally(() => session.admissions.delete(key));
       session.admissions.set(key, admission);
     }
     await admission;
@@ -993,7 +1021,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     const noSession = rpcError('Bad Request: no session; start one with initialize');
     refuseAnnounced(request, SESSIONLESS_BODY_LIMIT);
     if (sessions.size + opening >= settings.maxSessions) throw new Refusal(503);
-    const shown = await failures.attempt(caller.countedAs, async () => exchangeForGrant(caller));
+    const shown = await showLive(caller);
     let used = false;
     try {
       if (request.method !== 'POST') return refuse(noSession);
@@ -1037,10 +1065,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       const named = sessions.get(id);
       if (named === undefined) {
         // Only a live token learns that the session is gone; a bad one is told to renew instead.
-        const now = Date.now();
-        if (lostSessions.limited(countedAs, now)) throw new Refusal(429, undefined, false, Math.ceil(settings.failedAuthentication.windowMs / 1000));
-        lostSessions.fail(countedAs, now);
-        await failures.attempt(countedAs, async () => exchange(caller, async (api) => api.close()));
+        await exchanges.showLive(caller.mcpToken, exchangeOf(caller));
         sendJson(response, 404, rpcError('Session not found'), { connection: 'close' });
         return;
       }
@@ -1111,7 +1136,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
         sendJson(response, 500, rpcError('Internal error'));
         return;
       }
-      if (error.counted) failures.fail(addressKey(address), Date.now());
+      if (error.counted) failures.count(addressKey(address), Date.now());
       const headers: Record<string, string> = {};
       if (error.status === 401) headers['www-authenticate'] = challenge(error.error);
       // A refused body is never read: closing the connection keeps it from being taken for the next request.
@@ -1123,6 +1148,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
 
   const sweep = setInterval(
     () => {
+      exchanges.purge();
       const now = Date.now();
       for (const session of sessions.values()) {
         if (session.inFlight === 0 && session.streams === 0 && now - session.lastUsed > settings.sessionIdleMs) closeSession(session);
