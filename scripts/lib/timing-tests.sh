@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The tests that put a limit on elapsed time, listed in scripts/ci/timing-tests.json, need the machine to
+# The tests that put a limit on elapsed time, or race a timer, listed in scripts/ci/timing-tests.json, need the machine to
 # themselves: a stall caused by the suites beside them would fail them without the code having become
 # slower. The parallel runs leave them out and the timing runs take exactly them. A small package whose
 # coverage depends on such a file is listed whole and only runs alone.

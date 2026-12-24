@@ -14,7 +14,7 @@
 # message naming the persistent stack rather than tearing it down. Ctrl-C that
 # stack first. See scripts/lib/e2e-lock.sh.
 #
-# Safe to run alongside scripts/dev.sh. Every job runs `pnpm -r build`, which includes
+# Safe to run alongside scripts/dev.sh. Several jobs run `pnpm -r build`, which includes
 # a web `next build` into apps/web/.next — but dev.sh points `next dev` at .next-dev
 # (NEXT_DIST_DIR), so the two no longer share a directory. They used to, and it was not
 # survivable: a production build rewrote .next/server and .next/static under the live
@@ -46,7 +46,8 @@ fi
 gate "Job 1/10 — Quality (build · lint · types · architecture · audit)"
 "$ROOT/scripts/ci/quality.sh"
 
-# Jobs 2 to 4 read what Job 1 built and write nothing the others read, so they share the machine: side by
+# Jobs 2 to 4 read what Job 1 built, must not build themselves (CI_ALREADY_BUILT) and write nothing the
+# others read, so they share the machine: side by
 # side when enough of it is free, otherwise in turn (scripts/lib/test-workers.mjs decides). The tests
 # that measure time come after, with nothing beside them.
 gate "Jobs 2-4/10 — Unit tests + coverage · integration tests (Testcontainers) · security scan"

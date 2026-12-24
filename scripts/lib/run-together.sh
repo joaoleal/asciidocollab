@@ -22,48 +22,52 @@ _run_together_stop() {
 }
 
 run_together() {
-  local entry rest name plan mode share workers failed=() names=()
-  local -a weights=()
-  local -A command_of=() pid_of=()
+  # Indexed arrays and polling only: the bash of macOS has no associative arrays and no `wait -n`.
+  local entry rest plan mode share i status left started
+  local names=() weights=() commands=() workers=() pids=() failed=()
   for entry in "$@"; do
-    name="${entry%%:*}"; rest="${entry#*:}"
-    names+=("$name"); weights+=("$name:${rest%%:*}"); command_of[$name]="${rest#*:}"
+    rest="${entry#*:}"
+    names+=("${entry%%:*}"); weights+=("${entry%%:*}:${rest%%:*}"); commands+=("${rest#*:}")
   done
   plan="$(node "$ROOT/scripts/lib/test-workers.mjs" "${weights[@]}")" || return 1
   echo "Test workers: $plan"
   read -r mode share <<<"$plan"
+  # In the order the suites were given in.
+  for entry in $share; do workers+=("${entry#*=}"); done
 
   if [ "$mode" = "in-turn" ]; then
-    for entry in $share; do
-      name="${entry%%=*}"
-      TEST_WORKERS="${entry#*=}" bash -c "${command_of[$name]}" || failed+=("$name")
+    for i in "${!names[@]}"; do
+      TEST_WORKERS="${workers[$i]}" bash -c "${commands[$i]}" || failed+=("${names[$i]}")
     done
   else
     RUN_TOGETHER_LOGS="$(mktemp -d)"
     trap '_run_together_stop; exit 130' INT TERM
     trap _run_together_stop EXIT
-    for entry in $share; do
-      name="${entry%%=*}"
-      TEST_WORKERS="${entry#*=}" bash -c "${command_of[$name]}" >"$RUN_TOGETHER_LOGS/$name.log" 2>&1 &
-      pid_of[$name]=$!
-      RUN_TOGETHER_PIDS+=("$!")
+    started=$SECONDS
+    for i in "${!names[@]}"; do
+      TEST_WORKERS="${workers[$i]}" bash -c "${commands[$i]}" >"$RUN_TOGETHER_LOGS/${names[$i]}.log" 2>&1 &
+      pids+=("$!")
     done
-    local started=$SECONDS finished status
-    while [ "${#pid_of[@]}" -gt 0 ]; do
-      status=0
-      wait -n -p finished "${pid_of[@]}" || status=$?
-      for name in "${!pid_of[@]}"; do
-        [ "${pid_of[$name]}" = "$finished" ] || continue
-        unset "pid_of[$name]"
-        echo -e "\n─── $name ───"
-        cat "$RUN_TOGETHER_LOGS/$name.log"
+    RUN_TOGETHER_PIDS=("${pids[@]}")
+    left=${#pids[@]}
+    while [ "$left" -gt 0 ]; do
+      for i in "${!names[@]}"; do
+        [ -n "${pids[$i]}" ] || continue
+        kill -0 "${pids[$i]}" 2>/dev/null && continue
+        status=0
+        wait "${pids[$i]}" || status=$?
+        pids[$i]=""
+        left=$((left - 1))
+        echo -e "\n─── ${names[$i]} ───"
+        cat "$RUN_TOGETHER_LOGS/${names[$i]}.log"
         if [ "$status" -eq 0 ]; then
-          echo "─── $name passed after $((SECONDS - started)) s ───"
+          echo "─── ${names[$i]} passed after $((SECONDS - started)) s ───"
         else
-          echo "─── $name FAILED (exit $status) after $((SECONDS - started)) s ───"
-          failed+=("$name")
+          echo "─── ${names[$i]} FAILED (exit $status) after $((SECONDS - started)) s ───"
+          failed+=("${names[$i]}")
         fi
       done
+      [ "$left" -eq 0 ] || sleep 0.5
     done
     rm -rf "$RUN_TOGETHER_LOGS"
     RUN_TOGETHER_PIDS=(); RUN_TOGETHER_LOGS=""

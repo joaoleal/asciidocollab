@@ -32,8 +32,10 @@ unit_api() {
   # @fastify/cookie 11.1.2 reaches the (ESM-only) `cookie` package through a dynamic import, which jest's
   # CJS runtime rejects without --experimental-vm-modules. The package's own `test` script sets it; pass
   # it here too since we invoke jest directly for coverage.
+  local rest
+  rest="$(without_timing apps/api)"
   step "API unit tests with coverage ($WORKERS workers) …"
-  (cd apps/api && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
+  (cd apps/api && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS" $rest)
 }
 
 unit_web() {
@@ -96,6 +98,7 @@ unit_timing() {
 
   step "The single files that measure time …"
   timing_alone packages/domain
+  NODE_OPTIONS=--experimental-vm-modules timing_alone apps/api
   NODE_OPTIONS=--experimental-vm-modules timing_alone apps/git-worker
   timing_alone apps/web
 }

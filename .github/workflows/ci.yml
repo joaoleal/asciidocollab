@@ -245,9 +245,10 @@ jobs:
         part: [parallel, serial]
     # Also `needs` pdf-wasm so — when it runs (a wasm-input change) — its freshly built engine is ready
     # to download here and the live-PDF specs run for real. pdf-wasm is conditional, so the `if` below
-    # keeps e2e running (via always()) whether pdf-wasm succeeded, was skipped, or failed.
+    # keeps e2e running whether pdf-wasm succeeded, was skipped, or failed. `!cancelled()`, not `always()`:
+    # a job that ignores the cancellation would hold up the run a newer push has started.
     needs: [quality, pdf-wasm]
-    if: ${{ always() && needs.quality.result == 'success' }}
+    if: ${{ !cancelled() && needs.quality.result == 'success' }}
     env:
       # Read by the API, the git worker, the local git remote and the specs alike.
       # Test only: base64 of a 32-byte string. The API refuses to start without a key.
@@ -546,7 +547,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [quality, pdf-wasm]
-    if: ${{ always() && needs.quality.result == 'success' }}
+    if: ${{ !cancelled() && needs.quality.result == 'success' }}
 
     steps:
       - uses: actions/checkout@v5
@@ -649,7 +650,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: [quality, pdf-wasm]
-    if: ${{ always() && needs.quality.result == 'success' }}
+    if: ${{ !cancelled() && needs.quality.result == 'success' }}
 
     steps:
       - uses: actions/checkout@v5

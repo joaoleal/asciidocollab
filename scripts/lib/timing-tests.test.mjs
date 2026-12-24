@@ -10,9 +10,15 @@ const { files, wholePackages } = JSON.parse(readFileSync(path.join(ROOT, 'script
 const ELAPSED_LIMIT =
   /expect\(\s*(?:(?:elapsed|took|duration)\w*|\w+At\s*-\s*\w+At|(?:performance|Date)\.now\(\)\s*-\s*\w+)\s*\)\s*\.toBeLess/;
 
+/** A result that has to beat a timer: a race against a timeout that gives a text of its own. */
+const RACES_TIMER = (text) => text.includes('Promise.race(') && /setTimeout\(\(\) => resolve\('/.test(text);
+
 test('every test that limits elapsed time is listed to run alone', () => {
   const measuring = globSync('{apps,packages}/*/tests/**/*.test.{ts,tsx}', { cwd: ROOT })
-    .filter((file) => ELAPSED_LIMIT.test(readFileSync(path.join(ROOT, file), 'utf8')))
+    .filter((file) => {
+      const text = readFileSync(path.join(ROOT, file), 'utf8');
+      return ELAPSED_LIMIT.test(text) || RACES_TIMER(text);
+    })
     .filter((file) => !wholePackages.some((name) => file.startsWith(`${name}/`)))
     .sort();
   const listed = Object.entries(files).flatMap(([name, tests]) => tests.map((file) => `${name}/${file}`)).sort();

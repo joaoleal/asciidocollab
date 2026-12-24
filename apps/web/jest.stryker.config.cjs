@@ -86,6 +86,7 @@ if (DOCBLOCK_EXCLUDED.length > 0) {
 // the same reason the docblock exclusions are.
 const SANDBOX_UNREACHABLE_ASSET_TESTS = [
   'tests/lib/print-preview/font-metrics.test.ts',
+  'tests/playwright-config-contract.test.ts',
   'tests/styles/print-highlight-generated.test.ts',
   'tests/workers/hljs-language-map.test.ts',
 ];

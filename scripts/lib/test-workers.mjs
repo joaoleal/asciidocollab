@@ -10,10 +10,10 @@
 //   node scripts/lib/test-workers.mjs api:5 web:3         → `together api=5 web=3`, or `in-turn api=3 web=3`
 //
 // TEST_WORKERS=<n> sets the total by hand.
-import { availableParallelism, cpus, freemem } from 'node:os';
+import { availableParallelism, cpus } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { controlGroupFreeBytes } from './control-group-memory.cjs';
+import { availableBytes } from './machine-memory.cjs';
 
 const GIB = 1024 ** 3;
 
@@ -72,7 +72,7 @@ async function main(suiteArguments) {
   const requested = process.env.TEST_WORKERS ?? '';
   const total = /^[1-9]\d*$/.test(requested)
     ? Number(requested)
-    : workersFor({ idleCores: await idleCores(), freeBytes: Math.min(freemem(), controlGroupFreeBytes()) });
+    : workersFor({ idleCores: await idleCores(), freeBytes: availableBytes() });
   if (suiteArguments.length === 0) {
     console.log(total);
     return;

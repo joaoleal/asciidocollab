@@ -1,5 +1,10 @@
 {
   "files": {
+    "apps/api": [
+      "tests/routes/agent/v1/events.test.ts",
+      "tests/routes/auth/me/project-agent-events.test.ts",
+      "tests/routes/events.test.ts"
+    ],
     "apps/git-worker": ["tests/git/discard-reviewed-changes.test.ts"],
     "apps/web": [
       "tests/components/git/pending-changes-model.test.ts",

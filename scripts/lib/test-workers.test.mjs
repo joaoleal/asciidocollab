@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { controlGroupFreeBytes } from './control-group-memory.cjs';
+import { controlGroupFreeBytes, macAvailableBytes } from './machine-memory.cjs';
 import { shareWorkers, workersFor } from './test-workers.mjs';
 
 const GIB = 1024 ** 3;
@@ -51,4 +51,17 @@ test('the tightest control group around the process bounds the memory, cached fi
   assert.equal(controlGroupFreeBytes(root, membership), 5 * GIB);
   writeFileSync(membership, '0::/elsewhere\n');
   assert.equal(controlGroupFreeBytes(root, membership), Infinity);
+});
+
+test('on macOS the pages it reclaims on demand count as available', () => {
+  const vmStat = [
+    'Mach Virtual Memory Statistics: (page size of 16384 bytes)',
+    'Pages free:                               10000.',
+    'Pages active:                            500000.',
+    'Pages inactive:                          200000.',
+    'Pages speculative:                         5000.',
+    'Pages wired down:                        150000.',
+    'Pages purgeable:                           1000.',
+  ].join('\n');
+  assert.equal(macAvailableBytes(vmStat), 216_000 * 16_384);
 });
