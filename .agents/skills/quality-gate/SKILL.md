@@ -10,7 +10,7 @@ description: "Quality gate and e2e runbook: the ten `scripts/ci/*.sh` jobs behin
 Run the whole gate locally with one command:
 
 ```bash
-pnpm gate    # = scripts/ci/gate.sh — runs all ten jobs below, stops on first failure
+pnpm gate    # = scripts/ci/gate.sh — runs all ten jobs below, stops on first failure; 2-4 together
 ```
 
 `pnpm gate` uses the **isolated** e2e job (`scripts/ci/e2e-local.sh`), so it is safe to run while `scripts/dev.sh` is
@@ -19,7 +19,7 @@ use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job).** The individual
 
 ```bash
 ./scripts/ci/quality.sh             # Job 1: build · lint · types · architecture · AI tooling · audit · migration drift
-./scripts/ci/unit.sh                # Job 2: unit tests + coverage — shared, domain, api, collab, web (needs Job 1)
+./scripts/ci/unit.sh                # Job 2: unit tests + coverage, every package (needs Job 1); `unit.sh api|web|packages|timing` for one group
 ./scripts/ci/integration.sh         # Job 3: integration tests via Testcontainers (needs Job 1)
 ./scripts/ci/security.sh            # Job 4: security scan — Semgrep · zizmor · gitleaks · OSV-Scanner (High+) · knip
 ./scripts/ci/e2e-local.sh           # Job 5: E2E on an isolated stack (needs Jobs 2+3, requires Docker)
@@ -40,6 +40,13 @@ Job 9 is cheap (~6 s) and is **not** behind `RUN_WASM` — it needs the vendored
 so it runs on every gate. Its one Ruby-dependent check (`check:rouge-palette`) is reported as *
 *NOT RUN** rather than passed when no `ruby` is on PATH; `ARTIFACTS_STRICT=1` (or `CI=1`) makes that a hard failure, as
 it is in CI.
+
+**Workers follow the free cores and memory** (`scripts/lib/test-workers.mjs`), measured when a suite starts: with enough
+free, Jobs 2-4 run side by side, otherwise in turn. `TEST_WORKERS=<n>` sets the count by hand, `PLAYWRIGHT_WORKERS=<n>`
+the e2e one (at most three otherwise). A web test that puts a limit on elapsed time goes in
+`apps/web/tests/timing-tests.json`, which runs alone; a test fails when one is missing there. CI spreads the unit groups
+over three runners and the e2e suite over two (`E2E_PART=parallel|serial`, `apps/web/playwright-parts.ts`), and does not
+wait for the unit tests before it starts e2e.
 
 **Directive — "run all quality gates" / "run the quality gates" ALWAYS includes Job 4 (the security scan above).**
 Lint + typecheck + tests are NOT the whole gate. Run the full sweep with `pnpm gate`, or Job 4 alone with

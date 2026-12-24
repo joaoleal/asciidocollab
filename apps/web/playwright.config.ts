@@ -1,5 +1,6 @@
-import { availableParallelism } from 'node:os';
+import { availableParallelism, freemem } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
+import { projectsOfPart } from './playwright-parts';
 import { suiteWorkerCount } from './playwright-workers';
 
 const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? 'http://localhost:3000';
@@ -151,7 +152,12 @@ export default defineConfig({
   // 4-core runner three workers made typing 10-20× slower than on a desktop, so the two-browser
   // specs ran out of time. See `playwright-workers.ts`. Override with PLAYWRIGHT_WORKERS when you
   // know the run won't contend (e.g. a single spec).
-  workers: suiteWorkerCount({ cores: availableParallelism(), requested: process.env.PLAYWRIGHT_WORKERS }),
+  workers: suiteWorkerCount({
+    cores: availableParallelism(),
+    // Free memory, or the limit of the container or scope this runs in when that is lower.
+    freeBytes: Math.min(freemem(), process.constrainedMemory() || Infinity),
+    requested: process.env.PLAYWRIGHT_WORKERS,
+  }),
   // `line` for readable console output everywhere; in CI also emit the self-contained HTML report
   // (traces/screenshots are copied into playwright-report/) that the workflow uploads as an artifact
   // for debugging failures. `open: 'never'` so a failing CI run doesn't try to launch a browser.
@@ -160,7 +166,8 @@ export default defineConfig({
     baseURL: WEB_URL,
     trace: 'on-first-retry',
   },
-  projects: [
+  // E2E_PART picks one of the two parts CI runs on separate machines; the whole suite without it.
+  projects: projectsOfPart([
     // Phase 1: First-run test must run before any other test creates users.
     // auth-first-run.spec.ts checks isConfigured() and registers the first admin
     // user (TEST_USER) on an empty database. All other projects depend on this so
@@ -255,7 +262,9 @@ export default defineConfig({
       // `chromium-prefs` is in the chain too, and not for contention: `preview-adaptive-delay.spec.ts`
       // (in `chromium-timing`, below) selects the Print style, which is stored on the same shared
       // account those specs depend on. Ordering the two phases is what keeps them from overlapping.
-      dependencies: process.env.CI ? ['chromium', 'chromium-prefs', 'chromium-registration'] : ['setup'],
+      // `chromium-agents` is there for the same contention: without it the agent specs could still be
+      // running when the timing phase, which needs the machine to itself, begins.
+      dependencies: process.env.CI ? ['chromium', 'chromium-prefs', 'chromium-agents', 'chromium-registration'] : ['setup'],
     },
 
     // Phase 2e: the preview TIMING specs, run last and alone.
@@ -300,5 +309,5 @@ export default defineConfig({
       // serialized path CI does, which is what makes it a rehearsal rather than a different run.
       dependencies: process.env.CI ? ['chromium-pdf'] : ['setup'],
     },
-  ],
+  ], process.env.E2E_PART),
 });

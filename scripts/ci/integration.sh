@@ -10,8 +10,11 @@ ok()   { echo -e "${GREEN}[ci-integration]${RESET} $*"; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-step "Building packages …"
-pnpm -r build
+# The gate builds everything in Job 1 and runs this job beside the unit tests, which read the same dist/.
+if [ -z "${CI_ALREADY_BUILT:-}" ]; then
+  step "Building packages …"
+  pnpm -r build
+fi
 
 step "Infrastructure integration tests …"
 # jest.config.cjs deliberately does NOT set `passWithNoTests`: this package has tests, so a run that
@@ -27,6 +30,6 @@ step "Infrastructure integration tests …"
 # is now measured over the whole of src and actually enforced.
 # --experimental-vm-modules, as in the package's own `test` script: jest's CommonJS runtime refuses a
 # dynamic import of an ESM-only dependency without it.
-TESTCONTAINERS_RYUK_DISABLED=true NODE_OPTIONS=--experimental-vm-modules pnpm --filter @asciidocollab/infrastructure exec jest --coverage --coverageReporters=text --coverageReporters=lcov
+TESTCONTAINERS_RYUK_DISABLED=true NODE_OPTIONS=--experimental-vm-modules pnpm --filter @asciidocollab/infrastructure exec jest --coverage --coverageReporters=text --coverageReporters=lcov --maxWorkers="$(node scripts/lib/test-workers.mjs)"
 
 ok "All integration tests passed."

@@ -1,5 +1,16 @@
 #!/usr/bin/env bash
-# Job 2 — Unit tests with coverage. No external services required.
+# Job 2 — Unit tests with coverage. No external services required, Docker aside: the API suites start
+# their own databases.
+#
+# Usage:  scripts/ci/unit.sh                      every group, side by side when the machine has room
+#         scripts/ci/unit.sh packages timing      only these groups, one after the other
+#
+# Groups: api · web · packages (every other package) · timing (the tests that measure time, alone).
+# CI gives each group a machine of its own; together they must stay all four, which
+# scripts/ci/unit.sh run without arguments is.
+#
+# The number of Jest workers follows the free cores and memory (scripts/lib/test-workers.mjs);
+# TEST_WORKERS=<n> sets it by hand.
 set -euo pipefail
 
 CYAN='\033[0;36m'; GREEN='\033[0;32m'; RESET='\033[0m'
@@ -9,82 +20,108 @@ ok()   { echo -e "${GREEN}[ci-unit]${RESET} $*"; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-step "Building packages (generates Prisma client + declaration files) …"
-pnpm -r build
+COVERAGE=(--coverage --coverageReporters=text --coverageReporters=lcov)
 
-# Run coverage for EVERY package, matching the CI unit job exactly (it enforces the 90% global
-# threshold per package). Running fewer here — or without coverage — lets a per-package coverage
-# regression pass locally and only fail in CI, which is what previously slipped through.
+# Coverage for EVERY package, matching the CI unit job exactly (it enforces the 90% global threshold per
+# package). Running fewer here — or without coverage — lets a per-package coverage regression pass
+# locally and only fail in CI, which is what previously slipped through.
 
-step "Asciidoc-core unit tests with coverage …"
-(cd packages/asciidoc-core && npx jest --coverage --coverageReporters=text lcov)
+unit_api() {
+  # @fastify/cookie 11.1.2 reaches the (ESM-only) `cookie` package through a dynamic import, which jest's
+  # CJS runtime rejects without --experimental-vm-modules. The package's own `test` script sets it; pass
+  # it here too since we invoke jest directly for coverage.
+  step "API unit tests with coverage ($WORKERS workers) …"
+  (cd apps/api && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
+}
 
-step "Primitives unit tests with coverage …"
-(cd packages/primitives && npx jest --coverage --coverageReporters=text lcov)
+unit_web() {
+  # The files that put a limit on elapsed time are left to the timing group; tests/timing-tests.test.ts
+  # keeps their list complete. Never --runInBand: jest ignores the config's workerIdleMemoryLimit in
+  # band, and the heap of a single process running every suite passes 2 GB.
+  step "Web unit tests with coverage ($WORKERS workers) …"
+  (cd apps/web && ASCIIDOCOLLAB_TIMING_TESTS=separate npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
+}
 
-# packages/shared/tests/print-appearance holds wall-clock performance budgets whose millisecond
-# assertions flake under istanbul instrumentation (coverage inflates measured time by 5-20%) and
-# under jest's parallel workers (which oversubscribe CPU). Rather than loosen the budgets to survive
-# either, the shared step runs TWO passes:
-#   1. Coverage pass, budgets OFF (ASCIIDOCOLLAB_PERF_BUDGETS=off) — the tests still run, so this
-#      remains the only coverage for print-appearance internals and the functions elsewhere only
-#      these tests exercise, but the timing assertions are skipped since instrumentation overhead
-#      is not "the code under test". Parallel is fine here; nothing timing-sensitive is asserted.
-#   2. Performance pass, budgets ON (the default), NO coverage — un-instrumented, and with EACH
-#      suite file in its own fresh jest process. A single --runInBand process accumulates heap across
-#      all ~1400 print-appearance tests, and the heaviest cases (largest-document resolve/parse) then
-#      blow their millisecond budgets from GC pressure rather than from the code — highly variable
-#      run to run. A fresh process per file keeps the heap clean and the timings representative, with
-#      no cross-file parallelism to oversubscribe CPU.
-step "Shared unit tests with coverage …"
-(cd packages/shared && ASCIIDOCOLLAB_PERF_BUDGETS=off npx jest --coverage --coverageReporters=text lcov)
+unit_packages() {
+  step "Asciidoc-core unit tests with coverage …"
+  (cd packages/asciidoc-core && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
-step "Shared performance budgets (un-instrumented, per-file isolation) …"
-(
-  cd packages/shared
-  for perf_spec in tests/print-appearance/*.test.ts; do
-    npx jest --runInBand "$perf_spec"
-  done
-)
+  step "Primitives unit tests with coverage …"
+  (cd packages/primitives && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
-step "Domain unit tests with coverage …"
-(cd packages/domain && npx jest --coverage --coverageReporters=text lcov)
+  # The print-appearance budgets are off here: coverage inflates measured time by 5-20% and parallel
+  # workers oversubscribe the CPU. The tests still run, so they still count towards coverage; the timing
+  # group runs them again with the budgets on.
+  step "Shared unit tests with coverage …"
+  (cd packages/shared && ASCIIDOCOLLAB_PERF_BUDGETS=off npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
-step "Asciidoc-pdf unit tests with coverage …"
-pnpm --filter @asciidocollab/asciidoc-pdf test:ci
+  step "Domain unit tests with coverage …"
+  (cd packages/domain && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
-# @fastify/cookie 11.1.2 reaches the (ESM-only) `cookie` package through a dynamic import, which jest's
-# CJS runtime rejects without --experimental-vm-modules. The package's own `test` script sets it; pass it
-# here too since we invoke jest directly for coverage.
-# --maxWorkers=1: this suite includes a wall-clock performance budget (failed-sign-in purge); see the
-# shared step above for why performance tests must run isolated on a single worker. One worker rather
-# than --runInBand, because jest ignores the config's workerIdleMemoryLimit in band, and under
-# --experimental-vm-modules the heap grows with every suite until the worker is replaced.
-step "API unit tests with coverage …"
-(cd apps/api && NODE_OPTIONS=--experimental-vm-modules npx jest --coverage --coverageReporters=text lcov --maxWorkers=1)
+  step "Asciidoc-pdf unit tests with coverage …"
+  (cd packages/asciidoc-pdf && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
-# The collab suite runs under ESM, so it needs --experimental-vm-modules (its own `test` script sets
-# it); pass it here too since we invoke jest directly for coverage.
-# --runInBand: this suite includes a wall-clock storage-probe timing; see the shared step above for
-# why performance tests must run isolated on a single worker.
-step "Collaboration server unit tests with coverage …"
-(cd apps/collab && NODE_OPTIONS=--experimental-vm-modules npx jest --coverage --coverageReporters=text lcov --runInBand)
+  # Git-worker and the MCP server run under ESM, so they need --experimental-vm-modules (their own `test`
+  # scripts set it). The MCP parity suite starts the real server and an agent interface stand-in on
+  # loopback ports, so it needs nothing from outside.
+  step "Git-worker unit tests with coverage …"
+  (cd apps/git-worker && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
-# git-worker also runs under ESM (same reason as collab, above).
-step "Git-worker unit tests with coverage …"
-(cd apps/git-worker && NODE_OPTIONS=--experimental-vm-modules npx jest --coverage --coverageReporters=text lcov)
+  step "MCP server unit tests with coverage …"
+  (cd apps/mcp && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
+}
 
-# The MCP server runs under ESM too (same reason as collab, above). Its parity suite starts the real
-# MCP server and an agent interface stand-in on loopback ports, so it needs nothing from outside.
-step "MCP server unit tests with coverage …"
-(cd apps/mcp && NODE_OPTIONS=--experimental-vm-modules npx jest --coverage --coverageReporters=text lcov)
+# Wall-clock limits, which other work on the machine would break without the code having become slower.
+# Nothing else of the gate runs beside this group, and it uses one worker whatever the machine has.
+unit_timing() {
+  # Un-instrumented, and EACH file in its own fresh jest process. A single process accumulates heap
+  # across all ~1400 print-appearance tests, and the heaviest cases (largest-document resolve/parse) then
+  # blow their budgets from GC pressure rather than from the code.
+  step "Shared performance budgets (un-instrumented, per-file isolation) …"
+  (
+    cd packages/shared
+    for perf_spec in tests/print-appearance/*.test.ts; do
+      npx jest --runInBand "$perf_spec"
+    done
+  )
 
-# --runInBand: this suite includes wall-clock performance budgets (print-preview font metrics, render
-# worker timings); see the shared step above for why performance tests must run isolated on a single
-# worker. One worker rather than --runInBand, because jest ignores the config's workerIdleMemoryLimit in
-# band and the heap of a single process running every suite passes 2 GB. This is the same command as the
-# package's own `test:ci` (jest --coverage) with the added isolation flag — invoked directly here because pnpm does not forward the flag cleanly through the script.
-step "Web unit tests with coverage …"
-(cd apps/web && npx jest --coverage --coverageReporters=text lcov --maxWorkers=1)
+  # The whole package: its storage-probe test measures time and the suite takes seconds.
+  step "Collaboration server unit tests with coverage …"
+  (cd apps/collab && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --runInBand)
 
-ok "All unit tests passed."
+  step "Web tests that measure time (one worker) …"
+  local files
+  mapfile -t files < <(node -p 'require("./apps/web/tests/timing-tests.json").join("\n")')
+  [ "${#files[@]}" -gt 0 ] || { echo "The list of web timing tests is empty." >&2; return 1; }
+  (cd apps/web && npx jest --maxWorkers=1 --runTestsByPath "${files[@]}")
+}
+
+for group in "$@"; do
+  case "$group" in
+    api|web|packages|timing) ;;
+    *) echo "Unknown group \"$group\": use api, web, packages or timing." >&2; exit 1 ;;
+  esac
+done
+
+# The gate builds everything in Job 1; building again would rewrite dist/ under the suites running beside.
+if [ -z "${CI_ALREADY_BUILT:-}" ]; then
+  step "Building packages (generates Prisma client + declaration files) …"
+  pnpm -r build
+fi
+
+if [ "$#" -eq 0 ]; then
+  source "$ROOT/scripts/lib/run-together.sh"
+  CI_ALREADY_BUILT=1 run_together \
+    "api:5:$ROOT/scripts/ci/unit.sh api" \
+    "web:3:$ROOT/scripts/ci/unit.sh web" \
+    "packages:2:$ROOT/scripts/ci/unit.sh packages"
+  unit_timing
+  ok "All unit tests passed."
+  exit 0
+fi
+
+for group in "$@"; do
+  WORKERS="$(node scripts/lib/test-workers.mjs)"
+  "unit_$group"
+done
+ok "Unit tests passed: $*."

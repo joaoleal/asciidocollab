@@ -122,12 +122,26 @@ jobs:
       - name: Quality gate (build · lint · types · architecture · audit · dead-code)
         run: bash scripts/ci/quality.sh
 
-  # ── Domain unit tests with coverage ────────────────────────────────────────
-  unit:
-    name: Unit tests + coverage
+  # ── Unit tests with coverage ───────────────────────────────────────────────
+  # The groups scripts/ci/unit.sh divides the unit tests into, each on a machine of its own: that is what
+  # makes them finish sooner, not more workers on one machine. The script picks its workers from the
+  # cores and memory the runner has free.
+  unit-tests:
+    name: Unit tests (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: quality
+    strategy:
+      # Every group reports, so one run shows everything there is to fix.
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            groups: api
+          - name: web
+            groups: web
+          - name: packages
+            groups: packages timing
 
     steps:
       - uses: actions/checkout@v5
@@ -146,17 +160,20 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # SINGLE SOURCE OF TRUTH: identical to the local `pnpm gate` (scripts/ci/gate.sh → unit.sh),
-      # which runs coverage for EVERY package. Inlining per-package steps here let a package (e.g.
+      # which runs coverage for EVERY package; the groups above add up to what it runs. Inlining per-package steps here let a package (e.g.
       # asciidoc-core) be enforced in CI but missing from the local gate, so a coverage regression
       # passed `pnpm gate` and only failed in CI. The script now owns the package list for both.
-      - name: Unit tests + coverage (every package)
-        run: bash scripts/ci/unit.sh
+      - name: Unit tests + coverage
+        env:
+          GROUPS_TO_RUN: ${{ matrix.groups }}
+        # Unquoted on purpose: one argument per group.
+        run: bash scripts/ci/unit.sh $GROUPS_TO_RUN
 
       - name: Upload coverage reports
         uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: coverage-report
+          name: coverage-report-${{ matrix.name }}
           path: |
             packages/asciidoc-core/coverage/
             packages/primitives/coverage/
@@ -167,6 +184,23 @@ jobs:
             apps/mcp/coverage/
             apps/web/coverage/
           retention-days: 7
+          if-no-files-found: ignore
+
+  # The one check the branch protection of main asks for. It fails unless EVERY group passed: a skipped
+  # required check counts as passed on GitHub, so this job always runs and looks at the result itself.
+  unit:
+    name: Unit tests + coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: unit-tests
+    if: ${{ always() }}
+    steps:
+      - name: Every group of unit tests passed
+        env:
+          RESULT: ${{ needs.unit-tests.result }}
+        run: |
+          echo "Unit tests: $RESULT"
+          [ "$RESULT" = success ]
 
   # ── Infrastructure integration tests (testcontainers manages its own DB) ───
   integration:
@@ -198,15 +232,22 @@ jobs:
         run: bash scripts/ci/integration.sh
 
   # ── End-to-end tests (full stack) ──────────────────────────────────────────
-  e2e:
-    name: E2E tests (Playwright)
+  # In two parts, each on a machine with a whole stack of its own (apps/web/playwright-parts.ts says which
+  # specs are in which). Not more browsers per machine: at three, typing was 10-20 times slower than on a
+  # desktop. Neither part waits for the unit tests, so the run is as long as its longest line of jobs.
+  e2e-tests:
+    name: E2E tests (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [parallel, serial]
     # Also `needs` pdf-wasm so — when it runs (a wasm-input change) — its freshly built engine is ready
     # to download here and the live-PDF specs run for real. pdf-wasm is conditional, so the `if` below
     # keeps e2e running (via always()) whether pdf-wasm succeeded, was skipped, or failed.
-    needs: [unit, integration, pdf-wasm]
-    if: ${{ always() && needs.unit.result == 'success' && needs.integration.result == 'success' }}
+    needs: [quality, pdf-wasm]
+    if: ${{ always() && needs.quality.result == 'success' }}
     env:
       # Read by the API, the git worker, the local git remote and the specs alike.
       # Test only: base64 of a 32-byte string. The API refuses to start without a key.
@@ -454,12 +495,13 @@ jobs:
           MAILPIT_URL: http://localhost:8025
           # The database starts empty here, so the first-run registration has to be what the first test finds.
           E2E_FRESH_DATABASE: 1
+          E2E_PART: ${{ matrix.part }}
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: apps/web/playwright-report/
           retention-days: 7
           # The E2E step can fail before Playwright emits a report (e.g. stack bring-up fails); with
@@ -470,10 +512,25 @@ jobs:
         uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: e2e-stack-logs
+          name: e2e-stack-logs-${{ matrix.part }}
           path: ${{ runner.temp }}/stack-logs/
           retention-days: 7
           if-no-files-found: ignore
+
+  # The check the branch protection of main asks for; see `unit` above.
+  e2e:
+    name: E2E tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: e2e-tests
+    if: ${{ always() }}
+    steps:
+      - name: Both parts of the E2E suite passed
+        env:
+          RESULT: ${{ needs.e2e-tests.result }}
+        run: |
+          echo "E2E tests: $RESULT"
+          [ "$RESULT" = success ]
 
   # ── PDF reference parity (fidelity oracle) ─────────────────────────────────
   # Compares the PDFs our in-browser pipeline produces against committed reference PDFs built by the
@@ -488,8 +545,8 @@ jobs:
     name: PDF reference parity
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [unit, pdf-wasm]
-    if: ${{ always() && needs.unit.result == 'success' }}
+    needs: [quality, pdf-wasm]
+    if: ${{ always() && needs.quality.result == 'success' }}
 
     steps:
       - uses: actions/checkout@v5
@@ -591,8 +648,8 @@ jobs:
     name: Render equivalence (web-format preview)
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    needs: [unit, pdf-wasm]
-    if: ${{ always() && needs.unit.result == 'success' }}
+    needs: [quality, pdf-wasm]
+    if: ${{ always() && needs.quality.result == 'success' }}
 
     steps:
       - uses: actions/checkout@v5

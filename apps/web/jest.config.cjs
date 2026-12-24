@@ -48,7 +48,14 @@ const coveragePathIgnorePatterns = ['/node_modules/', '<rootDir>/e2e/', '<rootDi
 // suites / 18753 tests, and reported six failures that existed only in the stale copy. Silent
 // triplication that fails on code nobody edited is a hard bug to read, so exclude it everywhere.
 // (During a real Stryker run the sandbox IS the rootDir, so nothing here interferes with it.)
-const testPathIgnorePatterns = ['/node_modules/', '<rootDir>/.stryker-tmp/'];
+// The tests that put a limit on elapsed time need the machine to themselves. The gate sets this variable to
+// leave them out of its parallel run, and then runs the files of that list alone (scripts/ci/unit.sh).
+const timingTestPatterns =
+  process.env.ASCIIDOCOLLAB_TIMING_TESTS === 'separate'
+    ? require('./tests/timing-tests.json').map((file) => `<rootDir>/${file.replaceAll('.', '\\.')}$`)
+    : [];
+
+const testPathIgnorePatterns = ['/node_modules/', '<rootDir>/.stryker-tmp/', ...timingTestPatterns];
 
 // `testPathIgnorePatterns` alone is NOT enough, and the difference is easy to miss: it stops jest
 // COLLECTING tests from the sandbox, but haste-map still SCANS it and finds a second copy of every

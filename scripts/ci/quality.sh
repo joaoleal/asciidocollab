@@ -316,6 +316,9 @@ if (problems.length > 0) {
 console.log(`[ci-quality] ${declared.size} declared check:* script(s), all reachable from scripts/ci/.`);
 WIRING
 
+step "Test worker calculator …"
+node --test scripts/lib/*.test.mjs
+
 step "Architecture guard (layer boundaries) …"
 # Enforces onion.config.json. This replaced `fresh-onion`, which could not check anything here: it
 # skipped every import specifier that does not begin with `.` or `/`, and this monorepo crosses layers

@@ -5,7 +5,7 @@
   "_stage": "layouted",
   "sourcePath": "ci.c4",
   "description": {
-    "md": "One workflow with eleven jobs. A line runs from a job to one that waits\nfor it. Ten of the eleven must pass before a pull request can merge; the\none with a dashed border only decides whether the PDF engine is built.\n\nThe three jobs on the right still run when that build was skipped, with\nthe engine from the cache."
+    "md": "One workflow with eleven jobs. A line runs from a job to one that waits\nfor it. Ten of the eleven must pass before a pull request can merge; the\none with a dashed border only decides whether the PDF engine is built.\n\nThe unit and end to end tests are drawn once each, though several runners\nshare them.\n\nThe three jobs on the right still run when that build was skipped, with\nthe engine from the cache."
   },
   "title": "What CI checks, and what can block a merge",
   "id": "ci",
@@ -51,7 +51,7 @@
       }
     ]
   },
-  "hash": "_fTgF7Fs_xWYwPSbgCwTTJF4Yr5hkyRvmH7J16FJGxM",
+  "hash": "bI5fDEqAYCb3LAb954mOtJtPvYieRQiHBR1lAXTYhhE",
   "bounds": {
     "x": -370,
     "y": -320,
@@ -229,7 +229,10 @@
         "pw9dcx",
         "16g6q0p",
         "1uk7shf",
-        "1nf8ecd"
+        "1nf8ecd",
+        "1c4zdx1",
+        "5qhceq",
+        "lcvrn"
       ],
       "title": "Quality",
       "modelRef": "ciWorkflow.quality",
@@ -379,11 +382,7 @@
       "inEdges": [
         "pw9dcx"
       ],
-      "outEdges": [
-        "1b7tmv2",
-        "3y3huh",
-        "65a9w8"
-      ],
+      "outEdges": [],
       "title": "Unit tests",
       "modelRef": "ciWorkflow.unit",
       "shape": "rectangle",
@@ -402,7 +401,7 @@
       "tags": [],
       "notation": "Job, required before a merge",
       "kind": "job",
-      "x": 1080,
+      "x": 560,
       "y": -60,
       "width": 240,
       "height": 135,
@@ -421,9 +420,7 @@
       "inEdges": [
         "16g6q0p"
       ],
-      "outEdges": [
-        "1v5g17q"
-      ],
+      "outEdges": [],
       "title": "Integration tests",
       "modelRef": "ciWorkflow.integration",
       "shape": "rectangle",
@@ -481,7 +478,7 @@
       "notation": "Job, required before a merge",
       "technology": "Docker",
       "kind": "job",
-      "x": 560,
+      "x": 900,
       "y": -60,
       "width": 240,
       "height": 135,
@@ -542,8 +539,7 @@
       "level": 1,
       "children": [],
       "inEdges": [
-        "1b7tmv2",
-        "1v5g17q",
+        "1c4zdx1",
         "rys5fm"
       ],
       "outEdges": [],
@@ -582,7 +578,7 @@
       "level": 1,
       "children": [],
       "inEdges": [
-        "3y3huh",
+        "5qhceq",
         "1tahckl"
       ],
       "outEdges": [],
@@ -621,7 +617,7 @@
       "level": 1,
       "children": [],
       "inEdges": [
-        "65a9w8",
+        "lcvrn",
         "1ptmt44"
       ],
       "outEdges": [],
@@ -663,43 +659,43 @@
       "label": null,
       "points": [
         [
-          440,
+          420,
           240
         ],
         [
-          440,
+          420,
           240
         ],
         [
-          440,
-          120
+          420,
+          100
         ],
         [
-          440,
-          120
+          420,
+          100
         ],
         [
-          440,
-          120
+          420,
+          100
         ],
         [
-          1100,
-          120
+          680,
+          100
         ],
         [
-          1100,
-          120
+          680,
+          100
         ],
         [
-          1100,
-          120
+          680,
+          100
         ],
         [
-          1100,
+          680,
           83
         ],
         [
-          1100,
+          680,
           83
         ]
       ],
@@ -775,36 +771,24 @@
           100
         ],
         [
-          520,
+          1020,
           100
         ],
         [
-          520,
+          1020,
           100
         ],
         [
-          520,
+          1020,
           100
         ],
         [
-          520,
-          40
+          1020,
+          83
         ],
         [
-          520,
-          40
-        ],
-        [
-          520,
-          40
-        ],
-        [
-          552,
-          40
-        ],
-        [
-          552,
-          40
+          1020,
+          83
         ]
       ],
       "labelBBox": null,
@@ -877,6 +861,180 @@
       "isCustomized": true
     },
     {
+      "id": "1c4zdx1",
+      "source": "ciWorkflow.quality",
+      "target": "ciWorkflow.e2e",
+      "label": null,
+      "points": [
+        [
+          440,
+          240
+        ],
+        [
+          440,
+          240
+        ],
+        [
+          440,
+          160
+        ],
+        [
+          440,
+          160
+        ],
+        [
+          440,
+          160
+        ],
+        [
+          1020,
+          160
+        ],
+        [
+          1020,
+          160
+        ],
+        [
+          1020,
+          160
+        ],
+        [
+          1020,
+          232
+        ],
+        [
+          1020,
+          232
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "v995v2"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "5qhceq",
+      "source": "ciWorkflow.quality",
+      "target": "ciWorkflow.pdfParity",
+      "label": null,
+      "points": [
+        [
+          440,
+          240
+        ],
+        [
+          440,
+          240
+        ],
+        [
+          440,
+          160
+        ],
+        [
+          440,
+          160
+        ],
+        [
+          440,
+          160
+        ],
+        [
+          1360,
+          160
+        ],
+        [
+          1360,
+          160
+        ],
+        [
+          1360,
+          160
+        ],
+        [
+          1360,
+          232
+        ],
+        [
+          1360,
+          232
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "6mmvev"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
+      "id": "lcvrn",
+      "source": "ciWorkflow.quality",
+      "target": "ciWorkflow.renderEquivalence",
+      "label": null,
+      "points": [
+        [
+          440,
+          240
+        ],
+        [
+          440,
+          240
+        ],
+        [
+          440,
+          160
+        ],
+        [
+          440,
+          160
+        ],
+        [
+          440,
+          160
+        ],
+        [
+          1700,
+          160
+        ],
+        [
+          1700,
+          160
+        ],
+        [
+          1700,
+          160
+        ],
+        [
+          1700,
+          232
+        ],
+        [
+          1700,
+          232
+        ]
+      ],
+      "labelBBox": null,
+      "parent": "ciWorkflow",
+      "relations": [
+        "2fn5bh"
+      ],
+      "color": "gray",
+      "line": "solid",
+      "head": "normal",
+      "kind": "needs",
+      "isCustomized": true
+    },
+    {
       "id": "1nmg2f9",
       "source": "ciWorkflow.changes",
       "target": "ciWorkflow.pdfWasm",
@@ -903,154 +1061,6 @@
       "parent": "ciWorkflow",
       "relations": [
         "jumkdl"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
-      "kind": "needs",
-      "isCustomized": true
-    },
-    {
-      "id": "1b7tmv2",
-      "source": "ciWorkflow.unit",
-      "target": "ciWorkflow.e2e",
-      "label": null,
-      "points": [
-        [
-          1120,
-          75
-        ],
-        [
-          1120,
-          75
-        ],
-        [
-          1120,
-          232
-        ],
-        [
-          1120,
-          232
-        ]
-      ],
-      "labelBBox": null,
-      "parent": "ciWorkflow",
-      "relations": [
-        "109me41"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
-      "kind": "needs",
-      "isCustomized": true
-    },
-    {
-      "id": "3y3huh",
-      "source": "ciWorkflow.unit",
-      "target": "ciWorkflow.pdfParity",
-      "label": null,
-      "points": [
-        [
-          1260,
-          75
-        ],
-        [
-          1260,
-          75
-        ],
-        [
-          1260,
-          232
-        ],
-        [
-          1260,
-          232
-        ]
-      ],
-      "labelBBox": null,
-      "parent": "ciWorkflow",
-      "relations": [
-        "9fb3jt"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
-      "kind": "needs",
-      "isCustomized": true
-    },
-    {
-      "id": "65a9w8",
-      "source": "ciWorkflow.unit",
-      "target": "ciWorkflow.renderEquivalence",
-      "label": null,
-      "points": [
-        [
-          1320,
-          40
-        ],
-        [
-          1320,
-          40
-        ],
-        [
-          1600,
-          40
-        ],
-        [
-          1600,
-          40
-        ],
-        [
-          1600,
-          40
-        ],
-        [
-          1600,
-          232
-        ],
-        [
-          1600,
-          232
-        ]
-      ],
-      "labelBBox": null,
-      "parent": "ciWorkflow",
-      "relations": [
-        "11sexgz"
-      ],
-      "color": "gray",
-      "line": "solid",
-      "head": "normal",
-      "kind": "needs",
-      "isCustomized": true
-    },
-    {
-      "id": "1v5g17q",
-      "source": "ciWorkflow.integration",
-      "target": "ciWorkflow.e2e",
-      "label": null,
-      "points": [
-        [
-          800,
-          300
-        ],
-        [
-          800,
-          300
-        ],
-        [
-          892,
-          300
-        ],
-        [
-          892,
-          300
-        ]
-      ],
-      "labelBBox": null,
-      "parent": "ciWorkflow",
-      "relations": [
-        "1560ix4"
       ],
       "color": "gray",
       "line": "solid",
